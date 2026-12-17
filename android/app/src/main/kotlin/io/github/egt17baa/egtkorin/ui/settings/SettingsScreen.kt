@@ -30,8 +30,10 @@ import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.listsDateText
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -57,16 +59,22 @@ private fun UpstreamCard(
     onUpstream: (Upstream) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    // Where the filter sends the queries: not changed under another app's window (review andc M5).
+    val guard = rememberObscuredGuard()
     GlassCard {
         SectionTitle(stringResource(R.string.settings_dns))
         Column(Modifier.fillMaxWidth().selectableGroup()) {
             Upstream.entries.forEach { u ->
                 val selected = u == state.upstream
+                val choose = {
+                    guard.clear()
+                    onUpstream(u)
+                }
                 Row(
-                    Modifier
+                    guard.modifier
                         .fillMaxWidth()
                         .heightIn(min = MIN_TOUCH)
-                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onUpstream(u) }),
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = choose),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = selected, onClick = null)
@@ -74,6 +82,7 @@ private fun UpstreamCard(
                 }
             }
         }
+        if (guard.blocked) ObscuredTouchNote(text)
         if (state.upstream == Upstream.OPERATOR && state.operatorFallback) {
             Text(stringResource(R.string.operator_fallback), color = text, style = MaterialTheme.typography.bodyMedium)
         }
@@ -101,22 +110,28 @@ private fun UpdatesCard(
     actions: SettingsActions,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    // When the lists update: not changed under another app's window (review andc M5).
+    val guard = rememberObscuredGuard()
     GlassCard {
         SectionTitle(stringResource(R.string.settings_updates))
         Row(
-            Modifier
+            guard.modifier
                 .fillMaxWidth()
                 .heightIn(min = MIN_TOUCH)
                 .toggleable(
                     value = state.updateOnlyUnmetered,
                     role = Role.Switch,
-                    onValueChange = actions.onUpdateOnlyUnmetered,
+                    onValueChange = {
+                        guard.clear()
+                        actions.onUpdateOnlyUnmetered(it)
+                    },
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.settings_wifi_only), color = text, modifier = Modifier.weight(1f))
             Switch(checked = state.updateOnlyUnmetered, onCheckedChange = null)
         }
+        if (guard.blocked) ObscuredTouchNote(text)
         ListsLines(state)
         Button(onClick = actions.onUpdateNow, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
             Text(stringResource(R.string.action_update_now))

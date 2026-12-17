@@ -10,6 +10,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollTo
@@ -24,6 +25,13 @@ import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsActions
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsScreen
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsState
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
+import io.github.egt17baa.egtkorin.ui.log.LogActions
+import io.github.egt17baa.egtkorin.ui.log.LogItem
+import io.github.egt17baa.egtkorin.ui.log.LogScreen
+import io.github.egt17baa.egtkorin.ui.log.LogState
+import io.github.egt17baa.egtkorin.ui.settings.SettingsActions
+import io.github.egt17baa.egtkorin.ui.settings.SettingsScreen
+import io.github.egt17baa.egtkorin.ui.settings.SettingsState
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -139,5 +147,28 @@ class ProtectionControlsObscuredTest {
 
         checkGuarded({ rule.onNode(hasText("Añadir") and hasClickAction()) }) { added.size }
         assertEquals(listOf("ads.example"), added)
+    }
+
+    /** Review andc M5: the outgoing DNS and «Actualizar solo con Wi-Fi» change what protects; both ignore them. */
+    @Test
+    fun `the dns choice and the wifi only switch ignore obscured touches`() {
+        var upstream = 0
+        var wifi = 0
+        val actions = SettingsActions(onUpstream = { upstream++ }, onUpdateOnlyUnmetered = { wifi++ })
+        rule.setContent { AuroraTheme { SettingsScreen(SettingsState(), actions = actions) } }
+
+        checkGuarded({ rule.onNode(isSelectable() and hasText("Cloudflare")) }) { upstream }
+        checkGuarded({ rule.onNode(isToggleable() and hasText("Actualizar solo con Wi-Fi")) }) { wifi }
+    }
+
+    /** Review andc M5: «Borrar registro» erases what was blocked, so it ignores obscured touches. */
+    @Test
+    fun `clearing the log ignores obscured touches`() {
+        var cleared = 0
+        val item = LogItem(1, "evil.example", FilterCategory.PHISHING, null, 0, allowed = false)
+        val state = LogState(items = listOf(item), loading = false)
+        rule.setContent { AuroraTheme { LogScreen(state, actions = LogActions(onClear = { cleared++ })) } }
+
+        checkGuarded({ rule.onNode(hasText("Borrar registro") and hasClickAction()) }) { cleared }
     }
 }

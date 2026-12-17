@@ -74,9 +74,19 @@ private fun CategoryFilter(
 
 @Composable
 private fun ClearLog(onClear: () -> Unit) {
-    OutlinedButton(onClick = onClear, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
-        Text(stringResource(R.string.action_clear_log), color = LocalAuroraColors.current.onBase)
+    val color = LocalAuroraColors.current.onBase
+    // Erasing what was blocked: refused under another app's window (review andc M5).
+    val guard = rememberObscuredGuard()
+    OutlinedButton(
+        onClick = {
+            guard.clear()
+            onClear()
+        },
+        modifier = guard.modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+    ) {
+        Text(stringResource(R.string.action_clear_log), color = color)
     }
+    if (guard.blocked) ObscuredTouchNote(color)
 }
 
 @Composable
