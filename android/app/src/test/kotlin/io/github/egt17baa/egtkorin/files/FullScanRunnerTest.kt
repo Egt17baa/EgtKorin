@@ -96,6 +96,8 @@ class FullScanRunnerTest {
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
         }
 
+        override fun identity(file: OpenedFile): FileIdentity? = FakeQuarantineFs.identityOf(pathOf.getValue(file.pfd))
+
         override suspend fun hash(file: OpenedFile): FileHash {
             val f = pathOf.getValue(file.pfd)
             val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())

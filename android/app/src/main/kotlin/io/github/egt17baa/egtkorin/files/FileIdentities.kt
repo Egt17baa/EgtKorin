@@ -50,6 +50,15 @@ object FileIdentities {
         return before?.takeIf { it == after && old(it.mtimeNs, edge) && old(it.ctimeNs, edge) }
     }
 
+    /**
+     * Whether a file read between [before] (its descriptor's `fstat` when opened) and [after] (the same descriptor's
+     * once read) stayed the same file with the same content (audit verdict seam I3): both known and equal.
+     */
+    fun steady(
+        before: FileIdentity?,
+        after: FileIdentity?,
+    ): Boolean = before != null && before == after
+
     /** A time known and before [edge]; an unknown one never is. */
     private fun old(
         ns: Long?,

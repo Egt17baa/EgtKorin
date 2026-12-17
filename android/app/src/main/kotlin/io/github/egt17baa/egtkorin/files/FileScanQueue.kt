@@ -502,7 +502,10 @@ class FileScanQueue(
         file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
     }
 
-    /** The steps of one opened file [B3]; [retryChanged]: a file that changed before its move is scanned once more. */
+    /**
+     * The steps of one opened file [B3]; [retryChanged]: a file that changed while it was read, or before its move, is
+     * scanned once more.
+     */
     @Suppress("ReturnCount") // One exit per way the file's scan ends.
     private suspend fun scanOpened(
         pass: Pass,
@@ -522,8 +525,7 @@ class FileScanQueue(
         // Off an emulated volume the file is always hashed again; the same content needs no new analysis (CRY-024).
         val stored = previous?.takeUnless { another }
         if (stored != null && !emulated(path) && sameContent(pass, stored, hash)) return Outcome.UNCHANGED
-        // Another content than the stored one, or another file, merits its own alert, even of the same kind.
-        val newContent = previous?.sha256 == null || previous.sha256 != hash.sha256 || another
+        val newContent = FileScanRules.newContent(previous, hash.sha256, another)
         val stepOne = hashedRow(pass, path, file, hash, listAt)
         val hashed = stepOne.copy(shortReads = FileScanRules.counted(stored, stepOne))
         store(hashed, alert = false)
@@ -534,21 +536,16 @@ class FileScanQueue(
             return Outcome.PUT_BACK
         }
         countDeaths(pass, path, outcome)
-        val decision = FileVerdicts.decide(outcome)
-        val clean = FileIdentities.skippable(file.identity, engine.identity(file), readStart)
-        val row =
-            hashed.copy(
-                dev = clean?.dev,
-                ino = clean?.ino,
-                mtimeNs = clean?.mtimeNs,
-                ctimeNs = clean?.ctimeNs,
-                verdict = decision.verdict,
-                status = decision.status,
-                findings = decision.findings,
-                issues = decision.issues,
-                entries = outcome.analysis?.entries?.size ?: 0,
-                scannedAtMs = clock(),
-            )
+        val after = engine.identity(file)
+        // Audit verdict seam I3: the hash and the analysis must be of one content. Changed while it was read (or not
+        // verifiable), the analysis may be of other bytes: never stored, read once more; still changing, the HASHED
+        // row stays (retried later). A known match goes on: its move copies and checks the analysed hash.
+        if (!known && !FileIdentities.steady(file.identity, after)) {
+            if (retryChanged) return rescanChanged(pass, path)
+            count(pass, hashed)
+            return Outcome.WRITTEN
+        }
+        val row = finalRow(hashed, outcome, FileIdentities.skippable(file.identity, after, readStart))
         val sha = row.sha256
         if (row.verdict != FileVerdict.KNOWN_MALWARE || sha == null || restoredAs(path, sha)) {
             store(row, alert = true, newContent = newContent)
@@ -558,6 +555,27 @@ class FileScanQueue(
         // The reason of a failed move at this same content, if any: the same reason is not alerted twice.
         val failedBefore = previous?.takeIf { it.sha256 == sha }?.moveFailure
         return moveKnown(pass, file, row, sha, newContent, failedBefore, retryChanged)
+    }
+
+    /** [hashed]'s final row: [outcome]'s decision, and the identity it may be skipped by later ([clean], or none). */
+    private fun finalRow(
+        hashed: FileScanResultEntity,
+        outcome: FileScanOutcome,
+        clean: FileIdentity?,
+    ): FileScanResultEntity {
+        val decision = FileVerdicts.decide(outcome)
+        return hashed.copy(
+            dev = clean?.dev,
+            ino = clean?.ino,
+            mtimeNs = clean?.mtimeNs,
+            ctimeNs = clean?.ctimeNs,
+            verdict = decision.verdict,
+            status = decision.status,
+            findings = decision.findings,
+            issues = decision.issues,
+            entries = outcome.analysis?.entries?.size ?: 0,
+            scannedAtMs = clock(),
+        )
     }
 
     /**
@@ -618,7 +636,7 @@ class FileScanQueue(
         store(failed, alert = true, newContent = again)
     }
 
-    /** A file that changed before its move: opened and scanned once more, never a third time. */
+    /** A file that changed while it was read or before its move: opened and scanned once more, never a third time. */
     private suspend fun rescanChanged(
         pass: Pass,
         path: String,
@@ -1046,6 +1064,16 @@ internal object FileScanRules {
         restored: RestoredFileEntity?,
         sha256: String,
     ): Boolean = restored?.reason == QuarantineReason.KNOWN_MALWARE && restored.sha256.equals(sha256, ignoreCase = true)
+
+    /**
+     * Whether a file read with [sha256] merits its own alert against [previous], even of the same kind: another
+     * content than the stored one, or [another] file at the path (audit I3).
+     */
+    fun newContent(
+        previous: FileScanResultEntity?,
+        sha256: String?,
+        another: Boolean,
+    ): Boolean = previous?.sha256 == null || previous.sha256 != sha256 || another
 
     /** A row whose hash step could not read the whole file: no hash, and `unreadable`. */
     fun shortRead(row: FileScanResultEntity): Boolean = row.sha256 == null && UNREADABLE in row.issues

@@ -143,8 +143,12 @@ class FileScanQueueTest {
         /** What the re-`fstat` after the read reports instead of the file's real identity, if set. */
         var identityAfter: ((File) -> FileIdentity?)? = null
 
+        /** The re-`fstat` after the read cannot be read. */
+        var noIdentityAfter = false
+
         override fun identity(file: OpenedFile): FileIdentity? {
             val f = pathOf.getValue(file.pfd)
+            if (noIdentityAfter) return null
             return identityAfter?.invoke(f) ?: FakeQuarantineFs.identityOf(f)
         }
 
@@ -1100,9 +1104,63 @@ class FileScanQueueTest {
         engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
         scan(f)
         assertNull(row(f)?.ctimeNs)
+        // Seam I3: read once more in the pass, still changing; left HASHED (never complete).
+        assertEquals(2, engine.analyses.size)
         engine.identityAfter = null
         scan(f)
+        assertEquals(3, engine.analyses.size)
+    }
+
+    /**
+     * Audit verdict seam I3: the hash and the analysis must be of one content. A file whose `fstat` after the analysis
+     * is not the one before (rewritten in place during the analysis: same dev and inode, another ctime) is never
+     * stored complete: read once more in the pass, and still changing it keeps its HASHED row, retried later.
+     */
+    @Test
+    fun a_file_that_keeps_changing_while_it_is_read_is_never_complete() {
+        val f = file("Download/a.zip")
+        engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
+
+        scan(f)
+
         assertEquals(2, engine.analyses.size)
+        assertEquals(FileStatus.HASHED, row(f)?.status)
+        assertEquals(FileVerdict.UNSCANNED, row(f)?.verdict)
+        assertTrue(published.isEmpty())
+        // Steady again: the next pass that takes up what is stored completes it.
+        engine.identityAfter = null
+        now += MINUTE_MS
+        scan()
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+    }
+
+    /** Seam I3: changed once while it was read, it is read again in the same pass and stored complete then. */
+    @Test
+    fun a_file_changed_once_while_it_was_read_is_read_again() {
+        val f = file("Download/a.zip")
+        var changes = 1
+        engine.identityAfter = { f2 ->
+            val id = FakeQuarantineFs.identityOf(f2)!!
+            if (changes-- > 0) id.copy(ctimeNs = id.ctimeNs!! + 1) else id
+        }
+
+        scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
+    /** Seam I3: the `fstat` after the analysis could not be read: not verifiable, so never stored complete. */
+    @Test
+    fun a_file_whose_identity_cannot_be_read_after_it_is_never_complete() {
+        val f = file("Download/a.zip")
+        engine.noIdentityAfter = true
+
+        scan(f)
+
+        assertEquals(FileStatus.HASHED, row(f)?.status)
+        assertTrue(published.isEmpty())
     }
 
     @Test
