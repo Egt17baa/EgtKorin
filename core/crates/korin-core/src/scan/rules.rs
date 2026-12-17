@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::archive::{Entry, EntryNames, Limits, looks_like_zip, walk_bytes_named};
+use super::archive::{
+    Entry, EntryNames, Limits, contains_local_header, looks_like_zip, walk_bytes_named,
+};
 use super::axml::parse_axml;
 use super::dex::dex_types;
 use super::file::is_hash_only;
@@ -348,6 +350,11 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
     // A ZIP behind prepended data (found by its end record) is walked too
     // (Task 9 re-review o3); one that does not open leaves the report
     // incomplete.
+    if !looks_like_zip(bytes) && contains_local_header(bytes) {
+        // Audit M5: a ZIP that is not walked (its end record is not at the
+        // end) but that a reader may open by its local headers.
+        incomplete = true;
+    }
     if looks_like_zip(bytes) {
         let manifest_path = format!("{name}!/AndroidManifest.xml");
         let mut manifest: Option<Vec<u8>> = None;

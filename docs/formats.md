@@ -745,7 +745,12 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   (`embedded_executable`; en un APK de primer nivel ni PE ni `lib/<abi>/*.so`) y JavaScript en un PDF
   (`pdf_javascript`, sobre la entrada en memoria). Los motivos del recorrido pasan a `issues` con su
   código (`duplicates` del recorrido es aquí `duplicate_names`).
-- **ELF, PE y lo demás**: sin estructura que recorrer (salvo un ZIP detrás); ningún motivo.
+- **ELF, PE y lo demás**: sin estructura que recorrer (salvo un ZIP detrás); ningún motivo, salvo
+  que en sus bytes haya una cabecera local de ZIP verosímil (`PK\x03\x04`, versión ≤ 6.3, un método
+  conocido y un nombre de 1 a 4096 bytes): un ZIP cuyo registro de fin no está en los últimos 64 KiB
+  no se recorre, pero algún lector lo puede abrir por sus cabeceras locales, así que da `unreadable`
+  (auditoría M5). Lo mismo vale para una entrada que no se recorre como ZIP, y `korin scan` marca
+  `incomplete`. Se lee en bloques de 64 KiB con el plazo comprobado antes de cada uno.
 
 **APK de primer nivel.** `apk` lleva `package`, `permissions`, `accessibility_service` (un `service`
 cuyo `android:permission` es `BIND_ACCESSIBILITY_SERVICE`), `notification_listener`
@@ -1383,7 +1388,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `dex_too_large` | `scan::file` | Un DEX de más de 64 MiB, o más de 512 MiB de DEX en el archivo. |
 | `manifest` | `scan::file` | El manifiesto de un APK está repetido, es ilegible o está cortado, o no nombra paquete: sus datos son desconocidos. |
 | `launcher_unknown` | `scan::file` | El manifiesto de un APK se leyó entero, pero si la app muestra icono en el lanzador depende de algo que solo el dispositivo resuelve (una referencia, un `mimeGroup`, un `android:featureFlag`…): `launcher` es `null`, que no es «no oculta». |
-| `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, o cabeceras locales que no coinciden con el directorio central. |
+| `unreadable` | `scan::file` | Error de lectura, archivo más corto que su tamaño, comprimido o entrada ilegibles, cabeceras locales que no coinciden con el directorio central, o una cabecera local de ZIP en unos bytes que no se recorren como ZIP. |
 | `time_limit` | `scan::file` | Venció el plazo (60 s o el que dio la app); el análisis para. |
 | `findings_cap` | `scan::file` | Más de 1000 hallazgos: los demás se descartan. |
 | `result_limit` | respuesta del analizador (Tarea 11) | Algo no cabía en los topes de la respuesta o en sus 256 KiB: se acortaron rutas o se dejó fuera parte (ver «El codificador»). |

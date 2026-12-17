@@ -1236,6 +1236,71 @@ pub(crate) fn looks_like_zip(bytes: &[u8]) -> bool {
     bytes.starts_with(ZIP_MAGIC) || end_record_opens(bytes, 0, bytes.len() as u64, &mut has_sig_at)
 }
 
+/// Compression methods a local header may plausibly name (stored, deflate,
+/// deflate64, bzip2, LZMA, zstd, MP3, xz, AES).
+const LFH_METHODS: [u16; 9] = [0, 8, 9, 12, 14, 93, 94, 95, 99];
+
+/// Whether `b` starts with a plausible local file header: the signature, a
+/// "version needed" of at most 6.3, a known method and a name of 1 to 4096
+/// bytes. A stray `PK\3\4` in other data rarely passes.
+fn plausible_local_header(b: &[u8]) -> bool {
+    let Some(h) = b.get(..LFH_LEN as usize) else {
+        return false;
+    };
+    let u16_at = |o: usize| u16::from_le_bytes([h[o], h[o + 1]]);
+    h.starts_with(ZIP_MAGIC)
+        && u16_at(4) & 0xFF <= 63
+        && LFH_METHODS.contains(&u16_at(8))
+        && (1..=4096).contains(&u16_at(26))
+}
+
+/// Whether `bytes` hold a plausible local file header anywhere (audit M5):
+/// for bytes that are not walked as a ZIP, a ZIP some reader may still open
+/// (by its local headers) that was not read.
+pub(crate) fn contains_local_header(bytes: &[u8]) -> bool {
+    (0..bytes.len()).any(|i| bytes[i] == b'P' && plausible_local_header(&bytes[i..]))
+}
+
+/// [`contains_local_header`] on the `len` bytes of `r`, read in blocks of
+/// [`READ_BLOCK`] with `deadline` checked before each. A read error is
+/// [`WalkIssue::Unreadable`], the deadline [`WalkIssue::TimeLimit`].
+pub(crate) fn reader_contains_local_header<R: Read + Seek + ?Sized>(
+    r: &mut R,
+    len: u64,
+    deadline: &dyn Deadline,
+) -> Result<bool, WalkIssue> {
+    // Bytes carried to the next block, so a header split by its edge is seen.
+    let keep = LFH_LEN as usize - 1;
+    r.seek(SeekFrom::Start(0))
+        .map_err(|_| WalkIssue::Unreadable)?;
+    let mut buf: Vec<u8> = Vec::with_capacity(READ_BLOCK as usize + keep);
+    let mut left = len;
+    loop {
+        if deadline.expired() {
+            return Err(WalkIssue::TimeLimit);
+        }
+        let n = (&mut *r)
+            .take(READ_BLOCK.min(left))
+            .read_to_end(&mut buf)
+            .map_err(|_| WalkIssue::Unreadable)?;
+        left -= n as u64;
+        let end = left == 0 || n == 0;
+        // Positions before `decided` have every byte a header needs.
+        let decided = if end {
+            buf.len()
+        } else {
+            buf.len().saturating_sub(keep)
+        };
+        if (0..decided).any(|i| buf[i] == b'P' && plausible_local_header(&buf[i..])) {
+            return Ok(true);
+        }
+        if end {
+            return Ok(false);
+        }
+        buf.drain(..decided);
+    }
+}
+
 /// Whether the `len` bytes of `r` end with an end record that a ZIP reader
 /// may open (see [`end_record_opens`]); reads the last [`EOCD_WINDOW`]
 /// bytes and 4 bytes where a record says its directory is.
@@ -1463,6 +1528,11 @@ fn walk_level<R: Read + Seek>(r: &mut R, prefix: &str, depth: u32, st: &mut Stat
         }
         (st.visit)(&entry, &data, &names);
         let nested = looks_like_zip(&data);
+        if !nested && contains_local_header(&data) {
+            // Audit M5: a ZIP that is not walked (its end record is not at
+            // the end) but that a reader may open by its local headers.
+            st.walk.flag(WalkIssue::Unreadable);
+        }
         let path = entry.path.clone();
         st.walk.entries.push(entry);
         if nested {

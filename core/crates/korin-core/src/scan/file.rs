@@ -24,7 +24,8 @@ use std::time::{Duration, Instant};
 
 use super::app::{AppLimits, ScanIssue, file_trackers};
 use super::archive::{
-    Deadline, Limits, TopLevel, WalkIssue, reader_has_end_record, walk_zip_reader,
+    Deadline, Limits, TopLevel, WalkIssue, reader_contains_local_header, reader_has_end_record,
+    walk_zip_reader,
 };
 use super::axml::{ManifestInfo, parse_axml};
 use super::names::has_direction_controls;
@@ -560,6 +561,14 @@ impl Analysis {
             };
         if zip {
             self.walk(src, trackers, limits, clock);
+        } else if !self.format.is_hash_only() {
+            // Audit M5: a ZIP the walk does not find (its end record is not
+            // in the last 64 KiB) may still open by its local headers.
+            match reader_contains_local_header(src, src.len, clock) {
+                Ok(true) => self.issue(FileIssue::Unreadable),
+                Ok(false) => {}
+                Err(issue) => self.issue(FileIssue::of_walk(issue)),
+            }
         }
     }
 

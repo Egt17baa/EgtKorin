@@ -1996,3 +1996,38 @@ fn overlong_dex_descriptor_is_partial() {
     let a = analyze(&apk(&small_manifest(), &[("classes.dex", &d)]));
     assert!(a.issues.is_empty(), "{:?}", a.issues);
 }
+
+/// Audit M5: a ZIP behind other data whose end record is not in the last
+/// 64 KiB (more data follows it) is not walked: it is never `Other`
+/// complete but `unreadable`, top level or nested; `scan_bytes` says
+/// incomplete. Data with a stray `PK\3\4` that is no local header stays
+/// complete.
+#[test]
+fn zip_with_long_tail_is_never_complete() {
+    let payload = b"payload in a zip nobody walks (fabricated)".to_vec();
+    let z = stored(&[("p.bin", &payload)]);
+    let mut clean = noise(70 * 1024);
+    clean.retain(|&b| b != b'P');
+    let mut hidden = clean[..1000].to_vec();
+    hidden.extend_from_slice(&z);
+    hidden.extend_from_slice(&clean);
+    let a = analyze(&hidden);
+    assert!(has(&a, "unreadable"), "{:?} {:?}", a.format, a.issues);
+    let nested = stored(&[("f.bin", &hidden)]);
+    let a = analyze(&nested);
+    assert!(has(&a, "unreadable"), "nested: {:?}", a.issues);
+    let hashes = known(&[]);
+    let t = trackers();
+    for file in [&hidden, &nested] {
+        assert!(scan_bytes("f.bin", file, &scan_ctx(&hashes, &t)).incomplete);
+    }
+    // A stray signature that is not a plausible local header.
+    let mut stray = clean.clone();
+    stray.extend_from_slice(b"PK\x03\x04\xff\xff\xff\xff\xff\xff");
+    stray.extend_from_slice(&clean[..100]);
+    let a = analyze(&stray);
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+    assert!(!scan_bytes("f.bin", &stray, &scan_ctx(&hashes, &t)).incomplete);
+    let a = analyze(&clean);
+    assert_eq!((a.format, a.issues.is_empty()), (FileFormat::Other, true));
+}
