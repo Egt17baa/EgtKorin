@@ -631,6 +631,56 @@ class FileAlertsTest {
         }
     }
 
+    /**
+     * M-7: the alerts waiting for the system's list outlive the process. After a restart an alert still shown is
+     * confirmed without posting it again.
+     */
+    @Test
+    fun after_a_restart_a_waiting_alert_still_shown_is_not_posted_again() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
+
+        val restarted = FileAlerts(context, port)
+        assertEquals(Published.POSTED, restarted.publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
+    /**
+     * M-7: after a restart, a waiting alert that is no longer shown (swiped away or dropped, it cannot be told) is
+     * posted again at most once, silently.
+     */
+    @Test
+    fun after_a_restart_a_waiting_alert_gone_is_posted_again_once_and_silently() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        assertEquals(Published.NOTHING, FileAlerts(context, lagging { true }).publish(notMoved(path), null))
+        manager.cancel(tag, FileAlerts.ID)
+
+        val restarted = FileAlerts(context, port)
+        assertEquals(Published.POSTED, restarted.publish(notMoved(path), null))
+
+        assertEquals(2, notifies(tag))
+        val again = pathAlert(path)!!
+        assertNotNull(again.group)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, again.groupAlertBehavior)
+    }
+
+    /** M-7: an alert seen before the process died is not posted again after the restart. */
+    @Test
+    fun after_a_restart_an_alert_seen_before_is_not_posted_again() {
+        val path = "$DOWNLOAD/n.apk"
+        val tag = FileAlerts.pathTag(path)
+        val before = FileAlerts(context, lagging { true })
+        assertEquals(Published.NOTHING, before.publish(notMoved(path), null))
+        val shown = pathAlert(path)!!
+        manager.cancel(tag, FileAlerts.ID)
+        send(before, shown.deleteIntent)
+
+        assertEquals(Published.POSTED, FileAlerts(context, port).publish(notMoved(path), null))
+        assertEquals(1, notifies(tag))
+    }
+
     @Test
     fun sweep_without_permission_marks_nothing() {
         store(risk("$DOWNLOAD/r.pdf"))

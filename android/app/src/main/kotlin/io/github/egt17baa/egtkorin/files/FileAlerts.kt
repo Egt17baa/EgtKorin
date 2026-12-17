@@ -52,7 +52,8 @@ import java.util.concurrent.atomic.AtomicLong
  * - Notifications not allowed, or this channel off ([canPost]): nothing is posted, [Published.NOT_PERMITTED]. Every
  *   call is contained: a failure is logged ([Published.NOTHING]) and the queue goes on.
  * - [Published.POSTED] only once the alert is among the active notifications ([postOrConfirm]); one the system did not
- *   list is left unmarked, so the next sweep posts it again.
+ *   list is left unmarked, so the next sweep posts it again. An alert waiting for that list and read back after a
+ *   restart, when it is no longer shown, is posted again once, silently ([GROUP_SILENT], M-7).
  * - Android keeps about 50 notifications per app and drops the next ones without telling (D-4): at most
  *   [MAX_LIVE_RISK] risk alerts are live, an older one is folded into the summary's count, and before a «moved» or
  *   «not moved» alert the oldest risk alerts are folded until the app has fewer than [ROOM_AT] notifications.
@@ -75,13 +76,21 @@ class FileAlerts internal constructor(
     private val passSounded = ThreadLocal<AtomicBoolean?>()
     private val channelReady = AtomicBoolean(false)
 
-    /** Per tag, the alert posted but not listed yet by the system ([postOrConfirm]). */
-    private val pending = ConcurrentHashMap<String, Waiting>()
+    /**
+     * Per tag, the alert posted but not listed yet by the system ([postOrConfirm]). Kept on disk too (M-7), so a
+     * restart does not forget it; read back, an entry is [quiet][Waiting.quiet].
+     */
+    private val pending: ConcurrentHashMap<String, Waiting> by lazy { restored() }
+    private val waitingFile by lazy { ctx.getSharedPreferences(PENDING_FILE, Context.MODE_PRIVATE) }
 
-    /** An alert posted with [token] and not confirmed at once; [settled]: listed later, or seen by the user. */
+    /**
+     * An alert posted with [token] and not confirmed at once; [settled]: listed later, or seen by the user. [quiet]:
+     * read back after a restart, when it cannot be told whether the user swiped it away; posted again, it is silent.
+     */
     private data class Waiting(
         val token: String,
         val settled: Boolean = false,
+        val quiet: Boolean = false,
     )
 
     /** Risk alerts taken off the shade to keep room ([foldOldest]); the summary still counts them. */
@@ -160,7 +169,8 @@ class FileAlerts internal constructor(
         tag: String,
         token: String,
     ) {
-        pending.computeIfPresent(tag) { _, w -> if (w.token == token) w.copy(settled = true) else w }
+        val now = pending.computeIfPresent(tag) { _, w -> if (w.token == token) w.copy(settled = true) else w }
+        if (now?.token == token) keep(tag, now)
     }
 
     /** Cancels the alert of [tag] ([pathTag] or [quarantineTag]), and the summary below two risk alerts. */
@@ -185,7 +195,7 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postOrConfirm(tag, kind) { postRow(row, kind, tag, quiet) }
+                postOrConfirm(tag, kind) { silent -> postRow(row, kind, tag, quiet, silent) }
             }
         }
     }
@@ -203,7 +213,7 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postOrConfirm(tag, FileAlertKind.MOVED) { postHeld(q, tag) }
+                postOrConfirm(tag, FileAlertKind.MOVED) { silent -> postHeld(q, tag, silent) }
             }
         }
     }
@@ -223,23 +233,26 @@ class FileAlerts internal constructor(
     private fun postOrConfirm(
         tag: String,
         kind: FileAlertKind,
-        post: () -> String,
+        post: (silent: Boolean) -> String,
     ): Published {
-        val waiting = pending.remove(tag)?.takeIf { it.token.startsWith(kind.name + TOKEN_SEPARATOR) }
+        val waiting = forget(tag)?.takeIf { it.token.startsWith(kind.name + TOKEN_SEPARATOR) }
         val shown = waiting != null && (waiting.settled || isLive(tag, waiting.token))
+        val quiet = waiting?.quiet == true
         val live =
             shown ||
-                post().let { token ->
-                    isLive(tag, token).also { listed -> if (!listed) waitFor(tag, token) }
+                post(quiet).let { token ->
+                    isLive(tag, token).also { listed -> if (!listed) waitFor(tag, Waiting(token, quiet = quiet)) }
                 }
         return if (live) Published.POSTED else Published.NOTHING
     }
 
     private fun waitFor(
         tag: String,
-        token: String,
+        waiting: Waiting,
     ) {
-        pending[tag] = Waiting(token)
+        val token = waiting.token
+        pending[tag] = waiting
+        keep(tag, waiting)
         safeLog("file alert: not listed by the system yet, left pending")
         confirmLater(tag, token)
     }
@@ -257,6 +270,34 @@ class FileAlerts internal constructor(
                 if (listedNow(tag, token)) seen(tag, token)
             }
         }
+    }
+
+    /** Drops the waiting alert of [tag], on disk too; returns it. */
+    private fun forget(tag: String): Waiting? = pending.remove(tag)?.also { keep(tag, null) }
+
+    /** Writes [waiting] of [tag] to disk ([PENDING_FILE]), or removes it when null; a failure is logged. */
+    private fun keep(
+        tag: String,
+        waiting: Waiting?,
+    ) {
+        contained("keep pending") {
+            val edit = waitingFile.edit()
+            val value = waiting?.let { it.token + if (it.settled) SEEN else "" }
+            if (value == null) edit.remove(tag) else edit.putString(tag, value)
+            edit.apply()
+        }
+    }
+
+    /** The waiting alerts read back from disk, all [quiet][Waiting.quiet]; an unreadable file is none. */
+    private fun restored(): ConcurrentHashMap<String, Waiting> {
+        val map = ConcurrentHashMap<String, Waiting>()
+        contained("restore pending") {
+            for ((tag, value) in waitingFile.all) {
+                val text = (value as? String)?.takeIf { isTag(tag) } ?: continue
+                map[tag] = Waiting(text.removeSuffix(SEEN), settled = text.endsWith(SEEN), quiet = true)
+            }
+        }
+        return map
     }
 
     private fun stillWaiting(
@@ -296,12 +337,13 @@ class FileAlerts internal constructor(
         builder.setDeleteIntent(FileIntents.seen(ctx, tag, token))
     }
 
-    /** Posts [row]'s alert of [kind]; returns the token it carries. */
+    /** Posts [row]'s alert of [kind], [silent] when it is posted again after a restart (M-7); returns its token. */
     private fun postRow(
         row: FileScanResultEntity,
         kind: FileAlertKind,
         tag: String,
         quiet: Boolean,
+        silent: Boolean,
     ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val file = File(row.path)
@@ -316,14 +358,17 @@ class FileAlerts internal constructor(
                 .body(ctx.getString(R.string.files_alert_risk_text))
                 .setGroup(GROUP_RISK)
             val sounded = passSounded.get()
-            if (quiet || (sounded != null && !sounded.compareAndSet(false, true))) {
+            val muted = quiet || silent
+            if (muted || (sounded != null && !sounded.compareAndSet(false, true))) {
                 builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
             }
             row.sha256?.let { sha ->
                 builder.addAction(action(R.string.files_alert_quarantine, FileIntents.move(ctx, row.path, sha, token)))
             }
         } else {
-            // NOT_MOVED: a known match whose move failed, with its reason; never grouped, never muted.
+            // NOT_MOVED: a known match whose move failed, with its reason; never grouped, never muted but when posted
+            // again after a restart (M-7).
+            if (silent) builder.silentAlone()
             builder
                 .setContentTitle(ctx.getString(R.string.files_alert_not_moved_title, name))
                 .body(ctx.getString(moveFailureText(row.moveFailure ?: MoveFailure.OTHER)))
@@ -342,10 +387,11 @@ class FileAlerts internal constructor(
         return token
     }
 
-    /** Posts [q]'s «moved» alert; returns the token it carries. */
+    /** Posts [q]'s «moved» alert, [silent] as for [postRow]; returns the token it carries. */
     private fun postHeld(
         q: QuarantineEntity,
         tag: String,
+        silent: Boolean,
     ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val token = newToken(FileAlertKind.MOVED)
@@ -359,6 +405,7 @@ class FileAlerts internal constructor(
                 .addAction(action(R.string.files_alert_delete, FileIntents.delete(ctx, q.id, token)))
                 .addAction(action(R.string.files_alert_details, details))
         folderOf(q.originalDir)?.let(builder::setSubText)
+        if (silent) builder.silentAlone()
         stamp(builder, tag, token)
         contained("room") { makeRoom(tag) }
         posted(tag, risk = false)
@@ -369,7 +416,7 @@ class FileAlerts internal constructor(
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(tag: String) {
-        pending.remove(tag)
+        forget(tag)
         folded.remove(tag)
         riskOrder.remove(tag)
         port.cancel(tag, ID)
@@ -457,6 +504,13 @@ class FileAlerts internal constructor(
             .setContentText(ctx.getString(R.string.files_alert_public))
             .build()
 
+    /**
+     * Silent (M-7): Android mutes a group child whose group alerts by its summary; [GROUP_SILENT] has no summary, so
+     * the alert is shown alone, without sound.
+     */
+    private fun Notification.Builder.silentAlone(): Notification.Builder =
+        setGroup(GROUP_SILENT).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+
     private fun Notification.Builder.body(text: String): Notification.Builder =
         setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
 
@@ -492,6 +546,9 @@ class FileAlerts internal constructor(
         const val SUMMARY_ID = 0x210001
         const val GROUP_RISK = "file_alerts_risk"
 
+        /** The group of a «moved» or «not moved» alert posted again silently after a restart (M-7). */
+        const val GROUP_SILENT = "file_alerts_silent"
+
         /** Risk alerts shown one by one at most; the rest only in the summary's count (D-4). */
         const val MAX_LIVE_RISK = 5
 
@@ -501,6 +558,10 @@ class FileAlerts internal constructor(
         /** The extra that tells one posted alert from another of the same tag: its kind and a fresh id. */
         private const val EXTRA_POST = "io.github.egt17baa.egtkorin.file_alert_post"
         private const val TOKEN_SEPARATOR = ":"
+
+        /** The waiting alerts kept on disk (M-7): tag → token, with [SEEN] once listed or seen. */
+        private const val PENDING_FILE = "file_alerts_pending"
+        private const val SEEN = "|seen"
 
         /** When a pending alert is looked for again, off the queue's path: about 0.3 s, 1 s and 3 s after `notify`. */
         private val CONFIRM_STEPS_MS = longArrayOf(300, 700, 2_000)
