@@ -1745,6 +1745,28 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     `app_alerts_high`); el paquete recién publicado o cancelado se cuenta por lo que se acaba de hacer, no por la
     lista (que puede no reflejarlo aún). Menos de dos ⇒ se cancela. Si la lista no se puede leer, se registra y no
     cambia nada. Coste aceptado: en una ejecución con varios riesgos altos solo suena uno.
+  - **Confirmar que se vio** (revisiones andc N1 y m1–m5). Android puede quitar un aviso sin decírselo a la app: por
+    el límite de avisos por app, al forzar la detención o al bloquear el canal. Por eso un aviso solo cuenta como
+    publicado cuando se cumple una de estas condiciones:
+    - el sistema lo lista (`activeNotifications`), al momento o en los reintentos fuera del análisis (a los 0,1, 0,3,
+      0,8 y 2 s);
+    - el usuario lo toca (`MainActivity` recibe su token);
+    - el usuario lo descarta (intent de borrado).
+
+    Mientras no se cumple ninguna, queda pendiente en `app_alerts_pending`, en disco y escrito antes de `notify`. Lo
+    que se lee y se escribe ahí pasa por un único cerrojo del proceso. El token de cada aviso lleva el tipo, un resumen
+    de la evidencia (los hashes conocidos o la firma y los motivos) y un id. Una evidencia nueva es siempre un aviso
+    nuevo, que suena aunque siga a la vista otro anterior del mismo tipo.
+
+    Un aviso pendiente que ya no está se vuelve a publicar. Si es de riesgo alto, en silencio. Si es de malware
+    conocido, suena como mucho tres veces más (seguramente nadie lo vio) y después, en silencio. Mientras está a la
+    vista, ningún aviso vuelve a sonar (`setOnlyAlertOnce`).
+
+    **Riesgo residual (m5)**: Android también envía el intent de borrado cuando cancela el aviso una app con acceso a
+    notificaciones, y puede ser la propia app maliciosa. Ese aviso cuenta como visto sin que el usuario lo haya visto.
+    No se cambia el código porque una app así puede quitar cualquier aviso, se haga como se haga. La app sigue
+    marcada como malware conocido dentro de EgtKorin y el escudo sigue en rojo, así que el hallazgo no se pierde; solo
+    se pierde la notificación. Además, «acceso a notificaciones activo» es uno de los motivos de riesgo.
   - **Textos**. Coincidencia con malware conocido: título «Coincidencia con malware conocido: <app>» y la frase fija
     «Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET y Cisco
     Talos)» y, en una segunda línea, «Paquete: <nombre>» tal como lo da el sistema (nunca por `AlertPolicy.label`), sin
