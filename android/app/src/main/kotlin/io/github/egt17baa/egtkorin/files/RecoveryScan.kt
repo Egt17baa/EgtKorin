@@ -13,6 +13,8 @@ import java.io.File
 data class RecoveryResult(
     val queued: Int,
     val forgotten: Int,
+    /** Paths to scan the queue could not take now (too many waiting): a later recovery offers them again. */
+    val refused: Int = 0,
 )
 
 /** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
@@ -56,6 +58,7 @@ class RecoveryScan(
         val startedAt = clock()
         val listAt = contained("list date") { hashesListAt() }
         var queued = 0
+        var refused = 0
         var forgotten = 0
         for (root in roots()) {
             val listings = HashMap<File, List<String>?>()
@@ -64,11 +67,15 @@ class RecoveryScan(
             val seen = HashSet<String>()
             for (file in files(root, listed)) {
                 seen += file.path
-                if (needsScan(file, listAt) && queue.offer(file.path)) queued++
+                when {
+                    !needsScan(file, listAt) -> Unit
+                    queue.offer(file.path) -> queued++
+                    else -> refused++
+                }
             }
             forgotten += forget(root, seen, startedAt)
         }
-        return RecoveryResult(queued, forgotten)
+        return RecoveryResult(queued, forgotten, refused)
     }
 
     /** The regular files under [root] down to its depth: names a listing gives that are not folders and stat. */

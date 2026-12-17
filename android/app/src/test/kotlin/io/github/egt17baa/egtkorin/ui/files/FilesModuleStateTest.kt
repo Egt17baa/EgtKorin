@@ -239,6 +239,26 @@ class FilesModuleStateTest {
         )
     }
 
+    /**
+     * Audit D-1: an offer the queue refused (its backlog full), or a long backlog, is never «Tiempo real»: the card and
+     * the watch line say the watch is delayed, with the files waiting. A short backlog is still real time.
+     */
+    @Test
+    fun refused_offer_or_long_backlog_is_delayed_not_realtime() {
+        val behind = FILES_PROTECTING.copy(watchBehind = true, queued = 3)
+        val backlog = FILES_PROTECTING.copy(queued = FILES_DELAY_SHOWN)
+        val short = FILES_PROTECTING.copy(queued = FILES_DELAY_SHOWN - 1)
+
+        assertEquals(R.string.files_card_delayed, filesCardText(behind))
+        assertEquals(R.string.files_card_delayed, filesCardText(backlog))
+        assertEquals(R.string.files_card_realtime, filesCardText(short))
+        assertTrue(behind.watchDelayed)
+        assertTrue(backlog.watchDelayed)
+        assertFalse(short.watchDelayed)
+        assertFalse(FILES_PROTECTING.copy(watch = WatchMode.PERIODIC, watchBehind = true).watchDelayed)
+        assertEquals(R.string.files_card_partial, filesCardText(FILES_PROTECTING.copy(watch = WatchMode.PARTIAL)))
+    }
+
     // CRY-025 (final review m3): no «cada 15 minutos» unless the 15-minute check is known to be enqueued.
     @Test
     fun unscheduled_watch_never_claims_the_15_minute_check() {

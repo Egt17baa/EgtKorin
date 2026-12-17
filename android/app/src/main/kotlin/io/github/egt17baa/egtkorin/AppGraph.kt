@@ -539,6 +539,7 @@ class AppGraph(
             watch = fileWatch.mode,
             stoppedReason = fileWatch.stoppedReason,
             coverage = fileWatch.coverage,
+            queued = fileQueue.waiting,
             progress = fileQueue.progress,
             fullRunning = FileScanScheduler.fullRunning(appContext),
             analyzerUnstable = fileQueue.analyzerUnstable,

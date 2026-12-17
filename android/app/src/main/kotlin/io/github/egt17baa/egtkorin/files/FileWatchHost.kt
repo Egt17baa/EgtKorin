@@ -12,6 +12,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -55,7 +57,11 @@ class FileWatchHost(
         return coverage
     }
 
-    override val changes: Flow<WatchCoverage> get() = watcher.live
+    private val behindState = MutableStateFlow(false)
+    private var refusals = 0L
+
+    /** The watchers' coverage, and whether an offer the queue refused waits for a recovery scan (audit D-1). */
+    override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
 
     override fun refresh() {
         contained("watch refresh") { watcher.refresh() }
@@ -70,7 +76,11 @@ class FileWatchHost(
 
     /** A stable file from the [debouncer]: to the queue, or, if it cannot take it now, a recovery scan later. */
     fun offer(file: File) {
-        if (!queue.offer(file.path)) requestRecovery()
+        if (queue.offer(file.path)) return
+        // Not taken: the watch is behind (shown, never «Tiempo real») until a recovery offers it again (audit D-1).
+        synchronized(lock) { refusals++ }
+        behindState.value = true
+        requestRecovery()
     }
 
     /** A recovery scan soon; one already waiting or running takes this request too. */
@@ -93,7 +103,12 @@ class FileWatchHost(
             synchronized(lock) { again = false }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
-            contained("recovery") { recovery.run() }
+            val before = synchronized(lock) { refusals }
+            val result = contained("recovery") { recovery.run() }
+            // Caught up only when this pass offered everything and nothing was refused meanwhile.
+            if (result != null && result.refused == 0 && synchronized(lock) { refusals } == before) {
+                behindState.value = false
+            }
         } while (synchronized(lock) { again })
     }
 

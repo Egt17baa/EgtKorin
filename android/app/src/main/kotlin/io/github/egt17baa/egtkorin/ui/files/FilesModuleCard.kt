@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -160,7 +161,13 @@ private fun AccessAndWatch(
     if (files.realtimeAvailable) {
         SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
     }
-    Text(stringResource(R.string.files_watch_now, stringResource(watchText(files))), color = text, style = style)
+    val now =
+        if (files.watchDelayed) {
+            pluralStringResource(R.plurals.files_watch_delayed, files.queued, files.queued)
+        } else {
+            stringResource(watchText(files))
+        }
+    Text(stringResource(R.string.files_watch_now, now), color = text, style = style)
     val watching = files.watch == WatchMode.REALTIME || files.watch == WatchMode.PARTIAL
     if (watching && files.folders.isNotEmpty()) {
         val names =

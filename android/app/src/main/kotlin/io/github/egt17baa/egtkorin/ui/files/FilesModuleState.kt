@@ -120,7 +120,20 @@ data class FilesModuleState(
     val hashed: Int = 0,
     /** Rows whose analysis says the engine or the analyzer could not run, or that no hash list was there. */
     val unanswered: Int = 0,
+    /** Offered files waiting for the queue (`FileScanQueue.waiting`). */
+    val queued: Int = 0,
+    /** The queue refused an offer, and no recovery scan has offered everything again since. */
+    val watchBehind: Boolean = false,
 ) {
+    /**
+     * A running watch is behind (audit D-1): the queue refused an offer, or [FILES_DELAY_SHOWN] files or more wait.
+     * Then it is never shown as «Tiempo real», but as delayed, with the files waiting.
+     */
+    val watchDelayed: Boolean
+        get() =
+            (watch == WatchMode.REALTIME || watch == WatchMode.PARTIAL) &&
+                (watchBehind || queued >= FILES_DELAY_SHOWN)
+
     /**
      * The module backs «Estás protegido» (spec §5.10, [S14]): on, with the permission read as granted, its first full
      * pass that went through everything done, and its state readable. The 15-minute check is protection too, so a
@@ -176,6 +189,7 @@ fun filesCardText(files: FilesModuleState): Int =
         files.accessUnknown -> R.string.files_access_unknown
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
+        files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
         files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
@@ -193,6 +207,9 @@ fun watchStoppedText(reason: String?): Int =
     } else {
         R.string.files_watch_stopped_periodic_on_no_cause
     }
+
+/** From this many files waiting, a running watch is shown as delayed (audit D-1). */
+const val FILES_DELAY_SHOWN = 100
 
 /** [S23]: the file module's gaps say `files_gap_*`. */
 fun filesGapText(gap: FilesGap): Int =
@@ -247,6 +264,8 @@ class FilesSources(
     val watch: Flow<WatchMode> = flowOf(WatchMode.PERIODIC),
     val stoppedReason: Flow<String?> = flowOf(null),
     val coverage: Flow<WatchCoverage> = flowOf(WatchCoverage(emptyList(), emptyList())),
+    /** `FileScanQueue.waiting`: offered files waiting for the queue. */
+    val queued: Flow<Int> = flowOf(0),
     val progress: Flow<FileScanProgress> = flowOf(FileScanProgress.IDLE),
     val fullRunning: Flow<Boolean> = flowOf(false),
     val analyzerUnstable: Flow<Boolean> = flowOf(false),
@@ -357,13 +376,15 @@ private fun CoroutineScope.followReads(
             }
     }
     launch {
-        combine(sources.watch, sources.stoppedReason, sources.coverage) { mode, reason, coverage ->
+        combine(sources.watch, sources.stoppedReason, sources.coverage, sources.queued) { mode, reason, coverage, n ->
             { s: FilesModuleState ->
                 s.copy(
                     watch = mode,
                     watchStoppedReason = reason,
                     folders = coverage.watched.map { it.path },
                     overflowFolders = coverage.overflow.size,
+                    watchBehind = coverage.behind,
+                    queued = n,
                 )
             }
         }.retryWithBackoff { e ->

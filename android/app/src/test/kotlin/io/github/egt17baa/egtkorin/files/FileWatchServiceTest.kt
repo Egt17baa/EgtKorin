@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -201,6 +202,59 @@ class FileWatchServiceTest {
             advanceTimeBy(QUIET_MS * 5)
             runCurrent()
             assertFalse(late.path in offered)
+            scope.cancel()
+        }
+
+    /**
+     * Audit D-1: an offer the queue refused leaves the watch behind (shown, never «Tiempo real») until a recovery scan
+     * has offered everything again without a refusal.
+     */
+    @Test
+    fun refused_offer_leaves_the_watch_behind_until_a_recovery_takes_it() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+            val offered = mutableListOf<String>()
+            var accepts = true
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val access = StorageAccess { true }
+            val host =
+                FileWatchHost.create(
+                    roots = listOf(WatchedRoot(download, 2)),
+                    access = access,
+                    queue = { path -> accepts.also { if (it) offered += path } },
+                    recovery = { offers -> recoveryOver(download, offers, access) },
+                    resolver = app.contentResolver,
+                    handler = Handler(Looper.getMainLooper()),
+                    parent = scope,
+                    observerFactory = { dir, onEvent ->
+                        observers[dir] = onEvent
+                        Stoppable {}
+                    },
+                    stamp = ::stampOf,
+                    quietMs = QUIET_MS,
+                )
+            host.start()
+            runCurrent()
+            val seen = mutableListOf<WatchCoverage>()
+            val following = scope.launch { host.changes.collect { seen += it } }
+            runCurrent()
+            assertFalse(seen.last().behind)
+
+            accepts = false
+            val payload = File(download, "payload.apk").apply { writeText("refused") }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, payload.name)
+            advanceTimeBy(QUIET_MS * 2 + QUIET_MS / 2)
+            runCurrent()
+            assertTrue("a refused offer is not shown", seen.last().behind)
+
+            accepts = true
+            advanceTimeBy(QUIET_MS * 60)
+            runCurrent()
+            assertTrue(payload.path in offered)
+            assertFalse(seen.last().behind)
+            following.cancel()
+            host.stop()
             scope.cancel()
         }
 

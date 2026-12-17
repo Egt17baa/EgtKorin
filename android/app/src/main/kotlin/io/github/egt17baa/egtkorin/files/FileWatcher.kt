@@ -23,6 +23,7 @@ data class WatchCoverage(
     val watched: List<File>,
     val overflow: List<File>,
     val missing: List<File> = emptyList(),
+    val behind: Boolean = false,
 ) {
     /** Everything the watch should cover is watched: only then is it «Tiempo real». */
     val complete: Boolean get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty()
