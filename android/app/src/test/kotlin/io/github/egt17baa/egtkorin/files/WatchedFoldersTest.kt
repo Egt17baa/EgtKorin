@@ -43,13 +43,14 @@ class WatchedFoldersTest {
             )
         val all = WatchedFolders.roots(primary) { true }
         assertEquals(listOf(WatchedRoot(download, 2)) + folders.map { WatchedRoot(File(primary, it), 0) }, all)
-        assertEquals(all, WatchedFolders.expected(primary) { true })
+        assertEquals(all, WatchedFolders.required(primary) + WatchedFolders.messaging(primary) { true })
 
         val only = File(primary, folders[4])
         val some = WatchedFolders.roots(primary) { it == download || it == only }
         assertEquals(listOf(WatchedRoot(download, 2), WatchedRoot(only, 0)), some)
-        // Download is expected there or not; a messaging folder only when it is there.
-        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.expected(primary) { false })
+        // Download is required there or not; a messaging folder only when it is there.
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.required(primary))
+        assertEquals(emptyList<WatchedRoot>(), WatchedFolders.messaging(primary) { false })
     }
 
     /**
@@ -60,10 +61,11 @@ class WatchedFoldersTest {
     fun the_watch_expects_download_even_when_it_is_not_there() {
         val signal = "Signal/Documents"
 
-        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.expected(primary, { false }, listOf(signal)))
+        assertEquals(listOf(WatchedRoot(download, 2)), WatchedFolders.required(primary))
+        assertEquals(emptyList<WatchedRoot>(), WatchedFolders.messaging(primary, { false }, listOf(signal)))
         assertEquals(
-            listOf(WatchedRoot(download, 2), WatchedRoot(File(primary, signal), 0)),
-            WatchedFolders.expected(primary, { true }, listOf(signal)),
+            listOf(WatchedRoot(File(primary, signal), 0)),
+            WatchedFolders.messaging(primary, { true }, listOf(signal)),
         )
     }
 }

@@ -52,8 +52,9 @@ data class WatchCoverage(
  *
  * Audit C-1: a watch ends with its folder. A watched folder deleted or renamed (`DELETE_SELF`, `MOVE_SELF`), or seen
  * deleted or moved away by its parent (`DELETE`, `MOVED_FROM`), leaves the coverage with its subfolders; a folder
- * created or moved in at a watched path replaces the old watch. A root that is gone, or not there at [start], is
- * [WatchCoverage.missing] until a [refresh] finds it again. [live] follows every change; [onOverflow] asks for a
+ * created or moved in at a watched path replaces the old watch. A required root ([roots]) that is gone, or not there
+ * at [start], is [WatchCoverage.missing] until a [refresh] finds it again; the [optionalRoots] are read again at every
+ * walk and watched while they exist (review NR3-1). [live] follows every change; [onOverflow] asks for a
  * recovery scan whenever something may have been missed.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // One function per step; every seam injected for tests.
@@ -69,8 +70,16 @@ class FileWatcher(
     private val maxOverflow: Int = MAX_OVERFLOW,
     private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    private val optionalRoots: () -> List<WatchedRoot> = { emptyList() },
 ) {
     private val lock = Any()
+
+    /**
+     * The roots of the last walk (review NR3-1): the required [roots] and the [optionalRoots] that were there. Written
+     * by each walk; read by [rank] and [lost].
+     */
+    @Volatile
+    private var rootsNow: List<WatchedRoot> = roots
     private val watched = LinkedHashMap<File, Stoppable>()
     private val overflow = LinkedHashSet<File>()
     private val missing = LinkedHashSet<File>()
@@ -145,14 +154,20 @@ class FileWatcher(
     }
 
     private fun walkAll() {
-        // A watched folder that is no longer there lost its watch, whether or not its end was seen.
+        val now = currentRoots()
+        rootsNow = now
+        // A watched folder that is no longer there, or under no root of now (a messaging root gone), lost its watch,
+        // whether or not its end was seen.
         val watchedNow = synchronized(lock) { watched.keys.toList() }
-        watchedNow.filterNot(::isFolder).forEach { lost(it, publish = false) }
+        watchedNow.filterNot { isFolder(it) && now.any { r -> under(r.dir, it) } }.forEach { lost(it, publish = false) }
         // An overflow folder that is gone is no longer left out of the watch (review m3).
-        val goneOver = synchronized(lock) { overflow.toList() }.filterNot(::isFolder).toSet()
+        val goneOver =
+            synchronized(lock) { overflow.toList() }
+                .filterNot { isFolder(it) && now.any { r -> under(r.dir, it) } }
+                .toSet()
         if (goneOver.isNotEmpty()) synchronized(lock) { overflow.removeAll(goneOver) }
         val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
-        for (root in roots) {
+        for (root in now) {
             if (!isFolder(root.dir)) {
                 lost(root.dir, publish = false)
                 continue
@@ -170,6 +185,30 @@ class FileWatcher(
                 if (add(root, dir, depth, replace = false, rank = r)) relist(root, dir, depth, known)
             }
     }
+
+    /**
+     * The roots as they are now (review NR3-1, director decisions-7 §15.1): the required [roots] (`Download`, missing
+     * while it is gone) and the [optionalRoots] that exist now (the messaging folders, read again at every walk: one
+     * that appears is watched, one that is gone is not missing). A list that cannot be read is a drop, and the last one
+     * read stands meanwhile.
+     */
+    @Suppress("TooGenericExceptionCaught") // An unreadable list is a gap, never a stop.
+    private fun currentRoots(): List<WatchedRoot> {
+        val optional =
+            try {
+                optionalRoots()
+            } catch (e: RuntimeException) {
+                safeLog("file watch: the messaging folders could not be read", e)
+                synchronized(lock) { drop() }
+                rootsNow.filterNot { r -> roots.any { it.dir == r.dir } }
+            }
+        return (roots + optional.filterNot { o -> roots.any { it.dir == o.dir } }).distinctBy { it.dir }
+    }
+
+    private fun under(
+        root: File,
+        dir: File,
+    ): Boolean = dir == root || dir.path.startsWith(root.path.trimEnd('/') + "/")
 
     /**
      * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
@@ -371,14 +410,14 @@ class FileWatcher(
      */
     private fun rank(dir: File): Int =
         when {
-            roots.any { it.dir == dir } -> RANK_ROOT
+            rootsNow.any { it.dir == dir } -> RANK_ROOT
             known(dir) -> RANK_KNOWN
             dir.list()?.isNotEmpty() == true -> RANK_IN_USE
             else -> RANK_EMPTY
         }
 
     private fun known(dir: File): Boolean =
-        roots.any { root ->
+        rootsNow.any { root ->
             WatchedFolders.KNOWN_SUBFOLDERS.any { name ->
                 val k = File(root.dir, name)
                 dir == k || dir.path.startsWith(k.path + "/")
@@ -453,6 +492,7 @@ class FileWatcher(
             synchronized(lock) {
                 val gone = watched.keys.filter(under)
                 overflow.removeAll(under)
+                // Only a required root is missing when gone; a messaging root gone is no gap (review NR3-1).
                 if (roots.any { it.dir == dir }) missing += dir
                 gone.mapNotNull { watched.remove(it) }
             }

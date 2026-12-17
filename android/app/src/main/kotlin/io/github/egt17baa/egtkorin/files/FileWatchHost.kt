@@ -203,8 +203,9 @@ class FileWatchHost(
         const val MAX_BACKOFF_MS = 300_000L
 
         /**
-         * A host over [roots] with its parts wired: the [FileWatcher] ([observerFactory]: `FileObserver` on the device)
-         * hands written files to a [Debouncer] ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
+         * A host over [roots] (required) and the [optionalRoots] of each walk (review NR3-1) with its parts wired: the
+         * [FileWatcher] ([observerFactory]: `FileObserver` on the device) hands written files to a [Debouncer]
+         * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
          * [queue]. Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
          * true in the app; the emulator tests turn one off to measure the other alone.
@@ -225,6 +226,7 @@ class FileWatchHost(
             fileObserver: Boolean = true,
             mediaStore: Boolean = true,
             elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+            optionalRoots: () -> List<WatchedRoot> = { emptyList() },
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -242,6 +244,7 @@ class FileWatchHost(
                     handOff = { block -> scope.launch { block() } },
                     onOverflow = { host.requestRecovery(CAUSE_WATCHER) },
                     elapsedMs = elapsedMs,
+                    optionalRoots = optionalRoots,
                 )
             val observer =
                 DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }

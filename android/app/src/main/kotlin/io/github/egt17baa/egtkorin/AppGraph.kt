@@ -618,9 +618,9 @@ class AppGraph(
     private fun watchRoots(): List<WatchedRoot> =
         WatchedFolders.roots(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
 
-    /** What a watch expects: `Download` whether or not it is there, and the readable messaging folders. */
-    private fun expectedWatchRoots(): List<WatchedRoot> =
-        WatchedFolders.expected(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
+    /** The readable messaging folders of now: the watch reads them again at every walk (review NR3-1). */
+    private fun messagingWatchRoots(): List<WatchedRoot> =
+        WatchedFolders.messaging(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
 
     /** A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock. */
     private fun recoveryScan(offers: FileOffers): RecoveryScan =
@@ -638,8 +638,10 @@ class AppGraph(
     /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */
     private fun newWatchHost(): FileWatchHost =
         FileWatchHost.create(
-            // `Download` whether or not it is there now: not there, it is missing until it is (audit C-2).
-            roots = expectedWatchRoots(),
+            // `Download` whether or not it is there now: not there, it is missing until it is (audit C-2). The
+            // messaging folders are read again at every walk, never fixed at the start (review NR3-1, §15.1).
+            roots = WatchedFolders.required(Environment.getExternalStorageDirectory()),
+            optionalRoots = ::messagingWatchRoots,
             access = StorageAccess { storageAccess.check() },
             queue = fileQueue,
             recovery = ::recoveryScan,
