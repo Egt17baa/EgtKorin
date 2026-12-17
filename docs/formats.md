@@ -1121,7 +1121,11 @@ cola; `max` negativo: `max must not be negative`), los más antiguos primero:
 
 `t` en milisegundos Unix; `category` `ads|trackers|phishing|malware`; `src` y `dst` como
 `ip:puerto` (IPv6 entre corchetes); `dropped` cuenta los eventos descartados por cola llena desde
-la llamada anterior.
+la llamada anterior. Con la cola llena se descarta el evento `ads` o `trackers` más antiguo, nunca uno
+de `malware` o `phishing` mientras quede alguno de esos (revisión andc M2: una avalancha de anuncios
+no se lleva un aviso de peligro antes de que la app lo lea); si solo hay de peligro, un evento nuevo
+de `ads`/`trackers` es el que se descarta, y uno nuevo de peligro descarta el de peligro más antiguo.
+El orden de los que quedan se conserva. El formato de la respuesta no cambia.
 
 `nativeValidateListFile(kind, path)` carga el fichero (ruta absoluta, como mucho 64 MiB) igual que
 el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conjunto KHS1
