@@ -2064,6 +2064,9 @@ fn text_that_starts_like_a_short_magic_stays_complete() {
         b"q\xc7 not a cpio header, only text after two odd bytes, long enough\n",
         b"LZIP is just a name in this line of a perfectly plain text file\n",
         b"xar! said the pirate, and the text went on for a while longer\n",
+        b"ANDROID is spelled in capitals here, and then comes more text\n",
+        b"ZOO keepers wrote this line, and it is only plain text, really\n",
+        b"SIT! said the trainer to the dog, which sat down on the grass\n",
     ] {
         let a = analyze(text);
         assert!(
@@ -2095,6 +2098,26 @@ fn unopened_containers_are_partial() {
     iso[0x8001..0x8006].copy_from_slice(b"CD001");
     let mut udf = vec![0u8; 0x8800];
     udf[0x8001..0x8006].copy_from_slice(b"BEA01");
+    // Review N4: formats whose signature is past the start or at the end.
+    let mut zoo = b"ZOO 2.10 Archive.\x1a\x00\x00".to_vec();
+    zoo.extend_from_slice(&0xFDC4_A7DCu32.to_le_bytes());
+    zoo.extend_from_slice(&[0x41; 64]);
+    let mut ext4 = vec![0u8; 2048];
+    ext4[0x438..0x43a].copy_from_slice(&0xEF53u16.to_le_bytes());
+    ext4[0x418..0x41c].copy_from_slice(&2u32.to_le_bytes());
+    let mut erofs = vec![0u8; 2048];
+    erofs[1024..1028].copy_from_slice(&0xE0F5_E1E2u32.to_le_bytes());
+    let mut f2fs = vec![0u8; 2048];
+    f2fs[1024..1028].copy_from_slice(&0xF2F5_2010u32.to_le_bytes());
+    let trailer = |magic: &[u8], rest: &[u8]| {
+        let mut v = vec![0x41u8; 8192];
+        let at = v.len() - 512;
+        v[at..at + magic.len()].copy_from_slice(magic);
+        v[at + magic.len()..at + magic.len() + rest.len()].copy_from_slice(rest);
+        v
+    };
+    let vhd_fixed = trailer(b"conectix", b"\x00\x00\x00\x02\x00\x01\x00\x00");
+    let dmg = trailer(b"koly", b"\x00\x00\x00\x04\x00\x00\x02\x00");
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("a.bz2", pad(b"BZh91AY&SY")),
         ("a.xz", pad(b"\xfd7zXZ\x00")),
@@ -2125,6 +2148,34 @@ fn unopened_containers_are_partial() {
         ("a.tar", v7_tar("payload.apk")),
         ("a.iso", iso),
         ("a.udf", udf),
+        ("a.lzo", pad(b"\x89LZO\x00\r\n\x1a\n")),
+        ("a.sz", pad(b"\xff\x06\x00\x00sNaPpY")),
+        ("a.zpaq", pad(b"zPQ\x01\x01")),
+        ("a.zoo", zoo),
+        ("a.arc", pad(b"\x1a\x08PAYLOAD.APK\x00\x00")),
+        ("a.sit", pad(b"SIT!\x00\x00\x00\x00\x00\x00rLau")),
+        ("b.sit", pad(b"StuffIt (c)1997-")),
+        ("a.qcow2", pad(b"QFI\xfb\x00\x00\x00\x03")),
+        ("a.vhd", vhd_fixed),
+        ("b.vhd", pad(b"conectix\x00\x00\x00\x02\x00\x01\x00\x00")),
+        ("a.vhdx", pad(b"vhdxfile")),
+        ("a.vmdk", pad(b"KDMV\x01\x00\x00\x00")),
+        ("a.ext4", ext4),
+        ("a.erofs", erofs),
+        ("a.f2fs", f2fs),
+        (
+            "a.cramfs",
+            pad(
+                b"\x45\x3d\xcd\x28\x00\x10\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00Compressed ROMFS",
+            ),
+        ),
+        ("a.romfs", pad(b"-rom1fs-")),
+        ("a.simg", pad(b"\x3a\xff\x26\xed\x01\x00\x00\x00")),
+        ("boot.img", pad(b"ANDROID!")),
+        ("vendor_boot.img", pad(b"VNDRBOOT")),
+        ("payload.bin", pad(b"CrAU\x00\x00\x00\x00\x00\x00\x00\x02")),
+        ("skip.zst", pad(b"\x5a\x2a\x4d\x18\x04\x00\x00\x00")),
+        ("a.dmg", dmg),
     ];
     let hashes = known(&[]);
     let t = trackers();

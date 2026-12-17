@@ -9,7 +9,8 @@
 //! is walked with [`walk_zip_reader`] and the rules of `scan::rules` are
 //! applied to every entry under **all** its names. The formats without a
 //! reader of their own (RAR, 7z, gzip, tar, OLE2, and every other
-//! container recognised but not opened, review I2) are only hashed, by the
+//! container recognised but not opened, review I2, N4; the set of
+//! recognised containers is not closed: see docs/formats.md) are only hashed, by the
 //! app, at the top level and as entries (`hash_only_format` either way). A top-level APK also gives the facts of its manifest and the
 //! trackers of its DEX files (the tracker step of `scan::app`).
 //!
@@ -809,13 +810,17 @@ pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
         || VOLUME_MARKER_OFFSETS
             .iter()
             .any(|&at| volume_marker_at(bytes.get(at..).unwrap_or_default()))
+        || bytes
+            .len()
+            .checked_sub(512)
+            .is_some_and(|at| is_image_trailer(&bytes[at..]))
 }
 
 /// Leading magics of archives, compressed streams and packages that this
 /// engine does not open (review I2), long or binary enough that text does
 /// not start with them. Shorter or ASCII magics are checked with their
 /// headers in [`is_unopened_container`] (review N3).
-const UNOPENED_MAGICS: [&[u8]; 14] = [
+const UNOPENED_MAGICS: [&[u8]; 20] = [
     b"\xfd7zXZ\x00",         // xz
     b"\x28\xb5\x2f\xfd",     // zstd frame
     b"\x04\x22\x4d\x18",     // lz4 frame
@@ -830,6 +835,13 @@ const UNOPENED_MAGICS: [&[u8]; 14] = [
     b"MSWIM\x00\x00\x00",    // WIM
     b"ANDROID BACKUP\n",     // adb backup (a compressed tar)
     b"RE~^",                 // RAR before 1.5
+    // Review N4.
+    b"\x89LZO\x00\r\n\x1a\n",  // lzop
+    b"\xff\x06\x00\x00sNaPpY", // snappy framed
+    b"StuffIt (c)1997-",       // StuffIt 5
+    b"vhdxfile",               // VHDX
+    b"-rom1fs-",               // romfs
+    b"VNDRBOOT",               // Android vendor boot image
 ];
 
 /// Whether `head` starts like a container this engine does not open: one
@@ -849,6 +861,62 @@ fn is_unopened_container(head: &[u8]) -> bool {
         || is_squashfs(head)
         || head.get(7..14) == Some(b"**ACE**")
         || is_v7_tar(head)
+        || is_image_or_package(head)
+}
+
+/// Review N4: archives, disk and file-system images and Android images
+/// whose signature needs a field next to it, or sits past the start
+/// (within the 4 KiB head): ZPAQ, Zoo, ARC, StuffIt, qcow2, a dynamic VHD
+/// (its footer copy at 0), VMDK sparse extents, ext2/3/4, EROFS and F2FS
+/// superblocks, cramfs, Android sparse, boot and OTA payload images, zstd
+/// skippable frames.
+fn is_image_or_package(h: &[u8]) -> bool {
+    let u32_be = |at: usize| {
+        h.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    (h.starts_with(b"zPQ") && matches!(h.get(3), Some(1 | 2)) && h.get(4) == Some(&1))
+        || (h.starts_with(b"ZOO ") && u32_le(h, 20) == Some(0xFDC4_A7DC))
+        || is_arc(h)
+        || (h.starts_with(b"SIT!") && h.get(10..14) == Some(b"rLau"))
+        || (h.starts_with(b"QFI\xfb") && u32_be(4).is_some_and(|v| (1..=3).contains(&v)))
+        || (h.starts_with(b"conectix") && u32_be(12) == Some(0x0001_0000))
+        || (h.starts_with(b"KDMV") && u32_le(h, 4).is_some_and(|v| (1..=3).contains(&v)))
+        || (u16_le(h, 0x438) == Some(0xEF53) && u32_le(h, 0x418).is_some_and(|v| v <= 6))
+        || u32_le(h, 1024) == Some(0xE0F5_E1E2)
+        || u32_le(h, 1024) == Some(0xF2F5_2010)
+        || ((u32_le(h, 0) == Some(0x28CD_3D45) || u32_be(0) == Some(0x28CD_3D45))
+            && h.get(16..32) == Some(b"Compressed ROMFS"))
+        || (u32_le(h, 0) == Some(0xED26_FF3A) && u16_le(h, 4) == Some(1))
+        || (h.starts_with(b"ANDROID!") && h.len() >= 48)
+        || (h.starts_with(b"CrAU") && h.get(4..12).is_some_and(|v| v[..7] == [0; 7] && v[7] <= 2))
+        || u32_le(h, 0).is_some_and(|m| m & 0xFFFF_FFF0 == 0x184D_2A50)
+}
+
+/// ARC: 0x1A, a method from 1 to 20, and a NUL-terminated 8.3 name in the
+/// 13-byte name field.
+fn is_arc(h: &[u8]) -> bool {
+    h.first() == Some(&0x1a)
+        && h.get(1).is_some_and(|m| (1..=20).contains(m))
+        && h.get(2..15).is_some_and(|n| {
+            n.iter()
+                .position(|&b| b == 0)
+                .is_some_and(|end| end > 0 && n[..end].iter().all(|b| b.is_ascii_graphic()))
+        })
+}
+
+/// Whether the last 512 bytes of a file are a trailer of an image this
+/// engine does not open (review N4): a fixed VHD footer (`conectix`, also
+/// the older 511-byte footer) or a DMG `koly` block (version 4, 512 bytes).
+fn is_image_trailer(t: &[u8]) -> bool {
+    let be32 = |at: usize| {
+        t.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let vhd = |at: usize| {
+        t.get(at..at + 8) == Some(b"conectix") && t.get(at + 12..at + 16) == Some(&[0, 1, 0, 0][..])
+    };
+    vhd(0) || vhd(1) || (t.starts_with(b"koly") && be32(4) == Some(4) && be32(8) == Some(512))
 }
 
 fn u16_le(b: &[u8], at: usize) -> Option<u16> {
@@ -1028,15 +1096,23 @@ fn volume_marker_at(at: &[u8]) -> bool {
 }
 
 /// Whether the file has an ISO 9660 or UDF volume identifier past the head
-/// ([`VOLUME_MARKER_OFFSETS`]). Five bytes read at each; a read error is
+/// ([`VOLUME_MARKER_OFFSETS`]), or an image trailer in its last 512 bytes
+/// ([`is_image_trailer`]). Five bytes read at each offset; a read error is
 /// taken as none (the rest of the analysis reads the file again).
 fn has_volume_marker<R: Read + Seek + ?Sized>(src: &mut Window<'_, R>) -> bool {
-    VOLUME_MARKER_OFFSETS.iter().any(|&at| {
-        let mut id = Vec::with_capacity(5);
-        src.seek(SeekFrom::Start(at as u64)).is_ok()
-            && (&mut *src).take(5).read_to_end(&mut id).is_ok()
-            && volume_marker_at(&id)
-    })
+    let len = src.len;
+    let mut read_at = |at: u64, n: u64| {
+        let mut buf = Vec::new();
+        (src.seek(SeekFrom::Start(at)).is_ok() && (&mut *src).take(n).read_to_end(&mut buf).is_ok())
+            .then_some(buf)
+    };
+    VOLUME_MARKER_OFFSETS
+        .iter()
+        .any(|&at| read_at(at as u64, 5).is_some_and(|id| volume_marker_at(&id)))
+        || len
+            .checked_sub(512)
+            .and_then(|at| read_at(at, 512))
+            .is_some_and(|t| is_image_trailer(&t))
 }
 
 /// The format told by the first bytes of a file.
