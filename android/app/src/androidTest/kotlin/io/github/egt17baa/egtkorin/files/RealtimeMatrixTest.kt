@@ -548,6 +548,9 @@ class RealtimeMatrixTest {
             home().value.files.hashListInstalled
         }
         awaitClaim(true, STEP_TIMEOUT_MS, null)
+        // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
+        // quiet time passes before the idle window, so that it never counts as a trigger of the arrival.
+        SystemClock.sleep(FileWatchHost.RECOVERY_QUIET_MS)
         awaitQuiet()
     }
 
