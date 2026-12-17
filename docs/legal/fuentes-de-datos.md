@@ -478,6 +478,12 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 4. **Procedencia no auditable al 100 %.** ShadowWhisperer y Anudeep declaran que sus listas son
    propias; no es verificable línea a línea. El riesgo es bajo (datos fácticos sueltos no son
    obras) y se mitiga con la revisión periódica y con el canal de reclamación.
+5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
+   autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
+   consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
+   **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
+   `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
+   secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
 6. **Unlicense, derechos *sui generis* y derechos morales.** La Unlicense dedica el «copyright
    interest» en el «software»; no menciona el derecho *sui generis* del fabricante de bases de
    datos (art. 7 Directiva 96/9/CE; arts. 133 a 137 TRLPI), que es el derecho relevante para una
@@ -490,12 +496,6 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    recomienda CC0 o PDDL precisamente por esto. **Condición:** la aprobación se mantiene; el
    riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
    declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
-5. **abuse.ch.** Si el proyecto ya creó una cuenta en abuse.ch, el uso no comercial con
-   autenticación no está prohibido, pero **la redistribución de derivados sí**, sin
-   consentimiento expreso; no debe publicarse ningún dato de URLhaus ni de MalwareBazaar.
-   **Ninguna fuente aprobada necesita clave de acceso: el secreto de repositorio
-   `ABUSECH_AUTH_KEY` no es necesario y no debe crearse** (Task 7, paso 4, queda sin ese
-   secreto). Todas las entradas de `data/sources.json` llevan `auth: null`.
 7. **App marcada por error** (dictamen de 2026-12-09, I3). Es el cauce de rectificación del desarrollador de una app
    que la pestaña «Apps» muestra como coincidencia con malware conocido (el §4.2 cubre los dominios bloqueados;
    `README.md` enlaza este apartado):
