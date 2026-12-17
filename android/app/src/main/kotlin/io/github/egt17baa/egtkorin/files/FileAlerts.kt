@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertPort
@@ -23,6 +24,8 @@ import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -42,6 +45,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `files_alert_public`. Every action asks to unlock the phone.
  * - Notifications not allowed, or this channel off ([canPost]): nothing is posted, [Published.NOT_PERMITTED]. Every
  *   call is contained: a failure is logged ([Published.NOTHING]) and the queue goes on.
+ * - [Published.POSTED] only once the alert is among the active notifications ([postOrConfirm]); one the system did not
+ *   list is left unmarked, so the next sweep posts it again.
  */
 @Suppress("TooManyFunctions") // Small builders, one per notification part.
 class FileAlerts internal constructor(
@@ -55,6 +60,9 @@ class FileAlerts internal constructor(
     /** «A risk alert already sounded in this pass», carried by the pass's coroutine (see `AppAlerts.batch`). */
     private val passSounded = ThreadLocal<AtomicBoolean?>()
     private val channelReady = AtomicBoolean(false)
+
+    /** Per tag, the token of an alert posted but not listed yet by the system ([postOrConfirm]). */
+    private val pending = ConcurrentHashMap<String, String>()
 
     /** Creates (or renames) the channel; Android keeps the user's own changes to it. */
     fun createChannel() {
@@ -138,8 +146,7 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postRow(row, kind, tag, quiet)
-                Published.POSTED
+                postOrConfirm(tag, kind) { postRow(row, kind, tag, quiet) }
             }
         }
     }
@@ -157,18 +164,61 @@ class FileAlerts internal constructor(
             }
 
             else -> {
-                postHeld(q, tag)
-                Published.POSTED
+                postOrConfirm(tag, FileAlertKind.MOVED) { postHeld(q, tag) }
             }
         }
     }
 
+    /**
+     * POSTED only when the alert is among the active notifications (item 19, the files' side of general audit A-I6):
+     * Android drops a notification past its per-app limit without telling the caller, and a mark stored for an alert
+     * nobody saw would never be posted again. Only the alert posted for this [kind] counts, by its [EXTRA_POST] token.
+     *
+     * The check never waits (no sleep on the queue's path). The system may list an alert a moment after `notify`: one
+     * not listed yet is kept as [pending] and NOTHING is returned (no mark). The next publish of the same alert (the
+     * next sweep or pass) first looks for that pending one: listed, it is POSTED without posting it again (no second
+     * sound); still not listed (dropped), it is posted again. Bounded: at most one post per alert per publish, and the
+     * sweeps that publish again run only at their own times (app start, the start of a pass, permission granted).
+     */
+    private fun postOrConfirm(
+        tag: String,
+        kind: FileAlertKind,
+        post: () -> String,
+    ): Published {
+        val waiting = pending.remove(tag)?.takeIf { it.startsWith(kind.name + TOKEN_SEPARATOR) }
+        val token = waiting?.takeIf { isLive(tag, it) } ?: post()
+        val live = token == waiting || isLive(tag, token)
+        if (!live) {
+            pending[tag] = token
+            safeLog("file alert: not listed by the system yet, left pending")
+        }
+        return if (live) Published.POSTED else Published.NOTHING
+    }
+
+    private fun isLive(
+        tag: String,
+        token: String,
+    ): Boolean = port.active().any { it.tag == tag && it.id == ID && it.postToken() == token }
+
+    private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
+
+    /** Marks [builder]'s alert with a fresh token: its [kind] and a random id. */
+    private fun token(
+        builder: Notification.Builder,
+        kind: FileAlertKind,
+    ): String {
+        val token = kind.name + TOKEN_SEPARATOR + UUID.randomUUID()
+        builder.addExtras(Bundle().apply { putString(EXTRA_POST, token) })
+        return token
+    }
+
+    /** Posts [row]'s alert of [kind]; returns the token it carries. */
     private fun postRow(
         row: FileScanResultEntity,
         kind: FileAlertKind,
         tag: String,
         quiet: Boolean,
-    ) {
+    ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val file = File(row.path)
         val name = shownName(file.name)
@@ -194,15 +244,18 @@ class FileAlerts internal constructor(
                 .body(ctx.getString(moveFailureText(row.moveFailure ?: MoveFailure.OTHER)))
         }
         builder.addAction(action(R.string.files_alert_details, details))
+        val token = token(builder, kind)
         port.notify(tag, ID, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
         contained("summary") { updateSummary(tag, nowRisk = kind == FileAlertKind.RISK) }
+        return token
     }
 
+    /** Posts [q]'s «moved» alert; returns the token it carries. */
     private fun postHeld(
         q: QuarantineEntity,
         tag: String,
-    ) {
+    ): String {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val details = FileIntents.quarantineDetails(ctx, q.id)
         val builder =
@@ -214,12 +267,15 @@ class FileAlerts internal constructor(
                 .addAction(action(R.string.files_alert_delete, FileIntents.delete(ctx, q.id)))
                 .addAction(action(R.string.files_alert_details, details))
         folderOf(q.originalDir)?.let(builder::setSubText)
+        val token = token(builder, FileAlertKind.MOVED)
         port.notify(tag, ID, builder.build())
         contained("summary") { updateSummary(tag, nowRisk = false) }
+        return token
     }
 
     /** Cancels; a summary that cannot be counted afterwards is logged and does not undo the cancel. */
     private fun cancelNow(tag: String) {
+        pending.remove(tag)
         port.cancel(tag, ID)
         contained("summary") { updateSummary(tag, nowRisk = false) }
     }
@@ -300,6 +356,10 @@ class FileAlerts internal constructor(
         const val ID = 0x210000
         const val SUMMARY_ID = 0x210001
         const val GROUP_RISK = "file_alerts_risk"
+
+        /** The extra that tells one posted alert from another of the same tag: its kind and a fresh id. */
+        private const val EXTRA_POST = "io.github.egt17baa.egtkorin.file_alert_post"
+        private const val TOKEN_SEPARATOR = ":"
 
         private const val PATH_PREFIX = "f:"
         private const val QUARANTINE_PREFIX = "q:"

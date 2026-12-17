@@ -395,6 +395,76 @@ class FileAlertsTest {
         assertNull(pathAlert(r.path))
     }
 
+    /** A port that drops every alert, as Android does past its per-app limit without telling the caller. */
+    private fun dropping(): AlertPort =
+        object : AlertPort by port {
+            override fun notify(
+                tag: String?,
+                id: Int,
+                notification: Notification,
+            ) {
+                calls += "dropped $tag $id"
+            }
+        }
+
+    /**
+     * Item 19 (the files' side of general audit A-I6): an alert the system did not list after posting is not marked
+     * as posted. It stays pending, and the next sweep posts it again.
+     */
+    @Test
+    fun an_alert_the_system_did_not_show_is_not_marked_and_the_next_sweep_posts_it() {
+        val r = risk("$DOWNLOAD/r.pdf")
+        val n = notMoved("$DOWNLOAD/n.apk")
+        store(r, n)
+        store(held())
+        val refused = FileAlerts(context, dropping())
+        val lost = AlertSweeper(listOf(FileAlertLedger(results, qdao, restored, refused) { filesOn }), port) { true }
+
+        assertEquals(0, runBlocking { lost.sweep(SweepReason.APP_START) })
+        assertNull(results.rows.value[r.path]!!.alertedKind)
+        assertNull(results.rows.value[n.path]!!.alertedKind)
+        assertNull(qdao.rows.value[ID_1]!!.alertedKind)
+
+        assertEquals(3, runBlocking { sweeper.sweep(SweepReason.APP_START) })
+        assertEquals("RISK", results.rows.value[r.path]!!.alertedKind)
+        assertNotNull(pathAlert(n.path))
+        assertNotNull(heldAlert(ID_1))
+    }
+
+    /** Only the alert just posted confirms itself: a live risk alert of the path does not confirm a dropped match. */
+    @Test
+    fun a_live_alert_of_another_kind_does_not_confirm_a_dropped_one() {
+        val path = "$DOWNLOAD/n.apk"
+        assertEquals(Published.POSTED, alerts.publish(risk(path), null))
+
+        val refused = FileAlerts(context, dropping())
+        assertEquals(Published.NOTHING, refused.publish(notMoved(path), null))
+    }
+
+    /**
+     * The check never waits: an alert the system lists only later is not marked at once; the next publish of the same
+     * alert finds it live and confirms it without posting it again (no second sound).
+     */
+    @Test
+    fun an_alert_listed_late_is_confirmed_on_the_next_publish_without_a_repost() {
+        var lagging = true
+        val late =
+            object : AlertPort by port {
+                override fun active(): List<StatusBarNotification> {
+                    val all = port.active()
+                    return if (lagging) all.filter { it.id != FileAlerts.ID } else all
+                }
+            }
+        val slow = FileAlerts(context, late)
+        val path = "$DOWNLOAD/n.apk"
+
+        assertEquals(Published.NOTHING, slow.publish(notMoved(path), null))
+        lagging = false
+
+        assertEquals(Published.POSTED, slow.publish(notMoved(path), null))
+        assertEquals(1, calls.count { it == "notify ${FileAlerts.pathTag(path)} ${FileAlerts.ID}" })
+    }
+
     @Test
     fun sweep_without_permission_marks_nothing() {
         store(risk("$DOWNLOAD/r.pdf"))
