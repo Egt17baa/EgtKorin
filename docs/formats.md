@@ -842,8 +842,9 @@ claves de cada objeto salen en orden alfabético:
 ```
 
 - `path`: la ruta tal y como se pasó en la línea de órdenes.
-- `report.verdict`: `"Clean"`, `"Risk"` o `"Malware"`. Es `Malware` si hay algún `KnownMalware`,
-  `Risk` si hay cualquier otro hallazgo y `Clean` si no hay ninguno.
+- `report.verdict`: `"Clean"`, `"Risk"`, `"Malware"` o `"Incomplete"`. Es `Malware` si hay algún
+  `KnownMalware`, `Risk` si hay cualquier otro hallazgo, `Incomplete` si no hay ninguno pero el
+  informe es `incomplete`, y `Clean` solo si no hay ninguno **y** se analizó entero (auditoría F4).
 - `report.sha256`: SHA-256 del fichero entero en hex minúscula.
 - `report.findings`: lista de hallazgos con **etiqueta externa** (el formato por defecto de serde):
   cada uno es un objeto con una sola clave, el tipo, cuyo valor lleva los campos:
@@ -867,8 +868,9 @@ total). Si se descarta un hallazgo nuevo por un tope, el informe queda `incomple
 - `report.incomplete`: `true` si parte del fichero no se analizó (fichero mayor que
   `--max-full-scan`, 256 MiB por defecto, del que solo se calcula el hash; un límite del recorrido de
   ZIP, también el de un archivo que acaba como un ZIP y no se abre; un DEX que no se pudo leer; un
-  manifiesto ambiguo, ilegible o sin paquete; el tope de hallazgos). Un ZIP con datos antepuestos se
-  recorre igual que uno que empieza por `PK\x03\x04`. Un informe `Clean` con `incomplete: true` **no** significa limpio.
+  manifiesto ambiguo, ilegible o sin paquete; el tope de hallazgos; un RAR, 7z, gzip, tar u OLE2, el
+  fichero o una entrada). Un ZIP con datos antepuestos se recorre igual que uno que empieza por
+  `PK\x03\x04`. Un informe incompleto nunca es `Clean`.
 
 Una ruta que no se puede leer no produce línea en stdout: se escribe
 `error: cannot scan <ruta>: <causa>` en stderr y se sigue con las demás.
@@ -877,16 +879,17 @@ Códigos de salida (distintos de los del resto de órdenes, donde 2 es un error 
 
 | Código | Causa |
 |-------:|-------|
-| 0 | Todas las rutas se analizaron y dieron `Clean` (con `incomplete` o sin él). |
-| 1 | Todas las rutas se analizaron y el peor veredicto es `Risk`. |
+| 0 | Todas las rutas se analizaron **enteras** y dieron `Clean`. |
+| 1 | Todas las rutas se pudieron leer, ninguna dio `Malware` y alguna dio `Risk` (alguna otra puede ser `Incomplete`). |
 | 2 | Alguna ruta analizada dio `Malware`, aunque otras no se pudieran analizar. |
 | 3 | Error de uso (opción desconocida, sin valor o repetida, `--max-full-scan` que no es un entero, sin `--hashes`, sin rutas), `--hashes` ilegible o que no es un KHS1 válido, `--trackers` ilegible o inválido; o, sin ningún `Malware`, **alguna** ruta no se pudo analizar. |
+| 4 | Todas las rutas se pudieron leer, ninguna tiene hallazgos y alguna es `Incomplete` (parte de ella no se analizó). |
 
 Precedencia: `Malware` (2) gana a un error de E/S en otra ruta (`korin scan malware.exe no-existe`
 sale con 2); por debajo de eso, un análisis incompleto nunca sale como limpio: si alguna ruta no se
 pudo analizar, el código es 3 aunque las demás den `Clean` o `Risk` (`korin scan limpio.txt
-no-existe` sale con 3). Cada error se escribe en stderr. El campo `incomplete` de un informe no
-cambia el código; quien consuma la salida debe leerlo en cada línea.
+no-existe` sale con 3); después `Risk` (1); y un informe `incomplete` sin hallazgos da 4, nunca 0
+(`korin scan limpio.txt a.gz` sale con 4). Cada error se escribe en stderr.
 
 ## Interfaz JNI
 

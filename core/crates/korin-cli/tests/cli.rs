@@ -684,6 +684,53 @@ fn scan_apk_with_unparseable_manifest_is_incomplete() {
     let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(v["report"]["apk"]["package"], serde_json::Value::Null);
     assert_eq!(v["report"]["incomplete"], true, "{out}");
+    // Audit F4: an incomplete report is never `Clean` and never exits 0.
+    assert_eq!(v["report"]["verdict"], "Incomplete", "{out}");
+    assert_eq!(res.status.code(), Some(4));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Audit F4: exit 0 only when every path was analysed whole and is clean.
+/// An incomplete path without findings exits 4; a finding elsewhere
+/// (`Risk` 1, `Malware` 2) and an unreadable path (3) take precedence.
+#[test]
+fn scan_incomplete_never_exits_clean() {
+    let dir = tmp("scan-incomplete");
+    let khs = hashes_file(&dir, &eicar());
+    let ok = dir.join("ok.txt");
+    let gz = dir.join("a.gz");
+    let big = dir.join("big.bin");
+    let risk = dir.join("factura.pdf.exe");
+    let bad = dir.join("e.com");
+    std::fs::write(&ok, "hello").unwrap();
+    std::fs::write(&gz, b"\x1f\x8b\x08\x00rest").unwrap();
+    std::fs::write(&big, vec![b'a'; 100]).unwrap();
+    std::fs::write(&risk, "hello").unwrap();
+    std::fs::write(&bad, eicar()).unwrap();
+    let run = |extra: &[&str], paths: &[&PathBuf]| {
+        let mut c = korin();
+        c.args(["scan", "--hashes"]).arg(&khs).args(extra);
+        for p in paths {
+            c.arg(p);
+        }
+        c.output().unwrap()
+    };
+    let res = run(&[], &[&ok, &gz]);
+    assert_eq!(res.status.code(), Some(4), "{res:?}");
+    let out = String::from_utf8(res.stdout).unwrap();
+    let lines: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[0]["report"]["verdict"], "Clean");
+    assert_eq!(lines[1]["report"]["verdict"], "Incomplete");
+    // Over --max-full-scan: only hashed.
+    let res = run(&["--max-full-scan", "10"], &[&big]);
+    assert_eq!(res.status.code(), Some(4), "{res:?}");
+    assert_eq!(run(&[], &[&gz, &risk]).status.code(), Some(1));
+    assert_eq!(run(&[], &[&gz, &bad]).status.code(), Some(2));
+    let missing = dir.join("missing");
+    assert_eq!(run(&[], &[&gz, &missing]).status.code(), Some(3));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

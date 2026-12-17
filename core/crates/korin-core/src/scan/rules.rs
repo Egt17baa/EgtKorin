@@ -45,11 +45,16 @@ pub enum Finding {
     },
 }
 
+/// The verdict of a [`ScanReport`]: `Malware` with a known hash, `Risk`
+/// with any other finding, and otherwise `Clean` only when the whole file
+/// was analysed; `Incomplete` when part of it was not (audit F4: what was
+/// not read is never reported clean).
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Verdict {
     Clean,
     Risk,
     Malware,
+    Incomplete,
 }
 
 #[derive(Debug, Serialize)]
@@ -253,16 +258,18 @@ impl Findings {
     }
 }
 
-fn verdict_of(findings: &[Finding]) -> Verdict {
+fn verdict_of(findings: &[Finding], incomplete: bool) -> Verdict {
     if findings
         .iter()
         .any(|f| matches!(f, Finding::KnownMalware { .. }))
     {
         Verdict::Malware
-    } else if findings.is_empty() {
-        Verdict::Clean
-    } else {
+    } else if !findings.is_empty() {
         Verdict::Risk
+    } else if incomplete {
+        Verdict::Incomplete
+    } else {
+        Verdict::Clean
     }
 }
 
@@ -495,7 +502,7 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
     incomplete |= findings.capped;
     let findings = findings.list;
     ScanReport {
-        verdict: verdict_of(&findings),
+        verdict: verdict_of(&findings, incomplete),
         sha256: hex::encode(top),
         findings,
         apk,
@@ -541,7 +548,7 @@ fn hash_only(name: &str, reader: impl Read, ctx: &ScanContext) -> io::Result<Sca
         });
     }
     Ok(ScanReport {
-        verdict: verdict_of(&findings),
+        verdict: verdict_of(&findings, true),
         sha256: hex::encode(hash),
         findings,
         apk: None,
