@@ -47,7 +47,8 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// permission an application or component may carry counts for every
 /// service and receiver (worst case), binary cpio with a long first name
 /// is partial on both paths, and boot image and StuffIt 5 headers are
-/// checked.
+/// checked. Fix round 4: a manifest whose chunk layout is not the canonical
+/// one is truncated, and the old Qualcomm boot image layout is recognised.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
