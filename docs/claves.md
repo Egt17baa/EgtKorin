@@ -125,7 +125,10 @@ principal (`main`). Por tanto:
    compilación (`scripts/plan_publish.py stamp`). Se publica en `lists-current` junto al manifiesto y la
    siguiente ejecución la pasa a `korin` como `--previous-sources` (control de encogimiento **por
    fuente**: una fuente que pierde demasiadas entradas, o se queda vacía, para la publicación). La
-   ejecución con `bootstrap` publica el primer `build.out`.
+   ejecución con `bootstrap` publica el primer `build.out`. **Límite:** `build.out` no va firmado; su
+   cabecera solo dice de qué manifiesto es. Quien tenga permiso de escritura en el repositorio podría
+   subir uno con recuentos falsos, pero ese permiso ya le deja cambiar el propio flujo. Firmarlo, o
+   llevar los recuentos dentro del manifiesto firmado, queda para el Plan 6 (pendientes RCI3-M1).
 5. Salida de `korin lists build`: **2** = falló un control de seguridad (encogimiento total o por
    fuente, mínimo de entradas, demasiadas entradas excluidas o líneas descartadas): no se publica nada y
    hay que revisar las fuentes; **1** = error de uso o de entrada: hay que arreglar el flujo o sus datos.
