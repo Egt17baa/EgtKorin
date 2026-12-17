@@ -78,6 +78,7 @@ internal class ScanRows(
             signingDigest = facts.signingDigest,
             hashesListAtUnix = if (scan?.hashesLoaded == true) hashesAt else null,
             scannedAtMs = now(),
+            firstInstallTime = summary.firstInstallTime,
         )
     }
 
@@ -101,6 +102,7 @@ internal class ScanRows(
                     pathsKey = pathsKey(it.apkPaths),
                     system = it.system,
                     fullAnalysis = requiresFull(it.system),
+                    firstInstallTime = it.firstInstallTime,
                 )
             } ?: base
         val named =
@@ -172,14 +174,18 @@ internal fun storedScan(row: AppScanResultEntity): NativeScan =
         trackerIssues = row.trackerIssues,
     )
 
-/** Same version code, update time and APK paths as [stored]. */
+/**
+ * Same version code, update time, APK paths and install (`firstInstallTime`, audit I2: a row without it, stored before
+ * version 5, is scanned again once) as [stored].
+ */
 internal fun sameApp(
     summary: AppSummary,
     stored: AppScanResultEntity,
 ): Boolean =
     summary.versionCode == stored.versionCode &&
         summary.lastUpdateTime == stored.lastUpdateTime &&
-        pathsKey(summary.apkPaths) == stored.pathsKey
+        pathsKey(summary.apkPaths) == stored.pathsKey &&
+        summary.firstInstallTime == stored.firstInstallTime
 
 private fun pathsKey(paths: List<String>): String = paths.joinToString("\n")
 

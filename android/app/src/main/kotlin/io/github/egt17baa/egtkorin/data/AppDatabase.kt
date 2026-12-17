@@ -14,7 +14,7 @@ import androidx.room.TypeConverters
  * ([MIGRATION_1_2], [MIGRATION_2_3], [MIGRATION_3_4], [MIGRATION_4_5]), never a destructive fallback. Version 2 adds
  * the app scan results and the trusted apps; version 3 the alert marks, the file results, the quarantine and the
  * restored files; version 4 the short-read count of the file results; version 5 their identity (dev, inode, mtime and
- * ctime).
+ * ctime) and the app results' `firstInstallTime`.
  */
 @Database(
     entities =

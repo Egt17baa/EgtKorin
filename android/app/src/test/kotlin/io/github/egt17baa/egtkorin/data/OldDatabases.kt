@@ -220,4 +220,16 @@ internal object OldDatabases {
             )
         }
     }
+
+    /** Sets the alert mark (`alertedKind`, version 3 on) of the app row [packageName]. */
+    fun markApp(
+        context: Context,
+        packageName: String,
+        kind: String,
+    ) {
+        val sqlite = SQLiteDatabase.openDatabase(context.getDatabasePath(AppDatabase.NAME).path, null, 0)
+        sqlite.use {
+            it.execSQL("UPDATE app_scan_results SET alertedKind = ? WHERE packageName = ?", arrayOf(kind, packageName))
+        }
+    }
 }

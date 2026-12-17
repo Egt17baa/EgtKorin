@@ -44,9 +44,10 @@ internal fun appFacts(
     system: Boolean = false,
     signing: String? = "sig-1",
     accessibility: Boolean? = false,
+    firstInstall: Long? = null,
 ): AppFacts =
     AppFacts(
-        summary = AppSummary(name, version, updated, paths, system),
+        summary = AppSummary(name, version, updated, paths, system, firstInstall),
         label = "Label $name",
         versionName = "v$version",
         requested = setOf(SensitivePermission.SYSTEM_ALERT_WINDOW, SensitivePermission.READ_SMS),

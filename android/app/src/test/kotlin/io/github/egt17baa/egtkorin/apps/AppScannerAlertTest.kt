@@ -317,6 +317,51 @@ class AppScannerAlertTest : AppScannerFixture() {
             assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE", "trackers a"), results.writes)
         }
 
+    /**
+     * Audit I2: an app uninstalled while its row stayed (the VPN off, an event dropped) and installed again (a
+     * dropper's «update») is another install: its known match is alerted afresh, never covered by the old mark.
+     */
+    @Test
+    fun a_reinstalled_known_match_is_alerted_again() =
+        runTest {
+            val known = listOf(ScannedFile("base.apk", hashOf(base), true, null))
+            store(
+                row("a", verdict = AppVerdict.KNOWN_MALWARE, files = known)
+                    .copy(alertedKind = "KNOWN_MALWARE", firstInstallTime = 1),
+            )
+            engine.malware += hashOf(base)
+            answer = policyAnswer()
+
+            apps.install(appFacts("a", updated = 20, firstInstall = 2))
+            scanner(this).scanPackages(listOf("a"))
+
+            assertEquals(listOf("upsert a", "mark a KNOWN_MALWARE", "trackers a"), results.writes)
+            assertEquals(2L, results.rows.getValue("a").firstInstallTime)
+        }
+
+    /** Audit I2: the same for a high risk with the same signer. */
+    @Test
+    fun a_reinstalled_high_risk_with_the_same_signer_is_alerted_again() =
+        runTest {
+            apps.install(appFacts("a", accessibility = true, firstInstall = 1))
+            answer = policyAnswer()
+            val s = scanner(this)
+            s.scanPackages(listOf("a"))
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK", "trackers a"), results.writes)
+
+            // Control: an update of the same install carries the mark.
+            results.writes.clear()
+            apps.install(appFacts("a", updated = 20, accessibility = true, firstInstall = 1))
+            s.scanPackages(listOf("a"))
+            assertEquals(listOf("upsert a", "trackers a"), results.writes)
+
+            // Installed again (the same signer): posted again.
+            results.writes.clear()
+            apps.install(appFacts("a", updated = 30, accessibility = true, firstInstall = 2))
+            s.scanPackages(listOf("a"))
+            assertEquals(listOf("upsert a", "mark a HIGH_RISK", "trackers a"), results.writes)
+        }
+
     @Test
     fun signer_change_resets_mark() =
         runTest {

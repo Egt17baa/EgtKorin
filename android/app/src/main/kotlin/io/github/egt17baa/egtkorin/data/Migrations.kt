@@ -90,7 +90,8 @@ val MIGRATION_3_4: Migration =
  * Version 4 to 5 (CRY-024): the file results' identity, `dev`, `ino`, `mtimeNs` and `ctimeNs`, nullable and null for
  * every existing row, so each version-4 row is read again once (never «unchanged» without them). Every other column of
  * every row is kept as it was: a restored path stays restored and an alert mark stays, so the read again neither moves
- * a restored file nor repeats an alert already posted.
+ * a restored file nor repeats an alert already posted. The app results' `firstInstallTime` (audit I2), null for every
+ * existing row: such a row is of an install not known, so its app is scanned again once and its mark is carried.
  */
 val MIGRATION_4_5: Migration =
     object : Migration(4, 5) {
@@ -98,5 +99,6 @@ val MIGRATION_4_5: Migration =
             for (column in listOf("dev", "ino", "mtimeNs", "ctimeNs")) {
                 db.execSQL("ALTER TABLE `file_scan_results` ADD COLUMN `$column` INTEGER")
             }
+            db.execSQL("ALTER TABLE `app_scan_results` ADD COLUMN `firstInstallTime` INTEGER")
         }
     }

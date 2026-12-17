@@ -812,8 +812,12 @@ class AppScanner(
         val isTrusted = isTrusted(row)
         return withContext(NonCancellable) {
             alone {
-                // The stored mark of now: a sweep may have written it since [previous] was read.
-                val before = previous?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
+                // The stored mark of now: a sweep may have written it since [previous] was read. Another install of
+                // the package (audit I2: uninstalled, its row kept, installed again) has no previous: alerted afresh.
+                val before =
+                    previous
+                        ?.takeIf { sameInstall(it, row) }
+                        ?.copy(alertedKind = results.get(previous.packageName)?.alertedKind)
                 val marked = row.copy(alertedKind = AlertPolicy.carriedMark(before, row, isTrusted))
                 results.upsert(marked)
                 // Emulator tests only (debug build): a death here leaves a verdict stored but not alerted.
@@ -833,6 +837,15 @@ class AppScanner(
                 marked
             }
         }
+    }
+
+    /** [stored] and [row] are of one install: the same `firstInstallTime`, or one of them not known. */
+    private fun sameInstall(
+        stored: AppScanResultEntity,
+        row: AppScanResultEntity,
+    ): Boolean {
+        val before = stored.firstInstallTime ?: return true
+        return row.firstInstallTime == null || row.firstInstallTime == before
     }
 
     /** Runs [block] alone with the alert sweeps (none: as it is). */

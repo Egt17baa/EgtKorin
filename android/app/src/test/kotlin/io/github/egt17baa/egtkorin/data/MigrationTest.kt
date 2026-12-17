@@ -224,6 +224,23 @@ class MigrationTest {
         }
 
     @Test
+    fun `migration_4_5_adds_first_install_time - a version 4 app row keeps its mark, with no install time`() =
+        runBlocking {
+            createVersion(4)
+            OldDatabases.insertVersion2App(context, "com.x", "KNOWN_MALWARE")
+            OldDatabases.markApp(context, "com.x", "KNOWN_MALWARE")
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val migrated = database.appScans().get("com.x")
+            assertEquals("KNOWN_MALWARE", migrated?.alertedKind)
+            assertNull(migrated?.firstInstallTime)
+            database.appScans().upsert(migrated!!.copy(firstInstallTime = 7))
+            assertEquals(7L, database.appScans().get("com.x")?.firstInstallTime)
+            assertEquals(5, database.openHelper.readableDatabase.version)
+        }
+
+    @Test
     fun `migration_3_5_runs_both - a version 3 row reaches version 5 with no identity`() =
         runBlocking {
             createVersion(3)

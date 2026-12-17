@@ -47,6 +47,8 @@ data class AppSummary(
     val lastUpdateTime: Long,
     val apkPaths: List<String>,
     val system: Boolean,
+    /** `PackageInfo.firstInstallTime`: another one is another install (audit I2); null when not known. */
+    val firstInstallTime: Long? = null,
 )
 
 /**

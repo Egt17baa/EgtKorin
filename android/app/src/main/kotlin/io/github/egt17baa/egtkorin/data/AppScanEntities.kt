@@ -59,6 +59,8 @@ data class AppScanResultEntity(
     val scannedAtMs: Long,
     /** The `AlertKind` name already posted for this row; null if none (spec §5.2, point 3). */
     val alertedKind: String? = null,
+    /** The install's `firstInstallTime` (audit I2): another one is a new install, alerted afresh; null if not known. */
+    val firstInstallTime: Long? = null,
 )
 
 /**
