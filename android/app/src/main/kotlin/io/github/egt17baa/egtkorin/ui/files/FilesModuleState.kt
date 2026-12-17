@@ -347,7 +347,8 @@ class FilesSources(
  * the cursor, the rows or the quarantine (not a cancellation) is logged, marks the state [FilesModuleState.unreadable]
  * and is retried with the 1 s → 60 s backoff; the next good read clears it. The access, the watch, the progress and
  * the work state are followed apart (a failure reads as the fail-safe value: unknown access, no work running). The
- * permission and [FilesSources.canPost] are read at start and on every [refresh], in the collector's context.
+ * permission is read at start and on every [refresh]; [FilesSources.canPost] also on every [FilesSources.clock] tick,
+ * in the collector's context.
  */
 fun filesModule(
     sources: FilesSources,
@@ -360,6 +361,11 @@ fun filesModule(
         val faults = MutableStateFlow(emptySet<FilesFault>())
         val fault = { f: FilesFault, on: Boolean -> faults.update { if (on) it + f else it - f } }
         followReads(sources, state, fault, log)
+        // A failure reads as not allowed (review m1).
+        val readCanPost = {
+            val allowed = contained(log, "notification state") { sources.canPost() } ?: false
+            state.update { it.copy(notificationsAllowed = allowed) }
+        }
         launch {
             sources.progress
                 .catch { emit(FileScanProgress.IDLE) }
@@ -394,9 +400,14 @@ fun filesModule(
         launch {
             refresh.onStart { emit(Unit) }.collect {
                 contained(log, "access") { sources.checkAccess() }
-                val allowed = contained(log, "notification state") { sources.canPost() } ?: false
-                state.update { it.copy(notificationsAllowed = allowed) }
+                readCanPost()
             }
+        }
+        launch {
+            // No broadcast tells a revoked notification permission: the one-minute tick reads it again (review N5).
+            sources.clock
+                .catch { }
+                .collect { readCanPost() }
         }
         combine(state, faults, ::withFaults).collect { send(it) }
     }

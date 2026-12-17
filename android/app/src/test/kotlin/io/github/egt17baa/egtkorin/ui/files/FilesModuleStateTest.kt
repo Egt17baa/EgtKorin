@@ -118,6 +118,7 @@ class FilesModuleStateTest {
     private val log = RecordingLog()
     private var checks = 0
     private var canPost = true
+    private val clock = MutableStateFlow<ClockNow?>(FILES_NOW)
 
     private fun sources(
         cursorFlow: Flow<FullScanCursor> = cursor,
@@ -141,7 +142,7 @@ class FilesModuleStateTest {
         hashList = hashListFlow,
         canPost = { canPost },
         periodicLast = MutableStateFlow(FILES_CHECKED),
-        clock = MutableStateFlow(FILES_NOW),
+        clock = clock,
     )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
@@ -606,5 +607,24 @@ class FilesModuleStateTest {
             assertEquals(WatchCoordinator.START_REFUSED, seen.last().watchStoppedReason)
             assertTrue(seen.last().notificationsAllowed)
             assertTrue("a stopped watch still protects [S14]", seen.last().protects)
+        }
+
+    @Test
+    fun a_revoked_notification_permission_is_seen_on_the_next_clock_tick() =
+        runTest {
+            // Review N5: no broadcast tells a revoked permission, so the one-minute tick reads it again.
+            val seen = follow()
+            assertTrue(seen.last().notificationsAllowed)
+
+            canPost = false
+            clock.value = FILES_NOW.copy(wallMs = FILES_NOW.wallMs + 60_000, elapsedMs = FILES_NOW.elapsedMs + 60_000)
+            runCurrent()
+            assertFalse("revoked without a refresh, seen on the tick", seen.last().notificationsAllowed)
+            assertEquals(FilesGap.NOTIFICATIONS_OFF, seen.last().gap)
+
+            canPost = true
+            clock.value = FILES_NOW.copy(wallMs = FILES_NOW.wallMs + 120_000, elapsedMs = FILES_NOW.elapsedMs + 120_000)
+            runCurrent()
+            assertTrue(seen.last().notificationsAllowed)
         }
 }
