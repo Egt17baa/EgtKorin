@@ -81,6 +81,7 @@
     <string name="lists_not_installed">Las listas aún se están preparando.</string>
     <string name="state_failed">No se pudo leer el estado de la protección.</string>
     <string name="module_status_not_ready">Aún no disponible</string>
+    <string name="module_status_lists_not_current">Listas no al día</string>
     <string name="module_malware_sites">Webs de malware</string>
     <string name="open_settings">Ajustes</string>
     <string name="open_log">Registro de bloqueos</string>

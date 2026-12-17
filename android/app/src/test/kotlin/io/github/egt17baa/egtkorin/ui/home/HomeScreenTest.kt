@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -102,6 +103,14 @@ class HomeScreenTest {
     fun `lists not installed yet say so, not that the user switched them off`() {
         show(state(FilterState.Active(setOf(FilterCategory.PHISHING, FilterCategory.MALWARE))))
         rule.onNodeWithText("Aún no disponible (las listas se están preparando): Phishing, Malware").assertExists()
+    }
+
+    /** Review S-m7: a filter card on old lists says so, not «Aún no disponible». */
+    @Test
+    fun `filter cards on old lists say the lists are not up to date`() {
+        show(state().copy(listsInstalledAtUnix = 1_700_000_000 - 8 * 86_400))
+        rule.onAllNodesWithText("Listas no al día", useUnmergedTree = true).assertCountEquals(2)
+        rule.onAllNodesWithText("Aún no disponible", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test

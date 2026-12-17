@@ -45,8 +45,17 @@ enum class ModuleStatus {
     /** Filtering. */
     Active,
 
-    /** Switched on, but its list is not installed yet. */
+    /**
+     * Switched on, but not backing the claim yet: a filter category's list is not installed yet; the app scanner or
+     * the file module has not done what [AppsModuleState.protects] or [FilesModuleState.protects] needs.
+     */
     NotReady,
+
+    /**
+     * Switched on, but the lists it rests on are more than 7 days old, of an unknown date, or dated after the phone's
+     * clock (reviews S-I5 and S-m7): never «Activo», and not «Aún no disponible» either.
+     */
+    ListsNotCurrent,
 }
 
 data class ModuleCard(
@@ -304,7 +313,7 @@ data class HomeState(
                     when {
                         failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
-                        category in DANGEROUS && !listsCurrent -> ModuleStatus.NotReady
+                        category in DANGEROUS && !listsCurrent -> ModuleStatus.ListsNotCurrent
                         else -> ModuleStatus.Active
                     }
                 ModuleCard(kind, enabled, status)
@@ -320,8 +329,9 @@ data class HomeState(
             apps.enabled,
             when {
                 failed || !apps.enabled -> ModuleStatus.NotActive
-                apps.protects && listsCurrent -> ModuleStatus.Active
-                else -> ModuleStatus.NotReady
+                !apps.protects -> ModuleStatus.NotReady
+                listsCurrent -> ModuleStatus.Active
+                else -> ModuleStatus.ListsNotCurrent
             },
         )
 
@@ -335,8 +345,9 @@ data class HomeState(
             files.enabled,
             when {
                 failed || !files.enabled -> ModuleStatus.NotActive
-                files.protects && listsCurrent -> ModuleStatus.Active
-                else -> ModuleStatus.NotReady
+                !files.protects -> ModuleStatus.NotReady
+                listsCurrent -> ModuleStatus.Active
+                else -> ModuleStatus.ListsNotCurrent
             },
         )
 }

@@ -255,7 +255,7 @@ class HomeStateTest {
         for (date in dates) {
             val home = state(filtering, files = FILES_PROTECTING).copy(listsInstalledAtUnix = date)
             val cards = home.modules.associateBy { it.kind }
-            for (kind in resting) assertEquals("$date $kind", ModuleStatus.NotReady, cards.getValue(kind).status)
+            for (kind in resting) assertEquals("$date $kind", ModuleStatus.ListsNotCurrent, cards.getValue(kind).status)
             val others = home.modules.filter { it.kind !in resting }
             assertTrue(others.all { it.status == ModuleStatus.Active })
         }
