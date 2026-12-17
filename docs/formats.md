@@ -836,10 +836,24 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   pasada sobre los bytes, es como mucho `8 × tamaño + 128 KiB`, más lo leído para el último candidato
   (como mucho 30 + 4096 + 65 535 bytes).
 
-  **Límite declarado**: ya no se marca un ZIP sin registro de fin al final cuya primera entrada
-  confirmable falte. Por ejemplo, entradas sin descriptor cortadas antes del final de sus datos, o una
-  sola entrada sin directorio seguida de otros datos (en ese caso, nada sigue a sus datos donde sus
-  tamaños dicen). Android no abre eso como ZIP:
+  Qué acota cada camino (revisión 6 m4):
+  - Lector (el archivo de primer nivel en `analyze_file`): el plazo se comprueba antes de cada bloque
+    de 64 KiB del recorrido y antes de cada bloque de la búsqueda de un descriptor. Si vence, da
+    `time_limit`.
+  - En memoria (cada entrada de un comprimido, y `scan_bytes` para `korin scan`): no hay plazo, solo el
+    presupuesto. Lo leído es como mucho una pasada más `8 × tamaño + 128 KiB` y el último candidato. El
+    recorrido de un comprimido comprueba el plazo entre una entrada y la siguiente.
+
+  **Límite declarado**: ya no se marca un ZIP sin registro de fin al final que no tenga ninguna entrada
+  confirmable (revisión 6 m3). Son estos casos:
+  - entradas sin descriptor cortadas antes del final de sus datos;
+  - una sola entrada sin directorio seguida de otros datos: nada sigue a sus datos donde sus tamaños
+    dicen;
+  - entradas cuyo nombre lleva un NUL u otro byte de control (también un ZIP entero así, seguido de más
+    de 66 KiB de otros datos);
+  - una entrada en flujo cuyo descriptor no lleva firma y va seguido de otros datos, no de un registro.
+
+  La salida de un escritor cumple la regla salvo en esos casos. Android no abre ninguno como ZIP:
   - `java.util.zip.ZipFile` necesita el registro de fin (AOSP `libcore/ojluni/.../ZipFile.java`, y
     `libziparchive` `zip_archive.cc`, que lo busca en los últimos 64 KiB + 22 bytes);
   - `ZipInputStream` solo lee cabeceras locales seguidas desde el principio del flujo (`readLOC`
