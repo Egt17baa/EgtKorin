@@ -46,9 +46,9 @@ internal fun rescored(
     row: AppScanResultEntity,
     facts: AppFacts,
 ): Rescored {
-    val risk = RiskScorer.score(facts)
+    val risk = RiskScorer.scoreInstalled(facts)
     val (decided, verdict) = Verdicts.decide(storedScan(row), risk, row.failure, fullAnalysis = true)
-    val reasons = risk.reasons.map { it.name }
+    val reasons = storedReasons(risk)
     return when {
         verdict == row.verdict && reasons == row.reasons -> {
             Rescored.Unchanged

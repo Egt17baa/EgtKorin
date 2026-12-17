@@ -18,6 +18,7 @@ import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
+import io.github.egt17baa.egtkorin.data.ScanStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -296,6 +297,29 @@ class InstalledAppsTest {
 
         assertNull(unreadable.capabilities().notificationListeners)
         assertEquals(emptySet<String>(), unset.capabilities().notificationListeners)
+    }
+
+    /**
+     * General audit A-I3: the notification listeners' setting throws, for an app that declares a listener and holds
+     * SMS (M2 if it were on). The fact is unknown, never «off»: the score lists it, so the result is not complete.
+     */
+    @Test
+    fun unreadable_notification_listeners_leave_the_risk_undetermined() {
+        val name = "com.example.listener"
+        addLauncher(name)
+        install(name, permissions = mapOf("android.permission.READ_SMS" to true)) {
+            services = arrayOf(service(name, "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"))
+        }
+        val unreadable = apps(secureSetting = { throw SecurityException("not readable") })
+
+        val facts = checkNotNull(unreadable.facts(name, unreadable.capabilities()))
+        val risk = RiskScorer.scoreInstalled(facts)
+
+        assertNull(facts.notificationListenerEnabled)
+        assertEquals(RiskLevel.LOW, risk.level)
+        assertTrue(RiskReason.NOTIFICATION_ACCESS_ACTIVE in risk.unknown)
+        val scan = NativeScan(true, listOf(FileScan("a".repeat(64), 1, false, null)), emptyList(), emptyList())
+        assertEquals(ScanStatus.PARTIAL, Verdicts.decide(scan, risk, null, true).first)
     }
 
     @Test

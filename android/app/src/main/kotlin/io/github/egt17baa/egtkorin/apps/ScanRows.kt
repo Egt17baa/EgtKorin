@@ -35,7 +35,7 @@ internal class ScanRows(
         full: Boolean,
     ): AppScanResultEntity? {
         val summary = facts.summary
-        val risk = if (full) RiskScorer.score(facts) else null
+        val risk = if (full) RiskScorer.scoreInstalled(facts) else null
         // Only a thrown error or the first file with an issue: the tracker phase never makes a failure.
         val failure =
             thrown ?: scan
@@ -48,12 +48,8 @@ internal class ScanRows(
             safeLog("app scan: scan failed, valid result kept")
             return null
         }
-        val reasons =
-            risk
-                ?.takeIf { status != ScanStatus.FAILED }
-                ?.reasons
-                .orEmpty()
-                .map { it.name }
+        // With the unknown facts marked ([storedReasons]): the tracker step keeps such a row PARTIAL.
+        val reasons = risk?.takeIf { status != ScanStatus.FAILED }?.let(::storedReasons).orEmpty()
         val held = stored?.takeIf { full && status != ScanStatus.FAILED && holdsRescan(it, decided, reasons, facts) }
         held?.let { safeLog("app scan: a reason lost to an unknown fact on a rescan, stored verdict kept") }
         return AppScanResultEntity(

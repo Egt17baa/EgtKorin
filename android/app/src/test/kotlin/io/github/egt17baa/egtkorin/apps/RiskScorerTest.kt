@@ -313,4 +313,81 @@ class RiskScorerTest {
             assertTrue(RiskScorer.scoreApkFile(f).unknown.isEmpty())
         }
     }
+
+    /**
+     * General audit A-I3 (invariant #1): an installed app's fact that could not be read is unknown, never absent. When
+     * it could raise the level (accessibility unreadable for an app that declares a service, with SMS and a sideloaded
+     * install: H4), it is listed in [Risk.unknown], and the level from the known facts alone stands.
+     */
+    @Test
+    fun installed_unknown_fact_that_could_raise_the_level_is_unknown_not_absent() {
+        val f =
+            facts(
+                accessibilityEnabled = null,
+                declaresAccessibilityService = true,
+                granted = setOf(READ_SMS),
+                origin = sideloaded,
+            )
+
+        val risk = RiskScorer.scoreInstalled(f)
+
+        assertEquals(RiskLevel.LOW, risk.level)
+        assertEquals(listOf(ACCESSIBILITY_ACTIVE), risk.unknown)
+        assertFalse(ACCESSIBILITY_ACTIVE in risk.reasons)
+    }
+
+    @Test
+    fun installed_every_unreadable_fact_is_unknown_when_it_could_raise_the_level() {
+        // Device admin unreadable (declared) with a sideloaded install: H2.
+        val admin = facts(deviceAdminActive = null, declaresDeviceAdmin = true, origin = sideloaded)
+        assertEquals(listOf(DEVICE_ADMIN_ACTIVE), RiskScorer.scoreInstalled(admin).unknown)
+        // Notification access unreadable (declared) with SMS: M2.
+        val listener =
+            facts(notificationListenerEnabled = null, declaresNotificationListener = true, granted = setOf(READ_SMS))
+        assertEquals(listOf(NOTIFICATION_ACCESS_ACTIVE), RiskScorer.scoreInstalled(listener).unknown)
+        // Installer unreadable with a device admin: H2 over M4.
+        val installer = facts(deviceAdminActive = true, origin = InstallOrigin.UNREADABLE)
+        assertEquals(RiskLevel.MEDIUM, RiskScorer.scoreInstalled(installer).level)
+        assertEquals(listOf(UNKNOWN_SOURCE), RiskScorer.scoreInstalled(installer).unknown)
+        // Launcher unreadable, installs apps, sideloaded: H3.
+        val launcher =
+            facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES))
+        assertEquals(listOf(HIDDEN_FROM_LAUNCHER), RiskScorer.scoreInstalled(launcher).unknown)
+    }
+
+    @Test
+    fun installed_unknown_fact_that_cannot_change_the_level_is_not_listed() {
+        // Not declared: the capability cannot be active, whatever the read gave.
+        val undeclared = facts(accessibilityEnabled = null, granted = setOf(READ_SMS), origin = sideloaded)
+        assertTrue(RiskScorer.scoreInstalled(undeclared).unknown.isEmpty())
+        // An unreadable installer alone reaches no rule.
+        assertTrue(RiskScorer.scoreInstalled(facts(origin = InstallOrigin.UNREADABLE)).unknown.isEmpty())
+        // The known facts already reach HIGH: nothing unknown could raise it, and the HIGH stands.
+        val high =
+            facts(
+                accessibilityEnabled = true,
+                overlayAllowed = true,
+                granted = setOf(SEND_SMS),
+                origin = InstallOrigin.UNREADABLE,
+                hiddenFromLauncher = null,
+            )
+        assertEquals(RiskLevel.HIGH, RiskScorer.scoreInstalled(high).level)
+        assertTrue(RiskScorer.scoreInstalled(high).unknown.isEmpty())
+    }
+
+    @Test
+    fun installed_unknown_facts_are_stored_apart_from_the_reasons() {
+        val f =
+            facts(
+                accessibilityEnabled = null,
+                declaresAccessibilityService = true,
+                granted = setOf(READ_SMS),
+                origin = sideloaded,
+            )
+        val stored = storedReasons(RiskScorer.scoreInstalled(f))
+
+        assertEquals(listOf("SMS", "UNKNOWN_SOURCE", "ACCESSIBILITY_DECLARED", "?ACCESSIBILITY_ACTIVE"), stored)
+        assertEquals(listOf(ACCESSIBILITY_ACTIVE), unknownFacts(stored))
+        assertEquals(listOf(SMS, UNKNOWN_SOURCE), AlertPolicy.highReasons(stored))
+    }
 }

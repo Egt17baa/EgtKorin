@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -169,6 +170,18 @@ class AppListTest {
             )
             vm.close()
         }
+
+    /** General audit A-I3: a LOW resting on an unread fact is titled «Riesgo sin determinar», never «Riesgo bajo». */
+    @Test
+    fun undetermined_low_is_not_titled_low() {
+        val marked = scanRow("com.example.u", status = ScanStatus.PARTIAL, reasons = listOf("?ACCESSIBILITY_ACTIVE"))
+        val row = appRow(marked, null)
+
+        assertTrue(row.undetermined)
+        assertEquals(R.string.apps_risk_undetermined, verdictTitle(row))
+        assertFalse(appRow(marked.copy(verdict = AppVerdict.MEDIUM), null).undetermined)
+        assertEquals(R.string.apps_risk_low, verdictTitle(appRow(scanRow("com.example.l"), null)))
+    }
 
     @Test
     fun hashed_status_shown_as_incomplete() {

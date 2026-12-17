@@ -135,6 +135,7 @@
     <string name="apps_risk_high">Riesgo alto</string>
     <string name="apps_risk_medium">Riesgo medio</string>
     <string name="apps_risk_low">Riesgo bajo</string>
+    <string name="apps_risk_undetermined">Riesgo sin determinar</string>
     <string name="apps_reason_accessibility_active">Puede leer lo que aparece en pantalla y pulsar por ti (accesibilidad)</string>
     <string name="apps_reason_device_admin_active">Es administradora del dispositivo: según lo que declare, puede bloquear el móvil o borrar sus datos, y hay que retirarla antes de desinstalarla</string>
     <string name="apps_reason_notification_access_active">Puede leer tus notificaciones, también los códigos que llegan por ellas</string>
@@ -204,6 +205,7 @@
     <string name="apps_verdict_failed">No se pudo analizar: %1$s</string>
     <string name="apps_status_partial">Análisis incompleto: %1$s</string>
     <string name="apps_partial_trackers">no se pudo revisar todo el código de la app en busca de rastreadores</string>
+    <string name="apps_partial_facts">no se pudieron leer algunos datos de la app que deciden su nivel de riesgo</string>
     <string name="apps_failure_engine_unavailable">el motor de análisis no está disponible</string>
     <string name="apps_failure_no_hash_list">aún no hay una lista de muestras con la que comparar</string>
     <string name="apps_failure_package_unreadable">no se pudieron leer los datos de la app</string>

@@ -135,6 +135,7 @@
     <string name="apps_risk_high">High risk</string>
     <string name="apps_risk_medium">Medium risk</string>
     <string name="apps_risk_low">Low risk</string>
+    <string name="apps_risk_undetermined">Risk not determined</string>
     <string name="apps_reason_accessibility_active">Can read what is on the screen and tap for you (accessibility)</string>
     <string name="apps_reason_device_admin_active">Is a device admin app: depending on what it declares, it can lock the phone or erase its data, and its admin rights must be removed before it can be uninstalled</string>
     <string name="apps_reason_notification_access_active">Can read your notifications, including the codes that arrive in them</string>
@@ -204,6 +205,7 @@
     <string name="apps_verdict_failed">Could not be analysed: %1$s</string>
     <string name="apps_status_partial">Incomplete analysis: %1$s</string>
     <string name="apps_partial_trackers">not all of the app\'s code could be checked for trackers</string>
+    <string name="apps_partial_facts">some of the app\'s details that decide its risk level could not be read</string>
     <string name="apps_failure_engine_unavailable">the analysis engine is not available</string>
     <string name="apps_failure_no_hash_list">there is no list of samples to compare with yet</string>
     <string name="apps_failure_package_unreadable">the app\'s data could not be read</string>

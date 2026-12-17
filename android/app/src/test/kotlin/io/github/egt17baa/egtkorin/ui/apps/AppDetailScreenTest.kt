@@ -226,6 +226,20 @@ class AppDetailScreenTest {
         text("Análisis incompleto: no se pudo revisar todo el código de la app en busca de rastreadores")
     }
 
+    /** General audit A-I3: a LOW that an unreadable fact could raise is never shown as «Riesgo bajo». */
+    @Test
+    fun `an unknown risk fact is never shown as low risk`() {
+        val reasons = listOf(RiskReason.SMS.name, "?" + RiskReason.ACCESSIBILITY_ACTIVE.name)
+        show(scanRow(pkg, verdict = AppVerdict.LOW, status = ScanStatus.PARTIAL, reasons = reasons))
+
+        text("Riesgo sin determinar")
+        absent("Riesgo bajo")
+        absent(riskNote)
+        text("Análisis incompleto: no se pudieron leer algunos datos de la app que deciden su nivel de riesgo")
+        absent("Análisis incompleto: no se pudo revisar todo el código de la app en busca de rastreadores")
+        text("Puede leer, recibir o enviar SMS")
+    }
+
     @Test
     fun hashed_status_shown_as_incomplete() {
         show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, status = ScanStatus.HASHED))

@@ -65,8 +65,8 @@ enum class RiskReason {
 /**
  * The risk of one app. [rule]: the rule that decided ("H1"…"M5"), null for [RiskLevel.LOW]. [reasons]: every
  * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
- * (only [RiskScorer.scoreApkFile]); they never count in the score and are never in [reasons], so nothing claims them,
- * and the app shows them as unknown.
+ * ([RiskScorer.scoreApkFile], and [RiskScorer.scoreInstalled] when one could raise the level); they never count in
+ * the score and are never in [reasons], so nothing claims them, and the result is never shown as complete.
  */
 data class Risk(
     val level: RiskLevel,
@@ -128,6 +128,36 @@ object RiskScorer {
     }
 
     /**
+     * The risk of an installed app (general audit A-I3, invariant #1): [score], with [Risk.unknown] listing each
+     * signal whose fact could not be read and that, if present, would raise the level ([unknownSignalsOf]). The level
+     * is the one of the known facts alone: a HIGH from them stands (and alerts), and a LOW that an unknown fact could
+     * raise is never a complete rating ([Verdicts.decide] makes it PARTIAL; the app shows «Riesgo sin determinar»).
+     */
+    fun scoreInstalled(f: AppFacts): Risk {
+        val risk = score(f)
+        val unknown = unknownSignalsOf(f)
+        if (unknown.isEmpty()) return risk
+        val worst = RULES.firstOrNull { it.matches(signalsOf(f) + unknown) }?.level ?: RiskLevel.LOW
+        return if (worst > risk.level) risk.copy(unknown = unknown.sorted()) else risk
+    }
+
+    /**
+     * The signals whose fact is unknown: a capability the app declares whose state could not be read (one it does not
+     * declare cannot be on), an unreadable installer, a launcher that could not be read. The overlay is not here: an
+     * unreadable one already counts as asked for.
+     */
+    private fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
+        buildSet {
+            if (f.accessibilityEnabled == null && f.declaresAccessibilityService) add(ACCESSIBILITY_ACTIVE)
+            if (f.deviceAdminActive == null && f.declaresDeviceAdmin) add(DEVICE_ADMIN_ACTIVE)
+            if (f.notificationListenerEnabled == null && f.declaresNotificationListener) {
+                add(NOTIFICATION_ACCESS_ACTIVE)
+            }
+            if (f.origin == InstallOrigin.UNREADABLE) add(UNKNOWN_SOURCE)
+            if (f.hiddenFromLauncher == null) add(HIDDEN_FROM_LAUNCHER)
+        }
+
+    /**
      * The risk of an APK file that is not installed (spec Plan 5b §5.3, «APK sin instalar»; reviews I9c and Task 11
      * I1): the same rules on the facts the manifest gives, and an unknown fact never counts, as for an app. A launcher
      * the manifest leaves to the device (`hiddenFromLauncher == null`) is neither hidden nor shown: it is listed in
@@ -186,3 +216,18 @@ object RiskScorer {
         }
     }
 }
+
+/** How an unknown signal is stored among a row's `reasons`: never a [RiskReason] name, so nothing reads it as one. */
+private const val UNKNOWN_MARK = "?"
+
+/** The `reasons` a row stores for [risk]: its reasons' names, then each unknown signal marked as unknown. */
+internal fun storedReasons(risk: Risk): List<String> {
+    val unknown = risk.unknown.map { UNKNOWN_MARK + it.name }
+    return risk.reasons.map { it.name } + unknown
+}
+
+/** The unknown signals among a row's stored `reasons` ([storedReasons]); an unknown mark's name is skipped. */
+internal fun unknownFacts(stored: List<String>): List<RiskReason> =
+    stored
+        .filter { it.startsWith(UNKNOWN_MARK) }
+        .mapNotNull { mark -> RiskReason.entries.firstOrNull { it.name == mark.removePrefix(UNKNOWN_MARK) } }

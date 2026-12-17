@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.apps.AlertPolicy
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.unknownFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
@@ -38,6 +39,11 @@ data class AppRow(
     val trackers: Int,
     val trusted: Boolean,
     val system: Boolean,
+    /**
+     * A LOW whose analysis could not read a fact that would raise it (general audit A-I3): shown as «Riesgo sin
+     * determinar», never as «Riesgo bajo».
+     */
+    val undetermined: Boolean = false,
 )
 
 /** What a row's place and title are read from: a failed analysis is not rated, whatever was stored before. */
@@ -94,6 +100,7 @@ fun appRow(
         trackers = row.trackers.size,
         trusted = row.verdict != AppVerdict.KNOWN_MALWARE && isTrusted(row, trust),
         system = row.system,
+        undetermined = row.verdict == AppVerdict.LOW && unknownFacts(row.reasons).isNotEmpty(),
     )
 
 data class AppListState(
