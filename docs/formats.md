@@ -766,7 +766,8 @@ rastreadores. Al vencer: `time_limit`, el análisis para y se conserva lo ya vis
   del motor I2): bzip2, xz, zstd, lz4, compress (`.Z`), pack, lzip, lzma, CAB (también InstallShield),
   ar/deb, cpio (texto y binario), xar/pkg, ARJ, LHA/LZH, ACE, RPM, WIM, SquashFS, copia de `adb backup`,
   RAR anterior a 1.5, tar v7 sin `ustar` (por la suma de su cabecera) e imágenes ISO 9660 o UDF (su
-  identificador en los sectores 16 a 18). Lo que el motor analiza es cerrado: ZIP (con APK y Office),
+  identificador en los sectores 16 a 18). Las firmas cortas o de texto (bzip2, lzip, xar, cpio, LHA, SquashFS…) se comprueban con su
+  cabecera (revisión N3), para que un texto que empieza por las mismas letras siga completo. Lo que el motor analiza es cerrado: ZIP (con APK y Office),
   PDF, ELF, PE y bytes sin contenedor; un contenedor que no abre nunca queda como leído. Sin firma no
   se reconoce (brotli, un flujo zlib suelto, DMG por su cola): esos quedan como `other`.
 - **ZIP, APK, Office Open XML**: un ZIP se reconoce por su cabecera local al principio **o por su

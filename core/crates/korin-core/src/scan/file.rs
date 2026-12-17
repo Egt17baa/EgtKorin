@@ -812,64 +812,159 @@ pub(crate) fn is_hash_only(bytes: &[u8]) -> bool {
 }
 
 /// Leading magics of archives, compressed streams and packages that this
-/// engine does not open (review I2). What it does analyse is closed: ZIP
-/// (and APK, Office), PDF, ELF, PE and plain bytes; RAR, 7z, gzip, tar and
-/// OLE2 have their own [`FileFormat`]; anything here is only hashed too, so
-/// a payload inside one is never called read.
-const UNOPENED_MAGICS: [&[u8]; 21] = [
-    b"BZh",                  // bzip2
+/// engine does not open (review I2), long or binary enough that text does
+/// not start with them. Shorter or ASCII magics are checked with their
+/// headers in [`is_unopened_container`] (review N3).
+const UNOPENED_MAGICS: [&[u8]; 14] = [
     b"\xfd7zXZ\x00",         // xz
     b"\x28\xb5\x2f\xfd",     // zstd frame
     b"\x04\x22\x4d\x18",     // lz4 frame
     b"\x02\x21\x4c\x18",     // lz4 legacy frame
     b"\x1f\xa0",             // SCO compress (LZH)
     b"\x1f\x1e",             // pack
-    b"LZIP",                 // lzip
     b"MSCF\x00\x00\x00\x00", // Microsoft CAB
     b"ISc(",                 // InstallShield CAB
     b"!<arch>\n",            // ar, deb
     b"!<thin>\n",            // thin ar
-    b"070701",               // cpio newc
-    b"070702",               // cpio crc
-    b"070707",               // cpio odc
-    b"xar!",                 // xar, pkg
     b"\xed\xab\xee\xdb",     // RPM
     b"MSWIM\x00\x00\x00",    // WIM
     b"ANDROID BACKUP\n",     // adb backup (a compressed tar)
     b"RE~^",                 // RAR before 1.5
-    b"hsqs",                 // SquashFS (little-endian)
 ];
 
 /// Whether `head` starts like a container this engine does not open: one
-/// of [`UNOPENED_MAGICS`], or a format whose magic is short or not at 0
-/// and is checked with its header: Unix compress (`.Z`, valid bit width),
-/// lzma alone (default properties, a power-of-two dictionary), binary cpio
-/// (a full header), ARJ (a header size it allows), LHA/LZH (`-lxx-` at 2),
-/// ACE (`**ACE**` at 7), SquashFS big-endian, and a tar without the
-/// `ustar` magic (v7), told by its header checksum.
+/// of [`UNOPENED_MAGICS`], or one whose magic is short or plain ASCII and
+/// is checked with its header (review N3), so that text starting with the
+/// same letters stays complete.
 fn is_unopened_container(head: &[u8]) -> bool {
-    let u16le = |at: usize| {
-        head.get(at..at + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-    };
-    let u32le = |at: usize| {
-        head.get(at..at + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    };
     UNOPENED_MAGICS.iter().any(|m| head.starts_with(m))
-        || head.starts_with(b"sqsh")
-        || (head.starts_with(b"\x1f\x9d")
-            && head.get(2).is_some_and(|b| (9..=16).contains(&(b & 0x1f))))
-        || (head.first() == Some(&0x5d)
-            && head.len() >= 13
-            && u32le(1).is_some_and(|d| d >= 1 << 12 && d.is_power_of_two()))
-        || ((head.starts_with(b"\xc7\x71") || head.starts_with(b"\x71\xc7")) && head.len() >= 26)
-        || (head.starts_with(b"\x60\xea") && u16le(2).is_some_and(|n| (1..=2600).contains(&n)))
-        || head
-            .get(2..7)
-            .is_some_and(|m| m.starts_with(b"-l") && m[4] == b'-')
+        || is_bzip2(head)
+        || is_lzip(head)
+        || is_xar(head)
+        || is_compress(head)
+        || is_lzma_alone(head)
+        || is_cpio(head)
+        || is_arj(head)
+        || is_lha(head)
+        || is_squashfs(head)
         || head.get(7..14) == Some(b"**ACE**")
         || is_v7_tar(head)
+}
+
+fn u16_le(b: &[u8], at: usize) -> Option<u16> {
+    b.get(at..at.checked_add(2)?)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u16_be(b: &[u8], at: usize) -> Option<u16> {
+    b.get(at..at.checked_add(2)?)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+}
+
+fn u32_le(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at.checked_add(4)?)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// bzip2: `BZh`, a block size digit, then the magic of a block or of the
+/// end of stream.
+fn is_bzip2(h: &[u8]) -> bool {
+    h.starts_with(b"BZh")
+        && h.get(3).is_some_and(|d| (b'1'..=b'9').contains(d))
+        && matches!(h.get(4..10), Some(b"1AY&SY" | b"\x17rE8P\x90"))
+}
+
+/// lzip: `LZIP`, version 0 or 1, a dictionary size byte.
+fn is_lzip(h: &[u8]) -> bool {
+    h.starts_with(b"LZIP") && matches!(h.get(4), Some(0 | 1)) && h.len() >= 6
+}
+
+/// xar: `xar!`, a header size of 28 or more, version 1.
+fn is_xar(h: &[u8]) -> bool {
+    h.starts_with(b"xar!") && u16_be(h, 4).is_some_and(|n| n >= 28) && u16_be(h, 6) == Some(1)
+}
+
+/// Unix compress (`.Z`): a valid maximum code width.
+fn is_compress(h: &[u8]) -> bool {
+    h.starts_with(b"\x1f\x9d") && h.get(2).is_some_and(|b| (9..=16).contains(&(b & 0x1f)))
+}
+
+/// lzma alone: default properties and a power-of-two dictionary.
+fn is_lzma_alone(h: &[u8]) -> bool {
+    h.first() == Some(&0x5d)
+        && h.len() >= 13
+        && u32_le(h, 1).is_some_and(|d| d >= 1 << 12 && d.is_power_of_two())
+}
+
+/// cpio: the ASCII forms with every header field in hex (newc, crc) or
+/// octal (odc); the binary form with a file mode and a NUL-terminated name.
+fn is_cpio(h: &[u8]) -> bool {
+    let all =
+        |r: std::ops::Range<usize>, ok: fn(&u8) -> bool| h.get(r).is_some_and(|f| f.iter().all(ok));
+    if h.starts_with(b"070701") || h.starts_with(b"070702") {
+        return all(6..110, u8::is_ascii_hexdigit);
+    }
+    if h.starts_with(b"070707") {
+        return all(6..76, |b| (b'0'..=b'7').contains(b));
+    }
+    let read: fn(&[u8], usize) -> Option<u16> = match h.get(..2) {
+        Some(b"\xc7\x71") => u16_le,
+        Some(b"\x71\xc7") => u16_be,
+        _ => return false,
+    };
+    let (Some(mode), Some(namesize)) = (read(h, 6), read(h, 20)) else {
+        return false;
+    };
+    let kind = u32::from(mode) & 0o170_000;
+    let name = usize::from(namesize);
+    [
+        0o100_000, 0o040_000, 0o120_000, 0o020_000, 0o060_000, 0o010_000, 0o140_000,
+    ]
+    .contains(&kind)
+        && name >= 2
+        && h.get(26..26 + name)
+            .is_some_and(|n| n[name - 1] == 0 && !n[..name - 1].contains(&0))
+}
+
+/// ARJ: its magic and a header size it allows.
+fn is_arj(h: &[u8]) -> bool {
+    h.starts_with(b"\x60\xea") && u16_le(h, 2).is_some_and(|n| (1..=2600).contains(&n))
+}
+
+/// LHA/LZH: a method `-lh?-`/`-lz?-` at 2 with a header it reads: level 0
+/// or 1 with its byte checksum, or level 2 with a plausible header size.
+fn is_lha(h: &[u8]) -> bool {
+    let Some(m) = h.get(2..7) else {
+        return false;
+    };
+    let method = m.starts_with(b"-l")
+        && matches!(m[2], b'h' | b'z')
+        && matches!(m[3], b'0'..=b'7' | b'd' | b's')
+        && m[4] == b'-';
+    if !method {
+        return false;
+    }
+    match h.get(20) {
+        Some(0 | 1) => {
+            let size = usize::from(h[0]);
+            size >= 22
+                && h.get(2..2 + size)
+                    .is_some_and(|body| body.iter().fold(0u8, |a, &b| a.wrapping_add(b)) == h[1])
+        }
+        Some(2) => u16_le(h, 0).is_some_and(|n| (26..=4096).contains(&n)),
+        _ => false,
+    }
+}
+
+/// SquashFS: `hsqs` (little-endian) or `sqsh` (big-endian) with a major
+/// version from 1 to 4 and a minor of 0 or 1.
+fn is_squashfs(h: &[u8]) -> bool {
+    let read: fn(&[u8], usize) -> Option<u16> = match h.get(..4) {
+        Some(b"hsqs") => u16_le,
+        Some(b"sqsh") => u16_be,
+        _ => return false,
+    };
+    read(h, 28).is_some_and(|v| (1..=4).contains(&v)) && read(h, 30).is_some_and(|v| v <= 1)
 }
 
 /// Whether the first 512 bytes are a tar header whose checksum (octal, at

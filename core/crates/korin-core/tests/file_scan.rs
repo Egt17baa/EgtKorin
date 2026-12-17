@@ -2012,6 +2012,74 @@ fn v7_tar(name: &str) -> Vec<u8> {
     h
 }
 
+/// An LHA level-0 header for `name` (method `-lh5-`), with its checksum.
+fn lzh_level0(name: &str) -> Vec<u8> {
+    let mut body = b"-lh5-".to_vec();
+    body.extend_from_slice(&[0; 12]); // sizes and time
+    body.extend_from_slice(&[0x20, 0, name.len() as u8]); // attribute, level, name length
+    body.extend_from_slice(name.as_bytes());
+    body.extend_from_slice(&[0, 0]); // CRC-16
+    let sum = body.iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    let mut h = vec![body.len() as u8, sum];
+    h.extend_from_slice(&body);
+    h.extend_from_slice(&[0x41; 32]);
+    h
+}
+
+/// A SquashFS 4.0 superblock (little-endian `hsqs`).
+fn squashfs4() -> Vec<u8> {
+    let mut h = vec![0u8; 128];
+    h[..4].copy_from_slice(b"hsqs");
+    h[12..16].copy_from_slice(&131_072u32.to_le_bytes());
+    h[20..22].copy_from_slice(&1u16.to_le_bytes());
+    h[22..24].copy_from_slice(&17u16.to_le_bytes());
+    h[28..30].copy_from_slice(&4u16.to_le_bytes());
+    h
+}
+
+/// A binary (old) cpio header for `a.apk`, little-endian.
+fn cpio_binary() -> Vec<u8> {
+    let mut h = vec![0u8; 26];
+    h[..2].copy_from_slice(&0o070707u16.to_le_bytes());
+    h[6..8].copy_from_slice(&0o100644u16.to_le_bytes());
+    h[20..22].copy_from_slice(&6u16.to_le_bytes());
+    h.extend_from_slice(b"a.apk\0");
+    h.extend_from_slice(&[0x41; 32]);
+    h
+}
+
+/// Review N3: short magics are checked with their headers, so ordinary
+/// text that starts like one stays complete.
+#[test]
+fn text_that_starts_like_a_short_magic_stays_complete() {
+    let hashes = known(&[]);
+    let t = trackers();
+    for text in [
+        &b"co-lab-oration and more text, a whole line of it\n"[..],
+        b"0707012345,Ana,Stockholm\n0707012346,Bo,Lund\n",
+        b"0707071234 is a phone number in a list of phone numbers\n",
+        b"BZh is how the note starts, nothing compressed here at all\n",
+        b"hsqs and sqsh are not words, but this is plain text all the same\n",
+        b"sqsh sound, said the boots in the wet grass of the long field\n",
+        b"q\xc7 not a cpio header, only text after two odd bytes, long enough\n",
+        b"LZIP is just a name in this line of a perfectly plain text file\n",
+        b"xar! said the pirate, and the text went on for a while longer\n",
+    ] {
+        let a = analyze(text);
+        assert!(
+            a.issues.is_empty(),
+            "{:?}: {:?}",
+            String::from_utf8_lossy(text),
+            a.issues
+        );
+        assert!(
+            !scan_bytes("a.txt", text, &scan_ctx(&hashes, &t)).incomplete,
+            "{:?}",
+            String::from_utf8_lossy(text)
+        );
+    }
+}
+
 /// Review I2: every archive or compressed format the engine recognises but
 /// does not open is only hashed, as RAR or 7z are: `hash_only_format`
 /// (partial), at the top level and nested, and `korin scan` incomplete.
@@ -2037,13 +2105,20 @@ fn unopened_containers_are_partial() {
         ("a.lzma", pad(b"\x5d\x00\x00\x80\x00")),
         ("a.cab", pad(b"MSCF\x00\x00\x00\x00")),
         ("a.deb", pad(b"!<arch>\ndebian-binary   ")),
-        ("a.cpio", pad(b"070701")),
-        ("b.cpio", pad(b"070707")),
-        ("a.xar", pad(b"xar!\x00\x1c")),
+        (
+            "a.cpio",
+            pad(format!("070701{}", "0".repeat(104)).as_bytes()),
+        ),
+        ("c.cpio", cpio_binary()),
+        (
+            "b.cpio",
+            pad(format!("070707{}", "0".repeat(70)).as_bytes()),
+        ),
+        ("a.xar", pad(b"xar!\x00\x1c\x00\x01")),
         ("a.arj", pad(b"\x60\xea\x22\x00")),
-        ("a.lzh", pad(b"\x00\x00-lh5-")),
+        ("a.lzh", lzh_level0("payload.apk")),
         ("a.rpm", pad(b"\xed\xab\xee\xdb")),
-        ("a.sqfs", pad(b"hsqs")),
+        ("a.sqfs", squashfs4()),
         ("a.wim", pad(b"MSWIM\x00\x00\x00")),
         ("a.ab", pad(b"ANDROID BACKUP\n")),
         ("old.rar", pad(b"RE~^")),
