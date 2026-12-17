@@ -315,11 +315,12 @@ jobs:
       # no DEX of the release APK; the prueba job checks its own APK the same way. Since round 4 of Tasks 27+28 also
       # the app scan's hold flag, the worker's foreground trace and the debug-only E2eAppScanReceiver: their code is
       # inert in release (TestHooks.flag is false, trace does nothing), and this checks that R8 also left out its text.
-      # Since CI cycle 8 also the boot receiver's and the boot watch's traces (the emulator's boot evidence).
+      # Since CI cycle 8 also the boot receiver's and the boot watch's traces (the emulator's boot evidence); since R15 the
+      # watch's offer trace (`watch offer: trigger=… accepted=… path=…`), which names the real-time matrix's triggers.
       - name: app test hooks only in the debug DEX
         run: |
           set -euo pipefail
-          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ')
+          markers=('test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ' 'watch offer: ')
           x="$(mktemp -d)"
           for kind in debug release; do
             case "$kind" in
@@ -1854,7 +1855,7 @@ jobs:
           x="$(mktemp -d)"
           unzip -q "$apk" 'classes*.dex' -d "$x"
           ls "$x"/classes*.dex > /dev/null || { echo "::error::$apk has no classes*.dex"; exit 1; }
-          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: '; do
+          for marker in 'test-hooks' 'app-scan-hold' 'foreground entered' 'E2eAppScanReceiver' 'boot watch: ' 'boot receiver: ' 'watch offer: '; do
             if grep -aqF "$marker" "$x"/classes*.dex; then
               echo "::error::$apk: a DEX names $marker (the app's test hooks)"; exit 1
             fi
