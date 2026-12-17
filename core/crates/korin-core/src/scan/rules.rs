@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::archive::{Entry, EntryNames, Limits, looks_like_zip, walk_bytes_named};
 use super::axml::parse_axml;
-use super::dex::dex_type_names;
+use super::dex::dex_types;
 use super::file::is_hash_only;
 use super::trackers::TrackerDb;
 use crate::hashset::{HashSet256, Sha256, sha256_reader};
@@ -396,9 +396,11 @@ pub fn scan_bytes(name: &str, bytes: &[u8], ctx: &ScanContext) -> ScanReport {
                     manifest = (manifest_seen == 1).then(|| content.to_vec());
                 }
                 if is_top_level(&e.path, name, &names.shown) && names.any(is_classes_dex_name) {
-                    if let Some(names) = dex_type_names(content) {
+                    if let Some(t) = dex_types(content) {
                         // Detect now so only one DEX's descriptors are alive at a time.
-                        tracker_ids.extend(ctx.trackers.detect(&names));
+                        tracker_ids.extend(ctx.trackers.detect(&t.names));
+                        // Audit M2: names not read may be a tracker's.
+                        dex_failed |= t.skipped;
                     } else {
                         dex_failed = true;
                     }

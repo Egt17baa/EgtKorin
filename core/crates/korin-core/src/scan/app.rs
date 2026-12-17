@@ -35,7 +35,7 @@ use sha2::Digest;
 use super::archive::{
     Deadline, Limits, declared_directory_bound, entry_names, unicode_path_records,
 };
-use super::dex::dex_type_names;
+use super::dex::dex_types;
 use super::positional::PositionalFile;
 use super::rules::is_classes_dex_name;
 use super::trackers::TrackerDb;
@@ -697,8 +697,14 @@ impl DexPhase<'_> {
             }
             drop(entry);
             // One DEX in memory at a time: detect, then drop its names.
-            match dex_type_names(&data) {
-                Some(names) => self.found.extend(self.trackers.detect(&names)),
+            match dex_types(&data) {
+                Some(t) => {
+                    self.found.extend(self.trackers.detect(&t.names));
+                    // Audit M2: names not read may be a tracker's.
+                    if t.skipped {
+                        self.report(ScanIssue::DexInvalid);
+                    }
+                }
                 None => self.report(ScanIssue::DexInvalid),
             }
         }

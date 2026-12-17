@@ -67,13 +67,31 @@ fn read_string(b: &[u8], off: usize, budget: &mut usize) -> Option<Option<String
     })
 }
 
+/// The class descriptors of a DEX file, and whether some were not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DexTypes {
+    /// Class descriptors (`"Lcom/foo/Bar;"`) in `type_ids` order.
+    pub names: Vec<String>,
+    /// Some descriptor was longer than 4096 bytes or unterminated and is not
+    /// in [`Self::names`]: the list is incomplete (audit M2).
+    pub skipped: bool,
+}
+
+/// Class descriptors in `type_ids` order, only when every one was read:
+/// `None` also when one was skipped (see [`dex_types`]), so a partial list is
+/// never taken for the whole.
+pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
+    dex_types(bytes).filter(|t| !t.skipped).map(|t| t.names)
+}
+
 /// Class descriptors (`"Lcom/foo/Bar;"`) in `type_ids` order.
 ///
 /// Returns `None` for anything that is not a well-formed DEX 035..=041 file,
 /// for unsorted or duplicate `type_ids`, and when the string-scan budget
 /// (`2 * file_size`, 1..=32 MiB) is exceeded.
-/// Overlong or unterminated names are skipped.
-pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
+/// Overlong or unterminated names are left out and reported in
+/// [`DexTypes::skipped`].
+pub fn dex_types(bytes: &[u8]) -> Option<DexTypes> {
     if !valid_magic(bytes) || bytes.len() < HEADER_SIZE {
         return None;
     }
@@ -96,6 +114,7 @@ pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
     let mut out = Vec::with_capacity(type_n);
     let mut total = 0usize;
     let mut prev: Option<usize> = None;
+    let mut skipped = false;
     for i in 0..type_n {
         let idx = usize::try_from(u32_at(b, type_off + i * 4)?).ok()?;
         // The spec requires type_ids sorted by strictly increasing descriptor
@@ -111,7 +130,12 @@ pub fn dex_type_names(bytes: &[u8]) -> Option<Vec<String>> {
                 return None;
             }
             out.push(name);
+        } else {
+            skipped = true;
         }
     }
-    Some(out)
+    Some(DexTypes {
+        names: out,
+        skipped,
+    })
 }

@@ -489,7 +489,8 @@ bytes de DEX, tras el byte de sondeo).
    - si no se puede reservar el búfer de un DEX (un espacio de direcciones de 32 bits sin hueco
      contiguo), ese DEX da `dex_too_large` y se sigue con los demás: el proceso no aborta;
    - un DEX que no se puede leer o que no es un DEX válido da `dex_invalid`, y se sigue con los
-     demás;
+     demás; también uno con algún descriptor de tipo de más de 4096 bytes o sin terminar, que no se
+     lee (auditoría M2): sus demás rastreadores se conservan, pero el paso no es completo;
    - el plazo, que se comprueba antes de cada archivo, de cada registro de la pasada «Unicode Path» y
      de cada entrada, da `time_limit` y termina el paso. Lo único que no lo comprueba es el análisis
      del directorio central dentro del lector de ZIP, que está acotado por `max_directory_bytes` y
@@ -1378,7 +1379,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `unicode_path` | `scan::file` | Los lectores no coinciden en el nombre de una entrada («Unicode Path» o cabecera local). |
 | `duplicate_names` | `scan::file` | Un comprimido repite un nombre de entrada. |
 | `name_too_long` | `scan::file` | Un nombre o ruta de entrada demasiado largos: se hashea, no se recorre. |
-| `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido. |
+| `dex_invalid` | `scan::file` | Un DEX de primer nivel de un APK que no se puede leer o no es un DEX válido, o con algún descriptor de tipo que no se leyó (más de 4096 bytes o sin terminar). |
 | `dex_too_large` | `scan::file` | Un DEX de más de 64 MiB, o más de 512 MiB de DEX en el archivo. |
 | `manifest` | `scan::file` | El manifiesto de un APK está repetido, es ilegible o está cortado, o no nombra paquete: sus datos son desconocidos. |
 | `launcher_unknown` | `scan::file` | El manifiesto de un APK se leyó entero, pero si la app muestra icono en el lanzador depende de algo que solo el dispositivo resuelve (una referencia, un `mimeGroup`, un `android:featureFlag`…): `launcher` es `null`, que no es «no oculta». |

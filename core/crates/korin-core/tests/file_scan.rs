@@ -1974,3 +1974,25 @@ fn padded_double_extension_in_entry_name() {
         );
     }
 }
+
+/// Audit M2: a DEX type descriptor longer than the reader takes (4096
+/// bytes; DEX allows 65 535) is not read: `dex_invalid`, the trackers of
+/// the names that were read are kept. `scan_bytes` says incomplete.
+#[test]
+fn overlong_dex_descriptor_is_partial() {
+    let long = format!("Lio/github/egt17baa/fake/{};", "A".repeat(5000));
+    let d = dex::build_dex(&[FAKE, &long]);
+    let z = apk(&small_manifest(), &[("classes.dex", &d)]);
+    let a = analyze(&z);
+    assert!(has(&a, "dex_invalid"), "{:?}", a.issues);
+    assert_eq!(a.apk.expect("apk").trackers, ["fake"]);
+    let hashes = known(&[]);
+    let t = trackers();
+    let r = scan_bytes("a.apk", &z, &scan_ctx(&hashes, &t));
+    assert!(r.incomplete);
+    assert_eq!(r.apk.expect("apk").trackers, ["fake"]);
+    // Every descriptor read: complete.
+    let d = dex::build_dex(&[FAKE]);
+    let a = analyze(&apk(&small_manifest(), &[("classes.dex", &d)]));
+    assert!(a.issues.is_empty(), "{:?}", a.issues);
+}

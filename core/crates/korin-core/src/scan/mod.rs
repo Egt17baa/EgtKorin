@@ -21,7 +21,7 @@ pub use archive::{
     Deadline, Entry, EntryNames, Limits, TopLevel, Walk, WalkIssue, walk_zip, walk_zip_reader,
 };
 pub use axml::{ManifestInfo, parse_axml};
-pub use dex::dex_type_names;
+pub use dex::{DexTypes, dex_type_names, dex_types};
 pub use file::{
     ApkFacts, FileAnalysis, FileFinding, FileFormat, FileIssue, FileLimits, FindingCode,
     analyze_file,
