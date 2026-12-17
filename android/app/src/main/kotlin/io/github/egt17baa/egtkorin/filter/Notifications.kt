@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
@@ -92,14 +93,86 @@ class DangerIds(
 }
 
 /**
+ * The danger alerts this process posted and counts as live, oldest first (review andc I2). The cap on live alerts
+ * comes from this record, not from the system's active list, which may lag behind a notify or a cancel or be
+ * unreadable: then nothing would be cancelled and a flood could use up Android's 50 notifications per app. The
+ * active list only adds alerts an earlier process left ([admit]'s `earlier`), cancelled first.
+ *
+ * It also limits the heads-up alerts: at most [maxHeadsUp] sound in [windowMs]; the rest join the group silently.
+ */
+class DangerLedger(
+    private val maxLive: Int = FilterNotifications.MAX_LIVE_DANGER,
+    private val maxHeadsUp: Int = MAX_HEADS_UP,
+    private val windowMs: Long = HEADS_UP_WINDOW_MS,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private val live = ArrayDeque<Int>()
+    private val cancelled = ArrayDeque<Int>()
+    private val sounded = ArrayDeque<Long>()
+    private var burst = 0
+    private var lastPostMs: Long? = null
+
+    /** What to do when posting an alert: the ids to cancel first, whether it sounds, and the burst count so far. */
+    class Admission(
+        val cancel: List<Int>,
+        val headsUp: Boolean,
+        val burst: Int,
+    )
+
+    /**
+     * Alert [id] is about to be posted. [earlier]: the danger alerts the system lists, oldest first; those this
+     * process did not post (an earlier process's) count as the oldest. A repeated [id] (the same domain) moves to the
+     * end. At most [maxLive] stay, this one included.
+     */
+    fun admit(
+        id: Int,
+        earlier: List<Int>,
+    ): Admission =
+        synchronized(this) {
+            val t = now()
+            live.remove(id)
+            val stale = earlier.filter { it != id && it !in live && it !in cancelled }
+            val cancel = (stale + live).dropLast(maxLive - 1)
+            live.removeAll(cancel.toSet())
+            live.addLast(id)
+            cancel.forEach(::forget)
+            sounded.removeAll { t - it !in 0 until windowMs }
+            val headsUp = sounded.size < maxHeadsUp
+            if (headsUp) sounded.addLast(t)
+            if (lastPostMs?.let { t - it in 0 until windowMs } != true) burst = 0
+            burst++
+            lastPostMs = t
+            Admission(cancel, headsUp, burst)
+        }
+
+    /** Remembers the last few cancelled ids, so a lagging active list does not offer them as an earlier process's. */
+    private fun forget(id: Int) {
+        cancelled.remove(id)
+        cancelled.addLast(id)
+        while (cancelled.size > MAX_REMEMBERED_CANCELS) cancelled.removeFirst()
+    }
+
+    companion object {
+        /** The most danger alerts that sound in one [HEADS_UP_WINDOW_MS]. */
+        const val MAX_HEADS_UP = 2
+        const val HEADS_UP_WINDOW_MS = 60_000L
+        private const val MAX_REMEMBERED_CANCELS = 64
+    }
+}
+
+/**
  * The filter's notifications (spec Plan 4 §6.5): the permanent status notification (low priority, with
  * the pause and resume actions) and the danger alerts (high priority, with «Permitir este dominio»).
  * Without the notification permission (Android 13+) the system simply does not show them.
  */
 @Suppress("TooManyFunctions") // small builders, one per notification part
-class FilterNotifications(
+class FilterNotifications internal constructor(
     context: Context,
+    private val ledger: DangerLedger,
+    private val activeDangerIds: (() -> List<Int>)?,
 ) : DangerNotifier {
+    constructor(context: Context) : this(context, sharedLedger, null)
+
     private val ctx = context.applicationContext
     private val manager = ctx.getSystemService(NotificationManager::class.java)
 
@@ -180,31 +253,31 @@ class FilterNotifications(
         val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
         val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)
         // A flood of blocks must not use up Android's 50 notifications per app (general audit A-I6): at most
-        // MAX_LIVE_DANGER live alerts in one group, the oldest cancelled first, under one silent summary.
-        val live = liveDangers()
-        live.dropLast(MAX_LIVE_DANGER - 1).forEach { manager?.cancel(it.id) }
-        if (live.isEmpty()) burst = 0
-        burst++
+        // MAX_LIVE_DANGER live alerts in one group, the oldest cancelled first, under one silent summary. The count
+        // is this process's own record (review andc I2), never only the system's list, which may lag.
+        val admission = ledger.admit(id, liveDangers())
+        admission.cancel.forEach { manager?.cancel(it) }
         val builder =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(title))
                 .addAction(allow)
                 .setGroup(GROUP_DANGER)
-        // Only the first alert of a burst sounds; the app alerts keep their own sound.
-        if (live.isNotEmpty()) builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        // Only a few alerts sound in a burst; the rest join the group silently. The app alerts keep their own sound.
+        if (!admission.headsUp) builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         manager?.notify(id, builder.build())
-        if (burst >= 2) manager?.notify(ID_DANGER_SUMMARY, dangerSummary(burst))
+        if (admission.burst >= 2) manager?.notify(ID_DANGER_SUMMARY, dangerSummary(admission.burst))
     }
 
     /** The live danger alerts (not the summary), oldest first; none when the list cannot be read. */
     @Suppress("TooGenericExceptionCaught") // An unreadable list only means nothing is cancelled now.
-    private fun liveDangers(): List<StatusBarNotification> =
+    private fun liveDangers(): List<Int> =
         try {
-            manager
+            activeDangerIds?.invoke() ?: manager
                 ?.activeNotifications
                 .orEmpty()
                 .filter { it.notification.group == GROUP_DANGER && it.id != ID_DANGER_SUMMARY }
                 .sortedBy { it.postTime }
+                .map(StatusBarNotification::getId)
         } catch (e: RuntimeException) {
             safeLog("danger alerts: active list unreadable", e)
             emptyList()
@@ -339,8 +412,8 @@ class FilterNotifications(
         const val MAX_LIVE_DANGER = 5
         private const val MAX_SUMMARY_COUNT = 99
 
-        /** Danger alerts posted since none was live, for the summary (one per process). */
-        @Volatile private var burst = 0
+        /** One per process, like [dangerIds]. */
+        private val sharedLedger = DangerLedger()
 
         /**
          * One per process, shared by every [FilterNotifications] instance. Its counter starts at a random

@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class FilterNotificationsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
-    private val notifications = FilterNotifications(context)
+    private val notifications = FilterNotifications(context, DangerLedger(), activeDangerIds = null)
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     private fun posted(): List<Notification> = shadowOf(manager).allNotifications
@@ -85,7 +85,7 @@ class FilterNotificationsTest {
     /**
      * General audit A-I6: a flood of distinct blocked domains (300) never leaves more than [FilterNotifications.MAX_LIVE_DANGER]
      * live danger alerts plus one summary, far below Android's 50 per app, so the app and file alerts keep room. Only
-     * the first of a burst sounds; the summary is silent and says how many were blocked, with a bounded count.
+     * the first few of a burst sound; the summary is silent and says how many were blocked, with a bounded count.
      */
     @Test
     fun `a flood of danger alerts collapses into a bounded group with one summary`() {
@@ -109,7 +109,7 @@ class FilterNotificationsTest {
                 .toString()
                 .contains("99+"),
         )
-        // Only the first one of the burst may sound: every later child alerts through the (silent) summary.
+        // Only the first few of the burst may sound: every later child alerts through the (silent) summary.
         assertTrue(singles.all { it.groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY })
     }
 
@@ -197,4 +197,51 @@ class FilterNotificationsTest {
         assertEquals(0, tap.requestCode)
         assertEquals(PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, tap.flags)
     }
+
+    /**
+     * Review andc I2: the cap comes from what this process posted, not from the system's active list, which may lag
+     * behind a notify or a cancel, or be unreadable. With a list that never shows anything (or throws), a flood of
+     * 300 domains still leaves at most [FilterNotifications.MAX_LIVE_DANGER] live alerts and the newest among them.
+     */
+    @Test
+    fun `the cap holds when the active list lags or cannot be read`() {
+        val readers = listOf<() -> List<Int>>({ emptyList() }, { throw SecurityException("unreadable") })
+        readers.forEachIndexed { round, reader ->
+            manager.cancelAll()
+            val lagging = FilterNotifications(context, DangerLedger(now = { 0L }), activeDangerIds = reader)
+            repeat(300) { i -> lagging.danger("r$round-d$i.example", FilterCategory.PHISHING, null) }
+
+            val singles = dangerChildren()
+            val cap = FilterNotifications.MAX_LIVE_DANGER
+            assertTrue("round $round: ${singles.size} live alerts", singles.size <= cap)
+            assertTrue(singles.any { it.text().contains("r$round-d299.example") })
+        }
+    }
+
+    /**
+     * Review andc I2: however many distinct domains are blocked at once, at most [DangerLedger.MAX_HEADS_UP] alerts
+     * sound in one [DangerLedger.HEADS_UP_WINDOW_MS]; the rest join the group silently. A later window sounds again.
+     */
+    @Test
+    fun `few danger alerts sound in a burst even when the active list lags`() {
+        var t = 0L
+        val lagging = FilterNotifications(context, DangerLedger(now = { t }), activeDangerIds = { emptyList() })
+        repeat(FilterNotifications.MAX_LIVE_DANGER) { i ->
+            lagging.danger("d$i.example", FilterCategory.PHISHING, null)
+        }
+
+        val sounding = dangerChildren().filter { it.groupAlertBehavior != Notification.GROUP_ALERT_SUMMARY }
+        assertEquals(DangerLedger.MAX_HEADS_UP, sounding.size)
+
+        t += DangerLedger.HEADS_UP_WINDOW_MS
+        lagging.danger("later.example", FilterCategory.PHISHING, null)
+        val later = dangerChildren().single { it.text().contains("later.example") }
+        assertEquals(Notification.GROUP_ALERT_ALL, later.groupAlertBehavior)
+    }
+
+    private fun dangerChildren(): List<Notification> =
+        manager.activeNotifications
+            .map { it.notification }
+            .filter { it.group == FilterNotifications.GROUP_DANGER }
+            .filter { it.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
 }
