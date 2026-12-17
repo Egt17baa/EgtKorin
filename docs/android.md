@@ -2185,6 +2185,17 @@ arreglo va en la primera tarea del Plan 5b. Una línea por comprobación: qué h
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
     revisión de 15 min. Una carpeta vigilada por primera vez en un recorrido pide una revisión de recuperación, que
     ofrece los archivos escritos antes de su vigilancia.
+    Tras un sueño largo (revisión NR3-4, decisiones del director 7 §15.5): `delay` no cuenta el sueño profundo y
+    `elapsedRealtime` sí. El respaldo es un tic por minuto despierto: si ha pasado un periodo desde el último recorrido,
+    recorre antes de publicar (el primer tic tras una noche no muestra «Protección parcial»). Una publicación que
+    encuentra el último recorrido con más de dos periodos (un evento al despertar) lo publica no completo y pide un
+    recorrido en el acto, una sola vez; un recorrido que corrió y no fue limpio no pide otro (sin bucle). Lo que queda:
+    al despertar, el estado publicado antes del sueño se ve hasta el primer tic o evento (como mucho un minuto
+    despierto; lista manual: tras una noche, «Tiempo real» en menos de un minuto y sin parpadeo).
+    Raíces (revisión NR3-1, §15.1): solo `Download` es obligatoria (falta mientras no está); las carpetas de
+    mensajería se leen otra vez en cada recorrido: una que aparece se vigila y sus archivos van a la revisión de
+    recuperación; una que desaparece no es un hueco. Una que aparece entre recorridos espera al siguiente (cambio de
+    MediaStore o el tic de 15 min); fila 11b de la matriz (R15) para probarlo en el kernel real.
   - **`DownloadsObserver`:** `ContentObserver` de `MediaStore.Downloads.EXTERNAL_CONTENT_URI` y de toda la colección
     `MediaStore.Files` externa (con descendientes; decisiones del director 7 §12.3); un cambio pide una revisión de
     recuperación de todas las carpetas vigiladas (nunca se fía de la ruta del aviso; las peticiones se agrupan como
