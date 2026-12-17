@@ -839,7 +839,12 @@ class AppScanner(
         }
     }
 
-    /** [stored] and [row] are of one install: the same `firstInstallTime`, or one of them not known. */
+    /**
+     * [stored] and [row] are of one install: the same `firstInstallTime`, or one of them not known. Known edge (review
+     * S-m9), accepted: a row from before MIGRATION_4_5 has no `firstInstallTime`, so if the app is uninstalled and
+     * installed again before that row's first rescan, its alert mark is carried to the new install once (its alert is
+     * not posted again). It happens at most once per row; every later row has the time.
+     */
     private fun sameInstall(
         stored: AppScanResultEntity,
         row: AppScanResultEntity,
