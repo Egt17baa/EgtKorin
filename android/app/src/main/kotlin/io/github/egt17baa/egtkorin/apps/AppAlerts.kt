@@ -176,18 +176,34 @@ class AppAlerts internal constructor(
         val waiting = pending.get(name)?.takeIf { it.token.startsWith(prefix) }
         val shown =
             if (waiting != null) waiting.confirmed || isLive(name, waiting.token) else liveOfKind(name, prefix)
-        val token = if (shown) null else post(row, kind, quiet, again = waiting != null)
-        val live = token == null || isLive(name, token)
-        if (live) {
+        if (shown) {
             // Only this alert's record goes: one a concurrent post stored meanwhile stays (re-review andc m1).
-            val settled = token ?: waiting?.token
-            if (settled != null) pending.settle(name, settled) else pending.remove(name)
-        } else if (token != null) {
-            pending.put(name, PendingAlert(token, confirmed = false))
+            if (waiting != null) pending.settle(name, waiting.token) else pending.remove(name)
+            return Published.POSTED
+        }
+        val token = prefix + UUID.randomUUID()
+        // Recorded before `notify` (re-review andc m4): an alert that went out is never without its record, whatever
+        // fails or dies after it; one that did not go out is only posted again.
+        pending.put(name, PendingAlert(token, confirmed = false))
+        post(row, kind, quiet, token, again = waiting != null)
+        val live = listedNow(name, token)
+        if (live) {
+            pending.settle(name, token)
+        } else {
             confirmLater(name, token)
             safeLog("app alert: not listed by the system yet, left pending")
         }
         return if (live) Published.POSTED else Published.NOTHING
+    }
+
+    /** Whether [token] is listed now; a list that cannot be read is «not yet» (the record stays pending). */
+    private fun listedNow(
+        packageName: String,
+        token: String,
+    ): Boolean {
+        var listed = false
+        contained("listed") { listed = isLive(packageName, token) }
+        return listed
     }
 
     /** Looks for [token] again a few times, off the scan's path; listed, it is confirmed ([PendingAlerts.confirm]). */
@@ -236,7 +252,7 @@ class AppAlerts internal constructor(
     private fun StatusBarNotification.postToken(): String? = notification.extras?.getString(EXTRA_POST)
 
     /**
-     * Posts [row]'s alert of [kind]; returns the token it carries ([EXTRA_POST]): its kind and a fresh id. The tap and
+     * Posts [row]'s alert of [kind] with [token] ([EXTRA_POST]): its kind and a fresh id. The tap and
      * the delete intent carry the token, so that the user seeing it confirms it. [again]: an alert posted before and
      * never confirmed, posted once more silently (re-review andc N1).
      */
@@ -244,12 +260,12 @@ class AppAlerts internal constructor(
         row: AppScanResultEntity,
         kind: AlertKind,
         quiet: Boolean,
+        token: String,
         again: Boolean,
-    ): String {
+    ) {
         if (!channelReady.get()) contained("channel") { createChannel() }
         val name = row.packageName
         val label = AlertPolicy.label(row.label, name)
-        val token = kind.name + TOKEN_SEPARATOR + UUID.randomUUID()
         val details = AppIntents.openDetails(ctx, name, token)
         val builder =
             base(details)
@@ -287,7 +303,6 @@ class AppAlerts internal constructor(
         port.notify(name, ID_BASE, builder.build())
         // Posted: a summary that cannot be counted is logged and does not make the alert count as not posted.
         contained("summary") { updateSummary(name, nowHigh = kind == AlertKind.HIGH_RISK) }
-        return token
     }
 
     /**

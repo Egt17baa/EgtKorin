@@ -284,6 +284,33 @@ class AppAlertsTest {
         assertEquals(1, notifies("com.a"))
     }
 
+    /**
+     * Re-review andc m4: the record is written before `notify`, so an alert that went out just before a failure (or a
+     * process death) is still recorded: its dismissal confirms it and the next publish posts nothing.
+     */
+    @Test
+    fun an_alert_that_went_out_before_a_failure_keeps_its_record() {
+        val failing =
+            object : AlertPort by port {
+                override fun notify(
+                    tag: String?,
+                    id: Int,
+                    notification: Notification,
+                ) {
+                    port.notify(tag, id, notification)
+                    if (id == AppAlerts.ID_BASE) error("gone after notify")
+                }
+            }
+        assertEquals(Published.NOTHING, AppAlerts(context, failing, confirmations).publish(malware("com.a"), false))
+
+        alertOf("com.a")!!.deleteIntent.send()
+        shadowOf(Looper.getMainLooper()).idle()
+        manager.cancel("com.a", AppAlerts.ID_BASE) // the user swiped it away
+
+        assertEquals(Published.POSTED, alerts.publish(malware("com.a"), false))
+        assertEquals(1, notifies("com.a"))
+    }
+
     /** Re-review andc N1: opening the alert (its tap reaches `MainActivity` with the token) confirms it too. */
     @Test
     fun an_alert_opened_before_confirmation_is_not_posted_again() {
