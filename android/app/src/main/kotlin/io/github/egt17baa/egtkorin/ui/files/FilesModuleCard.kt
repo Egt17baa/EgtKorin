@@ -188,11 +188,26 @@ private fun AccessAndWatch(
  */
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
-        WatchMode.REALTIME -> R.string.files_watch_realtime
-        WatchMode.PARTIAL -> R.string.files_watch_partial
-        WatchMode.PERIODIC -> R.string.files_watch_periodic
-        WatchMode.STOPPED -> watchStoppedText(files.watchStoppedReason)
-        WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
+        WatchMode.REALTIME -> {
+            R.string.files_watch_realtime
+        }
+
+        WatchMode.PARTIAL -> {
+            R.string.files_watch_partial
+        }
+
+        WatchMode.PERIODIC -> {
+            if (files.periodicOverdue) R.string.files_watch_periodic_overdue else R.string.files_watch_periodic
+        }
+
+        // A stopped watch names the 15-minute check only while it is known to run (audit C-4).
+        WatchMode.STOPPED -> {
+            if (files.periodicOverdue) R.string.files_watch_stopped else watchStoppedText(files.watchStoppedReason)
+        }
+
+        WatchMode.UNSCHEDULED -> {
+            R.string.files_watch_stopped
+        }
     }
 
 @Composable

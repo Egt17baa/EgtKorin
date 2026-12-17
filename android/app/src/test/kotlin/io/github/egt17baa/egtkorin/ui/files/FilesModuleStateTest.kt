@@ -7,6 +7,9 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.files.CheckAge
+import io.github.egt17baa.egtkorin.files.CheckStamp
+import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.FullScanCursor
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
@@ -63,6 +66,10 @@ internal fun storedRow(
     alertedKind = null,
 )
 
+/** The clocks of the module's tests: a fixed reading, and a 15-minute check that ran a minute before it. */
+internal val FILES_NOW = ClockNow(wallMs = 1_800_000_000_000, elapsedMs = 864_000_000, boot = 3)
+internal val FILES_CHECKED = CheckStamp(FILES_NOW.wallMs - 60_000, FILES_NOW.elapsedMs - 60_000, FILES_NOW.boot)
+
 /** A module that backs «Estás protegido»: on, with access, its first full scan done, watched in real time. */
 internal val FILES_PROTECTING =
     FilesModuleState(
@@ -71,6 +78,9 @@ internal val FILES_PROTECTING =
         watch = WatchMode.REALTIME,
         initialFullDone = true,
         hashListInstalled = true,
+        lastFullDoneMs = FILES_NOW.wallMs - 86_400_000,
+        periodicStamp = FILES_CHECKED,
+        clock = FILES_NOW,
     )
 
 /** The home shield with the Plan 5a parts protecting, and [files] as given. */
@@ -91,7 +101,7 @@ internal fun homeShield(files: FilesModuleState): Shield =
 class FilesModuleStateTest {
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private val access = MutableStateFlow<Boolean?>(true)
-    private val cursor = MutableStateFlow(FullScanCursor(initialDoneMs = 1))
+    private val cursor = MutableStateFlow(FullScanCursor(initialDoneMs = 1, lastDoneMs = FILES_NOW.wallMs))
     private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
     private val quarantine = MutableStateFlow(QuarantineUsage.EMPTY)
     private val watch = MutableStateFlow(WatchMode.REALTIME)
@@ -124,6 +134,8 @@ class FilesModuleStateTest {
         analyzerUnstable = unstable,
         hashList = hashListFlow,
         canPost = { canPost },
+        periodicLast = MutableStateFlow(FILES_CHECKED),
+        clock = MutableStateFlow(FILES_NOW),
     )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
@@ -259,6 +271,47 @@ class FilesModuleStateTest {
         assertEquals(R.string.files_card_partial, filesCardText(FILES_PROTECTING.copy(watch = WatchMode.PARTIAL)))
     }
 
+    /**
+     * Audit C-4 and K-3: «Cada 15 minutos» only while the 15-minute check ran within three periods; overdue (or with
+     * its last run in the future), the card and the watch line say it is late, and without real time the module no
+     * longer backs the shield. With real time watching everything, the watch backs it on its own.
+     */
+    @Test
+    fun overdue_15_minute_check_is_never_every_15_minutes() {
+        val late = FILES_CHECKED.copy(elapsedMs = FILES_NOW.elapsedMs - CheckAge.PERIODIC_BOUND_MS - 1)
+        val periodic = FILES_PROTECTING.copy(watch = WatchMode.PERIODIC)
+        assertTrue(periodic.protects)
+        assertEquals(R.string.files_card_periodic, filesCardText(periodic))
+
+        val overdue = periodic.copy(periodicStamp = late)
+        assertEquals(R.string.files_card_periodic_overdue, filesCardText(overdue))
+        assertEquals(R.string.files_watch_periodic_overdue, watchText(overdue))
+        assertFalse(overdue.protects)
+        assertEquals(FilesGap.PERIODIC_OVERDUE, overdue.gap)
+        val stopped = overdue.copy(watch = WatchMode.STOPPED, watchStoppedReason = WatchCoordinator.START_REFUSED)
+        assertEquals(R.string.files_watch_stopped, filesCardText(stopped))
+        assertEquals(R.string.files_watch_stopped, watchText(stopped))
+        val future = periodic.copy(periodicStamp = FILES_CHECKED.copy(boot = 2, wallMs = FILES_NOW.wallMs + 86_400_000))
+        assertEquals(FilesGap.PERIODIC_OVERDUE, future.gap)
+        assertEquals(FilesGap.PERIODIC_OVERDUE, periodic.copy(periodicStamp = null).gap)
+        assertTrue(FILES_PROTECTING.copy(periodicStamp = late).protects)
+    }
+
+    /** Audit C-4 and K-3: a full scan that has not ended in 8 days (or ended «in the future») lowers the shield. */
+    @Test
+    fun overdue_weekly_scan_lowers_the_shield() {
+        val day = 86_400_000L
+        val old = FILES_PROTECTING.copy(lastFullDoneMs = FILES_NOW.wallMs - 9 * day)
+        val future = FILES_PROTECTING.copy(lastFullDoneMs = FILES_NOW.wallMs + 30 * day)
+
+        assertFalse(old.protects)
+        assertEquals(FilesGap.WEEKLY_OVERDUE, old.gap)
+        assertEquals(FilesGap.WEEKLY_OVERDUE, future.gap)
+        assertEquals(FilesGap.WEEKLY_OVERDUE, FILES_PROTECTING.copy(clock = null).gap)
+        assertEquals(R.string.files_gap_weekly_overdue, filesGapText(FilesGap.WEEKLY_OVERDUE))
+        assertEquals(R.string.files_gap_periodic_overdue, filesGapText(FilesGap.PERIODIC_OVERDUE))
+    }
+
     // CRY-025 (final review m3): no «cada 15 minutos» unless the 15-minute check is known to be enqueued.
     @Test
     fun unscheduled_watch_never_claims_the_15_minute_check() {
@@ -381,7 +434,7 @@ class FilesModuleStateTest {
                 flow {
                     reads++
                     if (reads == 1) throw IOException("datastore")
-                    emit(FullScanCursor(initialDoneMs = 1))
+                    emit(FullScanCursor(initialDoneMs = 1, lastDoneMs = FILES_NOW.wallMs))
                 }
             val seen = follow(sources(cursorFlow = flaky))
 

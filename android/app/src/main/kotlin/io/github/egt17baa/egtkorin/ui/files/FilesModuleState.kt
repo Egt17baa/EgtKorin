@@ -7,6 +7,9 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.CheckAge
+import io.github.egt17baa.egtkorin.files.CheckStamp
+import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.FileScanProgress
 import io.github.egt17baa.egtkorin.files.FullScanCursor
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
@@ -44,6 +47,12 @@ enum class FilesGap {
 
     /** Some file is only hashed (its analysis was cut) or could not be analysed. */
     SOME_UNANALYSED,
+
+    /** No full pass is known to have ended in the last 8 days (audit C-4). */
+    WEEKLY_OVERDUE,
+
+    /** No watcher covers everything and the 15-minute check is not known to have run in 45 minutes (audit C-4). */
+    PERIODIC_OVERDUE,
 }
 
 /**
@@ -124,7 +133,17 @@ data class FilesModuleState(
     val queued: Int = 0,
     /** The queue refused an offer, and no recovery scan has offered everything again since. */
     val watchBehind: Boolean = false,
+    /** When the 15-minute check last ran to its end (null: no record). */
+    val periodicStamp: CheckStamp? = null,
+    /** The clocks now, read again every minute (null: not read, so every age is unknown and overdue). */
+    val clock: ClockNow? = null,
 ) {
+    /** The 15-minute check has no run within [CheckAge.PERIODIC_BOUND_MS] (audit C-4, K-3). */
+    val periodicOverdue: Boolean get() = CheckAge.overdue(periodicStamp, clock, CheckAge.PERIODIC_BOUND_MS)
+
+    /** No full pass ended within [CheckAge.WEEKLY_BOUND_MS] (audit C-4, K-3). */
+    val weeklyOverdue: Boolean get() = CheckAge.wallOverdue(lastFullDoneMs, clock, CheckAge.WEEKLY_BOUND_MS)
+
     /**
      * A running watch is behind (audit D-1): the queue refused an offer, or [FILES_DELAY_SHOWN] files or more wait.
      * Then it is never shown as «Tiempo real», but as delayed, with the files waiting.
@@ -141,7 +160,9 @@ data class FilesModuleState(
      * analyzer answering, and no file left only hashed or not analysed ([analysisGap]).
      */
     val protects: Boolean
-        get() = enabled && access && !accessUnknown && initialFullDone && !unreadable && analysisGap == null
+        get() =
+            enabled && access && !accessUnknown && initialFullDone && !unreadable && analysisGap == null &&
+                checksGap == null
 
     /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
     val gap: FilesGap?
@@ -150,7 +171,19 @@ data class FilesModuleState(
                 !enabled || protects -> null
                 !access -> FilesGap.NO_ACCESS
                 !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
-                else -> analysisGap
+                else -> analysisGap ?: checksGap
+            }
+
+    /**
+     * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, always; the 15-minute
+     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]).
+     */
+    private val checksGap: FilesGap?
+        get() =
+            when {
+                weeklyOverdue -> FilesGap.WEEKLY_OVERDUE
+                watch != WatchMode.REALTIME && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                else -> null
             }
 
     /** What keeps the files' analysis from backing the claim, whatever the access and the first pass. */
@@ -192,8 +225,18 @@ fun filesCardText(files: FilesModuleState): Int =
         files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
+        else -> withoutWatcherCardText(files)
+    }
+
+/**
+ * No watcher covers it now: «cada 15 minutos» only while the check is known to be enqueued and to run (CRY-025, audit
+ * C-4); a stopped watch names the check only then.
+ */
+private fun withoutWatcherCardText(files: FilesModuleState): Int =
+    when {
+        files.watch == WatchMode.PERIODIC && files.periodicOverdue -> R.string.files_card_periodic_overdue
         files.watch == WatchMode.PERIODIC -> R.string.files_card_periodic
-        files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
+        files.periodicOverdue || files.watch == WatchMode.UNSCHEDULED -> R.string.files_watch_stopped
         else -> watchStoppedText(files.watchStoppedReason)
     }
 
@@ -219,6 +262,8 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.NO_HASH_LIST -> R.string.files_gap_no_hash_list
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
+        FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
+        FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
     }
 
 /**
@@ -273,6 +318,10 @@ class FilesSources(
     val hashList: Flow<Boolean> = flowOf(false),
     /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
     val canPost: () -> Boolean = { true },
+    /** When the 15-minute check last ran to its end (audit C-4). */
+    val periodicLast: Flow<CheckStamp?> = flowOf(null),
+    /** The clocks, read again every minute, so that ages grow while nothing else changes. */
+    val clock: Flow<ClockNow?> = flowOf(null),
 )
 
 /**
@@ -304,6 +353,12 @@ fun filesModule(
                     log("files module: full scan work state unreadable", e)
                     state.update { it.copy(fullRunning = false) }
                 }.collect { running -> state.update { it.copy(fullRunning = running) } }
+        }
+        launch {
+            // An unreadable record or clock is unknown: every age is overdue (audit K-3).
+            combine(sources.periodicLast, sources.clock, ::Pair)
+                .catch { emit(null to null) }
+                .collect { (stamp, now) -> state.update { it.copy(periodicStamp = stamp, clock = now) } }
         }
         launch {
             sources.analyzerUnstable

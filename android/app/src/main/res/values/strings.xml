@@ -384,6 +384,7 @@
         <item quantity="other">watching of Downloads delayed, %1$d files waiting to be analysed</item>
     </plurals>
     <string name="files_watch_periodic">Downloads checked every 15 minutes</string>
+    <string name="files_watch_periodic_overdue">Check of Downloads overdue: no record of it in the last 45 minutes</string>
     <string name="files_watch_stopped">Real-time watching of Downloads stopped</string>
     <string name="files_watch_stopped_periodic_on">Real-time watching of Downloads stopped by Android; the check of Downloads every 15 minutes is still running</string>
     <string name="files_card_off">Off</string>
@@ -391,6 +392,7 @@
     <string name="files_card_partial">On: watching of Downloads incomplete</string>
     <string name="files_card_delayed">On: watching of Downloads delayed</string>
     <string name="files_card_periodic">On: Downloads every 15 minutes</string>
+    <string name="files_card_periodic_overdue">On: check of Downloads overdue</string>
     <string name="files_card_no_access">The “All files access” permission is missing</string>
     <string name="files_card_first_full_pending">The first full scan is still pending</string>
     <string name="files_gap_no_access">Without the “All files access” permission there is no file watching or full file scan</string>
@@ -398,6 +400,8 @@
     <string name="files_gap_no_hash_list">No verified known-malware list is installed to compare the files with</string>
     <string name="files_gap_analyzer">The file analyser did not answer during the last scan</string>
     <string name="files_gap_some_unanalysed">There are files EgtKorin could not fully analyse</string>
+    <string name="files_gap_weekly_overdue">There is no record of a full file scan finishing in the last 8 days</string>
+    <string name="files_gap_periodic_overdue">There is no record of the check of Downloads in the last 45 minutes</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
     <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>

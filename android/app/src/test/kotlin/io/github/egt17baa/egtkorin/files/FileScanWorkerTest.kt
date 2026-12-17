@@ -63,6 +63,7 @@ class FileScanWorkerTest {
         granted: Boolean = true,
         crashed: Boolean = false,
         scanned: MutableList<Pair<Collection<String>, ScanCause>> = mutableListOf(),
+        ran: () -> Unit = {},
     ): PeriodicFileCheck {
         val access = StorageAccess { granted }
         return PeriodicFileCheck(
@@ -77,10 +78,23 @@ class FileScanWorkerTest {
                     stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
                 )
             },
+            ran = ran,
         ) { paths, cause ->
             scanned += paths.toList() to cause
             PassResult(examined = paths.size, written = paths.size, found = 0, stoppedForCrashes = crashed)
         }
+    }
+
+    /** Audit C-4: a run is recorded only when the check ran to its end, never without access nor when it stopped. */
+    @Test
+    fun periodic_check_records_only_a_run_that_ended() {
+        val download = tmp.newFolder("Download")
+        var runs = 0
+        assertTrue(runBlocking { check(download, ran = { runs++ }).run() })
+        assertEquals(1, runs)
+        assertTrue(runBlocking { check(download, granted = false, ran = { runs++ }).run() })
+        assertFalse(runBlocking { check(download, crashed = true, ran = { runs++ }).run() })
+        assertEquals(1, runs)
     }
 
     @Test

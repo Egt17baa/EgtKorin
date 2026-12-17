@@ -48,6 +48,10 @@ import io.github.egt17baa.egtkorin.data.purgeExpired
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
+import io.github.egt17baa.egtkorin.files.CheckStamp
+import io.github.egt17baa.egtkorin.files.CheckStampStore
+import io.github.egt17baa.egtkorin.files.ClockNow
+import io.github.egt17baa.egtkorin.files.DataStoreCheckStamps
 import io.github.egt17baa.egtkorin.files.DataStoreFullScanCursor
 import io.github.egt17baa.egtkorin.files.FileAlertLedger
 import io.github.egt17baa.egtkorin.files.FileAlerts
@@ -111,12 +115,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import android.provider.Settings as AndroidSettings
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
 import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
 
@@ -464,10 +471,39 @@ class AppGraph(
         fileWatch.start()
         // A root back, or a folder whose watch ended, is watched again (audit C-1).
         fileWatch.refresh()
-        return PeriodicFileCheck(storageAccess::check, ::recoveryScan) { paths, cause ->
-            fileQueue.scanPaths(paths, cause)
-        }.run()
+        return PeriodicFileCheck(
+            checkAccess = storageAccess::check,
+            recovery = ::recoveryScan,
+            ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
+            scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
+        ).run()
     }
+
+    /** When the 15-minute check last ran to its end (audit C-4), in its own DataStore. */
+    val periodicChecks: CheckStampStore by lazy {
+        DataStoreCheckStamps(
+            scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(CHECK_STAMPS_FILE)
+            },
+        )
+    }
+
+    /** The three clocks now ([ClockNow]): the wall clock, the monotonic one and the boot count (-1 unknown). */
+    fun clockNow(): ClockNow =
+        ClockNow(
+            wallMs = System.currentTimeMillis(),
+            elapsedMs = SystemClock.elapsedRealtime(),
+            boot = AndroidSettings.Global.getInt(appContext.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1),
+        )
+
+    /** The clocks every minute, for the screens' ages (they grow while nothing else changes). */
+    private val clockTicks: Flow<ClockNow> =
+        flow {
+            while (true) {
+                emit(clockNow())
+                delay(CLOCK_TICK_MS)
+            }
+        }
 
     /** Where the full file scan stands (Plan 5b Task 20 [N17]), in its own DataStore. */
     val fullScanCursor: FullScanCursorStore by lazy {
@@ -546,6 +582,8 @@ class AppGraph(
             // Read again after every lists switch (the bundled install too); a failed read is retried as not installed.
             hashList = listsUpdater.installs.map { hashesListAt() != null },
             canPost = fileAlerts::canPost,
+            periodicLast = periodicChecks.last,
+            clock = clockTicks.flowOn(Dispatchers.Default),
         )
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
@@ -843,6 +881,8 @@ class AppGraph(
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
+        const val CHECK_STAMPS_FILE = "file_checks"
+        const val CLOCK_TICK_MS = 60_000L
         const val LISTS_DIR = "lists"
         const val QUARANTINE_DIR = "quarantine"
         const val SAVE_AS_DIR = "saveas"
