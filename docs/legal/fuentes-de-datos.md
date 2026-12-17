@@ -1030,11 +1030,13 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   `format: "domains"`, `url` la de `generated/hosts`, `archive: null`, `auth: null`,
   `license: "CC-BY-4.0"`. Ambas con `legal: "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"`.
 - Seguridad de las víctimas: abierta
-  (Línea marcador, con este formato exacto: un guion, un espacio y `Seguridad de las víctimas: abierta` o
-  `Seguridad de las víctimas: cerrada`, sola en su línea y una sola vez en esta ficha. La lee
-  `scripts/test_data_files.py` (`EchapVictimSafetyGate`): «abierta» hace fallar el test en `main` y en un pull
-  request a `main`; «cerrada» lo deja pasar. Si no está la línea, o está reformulada, el test falla en todas
-  partes. El commit de cierre del plan C1 (ii) cambia «abierta» por «cerrada» y quita la condición de la lista.)
+  (Línea marcador, la de arriba, con este formato exacto: un guion, un espacio, el texto fijo y `abierta` o
+  `cerrada` tras los dos puntos, sola en su línea y una sola vez en todo este fichero; ninguna otra línea del
+  fichero puede contener ese texto fijo. La lee `scripts/test_data_files.py` (`EchapVictimSafetyGate`): «abierta»
+  hace fallar el test en `main` y en un pull request a `main`; «cerrada» lo deja pasar. Si no está la línea, está
+  reformulada o está repetida, el test falla en todas partes. La condición de la lista lleva el id
+  `[ECHAP-VICTIMAS]`: con «abierta» debe estar en la lista; con «cerrada», en ninguna. El commit de cierre del plan
+  C1 (ii) cambia «abierta» por «cerrada» y quita la condición de la lista.)
 - **Condiciones abiertas** (cada una con su dueño; la lista está copiada, una a una, en el fichero de
   pendientes del Plan 5b, `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md`, y
   `scripts/test_docs_lists.py` comprueba que cada condición está allí):
@@ -1042,7 +1044,7 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   - (g) revisión semestral de la licencia y de las fuentes del README — próxima el 2027-06-10 (§4.3).
   - Ninguna release de la app se compila desde un commit anterior a la Tarea 7c una vez publicada Echap —
     procedimiento de release del Plan 6 (ver `docs/android.md`, «Publicar»).
-  - Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
+  - [ECHAP-VICTIMAS] Seguridad de víctimas de *stalkerware*: los datos de Echap siguen sin publicarse (ni en una release del APK ni
     en las listas, que solo se publican desde `main`) hasta que esté hecho el plan de protección contra apps espía
     (C1 (ii) del dictamen `docs/legal/dictamenes/2026-12-12-revision-final-plan-5b.md`, su I3; decisiones del
     director 6 §18). La parte mínima, C1 (i), ya está (Tarea 29 del Plan 5b: sin «Desinstalar» en el aviso,
