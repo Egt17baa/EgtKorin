@@ -27,8 +27,9 @@ fun interface FileOffers {
  * ([FileIdentities.sameFile] on an [emulated] volume: device, inode, size, mtime and ctime all the stored ones, any
  * difference counts, never «newer than»; a row without them, or another volume, is always offered), or a container
  * whose entries were compared with another `hashes` list than the one of now ([hashesListAt]; Task 16's note: without
- * this, a container is matched again only when someone offers its path). A restored file's row carries its identity
- * [S10]: not offered.
+ * this, a container is matched again only when someone offers its path). A restored file's row carries no identity
+ * ([Quarantine]'s restored result, [S10]: the file was just written, within the racy window): it is offered and read
+ * once more, and the restore exempts it (review F-M4).
  *
  * Then it forgets the rows under a root of the files no longer there, and only when their absence is established
  * [S22] ([Absence]): with the access granted before and after, and a listed parent without the name. A root or a
