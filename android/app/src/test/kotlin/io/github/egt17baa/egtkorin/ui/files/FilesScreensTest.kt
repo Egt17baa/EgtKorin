@@ -12,13 +12,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -45,6 +48,36 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+/** The texts of the heading nodes on screen, in order. */
+internal fun SemanticsNodeInteractionsProvider.headings(): List<String> =
+    onAllNodes(isHeading(), useUnmergedTree = true).fetchSemanticsNodes().map { node ->
+        node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString("")
+    }
+
+/**
+ * Review NB-1, on a screen showing one file of an APK with risk reasons `LOW` and `OVERLAY` and verdict and status
+ * [pair]: the headings start with [screenTitle], then the verdict's [title]; «APK sin instalar» and the level only on a
+ * complete «Sin coincidencias», «Motivos» with the reason on every other pair; the reason is on screen on all.
+ */
+internal fun SemanticsNodeInteractionsProvider.assertApkLevelOnlyOnNoMatch(
+    context: Context,
+    pair: Pair<FileVerdict, FileStatus>,
+    screenTitle: String,
+    title: String,
+) {
+    val level = pair.first == FileVerdict.NO_MATCH && pair.second == FileStatus.COMPLETE
+    val headings = headings()
+    assertEquals("$pair", listOf(screenTitle, title), headings.take(2))
+    for (text in listOf("APK sin instalar: ", context.getString(R.string.apps_risk_low))) {
+        val found = onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals("$pair: $text", level, found > 0)
+    }
+    assertEquals("$pair: «Motivos»", !level, context.getString(R.string.files_detail_reasons) in headings)
+    val reason = context.getString(checkNotNull(FileTexts.apkReasonText("OVERLAY")))
+    val reasons = onAllNodesWithText(reason, substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+    assertTrue("$pair: the reason is shown", reasons.isNotEmpty())
+}
 
 /** The Files tab, the results, a file's details and the quarantine as the user sees them (Robolectric, Spanish). */
 @RunWith(RobolectricTestRunner::class)
@@ -368,6 +401,31 @@ class FilesScreensTest {
         }
         val partial = context.getString(R.string.files_verdict_partial)
         assertTrue(texts.getValue("/sdcard/Download/NO_MATCH_PARTIAL.apk").line.startsWith(partial))
+    }
+
+    /**
+     * Review NB-1 (decisions-7 §7): on the sheet of an APK with risk reasons, only a complete «Sin coincidencias» has
+     * the section with its level. Every other verdict and status (RISK included) lists the reasons under «Motivos»,
+     * with no level; the verdict's title is the first heading after the screen's own. Over every value of both enums.
+     */
+    @Test
+    fun the_sheet_shows_an_apk_level_only_for_a_complete_no_match() {
+        val pairs = FileVerdict.entries.flatMap { v -> FileStatus.entries.map { s -> v to s } }
+
+        fun row(pair: Pair<FileVerdict, FileStatus>) =
+            storedRow("/sdcard/Download/t.apk", pair.first, pair.second)
+                .copy(apkRisk = "LOW", apkReasons = listOf("OVERLAY"))
+        var shown by mutableStateOf(row(pairs.first()))
+        rule.setContent {
+            AuroraTheme { FileDetailScreen(FileDetailState(path = shown.path, loaded = true, row = shown)) }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (pair in pairs) {
+            shown = row(pair)
+            rule.waitForIdle()
+            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second))
+            rule.assertApkLevelOnlyOnNoMatch(context, pair, context.getString(R.string.files_detail_title), title)
+        }
     }
 
     @Test

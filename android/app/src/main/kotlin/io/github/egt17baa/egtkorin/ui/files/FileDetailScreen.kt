@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -72,21 +73,18 @@ private fun Details(
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
-        Text(
-            stringResource(FileTexts.verdictTitle(row.verdict, row.status)),
-            color = text,
-            style = MaterialTheme.typography.titleMedium,
-        )
+        VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status)), text)
         FileTexts
             .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty())
             ?.let { Text(stringResource(it), color = text, style = body) }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
     }
-    if (row.findings.isNotEmpty()) {
-        Section(stringResource(R.string.files_detail_reasons), row.findings.map { findingLine(it.code, it.path) })
-    }
-    ApkSections(row.apkRisk, row.apkReasons, row.apkTrackers, trackers)
+    val level = FileTexts.apkLevelTitle(row.apkRisk, row.verdict, row.status)
+    val apkReasons = row.apkReasons.map { apkReasonLine(it) }
+    val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
+    if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
+    ApkSections(level, apkReasons, row.apkTrackers, trackers)
     if (row.issues.isNotEmpty()) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
         val hashOnly = FileTexts.hashOnly(row.issues)
@@ -142,20 +140,34 @@ internal fun Section(
     }
 }
 
+/** One APK risk reason (a `RiskReason` name) as the app texts say it. */
+@Composable
+internal fun apkReasonLine(name: String): String = FileTexts.apkReasonText(name)?.let { stringResource(it) } ?: name
+
+/** The verdict's title: a heading, the first one of a file's details (review NB-1: TalkBack moves by headings). */
+@Composable
+internal fun VerdictTitle(
+    title: String,
+    color: Color,
+) = Text(
+    title,
+    color = color,
+    style = MaterialTheme.typography.titleMedium,
+    modifier = Modifier.semantics { heading() },
+)
+
 /**
- * An APK file's risk (spec §5.3: medium or low are seen only here; audit verdict seam I2): its level and reasons, as
- * the app texts say them, and the SDKs found in its code with their note. Nothing for a file that is not an APK.
+ * An APK file's risk (audit verdict seam I2): the section with its [level] ([FileTexts.apkLevelTitle], null: none)
+ * and [reasons], and the SDKs found in its code with their note.
  */
 @Composable
 internal fun ApkSections(
-    level: String?,
+    level: Int?,
     reasons: List<String>,
     trackers: List<String>,
     names: Map<String, TrackerInfo>?,
 ) {
-    val title = level?.let(FileTexts::apkRiskText) ?: return
-    val lines = reasons.map { name -> FileTexts.apkReasonText(name)?.let { stringResource(it) } ?: name }
-    Section(stringResource(R.string.files_detail_apk_title, stringResource(title)), lines)
+    if (level != null) Section(stringResource(R.string.files_detail_apk_title, stringResource(level)), reasons)
     if (trackers.isNotEmpty()) {
         Section(
             stringResource(R.string.apps_trackers_title),

@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -15,6 +19,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.apps.Risk
+import io.github.egt17baa.egtkorin.apps.RiskLevel
+import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -104,6 +113,31 @@ class PickedResultScreenTest {
     }
 
     private fun count(value: String) = rule.onAllNodesWithText(value, substring = true).fetchSemanticsNodes().size
+
+    /**
+     * Review NB-1 (decisions-7 §7): a picked APK with risk reasons shows its level only as a complete «Sin
+     * coincidencias»; every other verdict and status lists the reasons under «Motivos» with no level, and the verdict's
+     * title is the first heading after the screen's own. Over every value of both enums.
+     */
+    @Test
+    fun a_picked_apk_shows_its_level_only_for_a_complete_no_match() {
+        val pairs = FileVerdict.entries.flatMap { v -> FileStatus.entries.map { s -> v to s } }
+
+        fun state(pair: Pair<FileVerdict, FileStatus>): PickedResultState {
+            val base = result(1, pair.first, status = pair.second)
+            val risk = Risk(RiskLevel.LOW, null, listOf(RiskReason.OVERLAY))
+            return PickedResultState(results = listOf(base.copy(scan = base.scan?.copy(apkRisk = risk))))
+        }
+        var shown by mutableStateOf(state(pairs.first()))
+        rule.setContent { AuroraTheme { PickedResultScreen(shown) } }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for (pair in pairs) {
+            shown = state(pair)
+            rule.waitForIdle()
+            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second))
+            rule.assertApkLevelOnlyOnNoMatch(context, pair, context.getString(R.string.files_action_analyze), title)
+        }
+    }
 
     @Test
     fun says_one_off_how_many_and_each_verdict_without_reassuring() {

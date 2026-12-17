@@ -40,6 +40,17 @@ object FileTexts {
     private val PARTIAL = R.string.files_verdict_partial
     private val NO_MATCH_APK = R.string.files_no_match_apk_note
 
+    /**
+     * The level text of an APK file's risk (`RiskLevel` name), only for a complete «Sin coincidencias» (spec §5.3:
+     * medium or low are seen only on the sheet; review NB-1, decisions-7 §7): on any other verdict or status a level
+     * would soften or blur the verdict, so there is none, and the reasons go under «Motivos» with the findings.
+     */
+    fun apkLevelTitle(
+        level: String?,
+        verdict: FileVerdict,
+        status: FileStatus,
+    ): Int? = level?.takeIf { verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE }?.let(::apkRiskText)
+
     /** The level of an APK file's risk (a `RiskLevel` name), as the app texts say it; null for an unknown name. */
     fun apkRiskText(level: String): Int? =
         when (level) {

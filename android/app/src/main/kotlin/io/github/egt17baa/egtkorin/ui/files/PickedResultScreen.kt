@@ -104,8 +104,7 @@ private fun Verdict(
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.shownName(result.name), color = text, style = MaterialTheme.typography.titleLarge)
-        val title = stringResource(FileTexts.verdictTitle(verdict, status))
-        Text(title, color = text, style = MaterialTheme.typography.titleMedium)
+        VerdictTitle(stringResource(FileTexts.verdictTitle(verdict, status)), text)
         val apkReasons =
             result.scan
                 ?.apkRisk
@@ -132,17 +131,20 @@ private fun Details(
 ) {
     val decision = result.decision
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
-    if (decision != null && decision.findings.isNotEmpty()) {
-        Section(stringResource(R.string.files_detail_reasons), decision.findings.map { findingLine(it.code, it.path) })
-    }
+    val status = decision?.status ?: FileStatus.FAILED
+    val risk = result.scan?.apkRisk
+    val level = FileTexts.apkLevelTitle(risk?.level?.name, verdict, status)
+    val apkReasons = risk?.reasons.orEmpty().map { apkReasonLine(it.name) }
+    val findings = decision?.findings.orEmpty().map { findingLine(it.code, it.path) }
+    val reasons = findings + apkReasons.takeIf { level == null }.orEmpty()
+    if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
     result.scan?.let { scan ->
-        val risk = scan.apkRisk
         val trackers =
             scan.analysis
                 ?.apk
                 ?.trackers
                 .orEmpty()
-        ApkSections(risk?.level?.name, risk?.reasons.orEmpty().map { it.name }, trackers, null)
+        ApkSections(level, apkReasons, trackers, null)
     }
     if (decision != null && decision.issues.isNotEmpty()) {
         val hashOnly = FileTexts.hashOnly(decision.issues)
