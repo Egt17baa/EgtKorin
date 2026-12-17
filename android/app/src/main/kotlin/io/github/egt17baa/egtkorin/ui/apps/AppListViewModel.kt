@@ -62,10 +62,19 @@ private val ORDER =
         AppVerdict.NOT_RATED,
     )
 
-/** KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED), MEDIUM, LOW, NOT_RATED; then by label, then by package. */
+/**
+ * Where [row] sorts: by [gravity], except that «Riesgo sin determinar» ([AppRow.undetermined]) sorts with UNSCANNED,
+ * above MEDIUM and LOW (review andc M6): an app whose risk could not be told is not listed among the low ones.
+ */
+private fun sortRank(row: AppRow): Int = ORDER.indexOf(if (row.undetermined) AppVerdict.UNSCANNED else gravity(row))
+
+/**
+ * KNOWN_MALWARE, HIGH, UNSCANNED (and FAILED, and an undetermined LOW), MEDIUM, LOW, NOT_RATED; then by label, then by
+ * package.
+ */
 fun sortRows(rows: List<AppRow>): List<AppRow> =
     rows.sortedWith(
-        compareBy<AppRow> { ORDER.indexOf(gravity(it)) }
+        compareBy<AppRow> { sortRank(it) }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
             .thenBy { it.packageName },
     )

@@ -90,6 +90,26 @@ class AppListTest {
         )
     }
 
+    /** Review andc M6: «Riesgo sin determinar» sorts with the unscanned rows, above MEDIUM and LOW, never among LOW. */
+    @Test
+    fun undetermined_low_sorts_with_the_unscanned() {
+        val unknown = listOf("?ACCESSIBILITY_ACTIVE")
+        val partial = scanRow("c.x", status = ScanStatus.PARTIAL, label = "c", reasons = unknown)
+        val rows =
+            listOf(
+                row("a.low", AppVerdict.LOW),
+                row("b.medium", AppVerdict.MEDIUM),
+                appRow(partial, null),
+                row("d.unscanned", AppVerdict.UNSCANNED),
+                row("e.high", AppVerdict.HIGH),
+            )
+
+        assertEquals(
+            listOf("e.high", "c.x", "d.unscanned", "b.medium", "a.low"),
+            sortRows(rows).map { it.packageName },
+        )
+    }
+
     @Test
     fun label_is_one_clean_line() {
         val entity = scanRow("com.example.x", label = "Evil‮\nApp\tName that goes on and on and on for ever")
