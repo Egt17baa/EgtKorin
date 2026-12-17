@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,13 +17,19 @@ import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
+import io.github.egt17baa.egtkorin.ui.files.watchText
+import io.github.egt17baa.egtkorin.ui.home.HomeState
+import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -30,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -49,9 +57,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * Every row asserts two things: (1) the file is **offered or analysed** within the row's bound (its `file_scan_results`
  * row is written, or, when the installed list knows EICAR, its quarantine row: [seenAt]); and (2) the module's state is
- * **truthful**: the watch claimed [WatchMode.REALTIME] before the arrival (the claim under test), and a file missed
- * while it still claimed it is named as an Invariant 1 breach; after the arrival the watch reads complete again
- * (REALTIME) within the bound. The burst (row 8) must also read incomplete until it catches up.
+ * **truthful**. The claim checked is the one the user sees, [Claim]: the Files tab's watch line says «Tiempo real»
+ * (read from `MainActivity`'s own `HomeViewModel`, through the same predicate the tab draws: REALTIME and not
+ * delayed). The claim must be shown before the arrival (the claim under test); a file missed while it was shown the
+ * whole time is named an Invariant 1 breach; after the arrival it must be shown again within the bound. The burst
+ * (row 8) passes only if the claim drops while files wait, and every file is reached (analysed or in the queue)
+ * before the claim is shown again.
  *
  * The run without `-e e2eMatrixPhase` holds rows 1–8, 11 and 12, with both triggers as shipped
  * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 and 11 with one trigger alone
@@ -62,7 +73,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * write, and whether `FileWatchService` came back).
  *
  * Each row logs one line `RealtimeMatrixTest row=<n> result=<pass|fail|seen|missed> …` with its trigger
- * configuration, the time in ms, the bound and the modes it saw; CI builds the per-version table from these lines
+ * configuration, the time in ms, the bound and the claims it saw; CI builds the per-version table from these lines
  * (scripts/realtime_matrix.sh).
  *
  * Rows that wait for the watch lane's round 3 (§12.3) and may be red until it merges: 11 (the messaging folders are
@@ -82,6 +93,7 @@ class RealtimeMatrixTest {
     private val made = mutableListOf<File>()
     private var scenario: ActivityScenario<MainActivity>? = null
     private var moduleTurnedOn = false
+    private var homeState: StateFlow<HomeState>? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Before
@@ -238,30 +250,42 @@ class RealtimeMatrixTest {
             val relative = "Download/${unique(8)}"
             val dir = track(writer.mkdirs(relative))
             awaitWatched(dir)
-            val modes = recordModes()
+            val claims = recordClaims()
             val start = System.currentTimeMillis()
             val writeMs = writer.burst(relative, BURST)
             note("burst_write_ms=$writeMs")
+            // Files written in the last moments of the burst may still wait their quiet time in the debouncer.
+            val checkFrom = SystemClock.elapsedRealtime() + BURST_GRACE_MS
+            val expected = BURST + 1
             val last = File(dir, "f-last.com")
-            var rows = 0
+            var reached = 0
+            var breach: String? = null
             E2e.waitUntil(
-                "${BURST + 1} files of the burst seen",
+                "$expected files of the burst seen",
                 BURST_BOUND_MS,
                 BURST_POLL_MS,
-                { "rows $rows of ${BURST + 1}; modes ${modes.trail()}" },
+                { "reached $reached of $expected; claims ${claims.trail()}" },
             ) {
-                rows = runBlocking { graph.db.fileScans().under(dir.path) }.size + (if (held(last) != null) 1 else 0)
-                rows >= BURST + 1
+                // Read in this order: a file moving from the queue to its row is counted twice, never missed.
+                val claim = claimNow()
+                val inQueue = graph.fileQueue.waiting.value
+                val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+                reached = rows.size + (if (held(last) != null) 1 else 0)
+                val outside = expected - reached - inQueue
+                val dropped = claim.shown && outside > 0 && SystemClock.elapsedRealtime() >= checkFrom
+                if (breach == null && dropped) {
+                    breach = "«Tiempo real» shown with $outside files neither analysed nor queued"
+                }
+                reached >= expected
             }
             val caughtUp = SystemClock.elapsedRealtime()
             done(System.currentTimeMillis() - start)
-            val before = modes.until(caughtUp)
             assertTrue(
-                "INVARIANT 1: the watch read REALTIME through a burst of $BURST files (never incomplete until it " +
-                    "caught up): ${modes.trail()}",
-                before.any { it != WatchMode.REALTIME },
+                "the claim never dropped through a burst of $BURST files: ${claims.trail()}",
+                claims.until(caughtUp).any { !it.shown },
             )
-            awaitMode(WatchMode.REALTIME, ROW_BOUND_MS, modes)
+            assertNull("INVARIANT 1: $breach; claims ${claims.trail()}", breach)
+            awaitClaim(true, ROW_BOUND_MS, claims)
         }
 
     /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
@@ -309,8 +333,7 @@ class RealtimeMatrixTest {
             runBlocking { graph.settings.update { it.copy(realtimeWatch = false) } }
             awaitOwner(WatchOwner.PERIODIC_ONLY)
             E2e.waitUntil("Download released once real time is off", PROBE_BOUND_MS) { !watching(downloads) }
-            val off = graph.fileWatch.mode.value
-            assertTrue("REALTIME is not claimed once real time is off: $off", off != WatchMode.REALTIME)
+            E2e.waitUntil("«Tiempo real» no longer shown once real time is off", PROBE_BOUND_MS) { !claimNow().shown }
             done(0)
         }
 
@@ -376,7 +399,7 @@ class RealtimeMatrixTest {
             done(ms)
             // The reopened app: its claim, and a new file within the ordinary bound.
             launchApp()
-            awaitMode(WatchMode.REALTIME, STEP_TIMEOUT_MS, null)
+            awaitClaim(true, STEP_TIMEOUT_MS, null)
             awaitQuiet()
             val after = track(writer.write("Download/${unique(number)}-after.com"))
             val start = System.currentTimeMillis()
@@ -387,13 +410,13 @@ class RealtimeMatrixTest {
 
     // ---- one row ----
 
-    /** What a row knows while it runs: its notes, its time, and the modes it saw. */
+    /** What a row knows while it runs: its notes, its time, and the claims it saw. */
     private inner class Row(
         val boundMs: Long,
     ) {
         val notes = mutableListOf<String>()
         var ms: Long = -1
-        var modes: ModeLog? = null
+        var claims: ClaimLog? = null
 
         fun note(text: String) {
             notes += text
@@ -408,24 +431,25 @@ class RealtimeMatrixTest {
          * action's start, and the watch must read REALTIME again within the bound.
          */
         fun arrive(action: () -> List<File>) {
-            assertEquals("«Tiempo real» claimed before the arrival", WatchMode.REALTIME, graph.fileWatch.mode.value)
-            val log = recordModes()
+            val before = claimNow()
+            assertTrue("«Tiempo real» shown before the arrival: $before", before.shown)
+            val log = recordClaims()
             val start = System.currentTimeMillis()
             val files = action()
             val missing = awaitSeen(files, start, boundMs)
             done(files.maxOf { (seenAt(it) ?: Long.MAX_VALUE).coerceAtMost(start + boundMs) - start })
             if (missing.isNotEmpty()) {
-                val claimed = log.all().all { it == WatchMode.REALTIME }
+                val claimed = log.all().all { it.shown }
                 val prefix = if (claimed) "INVARIANT 1: «Tiempo real» shown throughout while " else ""
                 fail(
                     "$prefix${missing.map { it.path }} not offered nor analysed within $boundMs ms; " +
-                        "modes ${log.trail()}",
+                        "claims ${log.trail()}",
                 )
             }
-            awaitMode(WatchMode.REALTIME, boundMs, log)
+            awaitClaim(true, boundMs, log)
         }
 
-        fun recordModes(): ModeLog = ModeLog().also { modes = it }
+        fun recordClaims(): ClaimLog = ClaimLog().also { claims = it }
     }
 
     /**
@@ -471,7 +495,7 @@ class RealtimeMatrixTest {
     ) {
         E2e.log(
             "$TEST row=$number result=$result name=$name sdk=${Build.VERSION.SDK_INT} triggers=$triggers " +
-                "ms=${row.ms} bound=${row.boundMs} modes=${row.modes?.trail() ?: "-"} ${row.notes.joinToString(" ")}",
+                "ms=${row.ms} bound=${row.boundMs} claims=${row.claims?.trail() ?: "-"} ${row.notes.joinToString(" ")}",
         )
     }
 
@@ -505,21 +529,33 @@ class RealtimeMatrixTest {
         }
         runBlocking { graph.settings.update { it.copy(realtimeWatch = true) } }
         awaitOwner(WatchOwner.SERVICE)
-        awaitMode(WatchMode.REALTIME, STEP_TIMEOUT_MS, null)
+        awaitClaim(true, STEP_TIMEOUT_MS, null)
         awaitQuiet()
     }
 
-    private fun awaitMode(
-        mode: WatchMode,
+    /** The home screen's state, from `MainActivity`'s own view model: the state the Files tab draws. */
+    private fun home(): StateFlow<HomeState> {
+        homeState?.let { return it }
+        launchApp()
+        var model: HomeViewModel? = null
+        checkNotNull(scenario).onActivity { model = ViewModelProvider(it)[HomeViewModel::class.java] }
+        return checkNotNull(model).state.also { homeState = it }
+    }
+
+    private fun claimNow(): Claim = Claim.of(home().value.files)
+
+    private fun awaitClaim(
+        shown: Boolean,
         timeoutMs: Long,
-        log: ModeLog?,
+        log: ClaimLog?,
     ) {
         E2e.waitUntil(
-            "the watch reads $mode (SDK ${Build.VERSION.SDK_INT}; listed ${RealtimeSupport.MEASURED_SDKS})",
+            "the Files tab ${if (shown) "shows" else "does not show"} «Tiempo real» (SDK ${Build.VERSION.SDK_INT}; " +
+                "listed ${RealtimeSupport.MEASURED_SDKS})",
             timeoutMs,
             POLL_MS,
-            { "mode ${graph.fileWatch.mode.value}, coverage ${graph.fileWatch.coverage.value}; ${log?.trail()}" },
-        ) { graph.fileWatch.mode.value == mode }
+            { "claim ${claimNow()}, coverage ${graph.fileWatch.coverage.value}; ${log?.trail()}" },
+        ) { claimNow().shown == shown }
     }
 
     private fun awaitOwner(owner: WatchOwner) {
@@ -656,26 +692,60 @@ class RealtimeMatrixTest {
 
     private fun phase(): String? = InstrumentationRegistry.getArguments().getString(PHASE_ARGUMENT)
 
-    /** Every mode the watch published since this log was made, with the monotonic time it was seen. */
-    private inner class ModeLog {
-        private val seen = CopyOnWriteArrayList<Pair<Long, WatchMode>>()
+    /** Every claim the Files tab's state made since this log was made, with the monotonic time it was seen. */
+    private inner class ClaimLog {
+        private val seen = CopyOnWriteArrayList<Pair<Long, Claim>>()
 
         init {
+            val state = home()
             scope.launch(Dispatchers.Unconfined) {
-                graph.fileWatch.mode.collect { seen += SystemClock.elapsedRealtime() to it }
+                state.collect { seen += SystemClock.elapsedRealtime() to Claim.of(it.files) }
             }
         }
 
-        fun all(): List<WatchMode> = seen.map { it.second }
+        fun all(): List<Claim> = seen.map { it.second }
 
-        /** The modes seen up to [elapsedMs]. */
-        fun until(elapsedMs: Long): List<WatchMode> = seen.filter { it.first <= elapsedMs }.map { it.second }
+        /** The claims seen up to [elapsedMs]. */
+        fun until(elapsedMs: Long): List<Claim> = seen.filter { it.first <= elapsedMs }.map { it.second }
 
-        /** The changes, in order: `REALTIME>PARTIAL>REALTIME`. */
+        /** The changes, in order: `TIEMPO_REAL>REALTIME/delayed>TIEMPO_REAL`. */
         fun trail(): String =
             all()
-                .fold(mutableListOf<WatchMode>()) { acc, m -> acc.also { if (it.lastOrNull() != m) it += m } }
+                .map(Claim::toString)
+                .fold(mutableListOf<String>()) { acc, c -> acc.also { if (it.lastOrNull() != c) it += c } }
                 .joinToString(">")
+    }
+
+    /**
+     * What the Files tab's watch line says, from the module state it draws: «Tiempo real» exactly when the tab reaches
+     * the line (module on, state readable, access known and granted: `FilesModuleCard.kt` `FilesModuleCard` and
+     * `AccessAndWatch`), the watch is not delayed (`FilesModuleState.watchDelayed`: behind, or 100 files waiting) and
+     * [watchText] names `files_watch_realtime` ([WatchMode.REALTIME]).
+     */
+    data class Claim(
+        val shown: Boolean,
+        val mode: WatchMode,
+        val delayed: Boolean,
+        val queued: Int,
+    ) {
+        override fun toString(): String =
+            when {
+                shown -> "TIEMPO_REAL"
+                delayed -> "${mode.name}/delayed($queued)"
+                else -> mode.name
+            }
+
+        companion object {
+            fun of(f: FilesModuleState): Claim =
+                Claim(
+                    shown =
+                        f.enabled && !f.unreadable && !f.accessUnknown && f.access && !f.watchDelayed &&
+                            watchText(f) == R.string.files_watch_realtime,
+                    mode = f.watch,
+                    delayed = f.watchDelayed,
+                    queued = f.queued,
+                )
+        }
     }
 
     private companion object {
@@ -706,7 +776,10 @@ class RealtimeMatrixTest {
         /** The burst: every file offered or reached by a recovery scan, and analysed. */
         const val BURST_BOUND_MS = 900_000L
         const val BURST = 5_000
-        const val BURST_POLL_MS = 2_000L
+        const val BURST_POLL_MS = 1_000L
+
+        /** After the burst returns: twice the debouncer's quiet time, for the last files still in it. */
+        const val BURST_GRACE_MS = 2 * FileWatchHost.RECOVERY_QUIET_MS
 
         /** A file written while the app was dead: the sticky restart (CI read 1–10 s) plus its recovery scan. */
         const val KILL_BOUND_MS = 60_000L
