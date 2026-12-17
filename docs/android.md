@@ -2405,6 +2405,13 @@ Jobs (sin cachés: la compilación de una versión no restaura nada que haya esc
   etiquetado. Una etiqueta `v*` sobre un commit cuyo `release.yml` quite o cambie el job `gate` firmaría con la clave
   de publicación; lo que de verdad lo impide es el ruleset de etiquetas `v*` (solo la persona propietaria las crea) y,
   si hay más de una persona, el revisor obligatorio del entorno `release` (CRY-002, abierto en la puerta).
+  **Si la puerta se niega por una ejecución que no es evidencia** (una sin terminar, p. ej. `queued` o un
+  `pull_request` aún en marcha; una de un *fork* que queda en `action_required`; una programada o manual en rojo
+  sobre ese mismo SHA): el mensaje `::error::` del job nombra el flujo y la URL de la ejecución. Espere a que
+  termine; o, en **Actions**, cancélela (`cancelled` no cuenta) o vuelva a lanzar la que falló hasta que termine en
+  verde (el reintento sustituye su conclusión); una de *fork* que espera aprobación se cancela. Después relance la
+  release entera (**Re-run all jobs**): `sign` y `publish` vuelven a pasar la puerta. Nunca se arregla quitando la
+  ejecución roja de la evidencia: si el fallo es real, corríjalo en `main` y etiquete el commit nuevo.
 - **sign** (`contents: read`, `actions: read`, `environment: release`; el **único** job con los secretos `APK_*`, y
   solo en modo publicación): antes de escribir el keystore vuelve a ejecutar `scripts/release_gate.py` sobre el commit
   etiquetado (relanzar solo este job nunca firma con un resultado viejo de `gate`); no instala el NDK; usa el JDK 21 del runner y solo el zip de build-tools (`apksigner`, `zipalign`)
