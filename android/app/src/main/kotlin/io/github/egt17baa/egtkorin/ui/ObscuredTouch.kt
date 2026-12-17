@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -129,6 +130,27 @@ fun ConfirmedButton(
         )
     }
 }
+
+/**
+ * A control that can lower the protection (the main switch, a module switch, the app scanner's switches, a pause;
+ * general audit A-I9, CRY-020 class): [modifier] goes before the control's own `toggleable` or `onClick` and ignores
+ * obscured touches as [rejectObscuredTouches] does; [blocked] says one was refused, until [clear] after a clear touch.
+ */
+@Stable
+class ObscuredGuard {
+    var blocked by mutableStateOf(false)
+        private set
+
+    val modifier: Modifier = Modifier.rejectObscuredTouches { blocked = true }
+
+    fun clear() {
+        blocked = false
+    }
+}
+
+/** An [ObscuredGuard] kept across recompositions. */
+@Composable
+fun rememberObscuredGuard(): ObscuredGuard = remember { ObscuredGuard() }
 
 /** Why a protected button did nothing: another app's window lies over EgtKorin (announced as it appears). */
 @Composable

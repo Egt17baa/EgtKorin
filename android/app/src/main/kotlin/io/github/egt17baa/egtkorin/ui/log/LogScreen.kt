@@ -27,9 +27,11 @@ import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.allow.messageText
 import io.github.egt17baa.egtkorin.ui.categoryText
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -109,16 +111,22 @@ private fun LogRow(
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
         } else {
             val description = stringResource(R.string.allow_domain_description, domain)
+            // Allowing a blocked domain under another app's window is refused (general audit A-I9).
+            val guard = rememberObscuredGuard()
             OutlinedButton(
-                onClick = { onAllow(item.domain) },
+                onClick = {
+                    guard.clear()
+                    onAllow(item.domain)
+                },
                 modifier =
-                    Modifier
+                    guard.modifier
                         .fillMaxWidth()
                         .heightIn(min = MIN_TOUCH)
                         .semantics { contentDescription = description },
             ) {
                 Text(stringResource(R.string.action_allow_domain), color = text)
             }
+            if (guard.blocked) ObscuredTouchNote(text)
         }
     }
 }

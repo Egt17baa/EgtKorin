@@ -26,7 +26,9 @@ import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.buttonLabelColor
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -108,9 +110,15 @@ private fun ScanButton(
     outlined: Boolean = false,
 ) {
     val colors = LocalAuroraColors.current
-    val modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)
+    // «Pausar» under another app's window is refused (general audit A-I9); the others the same, harmlessly.
+    val guard = rememberObscuredGuard()
+    val modifier = guard.modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)
+    val guarded = {
+        guard.clear()
+        onClick()
+    }
     if (outlined) {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+        OutlinedButton(onClick = guarded, enabled = enabled, modifier = modifier) {
             Text(
                 stringResource(label),
                 color = buttonLabelColor(colors.onGlass(GlassLevel.Medium), enabled),
@@ -119,7 +127,7 @@ private fun ScanButton(
         }
     } else {
         Button(
-            onClick = onClick,
+            onClick = guarded,
             enabled = enabled,
             modifier = modifier,
             colors =
@@ -131,6 +139,7 @@ private fun ScanButton(
             Text(stringResource(label), style = MaterialTheme.typography.labelLarge)
         }
     }
+    if (guard.blocked) ObscuredTouchNote(colors.onGlass(GlassLevel.Medium))
 }
 
 /**

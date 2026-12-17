@@ -19,7 +19,9 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.NoticeCard
+import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
 
@@ -63,11 +65,17 @@ private fun SwitchRow(
     detail: String? = null,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
+    // Turning the app scanner (or a part of it) off under another app's window is refused (general audit A-I9).
+    val guard = rememberObscuredGuard()
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = MIN_TOUCH)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+            .then(guard.modifier)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) {
+                guard.clear()
+                onChange(it)
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -76,4 +84,5 @@ private fun SwitchRow(
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
+    if (guard.blocked) ObscuredTouchNote(text)
 }
