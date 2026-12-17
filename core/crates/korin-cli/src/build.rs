@@ -253,6 +253,11 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             "--previous needs --previous-sources (the previous build's stdout)".into(),
         ));
     }
+    // Review N2: the counts are only a baseline for the manifest they were
+    // built with.
+    if vals[10].is_some() && vals[6].is_none() {
+        return Err(usage("--previous-sources needs --previous".into()));
+    }
     Ok(BuildArgs {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
@@ -1110,16 +1115,45 @@ fn input_err(kind: ListKind, e: &str) -> BuildError {
 
 /// Anti-rollback, missing-kind and shrinkage checks against the previously
 /// published manifest.
-fn read_previous(path: &Path) -> Result<Manifest, BuildError> {
+/// The previous manifest and the SHA-256 of its bytes, in lowercase hex.
+fn read_previous(path: &Path) -> Result<(Manifest, String), BuildError> {
     let bytes = read_capped(path, LOCAL_MAX_BYTES)?;
-    validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))
+    let sha =
+        sha256_reader(bytes.as_slice()).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    let m =
+        validate_manifest_json(&bytes).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    Ok((m, hex::encode(sha)))
 }
 
-/// The valid entries of each source in a previous build's stdout (its
-/// `source <id> entries=<n> skipped=<m>` lines; other lines are ignored).
-fn read_previous_sources(path: &Path) -> Result<HashMap<String, usize>, BuildError> {
+/// First line of a `build.out` (the lists workflow's
+/// `scripts/plan_publish.py stamp`): `manifest-sha256 <hex>` of the
+/// manifest that build wrote (review N2).
+const BUILD_OUT_HEADER: &str = "manifest-sha256 ";
+
+/// The valid entries of each source in a previous build's `build.out`: its
+/// first line binds it to the manifest whose SHA-256 is `manifest_sha`
+/// (review N2: a stale or foreign file is never a baseline), then the
+/// build's stdout (its `source <id> entries=<n> skipped=<m>` lines; other
+/// lines are ignored).
+fn read_previous_sources(
+    path: &Path,
+    manifest_sha: &str,
+) -> Result<HashMap<String, usize>, BuildError> {
     let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
         .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
+    let first = text.split('\n').next().unwrap_or_default();
+    let Some(sha) = first.strip_prefix(BUILD_OUT_HEADER) else {
+        return Err(BuildError::Safety(format!(
+            "{}: the first line is not \"{BUILD_OUT_HEADER}<hex>\": not bound to --previous",
+            path.display()
+        )));
+    };
+    if sha != manifest_sha {
+        return Err(BuildError::Safety(format!(
+            "{}: built with manifest {sha:?}, not --previous ({manifest_sha}): refusing a stale or foreign baseline",
+            path.display()
+        )));
+    }
     parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
 }
 
@@ -1305,12 +1339,15 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         Some(p) => read_hashes_allow(p)?,
         None => HashSet::new(),
     };
-    let previous = a.previous.as_deref().map(read_previous).transpose()?;
-    let previous_sources = a
-        .previous_sources
-        .as_deref()
-        .map(read_previous_sources)
-        .transpose()?;
+    let (previous, previous_sha) = match a.previous.as_deref().map(read_previous).transpose()? {
+        Some((m, sha)) => (Some(m), Some(sha)),
+        None => (None, None),
+    };
+    // `parse_args` gives both or neither.
+    let previous_sources = match (a.previous_sources.as_deref(), previous_sha.as_deref()) {
+        (Some(path), Some(sha)) => Some(read_previous_sources(path, sha)?),
+        _ => None,
+    };
     let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own, a.bounds)?;
     if let Some(prev) = &previous_sources {
         if prev.is_empty() {
