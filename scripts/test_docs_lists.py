@@ -85,7 +85,7 @@ EXPECTED_IDS = (
     + ["CORE-P%02d" % n for n in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20, 21, 22, 24, 25, 26, 27, 28, 30)]
     + ["CORE-N1", "CORE-N2"]
     # android table: its CAN-WAIT rows in order, plus the new minors parked from the review
-    + ["AND-P%02d" % n for n in range(1, 27)] + ["AND-N1", "AND-N2", "AND-N3"]
+    + ["AND-P%02d" % n for n in range(1, 27)] + ["AND-N1", "AND-N2", "AND-N3", "AND-N4"]
 )
 
 

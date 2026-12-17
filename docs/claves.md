@@ -358,7 +358,7 @@ Limitaciones que debe conocer:
 - La rotación v3 solo se aplica en Android 9 (API 28) o superior; por defecto, la clave rotada se
   usa en el bloque v3.1 de Android 13 (API 33) o superior, de ahí `--rotation-min-sdk-version 28`.
   Con `--next-signer` y `--lineage`, los bloques v1/v2 se firman con la clave **antigua**, así que
-  los dispositivos anteriores a Android 9 (la app admite desde la API 26) siguen actualizando con el
+  los dispositivos anteriores a Android 9 (la app admite desde la API 34, así que hoy ninguno de ellos la instala) siguen actualizando con el
   certificado antiguo, sin desinstalar: simplemente no ven la rotación. Por eso, en ellos la clave
   antigua sigue siendo la que cuenta y debe seguir guardándose con el mismo cuidado.
 - La rotación **no protege** a quienes sigan confiando solo en un certificado antiguo filtrado: quien
