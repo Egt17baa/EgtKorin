@@ -8,9 +8,9 @@
 
 use super::rules::has_double_extension;
 
-/// Bytes of a name the rule reads whole: more than the 1024 UTF-16 units
-/// (at most 3072 bytes) the app sends (audit F3).
-pub const MAX_NAME_BYTES: usize = 4096;
+/// Bytes of a name the rule reads whole: what the 4096 UTF-16 units the
+/// app sends take at most in UTF-8, 3 bytes each (audit F3, review I3).
+pub const MAX_NAME_BYTES: usize = 3 * 4096;
 /// Bytes at the end of a longer name that are also read: where its
 /// extensions are.
 pub const TAIL_NAME_BYTES: usize = 255;

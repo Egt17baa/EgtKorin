@@ -1312,9 +1312,11 @@ fn fd_calls_never_close_the_caller_fd() {
     };
     assert_eq!(name(Some("a.pdf.apk")).0, "OK 1");
     assert_eq!(name(Some("factura\u{202E}fdp.apk")).0, "OK 2");
-    assert_eq!(name(Some(&"\u{2066}".repeat(1024))).0, "OK 2");
+    assert_eq!(name(Some(&"\u{2066}".repeat(4096))).0, "OK 2");
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(4088));
+    assert_eq!(name(Some(&wide)).0, "OK 1");
     assert_eq!(
-        name(Some(&"a".repeat(1025))),
+        name(Some(&"a".repeat(4097))),
         (
             "KorinException: name too long".to_string(),
             "limit".to_string()

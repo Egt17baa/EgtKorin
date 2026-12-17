@@ -26,7 +26,7 @@ pub use file::{
     ApkFacts, FileAnalysis, FileFinding, FileFormat, FileIssue, FileLimits, FindingCode,
     analyze_file,
 };
-pub use names::{NameFindings, name_findings};
+pub use names::{MAX_NAME_BYTES, NameFindings, TAIL_NAME_BYTES, name_findings};
 pub use positional::PositionalFile;
 pub use reply::{
     ANALYZER_VERSION, AppReply, FileReply, PROTOCOL_VERSION, Reply, ReplyApk, ReplyEntry,

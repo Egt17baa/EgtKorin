@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! `scan::names`: the rule on a file's own name (spec 5b §5.3, N20).
-use korin_core::scan::{NameFindings, name_findings};
+use korin_core::scan::{MAX_NAME_BYTES, NameFindings, name_findings};
 
 const NONE: NameFindings = NameFindings {
     double_extension: false,
@@ -65,9 +65,9 @@ fn plain_names_have_no_findings() {
     }
 }
 
-/// Audit F3 / CORE-P25: the whole name is read (up to 4096 bytes, more
-/// than the 1024 UTF-16 units the app sends): what decides the rules, the
-/// end of the name, is never cut off.
+/// Audit F3 / CORE-P25, review I3: the whole name is read (up to 12 288
+/// bytes, what the 4096 UTF-16 units the app sends take at most): what
+/// decides the rules, the end of the name, is never cut off.
 #[test]
 fn whole_name_is_checked() {
     let late = format!("{}\u{202E}gpj.exe", "a".repeat(300));
@@ -77,31 +77,34 @@ fn whole_name_is_checked() {
     let long = format!("{}.pdf.apk", "a".repeat(3000));
     let f = name_findings(&long);
     assert!(f.double_extension && !f.unread);
-    // 1024 UTF-16 units of the widest chars still fit.
-    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(1015));
-    assert!(wide.len() <= 4096);
+    // 4096 UTF-16 units of the widest chars still fit.
+    let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(4088));
+    assert_eq!(wide.encode_utf16().count(), 4096);
+    assert!(wide.len() <= MAX_NAME_BYTES);
     let f = name_findings(&wide);
     assert!(f.double_extension && !f.unread);
     // Multi-byte chars at any cut never panic.
-    for pad in 4085..4100 {
+    for pad in MAX_NAME_BYTES - 11..MAX_NAME_BYTES + 4 {
         let s = format!("{}{}", "a".repeat(pad), "日本語\u{202E}");
         let _ = name_findings(&s);
     }
 }
 
-/// Past 4096 bytes the head and the last 255 bytes are still checked, and
+/// Past [`MAX_NAME_BYTES`] the head and the last 255 bytes are still checked, and
 /// the part in between, not read, is reported (`unread`): never a complete
 /// "no finding".
 #[test]
 fn unread_middle_is_reported() {
-    let long = format!("{}.pdf.apk", "a".repeat(5000));
+    assert_eq!(MAX_NAME_BYTES, 3 * 4096);
+    let long = format!("{}.pdf.apk", "a".repeat(MAX_NAME_BYTES + 900));
     let f = name_findings(&long);
     assert!(f.double_extension && f.unread, "{f:?}");
-    let mid = format!("{}\u{202E}{}", "a".repeat(4500), "b".repeat(4500));
+    let half = MAX_NAME_BYTES / 2 + 400;
+    let mid = format!("{}\u{202E}{}", "a".repeat(half), "b".repeat(half));
     let f = name_findings(&mid);
     assert!(f.unread && !f.double_extension);
-    assert!(!name_findings(&"a".repeat(4096)).unread);
-    assert!(name_findings(&"a".repeat(4097)).unread);
+    assert!(!name_findings(&"a".repeat(MAX_NAME_BYTES)).unread);
+    assert!(name_findings(&"a".repeat(MAX_NAME_BYTES + 1)).unread);
 }
 
 /// CORE-P25: white space (any Unicode space, and the invisible U+200B,

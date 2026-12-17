@@ -2015,7 +2015,7 @@ fn every_api_error_has_its_kind() {
             Argument,
             "unknown scan handle",
         ),
-        (e(name_findings(&"a".repeat(1025))), Limit, "name too long"),
+        (e(name_findings(&"a".repeat(4097))), Limit, "name too long"),
     ];
     let failures: Vec<String> = table
         .iter()
@@ -2306,9 +2306,11 @@ fn name_findings_bits() {
 #[test]
 fn name_too_long_is_limit() {
     use korin_jni::api::ErrorKind;
-    assert_eq!(MAX_NAME_UNITS, 1024);
+    // Review I3: names up to 4096 units reach the rule whole; Android cuts
+    // a longer one to its tail and calls the result partial.
+    assert_eq!(MAX_NAME_UNITS, 4096);
     assert_eq!(name_findings(&"a".repeat(MAX_NAME_UNITS)), Ok(0));
-    // UTF-16 units, not bytes: 1024 three-byte chars are 1024 units.
+    // UTF-16 units, not bytes: 4096 three-byte chars are 4096 units.
     assert_eq!(name_findings(&"\u{2066}".repeat(MAX_NAME_UNITS)), Ok(2));
     // The longest names the app sends are read whole.
     let wide = format!("{}.pdf.apk", "\u{FFFD}".repeat(MAX_NAME_UNITS - 8));

@@ -1180,8 +1180,12 @@ pub const MAX_SCAN_CONTEXTS: usize = 4;
 /// Longest hash of one file in the app's process (`nativeHashFd`): 4 GiB on
 /// slow storage takes more than 60 s [N6].
 pub const MAX_HASH_FD_MS: u64 = 120_000;
-/// Longest file name `nativeNameFindings` takes, in UTF-16 units.
-pub const MAX_NAME_UNITS: usize = 1024;
+/// Longest file name `nativeNameFindings` takes, in UTF-16 units (review
+/// I3). The app cuts a longer display name to its last 4096 units and
+/// calls the result partial; within this bound the rule reads the whole
+/// name ([`korin_core::scan::MAX_NAME_BYTES`]).
+pub const MAX_NAME_UNITS: usize = 4096;
+const _: () = assert!(3 * MAX_NAME_UNITS <= korin_core::scan::MAX_NAME_BYTES);
 
 /// The app scan bridge. Like the filter registry, every open context lives
 /// in a global registry and Kotlin holds only its numeric id. Ids start at 1,
@@ -1660,7 +1664,8 @@ mod scans {
 /// process; the analyzer never gets a name): bit 0, a misleading double
 /// extension; bit 1, a direction control (U+202A–U+202E, U+2066–U+2069).
 /// The whole name is read ([`korin_core::scan::name_findings`] reads up to
-/// 4096 bytes, more than [`MAX_NAME_UNITS`] units take; audit F3).
+/// [`korin_core::scan::MAX_NAME_BYTES`], what [`MAX_NAME_UNITS`] units take
+/// at most; audit F3).
 ///
 /// # Errors
 ///
