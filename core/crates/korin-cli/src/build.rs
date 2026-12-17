@@ -1222,8 +1222,8 @@ pub fn fuzz_parsers(data: &[u8]) {
 }
 
 /// Review I4: the previous build's source lines have a line for every
-/// upstream source of the previous manifest that
-/// `sources.json` still has (matched by URL; one removed since is a
+/// upstream source of the previous manifest that `sources.json` still has
+/// (matched by URL, every source sharing it; one removed since is a
 /// reviewed change, and `EgtKorin`'s own lists have no line). A wrong,
 /// truncated or empty file would otherwise turn the shrink check off.
 fn check_previous_sources_cover(
@@ -1235,11 +1235,16 @@ fn check_previous_sources_cover(
         if info.url.starts_with(OWN_URL_PREFIX) {
             continue;
         }
-        if let Some(spec) = specs.iter().find(|s| s.url == info.url)
-            && !previous.contains_key(&spec.id)
+        // Review N6: every source with that URL, not the first: one left
+        // without a line would pass as new and never be compared.
+        if let Some(spec) = specs
+            .iter()
+            .filter(|s| s.url == info.url)
+            .find(|s| !previous.contains_key(&s.id))
         {
             return Err(BuildError::Safety(format!(
-                "source {} ({}) is in the previous manifest but has no line in --previous-sources",
+                "source {} ({}) is in the previous manifest but has no line in --previous-sources \
+                 (renamed since, or its line is missing)",
                 spec.id, spec.url
             )));
         }

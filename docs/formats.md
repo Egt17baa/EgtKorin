@@ -238,8 +238,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     publicada y lo pasa a la siguiente. Falla con 2 un fichero cuya primera línea no es
     `manifest-sha256 <hex>` o cuyo hash no es el de los bytes del fichero de `--previous` (un `build.out`
     antiguo o de otra compilación nunca sirve de referencia), uno sin ninguna línea `source` (vacío o truncado) y uno al que le falta la línea
-    de una fuente que el manifiesto de `--previous` nombra (por su `url`) y que `sources.json` aún
-    tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
+    de una fuente que el manifiesto de `--previous` nombra (por su `url`; si varias fuentes comparten la
+    `url`, cada una necesita su línea: revisión N6) y que `sources.json` aún tiene; uno ausente o ilegible, con 1. Así la comparación por fuente nunca queda apagada en
     silencio: con un recuento anterior se usa siempre la proporción, y `--source-min-entries` solo
     es el suelo de una fuente nueva o de la primera compilación.
   - `--source-min-entries`: mínimo de entradas válidas de cada fuente publicada.

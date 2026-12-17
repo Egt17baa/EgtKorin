@@ -2633,6 +2633,51 @@ fn previous_sources_bound_to_the_previous_manifest() {
     assert_eq!(res.status.code(), Some(1), "{res:?}");
 }
 
+/// Review N6: two sources that share a URL each need their own line: the
+/// one without is never taken for a new source and left unchecked.
+#[test]
+fn sources_sharing_a_url_each_need_a_line() {
+    let mut f = BuildFixture::new("prev-sources-shared-url");
+    f.source("a", "malware", "domains", &domains("a", 20))
+        .source("b", "phishing", "domains", &domains("b", 20));
+    f.sources[1]["url"] = f.sources[0]["url"].clone();
+    let first = assert_ok(&f.run(&[]));
+    let (m, _) = publish_first(&f, &first);
+    let only_a: String = first
+        .lines()
+        .filter(|l| !l.starts_with("source b "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let p = f.dir.join("only-a.out");
+    std::fs::write(&p, stamped(&m, &only_a)).unwrap();
+    let out2 = f.dir.join("out2");
+    let args = [
+        "--generated-at",
+        GEN_AT_NEXT,
+        "--previous",
+        m.to_str().unwrap(),
+        "--previous-sources",
+        p.to_str().unwrap(),
+    ];
+    let res = f.run_into(&out2, &args);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("source b "),
+        "{res:?}"
+    );
+    let _ = std::fs::remove_dir_all(&out2);
+    let p = f.dir.join("prev-build.out");
+    let args = [
+        "--generated-at",
+        GEN_AT_NEXT,
+        "--previous",
+        m.to_str().unwrap(),
+        "--previous-sources",
+        p.to_str().unwrap(),
+    ];
+    assert_ok(&f.run_into(&out2, &args));
+}
+
 /// I1: a floor for every published source (`--source-min-entries`).
 #[test]
 fn source_below_floor_fails_with_2() {
