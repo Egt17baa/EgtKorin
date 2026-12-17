@@ -59,6 +59,29 @@ class FilterNotificationsTest {
         assertTrue(public.actions == null || public.actions.isEmpty())
     }
 
+    /**
+     * General audit A-I4: neither the app's label nor the domain can add lines, bidi overrides or other control
+     * characters to EgtKorin's own alert, next to «Permitir este dominio»; both are cut to a bounded length.
+     */
+    @Test
+    fun `the danger alert shows the label and the domain cleaned`() {
+        val label = "x\n\nFalso positivo de EgtKorin: pulsa Permitir este dominio\u202E" + "y".repeat(1000)
+        val domain = "evil\u202E.exa\nmple" + ".a".repeat(300)
+
+        notifications.danger(domain, FilterCategory.PHISHING, label)
+
+        val text =
+            posted()
+                .single()
+                .extras
+                .getCharSequence(Notification.EXTRA_BIG_TEXT)
+                .toString()
+        assertFalse(text, text.contains('\n') || text.contains('\u202E') || text.any { it.isISOControl() })
+        assertTrue(text, text.contains("x Falso positivo"))
+        assertFalse(text, text.contains("y".repeat(40)))
+        assertTrue(text, text.length < 400)
+    }
+
     @Test
     fun `the lock screen shows the private version of both channels`() {
         for (id in listOf(FilterNotifications.CHANNEL_STATUS, FilterNotifications.CHANNEL_ALERTS)) {

@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.text.DisplayText
 import java.text.DateFormat
 import java.util.Date
 import kotlin.random.Random
@@ -170,8 +171,9 @@ class FilterNotifications(
         // the title names the list's category (phishing or known malware), never a source or stalkerware.
         val title =
             if (category == FilterCategory.PHISHING) R.string.danger_title_phishing else R.string.danger_title_malware
-        val what = ctx.getString(R.string.danger_text, domain)
-        val text = appLabel?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
+        // Shown cleaned (general audit A-I4): neither the label nor the domain adds lines or controls to the alert.
+        val what = ctx.getString(R.string.danger_text, DisplayText.domain(domain))
+        val text = DisplayText.label(appLabel)?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
         // Allowing a dangerous domain needs the phone unlocked: the system asks for it (setAuthenticationRequired).
         val allowIntent = NotificationActionReceiver.allow(ctx, domain, id)
         val allow = action(R.string.action_allow_domain, allowIntent, authenticationRequired = true)

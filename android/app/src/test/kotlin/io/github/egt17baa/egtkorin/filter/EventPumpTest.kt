@@ -96,6 +96,54 @@ class EventPumpTest {
             assertEquals(listOf("Old name", "New name"), dao.inserted.flatten().map { it.appLabel })
         }
 
+    /**
+     * General audit A-I4: the label is text the app's author chose. Stored and passed to the alert as one line of at
+     * most 40 characters, without new lines, bidi overrides or other control and format characters.
+     */
+    @Test
+    fun `hostile_label_is_cleaned - stored and alerted as one short line`() =
+        runBlocking {
+            val hostile = "x\n\nFalso positivo de EgtKorin: pulsa Permitir\u202E" + "y".repeat(200)
+            val attribution = Attribution({ _, _ -> 10_123 }) { _ -> hostile }
+            val pump =
+                EventPump(native, dao, attribution, DangerAlertGate()) { domain, category, label ->
+                    alerts += Triple(domain, category, label)
+                }
+            native.events = eventsJson(eventJson("bad.example", "phishing"))
+
+            pump.pump(1, clock.now)
+
+            val stored =
+                checkNotNull(
+                    dao.inserted
+                        .single()
+                        .single()
+                        .appLabel,
+                )
+            for (label in listOf(stored, checkNotNull(alerts.single().third))) {
+                assertTrue(label, label.codePointCount(0, label.length) <= 40)
+                assertTrue(label, label.none { it == '\n' || it == '\r' || it == '\u202E' || it.isISOControl() })
+                assertTrue(label, label.startsWith("x Falso positivo"))
+            }
+        }
+
+    @Test
+    fun `blank_label_after_cleaning_is_unknown - never an empty name`() =
+        runBlocking {
+            val attribution = Attribution({ _, _ -> 10_123 }) { _ -> "\u202E\u200B \n" }
+            val pump = EventPump(native, dao, attribution, DangerAlertGate()) { _, _, _ -> }
+            native.events = eventsJson(eventJson("a.example", "ads"))
+
+            pump.pump(1, clock.now)
+
+            assertNull(
+                dao.inserted
+                    .single()
+                    .single()
+                    .appLabel,
+            )
+        }
+
     @Test
     fun `labels_cached_per_uid - one package lookup per app, not one per event`() =
         runBlocking {

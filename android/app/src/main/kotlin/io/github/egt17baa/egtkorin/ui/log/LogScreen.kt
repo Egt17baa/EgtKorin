@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.text.DisplayText
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -96,16 +97,18 @@ private fun LogRow(
     onAllow: (String) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
-    val app = item.appLabel ?: stringResource(R.string.log_unknown_app)
+    // Rows stored before the labels were cleaned may hold raw text: both are cleaned for showing (general audit A-I4).
+    val app = DisplayText.label(item.appLabel) ?: stringResource(R.string.log_unknown_app)
+    val domain = DisplayText.domain(item.domain)
     val category = stringResource(categoryText(item.category))
     val meta = stringResource(R.string.log_item_meta, category, app, Formats.dateTime(item.timeMs))
     GlassCard {
-        Text(item.domain, color = text, style = MaterialTheme.typography.titleMedium)
+        Text(domain, color = text, style = MaterialTheme.typography.titleMedium)
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
         if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
         } else {
-            val description = stringResource(R.string.allow_domain_description, item.domain)
+            val description = stringResource(R.string.allow_domain_description, domain)
             OutlinedButton(
                 onClick = { onAllow(item.domain) },
                 modifier =

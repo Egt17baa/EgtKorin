@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -54,9 +55,10 @@ class Attribution(
         labels.clear()
     }
 
+    /** The app's label, cleaned ([DisplayText.label], general audit A-I4): it is text the app's author chose. */
     private fun labelOf(uid: Int): String? {
         if (labels.containsKey(uid)) return labels[uid]
-        return label(uid).also { labels[uid] = it }
+        return DisplayText.label(label(uid)).also { labels[uid] = it }
     }
 
     private companion object {

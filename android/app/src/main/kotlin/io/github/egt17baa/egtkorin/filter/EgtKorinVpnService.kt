@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.readBounded
 import io.github.egt17baa.egtkorin.lists.stillVerifies
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.text.DisplayText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -394,7 +395,8 @@ class EgtKorinVpnService :
             val pkg = pm.getPackagesForUid(uid)?.firstOrNull() ?: return null
             return try {
                 val info = pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
-                pm.getApplicationLabel(info).toString()
+                // Text the app's author chose (general audit A-I4): cleaned, the package name when nothing is left.
+                DisplayText.clean(pm.getApplicationLabel(info).toString(), pkg)
             } catch (_: PackageManager.NameNotFoundException) {
                 pkg
             }
