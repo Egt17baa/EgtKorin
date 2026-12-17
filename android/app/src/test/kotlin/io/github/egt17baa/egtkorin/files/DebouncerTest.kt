@@ -123,4 +123,49 @@ class DebouncerTest {
         assertEquals(emptyList<Throwable>(), errors)
         assertEquals(0, debouncer.waitingCount())
     }
+
+    /** Audit D-2 (b): a file written again forever, with an event each time, is handed on after a bounded wait. */
+    @Test
+    fun a_file_rewritten_forever_is_emitted_after_a_bounded_wait() {
+        val scope = TestScope()
+        val offered = mutableListOf<Long>()
+        var size = 0L
+        val debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, ++size, 1) },
+                emit = { offered += scope.testScheduler.currentTime },
+            )
+        val f = File(download, "x.apk")
+
+        repeat(300) {
+            debouncer.touch(f)
+            scope.advanceTimeBy(2_000)
+        }
+
+        assertTrue("never emitted while written every 2 s", offered.isNotEmpty())
+        assertTrue("first emitted at ${offered.first()} ms", offered.first() <= Debouncer.MAX_WAIT_MS)
+    }
+
+    /** Audit D-2 (a) and C-5: past the cap a file is not kept waiting; a recovery scan is asked for instead. */
+    @Test
+    fun past_the_cap_files_are_left_to_a_recovery() {
+        val scope = TestScope()
+        var overflows = 0
+        val debouncer =
+            Debouncer(
+                scope,
+                stamp = { FileIdentity(1, 1, 1, 1) },
+                emit = {},
+                maxWaiting = 512,
+                onOverflow = { overflows++ },
+            )
+
+        repeat(1_000) { debouncer.touch(File(download, "junk$it.txt")) }
+
+        assertTrue(debouncer.waitingCount() <= 512)
+        assertTrue("no recovery asked for", overflows >= 1)
+        scope.advanceUntilIdle()
+        assertEquals(0, debouncer.waitingCount())
+    }
 }

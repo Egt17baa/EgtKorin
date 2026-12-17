@@ -131,10 +131,20 @@ class FileWatchHost(
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
-            val debouncer = Debouncer(scope, quietMs, stamp) { host.offer(it) }
+            // Past its cap the debouncer keeps no more files: a recovery scan finds them (audit D-2, C-5).
+            val debouncer =
+                Debouncer(scope, quietMs, stamp, emit = { host.offer(it) }, onOverflow = { host.requestRecovery() })
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
-            val watcher = FileWatcher(roots, factory, debouncer::touch, access)
+            val watcher =
+                FileWatcher(
+                    roots,
+                    factory,
+                    debouncer::touch,
+                    access,
+                    handOff = { block -> scope.launch { block() } },
+                    onOverflow = { host.requestRecovery() },
+                )
             val observer = DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery() }
             host = FileWatchHost(watcher, observer, debouncer, recovery(queue), queue, scope, prepare, quietMs)
             return host

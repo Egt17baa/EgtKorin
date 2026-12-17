@@ -116,6 +116,37 @@ class FileWatcherTest {
         assertEquals(listOf(inside), offered)
     }
 
+    /**
+     * Audit D-2 (c): a folder moved in is listed off the observers' shared thread (handed to [FileWatcher]'s
+     * `handOff`), and at most [FileWatcher.MAX_HAND_ON] of its files are handed on; the rest are left to a recovery.
+     */
+    @Test
+    fun moved_folder_is_handed_on_off_the_observer_thread_and_bounded() {
+        val offered = mutableListOf<File>()
+        val later = mutableListOf<() -> Unit>()
+        var overflows = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                { offered += it },
+                StorageAccess { granted },
+                handOff = { later += it },
+                onOverflow = { overflows++ },
+            )
+        w.start()
+        val moved = File(download, "flood").apply { mkdir() }
+        repeat(FileWatcher.MAX_HAND_ON + 10) { File(moved, "f$it.txt").writeText("x") }
+
+        event(download, FileObserver.MOVED_TO, "flood")
+
+        assertTrue("listed on the observer thread", offered.isEmpty())
+        later.toList().forEach { it() }
+        assertEquals(FileWatcher.MAX_HAND_ON, offered.size)
+        assertEquals(1, overflows)
+        assertTrue(moved in w.coverage().watched)
+    }
+
     @Test
     fun over_64_dirs_go_to_overflow() {
         val dirs = (1..70).map { File(download, "d%02d".format(it)).apply { mkdir() } }

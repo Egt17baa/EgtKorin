@@ -31,6 +31,8 @@ class FileWatcher(
     private val observerFactory: (File, (Int, String?) -> Unit) -> Stoppable,
     private val onPath: (File) -> Unit,
     private val access: StorageAccess,
+    private val handOff: (() -> Unit) -> Unit = { it() },
+    private val onOverflow: () -> Unit = {},
 ) {
     private val lock = Any()
     private val watched = LinkedHashMap<File, Stoppable>()
@@ -100,7 +102,10 @@ class FileWatcher(
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
                 val movedIn = mask and FileObserver.MOVED_TO != 0
-                if (depth < root.maxDepth) newFolder(root, target, depth + 1, handOn = movedIn)
+                // Listed off the observers' shared thread (audit D-2): a big folder never holds other folders' events.
+                if (depth < root.maxDepth) {
+                    handOff { contained("new folder") { newFolder(root, target, depth + 1, movedIn) } }
+                }
             }
 
             !isDir && mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
@@ -109,7 +114,10 @@ class FileWatcher(
         }
     }
 
-    /** A folder created or moved in: watched (with its subfolders within depth); a moved one's files are handed on. */
+    /**
+     * A folder created or moved in: watched (with its subfolders within depth); a moved one's files are handed on, at
+     * most [MAX_HAND_ON]: past that, [onOverflow] asks for a recovery scan, which lists them.
+     */
     private fun newFolder(
         root: WatchedRoot,
         dir: File,
@@ -117,16 +125,18 @@ class FileWatcher(
         handOn: Boolean,
     ) {
         val sub = WatchedRoot(dir, root.maxDepth - depth)
+        var left = if (handOn) MAX_HAND_ON else 0
+        var over = false
         for ((d, level) in walk(sub)) {
             add(root, d, depth + level)
-            if (handOn) {
-                d
-                    .listFiles()
-                    .orEmpty()
-                    .filter { it.isFile }
-                    .forEach { f -> contained("moved folder") { onPath(f) } }
+            if (handOn && !over) {
+                val files = d.listFiles().orEmpty().filter { it.isFile }
+                files.take(left).forEach { f -> contained("moved folder") { onPath(f) } }
+                over = files.size > left
+                left -= minOf(left, files.size)
             }
         }
+        if (over) contained("overflow") { onOverflow() }
     }
 
     @Suppress("TooGenericExceptionCaught") // An unreadable app op is no access.
@@ -151,6 +161,9 @@ class FileWatcher(
     }
 
     internal companion object {
+        /** The most files of a folder moved in that are handed on one by one (audit D-2). */
+        const val MAX_HAND_ON = 512
+
         /** The folders of [root], breadth first, with their depth: the root, then down to its depth. No links. */
         fun walk(
             root: WatchedRoot,
