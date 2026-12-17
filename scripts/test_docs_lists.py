@@ -75,7 +75,8 @@ class ManualChecklist(unittest.TestCase):
 
 # Every parked id of the three triage tables of the final review (final-review-ci/-core/-android.md), plus the
 # director's parked items (decisions 6 §19.2). Written from the tables, not from the file under test.
-HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal")
+HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
+         "Cerrado")
 EXPECTED_IDS = (
     # decisions 6 §19.2
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
@@ -86,7 +87,20 @@ EXPECTED_IDS = (
     + ["CORE-N1", "CORE-N2"]
     # android table: its CAN-WAIT rows in order, plus the new minors parked from the review
     + ["AND-P%02d" % n for n in range(1, 27)] + ["AND-N1", "AND-N2", "AND-N3", "AND-N4"]
+    # re-triage of 2026-12-17 (retriage-pendientes.md): the two untracked minors of Task 17+18
+    + ["T1718-M2", "T1718-M7"]
+    # every Minor of the 2026-12-17 audits (section 7 of the file): stale trust, silent stop and cost, verdict seam,
+    # general CI/lists/legal, general Android, general core
+    + ["AST-M%d" % n for n in range(1, 7)]
+    + ["ASS-C5", "ASS-C6", "ASS-D5", "ASS-D6", "ASS-D7", "ASS-K2", "ASS-K3"]
+    + ["AVS-M%d" % n for n in range(1, 11)]
+    + ["GCI-M%d" % n for n in range(1, 8)]
+    + ["GAN-M%d" % n for n in range(1, 11)]
+    + ["GCO-M%d" % n for n in range(1, 7)]
 )
+# Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
+FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
+CLOSED = ("AND-P08", "CORE-P05")
 
 
 def rows(text):
@@ -114,6 +128,13 @@ def problems(text, expected=EXPECTED_IDS, conditions=()):
 class PendientesPlan5b(unittest.TestCase):
     def test_every_parked_id_is_listed_with_a_home(self):
         self.assertEqual([], problems(PENDIENTES.read_text(encoding="utf-8")))
+
+    def test_retriage_homes(self):
+        found = rows(PENDIENTES.read_text(encoding="utf-8"))
+        for i in FIX_IN_5B:
+            self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
+        for i in CLOSED:
+            self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
 
     def test_every_echap_open_condition_is_copied(self):
         conditions = echap_open_conditions()

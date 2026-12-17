@@ -8,8 +8,11 @@ estable, qué es, de dónde viene y **su casa** (el plan que la recoge). Nada de
 lo recoge el plan de su última columna antes de la V1 (la PR a `main` es lo último).
 
 Casas posibles: **Plan 5c** (fuentes ampliadas y vigilante de licencias), **Plan (ii)** («protección contra apps
-espía»), **Plan 6** (release y endurecimiento), **plan del aviso legal**. Una fila «Plan 6» cuyo origen decía
-«endurecimiento del motor» sin plan lo asigna esta lista al Plan 6; el director puede moverla.
+espía»), **Plan 6** (release y endurecimiento), **plan del aviso legal**, **titular** (decisión o acción de la
+persona propietaria), **FIX-IN-5B (final wave)** (se corrige en la ola final del Plan 5b, antes de la PR a `main`) y
+**Cerrado** (con la evidencia en la fila). Una fila «Plan 6» cuyo origen decía «endurecimiento del motor» sin plan lo
+asigna esta lista al Plan 6; el director puede moverla. Las entradas «obligatorio antes de la primera `v*`» están
+además en `docs/release-gate.toml`, que `release.yml` comprueba antes de firmar (§6).
 
 La prueba `scripts/test_docs_lists.py` comprueba que cada id de las tres tablas de clasificación de la revisión final
 y cada «Condición abierta» de la ficha de Echap están en este fichero, y que cada fila tiene una de esas casas.
@@ -68,7 +71,7 @@ Copiadas una a una de `docs/legal/fuentes-de-datos.md`, ficha `echap-stalkerware
 | CI-P17 | Legal M11: plantilla de issue y «te indicaremos» (= P6-02) | CI m6 | Plan 6 |
 | CI-P18 | Decisión del titular antes de fusionar a `main`: la puerta de Echap bloquea toda la publicación programada de listas desde `main` (adenda §5, desviación 6; confirmación C.2 de §18 pendiente) | CI, «declinado» | Plan (ii) |
 | CI-N3 | SDK 35 y 36 prometen «Tiempo real» pero sus checks no son obligatorios (= P6-04) | CI m9 | Plan 6 |
-| CI-N4 | `check_notice_covers.py:19` solo mira las fuentes `CC-BY-4.0` de la instantánea que se envía; BSD-2 y MIT solo desde `data/sources.json` | CI m10 | Plan 6 |
+| CI-N4 | `check_notice_covers.py:19` solo mira las fuentes `CC-BY-4.0` de la instantánea que se envía; BSD-2 y MIT solo desde `data/sources.json` | CI m10 | Cerrado (2026-12-17, = GCI-M1: commit 1455ef4, MIT/BSD/ISC/Unlicense/Apache y texto de licencia; corre en `lists.yml` y `release.yml`) |
 | CI-N5 | `core.yml:158-162` fija `cargo +1.100.1`, la versión de la toolchain está en tres sitios | CI m12 | Plan 6 |
 
 ## 4. Revisor del motor (`final-review-core.md`)
@@ -79,7 +82,7 @@ pasada de `core/` que el Plan 6 recoge, salvo donde la tabla nombra el 5c.
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | CORE-P04 | `loop_.rs` fija la política de `has_alternative`: comentario presente; nombrar «política» al próximo cambio de `tunnel` | 3c | Plan 6 |
-| CORE-P05 | `MEMORY` en `PointerRecovery` = «no casa» (lado Kotlin del tipo de error) | T8 m1 | Plan 5c |
+| CORE-P05 | `MEMORY` en `PointerRecovery` = «no casa» (lado Kotlin del tipo de error) | T8 m1 | Cerrado (re-triage 2026-12-17: `lists/PointerRecovery.kt:191-193`, `transient = !kind.judgesInput`, MEMORY es no concluyente, nunca «no casa»; Tarea 26 I1; `ListsRecoveryTest.kt:500` «$kind is not a bad signature») |
 | CORE-P06 | Comodines `_ => ErrorKind::Content` sobre enums exhaustivos en `korin-jni` (`api.rs:166, 681, 1237, 1692`): `match` exhaustivos | T8 m2 | Plan 5c (primer cambio de `korin-jni`) |
 | CORE-P07 | Frase de `RuntimeException` en `formats.md:1413` | T8 m3 | Plan 6 (lote de docs) |
 | CORE-P08 | `PartialEq<str>` de `ApiError` compara solo el mensaje: nota en su doc | T8 m4 | Plan 5c |
@@ -93,7 +96,7 @@ pasada de `core/` que el Plan 6 recoge, salvo donde la tabla nombra el 5c.
 | CORE-P21 | Rama final de `fit` con `apk = None` y formato `apk` (inalcanzable, falla cerrado; = M2 de la auditoría = T29 m-3) | T11 | Plan 6 (endurecimiento del motor, con tope de respuesta inyectable) |
 | CORE-P22 | RAR con APK detrás conserva `hash_only_format` (falso parcial, falla cerrado) | T11 | Plan 6 (endurecimiento del motor) |
 | CORE-P24 | PDF: `#xx` y cabecera desplazada; añadirlo a los límites documentados de `docs/formats.md` | auditoría M3 | Plan 6 (lote de docs) |
-| CORE-P25 | Regla de nombre en 255 bytes; y la regla de doble extensión se evita con espacios antes del último punto (m1: quitar espacios Unicode del penúltimo segmento y aplicar la regla al nombre entero) | auditoría M4, final m1 | Plan 6 (endurecimiento del motor) |
+| CORE-P25 | **Important** (re-triage 2026-12-17). Regla de nombre en 255 bytes (`scan/names.rs:25-35`; Kotlin manda hasta 1024 unidades, `FileScanEngine.kt:437`); y la regla de doble extensión (`scan/rules.rs:93-102`) se evita con espacios (ASCII, U+2003, U+00A0, U+3000) antes del último punto: «Sin coincidencias» completo. Arreglo: recortar espacios Unicode (más U+200B, U+FEFF, U+2060) y puntos finales de los dos últimos segmentos, y aplicar la regla también a los últimos 255 bytes; pruebas rojas: `factura.pdf .apk`, `factura.pdf\u{2003}\u{2003}.apk`, `factura.pdf\u{00A0}.apk`, 300 «a» + `.pdf.apk`, y la ruta de entrada de archivo (`file.rs:611`); fuzz de `names`/`file` antes del cierre | auditoría M4, final m1 | FIX-IN-5B (final wave) |
 | CORE-P26 | Semillas e invariantes del fuzz | auditoría M5 | Plan 6 (fuzz) |
 | CORE-P27 | Reserva infalible de hasta 64 MiB (`archive.rs:822`): `try_reserve_exact`; confirmar en un dispositivo de 32 bits | auditoría M6 | Plan 6 (endurecimiento del motor) |
 | CORE-P28 | Filas CSV con `#` sin contar (solo `korin build`) | auditoría M7 | Plan 5c (próxima fuente CSV o cambio de `korin build`) |
@@ -110,16 +113,16 @@ La tabla de clasificación del revisor no numera sus filas; aquí llevan el id `
 |---|---|---|---|
 | AND-P01 | Un movimiento fallido o muerto desde la notificación no da respuesta (T17+18 m1 + m3 = m4): al volverse el RISK una coincidencia pendiente, retirar su aviso o dar respuesta | T17+18 | Plan 6 (endurecimiento) |
 | AND-P02 | CRY-023: un servicio de escucha de notificaciones puede disparar «Mover a cuarentena»; documentarlo en `docs/android.md` (el movimiento es reversible) | CRY-023 | Plan 6 (lote de docs) |
-| AND-P03 | CRY-024: identidad por tamaño y fecha; añadir ctime e ino | CRY-024 | Plan 6 (migración 4→5) |
+| AND-P03 | **Important** (re-triage 2026-12-17). CRY-024: `unchanged()` (`files/FileScanQueue.kt:740-752`) confía en tamaño y fecha; añadir `dev`, `ino` **y `ctime`** (la reescritura en el sitio con `utimensat` solo cambia `ctime`) a `FileIdentity` y a la fila (migración 4→5; una fila sin identidad nunca es «sin cambios»); y el prefiltro de `RecoveryScan.needsScan` (`files/RecoveryScan.kt:101-106`, `FileStamp` en `files/Debouncer.kt:17-38`) compara lo mismo. Pruebas rojas en `FileScanQueueTest`, `RecoveryScanTest` y de migración | CRY-024 | FIX-IN-5B (final wave) |
 | AND-P04 | CRY-028: rutas del usuario en logcat a través del texto de excepciones | CRY-028 | Plan 6 (higiene del registro) |
 | AND-P05 | T3: error de límites de argumentos solo registrado; salto de E/S en API 30+; llamada con servicio liberado que se lee como `Unavailable` (esta última cerrada por D5-M6) | T3 | Plan 6 (notas) |
 | AND-P06 | Sin índices secundarios (T4-M5); `results.all()` y `restoreTargets()` por pasada o archivo (T16 m-N3, T17+18 m9) | T4, T16, T17+18 | Plan 6 (rendimiento: medir en una descarga grande) |
 | AND-P07 | La primera prueba de lectura del permiso cubre solo el predicado | T5 | Plan 6 (lista del emulador) |
-| AND-P08 | Cursor de apps (versión tras el presupuesto, hora de parada nunca limpiada) | T6 N1-N4 | Plan 6 |
+| AND-P08 | Cursor de apps (versión tras el presupuesto, hora de parada nunca limpiada) | T6 N1-N4 | Cerrado (re-triage 2026-12-17: N1 `analyzer/AnalyzerClient.kt:206` da TimedOut antes de la comprobación de versión, `AnalyzerClientTest.bind_slower_than_the_budget_times_out_before_the_version_check`; N2+N3 `apps/AppScanner.kt:898-909` `recordHealthyPass` no guarda versión ni limpia la parada salvo pasada sana, y limpia `trackerStepStoppedMs`; N4 `AppScannerAnalyzerFailuresTest`, `ScanCursorStoreTest`) |
 | AND-P09 | `LinkCard`, selección y carga | T7b m5-m7 | Plan 6 (pulido de UI) |
 | AND-P10 | Plurales («1 archivos») | T12 m7, T22+23 m1 | Plan 6 (i18n) |
-| AND-P11 | Capacidades de la ficha en blanco cuando fallan las dos lecturas | T13 m3 | Plan 6 |
-| AND-P12 | Cuarentena: T15 M-b, M-d, M-f, M-g (con m7) | T15 | Plan 6 (endurecimiento de la cuarentena) |
+| AND-P11 | **Important** (re-triage 2026-12-17, Q2). Capacidades de la ficha en blanco cuando fallan las dos lecturas (`ui/apps/AppDetailViewModel.kt:276-280`, `AppDetailScreen.kt:193-200`): lo no leído parece «ninguna». Arreglo: con `facts == null` y `capabilities == null`, `unknownCapabilities = AppCapability.entries`; un `refresh()` conserva la lista anterior. Prueba roja en `AppDetailViewModelTest` | T13 m3 | FIX-IN-5B (final wave) |
+| AND-P12 | **Important** (re-triage 2026-12-17, Q3) por M-d: la marca de `restored_files` (`files/Quarantine.kt:597`; `restoredAs` en `files/FileScanQueue.kt:764-768` y `files/FileAlertLedger.kt:139-142`; `data/RestoredFileDao.kt:19-20`, `delete` nunca llamado) sobrevive al archivo y la hereda otro archivo con los mismos bytes en la misma ruta: ni movimiento ni aviso. Arreglo: guardar la identidad (`dev`, `ino`, `ctime`) del archivo restaurado y exigirla, y borrar la fila cuando se establece la ausencia (`RecoveryScan.forget`, `FullScanRunner.forget`) o se abre otra identidad; misma migración que AND-P03. M-b, M-f y M-g (con m7) siguen Minor | T15 | FIX-IN-5B (final wave) |
 | AND-P13 | Ofertas aceptadas con el módulo apagado (inofensivo: se descartan y la recuperación lo cubre) | T16 m4 | Plan 6 |
 | AND-P14 | El registro nunca se poda; barrido solo por canal; `RecoveryScan` sigue enlaces; T17+18 n1, n2 | T17+18 m4-m6 | Plan 6 |
 | AND-P15 | Sin barrido de recuperación al abrir la app (el §5.4 del spec dice que lo hay): lo cubre la revisión de 15 minutos; añadir una línea al spec o cablearlo | T19 m5 | Plan 6 |
@@ -138,3 +141,76 @@ La tabla de clasificación del revisor no numera sus filas; aquí llevan el id `
 | AND-N2 | Borrar tras la comprobación de identidad tiene una carrera pequeña (`Quarantine.kt:436-441`); basta una nota en el KDoc | final m6 | Plan 6 |
 | AND-N4 | Texto de `result_limit` exagerado (T29 m-4, fila 31 de la tabla del revisor del motor, que la pasó a Android): `files_issue_result_limit` (`android/app/src/main/res/values-es/strings.xml:315`, «El resultado era demasiado largo y falta una parte de la lista de lo que hay dentro») dice que falta una parte aunque el motor solo haya acortado rutas (`docs/formats.md:1276, 1368`: «se acortaron rutas o se dejó fuera parte»). Redactar «puede faltar o estar acortada una parte de la lista» (con la adenda del abogado) | T29 m-4 | Plan 6 |
 | AND-N3 | Un «Guardar como» fallido puede dejar la fila en RESTORING hasta el siguiente arranque (`Quarantine.kt:132`, `:747-761`): `recoverRestore` en `settleRestore` | final m7 | Plan 6 (con AND-P12) |
+| T1718-M2 | Minor — `files/FileScanQueue.kt:380, 703`: una restauración que se confirma mientras `moveKnown` espera el cerrojo de la cuarentena puede volver a moverse (M-e residual; reversible, falla del lado seguro). Arreglo: `Quarantine.move`, bajo su cerrojo, rechaza un origen que sea destino de una restauración en curso o esté en `restored_files` con ese hash | T17+18 m2 (no estaba aquí; re-triage 2026-12-17) | Plan 6 (con AND-P12) |
+| T1718-M7 | Minor — `files/Debouncer.kt:58-64`: lee `lateinit var job` en el `finally` de la corrutina; con un ámbito `Unconfined` puede lanzar `UninitializedPropertyAccessException`. Arreglo: `launch(start = CoroutineStart.LAZY)`, guardar y `start()` | T17+18 m7 (no estaba aquí; re-triage 2026-12-17) | Plan 6 (limpieza) |
+
+## 6. Re-triage del 2026-12-17 y puerta de la primera release
+
+Re-triage contra la lista adversarial (`retriage-pendientes.md`): **AND-P03, AND-P11, AND-P12 y CORE-P25** suben a
+Important y se corrigen en la ola final (casa «FIX-IN-5B (final wave)», con los criterios de aceptación en la fila);
+**AND-P08 y CORE-P05** se cierran con la evidencia citada; las demás filas siguen aparcadas. Se añaden los dos menores
+de la Tarea 17+18 que no estaban (T1718-M2, T1718-M7).
+
+Los «obligatorio antes de la primera `v*`» de los pendientes de los Planes 3 a 5b (DEP-001, CRY-002, Final M6 y
+los demás) están en `docs/release-gate.toml`; `scripts/release_gate.py` (job `gate` de `release.yml`, auditoría
+general I5) no deja firmar una etiqueta mientras alguno siga abierto. P6-01, P6-03, P6-05 y P6-06 están en esa puerta.
+P6-01 queda a medias: `check_notice_covers.py` ya corre en `release.yml` (GCI-M1); falta la comparación de los
+activos legales. La plantilla «Dominio bloqueado por error» de P6-02 sigue pendiente; la de licencias y créditos de
+las fuentes ya existe (`.github/ISSUE_TEMPLATE/licencia-o-credito.yml`, GCI-M4).
+
+## 7. Menores de las auditorías del 2026-12-17
+
+Cada Minor de las seis auditorías del 2026-12-17 (`audit-stale-trust.md` = AST, `audit-silent-stop-cost.md` = ASS,
+`audit-verdict-seam.md` = AVS, `general-audit-ci-lists-legal.md` = GCI, `general-audit-android.md` = GAN,
+`general-audit-core.md` = GCO; en `.superpowers/sdd/2026-12-10-plan-5b-antimalware-de-archivos/`). Las filas
+«FIX-IN-5B (final wave)» las corrige otro carril de la ola final; si alguna no llega, vuelve aquí con casa
+«Plan 6». Las rutas de Android son relativas a `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
+
+| Id | Qué | Origen | Casa |
+|---|---|---|---|
+| AST-M1 | Minor — `files/Quarantine.kt:597`, `data/RestoredFileDao.kt`: `restored_files` no se olvida ni se ata al archivo restaurado (= AND-P12) | audit-stale-trust M1 | FIX-IN-5B (final wave) (con AND-P12) |
+| AST-M2 | Minor — `files/Quarantine.kt:622-623`: `restoredResult` inventa un sello (`mtimeMs = 0`) cuando `stat` falla; usar -1 e identidad nula (§4 de la auditoría: el arreglo de AND-P03 debe llegar aquí) | audit-stale-trust M2 | FIX-IN-5B (final wave) (con AND-P03) |
+| AST-M3 | Minor — `files/FileScanQueue.kt:842-870`: nombres temporales (`*.part`, `*.tmp`, `*.crdownload`, `.pending-*`, `.trashed-*`) nunca se analizan, por viejos que sean; saltarlos solo mientras son recientes y siempre analizarlos en la pasada completa | audit-stale-trust M3 | Plan 6 |
+| AST-M4 | Minor — `files/FileScanQueue.kt:858-961` (`MOVE_RETRIES = 3`): un `NO_SPACE` provocado agota los reintentos automáticos de mover (el aviso NOT_MOVED sí sale); no contar `NO_SPACE`/`SD_READ_ONLY` | audit-stale-trust M4 | Plan 6 |
+| AST-M5 | Minor — `core/crates/korin-core/src/dns/engine.rs:173-176`: una excepción DNS dada para *ads* sigue valiendo cuando el dominio pasa a *malware*; guardar la categoría de la excepción (o decidir en el spec) | audit-stale-trust M5 | Plan 6 (decisión del spec y endurecimiento del motor) |
+| AST-M6 | Minor — `FullScanRoots.of`: (dev, ino, ctime) es débil en tarjetas SD FAT/exFAT; necesita comprobación en dispositivo | audit-stale-trust M6 | Plan 6 (lista del emulador / dispositivo) |
+| ASS-C5 | Minor — `files/FileWatcher.kt:96-97`: `IN_Q_OVERFLOW` se pierde; pedir `requestRecovery()` ante una avalancha de eventos | audit-silent-stop-cost C-5 | Plan 6 |
+| ASS-C6 | Minor — `ui/files/FilesModuleCard.kt:104`, `FilesModuleState.kt:108`: avisos revocados con la vigilancia en marcha solo dan una pista en la tarjeta; el escudo sigue «Estás protegido» | audit-silent-stop-cost C-6 | Plan 6 |
+| ASS-D5 | Minor — `data/FileScanDao.kt:14` (`observeAll`): cada escritura relee y mapea toda la tabla con la UI abierta (filas sin tope) | audit-silent-stop-cost D-5 | Plan 6 (rendimiento, con AND-P06) |
+| ASS-D6 | Minor — `files/FileScanQueue.kt:332`: `retryStored` carga `results.all()` y una consulta `restoredAs` por fila en cada pasada | audit-silent-stop-cost D-6 | Plan 6 (rendimiento, con AND-P06) |
+| ASS-D7 | Minor — `files/Quarantine.kt:378`: la cuarentena no tiene cuota ni deduplicación por SHA-256; copias repetidas llevan el espacio al margen de 16 MiB | audit-silent-stop-cost D-7 | Plan 6 (endurecimiento de la cuarentena) |
+| ASS-K2 | Minor — `files/RecoveryScan.kt:126`, `files/FullScanRunner.kt:169`: filas con `scannedAtMs` en el futuro (reloj adelantado y corregido) nunca se olvidan; tratarlas como hora desconocida | audit-silent-stop-cost K-2 | Plan 6 |
+| ASS-K3 | Minor — restricción para los arreglos de C-4 y K-1: toda comprobación de edad debe tratar `last > now + tolerancia` como vieja o desconocida (y preferir `elapsedRealtime` con el contador de arranques); si C-4/K-1 se corrigen en la ola final, es criterio de aceptación | audit-silent-stop-cost K-3 | Plan 6 |
+| AVS-M1 | Minor — `files/FileScanQueue.kt:499-513`: un archivo RISK reanalizado con el analizador ausente queda UNSCANNED/HASHED («No se pudo analizar») y su aviso puede retirarse | audit-verdict-seam M1 | Plan 6 |
+| AVS-M2 | Minor — `files/FileTexts.kt:34`: una fila HASHED pendiente se titula «No se pudo analizar» y cuenta en `unscanned`; título «Análisis pendiente» | audit-verdict-seam M2 | Plan 6 |
+| AVS-M3 | Minor — `apps/AppScanner.kt:477-483`: una fila COMPLETE de app no se rehace al subir `ANALYZER_VERSION`; `docs/formats.md` dice otra cosa | audit-verdict-seam M3 | Plan 6 |
+| AVS-M4 | Minor — resultados incompletos que nunca se reintentan si nada cambia: hash `time_limit` (`core/crates/korin-core/src/scan/app.rs:317`), `invalid_reply`, trackers PARTIAL; reintento acotado como `shortReadDue` | audit-verdict-seam M4 | Plan 6 |
+| AVS-M5 | Minor — `files/FileScanEngine.kt:599` frente a `apps/AppTrackerAnalyzer.kt:260-262`: un fallo del motor al validar es reintentable en archivos y PARTIAL permanente en apps | audit-verdict-seam M5 | Plan 6 |
+| AVS-M6 | Minor — `files/FileScanEngine.kt:594-603`: `validate` solo captura `KorinException` y `LinkageError`; una `RuntimeException` del JNI termina la pasada | audit-verdict-seam M6 | Plan 6 |
+| AVS-M7 | Minor — `docs/formats.md`: redacción de `analyzer_unavailable` y de «no valida ⇒ No se pudo analizar» para apps | audit-verdict-seam M7 | Plan 6 (lote de docs) |
+| AVS-M8 | Minor — `files/FileScanQueue.kt:569-571`, `FileAlertSink.kt:34`: un movimiento de coincidencia conocida que sigue lanzando queda pendiente sin `moveFailure` y nunca se avisa (sí sale en pantalla y el escudo está rojo) | audit-verdict-seam M8 | Plan 6 |
+| AVS-M9 | Minor — un analizador comprometido puede omitir hashes de entradas o hallazgos sin `result_limit` (residuo aceptado por el spec §5.1); decirlo en `docs/formats.md` «Respuesta del analizador» | audit-verdict-seam M9 | Plan 6 (lote de docs) |
+| AVS-M10 | Minor — `data/ScanConverters.kt:79-84`: un JSON de `findings`/`issues` ilegible se lee como vacío (RISK sin motivo); leerlo como fila FAILED/UNSCANNED reintentable | audit-verdict-seam M10 | Plan 6 |
+| GCI-M1 | Minor — `scripts/check_notice_covers.py:19`: solo CC-BY y solo en `android.yml` | general-audit-ci-lists-legal M1 | Cerrado (commit 1455ef4) |
+| GCI-M2 | Minor — `scripts/publish_lists.py:296-302`: un asset se conservaba por nombre y tamaño | general-audit-ci-lists-legal M2 | Cerrado (commit f136ec3) |
+| GCI-M3 | Minor — `.github/workflows/android.yml:1855-1858`: `prueba-sign-main` firmaba con las pruebas en rojo | general-audit-ci-lists-legal M3 | Cerrado (commit b096bfb) |
+| GCI-M4 | Minor — `docs/legal/fuentes-de-datos.md:437-512`: §4 numerado 1,2,3,4,6,5,7 y plantilla de issue prometida | general-audit-ci-lists-legal M4 | Cerrado (commits b0ff912 y fc502e3; la plantilla «Dominio bloqueado por error» sigue en P6-02) |
+| GCI-M5 | Minor — `.github/workflows/core.yml:138-148, 318-328`: `cargo-deny-action` instala paquetes sin fijar (= DEP-5a-06, CI-8b-1) | general-audit-ci-lists-legal M5 | Plan 6 |
+| GCI-M6 | Minor — `scripts/check_no_listeners.py:32-35`: un alias de importación esquivaba la comprobación | general-audit-ci-lists-legal M6 | Cerrado (commit 40911be) |
+| GCI-M7 | Minor — `core/crates/korin-cli/src/build.rs:737-749`, `lists.yml`: la deriva de formato (líneas saltadas) no falla; va con I1 | general-audit-ci-lists-legal M7 | FIX-IN-5B (final wave) (carril del motor, con I1) |
+| GAN-M1 | Minor — `filter/FilterRunner.kt:466-473`: tras 2 s sin red VPN se publica Active igualmente | general-audit-android A-M1 | Plan 6 |
+| GAN-M2 | Minor — `filter/VpnNetworkWatch.kt:41-46`: `onLost` no hace reevaluar el estado publicado | general-audit-android A-M2 | Plan 6 |
+| GAN-M3 | Minor — `ui/home/HomeState.kt:258-263`: la tarjeta Antivirus dice «Activo» antes del primer análisis | general-audit-android A-M3 | Plan 6 |
+| GAN-M4 | Minor — `ui/home/HomeState.kt:176`, `settings/SettingsRepository.kt:43-55`: un `IOException` de ajustes emite valores por defecto y oculta una amenaza | general-audit-android A-M4 | Plan 6 |
+| GAN-M5 | Minor — `apps/AlertPolicy.kt:41-58`: desinstalar y reinstalar la misma muestra puede no volver a avisar (el escudo sigue rojo) | general-audit-android A-M5 | Plan 6 |
+| GAN-M6 | Minor — `AppGraph.kt:787-797`: `rematchHashesSoon()` tras un cambio de listas corre fuera del worker y puede esperar hasta ~24 h | general-audit-android A-M6 | Plan 6 |
+| GAN-M7 | Minor — `data/AppDatabase.kt:29-30`: `exportSchema = false` (= M9 del Plan 4) | general-audit-android A-M7 | Plan 6 (puerta PLAN4-M9 de `docs/release-gate.toml`) |
+| GAN-M8 | Minor — `android/gradle/verification-metadata.xml:5`: `verify-signatures=false` (= DEP-001) | general-audit-android A-M8 | Plan 6 (puerta DEP-001 de `docs/release-gate.toml`) |
+| GAN-M9 | Minor — la APK R8 nunca se ha ejecutado en un dispositivo (= I6 del Plan 4) | general-audit-android A-M9 | Plan 6 (puerta PLAN4-I6 de `docs/release-gate.toml`) |
+| GAN-M10 | Minor — `filter/Notifications.kt:22-43`: 256 avisos cada 10 minutos que una app hostil puede provocar; lo cubre el arreglo de A-I6 | general-audit-android A-M10 | Plan 6 (con A-I6) |
+| GCO-M1 | Minor — `core/crates/korin-core/src/scan/file.rs:772-797`, `rules.rs:122-130`: evasiones de la regla de JavaScript en PDF (cabecera desplazada, nombres `#xx`) | general-audit-core M1 | FIX-IN-5B (final wave) (carril del motor) |
+| GCO-M2 | Minor — `core/crates/korin-core/src/scan/dex.rs:8, 63-66`: descriptores DEX de más de 4096 bytes se saltan en silencio | general-audit-core M2 | FIX-IN-5B (final wave) (carril del motor) |
+| GCO-M3 | Minor — `core/crates/korin-core/src/scan/axml.rs:41, 139-141, 161-163`: cadenas AXML de más de 4096 unidades se saltan sin `truncated` | general-audit-core M3 | FIX-IN-5B (final wave) (carril del motor) |
+| GCO-M4 | Minor — `core/crates/korin-core/src/scan/app.rs:452-456` (la doc dice que hash y trackers leen el mismo manejador) y `core/crates/korin-jni/src/api.rs:1352-1374, 1398-1436`: en apps instaladas el paso 1 y el 2 abren por separado; corregir la frase y que Kotlin (`ScanEngine.kt:172`, `FileAnalyzerService.kt:122`) compare `(dev, ino, size, mtime)` de las dos aperturas | general-audit-core M4 | Plan 6 (endurecimiento del motor) |
+| GCO-M5 | Minor — `core/crates/korin-core/src/scan/file.rs:552-566`, `archive.rs:1229-1270`: ZIP con prefijo y más de 64 KiB de cola queda `Other` completo | general-audit-core M5 | FIX-IN-5B (final wave) (carril del motor) |
+| GCO-M6 | Minor — `core/fuzz/fuzz_targets/*`: faltan objetivos para `TrackerDb::from_json`, `scan::hash_file` por tubería (`app.rs:291-321`) y `korin-cli build` (`build.rs:359-650`), y el invariante de `axml` sobre `truncated` (con CORE-P26) | general-audit-core M6 | Plan 6 (fuzz) |
