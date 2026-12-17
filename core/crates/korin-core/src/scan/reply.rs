@@ -43,7 +43,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// that is not a plain string, and every container recognised but not
 /// opened, leave the result partial too. Fix round 2: components take the
 /// application's permission, short magics are checked with their headers
-/// and more containers and images are recognised.
+/// and more containers and images are recognised. Fix round 3: any
+/// permission an application or component may carry counts for every
+/// service and receiver (worst case), binary cpio with a long first name
+/// is partial on both paths, and boot image and StuffIt 5 headers are
+/// checked.
 pub const ANALYZER_VERSION: u32 = 3;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
