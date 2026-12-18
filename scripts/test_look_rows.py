@@ -368,7 +368,64 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('left_s "${case_s[$1]', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(3, script.count("verdict=not_run reason=budget\" | tee -a"))
+        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
+
+
+class BudgetGuardRunTest(unittest.TestCase):
+    """Re-review m-D (decisions-7 §31.4): the budget guard run for real. realtime_matrix.sh runs whole with a stand-in
+    adb (it answers only the version), `timeout` and `sleep`: with the job's time spent, it starts nothing long (no
+    instrumentation, no burst, no reboot), logs every look case `not_run reason=budget`, writes a table where every
+    row is red, and ends by itself with 1; with time left, each case runs under its own budget."""
+
+    def _run(self, started_s_ago, limit_min=240):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       JOB_LIMIT_MIN=str(limit_min), JOB_START_EPOCH=str(int(time.time()) - started_s_ago))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            done = subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=120, check=False)
+            out = {n: (Path(d) / "out" / n).read_text(encoding="utf-8")
+                   for n in ("look.txt", "realtime-matrix.md", "junit-unclean.txt")}
+            return done, calls.read_text(encoding="utf-8"), out
+
+    def test_time_spent_starts_nothing_long_logs_not_run_and_ends_red(self):
+        done, calls, out = self._run(started_s_ago=240 * 60)
+        self.assertEqual(1, done.returncode, done.stderr[-2000:])
+        for long_step in ("am instrument", "svc power reboot", "--method burst", "--method looked_burst",
+                          "su 0 kill"):
+            self.assertNotIn(long_step, calls)
+        cases = ("t0 config=control", "pc config=control", "isdir config=none", "burst config=both",
+                 "burst config=walks", "writers config=both", "self_look config=both", "modify config=both")
+        for case in cases:
+            self.assertIn(f"look case={case} verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("look observers verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("look nonutf8 build=debug verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("(not run: deadline)", out["junit-unclean.txt"])
+        rows = [ln for ln in out["realtime-matrix.md"].splitlines() if ln.startswith("| ") and "---" not in ln][1:]
+        self.assertTrue(rows)
+        self.assertTrue(all("| pass |" not in ln for ln in rows), rows)
+        self.assertIn("Column NOT green", out["realtime-matrix.md"])
+
+    def test_with_time_left_each_case_runs_under_its_own_budget(self):
+        done, calls, out = self._run(started_s_ago=0)
+        self.assertEqual(1, done.returncode)
+        budgets = {}
+        for ln in calls.splitlines():
+            if ln.startswith("timeout ") and "am instrument" in ln:
+                cls = ln.rsplit("-e class ", 1)[1].split()[0]
+                budgets.setdefault(cls.rsplit(".", 1)[1], int(ln.split()[1]))
+        self.assertEqual(300, budgets["LookOracleTest#isdir"])
+        self.assertEqual(2100, budgets["LookOracleTest#burst"])
+        self.assertEqual(1200, budgets["LookOracleTest#writers"])
+        self.assertEqual(300, budgets["SharedObserverFactTest"])
+        self.assertEqual(600, budgets["LookOracleTest#nonutf8"])
+        self.assertNotIn("reason=budget", out["look.txt"])
 
 
 class OverdueJobTest(unittest.TestCase):

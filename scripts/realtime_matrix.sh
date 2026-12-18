@@ -48,6 +48,9 @@ left_s() {
   local left=$((deadline - $(date +%s)))
   if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
 }
+# spent: fewer than two minutes left before the deadline. Every step that takes long (a burst, a reboot, the service
+# killed and awaited) is then not started: it logs `not run` and its row is red (re-review m-D, decisions-7 §31.4).
+spent() { [ "$(left_s 120)" -lt 120 ]; }
 
 sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
@@ -160,7 +163,7 @@ wait_until_ms() {
 
 # The writer must write as an app with all-files access before any row runs (API 35, run 50189307839: it could not
 # make a folder at the storage root, so rows 6 and 12 failed on the helper, not on the watch).
-if ! writer_ready "before the rows"; then
+if ! spent && ! writer_ready "before the rows"; then
   echo "::warning::e2e-writer could not write at the storage root on API $sdk: the rows that write there fail on the" \
     "helper (lines above)"
 fi
@@ -177,93 +180,101 @@ run "rows 1-7, 3b, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-obser
 run "rows 1-7, 3b, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
 
 # (3) Row 9: the watch service killed, a file while it is down, the service back.
-run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
-adb shell am start -W -n "$pkg/.MainActivity" > /dev/null || true
-up=0
-for _ in $(seq 1 60); do
-  if watch_service_up; then up=1; break; fi
-  sleep 1
-done
-main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-if [ "$up" -ne 1 ]; then
-  owed 9 service_killed "FileWatchService_not_in_the_foreground_after_the_app_opened"
-elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
-  owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
+if spent; then
+  echo "row 9 (not run: deadline)" >> "$junit_file"
 else
-  adb shell input keyevent KEYCODE_HOME || true
-  adb shell log -t EgtKorinE2E \
-    "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'" \
-    || true
-  if ! adb shell su 0 kill -9 "$main_pid"; then
-    owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
+  run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
+  adb shell am start -W -n "$pkg/.MainActivity" > /dev/null || true
+  up=0
+  for _ in $(seq 1 60); do
+    if watch_service_up; then up=1; break; fi
+    sleep 1
+  done
+  main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+  if [ "$up" -ne 1 ]; then
+    owed 9 service_killed "FileWatchService_not_in_the_foreground_after_the_app_opened"
+  elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
+    owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
   else
-    rel="Download/egtkorin-rt-9-$(date +%s%N).com"
-    written="$(device_ms)"
-    if ! write_eicar "$rel"; then
-      owed 9 service_killed "the_writer_could_not_write_while_the_app_was_dead"
+    adb shell input keyevent KEYCODE_HOME || true
+    adb shell log -t EgtKorinE2E \
+      "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'" \
+      || true
+    if ! adb shell su 0 kill -9 "$main_pid"; then
+      owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
     else
-      service=absent
-      seconds=none
-      for i in $(seq 1 180); do
-        now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-        if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
-          service=running
-          seconds="$i"
-          break
-        fi
-        sleep 1
-      done
-      echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
-      # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
-      wait_until_ms $((written + 62000))
-      run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
-        -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
-        -e e2eMatrixServiceSeconds "$seconds"
+      rel="Download/egtkorin-rt-9-$(date +%s%N).com"
+      written="$(device_ms)"
+      if ! write_eicar "$rel"; then
+        owed 9 service_killed "the_writer_could_not_write_while_the_app_was_dead"
+      else
+        service=absent
+        seconds=none
+        for i in $(seq 1 180); do
+          now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+          if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+            service=running
+            seconds="$i"
+            break
+          fi
+          sleep 1
+        done
+        echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
+        # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
+        wait_until_ms $((written + 62000))
+        run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
+          -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
+          -e e2eMatrixServiceSeconds "$seconds"
+      fi
     fi
   fi
 fi
 
 # (4) Row 10: a reboot, a file as soon as the boot completes, the service started by the boot receiver.
-run "row 10, prepare" -e e2eMatrixPhase boot-prepare -e class "$cls#row10_prepare"
-old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
-adb shell svc power reboot e2e || true
-booted=0
-for _ in $(seq 1 150); do
-  sleep 2
-  if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
-    && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
-    && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
-    booted=1
-    break
-  fi
-done
-if [ "$booted" -ne 1 ]; then
-  owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
+if spent; then
+  echo "row 10 (not run: deadline)" >> "$junit_file"
 else
-  for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
-  rel="Download/egtkorin-rt-10-$(date +%s%N).com"
-  # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
-  # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
-  writer_ready "after the boot" || true
-  written="$(device_ms)"
-  if ! write_eicar "$rel"; then
-    owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
+  run "row 10, prepare" -e e2eMatrixPhase boot-prepare -e class "$cls#row10_prepare"
+  old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+  adb shell svc power reboot e2e || true
+  booted=0
+  for _ in $(seq 1 150); do
+    sleep 2
+    if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+      && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
+      && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
+      booted=1
+      break
+    fi
+  done
+  if [ "$booted" -ne 1 ]; then
+    owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
   else
-    service=absent
-    seconds=none
-    for i in $(seq 1 180); do
-      if watch_service_up; then
-        if [ "$i" -le 60 ]; then service=running; else service=late; fi
-        seconds="$i"
-        break
-      fi
-      sleep 1
-    done
-    echo "row 10 on API $sdk: FileWatchService $service (${seconds}s after the write at boot_completed)"
-    wait_until_ms $((written + 122000))
-    run "row 10, check" -e e2eMatrixPhase boot-check -e class "$cls#row10_after_reboot" \
-      -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
-      -e e2eMatrixServiceSeconds "$seconds"
+    for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+    rel="Download/egtkorin-rt-10-$(date +%s%N).com"
+    # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
+    # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
+    writer_ready "after the boot" || true
+    written="$(device_ms)"
+    if ! write_eicar "$rel"; then
+      owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
+    else
+      service=absent
+      seconds=none
+      for i in $(seq 1 180); do
+        if watch_service_up; then
+          if [ "$i" -le 60 ]; then service=running; else service=late; fi
+          seconds="$i"
+          break
+        fi
+        sleep 1
+      done
+      echo "row 10 on API $sdk: FileWatchService $service (${seconds}s after the write at boot_completed)"
+      wait_until_ms $((written + 122000))
+      run "row 10, check" -e e2eMatrixPhase boot-check -e class "$cls#row10_after_reboot" \
+        -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
+        -e e2eMatrixServiceSeconds "$seconds"
+    fi
   fi
 fi
 
@@ -286,20 +297,24 @@ echo "non-UTF-8 file name in Download on API $sdk: ${nonutf8:-no answer}" | tee 
 # change the verdict; its lines go to row8-probe.txt (row8-report.md «Step 0 diagnostic» says how to read them).
 # §22.2.5, the control: a burst written while EgtKorin is not running, counted by the shell.
 probe_file="$out/row8-probe.txt"
-adb shell am force-stop "$pkg" || true
-sleep 2
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_running=yes; else app_running=no; fi
-ctl="Download/egtkorin-s0-control-$(date +%s%N)"
-ctl_said="$(adb shell content call --uri "content://$writer" --method burst --arg "$ctl" \
-  --extra count:i:5000 --extra eicarLast:b:false 2>&1 | tr -d '\r' | tr '\n' ' ' || true)"
-ctl_files="$(adb shell "find /sdcard/$ctl -type f | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-ctl_empty="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-sleep 30
-ctl_empty_later="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=yes; else app_after=no; fi
-echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
-  "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
-adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
+if spent; then
+  echo "rt8 s0 control_burst not_run reason=deadline" | tee -a "$probe_file"
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_running=yes; else app_running=no; fi
+  ctl="Download/egtkorin-s0-control-$(date +%s%N)"
+  ctl_said="$(adb shell content call --uri "content://$writer" --method burst --arg "$ctl" \
+    --extra count:i:5000 --extra eicarLast:b:false 2>&1 | tr -d '\r' | tr '\n' ' ' || true)"
+  ctl_files="$(adb shell "find /sdcard/$ctl -type f | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  ctl_empty="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  sleep 30
+  ctl_empty_later="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=yes; else app_after=no; fi
+  echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
+    "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
+fi
 # §22.2.1-.4 and .6 (Row8Step0Test) are gone: its looked bursts `stat` each file at its CREATE, which director
 # decisions-7 §25.3.6 forbids in EgtKorin's process (the build measured must be the build shipped). §25.4 replaces it.
 
@@ -399,29 +414,38 @@ look_case() {
   adb shell content call --uri "content://$writer" --method delete_tree --arg "$dir" > /dev/null 2>&1 || true
 }
 # T0 (§25.4): the control, EgtKorin force-stopped: the other app's burst, the oracle without rows.
-adb shell am force-stop "$pkg" || true
-sleep 2
-t0="Download/egtkorin-look-t0-$(date +%s%N)"
-adb shell content call --uri "content://$writer" --method burst --arg "$t0" --extra count:i:5000 \
-  --extra eicarLast:b:false > /dev/null 2>&1 || true
-sleep 30
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes; else t0_app=no; fi
-echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
-oracle t0 control "$t0" no
-adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+if spent; then
+  echo "look case=t0 config=control verdict=not_run reason=budget" | tee -a "$look_file"
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  t0="Download/egtkorin-look-t0-$(date +%s%N)"
+  adb shell content call --uri "content://$writer" --method burst --arg "$t0" --extra count:i:5000 \
+    --extra eicarLast:b:false > /dev/null 2>&1 || true
+  sleep 30
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes; else t0_app=no; fi
+  echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
+  oracle t0 control "$t0" no
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+fi
 # The positive control (§27.3), EgtKorin force-stopped: the other app's burst of 5 000 while a looker in that app (not in
 # EgtKorin's process) reads each new name once at its CREATE. Judged by the same oracle, it must see stuck files on
 # this version; if it sees none the oracle is unproven here and T1 (the bursts below, row 8o) cannot count as green.
-adb shell am force-stop "$pkg" || true
-sleep 2
-pc="Download/egtkorin-look-pc-$(date +%s%N)"
-pc_looked="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
-  --extra count:i:5000 2>&1 | tr -d '\r' | grep -oE 'looked=[0-9]+' || true)"
-sleep 30
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
-echo "rt8 look pc app_running=$pc_app ${pc_looked:-looked=unknown}" | tee -a "$look_file"
-oracle pc control "$pc" positive
-adb shell content call --uri "content://$writer" --method delete_tree --arg "$pc" > /dev/null 2>&1 || true
+if spent; then
+  echo "look case=pc config=control verdict=not_run reason=budget" | tee -a "$look_file"
+  pc_app=unknown
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  pc="Download/egtkorin-look-pc-$(date +%s%N)"
+  pc_looked="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
+    --extra count:i:5000 2>&1 | tr -d '\r' | grep -oE 'looked=[0-9]+' || true)"
+  sleep 30
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
+  echo "rt8 look pc app_running=$pc_app ${pc_looked:-looked=unknown}" | tee -a "$look_file"
+  oracle pc control "$pc" positive
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$pc" > /dev/null 2>&1 || true
+fi
 if grep -Eq '^look case=pc config=control .*oracle=proven' "$look_file" && [ "$pc_app" = no ]; then
   pc_proven=yes
 else
