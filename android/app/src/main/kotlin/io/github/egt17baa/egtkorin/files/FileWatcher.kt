@@ -258,7 +258,7 @@ class FileWatcher(
             val wait = waitFor(dir)
             // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
             if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
-            val subfolders = if (wait > 0) known else entries.filter { type(it) == EntryType.FOLDER }
+            val subfolders = if (wait > 0) known else entries.filter { mayLook(it) && type(it) == EntryType.FOLDER }
             subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
         }
         return out
@@ -330,6 +330,9 @@ class FileWatcher(
         checked: Boolean = false,
     ) {
         if (!checked && !isFolder(dir)) return
+        // §25.3.3 (review I-1 of the look round): a name read empty and open, no event since, is a file the periodic
+        // check reads; no walk looks it up again.
+        val names = names.filter(::mayLook)
         val types = names.associateWith { type(it) }
         if (depth < root.maxDepth) {
             names
@@ -347,6 +350,12 @@ class FileWatcher(
         val left = handOnFiles(files, MAX_HAND_ON)
         if (left < 0 || unsure(dir, others.filterNot { it in files }, types)) contained("overflow") { onOverflow() }
     }
+
+    /**
+     * Whether a walk may look [f] up (§25.3.3): not a name read empty and open with no event since. Such a name is a
+     * file (its first look read one), so no folder is missed; the 15-minute check's recovery looks it up again.
+     */
+    private fun mayLook(f: File): Boolean = looks.mayLookAgain(f.path, periodic = false)
 
     /** [f]'s type by its one lookup ([typeOf]); unknown when that fails. */
     private fun type(f: File): EntryType = readOr(EntryType.UNKNOWN) { typeOf(f) }

@@ -265,6 +265,13 @@ class RecoveryScan(
             unread(file, looked.type)
             return null
         }
+        // §25.3.3 (review I-1 of the look round): an empty read is recorded as the debouncer's is, so no later pass
+        // but the periodic check looks it up again; only that check offers it (the queue would open it twice).
+        if (now.size == 0L && looked.type == EntryType.REGULAR) {
+            looks.readEmptyOpen(file.path)
+            if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
+            if (!periodic) return false
+        }
         val row = results.get(file.path)
         if (row == null) {
             if (TestHooks.TRACING && now.size == 0L) {

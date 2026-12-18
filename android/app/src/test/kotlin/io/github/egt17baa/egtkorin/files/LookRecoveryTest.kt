@@ -116,6 +116,29 @@ class LookRecoveryTest {
             assertEquals(listOf(f.path), offered)
         }
 
+    /**
+     * Review I-1 (look): an empty read by a recovery is recorded like the debouncer's, so no later recovery looks the
+     * file up again and none offers it (the queue would open it twice); the periodic check still looks and offers it.
+     */
+    @Test
+    fun an_empty_read_by_a_recovery_is_not_looked_up_again_before_the_periodic_check() =
+        runTest {
+            val f = File(download, "slow.pdf").apply { createNewFile() }
+            val looks = gate()
+
+            recovery(looks).run()
+            assertTrue("looked up once by this pass: $looked", looked.any { it.second == f })
+            assertTrue("an empty read is not offered: $offered", offered.isEmpty())
+            looked.clear()
+
+            recovery(looks).run()
+            assertTrue("looked up again: $looked", looked.none { it.second == f })
+            assertTrue(offered.isEmpty())
+
+            recovery(looks, periodic = true).run()
+            assertEquals(listOf(f.path), offered)
+        }
+
     @Test
     fun the_zero_row_trace_looks_up_no_name_of_a_folder_changed_within_x() =
         runTest {
