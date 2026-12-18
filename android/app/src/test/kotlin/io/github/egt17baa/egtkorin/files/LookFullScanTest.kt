@@ -68,11 +68,12 @@ class LookFullScanTest {
     }
 
     /**
-     * Review m-5 of the look round: the weekly and the manual pass are not the periodic check, so they do not look up
-     * a name read empty and open (§25.3.3); it is behind meanwhile (§28.1) and the 15-minute check reads it.
+     * Decisions-7 §30.3 (c9adc81 changed): a full pass, weekly or manual, looks at a name read empty and open once per
+     * pass. A pass that skips a file it knows is there has not read everything, and «pass complete» is a positive
+     * (Invariant 1); one lookup per pass is not timed by the writer.
      */
     @Test
-    fun a_full_pass_does_not_look_up_an_empty_open_name() {
+    fun a_full_pass_looks_up_an_empty_open_name_once() {
         val root = tmp.newFolder("storage")
         val held = File(root, "held.bin").apply { createNewFile() }
         File(root, "old.bin").writeText("x")
@@ -87,10 +88,11 @@ class LookFullScanTest {
             )
         // §33.1: created and never written (the look round's «empty open» name is now this one).
         looks.event(held.path, LookGate.Seen.CREATED)
+        assertTrue(looks.unwritten(held.path))
 
         val files = walker(root, folderMtime = 0L, looks = looks).walk(null).toList()
 
-        assertEquals(listOf("old.bin"), files.map { it.name })
-        assertEquals(listOf("old.bin" to 0L), looked)
+        assertEquals(listOf("held.bin", "old.bin"), files.map { it.name })
+        assertEquals(listOf("held.bin" to 0L, "old.bin" to 0L), looked)
     }
 }

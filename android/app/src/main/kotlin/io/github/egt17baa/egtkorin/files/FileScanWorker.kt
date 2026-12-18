@@ -216,7 +216,7 @@ class FileScanWorker internal constructor(
  * recovery scan ([recovery]) lists the watched folders, and what it finds new or changed is scanned at once as one pass
  * ([scan], cause [ScanCause.PERIODIC]), inside the worker, so the run ends when its files are done. Without access
  * nothing is read. True when the pass ran to its end (a pass stopped for the analyzer's deaths is not, nor one whose
- * recovery could not list a folder: retried).
+ * recovery could not list a folder, nor one the queue could not run at all: retried).
  */
 class PeriodicFileCheck(
     private val checkAccess: () -> Boolean,
@@ -231,7 +231,10 @@ class PeriodicFileCheck(
         val listed = recovery { path -> paths.add(path) || true }.run()
         // A recovery that could not list a folder read less than the watched folders (review I-3): what it found is
         // scanned, but the check did not run to its end, so it is not recorded and is retried.
-        val done = !scan(paths, ScanCause.PERIODIC).stoppedForCrashes && listed.unread == 0
+        // Review I-1 of lane 2: a pass the queue could not run (the access unreadable, or the module off, at that
+        // moment) scanned nothing: not recorded, and retried, so its recovery offers the files again.
+        val pass = scan(paths, ScanCause.PERIODIC)
+        val done = pass.ran && !pass.stoppedForCrashes && listed.unread == 0
         if (done) ran()
         return done
     }

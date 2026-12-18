@@ -107,8 +107,12 @@ class FullScanRunnerTest {
         private val pathOf = mutableMapOf<ParcelFileDescriptor, File>()
         private val open = mutableListOf<OpenedFile>()
 
+        /** Every open, by name (decisions-7 §30.3: an empty-open name is read once per pass). */
+        val opened: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
+            opened += f.name
             if (!f.isFile || f.name in unopenable) throw FileNotFoundException(f.path)
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
@@ -216,13 +220,14 @@ class FullScanRunnerTest {
         maxFiles: Int = 200_000,
         maxDepth: Int = 32,
         listDir: (File) -> Array<String>? = { it.list() },
+        looks: LookGate = quietLooks(),
     ) = FullScanWalker(
         { roots() },
         { FullScanRoots.excluded(roots(), emptyList()) },
         maxDepth = maxDepth,
         maxFiles = maxFiles,
         listDir = listDir,
-        looks = quietLooks(),
+        looks = looks,
     )
 
     private fun file(rel: String): File {
@@ -291,6 +296,29 @@ class FullScanRunnerTest {
         assertEquals(setOf("a.txt", "Download/app.apk", "Download/b.pdf"), engine.analysed.toSet())
         assertEquals(setOf(VERSION + 1), positiveVersions())
         assertNull("forgotten with its file", results.rows.value[gone.path])
+    }
+
+    /**
+     * Decisions-7 §30.3: a full pass, weekly or manual, reads a name read empty and open once, and ends complete; it is
+     * never skipped in silence.
+     */
+    @Test
+    fun a_full_pass_reads_an_empty_open_name_once_and_ends_complete() {
+        file("a.txt")
+        val held = File(root, "Download/held.bin").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        val looks = quietLooks()
+        looks.event(held.path, LookGate.Seen.CREATED)
+        assertTrue(looks.unwritten(held.path))
+
+        for (kind in FullScanKind.entries) {
+            engine.opened.clear()
+            val outcome = runBlocking { runner(walker(looks = looks)).run(kind) }
+
+            assertTrue("$kind", outcome.completed)
+            assertEquals("$kind: ${engine.opened}", 1, engine.opened.count { it == "held.bin" })
+            assertNotNull("$kind", results.rows.value[held.path])
+            now += HOUR_MS
+        }
     }
 
     /**

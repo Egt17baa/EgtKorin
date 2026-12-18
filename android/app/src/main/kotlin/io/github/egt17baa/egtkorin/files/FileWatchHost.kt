@@ -72,6 +72,8 @@ class FileWatchHost(
             behindState.value = true
             looping = true
         }
+        // Decisions-7 §31.2 (R-112): a batch the queue took and threw away unscanned is a loss, as a refused offer is.
+        scope.launch { queue.losses.collect { loss(CAUSE_QUEUE_DROPPED) } }
         val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
         scope.launch {
@@ -255,6 +257,7 @@ class FileWatchHost(
         const val CAUSE_MEDIA_STORE = "mediastore"
         const val CAUSE_WATCHER = "watcher"
         const val CAUSE_REFUSED = "refused"
+        const val CAUSE_QUEUE_DROPPED = "queue-dropped"
         const val CAUSE_DEBOUNCE = "debounce-overflow"
         const val CAUSE_STAMP = "stamp-unreadable"
         const val CAUSE_BACKOFF = "backoff"

@@ -193,9 +193,8 @@ class FullScanWalker(
             return
         }
         val child = File(dir, name)
-        // §25.3.3 (review m-5 of the look round): a name read empty and open, no event since, is looked up again only
-        // by the 15-minute check; it is behind meanwhile (decisions-7 §28.1), so passing it over claims nothing.
-        if (!looks.mayLookAgain(child.path, periodic = false)) return
+        // Decisions-7 §30.3 (c9adc81 changed): a name read empty and open is looked up too, once per pass, as every
+        // name the walk reaches: a pass that skipped a file it knows is there could not be called complete.
         val attributes = attributes(dir, name, child) ?: return
         when {
             // A link is never followed, to a file or to a folder (no cycle can be walked).

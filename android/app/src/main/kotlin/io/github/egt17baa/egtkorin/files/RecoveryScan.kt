@@ -9,6 +9,8 @@ import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.io.File
 
 /** What a recovery pass did: paths the queue took, and rows of files whose absence was established. */
@@ -24,6 +26,9 @@ data class RecoveryResult(
 /** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
 fun interface FileOffers {
     fun offer(path: String): Boolean
+
+    /** Paths taken by [offer] and then thrown away unscanned (decisions-7 §31.2, R-112): each is a loss. */
+    val losses: Flow<Unit> get() = emptyFlow()
 }
 
 /**

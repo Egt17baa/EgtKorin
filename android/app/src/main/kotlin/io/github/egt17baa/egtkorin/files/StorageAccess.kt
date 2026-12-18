@@ -53,6 +53,11 @@ class StorageAccessMonitor(
 
     val state: StateFlow<Boolean?> = mutable.asStateFlow()
 
+    private val failedRead = MutableStateFlow(false)
+
+    /** True while the last read failed (decisions-7 §30.1): [state] is then null because of a failure, not unread. */
+    val unreadable: StateFlow<Boolean> = failedRead.asStateFlow()
+
     /** [listener] runs, on the checking thread, each time a granted access is lost or can no longer be read. */
     fun onRevoked(listener: () -> Unit) {
         listeners += listener
@@ -70,6 +75,7 @@ class StorageAccessMonitor(
             }
         val before =
             synchronized(mutable) {
+                failedRead.value = now == null
                 mutable.value.also { mutable.value = now }
             }
         if (before == true && now != true) {

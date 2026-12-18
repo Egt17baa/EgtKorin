@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.TestWorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -118,6 +120,49 @@ class FileWatchServiceTest {
         controller.destroy()
     }
 
+    /**
+     * Decisions-7 §30.1: the ongoing notification is true in every state the service runs. Each notice has its own
+     * existing text: «Revisando…» only while a watcher of the service runs; an access that cannot be read says so.
+     */
+    @Test
+    fun notification_text_follows_the_notice() {
+        val expected =
+            mapOf(
+                ServiceNotice.WATCHING to R.string.watch_notification_text,
+                ServiceNotice.ACCESS_UNKNOWN to R.string.files_access_unknown,
+                ServiceNotice.STOPPED_PERIODIC_ON to R.string.files_watch_stopped_periodic_on_no_cause,
+                ServiceNotice.STOPPED to R.string.files_watch_stopped,
+            )
+        assertEquals(ServiceNotice.entries.toSet(), expected.keys)
+        for ((notice, text) in expected) {
+            val n = FileWatchService.notification(app, notice)
+            assertEquals(notice.name, app.getString(text), n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(app.getString(R.string.watch_notification_title), n.extras.getString(Notification.EXTRA_TITLE))
+        }
+    }
+
+    /**
+     * §30.1: the service enters the foreground before it hosts the watch, so its first notification does not say
+     * «Revisando…»; once its watcher runs, the notification says it.
+     */
+    @Test
+    fun notification_says_reviewing_only_once_the_watch_runs() {
+        moduleOnWithAccess()
+        val service = Robolectric.buildService(FileWatchService::class.java).create().get()
+        service.onStartCommand(null, 0, 1)
+        val reviewing = app.getString(R.string.watch_notification_text)
+        val first = shadowOf(service).lastForegroundNotification.extras.getCharSequence(Notification.EXTRA_TEXT)
+        assertNotEquals(reviewing, first.toString())
+        val manager = app.getSystemService(NotificationManager::class.java)
+        assertTrue(
+            until {
+                val n = shadowOf(manager).getNotification(FileWatchService.NOTIFICATION_ID)
+                n?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == reviewing
+            },
+        )
+        assertEquals(ServiceNotice.WATCHING, graph.fileWatch.serviceNotice.value)
+    }
+
     @Test
     fun stops_itself_when_the_watch_no_longer_wants_it() {
         moduleOnWithAccess()
@@ -129,6 +174,28 @@ class FileWatchServiceTest {
         assertTrue(until { shadowOf(service).isStoppedBySelf })
         assertEquals(2, shadowOf(service).stopSelfId) // the last start it saw
         assertTrue(shadowOf(service).isForegroundStopped)
+    }
+
+    /**
+     * Review m-3 of lane 2: once the service stopped its foreground (the watch no longer wants it), a notice change
+     * that comes after posts nothing: no ongoing notification is left behind without its service.
+     */
+    @Test
+    fun no_notification_is_left_after_the_service_stops() {
+        moduleOnWithAccess()
+        val service = Robolectric.buildService(FileWatchService::class.java).create().get()
+        service.onStartCommand(null, 0, 1)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.WATCHING })
+        // The switch goes off: the service is not wanted, and the notice changes in the same decision.
+        runBlocking { graph.settings.update { it.copy(realtimeWatch = false) } }
+        assertTrue(until { shadowOf(service).isStoppedBySelf })
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.STOPPED_PERIODIC_ON })
+        // A later change of the notice (the module off: no 15-minute check) reaches a service that already stopped.
+        runBlocking { graph.settings.update { it.copy(filesEnabled = false) } }
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.STOPPED })
+        repeat(5) { shadowOf(Looper.getMainLooper()).idle() }
+        assertEquals(null, shadowOf(manager).getNotification(FileWatchService.NOTIFICATION_ID))
     }
 
     @Test

@@ -24,11 +24,15 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -93,6 +97,9 @@ class FileScanQueueTest {
     /** What a committed restore's offer does besides being recorded (a test may drain it at once: review m-A). */
     private var onRestoredHook: (String) -> Unit = {}
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
+
+    /** Set: the settings cannot be read (their flow throws). */
+    private var settingsThrow = false
     private var granted = true
     private var listAt: Long? = LIST_AT
     private var version = 7
@@ -319,7 +326,11 @@ class FileScanQueueTest {
 
     private val settingsRepo =
         object : SettingsRepository {
-            override val settings: Flow<Settings> = this@FileScanQueueTest.settings
+            override val settings: Flow<Settings> =
+                flow {
+                    check(!settingsThrow) { "settings unreadable" }
+                    emitAll(this@FileScanQueueTest.settings)
+                }
 
             override suspend fun update(transform: (Settings) -> Settings) {
                 this@FileScanQueueTest.settings.value = transform(this@FileScanQueueTest.settings.value)
@@ -1689,7 +1700,7 @@ class FileScanQueueTest {
             granted = true
             setup()
             val q = queue()
-            assertEquals(PassResult(0, 0, 0, false), scan(f, q = q))
+            assertEquals(PassResult(0, 0, 0, false, ran = false), scan(f, q = q))
             assertEquals(0, runBlocking { q.rematchStored() })
             assertNull(runBlocking { q.moveByUser("/old", "11".repeat(32)) })
         }
@@ -2711,6 +2722,94 @@ class FileScanQueueTest {
 
         assertTrue(files.drop(3).all { row(it)?.status == FileStatus.COMPLETE })
         assertEquals(FileStatus.COMPLETE, row(later)?.status)
+    }
+
+    /**
+     * Review I-1 of lane 2: a pass [FileScanQueue.scanPaths] could not run (the access unreadable, or the module off,
+     * at that moment) says so ([PassResult.ran] false); its caller never reads it as «ran, 0 files».
+     */
+    @Test
+    fun scan_paths_that_could_not_run_says_it_did_not_run() {
+        val a = file("Download/a.pdf")
+        granted = false
+        val noAccess = runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }
+        assertFalse(noAccess.ran)
+        granted = true
+        settings.value = Settings(filesEnabled = false)
+        val off = runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }
+        assertFalse(off.ran)
+        assertNull(row(a))
+        settings.value = Settings(filesEnabled = true)
+        assertTrue(runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }.ran)
+    }
+
+    /**
+     * Decisions-7 §31.2 (R-112): a batch the drain throws away because the access cannot be read at that moment is a
+     * loss, said on [FileScanQueue.losses], so the watch is behind and a recovery takes those files when the access is
+     * back. It never vanishes in silence.
+     */
+    @Test
+    fun drain_thrown_away_without_access_is_a_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        granted = false
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertTrue("a thrown-away batch said no loss", losses > 0)
+        listening.cancel()
+    }
+
+    /**
+     * Review m-1 of lane 2: a thrown-away batch is a loss whatever the reason, the module off included (no second read
+     * of the settings that could disagree with the one that stopped the pass; extra bad news is allowed by Invariant
+     * 1). Nothing is scanned.
+     */
+    @Test
+    fun drain_thrown_away_with_the_module_off_scans_nothing_and_is_a_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        settings.value = Settings(filesEnabled = false)
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertTrue(engine.opens.isEmpty())
+        assertTrue("a thrown-away batch said no loss", losses > 0)
+        listening.cancel()
+    }
+
+    /** Review m-1/m-5 of lane 2: settings that cannot be read are never «switched off»: the batch is a loss. */
+    @Test
+    fun drain_thrown_away_with_unreadable_settings_is_a_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        settingsThrow = true
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertTrue("unreadable settings read as off: no loss", losses > 0)
+        listening.cancel()
     }
 
     @Test

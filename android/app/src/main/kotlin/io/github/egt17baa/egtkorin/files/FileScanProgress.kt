@@ -20,11 +20,14 @@ data class FileScanProgress(
 /**
  * What one pass of [FileScanQueue.scanPaths] did: [examined] paths it looked at (a temporary name or EgtKorin's own
  * folder is not looked at), [written] files whose final result it stored, [found] of those with a known match or a
- * risk, and whether it stopped after three analyzer deaths in a row ([stoppedForCrashes]).
+ * risk, and whether it stopped after three analyzer deaths in a row ([stoppedForCrashes]). [ran] false: the pass did
+ * not run at all (the module off or the access unreadable at that moment, review I-1 of lane 2): never «ran, 0
+ * files».
  */
 data class PassResult(
     val examined: Int,
     val written: Int,
     val found: Int,
     val stoppedForCrashes: Boolean,
+    val ran: Boolean = true,
 )

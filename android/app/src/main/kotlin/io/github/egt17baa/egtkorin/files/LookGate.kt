@@ -17,8 +17,9 @@ import java.io.File
  * (§33.1):
  * - at an event nothing is looked up: a folder is told by the event's `IN_ISDIR` bit ([FileWatcher]);
  * - a file whose `CREATE` was heard with no `MODIFY` since is empty by the kernel's word ([unwritten]): nobody looks it
- *   up, not the watch and not a walk, until an event on it or a pass not timed by the writer ([mayLookAgain]'s
- *   `periodic`, §29.4); this holds after its `CLOSE_WRITE` too (a write of 0 bytes raises no `MODIFY`);
+ *   up, not the watch and not a walk, until an event on it, a pass not timed by the writer ([mayLookAgain]'s
+ *   `periodic`, §29.4) or a weekly or manual full pass, which looks it up once (§30.3); this holds after its
+ *   `CLOSE_WRITE` too (a write of 0 bytes raises no `MODIFY`);
  * - a `MODIFY` heard: the watch first looks a quiet time ([xMs]) after the last one, or at the close
  *   ([Debouncer.modified]); a walk skips a name with a `MODIFY` inside that quiet time ([mayLookAgain]);
  * - what the gate knows of a name holds only while a watch has listened to its folder without a gap (§32.1): it is
