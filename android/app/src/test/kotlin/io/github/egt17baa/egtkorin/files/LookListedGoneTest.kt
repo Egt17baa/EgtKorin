@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -44,10 +45,13 @@ class LookListedGoneTest {
     fun a_name_gone_from_a_listing_is_forgotten_and_a_later_file_there_is_read() =
         runTest {
             val download = tmp.newFolder("storage", "Download")
-            val looks = quietLooks()
+            var clock = 0L
+            val looks = quietLooks { clock }
             val offered = mutableListOf<String>()
             val file = File(download, "a.apk").apply { createNewFile() }
             looks.event(file.path, LookGate.Seen.CREATED)
+            // Re-review m-3: a listing forgets only what was heard before it started.
+            clock = 1L
             recovery(download, looks, offered).run()
             assertEquals("created, never written: not looked up", emptyList<String>(), offered)
 
@@ -59,5 +63,35 @@ class LookListedGoneTest {
             recovery(download, looks, offered).run()
 
             assertEquals(listOf(file.path), offered)
+        }
+
+    /** Re-review m-3: a name created while its folder is read is not in that listing, and is not forgotten as gone. */
+    @Test
+    fun a_name_created_while_its_folder_is_listed_is_not_forgotten() =
+        runTest {
+            val download = tmp.newFolder("storage", "Download")
+            val looks = quietLooks()
+            val made = File(download, "new.bin")
+            RecoveryScan(
+                roots = { listOf(WatchedRoot(download, 2)) },
+                results = FakeFileScanDao(Cutter()),
+                restored = FakeRestoredFileDao(Cutter()),
+                queue = { true },
+                access = StorageAccess { true },
+                stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+                listDir = { d ->
+                    val names = d.list()?.toList()
+                    // Created (and heard) after the folder was read, before the pass tells the gate of the listing.
+                    if (d == download && !made.exists()) {
+                        made.createNewFile()
+                        looks.event(made.path, LookGate.Seen.CREATED)
+                    }
+                    names
+                },
+                entry = { f -> FileStamps.entry(f) },
+                looks = looks,
+            ).run()
+
+            assertTrue("still unwritten", looks.unwritten(made.path))
         }
 }

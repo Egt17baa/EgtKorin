@@ -509,8 +509,10 @@ class FileWatcher(
 
     /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
     private fun listed(dir: File): List<File>? {
+        // Re-review m-3: the listing's start, taken before the folder is read.
+        val at = looks.now()
         val entries = listDir(dir)
-        if (entries == null) synchronized(lock) { drop() } else looks.listed(dir, entries.map { it.name })
+        if (entries == null) synchronized(lock) { drop() } else looks.listed(dir, entries.map { it.name }, at)
         return entries
     }
 

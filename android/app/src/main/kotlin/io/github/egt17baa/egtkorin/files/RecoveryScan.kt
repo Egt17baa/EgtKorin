@@ -92,6 +92,9 @@ class RecoveryScan(
     /** A link's stamp, through the link (`stat`): the only second lookup of an entry, for a link only. */
     private val followStamp: (File) -> FileIdentity? = stamp ?: FileStamps::read
 
+    /** Re-review m-3: when (by the gate's clock) each folder's listing of the running pass started. */
+    private val listingStarts = java.util.concurrent.ConcurrentHashMap<File, Long>()
+
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
 
@@ -112,7 +115,13 @@ class RecoveryScan(
         if (TestHooks.TRACING) lastRoots = walked
         for (root in walked) {
             val listings = HashMap<File, List<String>?>()
-            val listed: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
+            val listed: (File) -> List<String>? = { d ->
+                listings.getOrPut(d) {
+                    // Re-review m-3: the listing's start, taken before the folder is read.
+                    listingStarts[d] = looks.now()
+                    contained("list") { listDir(d) }
+                }
+            }
             if (listed(root.dir) == null) {
                 unread++
                 continue
@@ -219,12 +228,16 @@ class RecoveryScan(
         return Triple(dirs, others, unknown)
     }
 
-    /** §32.1: what the gate knew of a name its listing of [dir] no longer has goes. */
+    /**
+     * §32.1: what the gate heard of a name before its listing of [dir] started, and that listing no longer has, goes
+     * (re-review m-3). A listing whose start is not known forgets nothing.
+     */
     private fun noteListed(
         dir: File,
         listing: List<String>?,
     ) {
-        if (listing != null) looks.listed(dir, listing)
+        val at = listingStarts[dir] ?: return
+        if (listing != null) looks.listed(dir, listing, at)
     }
 
     /**

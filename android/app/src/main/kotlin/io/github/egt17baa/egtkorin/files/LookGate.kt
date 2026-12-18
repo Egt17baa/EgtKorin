@@ -74,7 +74,7 @@ class LookGate(
      * §35.1: the names closed while [unwritten] (a `CREATE`, then a close, no `MODIFY`, no gap), until their next read
      * ([read]): a read with bytes breaks the premise. Oldest first, at most [MAX_NAMES]. Guarded by [opened].
      */
-    private val bare = LinkedHashSet<String>()
+    private val bare = LinkedHashMap<String, Long>()
 
     /**
      * §35.2: the names that were [unwritten] when a gap came, with when, oldest first, at most [MAX_NAMES]. Guarded by
@@ -256,8 +256,8 @@ class LookGate(
         unvouched.remove(path)
         if (opened.remove(path) == null) return
         bare.remove(path)
-        bare.add(path)
-        if (bare.size > MAX_NAMES) bare.remove(bare.first())
+        bare[path] = elapsedMs()
+        if (bare.size > MAX_NAMES) bare.remove(bare.keys.first())
     }
 
     /**
@@ -269,7 +269,7 @@ class LookGate(
         size: Long,
     ) {
         synchronized(opened) {
-            if (!bare.remove(path) || size <= 0) return
+            if (bare.remove(path) == null || size <= 0) return
             brokenTotal++
             broken.remove(path)
             broken.add(path)
@@ -334,7 +334,7 @@ class LookGate(
         val prefix = folder.path.trimEnd('/') + "/"
         synchronized(opened) {
             val a = unvouch { it.startsWith(prefix) }
-            bare.removeAll { it.startsWith(prefix) }
+            bare.keys.removeAll { it.startsWith(prefix) }
             if (TestHooks.TRACING && a) TestHooks.trace("rt8 gate gap under=${folder.path}")
         }
     }
@@ -344,11 +344,11 @@ class LookGate(
     private fun unvouch(which: (String) -> Boolean): Boolean {
         val moved = opened.keys.filter(which)
         if (moved.isEmpty()) return false
-        val now = elapsedMs()
         moved.forEach { p ->
-            opened.remove(p)
+            // Its CREATE's time stays its time: a listing that started after it and lacks it finds it gone (m-3).
+            val heard = opened.remove(p)
             unvouched.remove(p)
-            unvouched[p] = now
+            unvouched[p] = heard?.atMs ?: elapsedMs()
         }
         while (unvouched.size > MAX_NAMES) {
             val oldest = unvouched.keys.first()
@@ -383,10 +383,16 @@ class LookGate(
         if (TestHooks.TRACING) TestHooks.trace("rt8 gate settled size=$size path=$path")
     }
 
-    /** §32.1: a listing of [folder] found only [names]: what the gate knew of any other name directly in it goes. */
+    /**
+     * §32.1: a listing of [folder] that started at [sinceMs] (by [now], taken before the folder was read) found only
+     * [names]: what the gate knew of any other name directly in it goes, but only what it heard before the listing
+     * started (re-review m-3): a name created or written while the folder was read is not in its listing, and is not
+     * gone.
+     */
     fun listed(
         folder: File,
         names: Collection<String>,
+        sinceMs: Long,
     ) {
         val prefix = folder.path.trimEnd('/') + "/"
         val present = names.toHashSet()
@@ -394,10 +400,10 @@ class LookGate(
             p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in present
         }
         synchronized(opened) {
-            opened.keys.removeAll(gone)
-            written.keys.removeAll(gone)
-            bare.removeAll(gone)
-            unvouched.keys.removeAll(gone)
+            opened.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
+            written.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
+            bare.entries.removeAll { gone(it.key) && it.value < sinceMs }
+            unvouched.entries.removeAll { gone(it.key) && it.value < sinceMs }
         }
     }
 

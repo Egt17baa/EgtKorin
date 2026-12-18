@@ -111,7 +111,7 @@ class LookGateTest {
         g.gapAll()
         listOf("/d/a", "/e/c", "/d/gone", "/e/m", "/e/x").forEach { assertTrue(it, g.unvouched(it)) }
 
-        g.listed(File("/d"), listOf("a", "sub"))
+        g.listed(File("/d"), listOf("a", "sub"), sinceMs = 1L)
         assertFalse("listed gone", g.unvouched("/d/gone"))
         g.event("/e/m", LookGate.Seen.MODIFIED)
         assertFalse("a MODIFY settles it", g.unvouched("/e/m"))
@@ -140,12 +140,37 @@ class LookGateTest {
         g.gapAll()
         listOf("/d/sub/w", "/d/gone", "/d/moved", "/d/kept").forEach { assertTrue(it, g.written(it)) }
 
-        g.listed(File("/d"), listOf("sub", "moved", "kept"))
+        g.listed(File("/d"), listOf("sub", "moved", "kept"), sinceMs = 1L)
         g.event("/d/moved", LookGate.Seen.ENDED)
         assertFalse(g.written("/d/gone"))
         assertFalse(g.written("/d/moved"))
         assertTrue(g.written("/d/kept"))
         assertTrue(g.written("/d/sub/w"))
+    }
+
+    /**
+     * Re-review m-3: a listing forgets only what the gate heard before the listing started; a name created, written,
+     * closed or unvouched while the folder was read is not in its listing, and is not gone.
+     */
+    @Test
+    fun a_listing_forgets_only_names_heard_before_it_started() {
+        var elapsed = 0L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        g.event("/d/old", LookGate.Seen.CREATED)
+        g.event("/d/oldw", LookGate.Seen.MODIFIED)
+        elapsed = 10L
+        val since = g.now()
+        // Heard while the folder was read: after the listing started, so not in it.
+        elapsed = 11L
+        g.event("/d/new", LookGate.Seen.CREATED)
+        g.event("/d/neww", LookGate.Seen.MODIFIED)
+
+        g.listed(File("/d"), emptyList(), since)
+
+        assertFalse(g.unwritten("/d/old"))
+        assertFalse(g.written("/d/oldw"))
+        assertTrue(g.unwritten("/d/new"))
+        assertTrue(g.written("/d/neww"))
     }
 
     /**
