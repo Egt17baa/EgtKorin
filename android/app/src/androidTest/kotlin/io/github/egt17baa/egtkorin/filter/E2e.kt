@@ -330,16 +330,18 @@ object E2e {
 
         /**
          * Runs [block] (a UI step that may be run twice: it must find what it needs again); once more after a foreign
-         * dialog was closed. A step that fails with no such dialog, or with one that may not be closed, fails as it
-         * would without the guard (with the refusal's reason added when a dialog was there).
+         * dialog was closed. [block] is told whether it is that retry: only then may it skip what the screen already
+         * shows done (review-mx2 m2); the first run does every check of the step. A step that fails with no such
+         * dialog, or with one that may not be closed, fails as it would without the guard (with the refusal's reason
+         * added when a dialog was there).
          */
         fun <T> step(
             what: String,
-            block: () -> T,
+            block: (retry: Boolean) -> T,
         ): T {
             val failure =
                 try {
-                    return block()
+                    return block(false)
                 } catch (e: AssertionError) {
                     e
                 } catch (e: NoSuchElementException) {
@@ -349,7 +351,7 @@ object E2e {
                 }
             when (val decision = dismissIfForeign(what) ?: throw failure) {
                 is ForeignAnr.Decision.Dismiss -> {
-                    return block()
+                    return block(true)
                 }
 
                 is ForeignAnr.Decision.Refuse -> {

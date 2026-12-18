@@ -14,7 +14,8 @@ import org.junit.Assert.assertEquals
  * The quarantine screen as `FileScanEndToEndTest`'s delete test drives it ([N15]): opened by the alert's «Borrar»,
  * then a real tap on «Borrar» and one on the confirmation (`input tap`). Each step runs under [anr] (director decisions
  * 7 §18.3): a system «isn't responding» dialog of another package over it is closed and the step runs once more, so
- * each step finds what it needs again and does not do again what the screen already shows done.
+ * each step finds what it needs again. Only on that retry does a step skip what the screen already shows done; the
+ * first run always checks exactly one «Borrar» and exactly one confirm button, as before the guard (review-mx2 m2).
  */
 internal class QuarantineScreen(
     private val anr: E2e.ForeignAnrGuard,
@@ -31,7 +32,7 @@ internal class QuarantineScreen(
         context: Context,
         action: Notification.Action,
         fromAlert: String,
-    ) = anr.step("the quarantine open on the alert's row") {
+    ) = anr.step("the quarantine open on the alert's row") { _ ->
         action.actionIntent.send(context, 0, null, null, null, null, E2e.tapOptions())
         E2e.waitUntil("the quarantine open on the alert's row", stepTimeoutMs, diagnose = {
             val window =
@@ -44,12 +45,15 @@ internal class QuarantineScreen(
         }) { nodes(fromAlert).isNotEmpty() }
     }
 
-    /** Taps [label] (unless the confirmation [title] is already shown) and waits for the confirmation. */
+    /**
+     * Taps the one [label] and waits for the confirmation [title]; on the guard's retry, the tap is skipped when the
+     * confirmation is already shown.
+     */
     fun askToDelete(
         label: String,
         title: String,
-    ) = anr.step("the confirmation after «Borrar»") {
-        if (nodes(title).isEmpty()) {
+    ) = anr.step("the confirmation after «Borrar»") { retry ->
+        if (!retry || nodes(title).isEmpty()) {
             val found = nodes(label).single()
             button = found
             tap(found)
@@ -57,12 +61,15 @@ internal class QuarantineScreen(
         E2e.waitUntil("the confirmation", stepTimeoutMs) { nodes(title).isNotEmpty() }
     }
 
-    /** Taps the confirmation's [label] (the one that is not [button]) while [rowLeft], and waits until it is not. */
+    /**
+     * Taps the one confirmation [label] (the one that is not [button]) and waits until not [rowLeft]; on the guard's
+     * retry, the tap is skipped when the row is already gone.
+     */
     fun confirmDelete(
         label: String,
         rowLeft: () -> Boolean,
-    ) = anr.step("the row deleted after the confirmation") {
-        if (rowLeft()) {
+    ) = anr.step("the row deleted after the confirmation") { retry ->
+        if (!retry || rowLeft()) {
             val others = nodes(label).filter { it != button }
             assertEquals("one confirm button: $others", 1, others.size)
             confirm = others.single()
