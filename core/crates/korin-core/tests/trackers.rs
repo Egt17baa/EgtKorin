@@ -517,3 +517,38 @@ fn detect_100_sigs_65535_names_under_50ms() {
     assert_eq!(found, vec!["t42".to_string()]);
     assert!(took < std::time::Duration::from_millis(50), "{took:?}");
 }
+
+/// The CI long-fuzz crash (run 50164668136): `[1,"Apache-2.0",[]]` with CR/tab
+/// whitespace. `serde` derives also accept a struct as a sequence of its field values;
+/// trackers.json is an object, so the array form must be rejected. The input is the
+/// committed fuzz seed `core/fuzz/seeds/tracker_db/top_level_array_crlf_tab`.
+#[test]
+fn top_level_array_is_rejected() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tracker_db/top_level_array_crlf_tab"
+    );
+    let seed = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(seed, b"[1,\r\r\"Apache-2.0\"\r\t,\r\r\r[\r]\r\r\r\r]\r ");
+    let text = std::str::from_utf8(&seed).expect("utf-8");
+    assert!(matches!(
+        TrackerDb::from_json(text),
+        Err(TrackerDbError::Json(_))
+    ));
+    assert!(matches!(
+        TrackerDb::from_json(r#"[1,"Apache-2.0",[]]"#),
+        Err(TrackerDbError::Json(_))
+    ));
+}
+
+/// A signature written as an array of its field values is not an object either.
+#[test]
+fn tracker_as_array_is_rejected() {
+    let ok = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"x","name":"X","category":"ads","prefixes":["Lcom/x/"]}]}"#;
+    assert!(TrackerDb::from_json(ok).is_ok());
+    let arr = r#"{"format":1,"license":"Apache-2.0","trackers":[["x","X","ads",["Lcom/x/"]]]}"#;
+    assert!(matches!(
+        TrackerDb::from_json(arr),
+        Err(TrackerDbError::Json(_))
+    ));
+}

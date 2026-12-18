@@ -473,7 +473,7 @@ enum AllowJson {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct GrantedJson {
     domain: String,
     #[serde(deserialize_with = "de_grant")]
@@ -495,7 +495,7 @@ impl From<AllowJson> for AllowEntry {
 /// `configJson` as sent by the app. Every field is required; unknown fields
 /// are an error (a typo in the app must not silently disable a category).
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct ConfigJson {
     #[serde(deserialize_with = "de_upstream")]
     upstream: Vec<String>,
@@ -509,7 +509,7 @@ struct ConfigJson {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(remote = "Self", rename_all = "lowercase")]
 enum BlockModeJson {
     /// `0.0.0.0` / `::` for A/AAAA.
     Zero,
@@ -517,7 +517,7 @@ enum BlockModeJson {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct CategoriesJson {
     ads: bool,
     trackers: bool,
@@ -526,7 +526,7 @@ struct CategoriesJson {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct ListJson {
     kind: DomainKind,
     path: String,
@@ -534,13 +534,22 @@ struct ListJson {
 
 /// List kinds the filter loads (KFL2 domain sets).
 #[derive(Deserialize, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
+#[serde(remote = "Self", rename_all = "lowercase")]
 enum DomainKind {
     Ads,
     Trackers,
     Phishing,
     Malware,
 }
+
+// Objects and plain strings only: not the array of field values, nor the `{"zero":null}`
+// variant, that a derive also accepts (korin_core::strict_json).
+korin_core::strict_json!(object GrantedJson);
+korin_core::strict_json!(object ConfigJson);
+korin_core::strict_json!(name BlockModeJson);
+korin_core::strict_json!(object CategoriesJson);
+korin_core::strict_json!(object ListJson);
+korin_core::strict_json!(name DomainKind);
 
 impl From<DomainKind> for Category {
     fn from(k: DomainKind) -> Category {

@@ -11,6 +11,7 @@ pub mod lists;
 pub mod manifest;
 pub mod scan;
 pub mod siphash;
+pub mod strict_json;
 pub mod tunnel;
 
 // Types shared across threads by the JNI layer must stay `Send + Sync`; a field that breaks this

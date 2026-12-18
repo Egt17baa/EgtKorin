@@ -18,7 +18,7 @@ pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
 
 /// Signed manifest describing the published lists.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Manifest {
     /// Manifest format version; must be 1.
     pub format: u32,
@@ -33,7 +33,7 @@ pub struct Manifest {
 
 /// One downloadable list.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ListEntry {
     /// Stable identifier of the list.
     pub id: String,
@@ -80,7 +80,7 @@ impl ListEntry {
 
 /// Category of a list.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
+#[serde(remote = "Self", rename_all = "lowercase")]
 pub enum ListKind {
     /// Advertising domains.
     Ads,
@@ -96,7 +96,7 @@ pub enum ListKind {
 
 /// Upstream source of a list.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct SourceInfo {
     /// Human-readable name.
     pub name: String,
@@ -105,6 +105,17 @@ pub struct SourceInfo {
     /// Licence of the source.
     pub license: String,
 }
+
+// Objects and plain strings only: not the array of field values, nor the `{"ads":null}` variant,
+// that a derive also accepts (strict_json).
+crate::strict_json!(object Manifest);
+crate::strict_json!(serialize Manifest);
+crate::strict_json!(object ListEntry);
+crate::strict_json!(serialize ListEntry);
+crate::strict_json!(name ListKind);
+crate::strict_json!(serialize ListKind);
+crate::strict_json!(object SourceInfo);
+crate::strict_json!(serialize SourceInfo);
 
 /// Why a manifest was rejected.
 #[derive(Debug, PartialEq, thiserror::Error)]

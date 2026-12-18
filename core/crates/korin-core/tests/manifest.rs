@@ -338,3 +338,43 @@ fn list_entry_check_io_error() {
     }
     assert!(matches!(entry(b"x").check(Boom), Err(ManifestError::Io(_))));
 }
+
+/// `serde` derives also accept a struct as a sequence of its field values, and a unit enum as
+/// a one-key object (`{"ads":null}`). The manifest format is objects and plain strings only: each
+/// of those other forms, at every level, is rejected (signed or not).
+#[test]
+fn array_and_enum_object_forms_are_rejected() {
+    let ok = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[{{"name":"n","url":"https://e.org/l","license":"MIT"}}]}}]}}"#
+    );
+    assert!(verify_signed(ok.as_bytes()).is_ok());
+    let bad = [
+        // Manifest as an array.
+        format!(
+            r#"[1,"2026-12-04T00:00:00Z",[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}]]"#
+        ),
+        // ListEntry as an array.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[["ads","ads","ads.kfl","{SHA}",12,[]]]}}"#
+        ),
+        // SourceInfo as an array.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[["n","https://e.org/l","MIT"]]}}]}}"#
+        ),
+        // ListKind as a one-key object.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":{{"ads":null}},"file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}]}}"#
+        ),
+    ];
+    let accepted: Vec<&String> = bad
+        .iter()
+        .filter(|m| {
+            !matches!(verify_signed(m.as_bytes()), Err(ManifestError::Json(_)))
+                || !matches!(
+                    validate_manifest_json(m.as_bytes()),
+                    Err(ManifestError::Json(_))
+                )
+        })
+        .collect();
+    assert!(accepted.is_empty(), "accepted: {accepted:#?}");
+}

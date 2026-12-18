@@ -9,7 +9,7 @@ use std::collections::HashSet;
 const CATEGORIES: [&str; 4] = ["ads", "analytics", "crash", "marketing"];
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TrackerSig {
     pub id: String,
     pub name: String,
@@ -19,12 +19,16 @@ pub struct TrackerSig {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct File {
     format: u32,
     license: String,
     trackers: Vec<TrackerSig>,
 }
+
+// Objects only: not the array of field values a derive also accepts (strict_json).
+crate::strict_json!(object TrackerSig);
+crate::strict_json!(object File);
 
 /// Why a tracker signature file was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

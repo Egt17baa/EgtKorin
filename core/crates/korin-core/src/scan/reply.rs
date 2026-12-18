@@ -129,7 +129,7 @@ pub const FINDING_CODES: &[&str] = &[
 /// What a reply answers: the tracker step of an app, or the analysis of one
 /// file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(remote = "Self", rename_all = "lowercase")]
 pub enum ReplyKind {
     App,
     File,
@@ -166,7 +166,7 @@ pub struct AppReply {
 /// A finding of a file reply: a code of [`FINDING_CODES`] and the internal
 /// path (`""`: the file itself).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ReplyFinding {
     pub code: String,
     pub path: String,
@@ -175,7 +175,7 @@ pub struct ReplyFinding {
 /// An entry of a file reply: its internal path and the SHA-256 of its
 /// bytes (64 lowercase hex characters).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ReplyEntry {
     pub path: String,
     pub sha256: String,
@@ -974,16 +974,23 @@ fn is_tracker_id(id: &str) -> bool {
 /// errors (`serde` refuses a repeated field of a struct); which fields a
 /// kind must have, and may not have, is checked by [`RawReply::shape`].
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct RawReply {
     v: u32,
     kind: ReplyKind,
     analyzer: u32,
     issues: Bounded<String, MAX_FILE_ISSUES>,
+    /// The fields of one kind: `None` only when absent; `null` is not a value of any of them, so
+    /// a `null` field of the other kind is an error, not taken for absent.
+    #[serde(default, deserialize_with = "present")]
     trackers: Option<Bounded<String, MAX_TRACKERS>>,
+    #[serde(default, deserialize_with = "present")]
     dex_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
     format: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     findings: Option<Bounded<ReplyFinding, MAX_FILE_FINDINGS>>,
+    #[serde(default, deserialize_with = "present")]
     entries: Option<Bounded<ReplyEntry, MAX_FILE_ENTRIES>>,
     /// `None`: absent; `Some(None)`: `null`.
     #[serde(default, deserialize_with = "present")]
@@ -1068,7 +1075,7 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
 
 /// The `apk` object as the schema reads it.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct RawApk {
     /// Required, and may be `null`.
     #[serde(deserialize_with = "present")]
@@ -1082,6 +1089,17 @@ struct RawApk {
     launcher: Option<Option<bool>>,
     trackers: Bounded<String, MAX_TRACKERS>,
 }
+
+// Objects and plain strings only: not the array of field values, nor the `{"app":null}` variant,
+// that a derive also accepts (strict_json).
+crate::strict_json!(name ReplyKind);
+crate::strict_json!(serialize ReplyKind);
+crate::strict_json!(object ReplyFinding);
+crate::strict_json!(serialize ReplyFinding);
+crate::strict_json!(object ReplyEntry);
+crate::strict_json!(serialize ReplyEntry);
+crate::strict_json!(object RawReply);
+crate::strict_json!(object RawApk);
 
 impl RawApk {
     fn check(self) -> Result<ReplyApk, ReplyError> {
