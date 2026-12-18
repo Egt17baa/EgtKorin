@@ -143,12 +143,18 @@ class RecoveryScan(
         val dirs = ArrayList<File>()
         val others = ArrayList<File>()
         var unknown = 0
+        // The folder listed once more, only if some entry needs it (null inside: that listing failed).
+        val again by lazy { contained("list") { listDir(dir) } }
         for (f in listed(dir).orEmpty().sorted().map { File(dir, it) }) {
             when (contained("type") { entry(f) } ?: EntryType.UNKNOWN) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f
                 EntryType.UNKNOWN -> unknown++
-                else -> others += f
+                // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
+                // there (one this process cannot address), or a listing that fails, is unknown; one gone between the
+                // two looks is gone.
+                EntryType.GONE -> if (again?.contains(f.name) != false) unknown++
+                EntryType.OTHER, EntryType.REGULAR -> others += f
             }
         }
         return Triple(dirs, others, unknown)

@@ -38,6 +38,9 @@ class RecoveryScanTest {
 
     /** Names a folder's listing returns besides its real entries. */
     private val extraNames = mutableMapOf<File, List<String>>()
+
+    /** Names a folder's next listing only returns besides its real entries. */
+    private val extraOnce = mutableMapOf<File, List<String>>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
@@ -57,7 +60,13 @@ class RecoveryScanTest {
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
             stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
-            listDir = { d -> if (d in unreadable) null else d.list()?.toList()?.plus(extraNames[d].orEmpty()) },
+            listDir = { d ->
+                if (d in unreadable) {
+                    null
+                } else {
+                    d.list()?.toList()?.plus(extraNames[d].orEmpty())?.plus(extraOnce.remove(d).orEmpty())
+                }
+            },
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
             entry = { f -> entries[f] ?: FileStamps.entry(f) },
@@ -333,6 +342,22 @@ class RecoveryScanTest {
 
         assertEquals("an entry whose lstat fails is unread", 1, result.unread)
         assertEquals(EntryType.UNKNOWN, FileStamps.entry(File(regular, "child")))
+    }
+
+    /**
+     * Decisions-7 §24.3 (rereview m-3): a name the listing returns but `lstat` calls gone is a contradiction, not an
+     * absence (a name this process cannot address, such as bytes that are not UTF-8, would be skipped for good). The
+     * folder is listed once more: still listed ⇒ unknown, so unread; gone between the two looks ⇒ gone.
+     */
+    @Test
+    fun a_listed_name_lstat_calls_gone_is_listed_again() {
+        file("real.apk")
+        extraNames[download] = listOf("unaddressable.apk")
+        assertEquals("still listed: unknown, never gone", 1, run().unread)
+
+        extraNames.clear()
+        extraOnce[download] = listOf("vanished.apk")
+        assertEquals("gone between the two looks", 0, run().unread)
     }
 
     @Test

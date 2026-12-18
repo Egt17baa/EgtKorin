@@ -565,12 +565,27 @@ class FileWatcher(
         for ((d, level) in folders) {
             add(root, d, depth + level, replace = true)
             val entries = relist(root, d, depth + level, known)
-            // Review C-1: an entry that is not a file to this process but, read without following a link, is one (or
-            // a folder, or of unknown type) is not handed on: a loss, never silence.
-            unsure = unsure || entries.any { !it.isFile && FileStamps.entry(it).mustBeRead }
+            unsure = unsure || unsure(d, entries)
             if (left >= 0) left = handOnFiles(entries.filter { it.isFile }, left)
         }
         if (left < 0 || unsure) contained("overflow") { onOverflow() }
+    }
+
+    /**
+     * Whether some of [dir]'s [entries] cannot be handed on and are not established gone (review C-1): not a file to
+     * this process but, read without following a link, a file, a folder or of unknown type; or listed but gone to
+     * `lstat` and still listed when [dir] is listed once more (decisions-7 §24.3: a name this process cannot address).
+     */
+    private fun unsure(
+        dir: File,
+        entries: List<File>,
+    ): Boolean {
+        val again by lazy { listed(dir)?.map { it.name } }
+        return entries.any { e ->
+            if (e.isFile) return@any false
+            val type = FileStamps.entry(e)
+            if (type == EntryType.GONE) again?.contains(e.name) != false else type.mustBeRead
+        }
     }
 
     /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */
