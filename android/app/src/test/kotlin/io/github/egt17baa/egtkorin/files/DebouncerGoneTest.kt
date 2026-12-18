@@ -75,6 +75,18 @@ class DebouncerGoneTest {
         assertEquals("CREATE after the DELETE", 2, losses)
     }
 
+    /** Review m-3 of the look round (§26.2e): an event past the restart bound (the dirty branch) ends a DELETE's word. */
+    @Test
+    fun a_write_event_past_the_restart_bound_after_a_delete_is_a_loss() {
+        val f = File(download, "busy.apk")
+        repeat(Debouncer.MAX_RESTARTS + 1) { debouncer.touch(f) }
+        debouncer.deleted(f)
+        debouncer.touch(f)
+        scope.advanceUntilIdle()
+
+        assertEquals("its wait, then the wait its last event asked for", 2, losses)
+    }
+
     @Test
     fun a_delete_of_a_name_that_does_not_wait_is_nothing() {
         debouncer.deleted(File(download, "never.apk"))
