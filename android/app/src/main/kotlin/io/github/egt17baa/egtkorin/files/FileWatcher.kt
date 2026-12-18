@@ -92,6 +92,8 @@ class FileWatcher(
     private val onDeleted: (File) -> Unit = {},
     /** A file's `MODIFY` (§33.1): the debouncer looks it up a quiet time after the last one ([Debouncer.modified]). */
     private val onModified: (File) -> Unit = {},
+    /** The process's one count of events back to back (§30.4); a test's own counter only in the tests. */
+    private val burst: BurstCounter = BurstCounter.process,
     /** Runs a block after a delay in ms (the host's scope): a walk's names not yet safe to look up are typed then. */
     private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
     /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
@@ -161,11 +163,6 @@ class FileWatcher(
      */
     private var walkedAtMs: Long? = null
     private var rewalkAsked = false
-
-    /** The current run of events delivered back to back ([counted]): when the last came, and how many so far. */
-    private val burstLock = Any()
-    private var lastEventNs = Long.MIN_VALUE
-    private var burstEvents = 0
 
     /** What the watch covers now, after every change. */
     val live: StateFlow<WatchCoverage> = liveState.asStateFlow()
@@ -761,7 +758,7 @@ class FileWatcher(
         event: Int,
         name: String?,
     ) {
-        counted()
+        counted(dir, event, name)
         val mask = event and FileObserver.ALL_EVENTS
         if (name.isNullOrEmpty()) {
             // The watched folder itself was deleted or moved: its watch is over (audit C-1).
@@ -831,21 +828,18 @@ class FileWatcher(
 
     /**
      * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
-     * folder). It is seen as its reader drains the full queue: [BURST_EVENTS] events delivered back to back (each
-     * within [BURST_GAP_NS] of the one before, whatever the reader's speed: director decisions-7 §26.4, R-105) ask for
-     * a recovery scan, and again at every further [BURST_EVENTS] of the same run, and are a drop (review NR-2): the
-     * events of new folders may be lost, so the watch is not complete until a full re-walk drops nothing. O(1), no I/O.
-     * A false burst (a person's app writing that fast) only costs a recovery.
+     * folder). It is seen as its reader drains the full queue: [BURST_EVENTS] events delivered back to back, counted
+     * by the process's one [BurstCounter] (§26.4, R-105; a twin of the event before it is not counted, reading (c) of
+     * §33.1.2), ask for a recovery scan, and again at every further [BURST_EVENTS] of the same run, and are a drop
+     * (review NR-2): the events of new folders may be lost, so the watch is not complete until a full re-walk drops
+     * nothing. O(1), no I/O. A false burst (a person's app writing that fast) only costs a recovery.
      */
-    private fun counted() {
-        val now = nanos()
-        val burst =
-            synchronized(burstLock) {
-                if (lastEventNs == Long.MIN_VALUE || now - lastEventNs > BURST_GAP_NS) burstEvents = 0
-                lastEventNs = now
-                ++burstEvents % BURST_EVENTS == 0
-            }
-        if (!burst) return
+    private fun counted(
+        dir: File,
+        event: Int,
+        name: String?,
+    ) {
+        if (!burst.heard(dir.path, event, name, nanos())) return
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch burst")
         synchronized(lock) { drop() }
         publish()
@@ -998,14 +992,8 @@ class FileWatcher(
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
 
-        /**
-         * Events delivered back to back that make a burst: a quarter of the lowest `max_queued_events` seen (Android's
-         * default 16 384; CI logs each image's, §26.4).
-         */
-        const val BURST_EVENTS = 4_096
-
-        /** The longest pause between two events of one run: a reader draining a full queue never pauses that long. */
-        const val BURST_GAP_NS = 100_000_000L
+        /** [BurstCounter.BURST_EVENTS]: events back to back that make a burst (CI logs each image's queue, §26.4). */
+        const val BURST_EVENTS = BurstCounter.BURST_EVENTS
 
         /** §31.1: the events after which a created file is no longer open (or no longer there by that name). */
         private const val ENDS_OPEN = FileObserver.MOVED_TO or FileObserver.DELETE or FileObserver.MOVED_FROM

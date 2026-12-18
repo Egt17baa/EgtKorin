@@ -87,7 +87,7 @@ class WatchLossTest {
 
     /** An inotify burst: [FileWatcher.BURST_EVENTS] events in one window, none of them a written file. */
     private fun burst() {
-        repeat(FileWatcher.BURST_EVENTS) { observers.getValue(download)(FileObserver.OPEN, "x") }
+        repeat(FileWatcher.BURST_EVENTS) { observers.getValue(download)(FileObserver.OPEN, "x$it") }
     }
 
     /**
