@@ -462,7 +462,7 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('left_s "${case_s[$1]', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
+        self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class BudgetGuardRunTest(unittest.TestCase):

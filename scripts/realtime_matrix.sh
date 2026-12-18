@@ -564,6 +564,35 @@ nonutf8_probe() {
   fi
 }
 nonutf8_probe debug
+# nio_probe BUILD (decisions-7 §33.6, R-108): LookOracleTest#nio_names, a folder outside the watch holding a non-UTF-8
+# name, listed by the NIO directory stream and then by File.list. A fact, not a row: the lead is shown before it is
+# relied on (`look nio build=… pid_before= pid_after= jni_errors=` and the test's own `rt8 look nio step=…` lines).
+nio_probe() {
+  local text trace pid_before pid_after jni top left
+  left="$(left_s "${case_s[nonutf8]}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look nio build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb logcat -c || true
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nio_names \
+    -e class "$pkg.files.LookOracleTest#nio_names" "$runner" 2>&1 || true)"
+  printf -- '--- look nio %s\n%s\n' "$1" "$text" >> "$log"
+  trace="$out/trace-look-nio-$1.txt"
+  { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
+  pid_before="$({ grep -oE 'rt8 look nio pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
+  pid_after="$({ grep -oE 'rt8 look nio .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
+  jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
+  echo "look nio build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
+    "junit=$(clean "$text" && echo ok || echo failed)" | tee -a "$look_file"
+  { grep -oE 'rt8 look nio .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+  top="$({ grep -oE 'rt8 look nio pid=.* top=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* top=//')"
+  if [ -n "$top" ]; then
+    adb shell "rm -rf '/sdcard/$top'" > /dev/null 2>&1 || true
+    root_rm "$top"
+  fi
+}
+nio_probe debug
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
@@ -579,6 +608,7 @@ if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
     adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
     adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
     nonutf8_probe not-debuggable
+    nio_probe not-debuggable
   else
     echo "look nonutf8 build=not-debuggable verdict=not_run reason=install_failed" | tee -a "$look_file"
   fi

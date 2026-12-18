@@ -520,6 +520,58 @@ class LookOracleTest {
         }
 
     /**
+     * Director decisions-7 §33.6 (R-108), the lead shown before it is relied on: a folder neither watched nor walked
+     * (deeper than Download's watched depth) holds `plain.txt` and a file whose name is not UTF-8 (bytes 0xFF 0xFE),
+     * both written by the shell. This process lists it first through the NIO directory stream (the names read as bytes
+     * and decoded in Java, no `NewStringUTF`), logs what it got, and only then through the platform's `File.list`. On
+     * the debug build (CheckJNI) the line of each step logged says how far the process lived; the script adds the pid
+     * at the end and any `JNI DETECTED ERROR`.
+     */
+    @Test
+    fun nio_names() {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "nio_names")
+        val top = "Download/egtkorin-nio-${System.nanoTime()}"
+        val relative = "$top/a/b/c"
+        call("mkdirs", relative)
+        val dir = File(storage, relative)
+        val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        log("rt8 look nio pid=${android.os.Process.myPid()} debuggable=$debuggable top=$top")
+        val name = "${dir.path}/x-$(printf '\\377\\376').txt"
+        val said = shellScript("echo p > \"${dir.path}/plain.txt\"; n=\"$name\"; echo x > \"${'$'}n\" && echo written")
+        val nio =
+            runCatching {
+                java.nio.file.Files
+                    .newDirectoryStream(dir.toPath())
+                    .use { stream -> stream.map { it.fileName.toString() } }
+            }
+        val names = nio.getOrNull().orEmpty()
+        log(
+            "rt8 look nio step=stream shell=${said.trim().ifEmpty { "-" }} ok=${yesNo(nio.isSuccess)} " +
+                "error=${nio.exceptionOrNull()?.javaClass?.simpleName ?: "-"} listed=${names.size} " +
+                "utf16=${names.joinToString(",") { utf16(it) }} replacement=${yesNo(names.any { '\uFFFD' in it })} " +
+                "round_trip=${names.joinToString(",") { yesNo(roundTrips(dir, it)) }} alive=yes",
+        )
+        val listed = dir.list().orEmpty()
+        log(
+            "rt8 look nio step=file_list listed=${listed.size} utf16=${listed.joinToString(",") { utf16(it) }} " +
+                "alive=yes pid_end=${android.os.Process.myPid()}",
+        )
+    }
+
+    /** [s]'s UTF-16 code units in hex. */
+    private fun utf16(s: String): String = s.map { "%04x".format(it.code) }.joinToString("")
+
+    /** Whether the name [name] the stream gave addresses its file again: an `lstat` of it by NIO, no JNI string. */
+    private fun roundTrips(
+        dir: File,
+        name: String,
+    ): Boolean =
+        runCatching {
+            java.nio.file.Files
+                .exists(dir.toPath().resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }.getOrDefault(false)
+
+    /**
      * Director decisions-7 §26.5's three observations (fact 2), on a cleared app, once its first full pass is done
      * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
      * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
