@@ -353,8 +353,10 @@ jobs:
           x="$(mktemp -d)"
           unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/trackers.json > "$x/debug.json"
           python3 -I - "$x/debug.json" data/trackers.json android/e2e-target/tracker.json <<'PY'
-          import json, sys
-          debug, data, extra = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:4])
+          import sys
+          sys.path.insert(0, "scripts")
+          from strict_json import loads
+          debug, data, extra = (loads(open(p, "rb").read()) for p in sys.argv[1:4])
           ids = [t["id"] for t in debug["trackers"]]
           assert ids == sorted(ids), "debug trackers.json is not sorted by id"
           expected = sorted(data["trackers"] + extra["trackers"], key=lambda t: t["id"])

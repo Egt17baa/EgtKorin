@@ -291,12 +291,12 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, "scripts")
           from publish_lists import bare_platform_domains
-          from strict_json import load_manifest
+          from strict_json import load_manifest, loads
           PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
           manifest = load_manifest(Path(sys.argv[1]).read_bytes())
           out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
           downloads = Path(sys.argv[3])
-          echap = [s for s in json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))["sources"]
+          echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]
                    if s["url"].startswith(PREFIX)]
           errors = []
           kinds = sorted(s["kind"] for s in echap)
