@@ -29,7 +29,8 @@ import java.util.List;
  *
  * <p>Methods: {@code write} (arg: path; extras {@code eicar}, {@code mkdirs}), {@code write_eicar} (arg: path, its
  * folders made: for the shell), {@code write_rename} (arg: final path; extra {@code temp}: the temporary path),
- * {@code write_slow} (arg: path; extra {@code pauseMs}: EICAR by one open stream, half, a pause, the rest),
+ * {@code write_slow} (arg: path; extra {@code pauseMs}: EICAR by one open stream, half, a pause, the rest; answers
+ * {@code gapMs}),
  * {@code mkdirs}, {@code move} (arg: from; extra {@code to}), {@code delete_tree}, {@code burst} (arg: folder; extras
  * {@code count}, {@code eicarLast}; answers {@code ms}), {@code media_store} (arg: display name; extras
  * {@code relative}, {@code eicar}; answers {@code path}), {@code download} (arg: URL; extra {@code name}; answers
@@ -74,7 +75,7 @@ public final class WriterProvider extends ContentProvider {
                 writeRename(file(in.getString("temp")), file(arg), in.getBoolean("eicar"));
                 break;
             case "write_slow":
-                writeSlow(file(arg), in.getLong("pauseMs"));
+                out.putLong("gapMs", writeSlow(file(arg), in.getLong("pauseMs")));
                 break;
             case "mkdirs":
                 mkdirs(file(arg));
@@ -149,17 +150,21 @@ public final class WriterProvider extends ContentProvider {
     /**
      * The ordinary slow download (director decisions 7 §18.2, row 3b): EICAR into [file] by one open stream, the first
      * half written and synced, then [pauseMs] (at most a minute) with the file open, then the rest, synced, closed.
+     * Returns the time between the end of the first half and the start of the rest, in ms, as measured here.
      */
-    private static void writeSlow(File file, long pauseMs) throws IOException {
+    private static long writeSlow(File file, long pauseMs) throws IOException {
         if (pauseMs < 0 || pauseMs > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + pauseMs);
         byte[] bytes = eicar();
         int half = bytes.length / 2;
         try (FileOutputStream stream = new FileOutputStream(file)) {
             stream.write(bytes, 0, half);
             stream.getFD().sync();
+            long paused = SystemClock.elapsedRealtime();
             SystemClock.sleep(pauseMs);
+            long gap = SystemClock.elapsedRealtime() - paused;
             stream.write(bytes, half, bytes.length - half);
             stream.getFD().sync();
+            return gap;
         }
     }
 

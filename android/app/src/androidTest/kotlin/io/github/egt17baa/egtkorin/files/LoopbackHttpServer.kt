@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -20,7 +21,8 @@ import kotlin.concurrent.thread
  *
  * With [pauseAfterHalfMs] > 0 (row 3b, director decisions 7 §18.2: the ordinary slow download) the body is sent in two
  * halves: the first, flushed, then a pause of that long, then the rest, on the same connection (the length is the
- * whole body's from the start, as a real server sends it).
+ * whole body's from the start, as a real server sends it). Each request's pause, as measured around it, is kept in
+ * [pausesMs] (review-mx2 m1: row 3b asserts the pause happened).
  */
 class LoopbackHttpServer(
     private val body: ByteArray,
@@ -28,6 +30,9 @@ class LoopbackHttpServer(
 ) : Closeable {
     private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
     val requests = AtomicInteger()
+
+    /** Each answered request's measured pause between the two halves, in ms (none when [pauseAfterHalfMs] is 0). */
+    val pausesMs: MutableList<Long> = CopyOnWriteArrayList()
 
     /** The URL of [path] on this server. */
     fun url(path: String): String = "http://$LOOPBACK:${socket.localPort}/$path"
@@ -66,7 +71,9 @@ class LoopbackHttpServer(
             out.write(body, 0, half)
             out.flush()
             if (half < body.size) {
+                val paused = System.nanoTime()
                 Thread.sleep(pauseAfterHalfMs)
+                pausesMs += (System.nanoTime() - paused) / NANOS_PER_MS
                 out.write(body, half, body.size - half)
             }
         }
@@ -96,5 +103,6 @@ class LoopbackHttpServer(
         const val READ_TIMEOUT_MS = 10_000
         const val MAX_HEAD = 16_384
         const val JOIN_MS = 2_000L
+        const val NANOS_PER_MS = 1_000_000L
     }
 }
