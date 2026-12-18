@@ -309,14 +309,15 @@ fun filesCardText(files: FilesModuleState): Int =
         files.accessUnknown -> R.string.files_access_unknown
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
-        files.periodicOverdue && files.watchRuns() -> R.string.files_card_periodic_overdue
+        files.periodicOverdue && files.watch in WATCH_RUNS -> R.string.files_card_periodic_overdue
         files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
         else -> withoutWatcherCardText(files)
     }
 
-private fun FilesModuleState.watchRuns(): Boolean = watch == WatchMode.REALTIME || watch == WatchMode.PARTIAL
+/** The modes in which a watcher runs (a «Tiempo real» or incomplete-watching line can be shown). */
+private val WATCH_RUNS = setOf(WatchMode.REALTIME, WatchMode.PARTIAL)
 
 /**
  * No watcher covers it now: «cada 15 minutos» only while the check is known to be enqueued and to run (CRY-025, audit

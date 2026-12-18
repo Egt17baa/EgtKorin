@@ -45,8 +45,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker here subscribed to
  *   CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events (§25.5.1).
  * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
- *   first write; files closed empty and written later; two-part writes whose second part comes about X after the create, when the
- *   watch first looks at an open file.
+ *   first write; files closed empty and written later; two-part writes whose second part comes about X after the
+ *   create, when the watch first looks at an open file.
  * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
  *   here.
  * - `evade` (§25.5.2): the other app makes its own EICAR file read empty; logs EgtKorin's row, MediaStore's row and
