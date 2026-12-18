@@ -14,6 +14,9 @@ import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.files.FilesGap
+import io.github.egt17baa.egtkorin.ui.files.FilesSources
+import io.github.egt17baa.egtkorin.ui.files.filesModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -23,6 +26,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -281,28 +287,62 @@ class FullScanRunnerTest {
     }
 
     /**
-     * V3, the kinds a complete pass cannot refresh or remove (reported to the director, never dropped from the count):
-     * a file the walk reaches but that cannot be opened, and a row on a volume that is away. Both keep their row of
-     * the old version, so the module keeps the gap (V1).
+     * Decisions-7 §19.1 (V3 turned round): a file the walk reaches but cannot open is not silent: its old «Sin
+     * coincidencias» becomes a failure row (the existing unreadable class), so no row of the old version is left and
+     * the «analizador actualizado» gap ends; the module is held by the failure's own gap until the file opens or goes.
      */
     @Test
-    fun v3_an_unopenable_file_and_a_volume_away_keep_their_old_rows_and_so_the_gap() {
-        val card = tmp.newFolder("card")
-        roots = { listOf(root, card) }
+    fun v3_an_unopenable_file_ends_as_a_failure_row_and_the_version_gap_ends() {
         file("locked.pdf")
-        File(card, "DCIM/c.jpg").apply { parentFile!!.mkdirs() }.writeText("photo")
+        file("a.txt")
         assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
 
         unopenable += "locked.pdf"
-        roots = { listOf(root) } // the card is taken out
         version = VERSION + 1
         now += HOUR_MS
         assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
 
-        assertEquals(VERSION, results.rows.value["${root.path}/locked.pdf"]?.analyzerVersion)
-        assertEquals(VERSION, results.rows.value["${card.path}/DCIM/c.jpg"]?.analyzerVersion)
-        assertEquals(setOf(VERSION), positiveVersions())
+        val locked = results.rows.value.getValue("${root.path}/locked.pdf")
+        assertEquals(FileVerdict.UNSCANNED, locked.verdict)
+        assertEquals(FileStatus.FAILED, locked.status)
+        assertEquals(setOf(VERSION + 1), positiveVersions())
     }
+
+    /** Decisions-7 §19.1: a pass whose every open fails reads nothing, and the module does not protect on it. */
+    @Test
+    fun a_pass_whose_every_open_fails_holds_the_module() {
+        file("a.txt")
+        file("b/c.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertNull(moduleGap())
+
+        unopenable += listOf("a.txt", "c.txt")
+        now += HOUR_MS
+        runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(results.rows.value.values.all { it.status == FileStatus.FAILED })
+        assertEquals(FilesGap.SOME_UNANALYSED, moduleGap())
+    }
+
+    /** The file module's analysis gap over the stored rows and the cursor now (the checks' clocks aside). */
+    private fun moduleGap(): FilesGap? =
+        runBlocking {
+            val sources =
+                FilesSources(
+                    settings = flowOf(Settings(filesEnabled = true)),
+                    access = flowOf(true),
+                    cursor = flowOf(cursor.value),
+                    rows = flowOf(results.rows.value.values.toList()),
+                    hashListAt = flowOf(LIST_AT),
+                    analyzerVersion = flowOf(version),
+                    canPost = { true },
+                    clock = flowOf(null),
+                )
+            val state =
+                filesModule(sources, emptyFlow()) { _, _ -> }
+                    .first { !it.listPending && it.settingRead && it.initialFullDone }
+            state.gap.takeUnless { it == FilesGap.WEEKLY_OVERDUE || it == FilesGap.PERIODIC_OVERDUE }
+        }
 
     /** V4: a complete pass that ran wholly at one version records it; one that did not, or was cut, does not. */
     @Test

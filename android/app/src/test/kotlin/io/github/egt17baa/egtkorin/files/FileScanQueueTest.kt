@@ -167,11 +167,14 @@ class FileScanQueueTest {
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
             opens += f.path
-            if (!f.isFile) throw FileNotFoundException(f.path)
+            if (!f.isFile || f.name in refused) throw FileNotFoundException("${f.path}: EACCES")
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
         }
+
+        /** Names of files that exist but whose open is refused (decisions-7 §19.1: the same exception as «gone»). */
+        val refused = mutableSetOf<String>()
 
         /** What the re-`fstat` after the read reports instead of the file's real identity, if set. */
         var identityAfter: ((File) -> FileIdentity?)? = null
@@ -1339,6 +1342,87 @@ class FileScanQueueTest {
 
         assertEquals(2, engine.analyses.size)
         assertEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
+    // --- Decisions-7 §19.1: not opened is silent only when the file is gone ---
+
+    /** A failure row of a file that is there and was not read: the existing unreadable class, never «unchanged». */
+    private fun assertNotRead(f: File) {
+        val r = row(f)!!
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertEquals(listOf("unreadable"), r.issues)
+        assertNull(r.sha256)
+        assertTrue("retried", FileScanRules.mustRetry(r, listNow = true, NOW))
+    }
+
+    @Test
+    fun an_open_refused_with_an_older_no_match_row_leaves_a_failure_row() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        engine.refused += f.name
+
+        scan(f)
+
+        assertNotRead(f)
+    }
+
+    @Test
+    fun an_open_refused_with_no_row_leaves_a_failure_row() {
+        val f = file("Download/a.pdf")
+        engine.refused += f.name
+
+        scan(f)
+
+        assertNotRead(f)
+    }
+
+    /** The open threw because the file is gone (its folder listed again without it): silent, no row. */
+    @Test
+    fun a_file_gone_between_the_listing_and_the_open_leaves_no_row() {
+        val f = file("Download/a.pdf")
+        f.delete()
+
+        scan(f)
+
+        assertNull(row(f))
+        assertTrue(published.isEmpty())
+    }
+
+    /** Bad news is kept: an older risk row whose file cannot be opened stays a risk. */
+    @Test
+    fun an_open_refused_keeps_an_older_risk_row() {
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = mutableListOf(Answer.Risky)
+        scan(f)
+        val risk = row(f)!!
+        assertEquals(FileVerdict.RISK, risk.verdict)
+        engine.refused += f.name
+
+        scan(f)
+
+        assertEquals(risk, row(f))
+    }
+
+    /** The second open (a file changed while it was read) refused: a failure row too, not the first try's HASHED. */
+    @Test
+    fun a_second_open_refused_leaves_a_failure_row() {
+        val f = file("Download/a.zip")
+        var changes = 1
+        engine.identityAfter = { f2 ->
+            val id = FakeQuarantineFs.identityOf(f2)!!
+            if (changes-- > 0) {
+                engine.refused += f2.name
+                id.copy(ctimeNs = id.ctimeNs!! + 1)
+            } else {
+                id
+            }
+        }
+
+        scan(f)
+
+        assertNotRead(f)
     }
 
     /** Seam I3: the `fstat` after the analysis could not be read: not verifiable, so never stored complete. */

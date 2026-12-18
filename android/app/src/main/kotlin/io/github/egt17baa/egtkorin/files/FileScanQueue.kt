@@ -131,6 +131,8 @@ class FileScanQueue(
      * no container is matched with a new list without a read.
      */
     private val rows: FileRows = FileRows.rowsOnly(results),
+    /** Lists a folder again (null: it could not be): whether a file that could not be opened is gone (§19.1). */
+    private val listDir: (File) -> List<String>? = { it.list()?.toList() },
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -572,7 +574,7 @@ class FileScanQueue(
         pass.examined++
         pass.scanned += path
         val previous = results.get(path)
-        val file = openOrNull(path) ?: return Outcome.UNOPENED
+        val file = openOrNull(path) ?: return notOpened(pass, path, previous)
         return file.use {
             if (previous != null && emulated(path) && unchanged(pass, previous, it.identity)) {
                 Outcome.UNCHANGED
@@ -590,9 +592,52 @@ class FileScanQueue(
     ) {
         if (skipped(path, pass.ownDirs) || restoring(path)) return
         pass.scanned += path
-        val file = openOrNull(path) ?: return
+        val file = openOrNull(path)
+        if (file == null) {
+            notOpened(pass, path, previous)
+            return
+        }
         file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
     }
+
+    /**
+     * Decisions-7 §19.1: a file that could not be opened is silent only when it is gone, its absence established as
+     * the full scan's forgetting establishes it (its folder listed again without it, the access still granted): on
+     * Android a refused open and a missing file throw the same. Otherwise it is there and was not read: a failure row
+     * of the existing unreadable class (no hash, `unreadable`; retried within the short-read bounds, and at every pass
+     * that reaches it), which replaces an older «Sin coincidencias» and holds the module. An older row with bad news
+     * (a known match, a risk) is kept as it is.
+     */
+    private suspend fun notOpened(
+        pass: Pass,
+        path: String,
+        previous: FileScanResultEntity?,
+    ): Outcome {
+        val stored = results.get(path)
+        val badNews = listOfNotNull(previous, stored).any { it.verdict.badNews() }
+        if (badNews || Absence.established(File(path), access, listDir)) return Outcome.UNOPENED
+        val failed =
+            FileScanResultEntity(
+                path = path,
+                size = UNKNOWN,
+                mtimeMs = UNKNOWN,
+                sha256 = null,
+                verdict = FileVerdict.UNSCANNED,
+                status = FileStatus.FAILED,
+                findings = emptyList(),
+                issues = listOf(FileScanRules.NOT_READ),
+                entries = 0,
+                analyzerVersion = pass.version ?: UNKNOWN.toInt(),
+                hashesListAtUnix = null,
+                scannedAtMs = clock(),
+                moveFailure = null,
+                alertedKind = null,
+            )
+        store(failed.copy(shortReads = FileScanRules.shortReads(stored, failed)), alert = false)
+        return Outcome.WRITTEN
+    }
+
+    private fun FileVerdict.badNews(): Boolean = this == FileVerdict.KNOWN_MALWARE || this == FileVerdict.RISK
 
     /**
      * The steps of one opened file [B3]; [retryChanged]: a file that changed while it was read, or before its move, is
@@ -802,7 +847,7 @@ class FileScanQueue(
         previous: FileScanResultEntity?,
         carried: List<String>? = null,
     ): Outcome {
-        val again = openOrNull(path) ?: return Outcome.UNOPENED
+        val again = openOrNull(path) ?: return notOpened(pass, path, previous)
         return again.use { scanOpened(pass, path, it, previous, retryChanged = false, carried = carried) }
     }
 
@@ -1140,6 +1185,9 @@ internal object FileScanRules {
     private val ALWAYS_RETRIED = setOf("engine_unavailable", "analyzer_unavailable")
     private const val NO_HASH_LIST = "no_hash_list"
     private const val UNREADABLE = "unreadable"
+
+    /** The issue of a file that is there and could not be read (decisions-7 §19.1): the short-read class. */
+    const val NOT_READ = UNREADABLE
 
     /** Reads of a file at one size and date that may come out short before it is no longer read on its own. */
     const val MAX_SHORT_READS = 6
