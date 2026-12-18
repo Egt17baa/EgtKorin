@@ -4,7 +4,6 @@ package io.github.egt17baa.egtkorin.files
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
@@ -12,33 +11,33 @@ import kotlin.random.Random
 /** §36.3: the by-name set of pushed-out names keeps the last [EvictedNames] capacity names, oldest out first. */
 class EvictedNamesTest {
     @Test
-    fun the_oldest_name_goes_out_past_the_bound_with_its_span() {
+    fun the_oldest_name_goes_out_past_the_bound() {
         val set = EvictedNames(capacity = 4)
-        (1L..4L).forEach { assertNull(set.add(it, it * 10, it * 10 + 1)) }
-        val out = set.add(5L, 50, 51)
-        assertEquals(EvictedNames.PushedOut(10, 11), out)
+        (1L..4L).forEach { assertFalse(set.add(it)) }
+        assertTrue(set.add(5L))
         assertFalse(1L in set)
         (2L..5L).forEach { assertTrue(it in set) }
     }
 
     @Test
-    fun a_name_kept_again_keeps_its_place_and_widens_its_span() {
+    fun a_name_kept_again_keeps_its_place() {
         val set = EvictedNames(capacity = 2)
-        set.add(1L, 10, 11)
-        assertNull(set.add(1L, 5, 20))
-        set.add(2L, 30, 31)
-        assertEquals(EvictedNames.PushedOut(5, 20), set.add(3L, 40, 41))
+        set.add(1L)
+        assertFalse(set.add(1L))
+        set.add(2L)
+        assertTrue(set.add(3L))
+        assertFalse(1L in set)
     }
 
     @Test
     fun a_removed_name_is_gone_and_never_pushes_another_out_early() {
         val set = EvictedNames(capacity = 2)
-        set.add(1L, 10, 11)
+        set.add(1L)
         set.remove(1L)
         assertFalse(1L in set)
-        assertNull(set.add(2L, 20, 21))
+        assertFalse(set.add(2L))
         // Slot 0's entry is stale: nothing goes out for it.
-        assertNull(set.add(3L, 30, 31))
+        assertFalse(set.add(3L))
         assertTrue(2L in set && 3L in set)
     }
 
@@ -57,7 +56,7 @@ class EvictedNamesTest {
                     set.remove(h)
                     model.remove(h)
                 } else {
-                    set.add(h, 0, 0)
+                    set.add(h)
                     if (h !in model) {
                         model.entries.removeAll { it.value == next - capacity }
                         model[h] = next++

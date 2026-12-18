@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -292,9 +293,10 @@ class ModifyReadsEmptyTest {
         g: LookGate,
         dir: File,
         count: Int = LookGate.MAX_NAMES,
+        seen: LookGate.Seen = LookGate.Seen.MODIFIED,
     ) = repeat(count) {
         wall++
-        g.event(File(dir, "other-$it").path, LookGate.Seen.MODIFIED)
+        g.event(File(dir, "other-$it").path, seen)
     }
 
     /** [LookGate.MAX_NAMES] other names modified after [f], one ms of wall time apart: [f] is pushed out. */
@@ -398,6 +400,77 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
+    // ---- §37.3 (re-review fr36 I-2): past the by-name bound every span is open at its start ----
+
+    /** Enough names after [f]'s to push it out of its mark and then past the by-name set's bound. */
+    private fun pastTheBound(
+        g: LookGate,
+        seen: LookGate.Seen = LookGate.Seen.MODIFIED,
+    ) {
+        others(g, File(root, "Music"), LookGate.MAX_NAMES + EvictedNames.CAPACITY + 1, seen)
+        assertTrue(g.pastNameBound > 0)
+    }
+
+    private fun emptyAt(
+        name: String,
+        mtime: Long,
+    ): File =
+        File(root, "Download/$name").apply {
+            parentFile!!.mkdirs()
+            createNewFile()
+            setLastModified(mtime)
+        }
+
+    @Test
+    fun a_moved_in_name_past_the_bound_whose_mtime_is_before_the_move_is_a_failure_row() {
+        val f = emptyAt("moved.apk", NOW - TEN_S)
+        val g = gate()
+        g.event(f.path, LookGate.Seen.MOVED_IN)
+        pastTheBound(g, LookGate.Seen.MOVED_IN)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_written_name_with_no_create_heard_past_the_bound_with_an_old_mtime_is_a_failure_row() {
+        val f = emptyAt("nocreate.com", NOW - LONG_BEFORE_MS)
+        val g = gate()
+        g.event(f.path, LookGate.Seen.MODIFIED)
+        pastTheBound(g)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_written_name_whose_create_was_handled_late_past_the_bound_is_a_failure_row() {
+        // The file was made ten seconds before its CREATE was handled (a flood delayed the handler).
+        val f = emptyAt("late.com", NOW - TEN_S)
+        val g = gate()
+        g.event(f.path, LookGate.Seen.CREATED)
+        g.event(f.path, LookGate.Seen.MODIFIED)
+        pastTheBound(g)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun an_empty_file_known_unwritten_past_the_bound_is_still_a_normal_row() {
+        val f = emptyAt("unwritten.txt", NOW - TEN_S)
+        val g = gate()
+        g.event(f.path, LookGate.Seen.CREATED)
+        pastTheBound(g)
+
+        scanWith(g, f)
+
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+    }
+
     // ---- §36.2 (re-review I-2): a file that arrives by a move «may have been written»; no pairing ----
 
     /** A watcher of `Download` on a gate of the test's own; the folder's observer and the gate. */
@@ -484,6 +557,8 @@ class ModifyReadsEmptyTest {
     private companion object {
         const val HOUR_MS = 3_600_000L
         const val DAY_MS = 24 * HOUR_MS
+        const val TEN_S = 10_000L
+        const val LONG_BEFORE_MS = 900_000L
         const val NOW = 1_000_000L
         const val LIST_AT = 900L
         const val VERSION = 7

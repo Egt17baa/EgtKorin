@@ -9,9 +9,10 @@ package io.github.egt17baa.egtkorin.files
  * With the hash keyed, two names share a value by chance only (§37.2: a [remove] then ends both, about 2^-48 per
  * removal).
  *
- * Memory, allocated at the first [add] only: a linear-probing table of `2 × capacity` slots (a `Long` key and an `Int`
- * ring position each) and a ring of `capacity` entries (the hash and the span's two ends, `Long` each): for the default
- * 65 536 names, 1 MiB + 512 KiB + 1.5 MiB = 3 MiB. Not thread-safe: [LookGate] holds its lock around every call.
+ * Memory, allocated at the first [add] (the first push-out) and held until the process ends: a linear-probing table of
+ * `2 × capacity` slots (a `Long` key and an `Int` ring position each) and a ring of `capacity` hashes (`Long`): for
+ * the default 65 536 names, 1 MiB + 512 KiB + 512 KiB = 2 MiB. Since §37.3 no span is kept per name (the gate keeps
+ * one open span for every name past the bound). Not thread-safe: [LookGate] holds its lock around every call.
  */
 internal class EvictedNames(
     private val capacity: Int = CAPACITY,
@@ -24,47 +25,22 @@ internal class EvictedNames(
     private var keys: LongArray? = null
     private var positions: IntArray? = null
     private var ring: LongArray? = null
-    private var ringFrom: LongArray? = null
-    private var ringTo: LongArray? = null
     private var head = 0
 
     /** How many names are kept now. */
     var size = 0
         private set
 
-    /** The wall-time span (from, to) of a name pushed out past [capacity] by an [add]. */
-    data class PushedOut(
-        val from: Long,
-        val to: Long,
-    )
-
-    /**
-     * Keeps [hash] (a name whose file last changed between [from] and [to], wall ms). Returns the span of the name it
-     * pushed out past [capacity], or null.
-     */
-    fun add(
-        hash: Long,
-        from: Long,
-        to: Long,
-    ): PushedOut? {
+    /** Keeps [hash]. Returns whether a name kept before was pushed out past [capacity] by it. */
+    fun add(hash: Long): Boolean {
         if (keys == null) allocate()
         val ring = ring!!
-        val at = positionOf(hash)
-        if (at >= 0) {
-            // Kept already: its place in the order stays, its span widens.
-            ringFrom!![at] = minOf(ringFrom!![at], from)
-            ringTo!![at] = maxOf(ringTo!![at], to)
-            return null
-        }
-        var out: PushedOut? = null
+        // Kept already: its place in the order stays.
+        if (positionOf(hash) >= 0) return false
         val old = ring[head]
-        if (old != 0L && positionOf(old) == head) {
-            out = PushedOut(ringFrom!![head], ringTo!![head])
-            remove(old)
-        }
+        val out = old != 0L && positionOf(old) == head
+        if (out) remove(old)
         ring[head] = hash
-        ringFrom!![head] = from
-        ringTo!![head] = to
         put(hash, head)
         head = (head + 1) and (capacity - 1)
         return out
@@ -93,8 +69,6 @@ internal class EvictedNames(
         keys = LongArray(slots)
         positions = IntArray(slots)
         ring = LongArray(capacity)
-        ringFrom = LongArray(capacity)
-        ringTo = LongArray(capacity)
     }
 
     private fun positionOf(hash: Long): Int {
