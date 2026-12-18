@@ -132,4 +132,24 @@ class LogScreenTest {
         rule.onNodeWithText("Permitir de todos modos").performClick()
         assertEquals(listOf("evil.example" to FilterCategory.PHISHING), granted)
     }
+
+    /** Review m3: a malware block's confirmation names malware, never phishing, and grants malware. */
+    @Test
+    fun a_malware_block_names_malware() {
+        val danger =
+            LogState(
+                items = listOf(LogItem(1, "worse.example", FilterCategory.MALWARE, null, 0, allowed = false)),
+                loading = false,
+            )
+        val granted = mutableListOf<Pair<String, FilterCategory>>()
+        rule.setContent {
+            AuroraTheme { LogScreen(danger, actions = LogActions(onAllow = { d, c -> granted += d to c })) }
+        }
+
+        rule.onNodeWithText("Permitir este dominio").performClick()
+        rule.onNodeWithText("worse.example está en una lista de malware conocido", substring = true).assertExists()
+        rule.onNodeWithText("phishing", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Permitir de todos modos").performClick()
+        assertEquals(listOf("worse.example" to FilterCategory.MALWARE), granted)
+    }
 }

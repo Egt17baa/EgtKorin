@@ -120,13 +120,12 @@ private fun LogRow(
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
         if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
+        } else if (item.category in LogViewModel.DANGER && dangerRisk(item.category) == null) {
+            // A dangerous category with no risk text of its own is never offered (review m3).
+            Text(stringResource(R.string.danger_not_allowable), color = text)
         } else if (item.category in LogViewModel.DANGER) {
             // Allow-categories: only after a confirmation that names the risk, and for this block's category only.
-            val risk =
-                when (item.category) {
-                    FilterCategory.PHISHING -> R.string.allow_danger_text_phishing
-                    else -> R.string.allow_danger_text_malware
-                }
+            val risk = checkNotNull(dangerRisk(item.category))
             ConfirmedButton(
                 label = stringResource(R.string.action_allow_domain),
                 title = stringResource(R.string.allow_danger_title),
@@ -154,3 +153,11 @@ private fun LogRow(
         }
     }
 }
+
+/** The risk a confirmation names for a block of [category]; none for a category that is not dangerous. */
+private fun dangerRisk(category: FilterCategory): Int? =
+    when (category) {
+        FilterCategory.PHISHING -> R.string.allow_danger_text_phishing
+        FilterCategory.MALWARE -> R.string.allow_danger_text_malware
+        FilterCategory.ADS, FilterCategory.TRACKERS -> null
+    }
