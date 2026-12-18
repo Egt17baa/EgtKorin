@@ -455,6 +455,45 @@ class FilesModuleStateTest {
         assertFalse("§26.5: real time no longer stands in for it", FILES_PROTECTING.copy(periodicStamp = late).protects)
     }
 
+    /**
+     * Director decisions-7 §27.2: the 15-minute check is the watch's own net, so wherever a delayed watch makes a
+     * «Tiempo real» text yield, an overdue check does too, and before the delayed line. Over mode × overdue × delayed:
+     * overdue, no line says real time, incomplete watching or «cada 15 minutos», and the card in REALTIME and PARTIAL
+     * says the check is late; in time, the old lines stand.
+     */
+    @Test
+    fun an_overdue_check_makes_every_real_time_line_yield() {
+        val late = FILES_CHECKED.copy(elapsedMs = FILES_NOW.elapsedMs - CheckAge.PERIODIC_BOUND_MS - 1)
+        val claims =
+            setOf(
+                R.string.files_card_realtime,
+                R.string.files_card_partial,
+                R.string.files_card_periodic,
+                R.string.files_card_delayed,
+                R.string.files_watch_realtime,
+                R.string.files_watch_partial,
+                R.string.files_watch_periodic,
+            )
+        for (mode in WatchMode.entries) {
+            for (delayed in listOf(false, true)) {
+                val base = FILES_PROTECTING.copy(watch = mode, watchBehind = delayed)
+                val overdue = base.copy(periodicStamp = late)
+                val label = "$mode delayed=$delayed"
+                assertFalse(label, filesCardText(overdue) in claims)
+                assertFalse(label, watchText(overdue) in claims)
+                assertFalse("$label: no delayed line over an overdue check", delayedLineShown(overdue))
+                if (mode == WatchMode.REALTIME || mode == WatchMode.PARTIAL) {
+                    assertEquals(label, R.string.files_card_periodic_overdue, filesCardText(overdue))
+                    assertEquals(label, R.string.files_watch_periodic_overdue, watchText(overdue))
+                }
+                assertEquals(label, base.watchDelayed, delayedLineShown(base))
+            }
+        }
+        assertEquals(R.string.files_card_realtime, filesCardText(FILES_PROTECTING))
+        assertEquals(R.string.files_watch_realtime, watchText(FILES_PROTECTING))
+        assertEquals(R.string.files_card_delayed, filesCardText(FILES_PROTECTING.copy(watchBehind = true)))
+    }
+
     /** Audit C-4 and K-3: a full scan that has not ended in 8 days (or ended «in the future») lowers the shield. */
     @Test
     fun overdue_weekly_scan_lowers_the_shield() {

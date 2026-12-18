@@ -299,7 +299,8 @@ data class FilesModuleState(
  * The module card's line (`files_card_*`): an unreadable state first (nothing claimed), then the settings and the
  * access, then the first full scan, then the watch (Task 19 concern 1, Task 22 [S14]). Never «Tiempo real» without
  * [WatchMode.REALTIME], nor «cada 15 minutos» without [WatchMode.PERIODIC] or [WatchMode.STOPPED] (CRY-025: an
- * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop).
+ * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop). A running watch whose 15-minute check is overdue
+ * says so, before the delayed line: that check is the watch's own net (director decisions-7 §27.2).
  */
 fun filesCardText(files: FilesModuleState): Int =
     when {
@@ -308,11 +309,14 @@ fun filesCardText(files: FilesModuleState): Int =
         files.accessUnknown -> R.string.files_access_unknown
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
+        files.periodicOverdue && files.watchRuns() -> R.string.files_card_periodic_overdue
         files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
         else -> withoutWatcherCardText(files)
     }
+
+private fun FilesModuleState.watchRuns(): Boolean = watch == WatchMode.REALTIME || watch == WatchMode.PARTIAL
 
 /**
  * No watcher covers it now: «cada 15 minutos» only while the check is known to be enqueued and to run (CRY-025, audit
