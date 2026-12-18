@@ -6,9 +6,11 @@ import android.os.ParcelFileDescriptor
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -68,6 +70,11 @@ class FullScanRunnerTest {
     /** The analyzer's version now (decisions-7 §17); null: unreadable. */
     private var version: Int? = VERSION
 
+    /** Files the engine cannot open (decisions-7 §17 V3, a residual kind). */
+    private val unopenable = mutableSetOf<String>()
+
+    /** The roots of the walk now (a volume away is not one). */
+    private var roots: () -> List<File> = { listOf(root) }
 
     @Before
     fun setUp() {
@@ -94,7 +101,7 @@ class FullScanRunnerTest {
 
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
-            if (!f.isFile) throw FileNotFoundException(f.path)
+            if (!f.isFile || f.name in unopenable) throw FileNotFoundException(f.path)
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
@@ -198,8 +205,8 @@ class FullScanRunnerTest {
         maxDepth: Int = 32,
         listDir: (File) -> Array<String>? = { it.list() },
     ) = FullScanWalker(
-        { listOf(root) },
-        { FullScanRoots.excluded(listOf(root), emptyList()) },
+        { roots() },
+        { FullScanRoots.excluded(roots(), emptyList()) },
         maxDepth = maxDepth,
         maxFiles = maxFiles,
         listDir = listDir,
@@ -238,6 +245,64 @@ class FullScanRunnerTest {
     private fun gone(rel: String) = row("${root.path}/$rel")
 
     // --- Decisions-7 §17: a new analyzer version ---
+
+    /** The analyzer versions of the stored rows that would back a positive ([FileLimits.backsPositive]). */
+    private fun positiveVersions(): Set<Int> =
+        results.rows.value.values
+            .filter(FileLimits::backsPositive)
+            .map { it.analyzerVersion }
+            .toSet()
+
+    /**
+     * V3: after a complete full pass at the current version no row that could back a positive carries another: each
+     * was read again (complete or a declared limit alone), or forgotten with its file.
+     */
+    @Test
+    fun v3_after_a_complete_pass_at_a_new_version_no_positive_row_has_another_version() {
+        file("a.txt")
+        file("Download/b.pdf")
+        val gone = file("Music/gone.mp3")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        val apk = row("${root.path}/Download/app.apk")
+        stored(apk.copy(status = FileStatus.PARTIAL, issues = listOf(HASH_ONLY_FORMAT)))
+        File(root, "Download/app.apk").writeText("an apk")
+        assertEquals(setOf(VERSION), positiveVersions())
+
+        gone.delete()
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.analysed.clear()
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(outcome.completed)
+        assertEquals(setOf("a.txt", "Download/app.apk", "Download/b.pdf"), engine.analysed.toSet())
+        assertEquals(setOf(VERSION + 1), positiveVersions())
+        assertNull("forgotten with its file", results.rows.value[gone.path])
+    }
+
+    /**
+     * V3, the kinds a complete pass cannot refresh or remove (reported to the director, never dropped from the count):
+     * a file the walk reaches but that cannot be opened, and a row on a volume that is away. Both keep their row of
+     * the old version, so the module keeps the gap (V1).
+     */
+    @Test
+    fun v3_an_unopenable_file_and_a_volume_away_keep_their_old_rows_and_so_the_gap() {
+        val card = tmp.newFolder("card")
+        roots = { listOf(root, card) }
+        file("locked.pdf")
+        File(card, "DCIM/c.jpg").apply { parentFile!!.mkdirs() }.writeText("photo")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+
+        unopenable += "locked.pdf"
+        roots = { listOf(root) } // the card is taken out
+        version = VERSION + 1
+        now += HOUR_MS
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+
+        assertEquals(VERSION, results.rows.value["${root.path}/locked.pdf"]?.analyzerVersion)
+        assertEquals(VERSION, results.rows.value["${card.path}/DCIM/c.jpg"]?.analyzerVersion)
+        assertEquals(setOf(VERSION), positiveVersions())
+    }
 
     /** V4: a complete pass that ran wholly at one version records it; one that did not, or was cut, does not. */
     @Test

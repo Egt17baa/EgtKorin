@@ -2140,6 +2140,30 @@ class FileScanQueueTest {
         assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
     }
 
+    /**
+     * Decisions-7 §17 V3/V5: an unchanged complete «Sin coincidencias» is read again when a pass reaches it at a new
+     * analyzer version (on an emulated volume and off one), and only once: a second pass at that version reads nothing.
+     */
+    @Test
+    fun an_unchanged_complete_row_is_read_again_at_a_new_analyzer_version_and_only_once() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            val f = file("Documents/a$emulated.pdf")
+            scan(f)
+            engine.analyses.clear()
+            scan(f)
+            assertTrue("same version: not read again", engine.analyses.isEmpty())
+
+            version += 1
+            scan(f)
+            assertEquals(listOf(f.name), engine.analyses.toList())
+            assertEquals(version, row(f)?.analyzerVersion)
+            scan(f)
+            assertEquals("V5: read once", listOf(f.name), engine.analyses.toList())
+            engine.analyses.clear()
+        }
+    }
+
     /** Re-review m-C: a version that cannot be read is not the current one; the stored entry list is not trusted. */
     @Test
     fun route_s_never_stamps_from_an_entry_list_when_the_analyzer_version_cannot_be_read() {
