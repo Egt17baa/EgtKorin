@@ -369,6 +369,38 @@ class FileWatcherHandOnTest {
     }
 
     /**
+     * Director decisions-7 §41.2 m-1 (the review's revert M11): a folder watched only now is listed again once its
+     * watch is committed, and only the names the walk had not typed are typed then. Two equal names that came between
+     * the two listings open as one file, so nothing but «listed twice» says one of them is unread: the watch is not
+     * complete.
+     */
+    @Test
+    fun two_equal_names_only_the_re_list_has_leave_the_watch_not_complete() {
+        for ((case, times) in listOf("once" to 1, "twice" to 2)) {
+            val dir = tmp.newFolder("relist-$case", "Download")
+            File(dir, "plain.txt").writeText("x")
+            val late = File(dir, "late.txt").apply { writeText("y") }
+            var listings = 0
+            val w =
+                FileWatcher(
+                    listOf(WatchedRoot(dir, 2)),
+                    factory,
+                    {},
+                    StorageAccess { granted },
+                    // The walk's listing has no `late.txt` yet; the re-list after the commit has it [times] times.
+                    listDir = { d ->
+                        val real = d.listFiles()!!.filter { it != late }
+                        real + List(if (++listings > 1) times else 0) { late }
+                    },
+                    looks = quietLooks(),
+                )
+            w.start()
+            assertEquals("$case: the walk's listing and the re-list", 2, listings)
+            assertEquals("$case: complete only when no name is listed twice", case == "once", w.live.value.complete)
+        }
+    }
+
+    /**
      * Rereview I-1 (decisions-7 §26.1): a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
      * then fails to list again, is not handed on and is a loss, never silence.
      */
