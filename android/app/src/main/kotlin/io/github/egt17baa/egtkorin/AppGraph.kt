@@ -402,6 +402,7 @@ class AppGraph(
             emulated = ::onEmulatedVolume,
             // Route S (decisions-7 §6.3): a container's entry hashes kept with its row, for a new list's match.
             rows = FileRows.of(db.fileEntryHashes()),
+            roots = ::sharedStorageRoots,
         )
     }
 

@@ -374,6 +374,7 @@ class FileScanQueueTest {
         sweeper = sweeper,
         emulated = { emulatedVolume },
         wallMs = { wall },
+        roots = { listOf(shared) },
     )
 
     private fun file(
@@ -1383,6 +1384,21 @@ class FileScanQueueTest {
     fun a_file_gone_between_the_listing_and_the_open_leaves_no_row() {
         val f = file("Download/a.pdf")
         f.delete()
+
+        scan(f)
+
+        assertNull(row(f))
+        assertTrue(published.isEmpty())
+    }
+
+    /**
+     * Re-review-3 m-1 (its probe): the file went with its folder. The folder cannot be listed, so its absence is
+     * established climbing up to the root, as the full scan's forgetting does: silent, no row.
+     */
+    @Test
+    fun a_file_gone_with_its_folder_leaves_no_row() {
+        val f = file("Download/sub/a.pdf")
+        f.parentFile!!.deleteRecursively()
 
         scan(f)
 

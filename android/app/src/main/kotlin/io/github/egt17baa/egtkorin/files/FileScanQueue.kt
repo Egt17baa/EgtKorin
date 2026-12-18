@@ -133,6 +133,11 @@ class FileScanQueue(
     private val rows: FileRows = FileRows.rowsOnly(results),
     /** Lists a folder again (null: it could not be): whether a file that could not be opened is gone (§19.1). */
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
+    /**
+     * The shared-storage roots of now (the full scan's): a file's absence is established climbing up to the root it
+     * is under, as the full scan's forgetting does (re-review-3 m-1). Under none: its own folder only.
+     */
+    private val roots: () -> List<File> = { emptyList() },
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -615,7 +620,7 @@ class FileScanQueue(
     ): Outcome {
         val stored = results.get(path)
         val badNews = listOfNotNull(previous, stored).any { it.verdict.badNews() }
-        if (badNews || Absence.established(File(path), access, listDir)) return Outcome.UNOPENED
+        if (badNews || Absence.established(File(path), access, listDir, rootOf(path))) return Outcome.UNOPENED
         val failed =
             FileScanResultEntity(
                 path = path,
@@ -636,6 +641,16 @@ class FileScanQueue(
         store(failed.copy(shortReads = FileScanRules.shortReads(stored, failed)), alert = false)
         return Outcome.WRITTEN
     }
+
+    /** The root [path] is under (null: none, or the roots cannot be read: then its own folder only). */
+    @Suppress("TooGenericExceptionCaught") // A failed lookup of the volumes climbs nowhere: never «gone» by guess.
+    private fun rootOf(path: String): File? =
+        try {
+            roots().firstOrNull { path.startsWith(it.path.trimEnd('/') + "/") }
+        } catch (e: Exception) {
+            safeLog("file scan: storage roots unreadable", e)
+            null
+        }
 
     private fun FileVerdict.badNews(): Boolean = this == FileVerdict.KNOWN_MALWARE || this == FileVerdict.RISK
 
