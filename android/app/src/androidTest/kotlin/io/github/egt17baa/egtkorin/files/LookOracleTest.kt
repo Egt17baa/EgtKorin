@@ -19,6 +19,7 @@ import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.ui.files.filesCardText
@@ -51,8 +52,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
  *   first write; files closed empty and written later; two-part writes whose second part comes about X after the
  *   create, when the watch first looks at an open file.
- * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
- *   here.
+ * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS], then
+ *   quarantined, or detected and alerted (§33.5); it fails here otherwise.
  * - `self_look` (§25.5.2): the other app reads its own EICAR file's attributes once before writing it; logs EgtKorin's
  *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
@@ -324,6 +325,12 @@ class LookOracleTest {
             }
         }
 
+    /**
+     * T3 (director decisions-7 §33.5): EICAR held open by its writer. First, analysed whole within [T3_BOUND_MS]; then,
+     * bounded by [T3_OUTCOME_MS], its outcome: quarantined like any other match, or, if the move was refused, its
+     * detection row and its alert there. Logs the row's verdict, whether the alert is posted and whether it is held;
+     * «complete» and silent fails. The writer keeps it open until the outcome is logged.
+     */
     @Test
     fun never_closed() =
         case("never_closed") { relative ->
@@ -343,17 +350,39 @@ class LookOracleTest {
                         (whole || held(path)).also { if (it) seenMs = SystemClock.elapsedRealtime() - start }
                     }
                 }
+                var outcomeMs = -1L
+                runCatching {
+                    E2e.waitUntil("EICAR held open: quarantined, or its detection and alert", T3_OUTCOME_MS, POLL_MS) {
+                        t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - start }
+                    }
+                }
                 val row = runBlocking { graph.db.fileScans().get(path) }
                 log(
-                    "rt8 look t3 seen_ms=$seenMs bound_ms=$T3_BOUND_MS x_ms=${LookGate.X_MS} " +
-                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} held=${yesNo(held(path))}",
+                    "rt8 look t3 seen_ms=$seenMs outcome_ms=$outcomeMs bound_ms=$T3_BOUND_MS " +
+                        "outcome_bound_ms=$T3_OUTCOME_MS x_ms=${LookGate.X_MS} " +
+                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
+                        "move_failure=${row?.moveFailure} alerted=${row?.alertedKind} " +
+                        "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
                 )
                 dumpRows(relative)
                 assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
+                assertTrue("T3: EICAR kept open neither quarantined nor detected and alerted", outcomeMs >= 0)
             } finally {
                 call("release", held)
             }
         }
+
+    /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with the alert posted. */
+    private fun t3Outcome(path: String): Boolean =
+        held(path) ||
+            (runBlocking { graph.db.fileScans().get(path) }?.verdict == FileVerdict.KNOWN_MALWARE && fileAlertPosted())
+
+    /** Whether EgtKorin has a file alert posted now (its channel, [FileAlerts.CHANNEL]). */
+    private fun fileAlertPosted(): Boolean =
+        context
+            .getSystemService(android.app.NotificationManager::class.java)
+            .activeNotifications
+            .any { it.notification.channelId == FileAlerts.CHANNEL }
 
     @Test
     fun self_look() =
@@ -740,6 +769,10 @@ class LookOracleTest {
 
         /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
         const val T3_BOUND_MS = 60_000L
+
+        /** §33.5: the queue's scan, the move and the alert after the whole read: two minutes is far above them. */
+        const val T3_OUTCOME_MS = 120_000L
+
         const val SELF_LOOK_WAIT_MS = 60_000L
         const val ISDIR_WAIT_MS = 1_000L
         const val OVERDUE_START_MS = 300_000L

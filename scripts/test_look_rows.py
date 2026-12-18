@@ -32,7 +32,8 @@ def all_green():
     for case, config in lr.ORACLE_CASES.values():
         lines.append(f"rt8 look case={case} config={config} dir=Download/x")
         lines.append(f"look case={case} config={config} {GREEN}")
-    lines.append("rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true")
+    lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
+                 "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -79,6 +80,23 @@ class OracleCaseTest(unittest.TestCase):
     def test_t3_needs_the_held_file_seen_within_its_bound(self):
         text = all_green().replace("seen_ms=3400", "seen_ms=-1")
         self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_t3_needs_its_outcome_held_or_detected_and_alerted(self):
+        """Director decisions-7 §33.5: complete and silent is a red; quarantined, or (move refused) the detection row
+        and its alert, is green."""
+        t3 = "rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true " \
+             "verdict=KNOWN_MALWARE alert=yes held=yes"
+        silent = t3.replace("outcome_ms=4100", "outcome_ms=-1").replace("alert=yes", "alert=no") \
+            .replace("held=yes", "held=no")
+        r = verdicts(all_green().replace(t3, silent))["t3"]
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("held=no", r.reason)
+        refused = t3.replace("held=yes", "held=no")
+        self.assertEqual("pass", verdicts(all_green().replace(t3, refused))["t3"].result)
+        unmatched = refused.replace("verdict=KNOWN_MALWARE", "verdict=NO_MATCH")
+        self.assertEqual("fail", verdicts(all_green().replace(t3, unmatched))["t3"].result)
+        old = "rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true held=no"
+        self.assertEqual("fail", verdicts(all_green().replace(t3, old))["t3"].result, "no outcome logged")
 
     def test_a_case_that_could_not_run_fails_as_not_run(self):
         text = all_green().replace(f"look case=writers config=both {GREEN}",

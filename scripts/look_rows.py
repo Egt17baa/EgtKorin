@@ -150,10 +150,17 @@ def _self_look(text):
 
 
 def _t3(text):
-    seen = [_field("seen_ms", ln) for ln in _lines(text, "rt8 look t3 ")]
+    lines = _lines(text, "rt8 look t3 ")
+    seen = [_field("seen_ms", ln) for ln in lines]
     if not seen or seen[-1] is None or not re.fullmatch(r"\d+", seen[-1]):
         return False, f"EICAR held open not analysed whole within the bound (seen_ms={seen[-1] if seen else 'none'})"
-    return True, ""
+    # Director decisions-7 §33.5: then quarantined, or (the move refused) its detection row and its alert.
+    last = lines[-1]
+    held, verdict, alert = _field("held", last), _field("verdict", last), _field("alert", last)
+    if held == "yes" or (verdict == "KNOWN_MALWARE" and alert == "yes"):
+        return True, ""
+    return False, (f"EICAR held open: neither quarantined nor detected and alerted (held={held} verdict={verdict} "
+                   f"alert={alert} outcome_ms={_field('outcome_ms', last)})")
 
 
 def _nonutf8(text, build):
