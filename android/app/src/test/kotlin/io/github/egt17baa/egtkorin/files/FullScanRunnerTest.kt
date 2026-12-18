@@ -389,6 +389,8 @@ class FullScanRunnerTest {
         file("b.txt")
         assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
         assertFalse("nothing old", FullScanCatchUp.due(cursor.value, VERSION, oldPositives = false))
+        // Re-review-2 m-4 (M16): nothing old, no pass brought forward, even with no pass known at this version.
+        assertFalse("nothing old, no pass known", FullScanCatchUp.due(FullScanCursor(), VERSION, oldPositives = false))
 
         version = VERSION + 1
         assertTrue("brought forward", FullScanCatchUp.due(cursor.value, version, oldPositives = true))

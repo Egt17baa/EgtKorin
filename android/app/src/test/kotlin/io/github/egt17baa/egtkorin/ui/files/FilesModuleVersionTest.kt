@@ -172,6 +172,19 @@ class FilesModuleVersionTest {
             assertTrue(seen.last().protects)
         }
 
+    /**
+     * Re-review-2 m-4 (M5): with no row at all, the module does not protect (the files card is not «Activo») until the
+     * version is read, and shows no gap meanwhile.
+     */
+    @Test
+    fun v1_with_no_rows_the_version_not_read_yet_never_protects() =
+        runTest {
+            val seen = follow(sources(versionFlow = flow { awaitCancellation() }))
+            assertFalse(seen.last().protects)
+            assertNull(seen.last().gap)
+            assertFalse(FILES_PROTECTING.copy(analyzerVersionRead = false).protects)
+        }
+
     /** Before the version is read nothing is claimed and no gap is shown: the shield is still checking. */
     @Test
     fun v1_the_analyzer_version_not_read_yet_is_pending() =
