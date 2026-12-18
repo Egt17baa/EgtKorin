@@ -391,8 +391,8 @@ class FilesSources(
     val analyzerUnstable: Flow<Boolean> = flowOf(false),
     /** `generated_at` of the verified `hashes` list installed now, again after every lists switch; null: none. */
     val hashListAt: Flow<Long?> = flowOf(null),
-    /** `FileAlerts.canPost`: a Binder call, never on the main thread. */
-    val canPost: () -> Boolean = { true },
+    /** `FileAlerts.canPost`: a Binder call, never on the main thread. Default: not known (false), never «allowed». */
+    val canPost: () -> Boolean = { false },
     /** When the 15-minute check last ran to its end (audit C-4). */
     val periodicLast: Flow<CheckStamp?> = flowOf(null),
     /** The clocks, read again every minute, so that ages grow while nothing else changes. */

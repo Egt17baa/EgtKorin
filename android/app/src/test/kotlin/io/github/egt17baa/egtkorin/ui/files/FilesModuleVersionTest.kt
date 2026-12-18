@@ -249,4 +249,13 @@ class FilesModuleVersionTest {
             runCurrent()
             assertEquals(FilesGap.ANALYZER_UPDATED, seen.last().gap)
         }
+
+    /** Apps lane n2: a source that does not say whether a file alert can be shown is not known: not allowed. */
+    @Test
+    fun the_default_alert_state_is_not_known() =
+        runTest {
+            assertFalse(FilesSources().canPost())
+            val seen = follow(FilesSources(analyzerVersion = version))
+            assertFalse(seen.last().notificationsAllowed)
+        }
 }
