@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import java.io.File
+
+/**
+ * When EgtKorin may look up a name another app may be writing (director decisions-7 §25.3, register R-106). A lookup is
+ * any call by path that reaches the file (`stat`, `lstat`, `exists`, `isFile`, `length`, `open`, NIO attributes);
+ * listing a folder is not one. On Android's shared storage one lookup in flight between another app's `creat` and its
+ * first `write` can leave the file reading empty to every app for over an hour (row 8, Step 0), so:
+ * - at an event nothing is looked up: a folder is told by the event's `IN_ISDIR` bit ([FileWatcher]);
+ * - a file seen created is first looked up after its `CLOSE_WRITE` or `MOVED_TO` (then the debounce), or [xMs] after
+ *   its `CREATE`, whichever comes first ([Debouncer.created]); a file its writer never closes is still offered;
+ * - a file whose first look read it empty, with no close since ([readEmptyOpen]), is not looked up again before an
+ *   event on it ([event]) or a periodic check ([mayLookAgain]);
+ * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
+ *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
+ *   least [xMs] after each listed name was created ([namesSafeAt]).
+ *
+ * [xMs] ([X_MS]) is not below the debounce's quiet time (a closed file is first looked up 3 s after its close) nor
+ * below 1 s. The process shares one gate ([process]): the empty-open names are known to every walk.
+ */
+class LookGate(
+    val xMs: Long = X_MS,
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    private val wallMs: () -> Long = System::currentTimeMillis,
+    /** A folder's own `mtime` in ms (a lookup of the folder, never of a name in it); null when it cannot be read. */
+    private val folderMtimeMs: (File) -> Long? = ::folderMtime,
+) {
+    /** Paths whose first look read them empty with no close since, oldest first, at most [MAX_EMPTY_OPEN]. */
+    private val emptyOpen = LinkedHashSet<String>()
+
+    /** The monotonic clock the walks time their listings with. */
+    fun now(): Long = elapsedMs()
+
+    /**
+     * When (by [elapsedMs]) the names of [dir], listed at [listedAtMs], may be looked up: at once when [dir] (read
+     * now, after the listing) had not changed for [xMs] by the wall clock; else [xMs] after the listing. A folder
+     * dated ahead of the clock, or whose date cannot be read, waits.
+     */
+    fun namesSafeAt(
+        dir: File,
+        listedAtMs: Long,
+    ): Long {
+        val changed = folderMtimeMs(dir) ?: return listedAtMs + xMs
+        val now = wallMs()
+        return if (changed <= now - xMs) listedAtMs else listedAtMs + xMs
+    }
+
+    /** [path]'s first look read it empty and no close came since: not looked up again before [event] (§25.3.3). */
+    fun readEmptyOpen(path: String) {
+        synchronized(emptyOpen) {
+            emptyOpen.remove(path)
+            emptyOpen.add(path)
+            while (emptyOpen.size > MAX_EMPTY_OPEN) emptyOpen.remove(emptyOpen.first())
+        }
+    }
+
+    /** An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again. */
+    fun event(path: String) {
+        synchronized(emptyOpen) { emptyOpen.remove(path) }
+    }
+
+    /** Whether [path] may be looked up again now: always by a [periodic] check, else unless it reads empty-open. */
+    fun mayLookAgain(
+        path: String,
+        periodic: Boolean,
+    ): Boolean = periodic || synchronized(emptyOpen) { path !in emptyOpen }
+
+    /** How many empty-open names are kept (for the tests). */
+    internal fun emptyOpenCount(): Int = synchronized(emptyOpen) { emptyOpen.size }
+
+    companion object {
+        /** §25.3.2's X: the debounce's quiet time (3 s), itself above 1 s. */
+        const val X_MS = 3_000L
+
+        /** The most empty-open names kept; the oldest is forgotten first (a walk then waits X for it again). */
+        const val MAX_EMPTY_OPEN = 4_096
+
+        /** The process's gate: the watch, the recoveries and the full scans share what it knows. */
+        val process: LookGate by lazy { LookGate() }
+
+        private fun folderMtime(dir: File): Long? =
+            try {
+                val st = Os.stat(dir.path)
+                st.st_mtim.tv_sec * MS_PER_S + st.st_mtim.tv_nsec / NS_PER_MS
+            } catch (_: ErrnoException) {
+                null
+            }
+
+        private const val MS_PER_S = 1_000L
+        private const val NS_PER_MS = 1_000_000L
+    }
+}
