@@ -96,6 +96,9 @@ class FileScanQueueTest {
     private var granted = true
     private var listAt: Long? = LIST_AT
     private var version = 7
+
+    /** Set: the analyzer's version cannot be read (the queue's source throws). */
+    private var versionThrows = false
     private var now = NOW
 
     /** The wall clock of the racy window: an hour ahead of real time, so a file written by a test is not racy. */
@@ -358,7 +361,10 @@ class FileScanQueueTest {
         settings = settingsRepo,
         access = StorageAccess { granted },
         hashesListAt = { listAt },
-        analyzerVersion = { version },
+        analyzerVersion = {
+            check(!versionThrows) { "no version" }
+            version
+        },
         clock = { now },
         dispatcher = dispatcher,
         privateDirs = { listOf(privateDir) },
@@ -2132,6 +2138,19 @@ class FileScanQueueTest {
         assertEquals("read at the new version", listOf(f.path), engine.hashes)
         assertEquals(version, row(f)?.analyzerVersion)
         assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /** Re-review m-C: a version that cannot be read is not the current one; the stored entry list is not trusted. */
+    @Test
+    fun route_s_never_stamps_from_an_entry_list_when_the_analyzer_version_cannot_be_read() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+        versionThrows = true
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("read, not stamped from the list", listOf(f.path), engine.hashes)
     }
 
     /** Review-dfiles m2: a recovery pass reads the containers the rematch could not match without a read. */
