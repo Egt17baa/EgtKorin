@@ -494,6 +494,34 @@ class NonUtf8LeftoverTest(unittest.TestCase):
         self.assertNotIn("/data/media/0/Download/egtkorin-nonutf8-*", calls)
 
 
+class RootReadsTest(unittest.TestCase):
+    """Director decisions-7 §33.2: the positive control's looker events (stuck_modify: whether a stuck file showed
+    MODIFY), written into the other app's files, are read by the host as root."""
+
+    def _calls(self):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls), FAKE_ROOT="1",
+                       JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            return calls.read_text(encoding="utf-8").splitlines()
+
+    def _as_root(self, calls, command):
+        self.assertIn(command, calls)
+        before = [c for c in calls[:calls.index(command)] if c in ("adb root", "adb unroot")]
+        self.assertEqual("adb root", before[-1] if before else None, command)
+
+    def test_the_control_looker_events_are_read_as_root(self):
+        self._as_root(self._calls(), "adb shell cat /data/data/io.github.egt17baa.e2ewriter/files/pc-events.txt")
+
+
 class NonUtf8PidTest(unittest.TestCase):
     """Facts run ff1f9fd: `am instrument -w` stops EgtKorin's process when the instrumentation ends («Killing …: stop
     … due to finished inst»), so a pid read after it is always none and the probe failed on all five versions with

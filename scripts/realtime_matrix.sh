@@ -367,6 +367,10 @@ oracle() {
   if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
     rooted=yes
     listing /data/media/0 "$3" "$tag.lower"
+    # §33.2: the positive control's looker wrote each name's events into the other app's files (stuck_modify).
+    if [ "$4" = positive ]; then
+      adb shell cat "/data/data/$writer/files/pc-events.txt" 2>/dev/null | tr -d '\r' > "$tag.events" || true
+    fi
   fi
   adb unroot > /dev/null 2>&1 || true
   adb wait-for-device || true
@@ -375,7 +379,7 @@ oracle() {
     return
   fi
   if [ "$4" = positive ]; then
-    rows_arg=(--expect-stuck)
+    rows_arg=(--expect-stuck --events "$tag.events")
   elif [ "$4" != no ]; then
     adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
