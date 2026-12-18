@@ -579,7 +579,7 @@ class FullScanRunnerTest {
             assertEquals(FullScanCursor(), store.read())
             val c =
                 FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
-                    .copy(lastCompleteMs = NOW - 3)
+                    .copy(lastCompleteMs = NOW - 3, passVersion = VERSION + 1, completeVersion = VERSION)
             store.write(c.copy(unlisted = true))
             assertTrue(store.read().unlisted)
             store.write(c)
