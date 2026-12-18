@@ -42,6 +42,9 @@ class RecoveryScanTest {
 
     /** Names a folder's next listing only returns besides its real entries. */
     private val extraOnce = mutableMapOf<File, List<String>>()
+
+    /** Folders listed once, then never again (EIO under load at the second listing), with how often listed so far. */
+    private val secondFails = mutableMapOf<File, Int>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
@@ -62,7 +65,7 @@ class RecoveryScanTest {
             access = access,
             stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
             listDir = { d ->
-                if (d in unreadable) {
+                if (d in unreadable || (d in secondFails && secondFails.merge(d, 1, Int::plus)!! > 1)) {
                     null
                 } else {
                     d.list()?.toList()?.plus(extraNames[d].orEmpty())?.plus(extraOnce.remove(d).orEmpty())
@@ -360,6 +363,20 @@ class RecoveryScanTest {
         extraNames.clear()
         extraOnce[download] = listOf("vanished.apk")
         assertEquals("gone between the two looks", 0, run().unread)
+    }
+
+    /**
+     * Rereview I-1 (decisions-7 §26.1): a name the listing returns but `lstat` calls gone, whose folder then fails to
+     * list again, is unknown, never gone: unread.
+     */
+    @Test
+    fun a_listed_name_gone_whose_folder_fails_to_list_again_is_unread() {
+        file("real.apk")
+        extraOnce[download] = listOf("unaddressable.apk")
+        secondFails[download] = 0
+
+        assertEquals("the second listing failed: unknown, never gone", 1, run().unread)
+        assertEquals("listed twice", 2, secondFails[download])
     }
 
     /**

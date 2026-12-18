@@ -120,6 +120,43 @@ class FileWatcherHandOnTest {
     }
 
     /**
+     * Rereview I-1 (decisions-7 §26.1): a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
+     * then fails to list again, is not handed on and is a loss, never silence.
+     */
+    @Test
+    fun a_moved_in_name_gone_whose_folder_fails_to_list_again_is_a_loss() {
+        val offered = mutableListOf<File>()
+        var overflows = 0
+        val moved = File(download, "Telegram")
+        var listings = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                { offered += it },
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                listDir = { d ->
+                    when {
+                        d != moved -> d.listFiles()?.toList()
+                        ++listings == 1 -> d.listFiles()?.toList()?.plus(File(d, "unaddressable.pdf"))
+                        else -> null
+                    }
+                },
+                looks = quietLooks(),
+            )
+        w.start()
+        moved.mkdir()
+        val ok = File(moved, "ok.pdf").apply { writeText("pdf") }
+
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
+
+        assertEquals(listOf(ok), offered)
+        assertEquals("listed twice", 2, listings)
+        assertEquals("a loss is recorded", 1, overflows)
+    }
+
+    /**
      * Rereview I-1 (N10): a subfolder of a folder moved in whose `stat` fails at hand-on is neither watched nor listed,
      * and none of its files is handed on; read without following a link it is a folder, so that is a loss.
      */
