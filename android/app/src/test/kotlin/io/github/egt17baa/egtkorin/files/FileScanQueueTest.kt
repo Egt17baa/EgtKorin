@@ -30,6 +30,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -95,6 +97,9 @@ class FileScanQueueTest {
     /** What a committed restore's offer does besides being recorded (a test may drain it at once: review m-A). */
     private var onRestoredHook: (String) -> Unit = {}
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
+
+    /** Set: the settings cannot be read (their flow throws). */
+    private var settingsThrow = false
     private var granted = true
     private var listAt: Long? = LIST_AT
     private var version = 7
@@ -321,7 +326,11 @@ class FileScanQueueTest {
 
     private val settingsRepo =
         object : SettingsRepository {
-            override val settings: Flow<Settings> = this@FileScanQueueTest.settings
+            override val settings: Flow<Settings> =
+                flow {
+                    check(!settingsThrow) { "settings unreadable" }
+                    emitAll(this@FileScanQueueTest.settings)
+                }
 
             override suspend fun update(transform: (Settings) -> Settings) {
                 this@FileScanQueueTest.settings.value = transform(this@FileScanQueueTest.settings.value)
@@ -2758,9 +2767,13 @@ class FileScanQueueTest {
         listening.cancel()
     }
 
-    /** §31.2: with the module switched off by the user nothing is owed: no loss. */
+    /**
+     * Review m-1 of lane 2: a thrown-away batch is a loss whatever the reason, the module off included (no second read
+     * of the settings that could disagree with the one that stopped the pass; extra bad news is allowed by Invariant
+     * 1). Nothing is scanned.
+     */
     @Test
-    fun drain_thrown_away_with_the_module_off_is_no_loss() {
+    fun drain_thrown_away_with_the_module_off_scans_nothing_and_is_a_loss() {
         val a = file("Download/a.pdf")
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
@@ -2774,7 +2787,28 @@ class FileScanQueueTest {
         scheduler.advanceUntilIdle()
 
         assertNull(row(a))
-        assertEquals(0, losses)
+        assertTrue(engine.opens.isEmpty())
+        assertTrue("a thrown-away batch said no loss", losses > 0)
+        listening.cancel()
+    }
+
+    /** Review m-1/m-5 of lane 2: settings that cannot be read are never «switched off»: the batch is a loss. */
+    @Test
+    fun drain_thrown_away_with_unreadable_settings_is_a_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        settingsThrow = true
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertTrue("unreadable settings read as off: no loss", losses > 0)
         listening.cancel()
     }
 
