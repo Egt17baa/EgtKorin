@@ -195,19 +195,24 @@ class RealtimeMatrixTest {
             arrive { listOf(track(writer.mediaStore("${unique(4)}.com", "Download/"))) }
         }
 
-    /** Row 5: `mkdir` and a file at once (unpacking), at depth 1, and with `mkdirs a/b` at depth 2. */
+    /**
+     * Row 5: `mkdir` and a file at once (unpacking), at depth 1, and with `mkdirs a/b` at depth 2 (director decisions
+     * 7 §12.2): `Download/a/b/depth2.com`, where `a` is the row's own folder (depth 1) and `b` the one below it (depth
+     * 2, the last depth of [WatchedFolders.DOWNLOADS_DEPTH]). One level more is depth 3, outside the watch by design:
+     * row 12 asserts that a folder there reads not watched.
+     */
     @Test
     fun row05_mkdir_then_file_depth_1_and_2() =
         row(5, "mkdir_then_file", ROW_BOUND_MS) {
             startWatch()
             val one = "Download/${unique(5)}-d1"
-            val two = "Download/${unique(5)}-d2"
+            val a = "Download/${unique(5)}-d2"
             track(writer.file(one))
-            track(writer.file(two))
+            track(writer.file(a))
             arrive {
                 listOf(
                     writer.write("$one/depth1.com", mkdirs = true),
-                    writer.write("$two/a/b/depth2.com", mkdirs = true),
+                    writer.write("$a/b/depth2.com", mkdirs = true),
                 )
             }
         }
