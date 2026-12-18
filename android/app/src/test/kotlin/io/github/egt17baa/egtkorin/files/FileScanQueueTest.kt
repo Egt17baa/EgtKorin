@@ -2056,6 +2056,23 @@ class FileScanQueueTest {
         assertNotEquals(FileStatus.HASHED, row(f)?.status)
     }
 
+    /**
+     * Re-review m-B: with no list installed (no rematch), a restored row the offer of which was lost is read by the
+     * first pass of the next start through the retry of stored rows ([FileScanRules.unread]), not after an hour.
+     */
+    @Test
+    fun restored_file_with_no_list_is_read_by_the_next_start_when_its_offer_was_lost() {
+        emulatedVolume = false
+        listAt = null
+        engine.hashesLoaded = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+
+        assertEquals(listOf(f.name), engine.analyses.toList())
+        assertNotEquals("read, no longer a restore's row", FileStatus.HASHED, row(f)?.status)
+    }
+
     /** No list installed: the restored row is still never unchanged (off an emulated volume too). */
     @Test
     fun restored_file_with_no_list_installed_is_read_once() {
