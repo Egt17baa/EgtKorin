@@ -970,6 +970,24 @@ class MediaSamplesTest(unittest.TestCase):
         self.assertLessEqual(const("DOWNLOAD_EACH") * sum(pauses), bound * 3 // 4, "writers_download one at a time")
         self.assertGreaterEqual(len(pauses) * const("DOWNLOAD_EACH"), 200, "writers_download")
 
+    def test_writers_download_stays_at_200_and_logs_its_measured_duration(self):
+        """§40.3 m-2: §33.4's 500 is lifted for DownloadManager only (an image that downloads one at a time cannot do
+        500 within the bound, and the run must not get longer): 200 stays. The case logs how long its downloads took
+        next to the bound, so the margin is seen in every run."""
+        import re
+        root = Path(__file__).resolve().parent.parent
+        src = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+        each = int(re.search(r"const val DOWNLOAD_EACH = ([0-9_]+)", src).group(1).replace("_", ""))
+        pauses = len(re.search(r"val DOWNLOAD_PAUSES = longArrayOf\(([^)]*)\)", src).group(1).split(","))
+        self.assertEqual(200, each * pauses)
+        wait = src[src.index("    private fun awaitDownloads("):]
+        wait = wait[:wait.index("\n    }\n") + 1]
+        self.assertIn("val start = SystemClock.elapsedRealtime()", wait, "the wait is timed")
+        self.assertLess(wait.index("val start = SystemClock.elapsedRealtime()"), wait.index("E2e.waitUntil("))
+        self.assertRegex(wait, r'log\(\s*"rt8 look downloads_ended what=\$what n=\$\{ids\.size\} ok=\$ok " \+\s*'
+                               r'"duration_ms=\$\{[^}]*elapsedRealtime\(\) - start\} bound_ms=\$DOWNLOAD_BOUND_MS"')
+
 
 class RootReadsTest(unittest.TestCase):
     """Director decisions-7 §33.2 and §33.7: two readings the shell is refused («Permission denied» on all five versions

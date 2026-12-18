@@ -1106,13 +1106,14 @@ class LookOracleTest {
 
     /**
      * Until every download of [ids] ended (at most [DOWNLOAD_BOUND_MS]); unless all succeeded, the case fails at its
-     * end (§38 item 1: its rows and the oracle still run).
+     * end (§38 item 1: its rows and the oracle still run). Logs how long they took (§40.3 m-2).
      */
     private fun awaitDownloads(
         ids: List<Long>,
         what: String,
     ) {
         val status = HashMap<Long, Int>()
+        val start = SystemClock.elapsedRealtime()
         runCatching {
             E2e.waitUntil("$what: downloads ended", DOWNLOAD_BOUND_MS, POLL_MS) {
                 ids.forEach { status[it] = call("download_status", it.toString()).getInt("status") }
@@ -1120,7 +1121,11 @@ class LookOracleTest {
             }
         }
         val ok = status.values.count { it == DownloadManager.STATUS_SUCCESSFUL }
-        log("rt8 look downloads_ended what=$what n=${ids.size} ok=$ok")
+        // §40.3 m-2: the measured duration next to the bound, so the margin is seen in every run.
+        log(
+            "rt8 look downloads_ended what=$what n=${ids.size} ok=$ok " +
+                "duration_ms=${SystemClock.elapsedRealtime() - start} bound_ms=$DOWNLOAD_BOUND_MS",
+        )
         expect(ok == ids.size) { "$what: downloads that succeeded: $ok of ${ids.size}" }
     }
 
