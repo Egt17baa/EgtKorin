@@ -1155,7 +1155,8 @@ class FreshRowsTest(unittest.TestCase):
         judged = {case for case, _ in lr.ORACLE_CASES.values()}
         for case in judged:
             self.assertIn(case, cases)
-            self.assertRegex(cases[case], r"\bdump(Rows)?\(", case)
+            # §40.3 m-3: the cases that hold a file dump in their `finally` (dumpThenRelease).
+            self.assertRegex(cases[case], r"\bdump(Rows|ThenRelease)?\(", case)
 
     def test_a_case_starts_with_no_earlier_dump(self):
         test, _ = self._cases()
