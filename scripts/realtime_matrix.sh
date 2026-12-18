@@ -271,6 +271,97 @@ adb shell content call --uri "content://$writer" --method delete_tree --arg "$ct
 # §22.2.1-.4 and .6 (Row8Step0Test) are gone: its looked bursts `stat` each file at its CREATE, which director
 # decisions-7 §25.3.6 forbids in EgtKorin's process (the build measured must be the build shipped). §25.4 replaces it.
 
+# Director decisions-7 §25.4 (R16) and §25.5: the oracle. The host reads each case's files on the lower file system
+# (`adb root`, /data/media/0) and through FUSE (the shell, /sdcard), and scripts/look_oracle.py compares them with
+# each other and with the rows LookOracleTest dumped (`run-as … files/look/rows.txt`). Its lines go to look.txt; the
+# burst with both triggers is row 8 by the oracle (8o). A red here comes to the director; it is never re-run (§25.4).
+look_file="$out/look.txt"
+: > "$look_file"
+here="$(cd "$(dirname "$0")" && pwd)"
+# listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
+listing() {
+  adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
+  adb shell "cd $1 && find '$2' -type f -exec sha256sum {} +" 2>/dev/null | tr -d '\r' > "$3.shas" || true
+}
+# oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared).
+oracle() {
+  local tag="$out/look-$1-$2" rooted=no rows_arg=()
+  listing /sdcard "$3" "$tag.fuse"
+  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+    rooted=yes
+    listing /data/media/0 "$3" "$tag.lower"
+  fi
+  adb unroot > /dev/null 2>&1 || true
+  adb wait-for-device || true
+  if [ "$rooted" != yes ]; then
+    echo "look case=$1 config=$2 verdict=red reason=no_adb_root" | tee -a "$look_file"
+    return
+  fi
+  if [ "$4" != no ]; then
+    adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
+    adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
+    rows_arg=(--rows "$tag.rows" --events "$tag.events")
+  fi
+  python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
+    --lower-shas "$tag.lower.shas" --fuse-sizes "$tag.fuse.sizes" --fuse-shas "$tag.fuse.shas" "${rows_arg[@]}" \
+    | tee -a "$look_file" || true
+}
+# look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
+look_case() {
+  local text trace dir
+  adb logcat -c || true
+  echo "--- look $1 $2"
+  text="$(timeout 2700 adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" \
+    -e class "$pkg.files.LookOracleTest#$1" "$runner" 2>&1 || true)"
+  printf -- '--- look %s %s\n%s\n' "$1" "$2" "$text" >> "$log"
+  trace="$out/trace-look-$1-$2.txt"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
+  { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
+  if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' <<<"$text"; then
+    echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
+  fi
+  dir="$({ grep -oE "rt8 look case=$1 config=$2 dir=[^ ]+" "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
+  if [ -z "$dir" ]; then
+    [ "$1" = isdir ] || echo "look case=$1 config=$2 verdict=red reason=no_dir" | tee -a "$look_file"
+    return
+  fi
+  oracle "$1" "$2" "$dir" yes
+  # T-evade (§25.5.2): MediaStore's descriptor read by the shell, another process.
+  if [ "$1" = evade ]; then
+    uri="$({ grep -oE 'media_uri=[^ ]+' "$trace" || true; } | tail -n 1 | cut -d= -f2-)"
+    if [ -n "$uri" ] && [ "$uri" != null ]; then
+      sum="$(adb shell content read --uri "$uri" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
+      want="$({ grep -oE 'eicar_sha=[0-9a-f]+' "$trace" || true; } | tail -n 1 | cut -d= -f2)"
+      echo "rt8 look evade shell_read_sha=$sum shell_read_eicar=$([ -n "$want" ] && [ "$sum" = "$want" ] && echo yes \
+        || echo no)" | tee -a "$look_file"
+    fi
+  fi
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$dir" > /dev/null 2>&1 || true
+}
+# T0 (§25.4): the control, EgtKorin force-stopped: the other app's burst, the oracle without rows.
+adb shell am force-stop "$pkg" || true
+sleep 2
+t0="Download/egtkorin-look-t0-$(date +%s%N)"
+adb shell content call --uri "content://$writer" --method burst --arg "$t0" --extra count:i:5000 \
+  --extra eicarLast:b:false > /dev/null 2>&1 || true
+sleep 30
+if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes; else t0_app=no; fi
+echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
+oracle t0 control "$t0" no
+adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+look_case isdir none
+for config in both file-observer media-store walks; do look_case burst "$config"; done
+look_case writers both
+look_case never_closed both
+look_case evade both
+# Row 8 by the oracle: the burst with both triggers, every file whole on the lower file system, through FUSE and in
+# its row.
+o8="$({ grep -E '^look case=burst config=both ' "$look_file" || true; } | tail -n 1)"
+if [ -z "$o8" ]; then o8r="fail"; o8why="the oracle did not run"
+elif grep -q 'verdict=green' <<<"$o8"; then o8r="pass"; o8why=""
+else o8r="fail"; o8why="${o8#look case=burst config=both }"; fi
+echo "LookOracleTest row=8o result=$o8r ms=- bound=- triggers=both reason=$o8why" >> "$rows_file"
+
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
@@ -278,20 +369,22 @@ adb shell content call --uri "content://$writer" --method delete_tree --arg "$ct
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 9 10 11 11b 12)
+rows=(1 2 3 3b 4 5 6 7 8 8o 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
   [3b]="slow download: half, 10 s pause, the rest (DownloadManager and another app's stream; §18.2)"
   [4]="MediaStore insert by another app"
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
-  [8]="burst of 5 000 files" [9]="watch service killed and restarted" [10]="after a reboot"
+  [8]="burst of 5 000 files" [8o]="burst of 5 000 files, by the oracle (lower file system, FUSE, rows; §25.4)"
+  [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
 )
 declare -A pending=(
   [3b]="until the fix of §18.1 (a file read before its content is whole)"
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
+  [8o]="a red goes to the director (§25.4); never re-run"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )

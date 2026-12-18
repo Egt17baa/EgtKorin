@@ -5,6 +5,7 @@ package io.github.egt17baa.e2ewriter;
 import android.app.DownloadManager;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
@@ -22,8 +23,12 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * «The other app» of RealtimeMatrixTest (director decisions 7 §12.2): each {@link #call} method makes a file arrive
@@ -41,10 +46,15 @@ import java.util.List;
  * {@code relative}, {@code eicar}; answers {@code path}), {@code download} (arg: URL; extra {@code name}; answers
  * {@code id}), {@code download_status} (arg: id; answers {@code status}, {@code reason}, {@code uri}) and
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
- * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}).
+ * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
+ * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code evade} (arg: path)
+ * and {@code media_row} (arg: path; answers {@code uri}, {@code size}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
+    private static final long EVADE_PAUSE_MS = 50L;
+    private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
     @Override
@@ -110,6 +120,22 @@ public final class WriterProvider extends ContentProvider {
                 break;
             case "download_status":
                 downloadStatus(Long.parseLong(arg), out);
+                break;
+            case "writes":
+                out.putInt("count", writes(file(arg), in.getLongArray("pausesMs"), in.getInt("each", 1),
+                        in.getBoolean("emptyFirst")));
+                break;
+            case "hold":
+                hold(file(arg));
+                break;
+            case "release":
+                release(file(arg));
+                break;
+            case "evade":
+                evade(file(arg));
+                break;
+            case "media_row":
+                mediaRow(file(arg), out);
                 break;
             default:
                 throw new IllegalArgumentException("unknown method " + method);
@@ -312,6 +338,102 @@ public final class WriterProvider extends ContentProvider {
             out.putInt("status", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)));
             out.putInt("reason", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)));
             out.putString("uri", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)));
+        }
+    }
+
+    /**
+     * Director decisions-7 §25.4 T2: for each pause of [pausesMs] (each at most a minute), [each] writers into [dir]
+     * (made first), all at once, one thread each: a file created, the pause, its line of text written, closed
+     * ({@code p<pause>-<i>.txt}); with [emptyFirst], created and closed empty, the pause, then opened again, written and
+     * closed ({@code e<pause>-<i>.txt}). Answers how many were written.
+     */
+    private static int writes(File dir, long[] pausesMs, int each, boolean emptyFirst) throws IOException {
+        if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
+        for (long p : pausesMs) {
+            if (p < 0 || p > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + p);
+        }
+        mkdirs(dir);
+        List<Thread> threads = new ArrayList<>();
+        List<IOException> failed = Collections.synchronizedList(new ArrayList<>());
+        for (long pause : pausesMs) {
+            for (int i = 0; i < each; i++) {
+                File file = new File(dir, (emptyFirst ? "e" : "p") + pause + "-" + i + ".txt");
+                Thread t = new Thread(() -> {
+                    try {
+                        if (emptyFirst) {
+                            new FileOutputStream(file).close();
+                            SystemClock.sleep(pause);
+                            writeBytes(file, content(file, false), false);
+                        } else {
+                            try (FileOutputStream stream = new FileOutputStream(file)) {
+                                SystemClock.sleep(pause);
+                                stream.write(content(file, false));
+                            }
+                        }
+                    } catch (IOException e) {
+                        failed.add(e);
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+        }
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
+        }
+        if (!failed.isEmpty()) throw failed.get(0);
+        return threads.size();
+    }
+
+    /** §25.4 T3: EICAR written into [file] and synced, its descriptor kept open until {@code release}. */
+    private static void hold(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        stream.write(eicar());
+        stream.getFD().sync();
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+    }
+
+    private static void release(File file) throws IOException {
+        FileOutputStream stream = HELD.remove(file.getPath());
+        if (stream == null) throw new IOException("not held: " + file);
+        stream.close();
+    }
+
+    /**
+     * §25.5.2 T-evade: EICAR into [file], this app looking its own file up between creating it and writing it (what
+     * makes a file read empty to every app, row8-report.md «Step 0 results»).
+     */
+    private static void evade(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            try {
+                Os.stat(file.getPath());
+            } catch (ErrnoException e) {
+                throw new IOException("stat: " + e.errno);
+            }
+            SystemClock.sleep(EVADE_PAUSE_MS);
+            stream.write(eicar());
+            stream.getFD().sync();
+        }
+    }
+
+    /** MediaStore's row for [file] (by its path): {@code uri} and {@code size}, or {@code uri} null when it has none. */
+    private void mediaRow(File file, Bundle out) {
+        Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String[] columns = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE};
+        try (Cursor c = getContext().getContentResolver().query(
+                files, columns, MediaStore.MediaColumns.DATA + "=?", new String[] {file.getPath()}, null)) {
+            if (c != null && c.moveToFirst()) {
+                out.putString("uri", ContentUris.withAppendedId(files, c.getLong(0)).toString());
+                out.putLong("size", c.isNull(1) ? -1 : c.getLong(1));
+            }
         }
     }
 

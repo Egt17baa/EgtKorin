@@ -6,7 +6,7 @@ lower file system (`/data/media/0`, read by the host through `adb root`) against
 the shell) and, unless the case is the control, against EgtKorin's row (COMPLETE, the lower size and hash).
 
 Inputs (each read as data, never run; paths relative to the storage root):
-- `--lower`, `--fuse`: lines `<size> <sha256> <path>`;
+- `--lower-sizes`, `--fuse-sizes`: `stat -c '%s %n'` lines; `--lower-shas`, `--fuse-shas`: `sha256sum` lines;
 - `--rows`: lines `row <status> <size> <sha256|-> <path>` (LookOracleTest's dump of `file_scan_results`);
 - `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE, §25.5.1).
 
@@ -32,6 +32,25 @@ def listing(text):
         m = _LISTING.match(raw.rstrip("\r"))
         if m:
             out[m.group(3)] = (int(m.group(1)), m.group(2))
+    return out
+
+
+_SIZE = re.compile(r"^(\d+) (.+)$")
+_SUM = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
+
+
+def joined(sizes_text, shas_text):
+    """`stat -c '%s %n'` lines and `sha256sum` lines into {path: (size, sha)}, for the paths in both."""
+    sizes = {}
+    for raw in sizes_text.splitlines():
+        m = _SIZE.match(raw.rstrip("\r"))
+        if m:
+            sizes[m.group(2)] = int(m.group(1))
+    out = {}
+    for raw in shas_text.splitlines():
+        m = _SUM.match(raw.rstrip("\r"))
+        if m and m.group(2) in sizes:
+            out[m.group(2)] = (sizes[m.group(2)], m.group(1))
     return out
 
 
@@ -125,14 +144,16 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--case", required=True)
     p.add_argument("--config", default="both")
-    p.add_argument("--lower", required=True)
-    p.add_argument("--fuse", required=True)
+    p.add_argument("--lower-sizes", required=True)
+    p.add_argument("--lower-shas", required=True)
+    p.add_argument("--fuse-sizes", required=True)
+    p.add_argument("--fuse-shas", required=True)
     p.add_argument("--rows")
     p.add_argument("--events")
     a = p.parse_args(argv)
     r = compare(
-        listing(_read(a.lower)),
-        listing(_read(a.fuse)),
+        joined(_read(a.lower_sizes), _read(a.lower_shas)),
+        joined(_read(a.fuse_sizes), _read(a.fuse_shas)),
         rows(_read(a.rows)),
         events(_read(a.events)),
         want_rows=a.rows is not None,

@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.net.Uri
+import android.os.Bundle
+import android.os.FileObserver
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.QuarantineState
+import io.github.egt17baa.egtkorin.filter.E2e
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Director decisions-7 §25.4 (close item R16) and §25.5's facts, in EgtKorin's process with the watch as shipped. Each
+ * case runs only when CI names it (`-e e2eLook <case>`, scripts/realtime_matrix.sh's look phase), leaves its files in
+ * place for the host's oracle (scripts/look_oracle.py: the lower file system through `adb root` against the FUSE view
+ * and the rows dumped here), and logs `rt8 look …` lines, tag `EgtKorinE2E`.
+ *
+ * - `burst` (T1): 5 000 files by the other app under `-e e2eLookTriggers` both, file-observer, media-store or walks
+ *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker here subscribed to
+ *   CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events (§25.5.1).
+ * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s and X+0.1 s between create and first write;
+ *   files closed empty and written later; two-part writes whose second part comes about X after the create, when the
+ *   watch first looks at an open file.
+ * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
+ *   here.
+ * - `evade` (§25.5.2): the other app makes its own EICAR file read empty; logs EgtKorin's row, MediaStore's row and
+ *   whether a MediaStore descriptor opened here reads EICAR.
+ * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
+ *
+ * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
+ * host after the instrumentation ended.
+ */
+@RunWith(AndroidJUnit4::class)
+class LookOracleTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val graph: AppGraph = (context.applicationContext as EgtKorinApplication).graph
+    private val storage = E2eWriter(context).storage
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var moduleTurnedOn = false
+    private val args = InstrumentationRegistry.getArguments()
+
+    @After
+    fun tearDown() {
+        try {
+            if (moduleTurnedOn) {
+                runBlocking { graph.settings.update { it.copy(filesEnabled = false, realtimeWatch = true) } }
+            }
+        } finally {
+            scenario?.close()
+            TRIGGER_FLAGS.forEach { hookFile(it).delete() }
+        }
+    }
+
+    @Test
+    fun burst() =
+        case("burst") { relative ->
+            val dir = File(storage, relative)
+            val looker = Looker(dir).also { it.startWatching() }
+            try {
+                val ms = call("burst", relative) { putInt("count", BURST) }.getLong("ms")
+                log("rt8 look burst_written ms=$ms")
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    @Test
+    fun writers() =
+        case("writers") { relative ->
+            val dir = File(storage, relative)
+            val looker = Looker(dir).also { it.startWatching() }
+            try {
+                call("writes", relative) {
+                    putLongArray("pausesMs", PAUSES)
+                    putInt("each", EACH)
+                }
+                call("writes", relative) {
+                    putLongArray("pausesMs", EMPTY_PAUSES)
+                    putInt("each", EACH)
+                    putBoolean("emptyFirst", true)
+                }
+                for (pause in TWO_PART_PAUSES) {
+                    call("write_slow", "$relative/two-$pause.txt") {
+                        putLong("pauseMs", pause)
+                        putBoolean("eicar", false)
+                    }
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    @Test
+    fun never_closed() =
+        case("never_closed") { relative ->
+            val held = "$relative/held.com"
+            call("mkdirs", relative)
+            val start = SystemClock.elapsedRealtime()
+            call("hold", held)
+            try {
+                val path = File(storage, held).path
+                var seenMs = -1L
+                runCatching {
+                    E2e.waitUntil("EICAR held open analysed whole", T3_BOUND_MS, POLL_MS) {
+                        val row = runBlocking { graph.db.fileScans().get(path) }
+                        val whole =
+                            row != null && row.status == FileStatus.COMPLETE && row.sha256 == EICAR_SHA &&
+                                row.size == EICAR_SIZE
+                        val heldRow =
+                            runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.any {
+                                it.originalDir == File(path).parent && it.sha256 == EICAR_SHA
+                            }
+                        (whole || heldRow).also { if (it) seenMs = SystemClock.elapsedRealtime() - start }
+                    }
+                }
+                val row = runBlocking { graph.db.fileScans().get(path) }
+                log(
+                    "rt8 look t3 seen_ms=$seenMs bound_ms=$T3_BOUND_MS x_ms=${LookGate.X_MS} " +
+                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}",
+                )
+                assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    @Test
+    fun evade() =
+        case("evade") { relative ->
+            val file = "$relative/evade.com"
+            call("evade", file)
+            SystemClock.sleep(EVADE_WAIT_MS)
+            val path = File(storage, file).path
+            val row = runBlocking { graph.db.fileScans().get(path) }
+            val media = call("media_row", file)
+            val uri = media.getString("uri")
+            val read =
+                uri?.let { u ->
+                    runCatching {
+                        context.contentResolver.openInputStream(Uri.parse(u))!!.use { it.readBytes() }
+                    }.getOrNull()
+                }
+            log(
+                "rt8 look evade row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}/${row?.issues} " +
+                    "media_uri=$uri media_size=${media.getLong("size", -1)} " +
+                    "media_read=${read?.size} media_eicar=${read?.let { sha(it) == EICAR_SHA }} eicar_sha=$EICAR_SHA",
+            )
+        }
+
+    @Test
+    fun isdir() {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "isdir")
+        val dir = File(context.getExternalFilesDir(null), "isdir-${System.nanoTime()}").apply { mkdirs() }
+        val masks = ConcurrentHashMap<String, Int>()
+        val observer =
+            object : FileObserver(dir, CREATE or DELETE or MOVED_TO or MOVED_FROM) {
+                override fun onEvent(
+                    event: Int,
+                    path: String?,
+                ) {
+                    if (path != null) masks.merge("$path:${event and ALL_EVENTS}", event, Int::or)
+                }
+            }
+        observer.startWatching()
+        try {
+            val sub = File(dir, "sub")
+            check(sub.mkdir())
+            check(sub.renameTo(File(dir, "moved")))
+            check(File(dir, "moved").delete())
+            File(dir, "file.bin").writeText("x")
+            SystemClock.sleep(ISDIR_WAIT_MS)
+        } finally {
+            observer.stopWatching()
+            dir.deleteRecursively()
+        }
+
+        fun isDir(key: String) = masks[key]?.let { it and FileWatcher.IN_ISDIR != 0 }
+        log(
+            "rt8 look isdir sdk=${android.os.Build.VERSION.SDK_INT} create=${isDir("sub:${FileObserver.CREATE}")} " +
+                "moved_from=${isDir("sub:${FileObserver.MOVED_FROM}")} " +
+                "moved_to=${isDir("moved:${FileObserver.MOVED_TO}")} " +
+                "delete=${isDir("moved:${FileObserver.DELETE}")} file=${isDir("file.bin:${FileObserver.CREATE}")}",
+        )
+        assertEquals("a folder's CREATE carries IN_ISDIR", true, isDir("sub:${FileObserver.CREATE}"))
+        assertEquals("a file's CREATE does not", false, isDir("file.bin:${FileObserver.CREATE}"))
+    }
+
+    // ---- the cases' frame ----
+
+    /** Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`. */
+    private fun case(
+        name: String,
+        body: (String) -> Unit,
+    ) {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == name)
+        val config = args.getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
+        startWatch(config)
+        val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
+        log("rt8 look case=$name config=$config dir=$relative")
+        body(relative)
+        log("rt8 look end case=$name")
+    }
+
+    private fun startWatch(config: String) {
+        assertTrue("«Acceso a todos los archivos»", graph.storageAccess.check())
+        if (scenario == null) scenario = ActivityScenario.launch(MainActivity::class.java)
+        moduleTurnedOn = true
+        runBlocking { graph.settings.update { it.copy(filesEnabled = true, realtimeWatch = false) } }
+        E2e.waitUntil("periodic only", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value == WatchOwner.PERIODIC_ONLY }
+        TRIGGER_FLAGS.forEach { hookFile(it).delete() }
+        when (config) {
+            TRIGGERS_BOTH -> Unit
+            "file-observer" -> arm(ONLY_FILE_OBSERVER)
+            "media-store" -> arm(ONLY_MEDIA_STORE)
+            TRIGGERS_WALKS -> TRIGGER_FLAGS.forEach { arm(it) }
+            else -> error("-e $TRIGGERS_ARGUMENT: both, file-observer, media-store or walks, not $config")
+        }
+        runBlocking { graph.settings.update { it.copy(realtimeWatch = true) } }
+        E2e.waitUntil("the service watches", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value == WatchOwner.SERVICE }
+        SystemClock.sleep(FileWatchHost.RECOVERY_QUIET_MS)
+    }
+
+    /**
+     * Until the queue has been idle for [IDLE_MS] (at most [SETTLE_BOUND_MS]); with both triggers off, the 15-minute
+     * check is run here first, twice (the first may list while the last files are still within X).
+     */
+    private fun settle() {
+        if (args.getString(TRIGGERS_ARGUMENT) == TRIGGERS_WALKS) {
+            repeat(2) {
+                SystemClock.sleep(LookGate.X_MS * 2)
+                log("rt8 look periodic=${runBlocking { graph.periodicFileCheck() }}")
+            }
+        }
+        var idleSince = SystemClock.elapsedRealtime()
+        runCatching {
+            E2e.waitUntil("the queue idle for $IDLE_MS ms", SETTLE_BOUND_MS, POLL_MS) {
+                val busy =
+                    graph.fileQueue.progress.value != FileScanProgress.IDLE || graph.fileQueue.waiting.value > 0
+                if (busy) idleSince = SystemClock.elapsedRealtime()
+                SystemClock.elapsedRealtime() - idleSince >= IDLE_MS
+            }
+        }.onFailure { log("rt8 look settle timeout") }
+    }
+
+    /** The rows under [relative] and the looker's events into the app's files, for the script (`run-as … cat`). */
+    private fun dump(
+        relative: String,
+        looker: Looker,
+    ) {
+        val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path) }
+        val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
+        File(out, "rows.txt").writeText(
+            rows.joinToString("") { r ->
+                "row ${r.status} ${r.size} ${r.sha256 ?: "-"} ${r.path.removePrefix(storage.path + "/")}\n"
+            },
+        )
+        File(out, "events.txt").writeText(
+            looker.kinds.entries.joinToString("") { (name, kinds) ->
+                "ev $relative/$name ${synchronized(kinds) { kinds.joinToString(",") }}\n"
+            },
+        )
+        log("rt8 look dumped rows=${rows.size} events=${looker.kinds.size}")
+    }
+
+    /** CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). */
+    private class Looker(
+        dir: File,
+    ) : FileObserver(dir, CREATE or MODIFY or CLOSE_WRITE) {
+        val kinds = ConcurrentHashMap<String, MutableList<String>>()
+
+        override fun onEvent(
+            event: Int,
+            path: String?,
+        ) {
+            if (path == null) return
+            val kind =
+                when (event and ALL_EVENTS) {
+                    CREATE -> "C"
+                    MODIFY -> "M"
+                    CLOSE_WRITE -> "W"
+                    else -> return
+                }
+            val list = kinds.getOrPut(path) { mutableListOf() }
+            synchronized(list) { if (list.lastOrNull() != kind) list += kind }
+        }
+    }
+
+    private fun call(
+        method: String,
+        arg: String,
+        extras: Bundle.() -> Unit = {},
+    ): Bundle {
+        val reply = context.contentResolver.call(WRITER, method, arg, Bundle().apply(extras))
+        assertNotNull("the e2e writer did not answer $method", reply)
+        assertTrue("the e2e writer failed $method: ${reply!!.getString("error")}", reply.getBoolean("ok"))
+        return reply
+    }
+
+    private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)
+
+    private fun arm(name: String) {
+        val hook = hookFile(name).also { it.parentFile?.mkdirs() }
+        assertTrue("armed $hook", hook.createNewFile() || hook.exists())
+    }
+
+    private fun log(line: String) = E2e.log(line)
+
+    private companion object {
+        const val CASE_ARGUMENT = "e2eLook"
+        const val TRIGGERS_ARGUMENT = "e2eLookTriggers"
+        const val TRIGGERS_BOTH = "both"
+        const val TRIGGERS_WALKS = "walks"
+        const val HOOKS_DIR = "test-hooks"
+        const val ONLY_FILE_OBSERVER = "watch-only-file-observer"
+        const val ONLY_MEDIA_STORE = "watch-only-media-store"
+        val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
+        const val OUT_DIR = "look"
+        const val BURST = 5_000
+        const val EACH = 20
+        val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS + 100)
+        val EMPTY_PAUSES = longArrayOf(100, LookGate.X_MS + 100)
+        val TWO_PART_PAUSES = longArrayOf(LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
+
+        /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
+        const val T3_BOUND_MS = 60_000L
+        const val EVADE_WAIT_MS = 60_000L
+        const val ISDIR_WAIT_MS = 1_000L
+        const val SETTLE_BOUND_MS = 1_200_000L
+        const val IDLE_MS = 30_000L
+        const val STEP_TIMEOUT_MS = 60_000L
+        const val POLL_MS = 500L
+        val WRITER: Uri = Uri.parse("content://${E2eWriter.PACKAGE}")
+        val EICAR_SHA: String = sha(E2eSamples.eicar())
+        val EICAR_SIZE: Long = E2eSamples.eicar().size.toLong()
+
+        fun sha(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+    }
+}

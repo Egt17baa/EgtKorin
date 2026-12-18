@@ -23,6 +23,14 @@ class ParseTest(unittest.TestCase):
             lo.listing(text),
         )
 
+    def test_sizes_and_sha256sum_output_are_joined(self):
+        sizes = "32 Download/x/f-1.txt\n0 Download/x/f-2.txt\nstat: cannot stat\n"
+        shas = f"{A}  Download/x/f-1.txt\n{EMPTY}  Download/x/f-2.txt\n{B}  Download/x/gone.txt\n"
+        self.assertEqual(
+            {"Download/x/f-1.txt": (32, A), "Download/x/f-2.txt": (0, EMPTY)},
+            lo.joined(sizes, shas),
+        )
+
     def test_rows_and_events(self):
         rows = lo.rows(f"row COMPLETE 32 {A} Download/x/f-1.txt\nrow FAILED 0 - Download/x/f-2.txt\nnoise\n")
         self.assertEqual(("COMPLETE", 32, A), rows["Download/x/f-1.txt"])
