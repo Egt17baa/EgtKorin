@@ -207,8 +207,26 @@ class BudgetTest(unittest.TestCase):
 
     def test_the_script_guards_every_look_run_with_the_budget(self):
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
-        self.assertIn("LOOK_BUDGET_S", script)
+        # §29.2: each case its own budget, and one deadline from the job's start and limit.
+        self.assertIn("declare -A case_s=(", script)
+        self.assertIn('left_s "${case_s[$1]', script)
+        self.assertIn("JOB_START_EPOCH", script)
+        self.assertNotIn("LOOK_OVERDUE", script)
         self.assertEqual(2, script.count("verdict=not_run reason=budget\" | tee -a"))
+
+
+class OverdueJobTest(unittest.TestCase):
+    """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
+    outcome; both jobs give their scripts the job's start and limit."""
+
+    def test_overdue_has_its_own_job_and_the_uploads_always_run(self):
+        root = Path(__file__).resolve().parent.parent
+        wf = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/look_overdue.sh", wf)
+        self.assertTrue((root / "scripts" / "look_overdue.sh").exists())
+        self.assertIn("if: ${{ always() && steps.realtime_matrix.outcome != 'skipped' }}", wf)
+        self.assertIn("if: ${{ always() && steps.overdue.outcome != 'skipped' }}", wf)
+        self.assertEqual(2, wf.count('echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"'))
 
 
 class MainTest(unittest.TestCase):

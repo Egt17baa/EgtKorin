@@ -35,6 +35,19 @@ junit_file="$out/junit-unclean.txt"
 : > "$rows_file"
 : > "$log"
 : > "$junit_file"
+# Director decisions-7 §29.2 (review m-8): the script ends by itself before the job's limit, so the table is written and
+# the artifact step runs. The deadline is the job's start plus its limit, less a margin for the upload and the
+# emulator's teardown (JOB_START_EPOCH and JOB_LIMIT_MIN from android.yml); without them, four hours from now.
+if [ -n "${JOB_START_EPOCH:-}" ] && [ -n "${JOB_LIMIT_MIN:-}" ]; then
+  deadline=$((JOB_START_EPOCH + JOB_LIMIT_MIN * 60 - ${DEADLINE_MARGIN_S:-900}))
+else
+  deadline=$(($(date +%s) + 14400))
+fi
+# left_s CAP: the seconds left before the deadline, at most CAP (a run's own bound); 0 when none is left.
+left_s() {
+  local left=$((deadline - $(date +%s)))
+  if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
+}
 
 sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
@@ -54,11 +67,17 @@ for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1
 
 # run NAME ARGS...: one am instrument; its output to the log, its row lines to rows.txt.
 run() {
-  local name="$1" text
+  local name="$1" text left
   shift
+  left="$(left_s 2700)"
+  if [ "$left" -lt 120 ]; then
+    echo "--- $name: not run (the script's deadline, §29.2)" | tee -a "$log"
+    echo "$name (not run: deadline)" >> "$junit_file"
+    return
+  fi
   adb logcat -c || true
   echo "--- $name"
-  text="$(timeout 2700 adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
+  text="$(timeout "$left" adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
   printf -- '--- %s\n%s\n' "$name" "$text" >> "$log"
   printf '%s\n' "$text" | tail -n 40
   # Review m2: a row logged «pass» whose test then failed (its teardown: the watch did not let go, rows left for the
@@ -159,7 +178,7 @@ run "rows 1-7, 3b, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store 
 
 # (3) Row 9: the watch service killed, a file while it is down, the service back.
 run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
-adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+adb shell am start -W -n "$pkg/.MainActivity" > /dev/null || true
 up=0
 for _ in $(seq 1 60); do
   if watch_service_up; then up=1; break; fi
@@ -171,9 +190,10 @@ if [ "$up" -ne 1 ]; then
 elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
   owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
 else
-  adb shell input keyevent KEYCODE_HOME
+  adb shell input keyevent KEYCODE_HOME || true
   adb shell log -t EgtKorinE2E \
-    "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'"
+    "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'" \
+    || true
   if ! adb shell su 0 kill -9 "$main_pid"; then
     owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
   else
@@ -291,16 +311,14 @@ adb shell content call --uri "content://$writer" --method delete_tree --arg "$ct
 # four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
 # logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
-# Review m-8: the look phase's wall-clock budget (LOOK_BUDGET_S, default 100 minutes). A case that would start past it,
-# or with less than two minutes left, logs `verdict=not_run reason=budget` and its row fails; a run is cut at what is
-# left. So the job ends inside its timeout and uploads its artifacts, rather than being killed with none.
-look_budget="${LOOK_BUDGET_S:-6000}"
-look_start=$SECONDS
-# left_s: the seconds left of the budget, at most CAP (each run's own bound).
-left_s() {
-  local left=$((look_budget - (SECONDS - look_start)))
-  if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
-}
+# Director decisions-7 §29.2 (review m-8): each case has its own wall-clock budget (case_s, seconds; the instrumented
+# run is cut there, and the script's deadline cuts it shorter). A case cut by it fails its JUnit check, and a case that
+# would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
+# whatever came before it.
+declare -A case_s=(
+  [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
+  [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
+)
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
 # listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
@@ -345,7 +363,7 @@ clean() {
 # look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
 look_case() {
   local text trace dir left
-  left="$(left_s 2700)"
+  left="$(left_s "${case_s[$1]:-1200}")"
   if [ "$left" -lt 120 ]; then
     echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
     return
@@ -431,7 +449,7 @@ look_case self_look both
 # `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
 nonutf8_probe() {
   local text trace dir pid_before pid_after jni left
-  left="$(left_s 600)"
+  left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
     return
@@ -464,38 +482,20 @@ nonutf8_probe debug
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
-# §26.5 (fact 2), three observations on a cleared app: the Files card in the first minutes under «Tiempo real», after
-# 46 minutes of forced idle and how long its gap takes to clear, and any notification. About 70 minutes; never fails.
-# §27.3: on API 34 and 37.2 only (LOOK_OVERDUE=yes from android.yml), to fit the job's 240 minutes.
-# Review m-8: it needs about 75 minutes of the look budget; with less left it is skipped, and the skip is logged.
-if [ "${LOOK_OVERDUE:-yes}" = yes ] && [ "$(left_s 4500)" -lt 4500 ]; then
-  echo "rt8 look overdue skipped=budget left_s=$(left_s 99999) (review m-8)" | tee -a "$look_file"
-elif [ "${LOOK_OVERDUE:-yes}" = yes ]; then
-  adb shell pm clear "$pkg" > /dev/null 2>&1 || true
-  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
-  adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
-  adb logcat -c || true
-  adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-look-overdue.txt" 2>/dev/null &
-  overdue_logcat=$!
-  overdue_text="$(timeout "$(left_s 5400)" adb shell am instrument -w -e e2eLook overdue \
-    -e class "$pkg.files.LookOracleTest#overdue" "$runner" 2>&1 || true)"
-  printf -- '--- look overdue\n%s\n' "$overdue_text" >> "$log"
-  sleep 2
-  kill "$overdue_logcat" 2>/dev/null || true
-  wait "$overdue_logcat" 2>/dev/null || true
-  { grep -oE 'rt8 look overdue .*' "$out/trace-look-overdue.txt" || true; } | tee -a "$look_file"
-else
-  echo "rt8 look overdue skipped=api_$sdk (§27.3: 34 and 37.2 only)" | tee -a "$look_file"
-fi
+# §26.5 (fact 2), the `overdue` observation: its own job on API 34 and 37.2 (director decisions-7 §29.2,
+# scripts/look_overdue.sh).
 
 # §26.3: the same build made not debuggable (CheckJNI off, as in what ships), installed over the debug one with the
 # test APK kept. Last, after every `run-as` (which a build that is not debuggable refuses).
 if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
   adb uninstall "$pkg" > /dev/null 2>&1 || true
-  adb install -r "$not_debuggable"
-  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
-  adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
-  nonutf8_probe not-debuggable
+  if adb install -r "$not_debuggable"; then
+    adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+    adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+    nonutf8_probe not-debuggable
+  else
+    echo "look nonutf8 build=not-debuggable verdict=not_run reason=install_failed" | tee -a "$look_file"
+  fi
 else
   echo "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk" | tee -a "$look_file"
 fi
