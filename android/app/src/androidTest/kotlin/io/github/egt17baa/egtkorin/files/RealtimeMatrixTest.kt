@@ -68,8 +68,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * (read from `MainActivity`'s own `HomeViewModel`, through the same predicate the tab draws: REALTIME and not
  * delayed). The claim must be shown before the arrival (the claim under test); a file missed while it was shown the
  * whole time is named an Invariant 1 breach; after the arrival it must be shown again within the bound. The burst
- * (row 8) passes only if the claim drops while files wait, and every file is reached (analysed or in the queue)
- * before the claim is shown again.
+ * (row 8) passes only if every file is analysed whole, and the claim is never shown while a file is neither analysed
+ * whole nor in the queue ([BurstAccount]; a row for other bytes is not reached: director decisions 7 §18.2).
  *
  * The run without `-e e2eMatrixPhase` holds rows 1–8, 11 and 12, with both triggers as shipped
  * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 and 11 with one trigger alone
@@ -254,8 +254,9 @@ class RealtimeMatrixTest {
      * passes with all three:
      * - every file analysed whole within [BURST_BOUND_MS];
      * - no breach of Invariant 1 past the debounce grace ([BurstAccount]: «Tiempo real» shown while a file is neither
-     *   analysed, nor waiting, nor in the queue's hand, on polls [BURST_GRACE_MS] apart; with the queue quiet, with no
-     *   subtraction at all);
+     *   analysed whole, nor waiting, nor in the queue's hand, on polls [BURST_GRACE_MS] apart; with the queue quiet,
+     *   with no subtraction at all). A file is reached only by a row with the size and SHA-256 written (or held with
+     *   the same): a row that merely exists, for other bytes, is outside (director decisions 7 §18.2);
      * - «Tiempo real» back at the end.
      *
      * Whether the claim dropped while files waited is logged (`claim_dropped=`), never a failure: a queue that keeps up
@@ -281,7 +282,7 @@ class RealtimeMatrixTest {
             val last = File(dir, "f-last.com")
             val expectedBy =
                 (0 until BURST).map { "f-%05d.txt".format(Locale.ROOT, it) }.associateWith { expectedOf(File(dir, it)) }
-            var reached = 0
+            var present = 0
             var whole = 0
             try {
                 E2e.waitUntil(
@@ -289,14 +290,14 @@ class RealtimeMatrixTest {
                     BURST_BOUND_MS,
                     BURST_POLL_MS,
                     {
-                        "analysed whole $whole, reached $reached of $expected; ${account.notes()}; " +
+                        "analysed whole $whole, with a row $present of $expected; ${account.notes()}; " +
                             "${notWhole(dir, last, expectedBy)}; claims ${claims.trail()}"
                     },
                 ) {
                     val poll = burstPoll(dir, last, expectedBy)
-                    reached = poll.first.reached
-                    whole = poll.second
-                    account.poll(poll.first)
+                    present = poll.present
+                    whole = poll.whole
+                    account.poll(poll)
                     whole >= expected || account.breach != null
                 }
             } finally {
@@ -311,26 +312,27 @@ class RealtimeMatrixTest {
 
     /**
      * One poll of row 8, read in [BurstPoll]'s order: the claim, then `waiting`, the progress, the rows. [last] (EICAR)
-     * counts once, by its row or by its quarantine row, never by both (re-review n2). Returns the poll and how many of
-     * the burst's files are analysed whole ([expectedBy]: the others, by name).
+     * counts once, by its row or by its quarantine row, never by both (re-review n2). [BurstPoll.whole] counts the
+     * burst's files analysed whole ([expectedBy]: the others, by name), the only ones reached (§18.2);
+     * [BurstPoll.present] the files with a row of any status, logged.
      */
     private fun burstPoll(
         dir: File,
         last: File,
         expectedBy: Map<String, Expected>,
-    ): Pair<BurstPoll, Int> {
+    ): BurstPoll {
         val claim = claimNow()
         val waiting = graph.fileQueue.waiting.value
         val progress = graph.fileQueue.progress.value
         val rows = runBlocking { graph.db.fileScans().under(dir.path) }
         val others = rows.filter { it.path != last.path }
         val lastReached = rows.any { it.path == last.path } || held(last) != null
-        val reached = others.size + (if (lastReached) 1 else 0)
+        val present = others.size + (if (lastReached) 1 else 0)
         val whole =
             others.count { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true } +
                 (if (seenAt(last) != null) 1 else 0)
         val at = SystemClock.elapsedRealtime()
-        return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, reached) to whole
+        return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, whole, present)
     }
 
     /**

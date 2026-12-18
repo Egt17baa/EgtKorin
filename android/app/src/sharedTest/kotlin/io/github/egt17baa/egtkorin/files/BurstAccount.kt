@@ -4,13 +4,18 @@ package io.github.egt17baa.egtkorin.files
 
 /**
  * One look at the burst of `RealtimeMatrixTest` row 8, read in this order: [waiting], then the progress ([running],
- * [done] of [total]), then the rows ([reached]). A file moving on in between is then counted twice, never missed.
+ * [done] of [total]), then the rows ([whole], [present]). A file moving on in between is then counted twice, never
+ * missed.
  *
  * - [atMs]: the poll's monotonic time.
  * - [claimShown]: the Files tab reads «Tiempo real» (`RealtimeMatrixTest.Claim`).
  * - [waiting]: `FileScanQueue.waiting`, what the queue was offered and has not taken yet.
  * - [running], [done], [total]: `FileScanQueue.progress`, the call that holds the queue now.
- * - [reached]: the burst's files with a stored row of any status or held in quarantine, each counted once.
+ * - [whole]: the burst's files **analysed whole**, each counted once: a `COMPLETE` row with the size and the SHA-256
+ *   of the bytes written, or a held quarantine row with the same (director decisions 7 §13.2, §18.2). A row of any
+ *   other status, or of other bytes (run 50203408560: `COMPLETE`, size 0, against 32 bytes on disk), is not reached.
+ * - [present]: the burst's files with a stored row of any status or held, whole or not. Only logged: the rows present
+ *   but not whole are the ones a breach names (`stale=`).
  */
 data class BurstPoll(
     val atMs: Long,
@@ -19,12 +24,15 @@ data class BurstPoll(
     val running: Boolean,
     val done: Int,
     val total: Int,
-    val reached: Int,
+    val whole: Int,
+    val present: Int = whole,
 )
 
 /**
  * Row 8's check of Invariant 1 (director decisions 7 §13.1; re-review I-3): «Tiempo real» is never shown, past the
- * debounce grace, while a written file is neither analysed, nor waiting in the queue, nor in the queue's hand.
+ * debounce grace, while a written file is neither analysed whole, nor waiting in the queue, nor in the queue's hand.
+ * A file counts as reached only by its whole row ([BurstPoll.whole]): a row that merely exists, for other bytes, is
+ * outside (§18.2; accounting case (d)).
  *
  * - **In hand** is `total - done` of the running call (`FileScanProgress.kt:6-8`). It is per call, not per batch
  *   (`FileScanQueue.kt:185-197`): a drain batch (at most [drainBatch]) or any other call, a recovery pass or the retry
@@ -74,11 +82,12 @@ class BurstAccount(
         if (!p.claimShown) claimDropped = true
         quietPolls = if (p.waiting == 0 && !p.running) quietPolls + 1 else 0
         val quiet = quietPolls >= 2
-        val outside = if (quiet) expected - p.reached else expected - p.reached - p.waiting - inHand
+        val outside = if (quiet) expected - p.whole else expected - p.whole - p.waiting - inHand
         lastOutside = outside
         if (p.claimShown && outside > 0 && p.atMs >= checkFromMs) {
             val seen =
-                "quiet=$quiet waiting=${p.waiting} in_hand=$inHand reached=${p.reached} " +
+                "quiet=$quiet waiting=${p.waiting} in_hand=$inHand whole=${p.whole} present=${p.present} " +
+                    "stale=${p.present - p.whole} " +
                     "running=${p.running} done/total=${p.done}/${p.total} holder=${holder(p)}"
             suspect(p, outside, seen)
         } else {
@@ -109,7 +118,7 @@ class BurstAccount(
             suspect = Suspect(p.atMs, outside)
         } else if (p.atMs - first.atMs >= persistMs && breach == null) {
             breach =
-                "«Tiempo real» shown with $outside files neither analysed, nor waiting, nor in hand, " +
+                "«Tiempo real» shown with $outside files neither analysed whole, nor waiting, nor in hand, " +
                 "for ${p.atMs - first.atMs} ms ($seen)"
         }
     }

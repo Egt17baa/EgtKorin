@@ -248,7 +248,7 @@ declare -A names=(
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
 )
 declare -A pending=(
-  [8]="until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)"
+  [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )
