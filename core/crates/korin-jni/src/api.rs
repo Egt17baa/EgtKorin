@@ -1180,8 +1180,8 @@ pub const MAX_BUDGET_MS: i64 = 600_000;
 pub const MAX_DEX_BUDGET_BYTES: i64 = 512 << 20;
 /// Longest reply kind (`app`, `file`) copied from Java, in bytes.
 pub const MAX_REPLY_KIND_BYTES: usize = 16;
-/// Largest `trackersJson`, in bytes.
-pub const MAX_TRACKERS_JSON_BYTES: usize = 1024 * 1024;
+/// Largest `trackersJson`, in bytes: the parser's own cap, measured here before copying.
+pub const MAX_TRACKERS_JSON_BYTES: usize = korin_core::scan::MAX_TRACKER_JSON_BYTES;
 /// Most hashes one `nativeMatchHashes` call takes.
 pub const MAX_MATCH_HASHES: usize = 200_000;
 /// Most scan contexts open at once.
@@ -1282,7 +1282,9 @@ mod scans {
         }
         let trackers = TrackerDb::from_json(trackers_json).map_err(|e| {
             let kind = match e {
-                TrackerDbError::TooManyTrackers(_) => ErrorKind::Limit,
+                TrackerDbError::TooManyTrackers(_) | TrackerDbError::TooLarge(_) => {
+                    ErrorKind::Limit
+                }
                 _ => ErrorKind::Content,
             };
             let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();

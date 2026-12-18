@@ -591,3 +591,22 @@ fn shared_fixtures_agree() {
     assert!(seen >= 60, "only {seen} fixtures in {dir}");
     assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
 }
+
+/// decisions-7 §20.2: the parser holds its own limit, the 1 MiB of the APK asset and of
+/// `nativeScanOpen` (`MAX_TRACKER_JSON_BYTES`), whatever its caller checks. A generated document
+/// padded with JSON whitespace: exactly the cap is read, one byte more is refused before parsing.
+#[test]
+fn json_over_one_mib_is_refused() {
+    use korin_core::scan::MAX_TRACKER_JSON_BYTES;
+    assert_eq!(MAX_TRACKER_JSON_BYTES, 1 << 20);
+    let doc = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"x","name":"X","category":"ads","prefixes":["Lcom/x/"]}]}"#;
+    let mut exact = doc.to_owned();
+    exact.push_str(&" ".repeat(MAX_TRACKER_JSON_BYTES - doc.len()));
+    assert_eq!(exact.len(), MAX_TRACKER_JSON_BYTES);
+    assert!(TrackerDb::from_json(&exact).is_ok());
+    let over = format!("{exact} ");
+    assert_eq!(
+        TrackerDb::from_json(&over).map(|_| ()),
+        Err(TrackerDbError::TooLarge(MAX_TRACKER_JSON_BYTES + 1))
+    );
+}

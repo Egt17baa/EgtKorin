@@ -428,6 +428,8 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
 }
 ```
 
+- Como mucho **1 MiB** (1 048 576 bytes): `TrackerDb::from_json` rechaza un documento más largo antes
+  de leerlo (`tracker JSON larger than 1 MiB`), sea quien sea quien lo llame.
 - Solo existen estos campos, en el objeto raíz y en cada firma: un campo desconocido o ausente es
   un error. La raíz y cada firma son objetos JSON: un array con los valores de los campos
   (`[1,"Apache-2.0",[]]`) es un error.
