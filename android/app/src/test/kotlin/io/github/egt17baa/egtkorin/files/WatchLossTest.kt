@@ -10,6 +10,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -203,6 +204,32 @@ class WatchLossTest {
             host.stop()
         }
 
+    /**
+     * T-W2 at the host (§22.1): the debouncer's stamp of a written file that is there cannot be read once. That is a
+     * loss: the watch is behind (not complete) until a recovery, which offers the file; then «Tiempo real» comes back.
+     */
+    @Test
+    fun an_unreadable_stamp_is_a_loss_the_recovery_covers() =
+        runTest {
+            host = started()
+            val payload = File(download, "payload.apk").apply { writeText("written") }
+            unreadableOnce += payload
+            val seen = mutableListOf<WatchCoverage>()
+            val following = backgroundScope.launch { host.changes.collect { seen += it } }
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, payload.name)
+            advanceTimeBy(60_000)
+            runCurrent()
+
+            assertTrue("the loss was shown: $seen", seen.any { it.behind && !it.complete })
+            assertTrue("$offered", payload.path in offered)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            following.cancel()
+            host.stop()
+        }
+
+    /** Files whose next debouncer stamp cannot be read (once each). */
+    private val unreadableOnce = mutableSetOf<File>()
+
     /** How many of the next recovery passes fail (their roots cannot be read). */
     private var failRoots = 0
 
@@ -245,7 +272,7 @@ class WatchLossTest {
                 observers[dir] = onEvent
                 Stoppable {}
             },
-            stamp = stamp,
+            stamp = { f -> if (unreadableOnce.remove(f)) null else stamp(f) },
             quietMs = 1_000L,
         )
     }

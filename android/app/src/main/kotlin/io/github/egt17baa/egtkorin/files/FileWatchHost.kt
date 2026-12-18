@@ -237,6 +237,7 @@ class FileWatchHost(
         const val CAUSE_WATCHER = "watcher"
         const val CAUSE_REFUSED = "refused"
         const val CAUSE_DEBOUNCE = "debounce-overflow"
+        const val CAUSE_STAMP = "stamp-unreadable"
         const val CAUSE_BACKOFF = "backoff"
         const val CAUSE_OTHER = "other"
 
@@ -279,7 +280,14 @@ class FileWatchHost(
             lateinit var host: FileWatchHost
             // Past its cap the debouncer keeps no more files: a recovery scan finds them (audit D-2, C-5).
             val debouncer =
-                Debouncer(scope, quietMs, stamp, emit = { host.offer(it) }, onOverflow = { host.debounceOverflow() })
+                Debouncer(
+                    scope,
+                    quietMs,
+                    stamp,
+                    emit = { host.offer(it) },
+                    onOverflow = { host.debounceOverflow() },
+                    onLoss = { host.loss(CAUSE_STAMP) },
+                )
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
             val watcher =

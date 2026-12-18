@@ -14,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * The real reader of a path's [FileIdentity] (device, inode, size, mtime and ctime, see [FileIdentities.of]): `stat`
@@ -27,6 +29,16 @@ object FileStamps {
         } catch (_: ErrnoException) {
             null
         }
+
+    /** Whether [file] is there (not following a link): true, false (established gone), or null (cannot tell). */
+    fun exists(file: File): Boolean? {
+        val path = file.toPath()
+        return when {
+            Files.exists(path, LinkOption.NOFOLLOW_LINKS) -> true
+            Files.notExists(path, LinkOption.NOFOLLOW_LINKS) -> false
+            else -> null
+        }
+    }
 
     /** `fstat` of [fd] (debug trace only, row 8): null when it cannot be read. */
     fun readFd(fd: java.io.FileDescriptor): FileIdentity? =
@@ -43,10 +55,13 @@ object FileStamps {
  * ctime), [quietMs] apart, agree; every event starts its wait again (at most [MAX_RESTARTS] times, and a wait
  * reads at most [MAX_ROUNDS] times: a file written forever is handed on within [MAX_WAIT_MS], audit D-2). So a
  * file that is closed and opened again, or written in place with pauses (another app's writes may raise no event
- * through FUSE), is analysed once, when it is stable. A file that is gone or cannot be read ([stamp] null) is
- * dropped: the recovery scan and the periodic check find it if it comes back. Each file waits on its own, in
- * [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [emit] and [onOverflow] are contained.
+ * through FUSE), is analysed once, when it is stable. A file whose [stamp] cannot be read (null) is dropped: if it is
+ * established gone ([exists] false: a temporary name renamed away raises its own event) silently; if it is there, or
+ * that cannot be told, it is a loss ([onLoss], director decisions-7 §22.1), so a recovery scan finds it. Each file
+ * waits on its own, in [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [exists], [emit],
+ * [onOverflow] and [onLoss] are contained.
  */
+@Suppress("LongParameterList") // Each callback and each read of the file system is a seam for the tests.
 class Debouncer(
     private val scope: CoroutineScope,
     private val quietMs: Long = 3_000,
@@ -54,6 +69,8 @@ class Debouncer(
     private val emit: (File) -> Unit,
     private val maxWaiting: Int = MAX_WAITING,
     private val onOverflow: () -> Unit = {},
+    private val onLoss: () -> Unit = {},
+    private val exists: (File) -> Boolean? = FileStamps::exists,
 ) {
     /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
     private class Wait(
@@ -147,9 +164,14 @@ class Debouncer(
         contained("emit") { emit(file) }
     }
 
-    /** Debug trace only (row 8): a wait that ended with no stamp, so nothing was handed on. */
+    /**
+     * A wait that ended with no stamp, so nothing was handed on: a loss unless [file] is established gone (§22.1, W2).
+     */
     private fun gone(file: File) {
         if (TestHooks.TRACING) TestHooks.trace("rt8 deb gone path=${file.path}")
+        var there: Boolean? = null
+        contained("presence") { there = exists(file) }
+        if (there != false) contained("loss") { onLoss() }
     }
 
     private fun read(file: File): FileIdentity? {
