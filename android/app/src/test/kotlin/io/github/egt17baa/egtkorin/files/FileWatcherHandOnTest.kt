@@ -75,6 +75,132 @@ class FileWatcherHandOnTest {
     }
 
     /**
+     * Director decisions-7 §40.1 (R-108): a `CREATE` on a name that already has a file by what was heard, with no
+     * `DELETE` or `MOVED_FROM` since, is an arrival one file cannot explain: a loss (a recovery is asked for), judged
+     * at the event with no lookup. With an end heard between, it is a new file: no loss.
+     */
+    @Test
+    fun a_create_twice_on_one_name_with_no_end_between_is_a_loss() {
+        var overflows = 0
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                looks = quietLooks(),
+            )
+        w.start()
+
+        event(download, FileObserver.CREATE, "a.txt")
+        event(download, FileObserver.DELETE, "a.txt")
+        event(download, FileObserver.CREATE, "a.txt")
+        assertEquals("an end between: a new file", 0, overflows)
+
+        event(download, FileObserver.CREATE, "a.txt")
+        assertEquals("no end between: one file cannot explain it", 1, overflows)
+    }
+
+    /** The watch of [download] whose listing adds [extra] names (one that does not open: a non-UTF-8 name, §38.2). */
+    private class Listed(
+        val watcher: FileWatcher,
+        var extra: List<String>,
+        var overflows: Int = 0,
+    )
+
+    /** The gate's and the watch's clock in the listed-watch cases. */
+    private var clock = 1_000L
+
+    private fun listedWatch(extra: List<String>): Listed {
+        lateinit var l: Listed
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                onOverflow = { l.overflows++ },
+                listDir = { d ->
+                    d.listFiles()?.toList()?.plus(if (d == download) l.extra.map { File(d, it) } else emptyList())
+                },
+                elapsedMs = { clock },
+                looks = quietLooks { clock },
+            )
+        l = Listed(w, extra)
+        return l
+    }
+
+    /**
+     * §40.1 rule 2: a name a listing counted unread is settled only by a listing. A twin that then opens under that
+     * name (its `CREATE`, `MODIFY` and close heard) settles nothing: each event asks for a recovery, and the watch
+     * stays not complete until a listing finds the name once and it opens.
+     */
+    @Test
+    fun an_unread_name_then_a_twin_that_opens_is_not_complete_until_a_listing() {
+        val l = listedWatch(listOf("x-mangled"))
+        l.watcher.start()
+        assertTrue("unread at the walk", !l.watcher.live.value.complete)
+        l.overflows = 0
+
+        File(download, "x-mangled").writeText("clean twin")
+        event(download, FileObserver.CREATE, "x-mangled")
+        event(download, FileObserver.MODIFY, "x-mangled")
+        event(download, FileObserver.CLOSE_WRITE, "x-mangled")
+        assertEquals("each event on a doubtful name asks for a recovery", 3, l.overflows)
+        assertTrue("no event settles it", !l.watcher.live.value.complete)
+
+        clock += 1
+        l.watcher.refresh()
+        assertTrue("listed twice: still not complete", !l.watcher.live.value.complete)
+
+        l.extra = emptyList()
+        clock += 1
+        l.watcher.refresh()
+        assertTrue(
+            "listed once, but not looked at (its MODIFY is inside the quiet time): not settled, not complete",
+            !l.watcher.live.value.complete,
+        )
+
+        clock += LookGate.X_MS
+        l.watcher.refresh()
+        assertTrue("a listing finds it once and it opens: complete", l.watcher.live.value.complete)
+        l.overflows = 0
+        event(download, FileObserver.MODIFY, "x-mangled")
+        assertEquals("settled: an event is no loss", 0, l.overflows)
+    }
+
+    /**
+     * §40.1 rule 2: a heard `DELETE` on a name a listing counted unread (it may be the twin that went) settles nothing:
+     * it asks for a recovery, and the watch stays not complete until a listing without the unreadable entry.
+     */
+    @Test
+    fun an_unread_name_with_a_twin_deleted_is_not_complete_until_a_listing() {
+        val twin = File(download, "x-mangled").apply { writeText("clean twin") }
+        val l = listedWatch(listOf("x-mangled"))
+        l.watcher.start()
+        assertTrue("listed twice at the walk", !l.watcher.live.value.complete)
+        l.overflows = 0
+
+        twin.delete()
+        event(download, FileObserver.DELETE, "x-mangled")
+        assertEquals("a DELETE on a doubtful name asks for a recovery", 1, l.overflows)
+        assertTrue("no event settles it", !l.watcher.live.value.complete)
+
+        clock += 1
+        l.watcher.refresh()
+        assertTrue("the unreadable entry still listed", !l.watcher.live.value.complete)
+
+        l.extra = emptyList()
+        clock += 1
+        l.watcher.refresh()
+        assertTrue("a listing without it: complete", l.watcher.live.value.complete)
+        l.overflows = 0
+        event(download, FileObserver.CREATE, "x-mangled")
+        assertEquals("settled by that listing: an event is no loss", 0, l.overflows)
+    }
+
+    /**
      * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails, §26.6) is
      * not handed on; that is a loss, so a recovery is asked for, never silence.
      */

@@ -74,6 +74,8 @@ class FileWatchHost(
         }
         // Decisions-7 §31.2 (R-112): a batch the queue took and threw away unscanned is a loss, as a refused offer is.
         scope.launch { queue.losses.collect { loss(CAUSE_QUEUE_DROPPED) } }
+        // §40.1 (R-108): an arrival whose first look found the stored row's own file is a loss.
+        scope.launch { queue.unexplained.collect { loss(CAUSE_ARRIVAL) } }
         val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
         scope.launch {
@@ -260,6 +262,7 @@ class FileWatchHost(
         const val CAUSE_QUEUE_DROPPED = "queue-dropped"
         const val CAUSE_DEBOUNCE = "debounce-overflow"
         const val CAUSE_STAMP = "stamp-unreadable"
+        const val CAUSE_ARRIVAL = "arrival"
         const val CAUSE_BACKOFF = "backoff"
         const val CAUSE_OTHER = "other"
 

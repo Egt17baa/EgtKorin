@@ -576,15 +576,22 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §26.3, §38.2 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the
-     * shell into a watched folder while the watch runs, on the build made not debuggable (the debug build's CheckJNI
-     * abort is the platform's, §38.2). Logs this process's pid at its start and at its end (the script compares them,
-     * and looks for `JNI DETECTED ERROR`) and the name as the folder's listing gives it. Then, judged by the script
-     * while the name exists: «Tiempo real» never shown in the watch (`shown_watch`), after a manual full pass
-     * (`shown_full`; the pass must not end complete, `full_completed`), and with a clean file whose name equals the
-     * mangled one (`shown_twin`, after the 15-minute check); `shown_before` says the claim was shown before the name
-     * was written. Every emission of the Files tab's state is seen ([ShownLog]), not a poll, from [NONUTF8_GRACE_MS]
-     * after the write.
+     * Director decisions-7 §26.3, §38.2, §40.1 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by
+     * the shell into a watched folder while the watch runs, on the build made not debuggable (the debug build's
+     * CheckJNI abort is the platform's, §38.2). Logs this process's pid at its start and at its end (the script
+     * compares them, and looks for `JNI DETECTED ERROR`) and the name as the folder's listing gives it. Then, judged by
+     * the script while the name exists, «Tiempo real» never shown, every emission of the Files tab's state seen
+     * ([ShownLog]), not a poll:
+     * - **the twin there first** (`shown_twin_first`, [twinFirst]): a clean file named like the mangled name, stored
+     *   and under «Tiempo real» (`twin_first`, `shown_before_first`), then the unreadable file written; judged from
+     *   that write on, after [NONUTF8_GRACE_MS] (2X);
+     * - in the watch, no twin (`shown_watch`), from [NONUTF8_GRACE_MS] after the write; `shown_before` says the claim
+     *   was shown before it;
+     * - **the twin made after** (`shown_twin_after`): judged from the twin's creation on; then after the 15-minute
+     *   check too (`shown_twin`);
+     * - **the twin deleted while the unreadable file exists** (`shown_twin_deleted`, `left_after_delete`: the
+     *   entries of that name the listing still has), judged from the deletion on;
+     * - after a manual full pass (`shown_full`; the pass must not end complete, `full_completed`).
      */
     @Test
     fun nonutf8() =
@@ -595,54 +602,139 @@ class LookOracleTest {
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             log("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
             val state = home()
-            val before =
-                runCatching {
-                    E2e.waitUntil("«Tiempo real» before the name", NONUTF8_CLAIM_MS, POLL_MS) {
-                        RealtimeMatrixTest.Claim.of(state.value.files).shown
-                    }
-                }.isSuccess
-            val name = "${dir.path}/x-$(printf '\\377\\376').txt"
-            val said = shellScript("n=\"$name\"; echo x > \"${'$'}n\" && echo written").trim()
             val shown = ShownLog(state)
             try {
+                val first = twinFirst(dir, state, shown)
+                val before = claimShown(state)
+                val said = writeNonUtf8(dir)
                 // The watch's grace (its event, the debounce, X): what the claim says before it is not judged.
                 SystemClock.sleep(NONUTF8_GRACE_MS)
                 shown.since()
                 SystemClock.sleep(NONUTF8_WAIT_MS - NONUTF8_GRACE_MS)
                 val listed = dir.list().orEmpty().toList()
                 val watch = shown.since()
-                var full = "-"
-                var twin = "-"
-                var fullShown = false
-                var twinShown = false
-                if (said == "written") {
-                    full = yesNo(runBlocking { graph.fullScan.run(FullScanKind.MANUAL) }.completed)
-                    SystemClock.sleep(NONUTF8_JUDGE_MS)
-                    fullShown = shown.since()
-                    // §38.2: a clean file whose name equals the mangled one (File.list then gives that name twice).
-                    val mangled = listed.firstOrNull { it.startsWith("x-") }
-                    twin =
-                        mangled?.let { m ->
-                            runCatching { File(dir, m).writeText("clean\n") }.fold({ "written" }, { "failed" })
-                        } ?: "none"
-                    log("rt8 look periodic=${runBlocking { graph.periodicFileCheck() }}")
-                    SystemClock.sleep(NONUTF8_JUDGE_MS)
-                    twinShown = shown.since()
-                }
+                val twin = if (said == "written") twinAfter(dir, listed, shown) else TWIN_NOT_JUDGED
                 // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no
                 // evidence).
                 log(
                     "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
                         "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
+                        "twin_first=${first.twin} shown_before_first=${yesNo(first.before)} " +
+                        "shown_twin_first=${yesNo(first.shown)} " +
                         "shown_before=${yesNo(before)} grace_ms=$NONUTF8_GRACE_MS shown_watch=${yesNo(watch)} " +
-                        "full_completed=$full shown_full=${yesNo(fullShown)} twin=$twin " +
-                        "shown_twin=${yesNo(twinShown)} " +
+                        "$twin " +
                         "pid_end=${android.os.Process.myPid()}",
                 )
             } finally {
                 shown.stop()
             }
         }
+
+    /**
+     * Director decisions-7 §40.1, with the unreadable file in [dir] ([listed]: the folder as listed): the twin made
+     * after it, judged from its creation on, and after the 15-minute check too; the twin deleted while the unreadable
+     * file exists, judged from the deletion on; then a manual full pass (§38.2). The fields of the judged line.
+     */
+    private fun twinAfter(
+        dir: File,
+        listed: List<String>,
+        shown: ShownLog,
+    ): String {
+        // A clean file whose name equals the mangled one (File.list then gives that name twice).
+        val mangled = listed.firstOrNull { it.startsWith("x-") }
+        val twin =
+            mangled?.let { m ->
+                runCatching { File(dir, m).writeText("clean\n") }.fold({ "written" }, { "failed" })
+            } ?: "none"
+        SystemClock.sleep(NONUTF8_JUDGE_MS)
+        val twinAfter = shown.since()
+        log("rt8 look nonutf8 twin=$twin shown_twin_after=${yesNo(twinAfter)}")
+        log("rt8 look periodic=${runBlocking { graph.periodicFileCheck() }}")
+        SystemClock.sleep(NONUTF8_JUDGE_MS)
+        val twinPeriodic = shown.since()
+        val deleted = mangled != null && File(dir, mangled).delete()
+        SystemClock.sleep(NONUTF8_JUDGE_MS)
+        val twinDeleted = shown.since()
+        val left = dir.list().orEmpty().count { it == mangled }
+        val full = runBlocking { graph.fullScan.run(FullScanKind.MANUAL) }.completed
+        SystemClock.sleep(NONUTF8_JUDGE_MS)
+        val fullShown = shown.since()
+        return "twin=$twin shown_twin_after=${yesNo(twinAfter)} shown_twin=${yesNo(twinPeriodic)} " +
+            "twin_deleted=${yesNo(deleted)} left_after_delete=$left shown_twin_deleted=${yesNo(twinDeleted)} " +
+            "full_completed=${yesNo(full)} shown_full=${yesNo(fullShown)}"
+    }
+
+    /** The shell writes the file whose name is not UTF-8 into [dir]: `written`, or what it said (36 and later: no). */
+    private fun writeNonUtf8(dir: File): String =
+        shellScript("n=\"${dir.path}/$NONUTF8_NAME\"; echo x > \"${'$'}n\" && echo written").trim()
+
+    /** Whether «Tiempo real» is shown within [NONUTF8_CLAIM_MS]. */
+    private fun claimShown(state: StateFlow<HomeState>): Boolean =
+        runCatching {
+            E2e.waitUntil("«Tiempo real»", NONUTF8_CLAIM_MS, POLL_MS) {
+                RealtimeMatrixTest.Claim.of(state.value.files).shown
+            }
+        }.isSuccess
+
+    /** §40.1, the twin there first: [twin] says how far the setup got, [before] the claim before, [shown] after. */
+    private class TwinFirst(
+        val twin: String,
+        val before: Boolean = false,
+        val shown: Boolean = false,
+    )
+
+    /**
+     * Director decisions-7 §40.1, the twin there first, known by its stored row only (nobody heard it arrive): the
+     * mangled name is learned where nothing watches ([dir]'s `stage/deep`, below the watch's depth); a folder with a
+     * clean file of that name is made there and moved into [dir], so the watch hands the file on without having heard
+     * its `CREATE`; once its row is stored and «Tiempo real» shown, the shell writes the unreadable file beside it.
+     * Judged from that write on, after [NONUTF8_GRACE_MS]. Everything is removed afterwards (the next phases need the
+     * claim back). `twin_first`: `written`, or `none` (the shell cannot write such a name here: nothing to judge),
+     * `move_failed`, `not_watched`, `no_row`.
+     */
+    @Suppress("ReturnCount") // Each step of the setup that fails says which one, and nothing is judged.
+    private fun twinFirst(
+        dir: File,
+        state: StateFlow<HomeState>,
+        shown: ShownLog,
+    ): TwinFirst {
+        val deep = File(dir, "stage/deep").apply { mkdirs() }
+        val probe = writeNonUtf8(deep)
+        val mangled = deep.list().orEmpty().firstOrNull { it.startsWith("x-") }
+        shellScript("rm -f \"${deep.path}/$NONUTF8_NAME\"")
+        val made = File(deep, "tw")
+        val tw = File(dir, "tw")
+        try {
+            if (probe != "written" || mangled == null) return TwinFirst("none")
+            made.mkdirs()
+            File(made, mangled).writeText("clean\n")
+            if (!made.renameTo(tw)) return TwinFirst("move_failed")
+            val watched =
+                runCatching { E2e.waitUntil("$tw watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(tw) } }
+            if (watched.isFailure) return TwinFirst("not_watched")
+            val twin = File(tw, mangled).path
+            val stored =
+                runCatching {
+                    E2e.waitUntil("the twin's row", STEP_TIMEOUT_MS, POLL_MS) {
+                        runBlocking { graph.db.fileScans().under(tw.path) }.any { it.path == twin }
+                    }
+                }
+            if (stored.isFailure) return TwinFirst("no_row")
+            val before = claimShown(state)
+            shown.since()
+            val said = writeNonUtf8(tw)
+            SystemClock.sleep(NONUTF8_GRACE_MS)
+            shown.since()
+            SystemClock.sleep(NONUTF8_JUDGE_MS)
+            val twinFirst = shown.since()
+            log("rt8 look nonutf8 twin_first=$said listed=${tw.list().orEmpty().count { it == mangled }}")
+            return TwinFirst(said.ifEmpty { "-" }, before, twinFirst)
+        } finally {
+            shellScript("rm -f \"${tw.path}/$NONUTF8_NAME\"")
+            tw.deleteRecursively()
+            File(dir, "stage").deleteRecursively()
+        }
+    }
 
     /** Whether «Tiempo real» ([RealtimeMatrixTest.Claim]) was shown in any emission of [state] since the last ask. */
     private class ShownLog(
@@ -1094,6 +1186,14 @@ class LookOracleTest {
         const val IDLE_POLL_MS = 10_000L
         const val MAX_QUEUED = "/proc/sys/fs/inotify/max_queued_events"
 
+        /** The judged line's fields of [twinAfter] where the shell could not write the name: nothing judged. */
+        const val TWIN_NOT_JUDGED =
+            "twin=- shown_twin_after=no shown_twin=no twin_deleted=- left_after_delete=-1 shown_twin_deleted=no " +
+                "full_completed=- shown_full=no"
+
+        /** The file whose name is not UTF-8, as the shell writes it (bytes 0xFF 0xFE). */
+        const val NONUTF8_NAME = "x-$(printf '\\377\\376').txt"
+
         /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */
         const val NONUTF8_WAIT_MS = 30_000L
 
@@ -1103,7 +1203,7 @@ class LookOracleTest {
         /** §38.2: how long the claim is waited for before the name is written. */
         const val NONUTF8_CLAIM_MS = 120_000L
 
-        /** §38.2: how long each judged window lasts after the full pass and after the twin's 15-minute check. */
+        /** §38.2, §40.1: how long each judged window lasts (the twin's three, the check's and the full pass's). */
         const val NONUTF8_JUDGE_MS = 30_000L
         const val SETTLE_BOUND_MS = 1_200_000L
         const val IDLE_MS = 30_000L

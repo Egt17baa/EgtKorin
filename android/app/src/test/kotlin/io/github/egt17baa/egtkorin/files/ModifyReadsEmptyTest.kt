@@ -9,9 +9,12 @@ import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +133,7 @@ class ModifyReadsEmptyTest {
     private fun queue(
         written: (String) -> Boolean,
         looked: (String, Long) -> Unit,
+        firstLook: (String) -> Boolean = LookGate.process.arrivals::firstLook,
     ): FileScanQueue {
         val cutter = Cutter()
         return FileScanQueue(
@@ -145,7 +149,92 @@ class ModifyReadsEmptyTest {
             clock = { NOW },
             written = written,
             looked = looked,
+            firstLook = firstLook,
         )
+    }
+
+    /** §40.1: the queue told by [gate], its arrivals included. */
+    private fun twinQueue(gate: LookGate): FileScanQueue =
+        queue(gate::mayHaveBeenWritten, gate::read, gate.arrivals::firstLook)
+
+    /** How many times [q] said one file cannot explain an arrival ([FileScanQueue.unexplained]) while [block] ran. */
+    private fun unexplained(
+        q: FileScanQueue,
+        block: suspend () -> Unit,
+    ): Int =
+        runBlocking {
+            var n = 0
+            val seen = launch(start = CoroutineStart.UNDISPATCHED) { q.unexplained.collect { n++ } }
+            block()
+            yield()
+            seen.cancel()
+            n
+        }
+
+    /** §40.1: a twin's row, stored by a look before any event on its name. */
+    private fun twinRow(q: FileScanQueue): File {
+        val twin = File(root, "Download/x-twin.txt").apply { parentFile!!.mkdirs() }.apply { writeText("clean\n") }
+        val losses = unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) }
+        assertEquals("the twin's row is stored with no loss", 0, losses)
+        assertEquals(FileStatus.COMPLETE, runBlocking { results.get(twin.path) }?.status)
+        return twin
+    }
+
+    /**
+     * Director decisions-7 §40.1 (the reviewer's case): a twin's row, then `CREATE`, `MODIFY` and `CLOSE_WRITE` on its
+     * name, and the look finds the same stamp (the other entry, unreadable, is not what opens): one file cannot
+     * explain that arrival, a loss.
+     */
+    @Test
+    fun a_twin_row_then_create_modify_close_with_the_same_stamp_is_a_loss() {
+        val gate = quietLooks()
+        val q = twinQueue(gate)
+        val twin = twinRow(q)
+        gate.event(twin.path, LookGate.Seen.CREATED)
+        gate.event(twin.path, LookGate.Seen.MODIFIED)
+        gate.event(twin.path, LookGate.Seen.CLOSED)
+
+        assertEquals(1, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
+        val later = unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) }
+        assertEquals("used up: a later look is no new arrival", 0, later)
+    }
+
+    /** §40.1: the twin touched in the same instant (a new mtime and ctime, the same inode) is still a loss. */
+    @Test
+    fun the_twin_touched_in_the_same_instant_is_still_a_loss() {
+        val gate = quietLooks()
+        val q = twinQueue(gate)
+        val twin = twinRow(q)
+        gate.event(twin.path, LookGate.Seen.CREATED)
+        assertTrue(twin.setLastModified(twin.lastModified() - HOUR_MS))
+
+        assertEquals(1, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
+    }
+
+    /** §40.1: a rename over a file (`MOVED_TO`, another inode) is explained by one file: no loss. */
+    @Test
+    fun a_rename_over_a_file_with_a_new_inode_is_no_loss() {
+        val gate = quietLooks()
+        val q = twinQueue(gate)
+        val twin = twinRow(q)
+        val other = File(twin.parentFile, "other.tmp").apply { writeText("another file\n") }
+        java.nio.file.Files.move(other.toPath(), twin.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        gate.event(other.path, LookGate.Seen.ENDED)
+        gate.event(twin.path, LookGate.Seen.MOVED_IN)
+
+        assertEquals(0, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
+    }
+
+    /** §40.1: a `CREATE` after a heard `DELETE` may reuse the inode: one file explains it, no loss. */
+    @Test
+    fun a_create_after_a_heard_delete_is_no_loss_whatever_its_inode() {
+        val gate = quietLooks()
+        val q = twinQueue(gate)
+        val twin = twinRow(q)
+        gate.event(twin.path, LookGate.Seen.ENDED)
+        gate.event(twin.path, LookGate.Seen.CREATED)
+
+        assertEquals(0, unexplained(q) { q.scanPaths(listOf(twin.path), ScanCause.WATCH) })
     }
 
     private fun scan(f: File) = runBlocking { queue().scanPaths(listOf(f.path), ScanCause.WATCH) }

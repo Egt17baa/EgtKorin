@@ -617,7 +617,8 @@ observers_fact
 # nonutf8_probe BUILD (§26.3, §38.2, R-108): LookOracleTest#nonutf8 on the installed build (the not-debuggable one only:
 # the debug build's CheckJNI abort is the platform's, §38.2); EgtKorin's pid before and after, any `JNI DETECTED ERROR`,
 # how many `rt8 rs unread` lines name the folder (`unread=`), the trace's lines for the folder (`rt8 ev`, `deb gone`,
-# `host recovery`).
+# `host recovery`; §40.1: `rt8 arrival unexplained|settled` and `rt8 scan arrival-of-stored-file`, which rule saw the
+# twin). §40.1: the test judges the twin there first, made after and deleted while the unreadable file exists.
 nonutf8_probe() {
   local text trace dir pid_before pid_after jni left unread
   left="$(left_s "${case_s[nonutf8]}")"
@@ -646,7 +647,7 @@ nonutf8_probe() {
     | tr -d '\r')" | tee -a "$look_file"
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
   if [ -n "$dir" ]; then
-    { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|deb gone|host recovery|rs unread|watch offer).*' || true; } \
+    { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|arrival|scan arrival-of-stored-file|deb gone|host recovery|rs unread|watch offer).*' || true; } \
       | sed "s/^/build=$1 /" >> "$look_file"
     { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
     adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
@@ -718,7 +719,7 @@ declare -A names=(
   [dropper-late]="dropper: kept open empty past X, then EICAR written, never closed; held or detected within Q + 10 s (§33.1)"
   [dropper-append]="dropper: part of EICAR read, the rest appended, never closed; held or detected within Q + 10 s (§33.1)"
   [held-empty]="a file held open and empty for 4 s in a folder older than X, then EICAR written: no look before its first MODIFY; held or detected within Q + 10 s (§38.3)"
-  [nonutf8-nd]="a non-UTF-8 file name in a watched folder, the build made not debuggable: same pid, no JNI error, unread and never «Tiempo real» while it exists, also after a full pass and with a clean twin (§26.3, §38.2)"
+  [nonutf8-nd]="a non-UTF-8 file name in a watched folder, the build made not debuggable: same pid, no JNI error, unread and never «Tiempo real» while it exists, also after a full pass and with a clean twin there first, made after and deleted (§26.3, §38.2, §40.1)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
   [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
   [premise-direct]="closes whose look read bytes with no MODIFY and no gap: 0, direct writes (T2's case; §35.1)"

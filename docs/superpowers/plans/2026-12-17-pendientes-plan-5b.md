@@ -295,9 +295,20 @@ ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser 
 nombre no es UTF-8 válido no se lee: ninguna lista de Java da sus bytes (`File.list` da otro nombre de apariencia
 válida y el flujo de directorio da U+FFFD), y abrir el nombre listado no llega al archivo. EgtKorin lo cuenta como
 «no leído» en cada listado (las recuperaciones, la comprobación de cada 15 minutos, los recorridos de la vigilancia y
-la pasada completa), nunca como «ya no está» ni como completo; deja de contar solo con un `DELETE` o `MOVED_FROM`
-oído o un listado posterior de su carpeta sin él. Dos entradas con el mismo nombre en un listado cuentan un «no
-leído». Mientras exista, Archivos lee parcial y no muestra «Tiempo real», y cualquier app puede provocarlo. En
+la pasada completa), nunca como «ya no está» ni como completo. Dos entradas con el mismo nombre en un listado cuentan
+un «no leído». **Acotado por decisiones-7 §40.1 (el gemelo):** un nombre contado «no leído» o duplicado solo lo
+resuelve un listado de su carpeta que empezó después (una sola entrada que se abre, o ninguna); ningún evento lo
+resuelve, tampoco un `DELETE` o `MOVED_FROM` oído (puede ser el gemelo el que se fue), y cualquier evento sobre ese
+nombre pide una recuperación. La prueba «`DELETE` o `MOVED_FROM` oído» de §38.2 vale solo para un nombre que no está
+contado así. Una llegada que un solo archivo no explica es una pérdida y lanza una recuperación: un `CREATE` sobre un
+nombre que, por lo oído, ya tiene archivo (sin `DELETE` ni `MOVED_FROM` desde entonces), o un `CREATE` o `MOVED_TO`
+cuya primera mirada encuentra el archivo que la fila guardada ya describe (mismo dispositivo e inodo). **Residual
+declarado:** una app que trae el archivo ilegible con un renombrado y sustituye su propio gemelo en el mismo instante
+no deja contradicción; «Tiempo real» puede seguir mostrado hasta el siguiente listado (15 minutos como máximo). Solo
+Android 14/15, y ningún archivo se da por limpio por ello. Lo mismo vale para un gemelo que nadie oyó crear y que aún
+no tiene fila (no hay con qué comparar la primera mirada), y para un nombre oído que sale de la memoria acotada
+(4 096 nombres) antes de que llegue su gemelo y que tampoco tiene fila.
+Mientras exista, Archivos lee parcial y no muestra «Tiempo real», y cualquier app puede provocarlo. En
 Android 16 y posteriores el montaje rechaza crear ese nombre. Leer esos archivos por sus bytes (nativo) sigue siendo
 una puerta de publicación del Plan 6, con un texto que nombre la carpeta. La compilación de depuración no puede
 usarse en un móvil 14/15 con ese nombre en una carpeta vigilada: CheckJNI aborta en el hilo de `FileObserver` del
@@ -318,5 +329,5 @@ fila `held-empty` de la matriz). Va con los demás límites al titular en el cie
 | RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | decisiones-7 §36.4 (m-2) | titular: en el cierre del 5b, con los demás límites |
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3, §39 m-2 | titular: en el cierre del 5b, con los demás límites |
-| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6 | decisiones-7 §38.2 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
+| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6. `files/Arrivals.kt` (§40.1): un nombre contado así solo lo resuelve un listado; residual: renombrado del ilegible con su gemelo sustituido en el mismo instante, «Tiempo real» hasta el siguiente listado (≤ 15 min) | decisiones-7 §38.2, §40.1 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
 | RT-L6 | Límite declarado — `files/FileWatcher.kt` (`queueNewFolder`, `newFolder`, `deferred`): un archivo creado en una carpeta nueva antes de que empiece su observador y escrito por primera vez más de 3 s después se mira una vez vacío; en una carpeta vigilada y con más de X no hay mirada antes de su primer `MODIFY` (fila `held-empty`) | decisiones-7 §38.3 (a) | titular: en el cierre del 5b, con los demás límites |

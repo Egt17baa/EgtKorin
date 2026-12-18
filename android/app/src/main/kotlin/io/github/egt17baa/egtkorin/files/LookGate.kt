@@ -200,13 +200,18 @@ class LookGate(
         return if (changed != null && changed <= wallMs() - xMs) listedAtMs else listedAtMs + xMs
     }
 
+    /** §40.1 (R-108, the twin): the arrivals heard and the names a listing doubted ([Arrivals]). */
+    val arrivals = Arrivals(elapsedMs)
+
     /**
-     * An event on [path], and what it tells of the file ([seen], §33.1). Nothing is looked up.
+     * An event on [path], and what it tells of the file ([seen], §33.1). Nothing is looked up. True when one file
+     * cannot explain it ([Arrivals.heard], §40.1): the caller counts a loss.
      */
     fun event(
         path: String,
         seen: Seen = Seen.OTHER,
-    ) {
+    ): Boolean {
+        val unexplained = arrivals.heard(path, seen)
         synchronized(opened) {
             when (seen) {
                 Seen.CREATED -> created(path)
@@ -217,7 +222,7 @@ class LookGate(
                 Seen.OTHER -> Unit
             }
         }
-        val folder = File(path).parent ?: return
+        val folder = File(path).parent ?: return unexplained
         synchronized(folderEvents) {
             folderEvents.remove(folder)
             folderEvents[folder] = elapsedMs()
@@ -228,6 +233,7 @@ class LookGate(
                 if (at != null && elapsedMs() - at < xMs) everyFolderAt = maxOf(everyFolderAt ?: at, at)
             }
         }
+        return unexplained
     }
 
     // Under the lock of [opened]: a CREATE; the oldest name past the bound is forgotten, counted and traced (m-1).
@@ -467,6 +473,8 @@ class LookGate(
                 (gone(it.key) && it.value.heardMs < sinceMs) || (goneUnder(it.key) && it.value.gapMs < sinceMs)
             }
         }
+        // §40.1: a doubtful name the listing does not have is settled (none there).
+        arrivals.listed(folder, present, sinceMs)
     }
 
     /** §29.3: a change EgtKorin heard of that names no folder (a MediaStore change); every folder waits X after it. */

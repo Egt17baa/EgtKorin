@@ -320,7 +320,8 @@ class Debouncer(
 
     /**
      * A wait that ended with no stamp, so nothing was handed on: a loss unless the kernel said [file] went after its
-     * last write event (§22.1 W2, §26.2).
+     * last write event (§22.1 W2, §26.2). §40.1 narrows that proof: on a name a listing counted unread or duplicate
+     * the heard `DELETE` or `MOVED_FROM` is itself a loss, which the watch counts at the event ([Arrivals.heard]).
      */
     private fun gone(
         file: File,

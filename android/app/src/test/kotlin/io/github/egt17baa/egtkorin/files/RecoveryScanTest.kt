@@ -49,6 +49,9 @@ class RecoveryScanTest {
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
 
+    /** The gate every pass of a test shares (§40.1: a doubt outlives a pass); null: a new quiet one per pass. */
+    private var gate: LookGate? = null
+
     @Before
     fun setUp() {
         download = tmp.newFolder("storage", "Download")
@@ -74,7 +77,7 @@ class RecoveryScanTest {
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
             entry = { f -> entries[f] ?: FileStamps.entry(f) },
-            looks = quietLooks(),
+            looks = gate ?: quietLooks(),
         )
 
     private fun file(
@@ -383,6 +386,51 @@ class RecoveryScanTest {
 
         extraNames[download] = listOf("unaddressable.apk", "unaddressable.apk")
         assertEquals("two equal names that do not open: one unread", 1, run().unread)
+    }
+
+    /**
+     * Director decisions-7 §40.1 rule 2: a name a listing counted unread or duplicate is settled only by a listing that
+     * finds it once and opens it, or does not find it. A later pass that lists it once but may not look it up (a
+     * `MODIFY` inside the quiet time) settles nothing: it still counts unread. Then one that looks and opens it does.
+     */
+    @Test
+    fun a_doubted_name_listed_once_and_not_looked_at_is_still_unread() {
+        var now = 1_000L
+        val looks = quietLooks { now }
+        gate = looks
+        val real = file("real.apk")
+        extraNames[download] = listOf("real.apk")
+        assertEquals("listed twice", 1, run().unread)
+        assertTrue("the entry that opens does not settle a name listed twice", looks.arrivals.doubtful(real.path))
+
+        extraNames.clear()
+        now += 1
+        looks.event(real.path, LookGate.Seen.MODIFIED)
+        assertEquals("listed once, not looked at: not settled", 1, run().unread)
+        assertTrue(TestHooks.traced("rt8 rs unread type=DOUBTED path=${real.path}"))
+
+        now += LookGate.X_MS
+        assertEquals("listed once, and it opened", 0, run().unread)
+        now += 1
+        looks.event(real.path, LookGate.Seen.MODIFIED)
+        assertEquals("settled: not looked at is no longer unread", 0, run().unread)
+    }
+
+    /** §40.1 rule 2: a later listing without the name settles it (none there). */
+    @Test
+    fun a_doubted_name_a_later_listing_lacks_is_settled() {
+        var now = 1_000L
+        val looks = quietLooks { now }
+        gate = looks
+        extraNames[download] = listOf("unaddressable.apk")
+        assertEquals(1, run().unread)
+        val path = File(download, "unaddressable.apk").path
+        assertTrue(looks.arrivals.doubtful(path))
+
+        extraNames.clear()
+        now += 1
+        assertEquals(0, run().unread)
+        assertTrue("a listing without it", !looks.arrivals.doubtful(path))
     }
 
     /**

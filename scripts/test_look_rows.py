@@ -19,7 +19,9 @@ OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_
 NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 crashed=no junit=ok "
            "checkjni=1/1")
 JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078002ddbbadfb400780074 alive=yes "
-          "shown_before=yes grace_ms=6000 shown_watch=no full_completed=no shown_full=no twin=written shown_twin=no "
+          "twin_first=written shown_before_first=yes shown_twin_first=no "
+          "shown_before=yes grace_ms=6000 shown_watch=no twin=written shown_twin_after=no shown_twin=no "
+          "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=no shown_full=no "
           "pid_end=411")
 
 HELD_EMPTY = "rt8 look held_empty looks_before_modify=0 modify_seen=yes create_heard=yes"
@@ -500,6 +502,66 @@ class NonUtf8Test(unittest.TestCase):
         r = self._nd(all_green().replace(self.ND, self.ND.replace("unread=4", "unread=0")))
         self.assertEqual(("fail", "unread=0"), (r.result, r.reason))
         self.assertEqual("fail", self._nd(all_green().replace(JUDGED, "")).result)
+
+    def test_the_twin_is_judged_first_after_and_deleted_from_the_moments_the_director_set(self):
+        """§40.1 (the twin): never «Tiempo real» while the unreadable file exists, with a twin that was there first
+        (judged from the file's write on, after the 2X grace; the claim shown before, else not judged), with a twin
+        made after (from its creation on) and with the twin deleted while the file exists."""
+        self.assertEqual("pass", self._nd(all_green()).result)
+        for field, bad in (("shown_twin_first=no", "shown_twin_first=yes"),
+                           ("shown_twin_after=no", "shown_twin_after=yes"),
+                           ("shown_twin_deleted=no", "shown_twin_deleted=yes"),
+                           ("twin_first=written", "twin_first=move_failed"),
+                           ("twin_first=written", "twin_first=no_row"),
+                           ("shown_before_first=yes", "shown_before_first=no"),
+                           ("twin_deleted=yes", "twin_deleted=no"),
+                           ("left_after_delete=1", "left_after_delete=0")):
+            r = self._nd(all_green().replace(JUDGED, JUDGED.replace(field, bad)))
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn(bad.split("=")[0], r.reason)
+        # A run of the older test (none of the new fields) is not judged green.
+        older = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078002ddbbadfb400780074 "
+                 "alive=yes shown_before=yes grace_ms=6000 shown_watch=no full_completed=no shown_full=no "
+                 "twin=written shown_twin=no pid_end=411")
+        r = self._nd(all_green().replace(JUDGED, older))
+        self.assertEqual("fail", r.result)
+        for key in ("shown_twin_first", "shown_twin_after", "shown_twin_deleted"):
+            self.assertIn(key, r.reason)
+
+    def test_the_test_judges_the_twin_from_the_moments_the_director_set(self):
+        """§40.1, read in the instrumented test: the twin-first window opens at the unreadable file's write (the
+        grace discarded), the twin-after window at the twin's creation and the deleted window at its deletion, with no
+        15-minute check asked for before any of them is read."""
+        test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
+                "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
+        body = test[test.index("    fun nonutf8() ="):test.index("    /** Whether «Tiempo real» ([RealtimeMatrixTest.Claim])")]
+        for key in ("shown_twin_first=", "shown_twin_after=", "shown_twin_deleted=", "shown_before_first=",
+                    "twin_first=", "twin_deleted=", "left_after_delete="):
+            self.assertIn(key, body, key)
+        self.assertEqual(1, body.count("graph.periodicFileCheck()"))
+        order = [body.index(step) for step in (
+            "val first = twinFirst(dir, state, shown)",      # the twin there first, before any unreadable file
+            "val said = writeNonUtf8(dir)",
+            "twinAfter(dir, listed, shown)",
+            'File(dir, m).writeText("clean\\n")',             # the twin made after
+            "val twinAfter = shown.since()",                 # read before any 15-minute check
+            "graph.periodicFileCheck()",
+            "File(dir, mangled).delete()",                   # the twin deleted while the file exists
+            "val twinDeleted = shown.since()",
+            "graph.fullScan.run(FullScanKind.MANUAL)",
+        )]
+        self.assertEqual(sorted(order), order)
+        # Twin first: the claim is waited for, the file written, the grace discarded, then the window read.
+        first = body[body.index("    private fun twinFirst("):]
+        self.assertLess(body.index("val full = runBlocking"), body.index("    private fun twinFirst("))
+        steps = [first.index(step) for step in (
+            "val before = claimShown(state)", "val said = writeNonUtf8(tw)", "SystemClock.sleep(NONUTF8_GRACE_MS)",
+            "shown.since()\n            SystemClock.sleep(NONUTF8_JUDGE_MS)", "val twinFirst = shown.since()")]
+        self.assertEqual(sorted(steps), steps)
+        self.assertNotIn("periodicFileCheck", first)
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("rt8 (ev|arrival|scan arrival-of-stored-file|deb gone|host recovery|rs unread|watch offer)",
+                      script)
 
     def test_where_the_shell_cannot_write_the_name_there_is_nothing_to_judge(self):
         """36 and later: the mount refuses the name (`shell=-`)."""

@@ -246,7 +246,10 @@ def _nonutf8(text, build):
 def _nonutf8_unread(text, build, probe):
     """§38.2 (R-108): where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
     never shown while it exists: in the watch, after a manual full pass (which must not end complete) and with a clean
-    file named like the mangled one. Where the shell could not write it (36 and later), nothing to judge."""
+    file named like the mangled one. §40.1, the twin: there first (judged from the unreadable file's write on, after
+    the 2X grace; the twin stored and the claim shown before, else not judged), made after (from its creation on, and
+    after the 15-minute check) and deleted while the unreadable file exists (one entry left). Where the shell could
+    not write the name (36 and later), nothing to judge."""
     lines = [ln for ln in _lines(text, f"build={build} rt8 look nonutf8 shell=")]
     if not lines:
         return False, "no judged line (rt8 look nonutf8 shell=…)"
@@ -254,18 +257,21 @@ def _nonutf8_unread(text, build, probe):
     if _field("shell", judged) != "written":
         return True, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
     problems = []
-    if _field("shown_before", judged) != "yes":
-        problems.append("not judged: «Tiempo real» not shown before the name was written (shown_before=no)")
+    for key in ("shown_before", "shown_before_first"):
+        if _field(key, judged) != "yes":
+            problems.append(f"not judged: «Tiempo real» not shown before the name was written ({key}="
+                            f"{_field(key, judged)})")
     unread = _field("unread", probe)
     if not (unread and unread.isdigit() and int(unread) >= 1):
         problems.append(f"unread={unread}")
-    for key in ("shown_watch", "shown_full", "shown_twin"):
+    for key in ("shown_twin_first", "shown_watch", "shown_twin_after", "shown_twin", "shown_twin_deleted",
+                "shown_full"):
         if _field(key, judged) != "no":
             problems.append(f"{key}={_field(key, judged)}")
-    if _field("full_completed", judged) != "no":
-        problems.append(f"full_completed={_field('full_completed', judged)}")
-    if _field("twin", judged) != "written":
-        problems.append(f"twin={_field('twin', judged)}")
+    for key, good in (("full_completed", "no"), ("twin", "written"), ("twin_first", "written"),
+                      ("twin_deleted", "yes"), ("left_after_delete", "1")):
+        if _field(key, judged) != good:
+            problems.append(f"{key}={_field(key, judged)}")
     return not problems, " ".join(problems)
 
 

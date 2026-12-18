@@ -49,6 +49,9 @@ class WatchLossTest {
 
     /** What the queue says it threw away after taking it (decisions-7 §31.2, R-112). */
     private val queueLosses = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** What the queue says one file cannot explain (decisions-7 §40.1, R-108: an arrival that found the twin's row). */
+    private val queueUnexplained = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     private lateinit var host: FileWatchHost
     private val stamp: (File) -> FileIdentity? = { f ->
         if (f.isFile && f !in neverStamps) FakeQuarantineFs.identityOf(f) else null
@@ -172,6 +175,30 @@ class WatchLossTest {
             advanceTimeBy(60_000)
             runCurrent()
             assertTrue("the recovery offered the thrown-away file: $offered", thrown.path in offered)
+            assertTrue("«Tiempo real» comes back after the recovery", host.changes.first().claims())
+            host.stop()
+        }
+
+    /**
+     * Director decisions-7 §40.1 (R-108, the twin): an arrival whose first look found the file the stored row already
+     * describes, which the queue reports, is a loss: never «Tiempo real» until a recovery (whose listing shows the
+     * duplicate) that started after it ended.
+     */
+    @Test
+    fun an_arrival_the_queue_found_already_stored_is_a_loss_until_a_recovery() =
+        runTest {
+            host = started()
+            assertTrue("steady state: ${host.changes.first()}", host.changes.first().claims())
+            val before = pass
+
+            queueUnexplained.emit(Unit)
+            runCurrent()
+            val after = host.changes.first()
+            assertFalse("an unexplained arrival left «Tiempo real»: $after", after.claims())
+
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue("a recovery listed the folder", pass > before)
             assertTrue("«Tiempo real» comes back after the recovery", host.changes.first().claims())
             host.stop()
         }
@@ -457,6 +484,8 @@ class WatchLossTest {
                     override fun offer(path: String): Boolean = true.also { offered += path }
 
                     override val losses: Flow<Unit> get() = queueLosses
+
+                    override val unexplained: Flow<Unit> get() = queueUnexplained
                 },
             recovery = { offers ->
                 RecoveryScan(

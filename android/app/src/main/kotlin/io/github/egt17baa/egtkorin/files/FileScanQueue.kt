@@ -150,6 +150,8 @@ class FileScanQueue(
     private val written: (String) -> Boolean = LookGate.process::mayHaveBeenWritten,
     /** §35.1: each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
     private val looked: (String, Long) -> Unit = LookGate.process::read,
+    /** §40.1: the first look at a path since its arrival ([Arrivals.firstLook]); the process's gate in the app. */
+    private val firstLook: (String) -> Boolean = LookGate.process.arrivals::firstLook,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -177,6 +179,16 @@ class FileScanQueue(
      * No replay: a watch that starts later runs its own start recovery.
      */
     override val losses: Flow<Unit> = lossState.asSharedFlow()
+
+    private val unexplainedState =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * Director decisions-7 §40.1 (R-108, the twin): a `CREATE` or `MOVED_TO` whose first look found the file the stored
+     * row already describes (same device and inode, no end heard before it): one file cannot explain that arrival, so
+     * the running watch counts a loss and its recovery lists the folder. No replay.
+     */
+    override val unexplained: Flow<Unit> = unexplainedState.asSharedFlow()
     private var draining = false
     private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -622,6 +634,7 @@ class FileScanQueue(
             return notOpened(pass, path, previous)
         }
         return file.use {
+            arrival(path, previous, it.identity)
             if (previous != null && emulated(path) && unchanged(pass, previous, it.identity)) {
                 if (TestHooks.TRACING) TestHooks.trace("rt8 scan unchanged id=${it.identity.traced()} path=$path")
                 Outcome.UNCHANGED
@@ -1177,6 +1190,22 @@ class FileScanQueue(
         }
 
     // --- What is not scanned again ---
+
+    /**
+     * §40.1: the first look at [path] since a `CREATE` or `MOVED_TO` with no end heard before it found the file
+     * [previous] already describes (same device and inode; the ctime is not required, so a touch of the twin does not
+     * hide it): that arrival was of another entry with the same name, a loss ([unexplained]).
+     */
+    private fun arrival(
+        path: String,
+        previous: FileScanResultEntity?,
+        identity: FileIdentity?,
+    ) {
+        if (!firstLook(path) || previous == null || identity == null) return
+        if (previous.dev != identity.dev || previous.ino != identity.ino) return
+        if (TestHooks.TRACING) TestHooks.trace("rt8 scan arrival-of-stored-file path=$path")
+        unexplainedState.tryEmit(Unit)
+    }
 
     /** Whether [row] still holds for the file opened with [identity] (see the class's «Unchanged»). */
     private suspend fun unchanged(

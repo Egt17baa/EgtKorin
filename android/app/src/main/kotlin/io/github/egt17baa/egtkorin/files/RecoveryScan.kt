@@ -29,6 +29,12 @@ fun interface FileOffers {
 
     /** Paths taken by [offer] and then thrown away unscanned (decisions-7 §31.2, R-112): each is a loss. */
     val losses: Flow<Unit> get() = emptyFlow()
+
+    /**
+     * Director decisions-7 §40.1 (R-108): an arrival whose first look found the file the stored row already describes
+     * (one file cannot explain it): each is a loss.
+     */
+    val unexplained: Flow<Unit> get() = emptyFlow()
 }
 
 /**
@@ -210,6 +216,7 @@ class RecoveryScan(
         val again by lazy { contained("list") { listDir(dir) } }
         val listing = listed(dir)
         val names = listing.orEmpty()
+        val started = listingStarts[dir]
         noteListed(dir, listing)
         awaitLook(dir)
         // Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of
@@ -225,7 +232,10 @@ class RecoveryScan(
             if (duplicate) unknown += unread(f, DUPLICATE)
             // §33.1, §35.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and
             // never written nor closed (empty by the kernel's word), is not looked up.
-            if (!looks.mayLookAgain(f.path, periodic)) continue
+            if (!looks.mayLookAgain(f.path, periodic)) {
+                unknown += notLookedAt(f, duplicate)
+                continue
+            }
             // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
             // looks is gone.
@@ -233,6 +243,7 @@ class RecoveryScan(
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
             // §35.2: the 15-minute check's one look settles an unvouched name (read empty: unwritten again).
             if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
+            settleOpened(f, looked.type, started)
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
 
@@ -245,6 +256,29 @@ class RecoveryScan(
             }
         }
         return Triple(dirs, others, unknown)
+    }
+
+    /**
+     * §40.1 rule 2: a name this listing has once and does not look up (the gate holds the lookup back). If a listing
+     * doubted it, it is not settled: still unread (1); else nothing (0). A [duplicate] counted its one unread already.
+     */
+    private fun notLookedAt(
+        file: File,
+        duplicate: Boolean,
+    ): Int = if (!duplicate && looks.arrivals.doubtful(file.path)) unread(file, DOUBTED) else 0
+
+    /**
+     * §40.1: a name listed once that opened (of [type]) settles a doubt raised before its listing started
+     * ([listedAtMs]; only a listing settles one, and a listing whose start is not known settles nothing). A name
+     * listed twice is never settled: [Arrivals.settle] is asked after this listing doubted it, so it refuses.
+     */
+    private fun settleOpened(
+        file: File,
+        type: EntryType,
+        listedAtMs: Long?,
+    ) {
+        if (listedAtMs == null || type == EntryType.UNKNOWN || type == EntryType.GONE) return
+        looks.arrivals.settle(file.path, listedAtMs)
     }
 
     /**
@@ -283,7 +317,8 @@ class RecoveryScan(
     /**
      * A listed name that did not open (decisions-7 §24.3, §38.2): of unknown type, unread; gone to `lstat`, its folder
      * listed once more ([again], once per folder pass; null: that listing failed): still listed there, or that listing
-     * failed, unread; no longer listed, gone (0). Never gone without that proof.
+     * failed, unread; no longer listed, gone (0). Never gone without that proof. §40.1 narrows §38.2: once counted
+     * unread ([unread] doubts it), the name is settled only by a listing, never by a heard `DELETE` or `MOVED_FROM`.
      */
     private fun unopened(
         file: File,
@@ -291,12 +326,14 @@ class RecoveryScan(
         again: () -> List<String>?,
     ): Int = if (type == EntryType.GONE && again()?.contains(file.name) == false) 0 else unread(file, type)
 
-    /** [unread] with its reason as traced: a type, or [DUPLICATE] (a name listed twice, §38.2). */
+    /** [unread] with its reason as traced: a type, [DUPLICATE] (a name listed twice, §38.2) or [DOUBTED]. */
     private fun unread(
         file: File,
         type: String,
     ): Int {
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs unread type=$type path=${file.path}")
+        // §40.1: doubtful until a listing of its folder settles it; any event on it is a loss meanwhile.
+        looks.arrivals.doubt(file.path)
         return 1
     }
 
@@ -448,6 +485,9 @@ class RecoveryScan(
     private companion object {
         /** The trace reason of a name listed twice in one listing (§38.2). */
         const val DUPLICATE = "DUPLICATE"
+
+        /** As traced: a name a listing doubted, listed once by this pass and not looked up (§40.1 rule 2). */
+        const val DOUBTED = "DOUBTED"
     }
 }
 

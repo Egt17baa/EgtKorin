@@ -112,7 +112,8 @@ class FileWatcherTest {
             )
         w.start()
 
-        repeat(100) { event(download, FileObserver.CLOSE_WRITE, "f$it.bin") }
+        // Other names than the burst's: a CREATE on a name heard closed, no end between, is a loss of its own (§40.1).
+        repeat(100) { event(download, FileObserver.CLOSE_WRITE, "closed$it.bin") }
         assertEquals(0, overflows)
 
         repeat(FileWatcher.BURST_EVENTS) { event(download, FileObserver.CREATE, "f$it.bin") }

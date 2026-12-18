@@ -326,14 +326,20 @@ class FileWatcher(
         var i = 0
         while (i < out.size) {
             val (dir, depth) = out[i++]
+            // §40.1: taken before the folder is read; only a listing that started after a doubt settles it.
+            val listedAt = looks.now()
             val entries = (if (depth < root.maxDepth) listed(dir) else null) ?: continue
-            // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names).
-            if (entries.size > entries.distinct().size) synchronized(lock) { drop() }
+            // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names);
+            // §40.1: doubtful until a listing settles it.
+            val twice = duplicates(entries)
+            if (twice.isNotEmpty()) synchronized(lock) { drop() }
             val (known, committed) =
                 synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
             val wait = waitFor(dir)
             // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
-            if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
+            if (wait > 0 && committed) {
+                defer(dir, wait) { typeLater(root, dir, depth, Names(entries - known.toSet(), listedAt), false) }
+            }
             val subfolders =
                 if (wait > 0) {
                     known
@@ -344,7 +350,8 @@ class FileWatcher(
                             .filter(::mayLook)
                             .associateWith(::type)
                             .also { typed += entries }
-                    if (unread(dir, types)) synchronized(lock) { drop() }
+                    val again = lazy { listed(dir)?.map { it.name } }
+                    if (unread(dir, Names(entries, listedAt), types, twice, again)) synchronized(lock) { drop() }
                     types.filterValues { it == EntryType.FOLDER }.keys
                 }
             subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
@@ -413,16 +420,18 @@ class FileWatcher(
         root: WatchedRoot,
         dir: File,
         depth: Int,
-        names: List<File>,
+        listing: Names,
         handOn: Boolean,
         checked: Boolean = false,
     ) {
         if (!checked && !isFolder(dir)) return
-        // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names).
-        val twice = names.size > names.distinct().size
+        // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names);
+        // §40.1: doubtful until a listing settles it.
+        val doubled = duplicates(listing.names)
+        val twice = doubled.isNotEmpty()
         // §25.3.3 (review I-1 of the look round): a name read empty and open, no event since, is a file the periodic
         // check reads; no walk looks it up again.
-        val names = names.distinct().filter(::mayLook)
+        val names = listing.names.distinct().filter(::mayLook)
         val types = names.associateWith { type(it) }
         if (depth < root.maxDepth) {
             names
@@ -430,9 +439,13 @@ class FileWatcher(
                 .filter { synchronized(lock) { it !in watched && it !in overflow } }
                 .forEach { queueNewFolder(root, it, depth + 1) }
         }
+        // The proof listing («listed and then not there»), once for this step, only if some name needs it.
+        val again = lazy { listed(dir)?.map { it.name } }
+        // §38.2: a name of a walked folder that does not open is unread, never gone; §40.1: it is doubted.
+        val unread = unread(dir, listing, types, doubled, again)
         if (!handOn) {
-            // §38.2: a name of a walked folder that does not open is unread, never gone: no complete watch.
-            if (twice || unread(dir, types)) synchronized(lock) { drop() }
+            // No complete watch.
+            if (twice || unread) synchronized(lock) { drop() }
             return
         }
         val others = names.filter { types[it] != EntryType.FOLDER }
@@ -442,7 +455,7 @@ class FileWatcher(
                     (types[it] == EntryType.LINK && readOr(false) { it.isFile })
             }
         val left = handOnFiles(files, MAX_HAND_ON)
-        if (left < 0 || twice || unsure(dir, others.filterNot { it in files }, types)) {
+        if (left < 0 || twice || unsure(others.filterNot { it in files }, types, again)) {
             contained("overflow") { onOverflow() }
         }
     }
@@ -450,17 +463,51 @@ class FileWatcher(
     /**
      * Director decisions-7 §38.2 (R-108): whether some of [dir]'s names a walk typed ([types]) could not be opened and
      * are not established gone: of unknown type, or gone to `lstat` and still listed when [dir] is listed once more
-     * (once per folder, only if some name needs it), or when that listing fails. Such a name is unread, never gone.
+     * ([again]: once per folder, only if some name needs it), or when that listing fails. Such a name is unread, never
+     * gone. §40.1: it is doubted ([Arrivals.doubt]), as the names listed twice ([twice]) are; any other typed name
+     * that opened is settled, when doubted before its [listing] started ([Arrivals.settle]); and a doubted name the
+     * listing has that was not typed (the gate held the lookup back) is not settled, so it is unread too.
      */
     private fun unread(
         dir: File,
+        listing: Names,
         types: Map<File, EntryType>,
+        twice: Set<File>,
+        again: Lazy<List<String>?>,
     ): Boolean {
-        val again by lazy { listed(dir)?.map { it.name } }
-        return types.any { (e, type) ->
-            type == EntryType.UNKNOWN || (type == EntryType.GONE && again?.contains(e.name) != false)
+        var any = listing.names.any { it !in types && it !in twice && looks.arrivals.doubtful(it.path) }
+        for ((e, type) in types) {
+            val unreadable =
+                type == EntryType.UNKNOWN || (type == EntryType.GONE && again.value?.contains(e.name) != false)
+            when {
+                unreadable -> {
+                    looks.arrivals.doubt(e.path)
+                    any = true
+                }
+
+                e !in twice && type != EntryType.GONE -> {
+                    looks.arrivals.settle(e.path, listing.listedAtMs)
+                }
+            }
         }
+        if (TestHooks.TRACING && any) TestHooks.trace("rt8 watch unread dir=${dir.path}")
+        return any
     }
+
+    /** A folder's names as one listing gave them, and when (by the gate's clock) that listing started (§40.1). */
+    private class Names(
+        val names: List<File>,
+        val listedAtMs: Long,
+    )
+
+    /** §38.2: the names listed more than once in [names]; §40.1: each is doubted ([Arrivals.doubt]). */
+    private fun duplicates(names: List<File>): Set<File> =
+        names
+            .groupingBy { it }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+            .onEach { looks.arrivals.doubt(it.path) }
 
     /**
      * Whether a walk may look [f] up (§25.3.3): not a name read empty and open with no event since. Such a name is a
@@ -503,7 +550,8 @@ class FileWatcher(
         known: Set<File>,
         handOn: Boolean = false,
     ) {
-        val names = (listed(dir) ?: return).filter { it !in known }
+        val listedAt = looks.now()
+        val names = Names((listed(dir) ?: return).filter { it !in known }, listedAt)
         if (deferred(dir) { typeLater(root, dir, depth, names, handOn) }) {
             typeLater(root, dir, depth, names, handOn, checked = true)
         }
@@ -811,13 +859,17 @@ class FileWatcher(
         // Director decisions-7 §25.3.1: nothing is looked up at an event. Folder or file is the event's own IN_ISDIR
         // bit; every event on a name ends what the gate knew of it ([LookGate.event]).
         val isDir = event and IN_ISDIR != 0
-        looks.event(target.path, seen(mask, isDir))
+        val unexplained = looks.event(target.path, seen(mask, isDir))
         if (TestHooks.TRACING) {
             TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
         }
+        // §40.1 (R-108): an arrival one file cannot explain, or any event on a name a listing doubted, is a loss: a
+        // recovery lists the folder (only a listing settles such a name).
+        if (unexplained) contained("overflow") { onOverflow() }
         if (mask and (FileObserver.DELETE or FileObserver.MOVED_FROM) != 0) {
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
-            // §26.2: the kernel's word that a file went; a wait that then finds no stamp is no loss.
+            // §26.2: the kernel's word that a file went; a wait that then finds no stamp is no loss (§40.1: unless
+            // the name is doubted; then the event was counted a loss just above, and only a listing settles it).
             if (!isDir) contained("deleted") { onDeleted(target) }
             return
         }
@@ -939,21 +991,20 @@ class FileWatcher(
     }
 
     /**
-     * Whether some of [dir]'s [entries] (not handed on) cannot be and are not established gone (review C-1): by their
-     * one lookup ([types], §26.6) a file, a folder or of unknown type; or gone to `lstat` and still listed when [dir]
-     * is listed once more (decisions-7 §24.3: a name this process cannot address), or when that listing fails.
+     * Whether some of a folder's [entries] (not handed on) cannot be and are not established gone (review C-1): by
+     * their one lookup ([types], §26.6) a file, a folder or of unknown type; or gone to `lstat` and still listed when
+     * the folder is listed once more ([again]; decisions-7 §24.3: a name this process cannot address), or when that
+     * listing fails.
      */
     private fun unsure(
-        dir: File,
         entries: List<File>,
         types: Map<File, EntryType>,
-    ): Boolean {
-        val again by lazy { listed(dir)?.map { it.name } }
-        return entries.any { e ->
+        again: Lazy<List<String>?>,
+    ): Boolean =
+        entries.any { e ->
             val type = types[e] ?: EntryType.UNKNOWN
-            if (type == EntryType.GONE) again?.contains(e.name) != false else type.mustBeRead
+            if (type == EntryType.GONE) again.value?.contains(e.name) != false else type.mustBeRead
         }
-    }
 
     /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */
     private fun handOnFiles(
