@@ -98,7 +98,10 @@ class LookGate(
         /** §25.3.2's X: the debounce's quiet time (3 s), itself above 1 s. */
         const val X_MS = 3_000L
 
-        /** The most empty-open names kept; the oldest is forgotten first (a walk then waits X for it again). */
+        /**
+         * The most empty-open names kept; the oldest is forgotten first, and is then looked up as any other name
+         * (review m-4 of the look round: at once in a quiet folder).
+         */
         const val MAX_EMPTY_OPEN = 4_096
 
         /** The process's gate: the watch, the recoveries and the full scans share what it knows. */
