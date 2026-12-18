@@ -136,6 +136,26 @@ class FilesViewModelsTest {
             vm.close()
         }
 
+    /** Re-review-2 I-1: a version source that fails before the library is loaded is read again until it answers. */
+    @Test
+    fun a_version_that_fails_first_is_read_again_until_it_answers() =
+        runTest {
+            var failures = 1
+            val version =
+                flow {
+                    if (failures-- > 0) throw IOException("analyzer version unknown")
+                    emit(1)
+                }
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
+            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            testScheduler.runCurrent()
+            assertEquals("unknown meanwhile", 1, vm.state.value.pendingAgain)
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.pendingAgain)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
     @Test
     fun an_unreadable_list_says_so_and_recovers() =
         runTest {

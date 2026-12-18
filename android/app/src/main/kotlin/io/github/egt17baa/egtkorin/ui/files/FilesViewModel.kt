@@ -11,18 +11,20 @@ import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -119,7 +121,7 @@ class FilesViewModel(
     init {
         scope.launch {
             // A version that cannot be read is unknown: then no row is «Sin coincidencias» (decisions-7 §17 V1).
-            combine(rows, analyzerVersion.catch { emit(null) }) { stored, version -> read(stored, version) }
+            combine(rows, unknownWhileFailing(analyzerVersion, log)) { stored, version -> read(stored, version) }
                 .retryWithBackoff { e ->
                     log("file list unreadable", e)
                     mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -141,11 +143,31 @@ class FilesViewModel(
         return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size, pendingAgain = old.size)
     }
 
+    /**
+     * Re-review-2 I-1: a version that cannot be read (the source fails) is unknown meanwhile, and read again with the
+     * 1 s → 60 s backoff until it answers.
+     */
+    private fun unknownWhileFailing(
+        source: Flow<Int?>,
+        log: (String, Throwable?) -> Unit,
+    ): Flow<Int?> =
+        source.retryWhen { e, attempt ->
+            if (e is CancellationException) throw e
+            log("file list: analyzer version unreadable", e)
+            emit(null)
+            delay(minOf(VERSION_RETRY_MAX_MS, VERSION_RETRY_FIRST_MS shl minOf(attempt, VERSION_RETRY_SHIFT).toInt()))
+            true
+        }
+
     fun close() = scope.cancel()
 
     override fun onCleared() = close()
 
     companion object {
+        private const val VERSION_RETRY_FIRST_MS = 1_000L
+        private const val VERSION_RETRY_MAX_MS = 60_000L
+        private const val VERSION_RETRY_SHIFT = 6L
+
         fun factory(
             rows: () -> Flow<List<FileScanResultEntity>>,
             analyzerVersion: () -> Flow<Int?>,

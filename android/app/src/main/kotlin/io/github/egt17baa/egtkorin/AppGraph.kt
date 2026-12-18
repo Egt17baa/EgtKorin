@@ -45,6 +45,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
+import io.github.egt17baa.egtkorin.files.AnalyzerVersionReader
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
@@ -301,7 +302,7 @@ class AppGraph(
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
             sweeper = alertSweeper,
-            analyzerVersion = native::nativeAnalyzerVersion,
+            analyzerVersion = analyzerVersions::read,
         )
     }
 
@@ -392,7 +393,8 @@ class AppGraph(
             settings = settings,
             access = StorageAccess { storageAccess.check() },
             hashesListAt = ::hashesListAt,
-            analyzerVersion = native::nativeAnalyzerVersion,
+            // Re-review-2 I-1: read once the library is loaded; unknown is a failure of the read, never a version.
+            analyzerVersion = { checkNotNull(analyzerVersions.read()) { "analyzer version unknown" } },
             clock = fileClock,
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
@@ -654,23 +656,19 @@ class AppGraph(
         )
 
     /**
-     * The analyzer's version now (decisions-7 §17 V1), read once per collection off the main thread; a failure (the
-     * engine not loaded) is null: unknown, so no stored «Sin coincidencias» backs anything.
+     * The analyzer's version now (decisions-7 §17 V1), read off the main thread once the library is loaded. A version
+     * that cannot be read is a failure of this source (re-review-2 I-1), so its readers retry with backoff; meanwhile
+     * they hold it unknown, and no stored «Sin coincidencias» backs anything.
      */
-    fun analyzerVersionNow(): Flow<Int?> = flow { emit(analyzerVersionOrNull()) }.flowOn(Dispatchers.IO)
+    fun analyzerVersionNow(): Flow<Int?> = analyzerVersions.flow().flowOn(Dispatchers.IO)
+
+    /** The one reader of the analyzer's version (re-review-2 I-1): only once the native library is loaded. */
+    val analyzerVersions: AnalyzerVersionReader by lazy {
+        AnalyzerVersionReader(native::isEngineAvailable, native::nativeAnalyzerVersion)
+    }
 
     /** The analyzer's version, or null when the engine cannot say it (never a crash). */
-    @Suppress("TooGenericExceptionCaught") // A native call: whatever it throws is an unknown version.
-    private fun analyzerVersionOrNull(): Int? =
-        try {
-            native.nativeAnalyzerVersion()
-        } catch (e: Exception) {
-            safeLog("analyzer version unreadable", e)
-            null
-        } catch (e: LinkageError) {
-            safeLog("analyzer version unreadable", e)
-            null
-        }
+    private fun analyzerVersionOrNull(): Int? = analyzerVersions.read()
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =

@@ -384,6 +384,28 @@ class FilesModuleStateTest {
             }
         }
 
+    /** Re-review-2 I-1: a version source that fails first (library not loaded) is read again, and the gap ends. */
+    @Test
+    fun v1_a_version_that_fails_first_is_read_again_and_the_gap_ends() =
+        runTest {
+            rows.value = listOf(storedRow("/s/a.pdf"))
+            var failures = 1
+            val seen =
+                follow(
+                    sources(
+                        versionFlow =
+                            flow {
+                                if (failures-- > 0) throw IOException("analyzer version unknown")
+                                emit(1)
+                            },
+                    ),
+                )
+            assertFalse(seen.last().protects)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(seen.last().protects)
+        }
+
     /** Before the version is read nothing is claimed and no gap is shown: the shield is still checking. */
     @Test
     fun v1_the_analyzer_version_not_read_yet_is_pending() =
