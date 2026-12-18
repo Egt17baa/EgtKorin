@@ -478,14 +478,17 @@ class FilesScreensTest {
             }
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val pending = context.getString(R.string.files_gap_analyzer_updated)
+        // Decisions-7 §23.5: one file's title is the singular text, never the module's plural gap line.
+        val pending = "Pendiente de analizar de nuevo con la versión actual de EgtKorin"
+        val plural = context.getString(R.string.files_gap_analyzer_updated)
         val noMatch = context.getString(R.string.files_verdict_no_match)
         for (now in listOf(old.analyzerVersion + 1, null)) {
             version = now
             rule.waitForIdle()
             assertEquals("$now", 0, count(noMatch))
             assertEquals("$now", 0, count(context.getString(R.string.apps_risk_low)))
-            assertEquals("$now", 1, count(pending))
+            assertEquals("$now", 1, count(pending, substring = false))
+            assertEquals("$now", 0, count(plural))
         }
         version = old.analyzerVersion
         rule.waitForIdle()

@@ -424,6 +424,7 @@
     <string name="files_gap_watch_delayed">Hay archivos de Descargas pendientes de analizar</string>
     <!-- Decisiones-7 §17 (R-99): resultados de otra versión del analizador; pendiente del anexo de la abogada (F4). -->
     <string name="files_gap_analyzer_updated">Hay archivos pendientes de analizar de nuevo con la versión actual de EgtKorin</string>
+    <string name="files_detail_pending_again">Pendiente de analizar de nuevo con la versión actual de EgtKorin</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa</string>
     <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; se vuelve a intentar.</string>

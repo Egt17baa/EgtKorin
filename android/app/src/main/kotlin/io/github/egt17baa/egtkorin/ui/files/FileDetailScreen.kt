@@ -76,7 +76,7 @@ private fun Details(
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
         if (pendingAgain) {
-            VerdictTitle(stringResource(R.string.files_gap_analyzer_updated), text)
+            VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
         } else {
             VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status)), text)
             FileTexts
