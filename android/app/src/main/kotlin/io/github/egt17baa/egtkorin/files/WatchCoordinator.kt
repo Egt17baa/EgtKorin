@@ -156,7 +156,10 @@ class WatchCoordinator(
             access.state.collect { granted ->
                 accessNow = granted
                 contained("evaluation") { evaluate() }
-                publishNotice() // an unknown access is not evaluated: the notice is told all the same
+                // An unknown access is not evaluated: the notice is told all the same. Not redundant with the
+                // `unreadable` collector below: a missing access that becomes unreadable runs no revocation, and that
+                // collector publishes before [accessNow] is null (review m-5 of lane 2; pinned by a test).
+                publishNotice()
             }
         }
         scope.launch { access.unreadable.collect { publishNotice() } }

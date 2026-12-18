@@ -599,6 +599,22 @@ class WatchCoordinatorTest {
             assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
         }
 
+    /**
+     * Review m-5 of lane 2: the access read as missing, then unreadable. No revocation runs (it was not granted) and
+     * [WatchCoordinator] does not decide again on an unknown access, so only the notice published after the access's
+     * own emission says ACCESS_UNKNOWN: the access state emits after `unreadable`, whose publish still saw «missing».
+     */
+    @Test
+    fun access_missing_then_unreadable_is_said_by_the_service_notice() =
+        watch(granted = false) { f ->
+            val c = f.coordinator
+            assertEquals(WatchOwner.NONE, c.owner.value)
+            f.unreadable = true
+            f.access.check()
+            runCurrent()
+            assertEquals(ServiceNotice.ACCESS_UNKNOWN, c.serviceNotice.value)
+        }
+
     /** §30.1: the filter hosts the watch; the service's own notification never claims it (it is not wanted). */
     @Test
     fun service_notice_is_not_watching_while_the_filter_hosts() =
