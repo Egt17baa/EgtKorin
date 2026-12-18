@@ -17,4 +17,7 @@ object TestHooks {
     fun flag(name: String): Boolean = false
 
     fun trace(message: String) = Unit
+
+    /** No detailed trace in this build: R8 drops every `if (TestHooks.TRACING)` branch. */
+    const val TRACING = false
 }

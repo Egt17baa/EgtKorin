@@ -51,10 +51,20 @@ object TestHooks {
      * prueba.
      */
     fun trace(message: String) {
-        Log.i(TRACE_TAG, message)
+        try {
+            Log.i(TRACE_TAG, message)
+        } catch (_: RuntimeException) {
+            // A JVM test without Robolectric: `Log` is not there, and a trace must never be the thing that fails.
+        }
         traces.add(message)
         while (traces.size > TRACES_KEPT) traces.poll()
     }
+
+    /**
+     * Whether the watch's detailed trace runs (row 8 of the real-time matrix, director decisions-7 §18.1): true here,
+     * a constant false in release and prueba, where R8 drops every `if (TestHooks.TRACING)` branch and its text.
+     */
+    const val TRACING = true
 
     /** Whether this process traced [message] (one of the last [TRACES_KEPT]); debug only, for E2eAppScanReceiver. */
     fun traced(message: String): Boolean = message in traces

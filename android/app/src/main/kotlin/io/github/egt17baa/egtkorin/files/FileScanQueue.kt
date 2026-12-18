@@ -495,9 +495,14 @@ class FileScanQueue(
         pass.examined++
         pass.scanned += path
         val previous = results.get(path)
-        val file = openOrNull(path) ?: return Outcome.UNOPENED
+        val file = openOrNull(path)
+        if (file == null) {
+            if (TestHooks.TRACING) TestHooks.trace("rt8 scan unopened path=$path")
+            return Outcome.UNOPENED
+        }
         return file.use {
             if (previous != null && emulated(path) && unchanged(pass, previous, it.identity)) {
+                if (TestHooks.TRACING) TestHooks.trace("rt8 scan unchanged id=${it.identity.traced()} path=$path")
                 Outcome.UNCHANGED
             } else {
                 scanOpened(pass, path, it, previous, retryChanged = true)
@@ -552,6 +557,14 @@ class FileScanQueue(
         }
         countDeaths(pass, path, outcome)
         val after = engine.identity(file)
+        if (TestHooks.TRACING) {
+            TestHooks.trace(
+                "rt8 scan readStart=$readStart before=${file.identity.traced()} after=${after.traced()} " +
+                    "bytes=${hash.size} pathstat=${runCatching { FileStamps.read(File(path)) }.getOrNull().traced()} " +
+                    "skippable=${FileIdentities.skippable(file.identity, after, readStart) != null} " +
+                    "retry=${!retryChanged} prev=${previous?.size} path=$path",
+            )
+        }
         // Audit verdict seam I3: the hash and the analysis must be of one content. Changed while it was read (or not
         // verifiable), the analysis may be of other bytes: never stored, read once more; still changing, the HASHED
         // row stays (retried later). A known match goes on: its move copies and checks the analysed hash.

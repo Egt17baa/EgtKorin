@@ -22,6 +22,12 @@ data class FileIdentity(
     val ctimeNs: Long? = null,
 )
 
+/** The identity in a debug trace line (row 8 of the real-time matrix): `s=size m=mtimeNs c=ctimeNs i=ino`. */
+internal fun FileIdentity?.traced(): String {
+    val id = this ?: return "none"
+    return "s=${id.size} m=${id.mtimeNs} c=${id.ctimeNs} i=${id.ino}"
+}
+
 /**
  * A file opened read-only for scanning (Task 14 opens it): [pfd] is the descriptor that was hashed and analysed, and
  * the one the quarantine copies from; [identity] is its `fstat` when it was opened (null if it could not be read);

@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,14 @@ object FileStamps {
         try {
             val st = Os.stat(file.path)
             if (OsConstants.S_ISREG(st.st_mode)) FileIdentities.of(st) else null
+        } catch (_: ErrnoException) {
+            null
+        }
+
+    /** `fstat` of [fd] (debug trace only, row 8): null when it cannot be read. */
+    fun readFd(fd: java.io.FileDescriptor): FileIdentity? =
+        try {
+            FileIdentities.of(Os.fstat(fd))
         } catch (_: ErrnoException) {
             null
         }
@@ -74,10 +83,12 @@ class Debouncer(
                 when {
                     previous != null && previous.restarts >= MAX_RESTARTS -> {
                         previous.dirty = true // its wait goes on, ends within its bound, then waits again
+                        if (TestHooks.TRACING) TestHooks.trace("rt8 deb dirty path=${file.path}")
                         false
                     }
 
                     previous == null && waiting.size >= maxWaiting -> {
+                        if (TestHooks.TRACING) TestHooks.trace("rt8 deb drop waiting=${waiting.size} path=${file.path}")
                         true
                     }
 
@@ -116,18 +127,29 @@ class Debouncer(
     /** Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. */
     private suspend fun settle(file: File) {
         delay(quietMs)
-        var before = read(file) ?: return
+        var before = read(file) ?: return gone(file)
+        val first = before
         var rounds = 0
         while (rounds < MAX_ROUNDS) {
             delay(quietMs)
             rounds++
-            val now = read(file) ?: return
+            val now = read(file) ?: return gone(file)
             // The whole identity (re-triage AND-P): a new ctime or inode at the same size and date is a change.
             if (now == before) break
             before = now
         }
+        if (TestHooks.TRACING) {
+            TestHooks.trace(
+                "rt8 deb emit rounds=$rounds first=${first.traced()} last=${before.traced()} path=${file.path}",
+            )
+        }
         // Stable, or still changing after its bound: the queue scans what is there now, and a later change again.
         contained("emit") { emit(file) }
+    }
+
+    /** Debug trace only (row 8): a wait that ended with no stamp, so nothing was handed on. */
+    private fun gone(file: File) {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 deb gone path=${file.path}")
     }
 
     private fun read(file: File): FileIdentity? {

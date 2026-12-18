@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
 import android.os.SystemClock
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,11 @@ data class WatchCoverage(
     val complete: Boolean
         get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale
 }
+
+/** The coverage in a debug trace line (row 8 of the real-time matrix). */
+internal fun WatchCoverage.traced(): String =
+    "complete=$complete unlisted=$unlisted stale=$stale behind=$behind watched=${watched.size} over=${overflow.size} " +
+        "missing=${missing.size}"
 
 /**
  * The real-time watch of the [roots] (spec Plan 5b §5.4): one `FileObserver` ([observerFactory]) per folder, down to
@@ -157,6 +163,9 @@ class FileWatcher(
                     }
                     commits != commitsBefore
                 }
+        }
+        if (TestHooks.TRACING) {
+            TestHooks.trace("rt8 watch walk at=$startedMs walked=$walked added=$added cov=${coverage().traced()}")
         }
         publish()
         if (askRecovery && added) contained("overflow") { onOverflow() }
@@ -467,6 +476,9 @@ class FileWatcher(
             return
         }
         val isDir = isFolder(target)
+        if (TestHooks.TRACING) {
+            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
+        }
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
                 // Listed off the observers' shared thread (audit D-2): a big folder never holds other folders' events.
@@ -496,6 +508,7 @@ class FileWatcher(
                 ++burstEvents == BURST_EVENTS
             }
         if (!burst) return
+        if (TestHooks.TRACING) TestHooks.trace("rt8 watch burst")
         synchronized(lock) { drop() }
         publish()
         contained("overflow") { onOverflow() }
@@ -575,6 +588,9 @@ class FileWatcher(
                 if (ask) rewalkAsked = true
                 c to ask
             }
+        if (TestHooks.TRACING && now.complete != liveState.value.complete) {
+            TestHooks.trace("rt8 watch publish cov=${now.traced()}")
+        }
         liveState.value = now
         if (ask) contained("re-walk") { handOff { contained("re-walk") { refresh() } } }
     }
@@ -591,6 +607,7 @@ class FileWatcher(
      * rule as a burst (review NR-2), so the watch is not complete until a full re-walk drops nothing.
      */
     fun dropped() {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 watch dropped")
         synchronized(lock) { drop() }
         publish()
     }

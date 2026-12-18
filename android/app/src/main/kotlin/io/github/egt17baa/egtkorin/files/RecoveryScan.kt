@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
@@ -54,14 +55,24 @@ class RecoveryScan(
     /** Whether a file is on an emulated volume ([FileIdentities.emulated]); not known ⇒ not emulated. */
     private val emulated: (File) -> Boolean = { false },
 ) {
+    /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
+    private var runs = 0
+
+    @Volatile
+    private var lastRoots: List<WatchedRoot> = emptyList()
+
     suspend fun run(): RecoveryResult {
         if (!Absence.granted(access)) return RecoveryResult(0, 0)
         val startedAt = clock()
+        val run = ++runs
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs start run=$run at=$startedAt")
         val listAt = contained("list date") { hashesListAt() }
         var queued = 0
         var refused = 0
         var forgotten = 0
-        for (root in roots()) {
+        val walked = roots()
+        if (TestHooks.TRACING) lastRoots = walked
+        for (root in walked) {
             val listings = HashMap<File, List<String>?>()
             val listed: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
             if (listed(root.dir) == null) continue
@@ -69,12 +80,15 @@ class RecoveryScan(
             for (file in files(root, listed)) {
                 seen += file.path
                 when {
-                    !needsScan(file, listAt) -> Unit
+                    !needsScan(file, listAt, run) -> Unit
                     queue.offer(file.path) -> queued++
                     else -> refused++
                 }
             }
             forgotten += forget(root, seen, startedAt)
+        }
+        if (TestHooks.TRACING) {
+            TestHooks.trace("rt8 rs end run=$run queued=$queued refused=$refused forgotten=$forgotten")
         }
         return RecoveryResult(queued, forgotten, refused)
     }
@@ -113,12 +127,57 @@ class RecoveryScan(
     private suspend fun needsScan(
         file: File,
         listAt: Long?,
+        run: Int,
     ): Boolean {
-        val now = contained("stamp") { stamp(file) } ?: return false
-        val row = results.get(file.path) ?: return true
+        val now = contained("stamp") { stamp(file) }
+        if (now == null) {
+            if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
+            return false
+        }
+        val row = results.get(file.path)
+        if (row == null) {
+            if (TestHooks.TRACING && now.size == 0L) {
+                TestHooks.trace("rt8 rs norow run=$run stat=${now.traced()} path=${file.path}")
+            }
+            return true
+        }
         // The queue's own decision (audit R-1/I1): only on an emulated volume, with all five values the stored ones.
         val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
+        if (TestHooks.TRACING && (0L in listOf(now.size, row.size) || row.size != now.size)) {
+            TestHooks.trace(
+                "rt8 rs row run=$run same=$same stat=${now.traced()} row=s=${row.size} m=${row.mtimeNs} " +
+                    "c=${row.ctimeNs} i=${row.ino} skippable=${row.skippable} status=${row.status} path=${file.path}",
+            )
+        }
         return !same || stale(row, listAt)
+    }
+
+    /**
+     * Debug builds only (row 8 of the real-time matrix, director decisions-7 §18.1): each row of size 0 under the
+     * roots of the last run, with its file as this process sees it now: `stat` of the path, then `fstat` of a
+     * descriptor and the bytes it reads.
+     */
+    suspend fun traceZeroRows() {
+        if (!TestHooks.TRACING) return
+        for (root in lastRoots) {
+            for (row in results.under(root.dir.path).filter { it.size == 0L }) {
+                val file = File(row.path)
+                val stat = contained("stamp") { stamp(file) }
+                val read =
+                    contained("read") {
+                        java.io.FileInputStream(file).use { input ->
+                            val bytes = input.readBytes()
+                            val fstat = runCatching { FileStamps.readFd(input.fd) }.getOrNull()
+                            "fstat=${fstat.traced()} bytes=${bytes.size}"
+                        }
+                    } ?: "unreadable"
+                TestHooks.trace(
+                    "rt8 zero row=s=${row.size} m=${row.mtimeNs} c=${row.ctimeNs} i=${row.ino} " +
+                        "skippable=${row.skippable} status=${row.status} scannedAt=${row.scannedAtMs} " +
+                        "stat=${stat.traced()} $read path=${row.path}",
+                )
+            }
+        }
     }
 
     private fun stale(

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.CancellationException
@@ -277,6 +278,7 @@ class WatchCoordinator(
         // [S14]: STOPPED only with the 15-minute check enqueued.
         val stopped = owner == WatchOwner.SERVICE && refused != null && periodicOn == true
         val covered = coverageState.value
+        val before = modeState.value
         modeState.value =
             when {
                 // Audit C-1, C-3: «Tiempo real» only while everything it should cover is watched now.
@@ -289,6 +291,9 @@ class WatchCoordinator(
                 else -> withoutWatcher()
             }
         reasonState.value = if (stopped) refused else null
+        if (TestHooks.TRACING && modeState.value != before) {
+            TestHooks.trace("rt8 mode ${modeState.value} cov=${covered.traced()}")
+        }
     }
 
     /**

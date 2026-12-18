@@ -75,6 +75,8 @@ class FileWatchHost(
                     contained("watch re-walk") { watcher.refresh() }
                 }
                 contained("watch publish") { watcher.republish() }
+                // Debug builds only (row 8 of the real-time matrix): the zero-size rows and their files as read now.
+                if (TestHooks.TRACING) contained("trace") { recovery.traceZeroRows() }
             }
         }
         return coverage
@@ -128,6 +130,7 @@ class FileWatchHost(
      * ([FileWatcher.dropped]) and is behind until a recovery scan offered everything ([recoverWhileAsked]).
      */
     fun debounceOverflow() {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 host debounce-overflow")
         contained("watch drop") { watcher.dropped() }
         synchronized(lock) {
             overflows++
@@ -166,6 +169,9 @@ class FileWatchHost(
                     asked.clear()
                     overflows
                 }
+            if (TestHooks.TRACING) {
+                TestHooks.trace("rt8 host recovery start causes=$runCauses overflows=$overflowsBefore")
+            }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
             val before = synchronized(lock) { refusals }
@@ -182,6 +188,11 @@ class FileWatchHost(
                     // Caught up only when this pass offered everything, nothing was refused meanwhile, and the
                     // debouncer did not overflow after this pass started (review NR3-2: it may have listed too early).
                     if (result != null && !refused && overflows == overflowsBefore) behindState.value = false
+                    if (TestHooks.TRACING) {
+                        TestHooks.trace(
+                            "rt8 host recovery end result=$result overflows=$overflows behind=${behindState.value}",
+                        )
+                    }
                     if (again) backoffMs else 0
                 }
             if (wait > 0) delay(wait)
