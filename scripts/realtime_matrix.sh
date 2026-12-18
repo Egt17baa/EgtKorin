@@ -6,12 +6,12 @@
 # fila × resultado de esta versión de Android en <salida>/realtime-matrix.md (y en el resumen del job si
 # GITHUB_STEP_SUMMARY existe). Sale con 1 si alguna fila no pasó: «Tiempo real» solo con la columna entera en verde.
 #
-# Orden: (1) filas 1–8, 11 y 12 con los dos disparadores, como se publica (el veredicto); (2) filas 1–7 y 11 con un
-# disparador solo, FileObserver y luego MediaStore (medición: qué disparador ve cada llegada; nunca falla); (3) fila 9:
-# la app con la vigilancia en marcha, el proceso principal matado (kill -9), EICAR escrito por e2e-writer con
-# `content call` mientras tanto, y la comprobación cuando FileWatchService volvió; (4) fila 10: reinicio
-# (svc power reboot), EICAR escrito en cuanto termina el arranque, y la comprobación. Si el emulador no reinicia,
-# la fila 10 queda «owed on device» con el motivo.
+# Orden: (1) filas 1–8 (con 3b), 11 (con 11b) y 12 con los dos disparadores, como se publica (el veredicto); (2) filas
+# 1–7 (con 3b) y 11 (con 11b) con un disparador solo, FileObserver y luego MediaStore (medición: qué disparador ve
+# cada llegada; nunca falla); (3) fila 9: la app con la vigilancia en marcha, el proceso principal matado (kill -9),
+# EICAR escrito por e2e-writer con `content call` mientras tanto, y la comprobación cuando FileWatchService volvió;
+# (4) fila 10: reinicio (svc power reboot), EICAR escrito en cuanto termina el arranque, y la comprobación. Si el
+# emulador no reinicia, la fila 10 queda «owed on device» con el motivo.
 # Uso: scripts/realtime_matrix.sh <directorio-apk-de-gradle> <directorio-e2e-target> <directorio-salida>
 set -euo pipefail
 
@@ -133,15 +133,16 @@ if ! writer_ready "before the rows"; then
     "helper (lines above)"
 fi
 # (1) The verdict: both triggers, as shipped.
-run "rows 1-8, 11, 11b, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
+run "rows 1-8, 3b, 11, 11b, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
 # (2) Which trigger sees each arrival (measurement).
 single="$cls#row01_direct_write_into_download,$cls#row02_temporary_name_then_rename"
-single="$single,$cls#row03_download_manager_download,$cls#row04_media_store_insert_by_another_app"
+single="$single,$cls#row03_download_manager_download,$cls#row03b_slow_download"
+single="$single,$cls#row04_media_store_insert_by_another_app"
 single="$single,$cls#row05_mkdir_then_file_depth_1_and_2,$cls#row06_folder_moved_in"
 single="$single,$cls#row07_folder_deleted_and_recreated,$cls#row11_messaging_folders"
 single="$single,$cls#row11b_messaging_folder_made_while_watching"
-run "rows 1-7, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-observer -e class "$single"
-run "rows 1-7, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
+run "rows 1-7, 3b, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-observer -e class "$single"
+run "rows 1-7, 3b, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
 
 # (3) Row 9: the watch service killed, a file while it is down, the service back.
 run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
@@ -240,17 +241,20 @@ fi
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 4 5 6 7 8 9 10 11 11b 12)
+rows=(1 2 3 3b 4 5 6 7 8 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
-  [3]="DownloadManager download (loopback server)" [4]="MediaStore insert by another app"
+  [3]="DownloadManager download (loopback server)"
+  [3b]="slow download: half, 10 s pause, the rest (DownloadManager and another app's stream; §18.2)"
+  [4]="MediaStore insert by another app"
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
   [8]="burst of 5 000 files" [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
 )
 declare -A pending=(
-  [8]="until the watch lane's merge (F-1: a debouncer overflow leaves the claim up)"
+  [3b]="until the fix of §18.1 (a file read before its content is whole)"
+  [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )

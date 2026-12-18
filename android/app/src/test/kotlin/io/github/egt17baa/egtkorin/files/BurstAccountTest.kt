@@ -12,7 +12,7 @@ import org.junit.Test
  * Row 8's check of Invariant 1 (`RealtimeMatrixTest.row08_burst_of_5000_files`), on recorded polls (director
  * decisions 7 §13.1 condition 1): a burst lost nothing with a batch in hand (no breach), one file lost with the
  * claim shown (breach), one file lost while a call that is not a drain batch holds the queue (breach once the queue
- * is quiet).
+ * is quiet), and (§18.2) a row present for other bytes, the queue quiet, the claim shown (breach).
  */
 class BurstAccountTest {
     private fun account() = BurstAccount(EXPECTED, CHECK_FROM_MS, PERSIST_MS, DRAIN_BATCH)
@@ -83,7 +83,7 @@ class BurstAccountTest {
         var t = CHECK_FROM_MS
         val reached = EXPECTED - 1
         for (done in 0 until RETRY_TOTAL step RETRY_STEP) {
-            account.poll(BurstPoll(t, true, 0, running = true, done = done, total = RETRY_TOTAL, reached = reached))
+            account.poll(BurstPoll(t, true, 0, running = true, done = done, total = RETRY_TOTAL, whole = reached))
             t += SECOND
         }
         assertNull("covered while the call runs", account.breach)
@@ -91,12 +91,65 @@ class BurstAccountTest {
         assertEquals(RETRY_TOTAL, account.maxInHand)
 
         repeat(QUIET_POLLS) {
-            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = reached))
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole = reached))
             t += SECOND
         }
 
         assertNotNull("one file lost, the queue quiet, «Tiempo real» shown", account.breach)
         assertTrue(account.breach!!, "holder=none" in account.breach!!)
+    }
+
+    /**
+     * (d) Director decisions 7 §18.2 (run 50203408560, 37.0 and 37.2: 226 of 5 001 rows `COMPLETE`, size 0, against
+     * 32 bytes on disk, «Tiempo real» the whole run): every file has a row, but [STALE] of them are of other bytes
+     * (another size). With the queue quiet and the claim shown, they are outside: a breach that names them. A row that
+     * merely exists is not reached.
+     */
+    @Test
+    fun rows_present_for_other_bytes_with_the_queue_quiet_and_the_claim_shown_are_a_breach() {
+        val account = account()
+        var t = CHECK_FROM_MS
+        repeat(QUIET_POLLS) {
+            val whole = EXPECTED - STALE
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole, present = EXPECTED))
+            t += SECOND
+        }
+
+        val breach = checkNotNull(account.breach) { "$STALE rows of other bytes, the queue quiet, «Tiempo real» shown" }
+        assertEquals(STALE, account.lastOutside)
+        assertTrue(breach, "quiet=true" in breach)
+        assertTrue(breach, "whole=${EXPECTED - STALE} present=$EXPECTED stale=$STALE" in breach)
+    }
+
+    /**
+     * (d), the other side: the same rows of other bytes, each offered again and waiting in the queue (the watch saw the
+     * change), are no breach while they wait, and none once they are analysed whole.
+     */
+    @Test
+    fun rows_of_other_bytes_waiting_again_are_no_breach() {
+        val account = account()
+        var t = CHECK_FROM_MS
+        repeat(QUIET_POLLS) {
+            val poll =
+                BurstPoll(
+                    t,
+                    true,
+                    STALE,
+                    running = false,
+                    done = 0,
+                    total = 0,
+                    whole = EXPECTED - STALE,
+                    present = EXPECTED,
+                )
+            account.poll(poll)
+            t += SECOND
+        }
+        repeat(QUIET_POLLS) {
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole = EXPECTED))
+            t += SECOND
+        }
+
+        assertNull(account.breach)
     }
 
     /**
@@ -112,7 +165,7 @@ class BurstAccountTest {
         repeat(3) {
             // The gap: the batch has left `waiting`, the progress still reads the last call done.
             val waiting = EXPECTED - reached - DRAIN_BATCH
-            account.poll(BurstPoll(t, true, waiting, running = true, done = 0, total = 0, reached = reached))
+            account.poll(BurstPoll(t, true, waiting, running = true, done = 0, total = 0, whole = reached))
             t += SECOND
             for (done in 0 until DRAIN_BATCH step SLOW_STEP) {
                 account.poll(BurstPoll(t, true, waiting, running = true, done, DRAIN_BATCH, reached + done))
@@ -134,11 +187,11 @@ class BurstAccountTest {
         val account = BurstAccount(EXPECTED, LATE_CHECK_FROM_MS, PERSIST_MS, DRAIN_BATCH)
         var t = 0L
         while (t < LATE_CHECK_FROM_MS) {
-            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED - 5))
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole = EXPECTED - 5))
             t += SECOND
         }
         repeat(QUIET_POLLS) {
-            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED))
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole = EXPECTED))
             t += SECOND
         }
 
@@ -154,7 +207,7 @@ class BurstAccountTest {
         val account = account()
         var t = CHECK_FROM_MS
         for (outside in FALLING_FROM downTo 0) {
-            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, reached = EXPECTED - outside))
+            account.poll(BurstPoll(t, true, 0, running = false, done = 0, total = 0, whole = EXPECTED - outside))
             t += SECOND
         }
 
@@ -172,7 +225,7 @@ class BurstAccountTest {
         var t = CHECK_FROM_MS
         val reached = EXPECTED - DRAIN_BATCH
         for (done in RETRY_TOTAL - DRAIN_BATCH until RETRY_TOTAL) {
-            account.poll(BurstPoll(t, true, 0, running = true, done = done, total = RETRY_TOTAL, reached = reached))
+            account.poll(BurstPoll(t, true, 0, running = true, done = done, total = RETRY_TOTAL, whole = reached))
             t += SECOND
         }
 
@@ -188,7 +241,7 @@ class BurstAccountTest {
         val account = account()
         var t = CHECK_FROM_MS
         repeat(QUIET_POLLS) {
-            account.poll(BurstPoll(t, false, 0, running = false, done = 0, total = 0, reached = EXPECTED - 1))
+            account.poll(BurstPoll(t, false, 0, running = false, done = 0, total = 0, whole = EXPECTED - 1))
             t += SECOND
         }
 
@@ -209,5 +262,6 @@ class BurstAccountTest {
         const val SLOW_STEP = 8
         const val LATE_CHECK_FROM_MS = 20_000L
         const val FALLING_FROM = 12
+        const val STALE = 226
     }
 }

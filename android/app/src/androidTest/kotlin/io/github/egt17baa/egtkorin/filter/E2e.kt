@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.fail
 import java.io.IOException
@@ -17,6 +18,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
+import java.util.Locale
 
 /** Helpers shared by the on-device end-to-end tests (docs/android.md, "Pruebas en el emulador"). */
 object E2e {
@@ -71,6 +73,18 @@ object E2e {
     private const val DIAGNOSTIC_LINES = 40
     private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     private const val LOCAL_NETWORK_API = 37
+    private const val SYSTEM_PACKAGE = "android"
+    private const val ANR_CLOSE_ID = "android:id/aerr_close"
+    private const val ANR_WAIT_ID = "android:id/aerr_wait"
+    private const val DIALOG_TITLE_ID = "android:id/alertTitle"
+    private const val ANR_CLOSE_TEXT = "Close app"
+    private const val ANR_WAIT_TEXT = "Wait"
+    private const val ANR_TITLE_END = "isn't responding"
+    private const val ANR_GONE_MS = 10_000L
+    private const val ANR_POLL_MS = 250L
+
+    /** The line [ForeignAnrGuard] logs when it dismissed a dialog; CI counts these lines in the job summary. */
+    const val FOREIGN_ANR_DISMISSED = "e2e-foreign-anr-dismissed"
 
     fun log(message: String) {
         Log.i(TAG, message)
@@ -292,6 +306,142 @@ object E2e {
             }
             SystemClock.sleep(pollMs)
         }
+    }
+
+    /**
+     * One test's guard against a system «isn't responding» dialog of **another** package over a UI step (director
+     * decisions 7 §18.3; run 50203408560, API 35: «Pixel Launcher isn't responding | Close app | Wait» over the wait
+     * for the quarantine). [step] runs the step; if it fails and such a dialog is on screen, the dialog is closed
+     * («Close app», the other package) and the step runs once more. Never for EgtKorin's packages or the e2e helpers,
+     * never when the package is unknown, at most once per test (a second dialog fails the test): [ForeignAnr.decide].
+     * It logs [FOREIGN_ANR_DISMISSED] with the test, the step and the package; the test's pass line carries [note]; CI
+     * counts the lines in the job summary, so that the rate can be seen (more than one run in three on a version goes
+     * to the director: an app that starves the launcher would look the same). One guard per test instance.
+     */
+    class ForeignAnrGuard(
+        private val test: String,
+    ) {
+        /** What was dismissed in this test (`<packages>@<step>`), or null. */
+        var dismissed: String? = null
+            private set
+
+        /** For the test's pass line: ` foreign_anr_retry=<packages>@<step>`, or nothing. */
+        fun note(): String = dismissed?.let { " foreign_anr_retry=$it" }.orEmpty()
+
+        /**
+         * Runs [block] (a UI step that may be run twice: it must find what it needs again); once more after a foreign
+         * dialog was closed. A step that fails with no such dialog, or with one that may not be closed, fails as it
+         * would without the guard (with the refusal's reason added when a dialog was there).
+         */
+        fun <T> step(
+            what: String,
+            block: () -> T,
+        ): T {
+            val failure =
+                try {
+                    return block()
+                } catch (e: AssertionError) {
+                    e
+                } catch (e: NoSuchElementException) {
+                    e // a node the step looked for is not on screen: the dialog covers it
+                } catch (e: IllegalArgumentException) {
+                    e
+                }
+            when (val decision = dismissIfForeign(what) ?: throw failure) {
+                is ForeignAnr.Decision.Dismiss -> {
+                    return block()
+                }
+
+                is ForeignAnr.Decision.Refuse -> {
+                    log("e2e-foreign-anr-refused test=$test step=${token(what)} reason=${decision.reason}")
+                    throw AssertionError("${failure.message}\n(system ANR dialog left: ${decision.reason})", failure)
+                }
+            }
+        }
+
+        /** Null when no system ANR dialog is on screen (the step's own failure stands, unchanged). */
+        private fun dismissIfForeign(what: String): ForeignAnr.Decision? {
+            val dialog = anrDialog() ?: return null
+            val packages = ForeignAnr.packages(shell("dumpsys window windows"), shell("dumpsys activity processes"))
+            val decision = ForeignAnr.decide(dialogShown = true, dialog.title, packages, used = dismissed != null)
+            if (decision is ForeignAnr.Decision.Dismiss) close(dialog, decision.packages, what)
+            return decision
+        }
+
+        /** «Close app» on [dialog] (of [packages]), then waits for it to go; logged, and the test's one retry used. */
+        private fun close(
+            dialog: AnrDialog,
+            packages: Set<String>,
+            what: String,
+        ) {
+            val clicked = dialog.close.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (!clicked) {
+                val bounds = Rect().also(dialog.close::getBoundsInScreen)
+                shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+            }
+            val deadline = SystemClock.elapsedRealtime() + ANR_GONE_MS
+            while (anrDialog() != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(ANR_POLL_MS)
+            val gone = anrDialog() == null
+            val pkgs = packages.sorted().joinToString("+")
+            dismissed = "$pkgs@${token(what)}"
+            log(
+                "$FOREIGN_ANR_DISMISSED test=$test step=${token(what)} packages=$pkgs gone=$gone " +
+                    "clicked=$clicked sdk=${Build.VERSION.SDK_INT} title=«${dialog.title}»",
+            )
+            if (!gone) throw AssertionError("the system ANR dialog of $pkgs did not go within $ANR_GONE_MS ms")
+        }
+
+        private fun token(what: String): String = what.replace(Regex("\\s+"), "_")
+    }
+
+    /** A system ANR dialog on screen: its «Close app» button and its title. */
+    private class AnrDialog(
+        val close: AccessibilityNodeInfo,
+        val title: String?,
+    )
+
+    /** What one walk of a window finds of the ANR dialog's parts. */
+    private class AnrParts {
+        var close: AccessibilityNodeInfo? = null
+        var wait = false
+        var title: String? = null
+
+        fun see(node: AccessibilityNodeInfo) {
+            val id = node.viewIdResourceName
+            val text = node.text?.toString()
+            when {
+                id == ANR_CLOSE_ID || (id == null && text == ANR_CLOSE_TEXT) -> close = node
+                id == ANR_WAIT_ID || (id == null && text == ANR_WAIT_TEXT) -> wait = true
+                id == DIALOG_TITLE_ID -> title = text
+                title == null && isAnrTitle(text) -> title = text
+            }
+        }
+
+        private fun isAnrTitle(text: String?): Boolean = text?.lowercase(Locale.ROOT)?.endsWith(ANR_TITLE_END) == true
+
+        fun dialog(): AnrDialog? = close?.takeIf { wait }?.let { AnrDialog(it, title) }
+    }
+
+    /**
+     * The system's «isn't responding» dialog, when it is the active window: a window of the `android` package with
+     * the ANR dialog's buttons (`aerr_close` and `aerr_wait`, by id, else by their English texts on the emulator).
+     */
+    private fun anrDialog(): AnrDialog? {
+        val root =
+            InstrumentationRegistry
+                .getInstrumentation()
+                .uiAutomation.rootInActiveWindow
+                ?.takeIf { it.packageName?.toString() == SYSTEM_PACKAGE }
+        val parts = AnrParts()
+        val queue = ArrayDeque(listOfNotNull(root))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            parts.see(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return parts.dialog()
     }
 
     /** Runs [command] as the shell user (no shell syntax: arguments are split on spaces) and returns its stdout. */
