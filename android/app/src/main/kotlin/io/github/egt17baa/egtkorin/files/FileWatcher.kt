@@ -645,7 +645,7 @@ class FileWatcher(
         key: WatchClaims.Key,
         owner: Run,
     ): Boolean =
-        when (claims.claim(key, owner, dir) { readOr(null) { folderKey(it) } }) {
+        when (claims.claim(key, owner, dir) { readOr(null) { folderKey(it) ?: WatchClaims.goneOrNull(it) } }) {
             WatchClaims.Claim.WON -> {
                 true
             }

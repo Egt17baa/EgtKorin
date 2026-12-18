@@ -7,6 +7,9 @@ import android.system.Os
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.NotDirectoryException
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -15,8 +18,9 @@ import java.nio.file.attribute.BasicFileAttributes
  * it) takes the first one's delivery, and stopping either ends the kernel's watch, so the first goes deaf (facts run
  * ff1f9fd, five versions). So a folder is claimed here, under one lock for the whole process, **before** its observer
  * is created, by its identity (device and inode, [keyOf]); the loser of a race creates nothing. A claim is released
- * only after its observer was stopped. A claim whose holder's path no longer leads to that identity (the folder gone
- * with no event heard, its inode reused) is stale and is taken over: its kernel watch ended with the folder.
+ * only after its observer was stopped. A claim whose holder's path is known to lead to another identity now (the
+ * folder gone with no event heard, its inode reused) is stale and is taken over: its kernel watch ended with the
+ * folder. A holder's path that cannot be read is unknown: the claim is refused, never taken over.
  */
 class WatchClaims {
     /** A folder's identity: its device and inode, or (when they cannot be read) its path alone. */
@@ -40,13 +44,13 @@ class WatchClaims {
 
     /**
      * Claims [key] (the identity of [dir]) for [owner]. [keyNow] reads a folder's identity now (a lookup of a folder,
-     * never of a file), to tell a stale holder.
+     * never of a file), to tell a stale holder: [GONE] when it is not there, null when it cannot be told.
      */
     fun claim(
         key: Key,
         owner: Any,
         dir: File,
-        keyNow: (File) -> Key? = ::keyOf,
+        keyNow: (File) -> Key? = { keyOf(it) ?: goneOrNull(it) },
     ): Claim =
         synchronized(held) {
             val holder = held[key]
@@ -60,7 +64,8 @@ class WatchClaims {
                     Claim.MINE
                 }
 
-                holder.dir != dir && keyNow(holder.dir) != key -> {
+                // Re-review m-2: a holder's identity that cannot be read is unknown, never «elsewhere»: TAKEN.
+                holder.dir != dir && keyNow(holder.dir).let { it != null && it != key } -> {
                     held[key] = Holder(owner, dir)
                     Claim.WON
                 }
@@ -85,6 +90,26 @@ class WatchClaims {
     companion object {
         /** The process's claims: every run of the watch shares them (one inotify descriptor per process). */
         val process: WatchClaims by lazy { WatchClaims() }
+
+        /** A holder's path that no longer exists (ENOENT, ENOTDIR): known to lead to no identity, so stale. */
+        val GONE = Key(-1, -1, "\u0000gone")
+
+        /**
+         * [GONE] when [dir] is known not to be there now (its attributes, read without following a link, a lookup of
+         * the folder, say no such file, or a path through something that is not a folder); null when that cannot be
+         * told (unknown: never a takeover, re-review m-2).
+         */
+        fun goneOrNull(dir: File): Key? =
+            try {
+                Files.readAttributes(dir.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                null
+            } catch (_: NoSuchFileException) {
+                GONE
+            } catch (_: NotDirectoryException) {
+                GONE
+            } catch (_: IOException) {
+                null
+            }
 
         private val FILE_KEY = Regex("""\(dev=([0-9a-fA-F]+),ino=(\d+)\)""")
 
