@@ -290,7 +290,7 @@ class RealtimeMatrixTest {
                     BURST_POLL_MS,
                     {
                         "analysed whole $whole, reached $reached of $expected; ${account.notes()}; " +
-                            "claims ${claims.trail()}"
+                            "${notWhole(dir, last, expectedBy)}; claims ${claims.trail()}"
                     },
                 ) {
                     val poll = burstPoll(dir, last, expectedBy)
@@ -301,6 +301,7 @@ class RealtimeMatrixTest {
                 }
             } finally {
                 note(account.notes())
+                note(notWhole(dir, last, expectedBy))
                 note("trace=${tracedUnder(dir)}")
             }
             done(System.currentTimeMillis() - start)
@@ -330,6 +331,37 @@ class RealtimeMatrixTest {
                 (if (seenAt(last) != null) 1 else 0)
         val at = SystemClock.elapsedRealtime()
         return BurstPoll(at, claim.shown, waiting, progress.running, progress.done, progress.total, reached) to whole
+    }
+
+    /**
+     * Row 8's files that have a row but are not analysed whole (run 50189307839: 36 of 5 001 on API 34, no detail), for
+     * its line and its failure, without spaces: how many, by `status/issues`, and the first [NOT_WHOLE_SHOWN] with
+     * their size against the size written and whether the hash matches. It reads; it decides nothing.
+     */
+    private fun notWhole(
+        dir: File,
+        last: File,
+        expectedBy: Map<String, Expected>,
+    ): String {
+        val rows = runBlocking { graph.db.fileScans().under(dir.path) }
+        val off =
+            rows.filter { r ->
+                if (r.path == last.path) {
+                    seenAt(last) == null
+                } else {
+                    expectedBy[File(r.path).name]?.let { complete(r, it) } != true
+                }
+            }
+        if (off.isEmpty()) return "not_whole=0"
+        val kinds = off.groupingBy { "${it.status}/${it.issues.joinToString("+").ifEmpty { "-" }}" }.eachCount()
+        val shown =
+            off.take(NOT_WHOLE_SHOWN).joinToString(",") { r ->
+                val want = if (r.path == last.path) expectedOf(last) else expectedBy[File(r.path).name]
+                "${File(r.path).name}:${r.status}:size=${r.size}/${want?.size}:sha=${r.sha256 == want?.sha256}" +
+                    ":skippable=${r.skippable}"
+            }
+        return "not_whole=${off.size} not_whole_kinds=${kinds.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
+            "not_whole_first=$shown"
     }
 
     /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
@@ -935,6 +967,9 @@ class RealtimeMatrixTest {
         const val BURST_BOUND_MS = 900_000L
         const val BURST = 5_000
         const val BURST_POLL_MS = 1_000L
+
+        /** How many of row 8's files not analysed whole its line names ([notWhole]). */
+        const val NOT_WHOLE_SHOWN = 8
 
         /** After the burst returns: twice the debouncer's quiet time, for the last files still in it. */
         const val BURST_GRACE_MS = 2 * FileWatchHost.RECOVERY_QUIET_MS
