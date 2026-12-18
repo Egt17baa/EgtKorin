@@ -12,11 +12,14 @@ every source is covered, 1 otherwise (director ruling N15, Plan 5b Task 7c; audi
 release.yml run it). Standard library only.
 """
 import argparse
-import json
 import re
 import sys
 import urllib.parse
 from pathlib import Path
+
+# Run with `python3 -I`, which leaves the script's own folder off sys.path: put it back for strict_json alone.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
 
 # The one place where the licences that require a notice in NOTICE are listed (docs/legal/fuentes-de-datos.md:
 # MIT, BSD-2/3-Clause and ISC keep their copyright and permission notice, CC-BY-4.0 its attribution; the
@@ -117,6 +120,11 @@ def missing(manifest, notice):
     return out
 
 
+def load_manifest(path):
+    """The manifest at `path`, read JSON-strict (strict_json.load_manifest), or OSError/ValueError."""
+    return strict_json.load_manifest(Path(path).read_bytes())
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", required=True)
@@ -126,7 +134,7 @@ def main(argv=None):
         for p in (args.manifest, args.notice):
             if Path(p).stat().st_size > _MAX_BYTES:
                 raise ValueError("%s is larger than 1 MiB" % p)
-        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+        manifest = load_manifest(args.manifest)
         notice = Path(args.notice).read_text(encoding="utf-8")
         problems = missing(manifest, notice)
     except (OSError, ValueError) as e:  # json.JSONDecodeError and UnicodeDecodeError are ValueErrors

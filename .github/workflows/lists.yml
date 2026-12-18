@@ -213,7 +213,10 @@ jobs:
           mkdir "$files"
           if names=$(python3 -I - "$prev/manifest.json" "$RUNNER_TEMP/rel.json" <<'PY'
           import json, re, sys
-          m = json.load(open(sys.argv[1]))
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from strict_json import load_manifest
+          m = load_manifest(Path(sys.argv[1]).read_bytes())
           assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}
           pat = re.compile(r"(ads|trackers|phishing|malware)-[0-9a-f]{16}\.kfl")
           for l in m.get("lists", []):
@@ -288,8 +291,9 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, "scripts")
           from publish_lists import bare_platform_domains
+          from strict_json import load_manifest
           PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-          manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          manifest = load_manifest(Path(sys.argv[1]).read_bytes())
           out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
           downloads = Path(sys.argv[3])
           echap = [s for s in json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))["sources"]
@@ -322,7 +326,7 @@ jobs:
           PY
           # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
           # CC_BY_SENTENCE (computed here, not read from the dry-run output).
-          python3 -I -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; lic = manifest_licences(json.load(open(sys.argv[1], encoding="utf-8"))); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+          python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists
@@ -391,7 +395,7 @@ jobs:
           {
             echo "### Lists pipeline: build"
             if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
-              n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["lists"]))' "$RUNNER_TEMP/out/manifest.json")
+              n=$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))' "$RUNNER_TEMP/out/manifest.json")
               echo "- Lists built: $n"
             else
               echo "- Lists built: none (the build did not complete)"

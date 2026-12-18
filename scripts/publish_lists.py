@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 
 import plan_publish
+import strict_json
 
 TAG = "lists-current"
 BUILD_OUT = plan_publish.BUILD_OUT
@@ -247,10 +248,7 @@ def load_local(directory):
         raise PublishError("--dir must hold readable %s and %s" % (MANIFEST, SIGNATURE))
     if len(sig) != 64:
         raise PublishError("%s must be exactly 64 bytes" % SIGNATURE)
-    try:
-        doc = json.loads(manifest)
-    except ValueError:
-        raise PublishError("%s is not valid JSON" % MANIFEST)
+    doc = read_manifest(manifest)
     lists = doc.get("lists") if isinstance(doc, dict) else None
     if not isinstance(lists, list) or not lists:
         raise PublishError("%s has no lists" % MANIFEST)
@@ -281,13 +279,22 @@ def load_local(directory):
     return manifest, sig, files, build_out
 
 
+def read_manifest(raw):
+    """A manifest's bytes as JSON, read as korin reads it (strict_json.load_manifest), or PublishError. The field
+    rules are korin's (`korin manifest verify`); this is the JSON level only."""
+    try:
+        return strict_json.load_manifest(raw)
+    except ValueError:
+        raise PublishError("%s is not valid JSON" % MANIFEST)
+
+
 def previous_files(api, assets, warn):
     """File names the currently published manifest references; None = unknown (delete nothing)."""
     prev = next((a for a in assets if a.get("name") == MANIFEST), None)
     if prev is None:
         return set()
     try:
-        names = _manifest_files(json.loads(api.download_asset(prev["id"])))
+        names = _manifest_files(read_manifest(api.download_asset(prev["id"])))
     except (PublishError, ValueError, KeyError):
         names = None
     if names is None:
@@ -308,7 +315,7 @@ def load_notice(path):
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
-    body = release_body(repo, manifest_licences(json.loads(manifest)))
+    body = release_body(repo, manifest_licences(read_manifest(manifest)))
     new_names = set(files)
     verb = "would " if dry_run else ""
     release = api.get_release_by_tag(TAG) if api else None
