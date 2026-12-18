@@ -24,6 +24,25 @@ ROOT = Path(__file__).resolve().parent.parent
 SECRET = "S3CR3T-VALUE-123"
 
 
+class SharedFixtures(unittest.TestCase):
+    def test_sources_shared_fixtures_agree(self):
+        # decisions-7 §18.4: fixtures/json/sources/ is shared with `korin lists build` (build.rs
+        # shared_fixtures_agree): accept-*.json accepted, reject-*.json rejected, by both readers.
+        wrong = []
+        files = sorted((ROOT / "fixtures" / "json" / "sources").iterdir())
+        self.assertGreaterEqual(len(files), 60)
+        for f in files:
+            self.assertRegex(f.name, r"^(accept|reject)-.*\.json$")
+            try:
+                fs.load_sources(f)
+                accepted = True
+            except fs.FetchError:
+                accepted = False
+            if accepted != f.name.startswith("accept-"):
+                wrong.append(f.name)
+        self.assertEqual(wrong, [], "disagree with the file name:\n" + "\n".join(wrong))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         srv = self.server
