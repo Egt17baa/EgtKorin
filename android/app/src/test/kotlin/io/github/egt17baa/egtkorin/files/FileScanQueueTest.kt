@@ -2066,6 +2066,24 @@ class FileScanQueueTest {
         assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
     }
 
+    /**
+     * Decisions-7 §17 V2 (review m1): an entry list walked by another analyzer version never stamps the container: it
+     * goes to a read, and the read (at the current version) stamps it.
+     */
+    @Test
+    fun route_s_never_stamps_from_an_entry_list_of_another_analyzer_version() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+        version += 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("read at the new version", listOf(f.path), engine.hashes)
+        assertEquals(version, row(f)?.analyzerVersion)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
     /** Review-dfiles m2: a recovery pass reads the containers the rematch could not match without a read. */
     @Test
     fun a_recovery_pass_reads_a_stale_container_it_was_not_offered() {

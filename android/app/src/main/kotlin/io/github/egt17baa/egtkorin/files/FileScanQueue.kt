@@ -369,8 +369,9 @@ class FileScanQueue(
     /**
      * A container ([row], with entries) the list of [at] does not know by its own hash [sha]: its stored entry hashes
      * are matched with the list, without reading the file. None known ⇒ stamped; one known ⇒ scanned again the normal
-     * way (its hash computed again first, a match moved). No complete list stored for this content, or a match that
-     * could not run ⇒ not stamped (NOT_REMATCHED holds) and left to [readStale].
+     * way (its hash computed again first, a match moved). No complete list stored for this content, a list walked by
+     * another analyzer version than the pass's (§17 V2), or a match that could not run ⇒ not stamped (NOT_REMATCHED
+     * holds) and left to [readStale].
      */
     private suspend fun rematchEntries(
         pass: Pass,
@@ -378,7 +379,9 @@ class FileScanQueue(
         sha: String,
         at: Long,
     ) {
-        val stored = rows.entriesOf(row.path, sha)
+        // Decisions-7 §17 V2: a list walked by another analyzer (or an unknown one) is not trusted for a new list.
+        val current = pass.version != null && row.analyzerVersion == pass.version
+        val stored = if (current) rows.entriesOf(row.path, sha) else null
         val known = stored?.let { list -> engine.knownHashes(list.map(EntryHashes::hex)) }
         when {
             stored == null || known == null || known.size != stored.size -> pass.stale += row.path
