@@ -327,6 +327,8 @@ class FileWatcher(
         while (i < out.size) {
             val (dir, depth) = out[i++]
             val entries = (if (depth < root.maxDepth) listed(dir) else null) ?: continue
+            // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names).
+            if (entries.size > entries.distinct().size) synchronized(lock) { drop() }
             val (known, committed) =
                 synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
             val wait = waitFor(dir)
@@ -336,7 +338,14 @@ class FileWatcher(
                 if (wait > 0) {
                     known
                 } else {
-                    entries.filter { mayLook(it) && type(it) == EntryType.FOLDER }.also { typed += entries }
+                    val types =
+                        entries
+                            .distinct()
+                            .filter(::mayLook)
+                            .associateWith(::type)
+                            .also { typed += entries }
+                    if (unread(dir, types)) synchronized(lock) { drop() }
+                    types.filterValues { it == EntryType.FOLDER }.keys
                 }
             subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
         }
@@ -409,9 +418,11 @@ class FileWatcher(
         checked: Boolean = false,
     ) {
         if (!checked && !isFolder(dir)) return
+        // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names).
+        val twice = names.size > names.distinct().size
         // §25.3.3 (review I-1 of the look round): a name read empty and open, no event since, is a file the periodic
         // check reads; no walk looks it up again.
-        val names = names.filter(::mayLook)
+        val names = names.distinct().filter(::mayLook)
         val types = names.associateWith { type(it) }
         if (depth < root.maxDepth) {
             names
@@ -419,7 +430,11 @@ class FileWatcher(
                 .filter { synchronized(lock) { it !in watched && it !in overflow } }
                 .forEach { queueNewFolder(root, it, depth + 1) }
         }
-        if (!handOn) return
+        if (!handOn) {
+            // §38.2: a name of a walked folder that does not open is unread, never gone: no complete watch.
+            if (twice || unread(dir, types)) synchronized(lock) { drop() }
+            return
+        }
         val others = names.filter { types[it] != EntryType.FOLDER }
         val files =
             others.filter {
@@ -427,7 +442,24 @@ class FileWatcher(
                     (types[it] == EntryType.LINK && readOr(false) { it.isFile })
             }
         val left = handOnFiles(files, MAX_HAND_ON)
-        if (left < 0 || unsure(dir, others.filterNot { it in files }, types)) contained("overflow") { onOverflow() }
+        if (left < 0 || twice || unsure(dir, others.filterNot { it in files }, types)) {
+            contained("overflow") { onOverflow() }
+        }
+    }
+
+    /**
+     * Director decisions-7 §38.2 (R-108): whether some of [dir]'s names a walk typed ([types]) could not be opened and
+     * are not established gone: of unknown type, or gone to `lstat` and still listed when [dir] is listed once more
+     * (once per folder, only if some name needs it), or when that listing fails. Such a name is unread, never gone.
+     */
+    private fun unread(
+        dir: File,
+        types: Map<File, EntryType>,
+    ): Boolean {
+        val again by lazy { listed(dir)?.map { it.name } }
+        return types.any { (e, type) ->
+            type == EntryType.UNKNOWN || (type == EntryType.GONE && again?.contains(e.name) != false)
+        }
     }
 
     /**

@@ -108,6 +108,69 @@ class FileWatcherHandOnTest {
     }
 
     /**
+     * Director decisions-7 §38.2 (R-108): two entries with the same name in a moved-in folder's listing (one of them is
+     * not the file it names) are a loss, never silence; the file the name opens is handed on once.
+     */
+    @Test
+    fun a_moved_in_name_listed_twice_is_a_loss_and_its_file_handed_on_once() {
+        val offered = mutableListOf<File>()
+        var overflows = 0
+        val moved = File(download, "Telegram")
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                { offered += it },
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                listDir = { d ->
+                    d.listFiles()?.toList()?.plus(if (d == moved) listOf(File(d, "ok.pdf")) else emptyList())
+                },
+                looks = quietLooks(),
+            )
+        w.start()
+        moved.mkdir()
+        val ok = File(moved, "ok.pdf").apply { writeText("pdf") }
+
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
+
+        assertEquals(listOf(ok), offered)
+        assertEquals("a loss is recorded", 1, overflows)
+    }
+
+    /**
+     * §38.2 at the walk's own listing: a name of a watched folder that does not open and is still listed when the
+     * folder is listed once more (a name that is not UTF-8, or a folder this process cannot address), or a name listed
+     * twice, leaves the watch not complete until a re-walk that finds none.
+     */
+    @Test
+    fun a_walked_name_that_does_not_open_and_is_still_listed_leaves_the_watch_not_complete() {
+        var extra = listOf("unaddressable")
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                listDir = { d ->
+                    d.listFiles()?.toList()?.plus(if (d == download) extra.map { File(d, it) } else emptyList())
+                },
+                looks = quietLooks(),
+            )
+        w.start()
+        assertTrue("a name still listed that does not open", !w.live.value.complete)
+
+        File(download, "plain.txt").writeText("x")
+        extra = listOf("plain.txt")
+        w.refresh()
+        assertTrue("a name listed twice", !w.live.value.complete)
+
+        extra = emptyList()
+        w.refresh()
+        assertTrue("none left: complete again", w.live.value.complete)
+    }
+
+    /**
      * Rereview I-1 (decisions-7 §26.1): a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
      * then fails to list again, is not handed on and is a loss, never silence.
      */

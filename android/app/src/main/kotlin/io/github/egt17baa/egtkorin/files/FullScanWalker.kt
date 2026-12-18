@@ -143,14 +143,30 @@ class FullScanWalker(
         if (wait > 0) sleep(wait)
         if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
-        for (name in names.sortedWith(CODE_POINTS)) {
+        // Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of
+        // them is not the file it names); the file the name opens is walked once.
+        val distinct = names.distinct()
+        if (distinct.size < names.size) {
+            safeLog("full scan: a folder lists one name twice")
+            unlisted = true
+        }
+        // The proof listing («listed and then not there»), once per folder per pass, only if some name needs it.
+        val again = Again(dir)
+        for (name in distinct.sortedWith(CODE_POINTS)) {
             if (walk.full) return
             val childParts = dirParts + name
             val position = position(name, next, after, childParts.size)
             if (position != Position.SKIP && walk.excluded.none { underIgnoringCase(childParts, it) }) {
-                entry(walk, dir, name, childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
+                entry(walk, again, name, childParts, depth, after.takeIf { position == Position.ON_THE_WAY })
             }
         }
+    }
+
+    /** [dir] and its proof listing, taken at most once (null inside: that listing failed). */
+    private inner class Again(
+        val dir: File,
+    ) {
+        val names: Set<String>? by lazy { list(dir)?.toHashSet() }
     }
 
     /** Where a name stands with the resumed path: before it, the path itself, on its way, or after it. */
@@ -180,7 +196,7 @@ class FullScanWalker(
     @Suppress("LongParameterList", "ReturnCount") // The entry and the walk's state; stopped, capped or unreadable.
     private suspend fun SequenceScope<File>.entry(
         walk: Walk,
-        dir: File,
+        again: Again,
         name: String,
         childParts: List<String>,
         depth: Int,
@@ -192,10 +208,10 @@ class FullScanWalker(
             walk.full = true
             return
         }
-        val child = File(dir, name)
+        val child = File(again.dir, name)
         // Decisions-7 §30.3 (c9adc81 changed): a name read empty and open is looked up too, once per pass, as every
         // name the walk reaches: a pass that skipped a file it knows is there could not be called complete.
-        val attributes = attributes(dir, name, child) ?: return
+        val attributes = attributes(again, name, child) ?: return
         when {
             // A link is never followed, to a file or to a folder (no cycle can be walked).
             attributes.isSymbolicLink -> {}
@@ -242,18 +258,19 @@ class FullScanWalker(
 
     /**
      * [child]'s own attributes, never through a link. Null when they cannot be read: silently when it vanished since
-     * [dir] was listed (its [name] is no longer listed), else said by [unlisted].
+     * its folder was listed (its [name] is no longer in the folder's proof listing, [again]), else said by [unlisted]
+     * (§38.2: a name a listing gave that cannot be opened is unread, never gone).
      */
     @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not walked», never a failed pass.
     private fun attributes(
-        dir: File,
+        again: Again,
         name: String,
         child: File,
     ): BasicFileAttributes? =
         try {
             readAttributes(child)
         } catch (e: NoSuchFileException) {
-            if (list(dir)?.contains(name) != false) unreadable(e)
+            if (again.names?.contains(name) != false) unreadable(e)
             null
         } catch (e: Exception) {
             unreadable(e)

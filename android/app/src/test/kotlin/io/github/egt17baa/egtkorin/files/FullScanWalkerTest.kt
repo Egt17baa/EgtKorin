@@ -243,6 +243,42 @@ class FullScanWalkerTest {
         assertFalse(vanished.unlisted)
     }
 
+    /**
+     * Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (the pass is
+     * not complete), and the file the name opens is walked once.
+     */
+    @Test
+    fun two_equal_names_in_one_listing_leave_the_pass_incomplete_and_the_file_walked_once() {
+        val root = tmp.newFolder("storage")
+        listOf("a.txt", "c.txt").forEach { file(root, it) }
+        val twice =
+            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { it.list()!! + "a.txt" }, looks = quietLooks())
+
+        assertEquals(listOf("a.txt", "c.txt"), rel(root, twice.walk(null)))
+        assertTrue("one of the two is not the file it names", twice.unlisted)
+    }
+
+    /**
+     * §38.2: the proof listing («listed and then not there») runs once per folder per pass, however many of its names
+     * do not open; still listed there, they leave the pass incomplete.
+     */
+    @Test
+    fun the_proof_listing_runs_once_per_folder_per_pass() {
+        val root = tmp.newFolder("storage")
+        file(root, "a.txt")
+        val listings = AtomicInteger()
+        val ghosts =
+            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = {
+                listings.incrementAndGet()
+                it.list()!! + arrayOf("g1", "g2", "g3")
+            },
+                looks = quietLooks(),)
+
+        assertEquals(listOf("a.txt"), rel(root, ghosts.walk(null)))
+        assertTrue(ghosts.unlisted)
+        assertEquals("the listing and one proof listing", 2, listings.get())
+    }
+
     @Test
     fun sd_card_roots_included() {
         val primary = tmp.newFolder("emulated", "0")

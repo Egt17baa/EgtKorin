@@ -366,6 +366,26 @@ class RecoveryScanTest {
     }
 
     /**
+     * Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of them
+     * is not the file it names: on Android 14/15 a name that is not UTF-8 is listed as a valid-looking one, which may
+     * be another file's); the file the name opens is still compared. Two equal names that do not open count one too.
+     */
+    @Test
+    fun two_equal_names_in_one_listing_count_one_unread() {
+        val real = file("real.apk")
+        extraNames[download] = listOf("real.apk")
+
+        val result = run()
+
+        assertEquals("one of the two is not the file it names", 1, result.unread)
+        assertEquals(listOf(real.path), offered)
+        assertTrue(TestHooks.traced("rt8 rs unread type=DUPLICATE path=${real.path}"))
+
+        extraNames[download] = listOf("unaddressable.apk", "unaddressable.apk")
+        assertEquals("two equal names that do not open: one unread", 1, run().unread)
+    }
+
+    /**
      * Rereview I-1 (decisions-7 §26.1): a name the listing returns but `lstat` calls gone, whose folder then fails to
      * list again, is unknown, never gone: unread.
      */

@@ -212,7 +212,17 @@ class RecoveryScan(
         val names = listing.orEmpty()
         noteListed(dir, listing)
         awaitLook(dir)
-        for (f in names.sorted().map { File(dir, it) }) {
+        // Director decisions-7 §38.2 (R-108): two entries with the same name in one listing count one unread (one of
+        // them is not the file it names); the file the name opens is still compared, once.
+        val twice =
+            names
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+        for (f in names.distinct().sorted().map { File(dir, it) }) {
+            val duplicate = f.name in twice
+            if (duplicate) unknown += unread(f, DUPLICATE)
             // §33.1, §35.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and
             // never written nor closed (empty by the kernel's word), is not looked up.
             if (!looks.mayLookAgain(f.path, periodic)) continue
@@ -225,9 +235,12 @@ class RecoveryScan(
             if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
+
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
-                EntryType.UNKNOWN -> unknown += unread(f, EntryType.UNKNOWN)
-                EntryType.GONE -> if (again?.contains(f.name) != false) unknown += unread(f, EntryType.GONE)
+
+                // A name listed twice counted its one unread already (§38.2).
+                EntryType.UNKNOWN, EntryType.GONE -> if (!duplicate) unknown += unopened(f, looked.type) { again }
+
                 EntryType.OTHER, EntryType.REGULAR -> others += f to looked
             }
         }
@@ -265,6 +278,23 @@ class RecoveryScan(
     private fun unread(
         file: File,
         type: EntryType,
+    ): Int = unread(file, type.name)
+
+    /**
+     * A listed name that did not open (decisions-7 §24.3, §38.2): of unknown type, unread; gone to `lstat`, its folder
+     * listed once more ([again], once per folder pass; null: that listing failed): still listed there, or that listing
+     * failed, unread; no longer listed, gone (0). Never gone without that proof.
+     */
+    private fun unopened(
+        file: File,
+        type: EntryType,
+        again: () -> List<String>?,
+    ): Int = if (type == EntryType.GONE && again()?.contains(file.name) == false) 0 else unread(file, type)
+
+    /** [unread] with its reason as traced: a type, or [DUPLICATE] (a name listed twice, §38.2). */
+    private fun unread(
+        file: File,
+        type: String,
     ): Int {
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs unread type=$type path=${file.path}")
         return 1
@@ -414,6 +444,11 @@ class RecoveryScan(
             safeLog("file recovery: $what failed", e)
             null
         }
+
+    private companion object {
+        /** The trace reason of a name listed twice in one listing (§38.2). */
+        const val DUPLICATE = "DUPLICATE"
+    }
 }
 
 /**
