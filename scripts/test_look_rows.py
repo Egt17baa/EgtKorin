@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests for look_rows.py (review I-2): every case of the look phase becomes a matrix row that can fail the job; a case
+that did not run, a red oracle, a JUnit failure or a dead process is a failed row, never a pass."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import look_rows as lr  # noqa: E402
+
+GREEN = "files=5000 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=green"
+RED = "files=5000 stuck=3 row_diff=3 missing=0 stuck_modify=0 stuck_no_modify=3 stuck_no_events=0 verdict=red"
+PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven"
+UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
+NONUTF8 = "look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} crashed=no junit=ok checkjni=1/1"
+
+
+def all_green():
+    """A look.txt where every case passed."""
+    lines = [
+        "rt8 look t0 app_running=no",
+        f"look case=t0 config=control {GREEN.replace('row_diff=0 ', 'row_diff=0 ')}",
+        "rt8 look pc app_running=no looked=5000",
+        f"look case=pc config=control {PROVEN}",
+        "rt8 look isdir sdk=37 create=true",
+        "rt8 look case=isdir config=none dir=-",
+    ]
+    for case, config in lr.ORACLE_CASES.values():
+        lines.append(f"rt8 look case={case} config={config} dir=Download/x")
+        lines.append(f"look case={case} config={config} {GREEN}")
+    lines.append("rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true")
+    lines.append(NONUTF8.format(b="debug", a="411", j="0"))
+    lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
+    return "\n".join(lines) + "\n"
+
+
+def verdicts(text):
+    return {r.id: r for r in lr.judge(text)}
+
+
+class EveryRowTest(unittest.TestCase):
+    def test_every_case_has_a_row_and_all_pass(self):
+        rows = verdicts(all_green())
+        self.assertEqual(set(lr.ROW_IDS), set(rows))
+        failed = {k: v.reason for k, v in rows.items() if v.result != "pass"}
+        self.assertEqual({}, failed)
+
+    def test_the_row_lines_are_what_the_table_reads(self):
+        line = lr.judge(all_green())[0].line()
+        self.assertRegex(line, r"^LookOracleTest row=\S+ result=pass ms=- bound=- triggers=both reason=$")
+
+    def test_an_empty_look_file_fails_every_row_as_not_run(self):
+        rows = verdicts("")
+        self.assertEqual(set(lr.ROW_IDS), set(rows))
+        for r in rows.values():
+            self.assertEqual("fail", r.result, r.id)
+            self.assertIn("not run", r.reason, r.id)
+
+
+class OracleCaseTest(unittest.TestCase):
+    def test_a_red_oracle_line_fails_its_row(self):
+        for rid, (case, config) in lr.ORACLE_CASES.items():
+            text = all_green().replace(f"look case={case} config={config} {GREEN}",
+                                       f"look case={case} config={config} {RED}")
+            r = verdicts(text)[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertIn("stuck=3", r.reason, rid)
+
+    def test_a_junit_failure_fails_the_row_even_with_a_green_oracle(self):
+        text = all_green() + "look case=never_closed config=both junit=failed\n"
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_t3_needs_the_held_file_seen_within_its_bound(self):
+        text = all_green().replace("seen_ms=3400", "seen_ms=-1")
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_a_case_that_could_not_run_fails_as_not_run(self):
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   "look case=writers config=both verdict=not_run reason=no_adb_root")
+        r = verdicts(text)["t2"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+        self.assertIn("no_adb_root", r.reason)
+
+    def test_t1_rows_fail_when_the_positive_control_is_unproven(self):
+        text = all_green().replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
+        rows = verdicts(text)
+        self.assertEqual("fail", rows["8c"].result)
+        for rid in lr.T1_ROWS:
+            self.assertEqual("fail", rows[rid].result, rid)
+            self.assertIn("unproven", rows[rid].reason, rid)
+
+    def test_the_positive_control_needs_egtkorin_stopped(self):
+        text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
+        self.assertEqual("fail", verdicts(text)["8c"].result)
+
+    def test_t0_needs_egtkorin_stopped_and_no_difference(self):
+        self.assertEqual("fail", verdicts(all_green().replace("t0 app_running=no", "t0 app_running=yes"))["t0"].result)
+        red = all_green().replace(f"look case=t0 config=control {GREEN}", f"look case=t0 config=control {RED}")
+        self.assertEqual("fail", verdicts(red)["t0"].result)
+
+    def test_isdir_fails_on_a_junit_failure_or_no_line(self):
+        self.assertEqual("fail", verdicts(all_green() + "look case=isdir config=none junit=failed\n")["isdir"].result)
+        self.assertEqual("fail", verdicts(all_green().replace("rt8 look isdir sdk", "x"))["isdir"].result)
+
+
+class MovedFileTest(unittest.TestCase):
+    """T3 and T-evade write EICAR: EgtKorin moves it into the quarantine, so the oracle finds no file. That passes only
+    when the case's own line says the file is held (`held=yes`); a folder found empty otherwise is a fail."""
+
+    GONE = "files=0 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=red"
+
+    def gone(self, case, extra):
+        return all_green().replace(f"look case={case} config=both {GREEN}", f"look case={case} config=both {self.GONE}") \
+            + extra
+
+    def test_t3_moved_and_held_passes(self):
+        text = self.gone("never_closed", "").replace("row=COMPLETE/68/true", "row=null/null/false held=yes")
+        self.assertEqual("pass", verdicts(text)["t3"].result)
+
+    def test_t3_gone_but_not_held_fails(self):
+        text = self.gone("never_closed", "").replace("row=COMPLETE/68/true", "row=null/null/false held=no")
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_self_look_moved_and_held_passes(self):
+        text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=yes media_uri=null\n")
+        self.assertEqual("pass", verdicts(text)["self-look"].result)
+
+    def test_self_look_gone_but_not_held_fails(self):
+        text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=no media_uri=null\n")
+        self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+    def test_a_burst_folder_found_empty_never_passes(self):
+        text = self.gone("burst", "rt8 look self_look held=yes\nrt8 look t3 held=yes\n")
+        self.assertEqual("fail", verdicts(text)["8o"].result)
+
+    def test_self_look_fails_when_another_process_reads_eicar_that_egtkorin_did_not_hold(self):
+        text = all_green() + "rt8 look self_look shell_read_sha=x shell_read_eicar=yes\n" \
+            + "rt8 look self_look row=COMPLETE/0/false/- held=no media_uri=content://m/1\n"
+        self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+
+class NonUtf8Test(unittest.TestCase):
+    def test_a_new_pid_or_a_jni_error_fails_the_probe(self):
+        moved = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="977", j="0"))
+        self.assertEqual("fail", verdicts(moved)["nonutf8-debug"].result)
+        jni = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="411", j="2"))
+        self.assertEqual("fail", verdicts(jni)["nonutf8-debug"].result)
+        dead = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="none", j="0"))
+        self.assertEqual("fail", verdicts(dead)["nonutf8-debug"].result)
+
+    def test_a_missing_build_fails_as_not_run(self):
+        text = all_green().replace(NONUTF8.format(b="not-debuggable", a="411", j="0"),
+                                   "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk")
+        r = verdicts(text)["nonutf8-nd"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+
+    def test_a_junit_failure_fails_the_probe(self):
+        text = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"),
+                                   NONUTF8.format(b="debug", a="411", j="0").replace("junit=ok", "junit=failed"))
+        self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
+
+
+class TableTest(unittest.TestCase):
+    """The matrix's table lists every look row, so a failed one turns the column (and the job) red."""
+
+    def test_every_look_row_is_in_the_tables_rows_and_names(self):
+        import re
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        listed = re.search(r"^rows=\(([^)]*)\)", script, re.M).group(1).split()
+        for rid in lr.ROW_IDS:
+            self.assertIn(rid, listed)
+            self.assertIn(f"[{rid}]=", script)
+        self.assertIn('look_rows.py" "$look_file"', script)
+
+
+class MainTest(unittest.TestCase):
+    def test_main_prints_one_line_per_row(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "look.txt"
+            p.write_text(all_green(), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = lr.main([str(p)])
+        self.assertEqual(0, rc)
+        self.assertEqual(len(lr.ROW_IDS), len(buf.getvalue().splitlines()))
+
+
+if __name__ == "__main__":
+    unittest.main()

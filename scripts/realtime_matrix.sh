@@ -287,6 +287,9 @@ adb shell content call --uri "content://$writer" --method delete_tree --arg "$ct
 # (`adb root`, /data/media/0) and through FUSE (the shell, /sdcard), and scripts/look_oracle.py compares them with
 # each other and with the rows LookOracleTest dumped (`run-as … files/look/rows.txt`). Its lines go to look.txt; the
 # burst with both triggers is row 8 by the oracle (8o). A red here comes to the director; it is never re-run (§25.4).
+# Review I-2: scripts/look_rows.py turns every case of this phase into a row of the table (T0, 8c, isdir, T1 in its
+# four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
+# logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -307,7 +310,7 @@ oracle() {
   adb unroot > /dev/null 2>&1 || true
   adb wait-for-device || true
   if [ "$rooted" != yes ]; then
-    echo "look case=$1 config=$2 verdict=red reason=no_adb_root" | tee -a "$look_file"
+    echo "look case=$1 config=$2 verdict=not_run reason=no_adb_root" | tee -a "$look_file"
     return
   fi
   if [ "$4" = positive ]; then
@@ -317,9 +320,17 @@ oracle() {
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
     rows_arg=(--rows "$tag.rows" --events "$tag.events")
   fi
-  python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
+  # The oracle exits 1 on a red verdict (review I-2); the verdict is in its line, which look_rows.py judges.
+  if ! python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
     --lower-shas "$tag.lower.shas" --fuse-sizes "$tag.fuse.sizes" --fuse-shas "$tag.fuse.shas" "${rows_arg[@]}" \
-    | tee -a "$look_file" || true
+    | tee -a "$look_file"; then
+    echo "rt8 look oracle_exit case=$1 config=$2 status=1"
+  fi
+}
+# clean TEXT: the instrumentation ended «OK (n tests)» with no failure marker (as run() asks of the matrix rows).
+clean() {
+  grep -Eq '^OK \([0-9]+ tests?\)' <<<"$1" \
+    && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
 }
 # look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
 look_case() {
@@ -332,12 +343,12 @@ look_case() {
   trace="$out/trace-look-$1-$2.txt"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
   { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
-  if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' <<<"$text"; then
+  if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
   fi
   dir="$({ grep -oE "rt8 look case=$1 config=$2 dir=[^ ]+" "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
   if [ -z "$dir" ]; then
-    [ "$1" = isdir ] || echo "look case=$1 config=$2 verdict=red reason=no_dir" | tee -a "$look_file"
+    [ "$1" = isdir ] || echo "look case=$1 config=$2 verdict=not_run reason=no_dir" | tee -a "$look_file"
     return
   fi
   oracle "$1" "$2" "$dir" yes
@@ -385,10 +396,6 @@ else
     "here and T1 is NOT green on this version (to the director, §27.3)"
 fi
 echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
-pc_line="$({ grep -E '^look case=pc config=control ' "$look_file" || true; } | tail -n 1)"
-echo "LookOracleTest row=8c result=$([ "$pc_proven" = yes ] && echo pass || echo fail) ms=- bound=- triggers=both" \
-  "reason=$([ "$pc_proven" = yes ] || echo "app_running=$pc_app ${pc_line:-the oracle did not run}" | cut -c1-300)" \
-  >> "$rows_file"
 look_case isdir none
 # §26.4 (R-105): the kernel's inotify queue size, read by the shell; the app's own reading is the isdir case's line.
 echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inotify/max_queued_events 2>&1 \
@@ -413,6 +420,7 @@ nonutf8_probe() {
   dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
   echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
     "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
+    "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
     | tr -d '\r')" | tee -a "$look_file"
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
@@ -424,14 +432,6 @@ nonutf8_probe() {
   fi
 }
 nonutf8_probe debug
-# Row 8 by the oracle: the burst with both triggers, every file whole on the lower file system, through FUSE and in
-# its row.
-o8="$({ grep -E '^look case=burst config=both ' "$look_file" || true; } | tail -n 1)"
-if [ -z "$o8" ]; then o8r="fail"; o8why="the oracle did not run"
-elif [ "$pc_proven" != yes ]; then o8r="fail"; o8why="oracle unproven on this version: the positive control saw no stuck file"
-elif grep -q 'verdict=green' <<<"$o8"; then o8r="pass"; o8why=""
-else o8r="fail"; o8why="${o8#look case=burst config=both }"; fi
-echo "LookOracleTest row=8o result=$o8r ms=- bound=- triggers=both reason=$o8why" >> "$rows_file"
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
@@ -468,12 +468,14 @@ if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
 else
   echo "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk" | tee -a "$look_file"
 fi
+# Review I-2: every look case as a row (scripts/look_rows.py reads look.txt as data).
+python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 
 # The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 8c 8o 9 10 11 11b 12)
+rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks t2 t3 self-look nonutf8-debug nonutf8-nd 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -482,7 +484,16 @@ declare -A names=(
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
   [8]="burst of 5 000 files"
   [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
-  [8o]="burst of 5 000 files, by the oracle (lower file system, FUSE, rows; §25.4)"
+  [8o]="T1: burst of 5 000 files, both triggers, by the oracle (lower file system, FUSE, rows; §25.4)"
+  [t0]="T0: the other app's burst with EgtKorin stopped; no difference by the oracle (§25.4)"
+  [isdir]="a folder's CREATE carries IN_ISDIR, a file's does not (§25.3.1)"
+  [8o-fo]="T1 with FileObserver alone, by the oracle (§25.4)" [8o-ms]="T1 with MediaStore alone, by the oracle (§25.4)"
+  [8o-walks]="T1 with the walks alone (two periodic checks 2X apart), by the oracle (§25.4)"
+  [t2]="T2: writes with pauses (X and X+100 ms included) and two-part writes, by the oracle (§25.4, §27.3)"
+  [t3]="T3: EICAR written at once and held open, analysed or held within its bound (§25.3.2)"
+  [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
+  [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"
+  [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
   [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
@@ -492,6 +503,8 @@ declare -A pending=(
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
   [8c]="a red: the oracle is unproven on this version and 8o does not count (§27.3); to the director"
   [8o]="a red goes to the director (§25.4); never re-run"
+  [t2]="expected red at the X and X+100 ms pauses (review m-1); to the director, never re-run"
+  [self-look]="until the director rules §25.5 (b); a red goes to the director"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )

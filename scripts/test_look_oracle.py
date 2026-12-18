@@ -129,6 +129,39 @@ class PositiveControlTest(unittest.TestCase):
              "--expect-stuck"]).expect_stuck)
 
 
+class MainExitTest(unittest.TestCase):
+    """Review I-2: the oracle's exit status says its verdict; a difference or an unproven control is non-zero."""
+
+    def run_main(self, lower_sizes, fuse_sizes, *extra):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as d:
+            files = {}
+            for name, text in (("ls", lower_sizes), ("fs", fuse_sizes)):
+                files[name] = Path(d) / name
+                files[name].write_text(text, encoding="utf-8")
+            shas = Path(d) / "shas"
+            shas.write_text(f"{A}  d/f1\n", encoding="utf-8")
+            fshas = Path(d) / "fshas"
+            fshas.write_text(f"{A if fuse_sizes.startswith('32') else EMPTY}  d/f1\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                return lo.main(["--case", "c", "--lower-sizes", str(files["ls"]), "--lower-shas", str(shas),
+                                "--fuse-sizes", str(files["fs"]), "--fuse-shas", str(fshas), *extra])
+
+    def test_green_is_zero(self):
+        self.assertEqual(0, self.run_main("32 d/f1\n", "32 d/f1\n"))
+
+    def test_a_difference_is_non_zero(self):
+        self.assertEqual(1, self.run_main("32 d/f1\n", "0 d/f1\n"))
+
+    def test_an_unproven_positive_control_is_non_zero(self):
+        self.assertEqual(1, self.run_main("32 d/f1\n", "32 d/f1\n", "--expect-stuck"))
+
+    def test_a_proven_positive_control_is_zero(self):
+        self.assertEqual(0, self.run_main("32 d/f1\n", "0 d/f1\n", "--expect-stuck"))
+
+
 SHOWN_PLUS = lo.SHOWN + 3
 
 if __name__ == "__main__":

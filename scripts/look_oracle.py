@@ -12,6 +12,7 @@ Inputs (each read as data, never run; paths relative to the storage root):
 
 Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`.
 With `--expect-stuck` (the positive control, director decisions-7 §27.3) the verdict is green only when K > 0.
+Exits 0 on a green verdict and 1 on a red one (review I-2).
 A file is **stuck** when the FUSE view differs from the lower bytes; **missing** when FUSE does not list it.
 """
 import argparse
@@ -117,6 +118,11 @@ def compare(lower, fuse, row_map, event_map, want_rows):
     return r
 
 
+def is_green(r, expect_stuck=False):
+    """The verdict: no difference; for the positive control (§27.3), at least one stuck file."""
+    return r.files > 0 and len(r.stuck) > 0 if expect_stuck else r.green
+
+
 def line(case, config, r, expect_stuck=False):
     """The case's one summary line (the matrix keeps it). With [expect_stuck], the positive control (§27.3): green only
     when the oracle sees at least one file whose size through the mount differs from its size on the lower file
@@ -124,10 +130,7 @@ def line(case, config, r, expect_stuck=False):
     def sizes(path):
         return f"{path}:{r.fuse.get(path, (None,))[0]}/{r.lower[path][0]}"
 
-    if expect_stuck:
-        green = r.files > 0 and len(r.stuck) > 0
-    else:
-        green = r.green
+    green = is_green(r, expect_stuck)
     parts = [
         f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} row_diff={len(r.row_diff)} "
         f"missing={len(r.missing)}",
@@ -175,7 +178,8 @@ def main(argv=None):
         want_rows=a.rows is not None,
     )
     print(line(a.case, a.config, r, expect_stuck=a.expect_stuck))
-    return 0
+    # Review I-2: the exit status is the verdict, so no caller can read a difference or an unproven control as a pass.
+    return 0 if is_green(r, a.expect_stuck) else 1
 
 
 if __name__ == "__main__":

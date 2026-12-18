@@ -137,17 +137,13 @@ class LookOracleTest {
                         val whole =
                             row != null && row.status == FileStatus.COMPLETE && row.sha256 == EICAR_SHA &&
                                 row.size == EICAR_SIZE
-                        val heldRow =
-                            runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.any {
-                                it.originalDir == File(path).parent && it.sha256 == EICAR_SHA
-                            }
-                        (whole || heldRow).also { if (it) seenMs = SystemClock.elapsedRealtime() - start }
+                        (whole || held(path)).also { if (it) seenMs = SystemClock.elapsedRealtime() - start }
                     }
                 }
                 val row = runBlocking { graph.db.fileScans().get(path) }
                 log(
                     "rt8 look t3 seen_ms=$seenMs bound_ms=$T3_BOUND_MS x_ms=${LookGate.X_MS} " +
-                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}",
+                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} held=${yesNo(held(path))}",
                 )
                 assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
             } finally {
@@ -173,6 +169,7 @@ class LookOracleTest {
                 }
             log(
                 "rt8 look self_look row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}/${row?.issues} " +
+                    "held=${yesNo(held(path))} " +
                     "media_uri=$uri media_size=${media.getLong("size", -1)} " +
                     "media_read=${read?.size} media_eicar=${read?.let { sha(it) == EICAR_SHA }} eicar_sha=$EICAR_SHA",
             )
@@ -427,6 +424,14 @@ class LookOracleTest {
     }
 
     private fun log(line: String) = E2e.log(line)
+
+    /** Whether EgtKorin moved the EICAR file at [path] into the quarantine (its original is then gone). */
+    private fun held(path: String): Boolean =
+        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.any {
+            it.originalDir == File(path).parent && it.sha256 == EICAR_SHA
+        }
+
+    private fun yesNo(b: Boolean) = if (b) "yes" else "no"
 
     private companion object {
         const val CASE_ARGUMENT = "e2eLook"
