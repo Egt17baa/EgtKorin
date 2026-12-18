@@ -143,10 +143,10 @@ class PublishTests(unittest.TestCase):
                    api=api, environ=env or {})
 
     def previous(self, raw):
-        """`--previous PATH` for a previous manifest korin verified in this run (lists.yml does the verifying)."""
+        """`--previous-manifest PATH`: a previous manifest korin verified in this run (lists.yml verifies it)."""
         p = Path(self.notice_dir.name) / "previous-manifest.json"
         p.write_bytes(raw)
-        return "--previous", str(p)
+        return "--previous-manifest", str(p)
 
     def test_missing_release_is_created_then_exact_order(self):
         api = FakeApi(release=False)
@@ -257,7 +257,7 @@ class PublishTests(unittest.TestCase):
 
     def test_unverified_previous_manifest_in_the_release_deletes_nothing(self):
         # The release's manifest.json is valid and names nothing, but nobody verified it in this run (no
-        # --previous): it is never read to choose deletions.
+        # --previous-manifest): it is never read to choose deletions.
         api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
                        "ads-1111111111111111.kfl": b"o"})
         code, out, _ = self.go(api)

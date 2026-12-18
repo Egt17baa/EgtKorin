@@ -9,8 +9,8 @@ files the manifest references; --notice (default: the repository's NOTICE) is at
 Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
 then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
 upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
-previous one given as --previous (the manifest korin verified in this run); without --previous nothing is
-deleted. Reads GITHUB_TOKEN from the environment; the token is never printed.
+previous one given as --previous-manifest (the manifest korin verified in this run); without it, nothing
+is deleted. Reads GITHUB_TOKEN from the environment; the token is never printed.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
 import argparse
@@ -293,8 +293,9 @@ KEPT_NO_PREVIOUS = "old list files kept: no previous manifest verified in this r
 
 
 def previous_files(path, warn):
-    """File names of the previous manifest korin verified in this run (`--previous`: lists.yml passes the very
-    bytes it verified, never a second download); None = unknown, and then nothing is deleted (decisions-7 §20)."""
+    """File names of the previous manifest korin verified in this run (`--previous-manifest`: lists.yml passes
+    the very bytes it verified, never a second download); None = unknown, and then nothing is deleted
+    (decisions-7 §20)."""
     if path is None:
         return None
     try:
@@ -412,7 +413,8 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--dir", required=True)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
-    ap.add_argument("--previous", help="the previous manifest.json korin verified in this run (the same bytes); "
+    ap.add_argument("--previous-manifest",
+                    help="the previous manifest.json korin verified in this run (the same bytes); "
                     "without it no old list file is deleted")
     args = ap.parse_args(argv)
     try:
@@ -424,7 +426,7 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
                 api = GitHubApi(args.repo, token, sleep, api_base, upload_base)
             elif not args.dry_run:
                 raise PublishError("GITHUB_TOKEN is not set")
-        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous)
+        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous_manifest)
     except PublishError as e:
         print("error: %s" % e, file=sys.stderr)
     except Exception as e:  # any other failure must still end cleanly with exit 1

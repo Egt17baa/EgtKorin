@@ -416,7 +416,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run \
-            ${PREVIOUS:+--previous "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
+            ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -615,7 +615,7 @@ jobs:
         run: |
           "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
       # The previous manifest the build job verified, checked again here (the same bytes, carried as an artifact).
-      # Unverified or absent: publish_lists gets no --previous and deletes no old list file (decisions-7 §20).
+      # Unverified or absent: publish_lists gets no --previous-manifest and deletes no old list file (decisions-7 §20).
       - name: verify the previous manifest
         run: |
           set -u
@@ -639,7 +639,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" \
-            ${PREVIOUS_MANIFEST:+--previous "$PREVIOUS_MANIFEST"} | tee "$RUNNER_TEMP/publish.log"
+            ${PREVIOUS_MANIFEST:+--previous-manifest "$PREVIOUS_MANIFEST"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
