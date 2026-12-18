@@ -131,6 +131,8 @@ data class FilesModuleState(
     val lastCompleteFullMs: Long? = null,
     /** What that pass found (a known match or a risk). */
     val lastFullFound: Int? = null,
+    /** The analyzer version the last complete pass ran wholly at (`FullScanCursor.completeVersion`; null: none). */
+    val lastCompleteFullVersion: Int? = null,
     /** The pass met a cap of the walk (too many files or folders, too deep): it did not go through everything. */
     val fullTruncated: Boolean = false,
     /** The pass passed over a folder it could not read: it did not go through everything. */
@@ -278,6 +280,16 @@ data class FilesModuleState(
 
     /** The last pass did not go through everything, and said so. */
     val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
+
+    /**
+     * Decisions-7 §23.1, one rule: the last complete pass found nothing, the module protects now (no gap of any kind:
+     * a row not compared with the list installed now, an overdue pass, …) and that pass ran wholly at the current,
+     * known analyzer version. Only then may the card add «Sin coincidencias» to it.
+     */
+    val fullNoMatchShown: Boolean
+        get() =
+            protects && !fullIncomplete && (lastFullFound ?: 0) == 0 && analyzerVersion != null &&
+                lastCompleteFullVersion == analyzerVersion
 }
 
 /**
@@ -607,6 +619,7 @@ private fun stored(
             lastFullDoneMs = cursor.lastDoneMs,
             lastCompleteFullMs = cursor.lastCompleteMs,
             lastFullFound = cursor.lastFound,
+            lastCompleteFullVersion = cursor.completeVersion,
             fullTruncated = cursor.truncated,
             fullUnlisted = cursor.unlisted,
             threats = all.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },

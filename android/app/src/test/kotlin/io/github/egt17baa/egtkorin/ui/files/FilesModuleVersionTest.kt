@@ -41,13 +41,14 @@ class FilesModuleVersionTest {
     private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
     private val version = MutableStateFlow<Int?>(1)
     private val volumes = MutableStateFlow<StorageRootsNow?>(null)
+    private val cursor = MutableStateFlow(FILES_CURSOR)
     private val log = RecordingLog()
 
     private fun sources(versionFlow: Flow<Int?> = version) =
         FilesSources(
             settings = MutableStateFlow(Settings(filesEnabled = true)),
             access = MutableStateFlow(true),
-            cursor = MutableStateFlow(FILES_CURSOR),
+            cursor = cursor,
             rows = rows,
             quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
             watch = MutableStateFlow(WatchMode.REALTIME),
@@ -257,5 +258,17 @@ class FilesModuleVersionTest {
             assertFalse(FilesSources().canPost())
             val seen = follow(FilesSources(analyzerVersion = version))
             assertFalse(seen.last().notificationsAllowed)
+        }
+
+    /** Decisions-7 §23.1: the card's word follows the version of the last complete pass, read from the cursor. */
+    @Test
+    fun the_last_complete_pass_backs_the_word_only_at_the_current_version() =
+        runTest {
+            cursor.value = FILES_CURSOR.copy(lastFound = 0, completeVersion = 1)
+            val seen = follow()
+            assertTrue(seen.last().fullNoMatchShown)
+            version.value = 2
+            runCurrent()
+            assertFalse(seen.last().fullNoMatchShown)
         }
 }
