@@ -180,7 +180,8 @@ class FileScanQueue(
      * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
      * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
      * it (scanned, skipped, unchanged or not opened), and whether it was found a known match or a risk; a path put back
-     * for the analyzer is told when its second try ends. A path the pass never reached is never told.
+     * for the analyzer is told when its second try ends. A path the pass never reached is never told. A pass that could
+     * not run at all (module off, access unreadable) answers [PassResult.ran] false (review I-1 of lane 2).
      */
     @Suppress("UnusedParameter") // Every cause follows the same rules; the cause names the pass for its callers.
     suspend fun scanPaths(
@@ -188,7 +189,7 @@ class FileScanQueue(
         cause: ScanCause,
         takeUpStored: Boolean = true,
         onDone: (suspend (path: String, found: Boolean) -> Unit)? = null,
-    ): PassResult = serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
+    ): PassResult = serial(NOT_RUN) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
 
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
@@ -1255,7 +1256,9 @@ class FileScanQueue(
         private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
         private const val INVALID_REPLY = "invalid_reply"
         private const val STRUCTURE_TOO_LARGE = "structure_too_large"
-        private val NOTHING_DONE = PassResult(0, 0, 0, false)
+
+        /** A pass [scanPaths] could not run (review I-1 of lane 2): never «ran, 0 files». */
+        private val NOT_RUN = PassResult(0, 0, 0, stoppedForCrashes = false, ran = false)
     }
 }
 

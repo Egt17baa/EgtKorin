@@ -1691,7 +1691,7 @@ class FileScanQueueTest {
             granted = true
             setup()
             val q = queue()
-            assertEquals(PassResult(0, 0, 0, false), scan(f, q = q))
+            assertEquals(PassResult(0, 0, 0, false, ran = false), scan(f, q = q))
             assertEquals(0, runBlocking { q.rematchStored() })
             assertNull(runBlocking { q.moveByUser("/old", "11".repeat(32)) })
         }
@@ -2713,6 +2713,25 @@ class FileScanQueueTest {
 
         assertTrue(files.drop(3).all { row(it)?.status == FileStatus.COMPLETE })
         assertEquals(FileStatus.COMPLETE, row(later)?.status)
+    }
+
+    /**
+     * Review I-1 of lane 2: a pass [FileScanQueue.scanPaths] could not run (the access unreadable, or the module off,
+     * at that moment) says so ([PassResult.ran] false); its caller never reads it as «ran, 0 files».
+     */
+    @Test
+    fun scan_paths_that_could_not_run_says_it_did_not_run() {
+        val a = file("Download/a.pdf")
+        granted = false
+        val noAccess = runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }
+        assertFalse(noAccess.ran)
+        granted = true
+        settings.value = Settings(filesEnabled = false)
+        val off = runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }
+        assertFalse(off.ran)
+        assertNull(row(a))
+        settings.value = Settings(filesEnabled = true)
+        assertTrue(runBlocking { queue().scanPaths(listOf(a.path), ScanCause.PERIODIC) }.ran)
     }
 
     /**
