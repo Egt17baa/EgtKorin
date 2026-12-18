@@ -58,7 +58,12 @@ class E2eWriter(
     fun writeSlow(
         relative: String,
         pauseMs: Long,
-    ): Long = call("write_slow", relative) { putLong("pauseMs", pauseMs) }.getLong("gapMs", -1L)
+        eicar: Boolean = true,
+    ): Long =
+        call("write_slow", relative) {
+            putLong("pauseMs", pauseMs)
+            putBoolean("eicar", eicar)
+        }.getLong("gapMs", -1L)
 
     fun mkdirs(relative: String): File {
         call("mkdirs", relative)
@@ -77,14 +82,15 @@ class E2eWriter(
         call("delete_tree", relative)
     }
 
-    /** [count] files written back to back into [relative], then `f-last.com` (EICAR); the writer's time in ms. */
+    /** [count] files written back to back into [relative], then `f-last.com` (EICAR) if [eicarLast]; its ms. */
     fun burst(
         relative: String,
         count: Int,
+        eicarLast: Boolean = true,
     ): Long =
         call("burst", relative) {
             putInt("count", count)
-            putBoolean("eicarLast", true)
+            putBoolean("eicarLast", eicarLast)
         }.getLong("ms")
 
     /** EICAR inserted through MediaStore's Downloads under [relativeDir] and written by its stream; its path. */
@@ -112,6 +118,34 @@ class E2eWriter(
         val answer = call("download_status", id.toString())
         return answer.getInt("status") to answer.getInt("reason")
     }
+
+    /**
+     * Row 8's step 0 (director decisions-7 §22.2.3): a line of text inserted through MediaStore under [relativeDir],
+     * written by one descriptor in two synced parts [pauseMs] apart, then published; its path.
+     */
+    fun mediaStoreSlow(
+        name: String,
+        relativeDir: String,
+        pauseMs: Long,
+    ): File {
+        val path =
+            call("media_store_slow", name) {
+                putString("relative", relativeDir)
+                putLong("pauseMs", pauseMs)
+            }.getString("path")
+        assertNotNull("MediaStore gave no path for $name", path)
+        return File(checkNotNull(path))
+    }
+
+    /**
+     * Row 8's diagnostic (director decisions-7 §18.1, step 0): [relatives] as the writer's own process sees them, one
+     * line each, in order (`s=… m=… c=… i=… read=…`, see `WriterProvider.readBack`).
+     */
+    fun readBack(relatives: List<String>): List<String> =
+        call("read_back", "-") { putStringArray("paths", relatives.toTypedArray()) }
+            .getStringArray("lines")
+            ?.toList()
+            .orEmpty()
 
     private fun call(
         method: String,
