@@ -78,10 +78,16 @@ class LookGate(
     private val bare = LinkedHashMap<String, Long>()
 
     /**
-     * §35.2: the names that were [unwritten] when a gap came, with when, oldest first, at most [MAX_NAMES]. Guarded by
-     * [opened].
+     * §35.2: the names that were [unwritten] when a gap came, with when their `CREATE` was heard and when the gap came
+     * ([Unvouched]), oldest first, at most [MAX_NAMES]. Guarded by [opened].
      */
-    private val unvouched = LinkedHashMap<String, Long>()
+    private val unvouched = LinkedHashMap<String, Unvouched>()
+
+    /** When an unvouched name's `CREATE` was heard, and when the gap that unvouched it came (by [elapsedMs]). */
+    private data class Unvouched(
+        val heardMs: Long,
+        val gapMs: Long,
+    )
 
     /** How many names were pushed out of [unvouched] (each traced). Guarded by [opened]. */
     private var unvouchedOut = 0
@@ -406,7 +412,8 @@ class LookGate(
             // Its CREATE's time stays its time: a listing that started after it and lacks it finds it gone (m-3).
             val heard = opened.remove(p)
             unvouched.remove(p)
-            unvouched[p] = heard?.atMs ?: elapsedMs()
+            val now = elapsedMs()
+            unvouched[p] = Unvouched(heard?.atMs ?: now, now)
         }
         while (unvouched.size > MAX_NAMES) {
             val oldest = unvouched.keys.first()
@@ -445,7 +452,8 @@ class LookGate(
      * §32.1: a listing of [folder] that started at [sinceMs] (by [now], taken before the folder was read) found only
      * [names]: what the gate knew of any other name directly in it goes, but only what it heard before the listing
      * started (re-review m-3): a name created or written while the folder was read is not in its listing, and is not
-     * gone.
+     * gone. §36.4 m-1: an unvouched name under a subfolder (any depth) the listing no longer has is forgotten too, when
+     * the listing started after the gap that unvouched it. A failed listing is never told.
      */
     fun listed(
         folder: File,
@@ -457,12 +465,18 @@ class LookGate(
         val gone: (String) -> Boolean = { p ->
             p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in present
         }
+        val goneUnder: (String) -> Boolean = { p ->
+            val slash = if (p.startsWith(prefix)) p.indexOf('/', prefix.length) else -1
+            slash > 0 && p.substring(prefix.length, slash) !in present
+        }
         synchronized(opened) {
             opened.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             written.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             moved.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             bare.entries.removeAll { gone(it.key) && it.value < sinceMs }
-            unvouched.entries.removeAll { gone(it.key) && it.value < sinceMs }
+            unvouched.entries.removeAll {
+                (gone(it.key) && it.value.heardMs < sinceMs) || (goneUnder(it.key) && it.value.gapMs < sinceMs)
+            }
         }
     }
 

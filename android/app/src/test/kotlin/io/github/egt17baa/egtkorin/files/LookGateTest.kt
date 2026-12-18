@@ -174,6 +174,31 @@ class LookGateTest {
     }
 
     /**
+     * §36.4 m-1: an unvouched name under a subfolder (any depth) the listing no longer has is forgotten only by a
+     * listing that started after its gap; one that started before the gap, or that still has the subfolder, keeps it.
+     */
+    @Test
+    fun an_unvouched_name_under_a_gone_subfolder_is_forgotten_only_by_a_listing_begun_after_its_gap() {
+        var elapsed = 0L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        g.event("/d/sub/deep/x", LookGate.Seen.CREATED)
+        g.event("/d/kept/y", LookGate.Seen.CREATED)
+        elapsed = 10L
+        val before = g.now()
+        elapsed = 20L
+        g.gapAll()
+        assertTrue(g.unvouched("/d/sub/deep/x"))
+
+        g.listed(File("/d"), listOf("kept"), before)
+        assertTrue("a listing begun before the gap", g.unvouched("/d/sub/deep/x"))
+
+        elapsed = 30L
+        g.listed(File("/d"), listOf("kept"), g.now())
+        assertFalse("a listing begun after the gap, without sub", g.unvouched("/d/sub/deep/x"))
+        assertTrue("its subfolder is still listed", g.unvouched("/d/kept/y"))
+    }
+
+    /**
      * Review m-6 of the look round: a wall clock set forward by more than X right after a create would make a folder
      * changed «just now» (its mtime by the old clock) read as quiet. An event EgtKorin heard in the folder within X,
      * by the monotonic clock, keeps it waiting.

@@ -354,6 +354,39 @@ class ModifyHostTest {
         }
 
     /**
+     * §36.4 m-1: an unvouched name whose folder was deleted unheard after the gap is forgotten by the next successful
+     * listing that began after the gap and no longer has the folder; «Tiempo real» is back after the 15-minute check.
+     */
+    @Test
+    fun an_unvouched_name_whose_folder_went_unheard_is_forgotten_by_the_next_listing_without_it() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val sub = File(download, "sub").apply { mkdirs() }
+            val deep = File(sub, "deep").apply { mkdirs() }
+            val looks = gate()
+            val r = rig(download, looks, depth = 3)
+            val f = File(deep, "gone.com").apply { createNewFile() }
+            r.observers.getValue(deep)(FileObserver.CREATE, f.name)
+            after(Q * 4)
+            // A drained full queue (a kernel gap): the unwritten name is unvouched.
+            val on = r.observers.getValue(download)
+            repeat(FileWatcher.BURST_EVENTS) { on(FileObserver.ATTRIB, "other-$it") }
+            after(Q * 10)
+            assertTrue("unvouched", looks.unvouched(f.path))
+            assertTrue("behind: ${r.coverage.last()}", r.coverage.last().behind)
+            // The folder goes, and nothing is heard of it.
+            assertTrue(sub.deleteRecursively())
+            val looked = mutableListOf<String>()
+            val offered = mutableListOf<String>()
+            backgroundScope.launch { periodic(download, looks, looked, offered).run() }
+            after(Q * 4)
+            assertFalse("forgotten by the listing without its folder", looks.unvouched(f.path))
+            after(TICK_MS)
+            assertTrue("complete once forgotten: ${r.coverage.last()}", r.coverage.last().complete)
+            r.stop()
+        }
+
+    /**
      * §35.2.1 (I-1): more than [Debouncer.MAX_WAITING] waits is a debounce overflow, not a gap: every event was heard.
      * An unwritten name in another folder is not looked up by the overflow's recovery, and stays unwritten.
      */
