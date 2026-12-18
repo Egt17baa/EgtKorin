@@ -292,9 +292,10 @@ jobs:
             case "$t" in
               # The committed seeds (forwarder_ops: cap_crossing_ops, checked by tunnel_props.rs; hash_csv: a
               # quoted "x",SHA256 header and an Echap-shaped CRLF file; tracker_db: the top-level array of
-              # long-fuzz run 50164668136, checked by trackers.rs) as a second corpus directory;
+              # long-fuzz run 50164668136, checked by trackers.rs; zip_walk and file_analyze: the ZIP64 size near
+              # u64::MAX, checked by file_scan.rs) as a second corpus directory;
               # libFuzzer writes to the first, which must exist.
-              forwarder_ops|hash_csv|tracker_db)
+              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze)
                 mkdir -p "corpus/$t"
                 cargo "+$NIGHTLY" fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time="$FUZZ_SECONDS" ;;
               *) cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS" ;;
