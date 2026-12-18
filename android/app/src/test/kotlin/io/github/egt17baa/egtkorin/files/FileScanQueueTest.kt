@@ -37,6 +37,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -82,10 +83,22 @@ class FileScanQueueTest {
     private lateinit var restored: FakeRestoredFileDao
     private lateinit var results: FakeFileScanDao
     private lateinit var engine: FakeEngine
+
+    /** The entry hashes of containers (route S); null: rows only, as before version 6. */
+    private var fileRows: FakeFileRows? = null
+
+    /** The paths a committed restore asked the queue to read (decisions-7 §16.1 point 3). */
+    private val restoreOffers = Collections.synchronizedList(mutableListOf<String>())
+
+    /** What a committed restore's offer does besides being recorded (a test may drain it at once: review m-A). */
+    private var onRestoredHook: (String) -> Unit = {}
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private var granted = true
     private var listAt: Long? = LIST_AT
     private var version = 7
+
+    /** Set: the analyzer's version cannot be read (the queue's source throws). */
+    private var versionThrows = false
     private var now = NOW
 
     /** The wall clock of the racy window: an hour ahead of real time, so a file written by a test is not racy. */
@@ -131,6 +144,12 @@ class FileScanQueueTest {
         /** How many more calls of [knownHashes] fail (null: nothing can be said). */
         var knownFailures = 0
 
+        /** A call of [knownHashes] asking for one of these fails (null), whatever [knownFailures] says. */
+        val knownFailsOn = mutableSetOf<String>()
+
+        /** How many hashes each call of [knownHashes] asked for, in order. */
+        val knownAsked = Collections.synchronizedList(mutableListOf<Int>())
+
         /** Per file name, in order: what each analysis of it answers (the last one repeats). */
         val script = mutableMapOf<String, MutableList<Answer>>()
 
@@ -148,11 +167,14 @@ class FileScanQueueTest {
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
             opens += f.path
-            if (!f.isFile) throw FileNotFoundException(f.path)
+            if (!f.isFile || f.name in refused) throw FileNotFoundException("${f.path}: EACCES")
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
         }
+
+        /** Names of files that exist but whose open is refused (decisions-7 §19.1: the same exception as «gone»). */
+        val refused = mutableSetOf<String>()
 
         /** What the re-`fstat` after the read reports instead of the file's real identity, if set. */
         var identityAfter: ((File) -> FileIdentity?)? = null
@@ -201,16 +223,32 @@ class FileScanQueueTest {
             return when (answer) {
                 Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
                 Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
-                Answer.Container -> FileScanOutcome(hash, analysis(entries = 2), null, emptyList(), null)
+                Answer.Container -> container(hash, analysis(entries = 2))
+
+                Answer.RiskyContainer -> container(hash, analysis(listOf(MACRO), entries = 2))
+
+                is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
                 is Answer.Apk -> FileScanOutcome(hash, apkAnalysis(answer.trackers), null, emptyList(), answer.risk)
             }
         }
 
+        /** A container's outcome: its entries matched with the list here, as the real engine does. */
+        private fun container(
+            hash: FileHash,
+            analysis: ParsedAnalysis,
+        ): FileScanOutcome {
+            val knownEntries =
+                if (hashesLoaded) analysis.entries.filter { it.second in known }.map { it.first } else emptyList()
+            return FileScanOutcome(hash, analysis, null, knownEntries, null)
+        }
+
         override suspend fun knownHashes(sha256s: List<String>): List<Boolean>? {
+            knownAsked += sha256s.size
             val fails = knownFailures > 0
             if (fails) knownFailures--
+            if (sha256s.any { it in knownFailsOn }) return null
             return if (fails || !hashesLoaded) null else sha256s.map { it in known }
         }
 
@@ -227,6 +265,15 @@ class FileScanQueueTest {
         data object Risky : Answer
 
         data object Container : Answer
+
+        /** A container with a rule finding (a macro) and two entries. */
+        data object RiskyContainer : Answer
+
+        /** A container of [entries] entries (`%064x` of 1..n), with [issues] (none: a complete analysis). */
+        data class ContainerOf(
+            val entries: Int,
+            val issues: List<String> = emptyList(),
+        ) : Answer
 
         /** A container hashed whole with an entry the analyzer cannot read (encrypted, unsupported). */
         data object PartlyUnreadable : Answer
@@ -246,13 +293,17 @@ class FileScanQueueTest {
         findings: List<FileFinding> = emptyList(),
         entries: Int = 0,
         unreadable: Boolean = false,
+        issues: List<String> = emptyList(),
     ) = ParsedAnalysis(
         format = if (entries > 0) "zip" else "other",
         findings = findings,
-        entries = (1..entries).map { "e$it" to "%064x".format(it) },
+        entries = (1..entries).map { "e$it" to entryHash(it) },
         apk = null,
-        issues = if (unreadable) listOf("unreadable") else emptyList(),
+        issues = if (unreadable) listOf("unreadable") else issues,
     )
+
+    /** The hash of a scripted container's entry [i]. */
+    private fun entryHash(i: Int): String = "%064x".format(i)
 
     private fun partlyUnreadable() = analysis(entries = 2, unreadable = true)
 
@@ -282,8 +333,6 @@ class FileScanQueueTest {
             restored = restored,
             fs = fs,
             results = results,
-            analyzerVersion = { version },
-            hashesListAt = { listAt },
             sharedRoots = { listOf(shared) },
             clock = { NOW },
             ids = {
@@ -291,6 +340,10 @@ class FileScanQueueTest {
                 "id${++nextId}"
             },
             restoredSuffix = { "restaurado" },
+            onRestored = {
+                restoreOffers += it
+                onRestoredHook(it)
+            },
         )
 
     private fun queue(
@@ -304,19 +357,24 @@ class FileScanQueueTest {
     ) = FileScanQueue(
         engine = engine,
         results = results,
+        rows = fileRows ?: FileRows.rowsOnly(results),
         quarantine = quarantine(),
         restored = restored,
         alerts = alerts,
         settings = settingsRepo,
         access = StorageAccess { granted },
         hashesListAt = { listAt },
-        analyzerVersion = { version },
+        analyzerVersion = {
+            check(!versionThrows) { "no version" }
+            version
+        },
         clock = { now },
         dispatcher = dispatcher,
         privateDirs = { listOf(privateDir) },
         sweeper = sweeper,
         emulated = { emulatedVolume },
         wallMs = { wall },
+        roots = { listOf(shared) },
     )
 
     private fun file(
@@ -1287,6 +1345,169 @@ class FileScanQueueTest {
         assertEquals(FileStatus.COMPLETE, row(f)?.status)
     }
 
+    // --- Decisions-7 §19.1: not opened is silent only when the file is gone ---
+
+    /** A failure row of a file that is there and was not read: the existing unreadable class, never «unchanged». */
+    private fun assertNotRead(f: File) {
+        val r = row(f)!!
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertEquals(listOf("unreadable"), r.issues)
+        assertNull(r.sha256)
+        assertTrue("retried", FileScanRules.mustRetry(r, listNow = true, NOW))
+    }
+
+    @Test
+    fun an_open_refused_with_an_older_no_match_row_leaves_a_failure_row() {
+        val f = file("Download/a.pdf")
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        engine.refused += f.name
+
+        scan(f)
+
+        assertNotRead(f)
+    }
+
+    @Test
+    fun an_open_refused_with_no_row_leaves_a_failure_row() {
+        val f = file("Download/a.pdf")
+        engine.refused += f.name
+
+        scan(f)
+
+        assertNotRead(f)
+    }
+
+    /** The open threw because the file is gone (its folder listed again without it): silent, no row. */
+    @Test
+    fun a_file_gone_between_the_listing_and_the_open_leaves_no_row() {
+        val f = file("Download/a.pdf")
+        f.delete()
+
+        scan(f)
+
+        assertNull(row(f))
+        assertTrue(published.isEmpty())
+    }
+
+    /**
+     * Re-review-3 m-1 (its probe): the file went with its folder. The folder cannot be listed, so its absence is
+     * established climbing up to the root, as the full scan's forgetting does: silent, no row.
+     */
+    @Test
+    fun a_file_gone_with_its_folder_leaves_no_row() {
+        val f = file("Download/sub/a.pdf")
+        f.parentFile!!.deleteRecursively()
+
+        scan(f)
+
+        assertNull(row(f))
+        assertTrue(published.isEmpty())
+    }
+
+    /** Bad news is kept: an older risk row whose file cannot be opened stays a risk. */
+    @Test
+    fun an_open_refused_keeps_an_older_risk_row() {
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = mutableListOf(Answer.Risky)
+        scan(f)
+        val risk = row(f)!!
+        assertEquals(FileVerdict.RISK, risk.verdict)
+        engine.refused += f.name
+
+        scan(f)
+
+        assertEquals(risk, row(f))
+    }
+
+    /** The second open (a file changed while it was read) refused: a failure row too, not the first try's HASHED. */
+    @Test
+    fun a_second_open_refused_leaves_a_failure_row() {
+        val f = file("Download/a.zip")
+        var changes = 1
+        engine.identityAfter = { f2 ->
+            val id = FakeQuarantineFs.identityOf(f2)!!
+            if (changes-- > 0) {
+                engine.refused += f2.name
+                id.copy(ctimeNs = id.ctimeNs!! + 1)
+            } else {
+                id
+            }
+        }
+
+        scan(f)
+
+        assertNotRead(f)
+    }
+
+    /**
+     * Decisions-7 §23.3 (re-review-3 m-2): a new list knows the stored hash of a file that cannot be opened now. Bad
+     * news may be old (§0): it ends as a known match not moved (the existing state, its text «No se pudo mover. El
+     * archivo sigue donde estaba.» and its retry limits), its hash kept, never a generic failure with the hash erased.
+     */
+    @Test
+    fun a_new_list_that_knows_the_hash_of_a_file_that_cannot_be_opened_keeps_it_a_known_match_not_moved() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        engine.known += sha(f)
+        engine.refused += f.name
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        val kept = row(f)!!
+        assertEquals(FileVerdict.KNOWN_MALWARE, kept.verdict)
+        assertEquals("the hash the list knows is kept", sha(f), kept.sha256)
+        assertEquals(MoveFailure.OTHER, kept.moveFailure)
+        assertEquals(LIST_AT + 1, kept.hashesListAtUnix)
+        assertTrue(f.exists())
+        val alerted = published.map { it.first?.verdict }
+        assertEquals("alerted once, as a match not moved", listOf(FileVerdict.KNOWN_MALWARE), alerted)
+    }
+
+    /** §23.3, route S: an entry the new list knows, in a container that cannot be opened now; its entries are kept. */
+    @Test
+    fun route_s_an_entry_the_new_list_knows_in_a_container_that_cannot_be_opened_keeps_it_a_known_match() {
+        val stored = FakeFileRows(results)
+        fileRows = stored
+        val f = containerThenNewList("Documents/a.zip")
+        val sha = row(f)!!.sha256!!
+        engine.known += entryHash(2)
+        engine.refused += f.name
+
+        runBlocking { queue().rematchStored() }
+
+        val kept = row(f)!!
+        assertEquals(FileVerdict.KNOWN_MALWARE, kept.verdict)
+        assertEquals(sha, kept.sha256)
+        assertEquals(MoveFailure.OTHER, kept.moveFailure)
+        assertEquals("its entry hashes are written again with it", 2, stored.storedFor(f.path, sha)?.size)
+    }
+
+    /** §23.3: such a match is tried again on its own within the existing bound of failed moves, then waits. */
+    @Test
+    fun a_known_match_that_cannot_be_opened_is_tried_again_within_the_move_bound() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        engine.known += sha(f)
+        engine.refused += f.name
+        listAt = LIST_AT + 1
+        runBlocking { queue().rematchStored() }
+        engine.opens.clear()
+
+        idlePassesLater(FileScanRules.MOVE_RETRIES + 3)
+
+        assertEquals(
+            "tried again on its own exactly ${FileScanRules.MOVE_RETRIES} times",
+            FileScanRules.MOVE_RETRIES,
+            engine.opens.count { it == f.path },
+        )
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals("one alert, the reason did not change", 1, published.size)
+    }
+
     /** Seam I3: the `fstat` after the analysis could not be read: not verifiable, so never stored complete. */
     @Test
     fun a_file_whose_identity_cannot_be_read_after_it_is_never_complete() {
@@ -1690,6 +1911,469 @@ class FileScanQueueTest {
         engine.opens.clear()
         assertEquals(0, runBlocking { queue().rematchStored() })
         assertTrue(engine.opens.isEmpty())
+    }
+
+    // --- N-2 route S (decisions-7 §6.3): a new list matched with a container's stored entries, without a read ---
+
+    /** A container scanned with [answer] while the list of [LIST_AT] is installed, then a new list comes. */
+    private fun containerThenNewList(
+        rel: String,
+        answer: Answer = Answer.Container,
+    ): File {
+        val f = file(rel)
+        engine.script[f.name] = mutableListOf(answer)
+        scan(f)
+        listAt = LIST_AT + 1
+        engine.opens.clear()
+        engine.hashes.clear()
+        engine.analyses.clear()
+        return f
+    }
+
+    @Test
+    fun route_s_a_container_with_stored_entries_is_stamped_by_a_new_list_without_a_read() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull("a complete analysis stores its entries", fileRows!!.storedFor(f.path, sha(f)))
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue("the container was read: ${engine.opens}", engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertNotNull("the stamp is an update: the list stays", fileRows!!.storedFor(f.path, sha(f)))
+        // Compared with the list of now: the next pass skips it as unchanged.
+        scan(f)
+        assertTrue(engine.analyses.isEmpty())
+    }
+
+    @Test
+    fun route_s_an_entry_the_new_list_knows_rescans_the_container_and_moves_it() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        engine.known += entryHash(2)
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("hashed and analysed again before any move", listOf(f.path), engine.hashes)
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+        assertNull(row(f))
+    }
+
+    @Test
+    fun route_s_a_container_without_stored_entries_is_never_stamped_without_a_read() {
+        // Rows only (no entry table): the container is not stamped by the match; it is offered for a read at once.
+        val f = containerThenNewList("Documents/a.zip")
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("offered for a read", listOf(f.path), engine.hashes)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+
+        // The read cannot happen (the file is not there now): the row stays on the old list, a gap (NOT_REMATCHED).
+        listAt = LIST_AT
+        val g = containerThenNewList("Documents/b.zip")
+        check(g.delete())
+        runBlocking { queue().rematchStored() }
+        assertEquals(LIST_AT, row(g)?.hashesListAtUnix)
+        assertTrue(engine.opens.toString(), g.path in engine.opens)
+    }
+
+    @Test
+    fun route_s_an_incomplete_entry_list_is_not_stored_and_the_container_is_read() {
+        fileRows = FakeFileRows(results)
+        for ((i, issue) in listOf("result_limit", "time_limit", "a_code_this_app_does_not_know").withIndex()) {
+            listAt = LIST_AT
+            val f = containerThenNewList("Documents/c$i.zip", Answer.ContainerOf(2, listOf(issue)))
+            assertNull(issue, fileRows!!.storedFor(f.path, sha(f)))
+            val g = file("Documents/gone$i.zip")
+            engine.script[g.name] = mutableListOf(Answer.ContainerOf(2, listOf(issue)))
+            listAt = LIST_AT
+            scan(g)
+            check(g.delete())
+            listAt = LIST_AT + 1
+            engine.hashes.clear()
+
+            runBlocking { queue().rematchStored() }
+
+            assertTrue(issue, f.path in engine.hashes)
+            assertEquals("never stamped without a read: $issue", LIST_AT, row(g)?.hashesListAtUnix)
+        }
+    }
+
+    @Test
+    fun route_s_a_declared_limit_container_is_stamped_without_a_read_and_stays_partial() {
+        // An APK with a `.gz` asset (decisions-7 §5.2 b2): every entry hashed, the `.gz` only by its hash.
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Download/app.apk", Answer.ContainerOf(3, listOf("hash_only_format")))
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertEquals(listOf("hash_only_format"), row(f)?.issues)
+    }
+
+    @Test
+    fun route_s_entries_not_matched_leave_the_container_unstamped_and_offered_for_a_read() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        val g = file("Documents/b.zip")
+        listOf(f, g).forEach { engine.script[it.name] = mutableListOf(Answer.Container) }
+        scan(f, g)
+        listAt = LIST_AT + 1
+        check(g.delete())
+        engine.knownFailsOn += entryHash(1)
+        engine.hashes.clear()
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue(f.path in engine.hashes)
+        assertEquals("never stamped on a match that could not run", LIST_AT, row(g)?.hashesListAtUnix)
+    }
+
+    /**
+     * F7 / R-19 (decisions-7 §6.5): archives of 3 000, 5 000 and 9 000 entries analysed complete. Up to the cap the
+     * entries are stored (96 000 bytes) and the new list needs no read; over it nothing is stored and the file is
+     * read, never stamped without one.
+     */
+    @Test
+    fun route_s_f7_3000_entries_are_rematched_and_5000_or_9000_are_read() {
+        fileRows = FakeFileRows(results)
+        val files = listOf(3_000, 5_000, 9_000).associateWith { n -> file("Download/a$n.zip") }
+        files.forEach { (n, f) -> engine.script[f.name] = mutableListOf(Answer.ContainerOf(n)) }
+        scan(*files.values.toTypedArray())
+        assertEquals(3_000L * 32, fileRows!!.bytes())
+        listAt = LIST_AT + 1
+        engine.hashes.clear()
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals(listOf(files.getValue(5_000).path, files.getValue(9_000).path), engine.hashes.sorted())
+        assertTrue(files.values.all { row(it)?.hashesListAtUnix == LIST_AT + 1 })
+    }
+
+    /** Concern 1 of step 0: a row written again with the analysis it had (review F-I3) keeps its entry list. */
+    @Test
+    fun route_s_a_container_kept_after_an_unsteady_read_keeps_its_entries() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Container)
+        scan(f)
+        engine.identityAfter = { FakeQuarantineFs.identityOf(it)?.let { id -> id.copy(ctimeNs = id.ctimeNs!! + 1) } }
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertNotNull("kept row lost its entries", fileRows!!.storedFor(f.path, sha(f)))
+
+        engine.identityAfter = null
+        version -= 1
+        listAt = LIST_AT + 1
+        engine.opens.clear()
+        runBlocking { queue().rematchStored() }
+        assertTrue(engine.opens.isEmpty())
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /** Every write of a known match's row keeps the list of its analysis; HASHED (step 1) never keeps one. */
+    @Test
+    fun route_s_step_one_drops_the_list_and_the_final_row_stores_it_again() {
+        fileRows = FakeFileRows(results)
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Container)
+        scan(f)
+        val inAnalysis = CompletableDeferred<Boolean>()
+        engine.during[f.name] = { inAnalysis.complete(fileRows!!.storedFor(f.path, sha(f)) == null) }
+        version += 1
+        scan(f)
+        assertTrue("the HASHED row kept an old list", runBlocking { inAnalysis.await() })
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+    }
+
+    // --- Decisions-7 §16.1: a restore writes only what it knows, and every restored file is read once ---
+
+    /**
+     * [rel] scanned with [answer] (a risk), moved by the user and restored: the file back at its path. The offer the
+     * restore asked for is recorded, not drained (the test drives the read).
+     */
+    private fun restoredRisk(
+        rel: String,
+        answer: Answer = Answer.RiskyContainer,
+    ): File {
+        val f = file(rel)
+        engine.script[f.name] = mutableListOf(answer)
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        val moved = runBlocking { queue().moveByUser(f.path, sha(f)) } as MoveResult.Moved
+        val back = runBlocking { quarantine().restore(moved.id) } as RestoreResult.Restored
+        engine.opens.clear()
+        engine.hashes.clear()
+        engine.analyses.clear()
+        published.clear()
+        return File(back.path)
+    }
+
+    /** What a restore writes: the old verdict, findings and mark; no list stamp, no analyzer, not analysed. */
+    private fun assertRestoredUnread(f: File) {
+        val r = row(f)!!
+        assertEquals(FileStatus.HASHED, r.status)
+        assertNull("a restore claims no list", r.hashesListAtUnix)
+        assertEquals("a restore claims no analyzer", -1, r.analyzerVersion)
+        assertEquals(sha(f), r.sha256)
+        assertTrue("a restored row is never unchanged", FileScanRules.mustRetry(r, listNow = listAt != null, NOW))
+        assertEquals("the read is asked for at commit", listOf(f.path), restoreOffers.toList())
+    }
+
+    private fun restoredContainerThenEntryListed(emulated: Boolean) {
+        emulatedVolume = emulated
+        val f = restoredRisk("Documents/a.zip")
+        assertRestoredUnread(f)
+        engine.known += entryHash(1)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue("read once: ${engine.hashes}", f.path in engine.hashes)
+        assertFalse("a restored risk now known is moved", f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+        assertTrue("and alerted: $published", published.any { it.second?.reason == QuarantineReason.KNOWN_MALWARE })
+    }
+
+    /** Review-dfiles Important (§16.1 point 6): the reviewer's scenario off an emulated volume (an SD card). */
+    @Test
+    fun restored_risk_container_off_emulated_is_read_and_moved_when_the_list_learns_an_entry() =
+        restoredContainerThenEntryListed(emulated = false)
+
+    @Test
+    fun restored_risk_container_on_emulated_is_read_and_moved_when_the_list_learns_an_entry() =
+        restoredContainerThenEntryListed(emulated = true)
+
+    /** The file's own hash was listed while it sat in the quarantine: the read the restore asks for moves it. */
+    @Test
+    fun restored_risk_whose_own_hash_is_listed_at_restore_time_is_moved_by_its_read() {
+        emulatedVolume = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+        engine.known += sha(f)
+        assertRestoredUnread(f)
+
+        scan(f) // the offer the restore asked for, drained
+
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+    }
+
+    /** Analyzer away at the read: never stamped by a later list, still a gap and retried, moved when it answers. */
+    @Test
+    fun restored_risk_container_read_with_the_analyzer_away_stays_unstamped_and_is_retried() {
+        emulatedVolume = false
+        val f = restoredRisk("Documents/a.zip")
+        val away = Answer.Fails("analyzer_unavailable")
+        engine.script[f.name] = mutableListOf(away, away, Answer.RiskyContainer)
+        scan(f)
+        assertEquals(FileStatus.HASHED, row(f)?.status)
+        val atRead = row(f)?.hashesListAtUnix
+
+        engine.known += entryHash(2)
+        listAt = LIST_AT + 1
+        runBlocking { queue().rematchStored() }
+        assertEquals("a HASHED row is never stamped by a list", atRead, row(f)?.hashesListAtUnix)
+        assertTrue(f.exists())
+        assertTrue(FileScanRules.mustRetry(row(f)!!, listNow = true, NOW))
+
+        now += HOUR_MS
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+        assertFalse("read again once the analyzer answers, and moved", f.exists())
+    }
+
+    /** The app killed between the restore and its read: the row alone carries the need; the next start reads it. */
+    @Test
+    fun restored_file_is_read_by_the_next_start_when_its_offer_was_lost() {
+        emulatedVolume = false
+        val f = restoredRisk("Documents/a.zip")
+        engine.known += entryHash(1)
+
+        // A new process (a new queue), its first pass with nothing offered, a few seconds after the restore.
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+
+        assertTrue(f.path in engine.hashes)
+        assertFalse(f.exists())
+    }
+
+    /**
+     * Re-review m-A: the read is offered once the restore is done (its row gone), so a drain that runs at once, before
+     * anything else, reads the restored file instead of skipping it as still being restored.
+     */
+    @Test
+    fun a_restore_offer_drained_at_once_reads_the_restored_file() {
+        emulatedVolume = false
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = mutableListOf(Answer.Risky, Answer.Risky)
+        scan(f)
+        val q = queue()
+        val moved = runBlocking { q.moveByUser(f.path, sha(f)) } as MoveResult.Moved
+        engine.analyses.clear()
+        var restoringAtOffer: Boolean? = null
+        onRestoredHook = { path ->
+            restoringAtOffer = runBlocking { quarantine().restoreTargets() }.contains(path)
+            runBlocking { q.scanPaths(listOf(path), ScanCause.WATCH) }
+        }
+
+        runBlocking { quarantine().restore(moved.id) } as RestoreResult.Restored
+
+        assertEquals("read once by the offer", listOf(f.name), engine.analyses.toList())
+        assertEquals("still being restored when offered", false, restoringAtOffer)
+        assertNotEquals(FileStatus.HASHED, row(f)?.status)
+    }
+
+    /**
+     * Re-review m-B: with no list installed (no rematch), a restored row the offer of which was lost is read by the
+     * first pass of the next start through the retry of stored rows ([FileScanRules.unread]), not after an hour.
+     */
+    @Test
+    fun restored_file_with_no_list_is_read_by_the_next_start_when_its_offer_was_lost() {
+        emulatedVolume = false
+        listAt = null
+        engine.hashesLoaded = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+
+        assertEquals(listOf(f.name), engine.analyses.toList())
+        assertNotEquals("read, no longer a restore's row", FileStatus.HASHED, row(f)?.status)
+    }
+
+    /** No list installed: the restored row is still never unchanged (off an emulated volume too). */
+    @Test
+    fun restored_file_with_no_list_installed_is_read_once() {
+        emulatedVolume = false
+        listAt = null
+        engine.hashesLoaded = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+        assertRestoredUnread(f)
+
+        scan(f)
+
+        assertEquals(listOf(f.name), engine.analyses)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertTrue("a risk still a risk is not alerted again: $published", published.isEmpty())
+    }
+
+    /** A restored known match is read once, stays where the user put it, and gets no new alert. */
+    @Test
+    fun restored_known_match_is_read_once_and_neither_moved_nor_alerted_again() {
+        emulatedVolume = false
+        val f = knownMalware("Download/evil.apk")
+        scan(f)
+        val held = quarantined().single()
+        val back = runBlocking { quarantine().restore(held.id) } as RestoreResult.Restored
+        assertEquals(f.path, back.path)
+        published.clear()
+        engine.analyses.clear()
+        assertRestoredUnread(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+        scan(f)
+
+        assertTrue("read once: ${engine.analyses}", engine.analyses.count { it == f.name } >= 1)
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertTrue(
+            "a new alert: $published",
+            published.none { (r, q) -> q != null || (r != null && FileAlertKind.of(r) != null) },
+        )
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+    }
+
+    /**
+     * Decisions-7 §17 V2 (review m1): an entry list walked by another analyzer version never stamps the container: it
+     * goes to a read, and the read (at the current version) stamps it.
+     */
+    @Test
+    fun route_s_never_stamps_from_an_entry_list_of_another_analyzer_version() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+        version += 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("read at the new version", listOf(f.path), engine.hashes)
+        assertEquals(version, row(f)?.analyzerVersion)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /**
+     * Decisions-7 §17 V3/V5: an unchanged complete «Sin coincidencias» is read again when a pass reaches it at a new
+     * analyzer version (on an emulated volume and off one), and only once: a second pass at that version reads nothing.
+     */
+    @Test
+    fun an_unchanged_complete_row_is_read_again_at_a_new_analyzer_version_and_only_once() {
+        for (emulated in listOf(true, false)) {
+            emulatedVolume = emulated
+            val f = file("Documents/a$emulated.pdf")
+            scan(f)
+            engine.analyses.clear()
+            scan(f)
+            assertTrue("same version: not read again", engine.analyses.isEmpty())
+
+            version += 1
+            scan(f)
+            assertEquals(listOf(f.name), engine.analyses.toList())
+            assertEquals(version, row(f)?.analyzerVersion)
+            scan(f)
+            assertEquals("V5: read once", listOf(f.name), engine.analyses.toList())
+            engine.analyses.clear()
+        }
+    }
+
+    /** Re-review m-C: a version that cannot be read is not the current one; the stored entry list is not trusted. */
+    @Test
+    fun route_s_never_stamps_from_an_entry_list_when_the_analyzer_version_cannot_be_read() {
+        fileRows = FakeFileRows(results)
+        val f = containerThenNewList("Documents/a.zip")
+        assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+        versionThrows = true
+
+        runBlocking { queue().rematchStored() }
+
+        assertEquals("read, not stamped from the list", listOf(f.path), engine.hashes)
+    }
+
+    /** Review-dfiles m2: a recovery pass reads the containers the rematch could not match without a read. */
+    @Test
+    fun a_recovery_pass_reads_a_stale_container_it_was_not_offered() {
+        val f = containerThenNewList("Documents/a.zip")
+        val other = file("Download/new.pdf")
+
+        runBlocking { queue().scanPaths(listOf(other.path), ScanCause.RECOVERY) }
+
+        assertTrue(engine.hashes.toString(), f.path in engine.hashes)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /**
+     * Review-dfiles m4 (no code change, R14 row): a failure row with no entry (`entries == 0`) is stamped by a new
+     * list (`rematchOne`, its own hash compared), and stays a failure: retried, never «Sin coincidencias».
+     */
+    @Test
+    fun a_failure_row_without_entries_is_stamped_but_stays_a_failure_and_retried() {
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Fails("engine_unavailable"))
+        scan(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        val r = row(f)!!
+        assertEquals(LIST_AT + 1, r.hashesListAtUnix)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertTrue(FileScanRules.mustRetry(r, listNow = true, NOW))
     }
 
     // --- «Mover a cuarentena» of a risk [S21] ---

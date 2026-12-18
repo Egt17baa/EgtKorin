@@ -429,6 +429,8 @@
     <string name="files_gap_periodic_overdue">There is no record of the check of Downloads in the last 45 minutes</string>
     <string name="files_gap_notifications_off">File alerts are turned off: you would not be alerted to a risk found in a file</string>
     <string name="files_gap_watch_delayed">Files from Downloads are waiting to be analysed</string>
+    <string name="files_gap_analyzer_updated">Some files are waiting to be analysed again with the current version of EgtKorin</string>
+    <string name="files_detail_pending_again">Waiting to be analysed again with the current version of EgtKorin</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
     <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>

@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.MoveResult
+import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -39,6 +41,8 @@ class FileDetailSources(
     val moveByUser: suspend (path: String, sha256: String) -> MoveResult?,
     /** `trackerSignatures.entries()`, the names of an APK file's trackers: may throw (the ids are shown then). */
     val trackers: () -> Map<String, TrackerInfo> = { emptyMap() },
+    /** The analyzer's version now (decisions-7 §19.3 4b); a failure is unknown meanwhile, and read again. */
+    val analyzerVersion: Flow<Int?> = flowOf(null),
 )
 
 /** What «Mover a cuarentena» did. */
@@ -65,6 +69,8 @@ data class FileDetailState(
     val outcome: FileMoveOutcome? = null,
     /** The tracker names of an APK file's trackers; null while not read, or unreadable (the ids are shown). */
     val trackers: Map<String, TrackerInfo>? = null,
+    /** The analyzer's version now; null: unknown (then no «Sin coincidencias» is shown: [FileTexts.pendingAgain]). */
+    val analyzerVersion: Int? = null,
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
@@ -106,11 +112,20 @@ class FileDetailViewModel(
     val state: StateFlow<FileDetailState> = mutableState.asStateFlow()
     private var following: Job? = null
 
+    init {
+        // Decisions-7 §19.3 4b: the sheet decides what a row may say with the version now, as the list does.
+        scope.launch {
+            sources.analyzerVersion
+                .unknownWhileFailing(log)
+                .collect { v -> mutableState.update { it.copy(analyzerVersion = v) } }
+        }
+    }
+
     /** Follows [path]'s row; another path replaces the one shown (and its message). */
     fun show(path: String) {
         if (state.value.path == path && following != null) return
         following?.cancel()
-        mutableState.value = FileDetailState(path = path)
+        mutableState.value = FileDetailState(path = path, analyzerVersion = state.value.analyzerVersion)
         following =
             scope.launch {
                 sources

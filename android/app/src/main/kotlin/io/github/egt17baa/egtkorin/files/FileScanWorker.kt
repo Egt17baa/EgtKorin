@@ -37,6 +37,12 @@ enum class FileScanMode {
     /** The weekly full scan (spec §5.5): charging and idle, never in the foreground, silent when it finds nothing. */
     WEEKLY,
 
+    /**
+     * Decisions-7 §17 V4: the full pass brought forward (charging and idle, as [WEEKLY]) while a stored result of
+     * another analyzer version would back a positive; it does nothing once that is no longer so.
+     */
+    CATCH_UP,
+
     /** «Análisis completo» (spec §5.5): the user's full scan, in the foreground with its progress, cancellable. */
     MANUAL,
 }
@@ -199,6 +205,7 @@ class FileScanWorker internal constructor(
                 FileScanMode.PERIODIC -> FileScanRun({ graph.periodicFileCheck() })
                 FileScanMode.WEEKLY -> FileScanRun({ graph.fullFileScan(FullScanKind.WEEKLY) }, graph.fullScan.examined)
                 FileScanMode.MANUAL -> FileScanRun({ graph.fullFileScan(FullScanKind.MANUAL) }, graph.fullScan.examined)
+                FileScanMode.CATCH_UP -> FileScanRun({ graph.catchUpFileScan() }, graph.fullScan.examined)
             }
         }
     }

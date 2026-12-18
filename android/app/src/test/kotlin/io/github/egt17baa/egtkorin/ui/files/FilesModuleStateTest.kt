@@ -83,6 +83,7 @@ internal val FILES_PROTECTING =
         notificationsAllowed = true,
         periodicStamp = FILES_CHECKED,
         clock = FILES_NOW,
+        analyzerVersion = 1,
     )
 
 /** A cursor whose first and last passes were complete, just now. */
@@ -119,13 +120,16 @@ class FilesModuleStateTest {
     private var checks = 0
     private var canPost = true
     private val clock = MutableStateFlow<ClockNow?>(FILES_NOW)
+    private val version = MutableStateFlow<Int?>(1)
 
+    @Suppress("LongParameterList") // One flow per source a test replaces.
     private fun sources(
         cursorFlow: Flow<FullScanCursor> = cursor,
         settingsFlow: Flow<Settings> = settings,
         accessFlow: Flow<Boolean?> = access,
         watchFlow: Flow<WatchMode> = watch,
         hashListFlow: Flow<Long?> = hashList,
+        versionFlow: Flow<Int?> = version,
     ) = FilesSources(
         settings = settingsFlow,
         access = accessFlow,
@@ -143,6 +147,7 @@ class FilesModuleStateTest {
         canPost = { canPost },
         periodicLast = MutableStateFlow(FILES_CHECKED),
         clock = clock,
+        analyzerVersion = versionFlow,
     )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
@@ -264,6 +269,53 @@ class FilesModuleStateTest {
             hashList.value = 1_700_000_001
             runCurrent()
             assertEquals(FilesGap.NOT_REMATCHED, seen.last().gap)
+        }
+
+    /**
+     * Decisions-7 §5.2 b2 (ruling m6 amended): a file whose only issue is `hash_only_format` (a declared limit: its
+     * whole hash compared, its format never opened) stays «Análisis parcial» on the file, listed and counted, never
+     * «Sin coincidencias», but does not hold the module. Any failure class, an unknown code, no issue at all on a
+     * partial row, or a declared limit mixed with a failure still does.
+     */
+    @Test
+    fun b2_a_declared_limit_alone_does_not_hold_the_module_and_any_failure_still_does() =
+        runTest {
+            val seen = follow()
+            val hashOnly =
+                storedRow("/s/Download/app.apk", status = FileStatus.PARTIAL).copy(issues = listOf("hash_only_format"))
+            rows.value = listOf(storedRow("/s/c.pdf"), hashOnly)
+            runCurrent()
+            assertTrue("a declared limit alone held the module", seen.last().protects)
+            assertNull(seen.last().gap)
+            assertEquals("listed and counted as partial", 1, seen.last().partial)
+            assertEquals("never «Sin coincidencias»", 1, seen.last().noMatch)
+            assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(hashOnly.verdict, hashOnly.status))
+            assertEquals(Shield.Protected, homeShield(seen.last()))
+
+            val failures =
+                listOf(
+                    listOf("time_limit"),
+                    listOf("result_limit"),
+                    listOf("structure_too_large"),
+                    listOf("unreadable"),
+                    listOf("a_code_this_app_does_not_know"),
+                    listOf("hash_only_format", "time_limit"),
+                    listOf("hash_only_format", "a_code_this_app_does_not_know"),
+                    emptyList(),
+                )
+            for (issues in failures) {
+                rows.value = listOf(hashOnly, storedRow("/s/b.zip", status = FileStatus.PARTIAL).copy(issues = issues))
+                runCurrent()
+                assertFalse(issues.toString(), seen.last().protects)
+                assertEquals(issues.toString(), FilesGap.SOME_UNANALYSED, seen.last().gap)
+                assertEquals(2, seen.last().partial)
+            }
+            // A declared limit with a step that did not run (no list, the engine away) is a failure too.
+            for (issue in listOf("no_hash_list", "engine_unavailable")) {
+                rows.value = listOf(hashOnly.copy(issues = listOf("hash_only_format", issue)))
+                runCurrent()
+                assertEquals(issue, FilesGap.SOME_UNANALYSED, seen.last().gap)
+            }
         }
 
     @Test

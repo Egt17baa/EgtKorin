@@ -45,6 +45,10 @@ fun FilesScreen(
         if (state.loaded && !state.unreadable) {
             item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
         }
+        // Decisions-7 §17 V1: never «sin coincidencias» for a result of another analyzer version.
+        if (state.loaded && !state.unreadable && state.pendingAgain > 0) {
+            item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
+        }
     }
 }
 
@@ -83,15 +87,18 @@ internal data class FileRowTexts(
     val description: String,
 )
 
-/** The list row's texts of [row]: the verdict's title, or an APK's level where [FileRow.apkRisk] is set. */
+/**
+ * The list row's texts of [row]: the verdict's title, an APK's level where [FileRow.apkRisk] is set, or that it waits
+ * for a read where [FileRow.pendingAgain] is set (decisions-7 §23.6).
+ */
 @Composable
 internal fun fileRowTexts(row: FileRow): FileRowTexts {
     val level = row.apkRisk?.let(FileTexts::apkRiskText)
     val verdict =
-        if (level != null) {
-            stringResource(R.string.files_detail_apk_title, stringResource(level))
-        } else {
-            stringResource(FileTexts.verdictTitle(row.verdict, row.status))
+        when {
+            row.pendingAgain -> stringResource(R.string.files_detail_pending_again)
+            level != null -> stringResource(R.string.files_detail_apk_title, stringResource(level))
+            else -> stringResource(FileTexts.verdictTitle(row.verdict, row.status))
         }
     val details = listOf(verdict, row.folder).filter { it.isNotEmpty() }
     return FileRowTexts(details.joinToString(" · "), (listOf(row.name) + details).joinToString(". "))

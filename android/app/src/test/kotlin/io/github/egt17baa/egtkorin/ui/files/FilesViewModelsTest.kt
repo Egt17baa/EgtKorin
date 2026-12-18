@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -69,7 +70,7 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/c.apk", FileVerdict.KNOWN_MALWARE),
                     ),
                 )
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -97,12 +98,84 @@ class FilesViewModelsTest {
         runTest {
             val apk = storedRow("/sdcard/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"))
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed = vm.state.value.rows
             assertEquals(listOf("t.apk"), listed.map { it.name })
             assertEquals("LOW", listed.single().apkRisk)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
+    /**
+     * Decisions-7 §17 V1: a «Sin coincidencias» of another analyzer version (or with the current one unreadable) is
+     * neither listed nor counted as «Sin coincidencias»: it waits for its read, and the screen says so.
+     */
+    @Test
+    fun a_no_match_of_another_analyzer_version_is_pending_not_no_match() =
+        runTest {
+            val rows =
+                MutableStateFlow(
+                    listOf(
+                        storedRow("/sdcard/z.txt"),
+                        storedRow("/sdcard/y.txt").copy(analyzerVersion = 0),
+                        storedRow("/sdcard/a.pdf", FileVerdict.RISK).copy(analyzerVersion = 0),
+                    ),
+                )
+            val version = MutableStateFlow<Int?>(1)
+            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("a.pdf"), vm.state.value.rows.map { it.name })
+            assertEquals(1, vm.state.value.noMatch)
+            assertEquals(1, vm.state.value.pendingAgain)
+
+            version.value = null
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.noMatch)
+            assertEquals(2, vm.state.value.pendingAgain)
+            vm.close()
+        }
+
+    /**
+     * Decisions-7 §23.6: bad news is never hidden by «pending». A «Sin coincidencias» APK with reasons of another
+     * analyzer version stays listed, marked pending, with no level shown as current; it still counts as pending.
+     */
+    @Test
+    fun an_apk_with_reasons_of_another_version_stays_listed_marked_pending() =
+        runTest {
+            val apk =
+                storedRow("/sdcard/t.apk")
+                    .copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"), analyzerVersion = 0)
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+
+            val listed = vm.state.value.rows.single()
+            assertEquals("t.apk", listed.name)
+            assertTrue(listed.pendingAgain)
+            assertNull("no level shown as current", listed.apkRisk)
+            assertEquals(1, vm.state.value.pendingAgain)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
+    /** Re-review-2 I-1: a version source that fails before the library is loaded is read again until it answers. */
+    @Test
+    fun a_version_that_fails_first_is_read_again_until_it_answers() =
+        runTest {
+            var failures = 1
+            val version =
+                flow {
+                    if (failures-- > 0) throw IOException("analyzer version unknown")
+                    emit(1)
+                }
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
+            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            testScheduler.runCurrent()
+            assertEquals("unknown meanwhile", 1, vm.state.value.pendingAgain)
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.pendingAgain)
             assertEquals(1, vm.state.value.noMatch)
             vm.close()
         }
@@ -116,7 +189,7 @@ class FilesViewModelsTest {
                     if (failures-- > 0) throw IOException("db")
                     emit(listOf(storedRow("/sdcard/a.pdf", FileVerdict.RISK)))
                 }
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertTrue(vm.state.value.unreadable)
             testScheduler.advanceUntilIdle()
@@ -140,6 +213,66 @@ class FilesViewModelsTest {
         StandardTestDispatcher(scheduler),
         log,
     )
+
+    /** Decisions-7 §19.3 4b: the sheet follows the analyzer's version; a failing read is unknown, then read again. */
+    @Test
+    fun detail_follows_the_analyzer_version_and_reads_it_again_after_a_failure() =
+        runTest {
+            val row = storedRow("/sdcard/Download/z.txt")
+            var failures = 1
+            val version =
+                flow {
+                    if (failures-- > 0) throw IOException("analyzer version unknown")
+                    emit(2)
+                }
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(
+                        row = { MutableStateFlow(row) },
+                        moveByUser = { _, _ -> null },
+                        analyzerVersion = version,
+                    ),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(row.path)
+            testScheduler.runCurrent()
+            assertNull(vm.state.value.analyzerVersion)
+            assertTrue(FileTexts.pendingAgain(vm.state.value.row!!, vm.state.value.analyzerVersion))
+            testScheduler.advanceUntilIdle()
+            assertEquals(2, vm.state.value.analyzerVersion)
+            assertTrue("version 1 row at version 2", FileTexts.pendingAgain(vm.state.value.row!!, 2))
+            assertFalse(FileTexts.pendingAgain(row, row.analyzerVersion))
+            vm.close()
+        }
+
+    /**
+     * Re-review-3 m-3 (mutant N7): the version is read once; a sheet opened after another keeps it, so a current
+     * «Sin coincidencias» is never shown as pending for want of a version already read.
+     */
+    @Test
+    fun a_second_sheet_keeps_the_version_already_read() =
+        runTest {
+            val first = storedRow("/sdcard/Download/a.txt")
+            val second = storedRow("/sdcard/Download/b.txt")
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(
+                        row = { p -> MutableStateFlow(if (p == first.path) first else second) },
+                        moveByUser = { _, _ -> null },
+                        analyzerVersion = flowOf(second.analyzerVersion),
+                    ),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(first.path)
+            testScheduler.advanceUntilIdle()
+            vm.show(second.path)
+            testScheduler.advanceUntilIdle()
+            assertEquals(second.analyzerVersion, vm.state.value.analyzerVersion)
+            assertFalse(FileTexts.pendingAgain(vm.state.value.row!!, vm.state.value.analyzerVersion))
+            vm.close()
+        }
 
     @Test
     fun detail_move_calls_move_by_user() =

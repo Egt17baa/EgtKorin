@@ -45,6 +45,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.AppDatabase
 import io.github.egt17baa.egtkorin.data.purgeExpired
+import io.github.egt17baa.egtkorin.files.AnalyzerVersionReader
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
@@ -59,12 +60,14 @@ import io.github.egt17baa.egtkorin.files.FileIdentities
 import io.github.egt17baa.egtkorin.files.FileMoveAction
 import io.github.egt17baa.egtkorin.files.FileMoveRequest
 import io.github.egt17baa.egtkorin.files.FileOffers
+import io.github.egt17baa.egtkorin.files.FileRows
 import io.github.egt17baa.egtkorin.files.FileScanEngine
 import io.github.egt17baa.egtkorin.files.FileScanQueue
 import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
 import io.github.egt17baa.egtkorin.files.FileWatchService
+import io.github.egt17baa.egtkorin.files.FullScanCatchUpRun
 import io.github.egt17baa.egtkorin.files.FullScanCursorStore
 import io.github.egt17baa.egtkorin.files.FullScanKind
 import io.github.egt17baa.egtkorin.files.FullScanRoots
@@ -99,6 +102,7 @@ import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
+import io.github.egt17baa.egtkorin.ui.files.StorageRootsNow
 import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
 import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
@@ -299,7 +303,7 @@ class AppGraph(
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
             sweeper = alertSweeper,
-            analyzerVersion = native::nativeAnalyzerVersion,
+            analyzerVersion = analyzerVersions::read,
         )
     }
 
@@ -349,12 +353,12 @@ class AppGraph(
             restored = db.restoredFiles(),
             fs = AndroidQuarantineFs(appContext.contentResolver),
             results = db.fileScans(),
-            analyzerVersion = native::nativeAnalyzerVersion,
-            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
             sharedRoots = ::sharedStorageRoots,
             clock = System::currentTimeMillis,
             ids = { UUID.randomUUID().toString() },
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
+            // Decisions-7 §16.1: every restored file is read once; the row alone carries the need if this is lost.
+            onRestored = { fileQueue.offer(it) },
         )
     }
 
@@ -390,11 +394,15 @@ class AppGraph(
             settings = settings,
             access = StorageAccess { storageAccess.check() },
             hashesListAt = ::hashesListAt,
-            analyzerVersion = native::nativeAnalyzerVersion,
+            // Re-review-2 I-1: read once the library is loaded; unknown is a failure of the read, never a version.
+            analyzerVersion = { checkNotNull(analyzerVersions.read()) { "analyzer version unknown" } },
             clock = fileClock,
             privateDirs = ::ownFolders,
             sweeper = alertSweeper,
             emulated = ::onEmulatedVolume,
+            // Route S (decisions-7 §6.3): a container's entry hashes kept with its row, for a new list's match.
+            rows = FileRows.of(db.fileEntryHashes()),
+            roots = ::sharedStorageRoots,
         )
     }
 
@@ -507,7 +515,22 @@ class AppGraph(
             recovery = ::recoveryScan,
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
-        ).run()
+        ).run().also { catchUp.afterPeriodicCheck() }
+    }
+
+    /**
+     * Decisions-7 §17 V4: while a stored result of another analyzer version would back a positive, the full pass is due
+     * at the next charging-and-idle window (`files-catch-up`), not after 7 days; read at every 15-minute check.
+     */
+    private val catchUp: FullScanCatchUpRun by lazy {
+        FullScanCatchUpRun(
+            runner = fullScan,
+            results = db.fileScans(),
+            cursor = fullScanCursor,
+            version = ::analyzerVersionOrNull,
+            filesOn = ::filesOn,
+            enqueue = { FileScanScheduler.catchUp(appContext) },
+        )
     }
 
     /** When the 15-minute check last ran to its end (audit C-4), in its own DataStore. */
@@ -562,6 +585,7 @@ class AppGraph(
             access = StorageAccess { storageAccess.check() },
             cursor = fullScanCursor,
             clock = fileClock,
+            analyzerVersion = ::analyzerVersionOrNull,
         )
     }
 
@@ -577,6 +601,9 @@ class AppGraph(
         safeLog("full scan ($kind): ${outcome.examined} files, ${"%.1f".format(outcome.filesPerSecond)} files/s")
         return fullScanCursor.read().passStartedMs == null || !filesOn()
     }
+
+    /** Decisions-7 §17 V4: the full pass brought forward (`files-catch-up`). */
+    suspend fun catchUpFileScan(): Boolean = catchUp.run()
 
     private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
 
@@ -615,7 +642,29 @@ class AppGraph(
             canPost = fileAlerts::canPost,
             periodicLast = periodicChecks.last,
             clock = clockTicks.flowOn(Dispatchers.Default),
+            analyzerVersion = analyzerVersionNow(),
+            // Decisions-7 §19.2: read again every minute, so a card taken out or put back is seen.
+            volumes = clockTicks.map { storageRootsNow() }.flowOn(Dispatchers.Default),
         )
+
+    /** The primary shared storage and the volumes mounted now (decisions-7 §19.2). */
+    private fun storageRootsNow(): StorageRootsNow =
+        StorageRootsNow(Environment.getExternalStorageDirectory().path, sharedStorageRoots().map { it.path })
+
+    /**
+     * The analyzer's version now (decisions-7 §17 V1), read off the main thread once the library is loaded. A version
+     * that cannot be read is a failure of this source (re-review-2 I-1), so its readers retry with backoff; meanwhile
+     * they hold it unknown, and no stored «Sin coincidencias» backs anything.
+     */
+    fun analyzerVersionNow(): Flow<Int?> = analyzerVersions.flow().flowOn(Dispatchers.IO)
+
+    /** The one reader of the analyzer's version (re-review-2 I-1): only once the native library is loaded. */
+    val analyzerVersions: AnalyzerVersionReader by lazy {
+        AnalyzerVersionReader(native::isEngineAvailable, native::nativeAnalyzerVersion)
+    }
+
+    /** The analyzer's version, or null when the engine cannot say it (never a crash). */
+    private fun analyzerVersionOrNull(): Int? = analyzerVersions.read()
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =

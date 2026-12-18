@@ -44,7 +44,7 @@ fun FileDetailScreen(
             }
 
             row != null -> {
-                item { Details(row, state.trackers) }
+                item { Details(row, state.trackers, FileTexts.pendingAgain(row, state.analyzerVersion)) }
             }
 
             state.loaded && state.outcome !is FileMoveOutcome.Moved -> {
@@ -68,19 +68,25 @@ fun FileDetailScreen(
 private fun Details(
     row: FileScanResultEntity,
     trackers: Map<String, TrackerInfo>?,
+    /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read (decisions-7 §19.3). */
+    pendingAgain: Boolean,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
-        VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status)), text)
-        FileTexts
-            .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty())
-            ?.let { Text(stringResource(it), color = text, style = body) }
+        if (pendingAgain) {
+            VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
+        } else {
+            VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status)), text)
+            FileTexts
+                .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty())
+                ?.let { Text(stringResource(it), color = text, style = body) }
+        }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }
     }
-    val level = FileTexts.apkLevelTitle(row.apkRisk, row.verdict, row.status)
+    val level = FileTexts.apkLevelTitle(row.apkRisk, row.verdict, row.status).takeUnless { pendingAgain }
     val apkReasons = row.apkReasons.map { apkReasonLine(it) }
     val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
     if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)

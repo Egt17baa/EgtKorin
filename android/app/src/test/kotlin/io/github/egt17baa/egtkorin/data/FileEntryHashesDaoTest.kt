@@ -90,6 +90,104 @@ class FileEntryHashesDaoTest {
             assertEquals(EntryHashesUsage(0, 0), dao.usage())
         }
 
+    /**
+     * Lane D-files, N-2 with b2: a declared limit (`hash_only_format` alone, decisions-7 §5.2) reported every entry, so
+     * its list is complete and stored; any other issue, an unknown code or a COMPLETE row that carries an issue is not.
+     */
+    @Test
+    fun `a_declared_limit_row_stores_its_list - hash_only_format alone, nothing else`() =
+        runBlocking {
+            val dao = db.fileEntryHashes()
+            val hashOnly = fileRow(path).copy(status = FileStatus.PARTIAL, issues = listOf("hash_only_format"))
+            db.fileScans().upsert(hashOnly)
+            assertTrue(dao.storeComplete(path, sha, listOf(hex(1))))
+
+            val refused =
+                listOf(
+                    hashOnly.copy(issues = listOf("hash_only_format", "time_limit")),
+                    hashOnly.copy(issues = listOf("result_limit")),
+                    hashOnly.copy(issues = listOf("hash_only_format", "no_hash_list")),
+                    hashOnly.copy(issues = listOf("a_code_this_app_does_not_know")),
+                    hashOnly.copy(issues = emptyList()),
+                    hashOnly.copy(status = FileStatus.FAILED),
+                    hashOnly.copy(status = FileStatus.HASHED),
+                    fileRow(path).copy(issues = listOf("time_limit")),
+                )
+            for (row in refused) {
+                db.fileScans().upsert(row)
+                assertFalse("${row.status} ${row.issues}", dao.storeComplete(path, sha, listOf(hex(1))))
+                assertNull(dao.hashesOf(path, sha))
+            }
+        }
+
+    /** N-2: the queue writes a row and its list in one transaction; a rewrite without a list leaves none. */
+    @Test
+    fun `writeRow_stores_the_row_and_its_list - a rewrite without one drops the old list`() =
+        runBlocking {
+            val dao = db.fileEntryHashes()
+            val row = fileRow(path).copy(entries = 2)
+
+            assertTrue(dao.writeRow(row, listOf(hex(1), hex(2))))
+            assertEquals(row, db.fileScans().get(path))
+            assertEquals(2, dao.hashesOf(path, sha)?.size)
+
+            assertFalse(dao.writeRow(row.copy(scannedAtMs = 5), null))
+            assertEquals(5L, db.fileScans().get(path)?.scannedAtMs)
+            assertNull("an old list never stands in for a row written without one", dao.hashesOf(path, sha))
+
+            assertTrue(dao.writeRow(row.copy(scannedAtMs = 6), listOf(hex(1))))
+            assertEquals(1, dao.hashesOf(path, sha)?.size)
+
+            // Step 1 of a scan (HASHED) keeps no list, whatever it is given; the row is written all the same.
+            assertFalse(dao.writeRow(row.copy(status = FileStatus.HASHED), listOf(hex(1))))
+            assertEquals(FileStatus.HASHED, db.fileScans().get(path)?.status)
+            assertNull(dao.hashesOf(path, sha))
+            assertEquals(EntryHashesUsage(0, 0), dao.usage())
+        }
+
+    /**
+     * F7 / R-19 (decisions-7 §6.3, §6.5): the stored size of the entry hashes of archives of 3 000, 5 000 and 9 000
+     * distinct entries, in the cell and on disk (a file database, journal TRUNCATE, so its length is its pages; free
+     * pages of the rows written before are reused, so the growth can be a little under the cell). Over
+     * [EntryHashes.MAX_HASHES] nothing is stored: that container waits for a read.
+     */
+    @Test
+    fun `f7_stored_size_of_3000_5000_and_9000_entries`() =
+        runBlocking {
+            val app = RuntimeEnvironment.getApplication()
+            val name = "f7-entry-hashes.db"
+            app.deleteDatabase(name)
+            val disk =
+                Room
+                    .databaseBuilder(app, AppDatabase::class.java, name)
+                    .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
+                    .allowMainThreadQueries()
+                    .build()
+            try {
+                val file = app.getDatabasePath(name)
+                val sizes =
+                    listOf(3_000, 5_000, 9_000).map { n ->
+                        val p = "/storage/emulated/0/Download/a$n.zip"
+                        disk.fileScans().upsert(fileRow(p).copy(entries = n))
+                        val before = file.length()
+                        val stored = disk.fileEntryHashes().writeRow(fileRow(p).copy(entries = n), (1..n).map(::hex))
+                        Triple(n, stored, file.length() - before)
+                    }
+                val usage = disk.fileEntryHashes().usage()
+                println("F7 entry hashes: $sizes; cells: $usage")
+                assertEquals(listOf(true, false, false), sizes.map { it.second })
+                assertEquals(EntryHashesUsage(1, 3_000L * EntryHashes.HASH_BYTES), usage)
+                assertTrue("3 000 entries on disk: ${sizes[0].third} B", sizes[0].third in 88_000L..120_000L)
+                for (n in listOf(5_000, 9_000)) {
+                    val p = "/storage/emulated/0/Download/a$n.zip"
+                    assertNull("$n entries: nothing stored, read the file", disk.fileEntryHashes().hashesOf(p, sha))
+                }
+            } finally {
+                disk.close()
+                app.deleteDatabase(name)
+            }
+        }
+
     @Test
     fun `refused_when_a_hash_is_malformed_or_the_list_is_over_the_cap`() =
         runBlocking {

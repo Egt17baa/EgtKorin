@@ -23,10 +23,12 @@ import java.util.concurrent.TimeUnit
  * net), and `files-weekly` once a week, only while charging and idle. «Análisis completo» is [scanNow]; [cancelFull]
  * cancels it.
  */
+@Suppress("TooManyFunctions") // One function per work and per way it changes, by name.
 object FileScanScheduler {
     const val PERIODIC_WORK = "files-periodic"
     const val WEEKLY_WORK = "files-weekly"
     const val FULL_WORK = "files-full"
+    const val CATCH_UP_WORK = "files-catch-up"
     private const val PERIOD_MINUTES = 15L
     private const val WEEK_DAYS = 7L
 
@@ -83,6 +85,25 @@ object FileScanScheduler {
         enqueueWeekly(context, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
     }
 
+    /**
+     * Decisions-7 §17 V4: `files-catch-up`, mode [FileScanMode.CATCH_UP], once, at the next window where the phone is
+     * charging and idle (as the weekly pass). One already enqueued is kept.
+     */
+    fun catchUp(context: Context) {
+        val constraints =
+            Constraints
+                .Builder()
+                .setRequiresCharging(true)
+                .setRequiresDeviceIdle(true)
+                .build()
+        val request =
+            OneTimeWorkRequestBuilder<FileScanWorker>()
+                .setConstraints(constraints)
+                .setInputData(input(FileScanMode.CATCH_UP))
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP_WORK, ExistingWorkPolicy.KEEP, request)
+    }
+
     /** «Análisis completo»: `files-full`, mode [FileScanMode.MANUAL], now, in the foreground; one running is kept. */
     fun scanNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<FileScanWorker>().setInputData(input(FileScanMode.MANUAL)).build()
@@ -105,7 +126,7 @@ object FileScanScheduler {
     /** The module is off or has no access: no file scan work. A run in progress is cancelled (between files). */
     fun disable(context: Context) {
         val work = WorkManager.getInstance(context)
-        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK).forEach(work::cancelUniqueWork)
+        listOf(PERIODIC_WORK, WEEKLY_WORK, FULL_WORK, CATCH_UP_WORK).forEach(work::cancelUniqueWork)
     }
 
     private fun input(mode: FileScanMode) = workDataOf(FileScanWorker.KEY_MODE to mode.name)

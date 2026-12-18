@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.unknownWhileFailing
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,7 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -38,6 +39,11 @@ data class FileRow(
      * NA-1): a known match, a risk, an unscanned file or a partial analysis keeps its verdict's title.
      */
     val apkRisk: String? = null,
+    /**
+     * Decisions-7 §23.6: a «Sin coincidencias» APK with reasons of another analyzer version (or with the version now
+     * unknown). Bad news is never hidden by «pending»: it is listed, marked pending, with no level shown as current.
+     */
+    val pendingAgain: Boolean = false,
 )
 
 /** A stored row as the results show it. */
@@ -60,7 +66,7 @@ fun fileRow(row: FileScanResultEntity): FileRow =
  */
 fun isNoMatch(row: FileRow): Boolean {
     val noMatch = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
-    return noMatch && row.apkRisk == null
+    return noMatch && row.apkRisk == null && !row.pendingAgain
 }
 
 /** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, then «Sin coincidencias». */
@@ -88,6 +94,12 @@ data class FilesListState(
     val rows: List<FileRow> = emptyList(),
     /** Files with «Sin coincidencias»: only counted. */
     val noMatch: Int = 0,
+    /**
+     * Files with no match found by another analyzer version, or with the current one unreadable (decisions-7 §17 V1):
+     * never counted as «Sin coincidencias»; the screen says they wait for a read at the current version. Listed only
+     * with reasons (§23.6), marked [FileRow.pendingAgain].
+     */
+    val pendingAgain: Int = 0,
     /** The rows could not be read (logged, retried). */
     val unreadable: Boolean = false,
 )
@@ -100,6 +112,8 @@ class FilesListActions(
 /** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
 class FilesViewModel(
     rows: Flow<List<FileScanResultEntity>>,
+    /** The analyzer's version now; null or a failure: unknown (no row is then «Sin coincidencias»). */
+    analyzerVersion: Flow<Int?>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
@@ -110,8 +124,8 @@ class FilesViewModel(
 
     init {
         scope.launch {
-            rows
-                .map { stored -> read(stored) }
+            // A version that cannot be read is unknown: then no row is «Sin coincidencias» (decisions-7 §17 V1).
+            combine(rows, analyzerVersion.unknownWhileFailing(log)) { stored, version -> read(stored, version) }
                 .retryWithBackoff { e ->
                     log("file list unreadable", e)
                     mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -119,9 +133,19 @@ class FilesViewModel(
         }
     }
 
-    private fun read(stored: List<FileScanResultEntity>): FilesListState {
-        val (quiet, listed) = stored.map(::fileRow).partition(::isNoMatch)
-        return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size)
+    private fun read(
+        stored: List<FileScanResultEntity>,
+        version: Int?,
+    ): FilesListState {
+        val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
+        val (quiet, listed) = current.map(::fileRow).partition(::isNoMatch)
+        // Decisions-7 §23.6: bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
+        val kept =
+            old
+                .filter { r -> r.apkReasons.isNotEmpty() }
+                .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
+        val shown = sortFileRows(listed + kept)
+        return FilesListState(loaded = true, rows = shown, noMatch = quiet.size, pendingAgain = old.size)
     }
 
     fun close() = scope.cancel()
@@ -129,7 +153,9 @@ class FilesViewModel(
     override fun onCleared() = close()
 
     companion object {
-        fun factory(rows: () -> Flow<List<FileScanResultEntity>>): ViewModelProvider.Factory =
-            viewModelFactory { initializer { FilesViewModel(rows()) } }
+        fun factory(
+            rows: () -> Flow<List<FileScanResultEntity>>,
+            analyzerVersion: () -> Flow<Int?>,
+        ): ViewModelProvider.Factory = viewModelFactory { initializer { FilesViewModel(rows(), analyzerVersion()) } }
     }
 }
