@@ -49,6 +49,11 @@ data class FullScanCursor(
      * known (not stored before this key existed).
      */
     val completeVersion: Int? = null,
+    /**
+     * The analyzer version of the last pass that reached the end of its walk wholly at one version, complete or cut by
+     * a cap or an unlisted folder (re-review-2 m-3): no later pass at that version could do more. Null: none known.
+     */
+    val endedVersion: Int? = null,
 )
 
 interface FullScanCursorStore {
@@ -88,6 +93,7 @@ class DataStoreFullScanCursor(
         val LAST_COMPLETE_MS = longPreferencesKey("last_complete_ms")
         val PASS_VERSION = intPreferencesKey("pass_version")
         val COMPLETE_VERSION = intPreferencesKey("complete_version")
+        val ENDED_VERSION = intPreferencesKey("ended_version")
 
         fun read(prefs: Preferences) =
             FullScanCursor(
@@ -103,6 +109,7 @@ class DataStoreFullScanCursor(
                 lastCompleteMs = prefs[LAST_COMPLETE_MS],
                 passVersion = prefs[PASS_VERSION],
                 completeVersion = prefs[COMPLETE_VERSION],
+                endedVersion = prefs[ENDED_VERSION],
             )
 
         fun write(
@@ -121,6 +128,7 @@ class DataStoreFullScanCursor(
             prefs.put(LAST_COMPLETE_MS, c.lastCompleteMs)
             prefs.put(PASS_VERSION, c.passVersion)
             prefs.put(COMPLETE_VERSION, c.completeVersion)
+            prefs.put(ENDED_VERSION, c.endedVersion)
         }
 
         fun <T> MutablePreferences.put(

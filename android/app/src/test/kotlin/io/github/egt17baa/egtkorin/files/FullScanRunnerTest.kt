@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesGap
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
 import io.github.egt17baa.egtkorin.ui.files.filesModule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -115,8 +117,12 @@ class FullScanRunnerTest {
 
         override fun identity(file: OpenedFile): FileIdentity? = FakeQuarantineFs.identityOf(pathOf.getValue(file.pfd))
 
+        /** Every file hashed (off an emulated volume, each file a pass reaches). */
+        val hashed: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
         override suspend fun hash(file: OpenedFile): FileHash {
             val f = pathOf.getValue(file.pfd)
+            hashed += f.name
             val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
             val hex = digest.joinToString("") { "%02x".format(it) }
             return FileHash(true, hex, f.length(), null, false, 0, true)
@@ -398,6 +404,84 @@ class FullScanRunnerTest {
         engine.analysed.clear()
         assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
         assertEquals("V5: nothing read again", emptyList<String>(), engine.analysed.toList())
+    }
+
+    // --- Re-review-2 m-3 and m-4: the brought-forward pass as the app runs it ---
+
+    private var enqueued = 0
+    private var filesOn = true
+
+    private fun catchUp(runner: FullScanRunner = runner()) =
+        FullScanCatchUpRun(runner, results, cursor, { version }, { filesOn }, { enqueued++ })
+
+    /** Two files read at [VERSION], then the app updated: their rows would back a positive at another version. */
+    private fun updated() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.analysed.clear()
+    }
+
+    /** m-4: the 15-minute check brings the pass forward only while it is due, with the module on and a version. */
+    @Test
+    fun the_periodic_check_brings_the_pass_forward_only_while_it_is_due() {
+        updated()
+        filesOn = false
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("module off", 0, enqueued)
+        filesOn = true
+        version = null
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("version unknown", 0, enqueued)
+        version = VERSION + 1
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals(1, enqueued)
+
+        assertTrue(runBlocking { catchUp().run() })
+        assertEquals(2, engine.analysed.size)
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("not again", 1, enqueued)
+        assertTrue("nothing due: finished, no pass", runBlocking { catchUp().run() })
+        assertEquals(2, engine.analysed.size)
+    }
+
+    /** m-3: a pass that cannot complete (a cap) at the current version is not brought forward at every window. */
+    @Test
+    fun a_pass_cut_by_a_cap_at_the_current_version_is_not_brought_forward_again() {
+        updated()
+        assertFalse(runBlocking { runner(walker(maxFiles = 1)).run(FullScanKind.WEEKLY) }.completed)
+        assertEquals("a row past the cap is still old", setOf(VERSION, VERSION + 1), positiveVersions())
+
+        runBlocking { catchUp(runner(walker(maxFiles = 1))).afterPeriodicCheck() }
+
+        assertEquals(0, enqueued)
+    }
+
+    /** m-3: a brought-forward run that waited for the weekly pass's lock runs no second pass once that one ended. */
+    @Test
+    fun a_catch_up_that_waited_for_the_weekly_pass_runs_no_second_pass() {
+        updated()
+        engine.hashed.clear()
+        val shared = runner()
+        val inPass = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        engine.during["a.txt"] = {
+            inPass.complete(Unit)
+            runBlocking { go.await() }
+        }
+        runBlocking {
+            val weekly = async(Dispatchers.IO) { shared.run(FullScanKind.WEEKLY) }
+            inPass.await()
+            val early = async(Dispatchers.IO) { catchUp(shared).run() }
+            delay(200)
+            go.complete(Unit)
+            assertTrue(weekly.await().completed)
+            assertTrue(early.await())
+        }
+        assertEquals("one pass", listOf("a.txt", "b.txt"), engine.analysed.toList())
+        assertEquals("one walk", listOf("a.txt", "b.txt"), engine.hashed.toList())
     }
 
     // --- Tests ---
@@ -685,6 +769,7 @@ class FullScanRunnerTest {
             val c =
                 FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
                     .copy(lastCompleteMs = NOW - 3, passVersion = VERSION + 1, completeVersion = VERSION)
+                    .copy(endedVersion = VERSION + 2)
             store.write(c.copy(unlisted = true))
             assertTrue(store.read().unlisted)
             store.write(c)

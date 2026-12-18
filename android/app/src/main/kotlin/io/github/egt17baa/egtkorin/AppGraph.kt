@@ -67,7 +67,7 @@ import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
 import io.github.egt17baa.egtkorin.files.FileWatchService
-import io.github.egt17baa.egtkorin.files.FullScanCatchUp
+import io.github.egt17baa.egtkorin.files.FullScanCatchUpRun
 import io.github.egt17baa.egtkorin.files.FullScanCursorStore
 import io.github.egt17baa.egtkorin.files.FullScanKind
 import io.github.egt17baa.egtkorin.files.FullScanRoots
@@ -514,29 +514,22 @@ class AppGraph(
             recovery = ::recoveryScan,
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
-        ).run().also { bringFullPassForward() }
+        ).run().also { catchUp.afterPeriodicCheck() }
     }
 
     /**
-     * Decisions-7 §17 V4: while a stored result of another analyzer version would back a positive and no complete pass
-     * ran at this one, the full pass is due at the next charging-and-idle window (`files-catch-up`), not after 7
-     * days. Read at every 15-minute check; a failure leaves it for the next one.
+     * Decisions-7 §17 V4: while a stored result of another analyzer version would back a positive, the full pass is due
+     * at the next charging-and-idle window (`files-catch-up`), not after 7 days; read at every 15-minute check.
      */
-    @Suppress("TooGenericExceptionCaught") // A read that fails leaves the decision to the next check.
-    private suspend fun bringFullPassForward() {
-        try {
-            if (filesOn() && catchUpDue()) FileScanScheduler.catchUp(appContext)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            safeLog("files: catch-up decision failed", e)
-        }
-    }
-
-    private suspend fun catchUpDue(): Boolean {
-        val current = analyzerVersionOrNull() ?: return false
-        val old = FullScanCatchUp.oldPositives(db.fileScans(), current)
-        return FullScanCatchUp.due(fullScanCursor.read(), current, old)
+    private val catchUp: FullScanCatchUpRun by lazy {
+        FullScanCatchUpRun(
+            runner = fullScan,
+            results = db.fileScans(),
+            cursor = fullScanCursor,
+            version = ::analyzerVersionOrNull,
+            filesOn = ::filesOn,
+            enqueue = { FileScanScheduler.catchUp(appContext) },
+        )
     }
 
     /** When the 15-minute check last ran to its end (audit C-4), in its own DataStore. */
@@ -609,12 +602,7 @@ class AppGraph(
     }
 
     /** Decisions-7 §17 V4: the full pass brought forward (`files-catch-up`). */
-    suspend fun catchUpFileScan(): Boolean =
-        if (!filesOn() || (fullScanCursor.read().passStartedMs == null && !catchUpDue())) {
-            true
-        } else {
-            fullFileScan(FullScanKind.WEEKLY)
-        }
+    suspend fun catchUpFileScan(): Boolean = catchUp.run()
 
     private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
 
