@@ -301,6 +301,16 @@ class ObserverFactTest(unittest.TestCase):
             self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
             self.assertIn("control", r.reason)
 
+    def test_an_after_stop_value_neither_yes_nor_no_fails_unpredicted(self):
+        """Re-review 2 of look, m-3: a missing or garbled `after_stop_first` is no fact (Q7)."""
+        good = OBSERVERS.format(p="one", h="yes")
+        for broken in (good.replace("after_stop_first=yes", "after_stop_first=maybe"),
+                       good.replace(" after_stop_first=yes", ""),
+                       good.replace("after_stop_first=yes", "after_stop_first=")):
+            r = verdicts(all_green().replace(good, broken))["observers"]
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
+            self.assertIn("after_stop_first", r.reason)
+
     def test_not_run_or_junit_failed_fails_unpredicted(self):
         gone = all_green().replace(OBSERVERS.format(p="one", h="yes") + "\n", "")
         self.assertEqual(("fail", "not_predicted"), (verdicts(gone)["observers"].result, verdicts(gone)["observers"].red))

@@ -189,7 +189,11 @@ def _observers(text, paths):
     if any(v != "yes" for v in controls.values()):
         return "fail", "control heard nothing, the fact is unproven: " + " ".join(f"{k}={v}" for k, v in controls.items())
     seen = " ".join(f"{k}={_field(k, last)}" for k in ("same_inode", "both_first", "both_second"))
-    if _field("after_stop_first", last) == "yes":
+    after = _field("after_stop_first", last)
+    # Re-review 2 of look, m-3: only `no` is the fact; a value missing or neither yes nor no proves nothing.
+    if after not in ("yes", "no"):
+        return "fail", f"after_stop_first={after} is neither yes nor no: the fact is unproven"
+    if after == "yes":
         return "pass", ""
     return "fact", (f"the first observer does not hear a write once the second is stopped "
                     f"(after_stop_first={_field('after_stop_first', last)} {seen})")
