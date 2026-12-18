@@ -65,7 +65,8 @@ class SharedManifestFixtures(unittest.TestCase):
 
 class StrictJson(unittest.TestCase):
     def test_loads_refuses_json_level_oddities(self):
-        self.assertEqual(strict_json.loads(b' {"a":[1,2.5,"\\u00e9",null,true]} '), {"a": [1, 2.5, "\u00e9", None, True]})
+        self.assertEqual(strict_json.loads(b' {"a":[1,2.5,"\\u00e9",null,true]} '),
+                         {"a": [1, 2.5, "\u00e9", None, True]})
         for bad in (b'\xef\xbb\xbf{}', b'{"a":1,"a":1}', b'{"a":NaN}', b'{"a":-Infinity}', b'"\\ud800"',
                     b'{"\\udc00":1}', b'"\xff"', b'{} {}', "\ufeff{}"):
             with self.assertRaises(ValueError, msg=repr(bad)):
