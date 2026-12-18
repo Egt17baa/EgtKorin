@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +18,11 @@ import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.ui.files.filesCardText
+import io.github.egt17baa.egtkorin.ui.files.filesGapText
+import io.github.egt17baa.egtkorin.ui.home.HomeState
+import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -195,6 +201,64 @@ class LookOracleTest {
                 }
             log("rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes")
         }
+
+    /**
+     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app: what the Files card and gap say in
+     * the first [OVERDUE_START_MS] after the watch starts under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of
+     * forced idle (`dumpsys deviceidle force-idle`), and how long the gap takes to clear (at most [OVERDUE_CLEAR_MS]);
+     * and whether a notification is posted. Logs `rt8 look overdue …` at each change; it never fails.
+     */
+    @Test
+    fun overdue() {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "overdue")
+        startWatch(TRIGGERS_BOTH)
+        val state = home()
+        val start = SystemClock.elapsedRealtime()
+        var last = ""
+
+        fun observe(phase: String) {
+            val files = state.value.files
+            val notes =
+                context
+                    .getSystemService(android.app.NotificationManager::class.java)
+                    .activeNotifications
+                    .joinToString(",") { "${it.id}/${it.notification.channelId}" }
+            val now =
+                "watch=${files.watch} gap=${files.gap} overdue=${files.periodicOverdue} " +
+                    "card=${context.resources.getResourceEntryName(filesCardText(files))} " +
+                    "gap_text=${files.gap?.let { context.resources.getResourceEntryName(filesGapText(it)) }} " +
+                    "notifications=[$notes]"
+            val seconds = (SystemClock.elapsedRealtime() - start) / 1_000
+            if (now != last) log("rt8 look overdue phase=$phase t_s=$seconds $now")
+            last = now
+        }
+        while (SystemClock.elapsedRealtime() - start < OVERDUE_START_MS) {
+            observe("start")
+            SystemClock.sleep(POLL_MS)
+        }
+        shellScript("dumpsys deviceidle force-idle")
+        val idleEnd = SystemClock.elapsedRealtime() + OVERDUE_IDLE_MS
+        while (SystemClock.elapsedRealtime() < idleEnd) {
+            observe("idle")
+            SystemClock.sleep(IDLE_POLL_MS)
+        }
+        shellScript("dumpsys deviceidle unforce")
+        val woke = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - woke < OVERDUE_CLEAR_MS) {
+            observe("woke")
+            if (!state.value.files.periodicOverdue) break
+            SystemClock.sleep(POLL_MS)
+        }
+        observe("end")
+        val cleared = (SystemClock.elapsedRealtime() - woke) / 1_000
+        log("rt8 look overdue cleared_after_s=$cleared still=${state.value.files.periodicOverdue}")
+    }
+
+    private fun home(): StateFlow<HomeState> {
+        var model: HomeViewModel? = null
+        checkNotNull(scenario).onActivity { model = ViewModelProvider(it)[HomeViewModel::class.java] }
+        return checkNotNull(model).state
+    }
 
     @Test
     fun isdir() {
@@ -384,6 +448,10 @@ class LookOracleTest {
         const val T3_BOUND_MS = 60_000L
         const val EVADE_WAIT_MS = 60_000L
         const val ISDIR_WAIT_MS = 1_000L
+        const val OVERDUE_START_MS = 300_000L
+        const val OVERDUE_IDLE_MS = 46 * 60_000L
+        const val OVERDUE_CLEAR_MS = 20 * 60_000L
+        const val IDLE_POLL_MS = 10_000L
         const val MAX_QUEUED = "/proc/sys/fs/inotify/max_queued_events"
 
         /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */

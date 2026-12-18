@@ -399,6 +399,22 @@ echo "LookOracleTest row=8o result=$o8r ms=- bound=- triggers=both reason=$o8why
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
+# §26.5 (fact 2), three observations on a cleared app: the Files card in the first minutes under «Tiempo real», after
+# 46 minutes of forced idle and how long its gap takes to clear, and any notification. About 70 minutes; never fails.
+adb shell pm clear "$pkg" > /dev/null 2>&1 || true
+adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+adb logcat -c || true
+adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-look-overdue.txt" 2>/dev/null &
+overdue_logcat=$!
+overdue_text="$(timeout 5400 adb shell am instrument -w -e e2eLook overdue \
+  -e class "$pkg.files.LookOracleTest#overdue" "$runner" 2>&1 || true)"
+printf -- '--- look overdue\n%s\n' "$overdue_text" >> "$log"
+sleep 2
+kill "$overdue_logcat" 2>/dev/null || true
+wait "$overdue_logcat" 2>/dev/null || true
+{ grep -oE 'rt8 look overdue .*' "$out/trace-look-overdue.txt" || true; } | tee -a "$look_file"
+
 # §26.3: the same build made not debuggable (CheckJNI off, as in what ships), installed over the debug one with the
 # test APK kept. Last, after every `run-as` (which a build that is not debuggable refuses).
 if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then

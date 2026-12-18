@@ -548,7 +548,8 @@ jobs:
     # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
     # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
     # Row 8's step 0 (director decisions-7 §22.2) added about 75 minutes: 150 became 240. It is gone; §25.4's look
-    # phase (bursts judged by the lower file system) and §26.3's probe on two builds take its place (about 40 minutes).
+    # phase (bursts judged by the lower file system, about 40 minutes), §26.3's probe on two builds and §26.5's card
+    # observation (46 minutes of forced idle, about 70 minutes) take its place.
     timeout-minutes: ${{ inputs.foreground_stress && 300 || 240 }}
     strategy:
       fail-fast: false
