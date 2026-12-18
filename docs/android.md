@@ -2265,8 +2265,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     recuperación. Un lector lento que vacía la cola llena también la produce. Una racha falsa (una app que escribe así
     de deprisa) solo cuesta una revisión.
     Pérdidas posibles (decisiones del director 7 §22.1, W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
-    oferta que la cola rechaza, un sello (`stat`) ilegible de un archivo que está o del que no se sabe si está (uno que
-    ya no está no cuenta), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
+    oferta que la cola rechaza, una espera del antirrebote que termina sin sello (solo es «borrado», y no cuenta, si
+    el kernel avisó `DELETE` o `MOVED_FROM` de ese nombre después de su último `CREATE`, `CLOSE_WRITE` o `MOVED_TO`;
+    nada se consulta para saberlo: decisiones del director 7 §26.2), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
     por primera vez o perdida, y el arranque de la vigilancia (traspaso, servicio matado). Se cuentan en un solo sitio
     (`FileWatchHost.losses`): con una pendiente, la vigilancia va «con retraso» y no es completa (no es «Tiempo real»)
     hasta que termina una revisión de recuperación **empezada después de la última pérdida** sin nada rechazado, sin
@@ -2274,6 +2275,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     seguir enlaces, es un archivo, una carpeta o de tipo desconocido). Un recorrido de carpetas no la borra. Mientras
     una revisión debe repetirse, espera al menos el tiempo de calma entre pasadas. La revisión de 15 min tampoco se
     anota como hecha si su recuperación no pudo leerlo todo.
+    Cuándo se mira un nombre (fallo R-106 de Android, decisiones del director 7 §25.3; `files/LookGate`): mirar
+    (`lookup`/`stat`) un archivo entre el `creat` de otra app y su primera escritura lo deja leyéndose vacío para
+    todas las apps. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo
+    llega tras su `CLOSE_WRITE` o `MOVED_TO`, o X = 3 s después de verlo, lo que llegue antes; un archivo vacío aún
+    abierto no se vuelve a mirar (lo recoge la revisión de 15 min); y un recorrido (vigilancia, recuperación,
+    análisis completo) no mira los nombres de una carpeta cambiada hace menos de X: espera. Cada entrada se mira una
+    sola vez por paso (tipo y sello de un mismo `lstat`, §26.6). El rastro de depuración y las pruebas siguen la misma
+    regla. Lo que queda: un escritor que tarda más de X entre `creat` y la primera escritura.
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
@@ -2296,7 +2305,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     antes). Coste por medir en un móvil (cada foto nueva también despierta una revisión de recuperación).
   - **Antirrebote:** un archivo se entrega cuando lleva 3 s sin eventos y dos lecturas de `FileStamp` (`stat`:
     tamaño y `st_mtim` en ms; solo archivos regulares) separadas 3 s coinciden; cada evento reinicia su espera. Un
-    archivo que desaparece o no se puede leer se descarta (lo recogen la revisión de recuperación o la de 15 min).
+    archivo cuyo sello no se puede leer cuenta como pérdida salvo que el kernel avisara de su borrado (§26.2).
   - **`RecoveryScan`:** recorre las carpetas vigiladas con su profundidad y ofrece a la cola (`FileOffers`, que
     `FileScanQueue` implementa) cada archivo sin fila o con otro tamaño o fecha (también una fecha antigua), y cada
     contenedor comparado con otra lista `hashes` que la de ahora (cubre la nota de la tarea 16 cuando se le pasa
