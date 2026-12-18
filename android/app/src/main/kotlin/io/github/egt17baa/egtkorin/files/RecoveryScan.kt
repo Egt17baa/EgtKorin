@@ -92,8 +92,12 @@ class RecoveryScan(
     /** A link's stamp, through the link (`stat`): the only second lookup of an entry, for a link only. */
     private val followStamp: (File) -> FileIdentity? = stamp ?: FileStamps::read
 
-    /** Re-review m-3: when (by the gate's clock) each folder's listing of the running pass started. */
+    /** Re-review m-3: when (by the gate's clock) each folder's listing of this pass started (cleared per pass). */
     private val listingStarts = java.util.concurrent.ConcurrentHashMap<File, Long>()
+
+    /** How many listings' starts are kept (§36.4 m-4: the running pass's only). */
+    internal val listingsKept: Int
+        get() = listingStarts.size
 
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
@@ -103,6 +107,8 @@ class RecoveryScan(
 
     suspend fun run(): RecoveryResult {
         if (!Absence.granted(access)) return RecoveryResult(0, 0, unread = 1)
+        // §36.4 m-4: the starts of the last pass's listings are not this pass's.
+        listingStarts.clear()
         val startedAt = clock()
         val run = ++runs
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs start run=$run at=$startedAt")

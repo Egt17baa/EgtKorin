@@ -94,4 +94,20 @@ class LookListedGoneTest {
 
             assertTrue("still unwritten", looks.unwritten(made.path))
         }
+
+    /** §36.4 m-4: the listings' starts are kept for the running pass only, not for every folder ever listed. */
+    @Test
+    fun the_listing_starts_are_cleared_at_the_start_of_each_pass() =
+        runTest {
+            val download = tmp.newFolder("storage", "Download")
+            val sub = File(download, "sub").apply { mkdirs() }
+            val scan = recovery(download, quietLooks(), mutableListOf())
+            scan.run()
+            assertEquals("Download and sub", 2, scan.listingsKept)
+
+            assertTrue(sub.delete())
+            scan.run()
+
+            assertEquals("only Download", 1, scan.listingsKept)
+        }
 }
