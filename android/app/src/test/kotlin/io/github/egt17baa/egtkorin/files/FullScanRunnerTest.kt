@@ -190,6 +190,7 @@ class FullScanRunnerTest {
         maxDepth = maxDepth,
         maxFiles = maxFiles,
         listDir = listDir,
+        looks = quietLooks(),
     )
 
     private fun file(rel: String): File {

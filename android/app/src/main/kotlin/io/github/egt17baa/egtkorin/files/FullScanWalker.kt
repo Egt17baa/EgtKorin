@@ -28,6 +28,9 @@ import java.nio.file.attribute.BasicFileAttributes
  * walked (it is never read whole, nor sorted). Each is said by [truncated], read once the sequence is consumed. The
  * walk asks [walk]'s `active` before each entry and each folder, so a stopped run stops listing at once.
  *
+ * Names are looked up only when [looks] allows it (director decisions-7 §25.3.4): the names of a folder that changed
+ * within X are read X after its listing ([sleep] waits on the walk's own thread, which the runner runs on I/O).
+ *
  * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a name that
  * does not decode back to its file), is passed over and said by [unlisted]; only an entry that really vanished since
  * its folder was listed (its name is no longer listed) is passed over silently.
@@ -49,6 +52,10 @@ class FullScanWalker(
     private val readAttributes: (File) -> BasicFileAttributes = {
         Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
     },
+    /** When a listed name may be looked up (§25.3.4): a folder changed within X has its names read X after listing. */
+    private val looks: LookGate = LookGate.process,
+    /** Waits that long, in ms, on the walk's own thread (tests advance a clock). */
+    private val sleep: (Long) -> Unit = Thread::sleep,
 ) {
     /** Whether the last walk met a cap (set while its sequence is consumed). */
     @Volatile
@@ -120,6 +127,7 @@ class FullScanWalker(
         after: List<String>?,
     ) {
         if (stopped(walk)) return
+        val listedAt = looks.now()
         val names = list(dir)
         if (names == null) {
             unlisted = true
@@ -130,6 +138,8 @@ class FullScanWalker(
             truncated = true
             return
         }
+        awaitLook(dir, listedAt)
+        if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
         for (name in names.sortedWith(CODE_POINTS)) {
             if (walk.full) return
@@ -200,6 +210,19 @@ class FullScanWalker(
                 }
             }
         }
+    }
+
+    /**
+     * Waits until the names of [dir], listed at [listedAt], may be looked up (§25.3.4): at once when [dir] had not
+     * changed for X, else X after the listing, so no name is looked up while its writer may be between `creat` and its
+     * first `write`.
+     */
+    private fun awaitLook(
+        dir: File,
+        listedAt: Long,
+    ) {
+        val wait = looks.namesSafeAt(dir, listedAt) - looks.now()
+        if (wait > 0) sleep(wait)
     }
 
     @Suppress("TooGenericExceptionCaught") // A folder that cannot be listed is passed over, never a failed pass.

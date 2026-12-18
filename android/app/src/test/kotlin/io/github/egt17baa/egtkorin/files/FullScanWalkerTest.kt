@@ -35,7 +35,7 @@ class FullScanWalkerTest {
         val root = tmp.newFolder("storage")
         // Created out of order: the walk sorts folders and names by code point, a folder's files where it sorts.
         listOf("b.txt", "a/z.txt", "a/b/c.txt", "a.txt", "B.txt", "_.txt").forEach { file(root, it) }
-        val walker = FullScanWalker({ listOf(root) }, { emptyList() })
+        val walker = FullScanWalker({ listOf(root) }, { emptyList() }, looks = quietLooks())
         val all = rel(root, walker.walk(null))
         assertEquals(listOf("B.txt", "_.txt", "a/b/c.txt", "a/z.txt", "a.txt", "b.txt"), all)
         // Names compare by code point (the test JVM's file names may not be UTF-8): U+FFFD sorts before U+1F600, where
@@ -77,7 +77,7 @@ class FullScanWalkerTest {
         Files.createSymbolicLink(File(root, "link-file.txt").toPath(), File(outside, "secret.txt").toPath())
         val excluded =
             FullScanRoots.excluded(listOf(root), listOf(File(root, "Android/media/io.github.egt17baa.egtkorin")))
-        val walker = FullScanWalker({ listOf(root) }, { excluded })
+        val walker = FullScanWalker({ listOf(root) }, { excluded }, looks = quietLooks())
 
         assertEquals(listOf("Android/media/com.other/m.bin", "Download/x.apk"), rel(root, walker.walk(null)))
         assertTrue(walker.excludes("${root.path}/Android/data/com.other/files/d.bin"))
@@ -91,7 +91,7 @@ class FullScanWalkerTest {
         file(root, "a/f.txt")
         Files.createSymbolicLink(File(root, "a/loop").toPath(), root.toPath())
         Files.createSymbolicLink(File(root, "a/self").toPath(), File(root, "a").toPath())
-        val walker = FullScanWalker({ listOf(root) }, { emptyList() })
+        val walker = FullScanWalker({ listOf(root) }, { emptyList() }, looks = quietLooks())
         assertEquals(listOf("a/f.txt"), rel(root, walker.walk(null)))
         assertFalse(walker.truncated)
     }
@@ -101,22 +101,22 @@ class FullScanWalkerTest {
         val root = tmp.newFolder("storage")
         file(root, "1/2/ok.txt")
         file(root, "1/2/3/deep.txt")
-        val shallow = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 2)
+        val shallow = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 2, looks = quietLooks())
         assertEquals(listOf("1/2/ok.txt"), rel(root, shallow.walk(null)))
         assertTrue("a folder below the depth cap is said", shallow.truncated)
-        val deep = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3)
+        val deep = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, looks = quietLooks())
         assertEquals(listOf("1/2/3/deep.txt", "1/2/ok.txt"), rel(root, deep.walk(null)))
         assertFalse(deep.truncated)
 
         listOf("a", "b", "c").forEach { file(root, "$it.txt") }
-        val capped = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 4)
+        val capped = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 4, looks = quietLooks())
         assertEquals(listOf("1/2/3/deep.txt", "1/2/ok.txt", "a.txt", "b.txt"), rel(root, capped.walk(null)))
         assertTrue(capped.truncated)
         // The cap is per pass: a resumed walk counts what the pass already walked.
         assertEquals(listOf("b.txt"), rel(root, capped.walk("${root.path}/a.txt", counted = 3)))
         assertTrue(capped.truncated)
         // Exactly the cap: nothing more to walk, nothing truncated.
-        val exact = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 5)
+        val exact = FullScanWalker({ listOf(root) }, { emptyList() }, maxDepth = 3, maxFiles = 5, looks = quietLooks())
         assertEquals(5, exact.walk(null).count())
         assertFalse(exact.truncated)
     }
@@ -127,11 +127,11 @@ class FullScanWalkerTest {
         file(root, "a/x.txt")
         file(root, "b/y.txt")
         val walker =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { if (it.name == "a") null else it.list() })
+            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { if (it.name == "a") null else it.list() }, looks = quietLooks())
         assertEquals(listOf("b/y.txt"), rel(root, walker.walk(null)))
         assertTrue(walker.unlisted)
         assertFalse(walker.truncated)
-        assertEquals(2, FullScanWalker({ listOf(root) }, { emptyList() }).walk(null).count())
+        assertEquals(2, FullScanWalker({ listOf(root) }, { emptyList() }, looks = quietLooks()).walk(null).count())
     }
 
     @Test
@@ -153,12 +153,13 @@ class FullScanWalkerTest {
             FullScanWalker({ listOf(root) }, { emptyList() }, maxEntries = 50, listDir = {
                 listings.incrementAndGet()
                 it.list()
-            })
+            },
+                looks = quietLooks(),)
         assertEquals(emptyList<File>(), walker.walk(null).toList())
         assertTrue("a maze of folders ends at the entry cap and says so", walker.truncated)
         assertTrue(listings.get() <= 51)
         // Under the cap, the same maze is walked to its end.
-        val whole = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntries = 1_000)
+        val whole = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntries = 1_000, looks = quietLooks())
         assertEquals(listOf("zz.txt"), rel(root, whole.walk(null)))
         assertFalse(whole.truncated)
     }
@@ -169,14 +170,14 @@ class FullScanWalkerTest {
         file(root, "a.txt")
         (1..5).forEach { file(root, "big/f$it.txt") }
         file(root, "z.txt")
-        val walker = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntriesPerFolder = 3)
+        val walker = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntriesPerFolder = 3, looks = quietLooks())
         // The big folder is never read whole nor walked; the walk goes on and says it.
         assertEquals(listOf("a.txt", "z.txt"), rel(root, walker.walk(null)))
         assertTrue(walker.truncated)
         assertEquals(4, FullScanWalker.boundedList(File(root, "big"), 4)!!.size)
         assertEquals(5, FullScanWalker.boundedList(File(root, "big"), 100)!!.size)
         assertTrue(FullScanWalker.boundedList(File(root, "missing"), 4) == null)
-        val roomy = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntriesPerFolder = 5)
+        val roomy = FullScanWalker({ listOf(root) }, { emptyList() }, maxEntriesPerFolder = 5, looks = quietLooks())
         assertEquals(7, roomy.walk(null).count())
         assertFalse(roomy.truncated)
     }
@@ -191,7 +192,8 @@ class FullScanWalkerTest {
             FullScanWalker({ listOf(root) }, { emptyList() }, listDir = {
                 listings.incrementAndGet()
                 it.list()
-            })
+            },
+                looks = quietLooks(),)
         val walked = mutableListOf<File>()
         for (f in walker.walk(null) { active }) {
             walked += f
@@ -209,13 +211,14 @@ class FullScanWalkerTest {
             FullScanWalker({ listOf(root) }, { emptyList() }, readAttributes = {
                 if (it.name == "bad.txt") throw IOException("EACCES")
                 Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            })
+            },
+                looks = quietLooks(),)
         assertEquals(listOf("a.txt", "c.txt"), rel(root, failing.walk(null)))
         assertTrue("an entry that cannot be read leaves the pass incomplete", failing.unlisted)
 
         // A listed name that does not lead to its file (a name that does not decode back) is not a vanished file.
         val ghost =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { it.list()!! + "ghost" })
+            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { it.list()!! + "ghost" }, looks = quietLooks())
         assertEquals(listOf("a.txt", "bad.txt", "c.txt"), rel(root, ghost.walk(null)))
         assertTrue(ghost.unlisted)
 
@@ -229,7 +232,8 @@ class FullScanWalkerTest {
                 } else {
                     it.list()
                 }
-            })
+            },
+                looks = quietLooks(),)
         assertEquals(listOf("a.txt", "bad.txt", "c.txt"), rel(root, vanished.walk(null)))
         assertFalse(vanished.unlisted)
     }
@@ -244,7 +248,7 @@ class FullScanWalkerTest {
         // The primary storage, then every mounted volume (an unmounted one has no directory); no root twice.
         val roots = FullScanRoots.of(primary, listOf(primary, null, sd))
         assertEquals(listOf(primary, sd), roots)
-        val walker = FullScanWalker({ roots }, { FullScanRoots.excluded(roots, emptyList()) })
+        val walker = FullScanWalker({ roots }, { FullScanRoots.excluded(roots, emptyList()) }, looks = quietLooks())
         val walked = walker.walk(null).map { it.path }.toList()
         assertEquals(setOf("${primary.path}/Download/p.apk", "${sd.path}/DCIM/s.jpg"), walked.toSet())
         // Roots are walked in the walk's own order, so a resume after the SD card's file is the end.
