@@ -292,6 +292,30 @@ class WatchLossTest {
             host.stop()
         }
 
+    /**
+     * Review probe R-A (I-1): a loss that lands after a recovery loop decided to end, but before its job completed, is
+     * still served: a recovery runs, and «Tiempo real» comes back.
+     */
+    @Test
+    fun a_loss_as_a_recovery_ends_still_gets_a_recovery() =
+        runTest {
+            host = started()
+            var fired = false
+            host.afterLoop = {
+                if (!fired) {
+                    fired = true
+                    host.loss(FileWatchHost.CAUSE_WATCHER)
+                }
+            }
+            host.requestRecovery(FileWatchHost.CAUSE_MEDIA_STORE)
+            advanceTimeBy(10 * 60_000)
+            runCurrent()
+
+            assertTrue("probe fired", fired)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
+
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()
 

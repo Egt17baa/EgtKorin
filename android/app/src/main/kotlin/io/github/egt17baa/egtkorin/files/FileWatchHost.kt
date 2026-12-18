@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.content.ContentResolver
 import android.os.Handler
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
@@ -44,7 +45,13 @@ class FileWatchHost(
     private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
 ) : WatchRun {
     private val lock = Any()
-    private var recovering: Job? = null
+
+    /**
+     * Under [lock]: a recovery loop is running or about to ([recoverWhileAsked]), and a request came for another pass
+     * ([again]). The loop's end and [requestRecovery]'s test are decided under the same lock (review I-1): a request
+     * that comes after the loop's last test starts a new loop, never sets a flag nobody reads.
+     */
+    private var looping = false
     private var again = false
 
     /** Under [lock]: what asked for the next recovery scan; [runCauses]: what asked for the one running (F-3 trace). */
@@ -55,19 +62,18 @@ class FileWatchHost(
 
     override fun start(): WatchCoverage {
         // Nothing watched before now (a handover, a service the system killed): a loss until the start's recovery ends.
+        // The start's loop is owned from here: a loss raised while the watch starts joins it, not a second loop (m-5).
         synchronized(lock) {
             asked += CAUSE_START
             losses++
             behindState.value = true
+            looping = true
         }
         val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
-        synchronized(lock) {
-            recovering =
-                scope.launch {
-                    contained("prepare") { prepare() }
-                    recoverWhileAsked()
-                }
+        scope.launch {
+            contained("prepare") { prepare() }
+            recoverWhileAsked()
         }
         // The watcher's own backstop (director decisions-7 §11, §15.5): a tick every minute of awake time re-walks the
         // folders once a period passed since the last walk (by the monotonic clock, which counts deep sleep: the first
@@ -158,16 +164,16 @@ class FileWatchHost(
     fun requestRecovery(cause: String = CAUSE_OTHER) {
         synchronized(lock) {
             asked += cause
-            if (recovering?.isActive == true) {
+            if (looping) {
                 again = true
                 return
             }
+            looping = true
             val wait = maxOf(recoveryQuietMs, backoffMs)
-            recovering =
-                scope.launch {
-                    delay(wait)
-                    recoverWhileAsked()
-                }
+            scope.launch {
+                delay(wait)
+                recoverWhileAsked()
+            }
         }
     }
 
@@ -214,8 +220,13 @@ class FileWatchHost(
                     if (again) backoffMs else 0
                 }
             if (wait > 0) delay(wait)
-        } while (synchronized(lock) { again })
+        } while (synchronized(lock) { again.also { if (!it) looping = false } })
+        afterLoop()
     }
+
+    /** Tests only (review I-1): runs once a recovery loop has decided to end, outside [lock]. */
+    @VisibleForTesting
+    internal var afterLoop: () -> Unit = {}
 
     @Suppress("TooGenericExceptionCaught") // One failing part never stops the watch (global constraints).
     private inline fun <T> contained(
