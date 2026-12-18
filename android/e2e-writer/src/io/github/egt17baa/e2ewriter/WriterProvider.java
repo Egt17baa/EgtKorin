@@ -11,6 +11,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.FileObserver;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -49,10 +50,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
  * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code evade} (arg: path)
- * and {@code media_row} (arg: path; answers {@code uri}, {@code size}).
+ * and {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
+ * extra {@code count}; answers {@code looked}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
+    /** How long the positive control's looker may still read the burst's last names after it ends. */
+    private static final long LOOKER_DRAIN_MS = 2_000L;
     private static final long EVADE_PAUSE_MS = 50L;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
@@ -105,6 +109,9 @@ public final class WriterProvider extends ContentProvider {
                 break;
             case "burst":
                 out.putLong("ms", burst(file(arg), in.getInt("count"), in.getBoolean("eicarLast")));
+                break;
+            case "looked_burst":
+                out.putInt("looked", lookedBurst(file(arg), in.getInt("count")));
                 break;
             case "media_store":
                 out.putString("path", mediaStore(arg, in.getString("relative"), in.getBoolean("eicar")));
@@ -261,6 +268,37 @@ public final class WriterProvider extends ContentProvider {
         }
         if (eicarLast) writeBytes(new File(dir, "f-last.com"), eicar(), true);
         return SystemClock.elapsedRealtime() - start;
+    }
+
+    /**
+     * Director decisions-7 §27.3, the positive control of the device oracle: [count] files written back to back into
+     * [dir] (made first) as {@link #burst} does, while a {@link FileObserver} in this app (a process other than
+     * EgtKorin's) reads each new name's attributes once at its CREATE. Measured afterwards by the host: files whose
+     * size through the mount differs from their size on the lower file system. Answers how many names were read.
+     */
+    private static int lookedBurst(File dir, int count) throws IOException {
+        mkdirs(dir);
+        java.util.concurrent.atomic.AtomicInteger looked = new java.util.concurrent.atomic.AtomicInteger();
+        FileObserver observer = new FileObserver(dir, FileObserver.CREATE) {
+            @Override
+            public void onEvent(int event, String name) {
+                if (name == null) return;
+                try {
+                    Os.stat(new File(dir, name).getPath());
+                    looked.incrementAndGet();
+                } catch (ErrnoException e) {
+                    // Gone already: nothing was read.
+                }
+            }
+        };
+        observer.startWatching();
+        try {
+            burst(dir, count, false);
+            SystemClock.sleep(LOOKER_DRAIN_MS);
+        } finally {
+            observer.stopWatching();
+        }
+        return looked.get();
     }
 
     /** A file inserted through MediaStore's Downloads and written by its stream, as a pending item then published. */

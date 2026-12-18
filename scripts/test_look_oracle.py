@@ -93,5 +93,43 @@ class LineTest(unittest.TestCase):
         self.assertIn("stuck_first=d/f1:0/32", line)
 
 
+
+class PositiveControlTest(unittest.TestCase):
+    """§27.3: the positive control proves the oracle on the device: green only when it sees a stuck file."""
+
+    def test_a_stuck_file_makes_the_positive_control_green(self):
+        lower = {"d/f1": (32, A), "d/f2": (32, A)}
+        r = lo.compare(lower, {"d/f1": (0, EMPTY), "d/f2": (32, A)}, {}, {}, want_rows=False)
+        line = lo.line("pc", "control", r, expect_stuck=True)
+        self.assertIn("verdict=green", line)
+        self.assertIn("control=positive", line)
+
+    def test_no_stuck_file_leaves_the_oracle_unproven(self):
+        lower = {"d/f1": (32, A)}
+        r = lo.compare(lower, dict(lower), {}, {}, want_rows=False)
+        line = lo.line("pc", "control", r, expect_stuck=True)
+        self.assertIn("verdict=red", line)
+        self.assertIn("oracle=unproven", line)
+
+    def test_an_empty_control_is_never_green(self):
+        r = lo.compare({}, {}, {}, {}, want_rows=False)
+        self.assertIn("verdict=red", lo.line("pc", "control", r, expect_stuck=True))
+
+    def test_every_stuck_file_is_listed_with_its_lower_size(self):
+        lower = {f"d/f{i}": (32, A) for i in range(SHOWN_PLUS)}
+        fuse = {p: (0, EMPTY) for p in lower}
+        r = lo.compare(lower, fuse, {}, {}, want_rows=False)
+        line = lo.line("pc", "control", r, expect_stuck=True)
+        for p in lower:
+            self.assertIn(f"{p}:0/32", line.split("stuck_all=", 1)[1])
+
+    def test_the_cli_takes_the_positive_control_flag(self):
+        self.assertTrue(lo.parser().parse_args(
+            ["--case", "pc", "--lower-sizes", "a", "--lower-shas", "b", "--fuse-sizes", "c", "--fuse-shas", "d",
+             "--expect-stuck"]).expect_stuck)
+
+
+SHOWN_PLUS = lo.SHOWN + 3
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ Inputs (each read as data, never run; paths relative to the storage root):
 - `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE, §25.5.1).
 
 Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`.
+With `--expect-stuck` (the positive control, director decisions-7 §27.3) the verdict is green only when K > 0.
 A file is **stuck** when the FUSE view differs from the lower bytes; **missing** when FUSE does not list it.
 """
 import argparse
@@ -116,18 +117,28 @@ def compare(lower, fuse, row_map, event_map, want_rows):
     return r
 
 
-def line(case, config, r):
-    """The case's one summary line (the matrix keeps it)."""
+def line(case, config, r, expect_stuck=False):
+    """The case's one summary line (the matrix keeps it). With [expect_stuck], the positive control (§27.3): green only
+    when the oracle sees at least one file whose size through the mount differs from its size on the lower file
+    system (else the oracle is unproven on this device), and every such file is listed with both sizes."""
     def sizes(path):
         return f"{path}:{r.fuse.get(path, (None,))[0]}/{r.lower[path][0]}"
 
+    if expect_stuck:
+        green = r.files > 0 and len(r.stuck) > 0
+    else:
+        green = r.green
     parts = [
         f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} row_diff={len(r.row_diff)} "
         f"missing={len(r.missing)}",
         f"stuck_modify={r.stuck_modify} stuck_no_modify={r.stuck_no_modify} stuck_no_events={r.stuck_no_events}",
-        f"verdict={'green' if r.green else 'red'}",
+        f"verdict={'green' if green else 'red'}",
     ]
-    if r.stuck:
+    if expect_stuck:
+        parts.append("control=positive oracle=" + ("proven" if green else "unproven"))
+    if r.stuck and expect_stuck:
+        parts.append("stuck_all=" + ",".join(sizes(p) for p in r.stuck))
+    elif r.stuck:
         parts.append("stuck_first=" + ",".join(sizes(p) for p in r.stuck[:SHOWN]))
     if r.row_diff:
         parts.append("row_diff_first=" + ",".join(r.row_diff[:SHOWN]))
@@ -140,7 +151,7 @@ def _read(path):
     return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
 
 
-def main(argv=None):
+def parser():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--case", required=True)
     p.add_argument("--config", default="both")
@@ -150,7 +161,12 @@ def main(argv=None):
     p.add_argument("--fuse-shas", required=True)
     p.add_argument("--rows")
     p.add_argument("--events")
-    a = p.parse_args(argv)
+    p.add_argument("--expect-stuck", action="store_true", help="the positive control (§27.3)")
+    return p
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
     r = compare(
         joined(_read(a.lower_sizes), _read(a.lower_shas)),
         joined(_read(a.fuse_sizes), _read(a.fuse_shas)),
@@ -158,7 +174,7 @@ def main(argv=None):
         events(_read(a.events)),
         want_rows=a.rows is not None,
     )
-    print(line(a.case, a.config, r))
+    print(line(a.case, a.config, r, expect_stuck=a.expect_stuck))
     return 0
 
 

@@ -288,7 +288,8 @@ listing() {
   adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
   adb shell "cd $1 && find '$2' -type f -exec sha256sum {} +" 2>/dev/null | tr -d '\r' > "$3.shas" || true
 }
-# oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared).
+# oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared; ROWS=positive:
+# the positive control, green only when some file's size through the mount differs from the lower file system's).
 oracle() {
   local tag="$out/look-$1-$2" rooted=no rows_arg=()
   listing /sdcard "$3" "$tag.fuse"
@@ -302,7 +303,9 @@ oracle() {
     echo "look case=$1 config=$2 verdict=red reason=no_adb_root" | tee -a "$look_file"
     return
   fi
-  if [ "$4" != no ]; then
+  if [ "$4" = positive ]; then
+    rows_arg=(--expect-stuck)
+  elif [ "$4" != no ]; then
     adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
     rows_arg=(--rows "$tag.rows" --events "$tag.events")
@@ -354,6 +357,31 @@ if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes;
 echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
 oracle t0 control "$t0" no
 adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+# The positive control (§27.3), EgtKorin force-stopped: the other app's burst of 5 000 while a looker in that app (not in
+# EgtKorin's process) reads each new name once at its CREATE. Judged by the same oracle, it must see stuck files on
+# this version; if it sees none the oracle is unproven here and T1 (the bursts below, row 8o) cannot count as green.
+adb shell am force-stop "$pkg" || true
+sleep 2
+pc="Download/egtkorin-look-pc-$(date +%s%N)"
+pc_looked="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
+  --extra count:i:5000 2>&1 | tr -d '\r' | grep -oE 'looked=[0-9]+' || true)"
+sleep 30
+if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
+echo "rt8 look pc app_running=$pc_app ${pc_looked:-looked=unknown}" | tee -a "$look_file"
+oracle pc control "$pc" positive
+adb shell content call --uri "content://$writer" --method delete_tree --arg "$pc" > /dev/null 2>&1 || true
+if grep -Eq '^look case=pc config=control .*oracle=proven' "$look_file" && [ "$pc_app" = no ]; then
+  pc_proven=yes
+else
+  pc_proven=no
+  echo "::warning::look on API $sdk: the positive control saw no stuck file (or EgtKorin ran); the oracle is unproven" \
+    "here and T1 is NOT green on this version (to the director, §27.3)"
+fi
+echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
+pc_line="$({ grep -E '^look case=pc config=control ' "$look_file" || true; } | tail -n 1)"
+echo "LookOracleTest row=8c result=$([ "$pc_proven" = yes ] && echo pass || echo fail) ms=- bound=- triggers=both" \
+  "reason=$([ "$pc_proven" = yes ] || echo "app_running=$pc_app ${pc_line:-the oracle did not run}" | cut -c1-300)" \
+  >> "$rows_file"
 look_case isdir none
 # §26.4 (R-105): the kernel's inotify queue size, read by the shell; the app's own reading is the isdir case's line.
 echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inotify/max_queued_events 2>&1 \
@@ -393,6 +421,7 @@ nonutf8_probe debug
 # its row.
 o8="$({ grep -E '^look case=burst config=both ' "$look_file" || true; } | tail -n 1)"
 if [ -z "$o8" ]; then o8r="fail"; o8why="the oracle did not run"
+elif [ "$pc_proven" != yes ]; then o8r="fail"; o8why="oracle unproven on this version: the positive control saw no stuck file"
 elif grep -q 'verdict=green' <<<"$o8"; then o8r="pass"; o8why=""
 else o8r="fail"; o8why="${o8#look case=burst config=both }"; fi
 echo "LookOracleTest row=8o result=$o8r ms=- bound=- triggers=both reason=$o8why" >> "$rows_file"
@@ -432,14 +461,16 @@ fi
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 8o 9 10 11 11b 12)
+rows=(1 2 3 3b 4 5 6 7 8 8c 8o 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
   [3b]="slow download: half, 10 s pause, the rest (DownloadManager and another app's stream; §18.2)"
   [4]="MediaStore insert by another app"
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
-  [8]="burst of 5 000 files" [8o]="burst of 5 000 files, by the oracle (lower file system, FUSE, rows; §25.4)"
+  [8]="burst of 5 000 files"
+  [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
+  [8o]="burst of 5 000 files, by the oracle (lower file system, FUSE, rows; §25.4)"
   [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
@@ -447,6 +478,7 @@ declare -A names=(
 declare -A pending=(
   [3b]="until the fix of §18.1 (a file read before its content is whole)"
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
+  [8c]="a red: the oracle is unproven on this version and 8o does not count (§27.3); to the director"
   [8o]="a red goes to the director (§25.4); never re-run"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
