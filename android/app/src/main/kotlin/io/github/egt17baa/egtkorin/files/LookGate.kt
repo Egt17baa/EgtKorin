@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import io.github.egt17baa.egtkorin.TestHooks
+import io.github.egt17baa.egtkorin.safeLog
 import java.io.File
 
 /**
@@ -16,10 +17,14 @@ import java.io.File
  * file system. In a folder with a live watch, whether a name may be looked up is decided by the kernel's events
  * (§33.1):
  * - at an event nothing is looked up: a folder is told by the event's `IN_ISDIR` bit ([FileWatcher]);
- * - a file whose `CREATE` was heard with no `MODIFY` since is empty by the kernel's word ([unwritten]): nobody looks it
- *   up, not the watch and not a walk, until an event on it, a pass not timed by the writer ([mayLookAgain]'s
- *   `periodic`, §29.4) or a weekly or manual full pass, which looks it up once (§30.3); this holds after its
- *   `CLOSE_WRITE` too (a write of 0 bytes raises no `MODIFY`);
+ * - a file whose `CREATE` was heard with no `MODIFY` and no close since, while its watch listened without a gap, is
+ *   empty by the kernel's word ([unwritten], §35.1): nobody looks it up, not the watch, not a walk, not a recovery and
+ *   not the 15-minute check, until an event on it; the weekly or manual full pass looks it up once per pass (§30.3, a
+ *   declared limit);
+ * - a `CLOSE_WRITE` or `MOVED_TO` always leads to a look after the debounce, `MODIFY` heard or not, and ends
+ *   «unwritten» (§35.1): detection of a closed file never depends on `MODIFY`. A close's look that reads bytes in a
+ *   name that had no `MODIFY` and no gap breaks the premise on that device: traced and counted ([read],
+ *   [premiseBrokenUnder]);
  * - a `MODIFY` heard: the watch first looks a quiet time ([xMs]) after the last one, or at the close
  *   ([Debouncer.modified]); a walk skips a name with a `MODIFY` inside that quiet time ([mayLookAgain]);
  * - what the gate knows of a name holds only while a watch has listened to its folder without a gap (§32.1): it is
@@ -29,8 +34,9 @@ import java.io.File
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
  *
- * Residue, declared (§33.1.5): writes through a shared memory map raise no `MODIFY`. A file mapped, kept open and
- * written after its scan is read again only by the 15-minute check.
+ * Residue, declared (§33.1.5, RT-L1): writes through a shared memory map raise no `MODIFY`. A file mapped, kept open
+ * and written after its scan is read again only by the 15-minute check; one created and never closed nor modified is
+ * unwritten, read only by the weekly or manual full pass (RT-L2) until its close.
  *
  * [xMs] ([X_MS]) is the debounce's quiet time (3 s), not below 1 s. The process shares one gate ([process]).
  */
@@ -57,6 +63,18 @@ class LookGate(
      * §33.1: the files a `MODIFY` was heard on, with the last one's time and count, oldest first, at most [MAX_NAMES].
      */
     private val written = LinkedHashMap<String, Modify>()
+
+    /**
+     * §35.1: the names closed while [unwritten] (a `CREATE`, then a close, no `MODIFY`, no gap), until their next read
+     * ([read]): a read with bytes breaks the premise. Oldest first, at most [MAX_NAMES]. Guarded by [opened].
+     */
+    private val bare = LinkedHashSet<String>()
+
+    /** §35.1: the names whose close's look read bytes with no `MODIFY` and no gap, at most [MAX_NAMES]. */
+    private val broken = LinkedHashSet<String>()
+
+    /** How many reads broke the premise (each traced). Guarded by [opened]. */
+    private var brokenTotal = 0
 
     /** Re-review 2 of look, m-1: how many names were pushed out of [opened] (each traced). Guarded by [opened]. */
     private var openedOut = 0
@@ -119,7 +137,8 @@ class LookGate(
                 Seen.CREATED -> created(path)
                 Seen.MODIFIED -> modified(path)
                 Seen.ENDED -> ended(path)
-                Seen.CLOSED, Seen.OTHER -> Unit
+                Seen.CLOSED -> closed(path)
+                Seen.OTHER -> Unit
             }
         }
         val folder = File(path).parent ?: return
@@ -138,6 +157,7 @@ class LookGate(
     // Under the lock of [opened]: a CREATE; the oldest name past the bound is forgotten, counted and traced (m-1).
     private fun created(path: String) {
         written.remove(path)
+        bare.remove(path)
         opened.remove(path)
         opened.add(path)
         while (opened.size > MAX_NAMES) {
@@ -151,6 +171,7 @@ class LookGate(
     // Under the lock of [opened]: a MODIFY; the oldest name past the bound is forgotten, counted and traced.
     private fun modified(path: String) {
         opened.remove(path)
+        bare.remove(path)
         val seq = (written.remove(path)?.seq ?: 0L) + 1
         written[path] = Modify(elapsedMs(), seq)
         while (written.size > MAX_NAMES) {
@@ -165,7 +186,45 @@ class LookGate(
     private fun ended(path: String) {
         opened.remove(path)
         written.remove(path)
+        bare.remove(path)
     }
+
+    // Under the lock of [opened]: a close (§35.1) ends «unwritten»; one with no MODIFY is remembered until its read.
+    private fun closed(path: String) {
+        if (!opened.remove(path)) return
+        bare.remove(path)
+        bare.add(path)
+        if (bare.size > MAX_NAMES) bare.remove(bare.first())
+    }
+
+    /**
+     * §35.1: [path] was read whole, [size] bytes. A name closed while unwritten ([bare]) whose read finds bytes breaks
+     * the premise that a write raises `MODIFY` on that device: traced and counted, never hidden.
+     */
+    fun read(
+        path: String,
+        size: Long,
+    ) {
+        synchronized(opened) {
+            if (!bare.remove(path) || size <= 0) return
+            brokenTotal++
+            broken.remove(path)
+            broken.add(path)
+            if (broken.size > MAX_NAMES) broken.remove(broken.first())
+        }
+        if (TestHooks.TRACING) TestHooks.trace("rt8 gate premise-broken size=$size path=$path")
+        safeLog("file watch: a file closed with no write event read $size bytes")
+    }
+
+    /** §35.1: how many names in or under [folder] broke the premise (the matrix requires 0 per way of writing). */
+    fun premiseBrokenUnder(folder: String): Int {
+        val prefix = folder.trimEnd('/') + "/"
+        return synchronized(opened) { broken.count { it.startsWith(prefix) } }
+    }
+
+    /** §35.1: how many reads broke the premise since the process started. */
+    internal val premiseBroken: Int
+        get() = synchronized(opened) { brokenTotal }
 
     /** §33.1: [path]'s `CREATE` was heard and no `MODIFY` since: empty by the kernel's word, nobody looks it up. */
     fun unwritten(path: String): Boolean = synchronized(opened) { path in opened }
@@ -184,6 +243,7 @@ class LookGate(
             }
             opened.clear()
             written.clear()
+            bare.clear()
         }
     }
 
@@ -193,6 +253,7 @@ class LookGate(
         synchronized(opened) {
             val a = opened.removeAll { it.startsWith(prefix) }
             val b = written.keys.removeAll { it.startsWith(prefix) }
+            bare.removeAll { it.startsWith(prefix) }
             if (TestHooks.TRACING && (a || b)) TestHooks.trace("rt8 gate forget under=${folder.path}")
         }
     }
@@ -210,6 +271,7 @@ class LookGate(
         synchronized(opened) {
             opened.removeAll(gone)
             written.keys.removeAll(gone)
+            bare.removeAll(gone)
         }
     }
 
@@ -219,9 +281,11 @@ class LookGate(
     }
 
     /**
-     * Whether [path] may be looked up now (§33.1): never with a `MODIFY` heard inside the quiet time ([xMs]: the
-     * watch's own look comes after it); an [unwritten] name only by a [periodic] pass, one not timed by the writer.
+     * Whether [path] may be looked up now (§33.1, §35.1): never with a `MODIFY` heard inside the quiet time ([xMs]: the
+     * watch's own look comes after it), and never while [unwritten], by any pass that asks, the 15-minute check
+     * ([periodic]) included; only the weekly or manual full pass, which does not ask, looks it up once.
      */
+    @Suppress("UnusedParameter") // §35.2 gives the 15-minute check its own case (unvouched names).
     fun mayLookAgain(
         path: String,
         periodic: Boolean,
@@ -229,7 +293,7 @@ class LookGate(
         synchronized(opened) {
             val modify = written[path]
             val busy = modify != null && elapsedMs() - modify.atMs < xMs
-            !busy && (periodic || path !in opened)
+            !busy && path !in opened
         }
 
     /** What an event says of a file (§33.1). */
@@ -240,7 +304,7 @@ class LookGate(
         /** A file's `MODIFY`: written; looked at a quiet time after the last one, or at the close. */
         MODIFIED,
 
-        /** A file's `CLOSE_WRITE`: what the gate knew of it stays (closed empty is still empty). */
+        /** A file's `CLOSE_WRITE`: it is looked at after the debounce, and is no longer «unwritten» (§35.1). */
         CLOSED,
 
         /** `MOVED_TO`, `DELETE` or `MOVED_FROM`: the name no longer names the file the gate knew of. */

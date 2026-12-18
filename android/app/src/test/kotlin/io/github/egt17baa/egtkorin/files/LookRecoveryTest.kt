@@ -99,25 +99,26 @@ class LookRecoveryTest {
         }
 
     /**
-     * Director decisions-7 §33.1: a file whose CREATE was heard and that was never written is empty by the kernel's
-     * word: no recovery looks it up (nor counts it unread), only the periodic check, a pass not timed by the writer.
+     * Director decisions-7 §33.1, §35.1: a file whose CREATE was heard, never written nor closed, is empty by the
+     * kernel's word: no recovery looks it up (nor counts it unread), the periodic check included (m-4); its close lets
+     * them.
      */
     @Test
-    fun a_file_created_and_never_written_is_looked_up_by_the_periodic_check_only() =
+    fun a_file_created_and_never_written_is_looked_up_by_no_recovery_until_its_close() =
         runTest {
             val f = File(download, "open.bin").apply { createNewFile() }
             val looks = gate()
             looks.event(f.path, LookGate.Seen.CREATED)
-            looks.event(f.path, LookGate.Seen.CLOSED)
 
             val result = recovery(looks).run()
-            recovery(looks).run()
+            recovery(looks, periodic = true).run()
 
             assertTrue("looked up: $looked", looked.none { it.second == f })
             assertTrue(offered.isEmpty())
             assertEquals("not unread: empty by the kernel's word", 0, result.unread)
 
-            recovery(looks, periodic = true).run()
+            looks.event(f.path, LookGate.Seen.CLOSED)
+            recovery(looks).run()
 
             assertEquals(listOf(f.path), offered)
         }

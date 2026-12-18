@@ -623,7 +623,8 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes modify dropper-late dropper-append nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
+  mtime-writes modify dropper-late dropper-append nonutf8-debug nonutf8-nd observers observers-paths
+  premise-direct premise-media premise-pending premise-download 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -653,6 +654,10 @@ declare -A names=(
   [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
   [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
+  [premise-direct]="closes whose look read bytes with no MODIFY and no gap: 0, direct writes (T2's case; §35.1)"
+  [premise-media]="the same, MediaStore writes (T2 by MediaStore; §35.1)"
+  [premise-pending]="the same, MediaStore with IS_PENDING (T1's pending case; §35.1)"
+  [premise-download]="the same, DownloadManager (T2 by DownloadManager; §35.1)"
   [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"

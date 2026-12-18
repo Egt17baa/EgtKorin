@@ -65,7 +65,6 @@ class LookEmptyOpenWalkTest {
         w.start()
         val held = File(download, "held.bin").apply { createNewFile() }
         checkNotNull(observers[download])(FileObserver.CREATE, held.name)
-        checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, held.name)
         looked.clear()
         w.refresh()
 
@@ -95,16 +94,19 @@ class LookEmptyOpenWalkTest {
     }
 
     @Test
-    fun a_move_in_onto_an_unwritten_name_lets_it_be_looked_up() {
+    fun a_move_in_or_a_close_onto_an_unwritten_name_lets_it_be_looked_up() {
         val held = File(download, "held.bin").apply { createNewFile() }
+        val closed = File(download, "closed.bin").apply { createNewFile() }
         val w = watcher()
         w.start()
         checkNotNull(observers[download])(FileObserver.CREATE, held.name)
-        checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, held.name)
-        assertFalse("closed empty: still unwritten", quiet.mayLookAgain(held.path, periodic = false))
+        checkNotNull(observers[download])(FileObserver.CREATE, closed.name)
+        assertFalse("created: unwritten", quiet.mayLookAgain(held.path, periodic = false))
 
         checkNotNull(observers[download])(FileObserver.MOVED_TO, held.name)
+        checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, closed.name)
 
         assertTrue("MOVED_TO: another file at the name", quiet.mayLookAgain(held.path, periodic = false))
+        assertTrue("§35.1: closed, MODIFY heard or not", quiet.mayLookAgain(closed.path, periodic = false))
     }
 }

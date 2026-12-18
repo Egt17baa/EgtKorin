@@ -173,9 +173,9 @@ class LookHostTest {
             r.scope.cancel()
         }
 
-    /** §33.1, §29.4: the periodic check, a pass not timed by the writer, reads a name created and never written. */
+    /** §35.1 (m-4, §29.4 narrowed): no recovery reads a name created and never written, the periodic check included. */
     @Test
-    fun the_periodic_check_reads_a_name_created_and_never_written() =
+    fun no_recovery_reads_a_name_created_and_never_written_the_periodic_check_included() =
         runTest {
             val download = tmp.newFolder("Download")
             val looks = quietLooks()
@@ -189,7 +189,7 @@ class LookHostTest {
             assertEquals("not by a recovery", emptyList<String>(), offered)
             recovery(download, { true.also { _ -> offered += it } }, looks, periodic = true).run()
 
-            assertEquals(listOf(dropper.path), offered)
+            assertEquals("not by the periodic check", emptyList<String>(), offered)
             r.host.stop()
             r.scope.cancel()
         }

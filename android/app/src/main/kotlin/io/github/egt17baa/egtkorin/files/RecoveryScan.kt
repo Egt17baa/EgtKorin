@@ -67,7 +67,7 @@ class RecoveryScan(
     private val entry: ((File) -> EntryType)? = null,
     /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
     private val looks: LookGate = LookGate.process,
-    /** The 15-minute check (§29.4): a pass not timed by the writer, which looks up a name created and never written. */
+    /** The 15-minute check (§29.4): a pass not timed by the writer. It looks up no unwritten name either (§35.1). */
     private val periodic: Boolean = false,
     /**
      * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
@@ -195,8 +195,8 @@ class RecoveryScan(
         noteListed(dir, listing)
         awaitLook(dir)
         for (f in names.sorted().map { File(dir, it) }) {
-            // §33.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and never
-            // written (empty by the kernel's word; only a periodic pass looks), is not looked up.
+            // §33.1, §35.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and
+            // never written nor closed (empty by the kernel's word), is not looked up.
             if (!looks.mayLookAgain(f.path, periodic)) continue
             // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two

@@ -513,7 +513,7 @@ class AppGraph(
         fileWatch.refresh()
         return PeriodicFileCheck(
             checkAccess = storageAccess::check,
-            // The periodic check alone looks up again a file read empty and open (director decisions-7 §25.3.3).
+            // A pass not timed by the writer (director decisions-7 §29.4); it looks up no unwritten name (§35.1).
             recovery = { recoveryScan(it, periodic = true) },
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },

@@ -147,6 +147,8 @@ class FileScanQueue(
      * one whose read finds 0 bytes is a contradiction, never «complete». The process's gate, which the watch tells.
      */
     private val written: (String) -> Boolean = LookGate.process::written,
+    /** §35.1: each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
+    private val looked: (String, Long) -> Unit = LookGate.process::read,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -717,6 +719,19 @@ class FileScanQueue(
             false
         }
 
+    /** [looked], contained: the gate only counts; a failure there never stops the pass. */
+    @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
+    private fun tellGate(
+        path: String,
+        size: Long,
+    ) {
+        try {
+            looked(path, size)
+        } catch (e: RuntimeException) {
+            safeLog("file scan: the look gate could not be told", e)
+        }
+    }
+
     /**
      * Director decisions-7 §33.2 (detection (b) step 1): a `MODIFY` was heard on [path] and this read found 0 bytes. A
      * contradiction (a writer that wrote, a read that saw nothing): never «complete». It ends as §19.1's failure row
@@ -794,6 +809,7 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        if (hash.sha256 != null) tellGate(path, hash.size)
         // §33.2: a MODIFY heard and 0 bytes read: never «complete».
         val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
         if (contradiction) return readEmptyAfterModify(pass, path, previous)

@@ -18,6 +18,10 @@ Director decisions-7 §30.2.1, a fact (SharedObserverFactTest): two FileObserver
 the second stopped, a file written; does the first still hear it (`observers`: one path; `observers-paths`: the same
 folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for the director that does not turn the
 column red; a case not run, a JUnit failure or a control that heard nothing fails, not predicted.
+
+Director decisions-7 §35.1: per way of writing (direct, MediaStore, IS_PENDING, DownloadManager), the closes whose look
+read bytes with no MODIFY and no gap (`rt8 look premise case=<case> broken=<n>`) must be 0: rows `premise-*`, red
+otherwise and red when the line is missing (not run), never predicted.
 """
 import re
 import sys
@@ -62,7 +66,10 @@ PREDICTED_WHOLE = ("self-look",)
 _PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
 NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
 OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
-ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS)
+# §35.1: the premise «a write raises MODIFY» per way of writing, read from the case that writes that way.
+PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "premise-pending": "burst_pending",
+                "premise-download": "writers_download"}
+ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS, *PREMISE_ROWS)
 
 
 @dataclass
@@ -229,6 +236,17 @@ def _observers(text, paths):
                     f"(after_stop_first={_field('after_stop_first', last)} {seen})")
 
 
+def _premise(text, case):
+    """§35.1: (passed, reason): the case's last premise line says 0 closes read bytes with no MODIFY."""
+    lines = _lines(text, f"rt8 look premise case={case} ")
+    if not lines:
+        return False, f"not run: no premise line for {case}"
+    broken = _field("broken", lines[-1])
+    if broken == "0":
+        return True, ""
+    return False, f"premise broken: {broken} closes of {case} read bytes with no MODIFY and no gap (§35.1)"
+
+
 def _diff_all(text, case, config):
     """The last oracle line's differing files, or None (no list, or `over`)."""
     judged = [ln for ln in _lines(text, f"look case={case} config={config} ") if _field("verdict", ln)]
@@ -279,6 +297,8 @@ def judge(text):
             out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
     for rid, build in NONUTF8_ROWS.items():
         out[rid] = _nonutf8(text, build)
+    for rid, case in PREMISE_ROWS.items():
+        out[rid] = _premise(text, case)
     rows = [
         Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
         for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS if r not in OBSERVER_ROWS)

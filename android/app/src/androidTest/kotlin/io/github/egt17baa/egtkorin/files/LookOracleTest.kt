@@ -709,6 +709,9 @@ class LookOracleTest {
         val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
         log("rt8 look case=$name config=$config dir=$relative")
         body(relative)
+        // Director decisions-7 §35.1: closes whose look read bytes with no MODIFY and no gap, in this case's folder.
+        val broken = LookGate.process.premiseBrokenUnder(File(storage, relative).path)
+        log("rt8 look premise case=$name broken=$broken")
         log("rt8 look end case=$name")
     }
 

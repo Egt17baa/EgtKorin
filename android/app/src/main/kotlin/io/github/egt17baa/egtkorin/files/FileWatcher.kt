@@ -805,13 +805,10 @@ class FileWatcher(
                 onPath(target)
             }
 
-            // §33.1: closed with no MODIFY since its CREATE, the file is empty by the kernel's word: not looked up.
+            // §35.1: a close always leads to a look after the debounce, MODIFY heard or not (the gate heard it first:
+            // the name is no longer «unwritten»).
             mask and FileObserver.CLOSE_WRITE != 0 -> {
-                if (looks.unwritten(target.path)) {
-                    if (TestHooks.TRACING) TestHooks.trace("rt8 watch closed unwritten path=${target.path}")
-                } else {
-                    onPath(target)
-                }
+                onPath(target)
             }
 
             // §33.1: looked up a quiet time after its last MODIFY, or at its close; a writer that never closes is read.

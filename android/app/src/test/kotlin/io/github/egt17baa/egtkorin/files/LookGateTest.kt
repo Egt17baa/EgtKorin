@@ -48,19 +48,25 @@ class LookGateTest {
     }
 
     @Test
-    fun a_file_created_and_never_written_is_looked_up_only_by_a_periodic_pass_until_a_write_or_a_move() {
+    fun a_file_created_and_never_written_is_looked_up_by_no_pass_until_its_close_or_an_end() {
         val g = gate()
         val f = "/storage/emulated/0/Download/a.bin"
+        val moved = "/storage/emulated/0/Download/b.bin"
         assertTrue(g.mayLookAgain(f, periodic = false))
 
         g.event(f, LookGate.Seen.CREATED)
-        g.event(f, LookGate.Seen.CLOSED)
+        g.event(moved, LookGate.Seen.CREATED)
 
+        // §35.1 (m-4): not even the 15-minute check.
         assertTrue(g.unwritten(f))
         assertFalse(g.mayLookAgain(f, periodic = false))
-        assertTrue(g.mayLookAgain(f, periodic = true))
-        g.event(f, LookGate.Seen.ENDED)
+        assertFalse(g.mayLookAgain(f, periodic = true))
+        // §35.1: a close ends «unwritten», MODIFY heard or not; so does a move onto the name.
+        g.event(f, LookGate.Seen.CLOSED)
+        g.event(moved, LookGate.Seen.ENDED)
+        assertFalse(g.unwritten(f))
         assertTrue(g.mayLookAgain(f, periodic = false))
+        assertTrue(g.mayLookAgain(moved, periodic = false))
     }
 
     /** §33.1: a walk, periodic or not, skips a name with a MODIFY inside the quiet time; the watch reads it after. */

@@ -127,23 +127,77 @@ class ModifyHostTest {
         runCurrent()
     }
 
+    /**
+     * §35.1: a `CREATE` with no `MODIFY` and no close is never looked up by the watch; a close always leads to a look
+     * after the debounce, `MODIFY` heard or not (detection of a closed file never depends on `MODIFY`).
+     */
     @Test
-    fun a_create_with_no_modify_is_never_looked_up_by_the_watch_also_after_its_close() =
+    fun a_create_with_no_modify_is_never_looked_up_and_its_close_always_is() =
         runTest {
             val download = tmp.newFolder("Download")
             val r = rig(download)
             val on = r.observers.getValue(download)
             val open = File(download, "open.bin").apply { createNewFile() }
-            val closed = File(download, "closed.bin").apply { createNewFile() }
+            val closed = File(download, "closed.bin").apply { writeText(EICAR_PART) }
             on(FileObserver.CREATE, open.name)
             on(FileObserver.CREATE, closed.name)
             on(FileObserver.CLOSE_WRITE, closed.name)
             after(Q * 20)
             assertEquals(emptyList<Long>(), r.offersOf(open))
-            assertEquals(emptyList<Long>(), r.offersOf(closed))
+            assertEquals(emptyList<Pair<String, Long>>(), r.looked.filter { it.first == open.path })
+            assertTrue("offers=${r.offers}", r.offersOf(closed).isNotEmpty())
             assertTrue("${r.coverage.last()}", r.coverage.last().complete)
             r.stop()
         }
+
+    /** §35.1 (m-4): the 15-minute check does not look up an unwritten name either. */
+    @Test
+    fun the_periodic_check_does_not_look_up_an_unwritten_name() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val looks = gate()
+            val r = rig(download, looks)
+            val open = File(download, "placeholder.bin").apply { createNewFile() }
+            File(download, "other.bin").writeText("there for long")
+            r.observers.getValue(download)(FileObserver.CREATE, open.name)
+            after(Q * 4)
+            val looked = mutableListOf<String>()
+            val offered = mutableListOf<String>()
+            backgroundScope.launch { periodic(download, looks, looked, offered).run() }
+            after(Q * 4)
+            assertTrue("the check ran: $looked", looked.isNotEmpty())
+            assertEquals(emptyList<String>(), looked.filter { it == open.path })
+            assertEquals(emptyList<String>(), offered.filter { it == open.path })
+            r.stop()
+        }
+
+    /** The 15-minute check's recovery (AppGraph's `periodic = true`) on [download], sharing the watch's [looks]. */
+    private fun periodic(
+        download: File,
+        looks: LookGate,
+        looked: MutableList<String>,
+        offered: MutableList<String>,
+    ): RecoveryScan =
+        RecoveryScan(
+            roots = { listOf(WatchedRoot(download, 2)) },
+            results = FakeFileScanDao(Cutter()),
+            restored = FakeRestoredFileDao(Cutter()),
+            queue = { p ->
+                offered += p
+                true
+            },
+            access = StorageAccess { true },
+            looks = looks,
+            periodic = true,
+            look = { f ->
+                looked += f.path
+                when {
+                    f.isDirectory -> Looked(EntryType.FOLDER, null)
+                    f.isFile -> Looked(EntryType.REGULAR, FakeQuarantineFs.identityOf(f))
+                    else -> Looked(EntryType.GONE, null)
+                }
+            },
+        )
 
     /** The first dropper: created, nothing written for longer than X, then written and never closed. */
     @Test

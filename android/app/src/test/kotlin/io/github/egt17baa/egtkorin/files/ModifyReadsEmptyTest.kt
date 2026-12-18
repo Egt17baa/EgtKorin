@@ -148,6 +148,44 @@ class ModifyReadsEmptyTest {
         assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
     }
 
+    /**
+     * Director decisions-7 §35.1: a name created and closed with no `MODIFY` and no gap, whose close's look reads
+     * bytes, breaks the premise on that device: counted ([LookGate.premiseBrokenUnder], read by the matrix per way of
+     * writing).
+     */
+    @Test
+    fun a_close_whose_look_reads_bytes_with_no_modify_and_no_gap_is_counted() {
+        val dir = File(root, "Download/bare").apply { mkdirs() }
+        val f = File(dir, "silent.bin").apply { writeText("payload") }
+        looks.event(f.path, LookGate.Seen.CREATED)
+        looks.event(f.path, LookGate.Seen.CLOSED)
+
+        scan(f)
+
+        assertEquals(1, looks.premiseBrokenUnder(dir.path))
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+    }
+
+    @Test
+    fun a_close_after_a_modify_or_an_empty_close_or_a_gap_breaks_nothing() {
+        val dir = File(root, "Download/fine").apply { mkdirs() }
+        val written = File(dir, "written.bin").apply { writeText("payload") }
+        looks.event(written.path, LookGate.Seen.CREATED)
+        looks.event(written.path, LookGate.Seen.MODIFIED)
+        looks.event(written.path, LookGate.Seen.CLOSED)
+        val empty = File(dir, "empty.bin").apply { createNewFile() }
+        looks.event(empty.path, LookGate.Seen.CREATED)
+        looks.event(empty.path, LookGate.Seen.CLOSED)
+        val gap = File(dir, "gap.bin").apply { writeText("payload") }
+        looks.event(gap.path, LookGate.Seen.CREATED)
+        looks.forgetUnder(dir)
+        looks.event(gap.path, LookGate.Seen.CLOSED)
+
+        listOf(written, empty, gap).forEach(::scan)
+
+        assertEquals(0, looks.premiseBrokenUnder(dir.path))
+    }
+
     private companion object {
         const val NOW = 1_000_000L
         const val LIST_AT = 900L

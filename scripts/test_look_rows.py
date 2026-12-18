@@ -42,6 +42,8 @@ def all_green():
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(OBSERVERS.format(p="one", h="yes"))
     lines.append(OBSERVERS.format(p="two", h="yes"))
+    for case in lr.PREMISE_ROWS.values():
+        lines.append(f"rt8 look premise case={case} broken=0")
     return "\n".join(lines) + "\n"
 
 
@@ -405,6 +407,39 @@ class NonUtf8Test(unittest.TestCase):
         text = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"),
                                    NONUTF8.format(b="debug", a="411", j="0").replace("junit=ok", "junit=failed"))
         self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
+
+
+class PremiseTest(unittest.TestCase):
+    """Director decisions-7 §35.1: a close whose look read bytes with no MODIFY and no gap, per way of writing, is red."""
+
+    def test_each_way_of_writing_has_its_row_from_its_case(self):
+        self.assertEqual({"premise-direct": "writers", "premise-media": "writers_media",
+                          "premise-pending": "burst_pending", "premise-download": "writers_download"},
+                         lr.PREMISE_ROWS)
+
+    def test_one_broken_close_fails_its_row_not_predicted(self):
+        for rid, case in lr.PREMISE_ROWS.items():
+            text = all_green().replace(f"rt8 look premise case={case} broken=0",
+                                       f"rt8 look premise case={case} broken=1")
+            r = verdicts(text)[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertEqual("not_predicted", r.red, rid)
+            self.assertIn("premise broken", r.reason)
+            others = {k for k, v in verdicts(text).items() if v.result != "pass"}
+            self.assertEqual({rid}, others)
+
+    def test_a_missing_premise_line_is_not_run(self):
+        for rid, case in lr.PREMISE_ROWS.items():
+            text = all_green().replace(f"rt8 look premise case={case} broken=0\n", "")
+            r = verdicts(text)[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertIn("not run", r.reason)
+
+    def test_the_script_names_every_premise_row(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        for rid in lr.PREMISE_ROWS:
+            self.assertIn(f"[{rid}]=", script)
+            self.assertIn(f" {rid}", script)
 
 
 class DropperTest(unittest.TestCase):
