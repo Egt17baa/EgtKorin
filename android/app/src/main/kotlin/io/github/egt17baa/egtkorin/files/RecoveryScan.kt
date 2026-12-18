@@ -41,7 +41,7 @@ fun interface FileOffers {
  * folder that cannot be listed (not mounted, permission denied, an I/O error) says nothing about its files. Without
  * access nothing is read, offered or forgotten.
  */
-@Suppress("LongParameterList") // The file system's reads are parameters so that tests can make them fail.
+@Suppress("LongParameterList", "TooManyFunctions") // Reads as parameters (tests make them fail); one function a step.
 class RecoveryScan(
     private val roots: () -> List<WatchedRoot>,
     private val results: FileScanDao,
@@ -102,10 +102,24 @@ class RecoveryScan(
         }
         // Access lost on the way: a listing without it may read as empty.
         if (!Absence.granted(access)) unread++
-        if (TestHooks.TRACING) {
-            TestHooks.trace("rt8 rs end run=$run queued=$queued refused=$refused forgotten=$forgotten")
+        return ended(run, RecoveryResult(queued, forgotten, refused, unread))
+    }
+
+    /** Logs how [run] ended and returns its [result]. */
+    private fun ended(
+        run: Int,
+        result: RecoveryResult,
+    ): RecoveryResult {
+        // Every build: how many could not be read, never which (the paths are in the debug trace only, §24.4).
+        if (result.unread > 0) {
+            safeLog("file recovery: ${result.unread} entries or folders could not be read; the watch stays delayed")
         }
-        return RecoveryResult(queued, forgotten, refused, unread)
+        if (TestHooks.TRACING) {
+            TestHooks.trace(
+                "rt8 rs end run=$run queued=${result.queued} refused=${result.refused} forgotten=${result.forgotten}",
+            )
+        }
+        return result
     }
 
     /**
@@ -146,18 +160,30 @@ class RecoveryScan(
         // The folder listed once more, only if some entry needs it (null inside: that listing failed).
         val again by lazy { contained("list") { listDir(dir) } }
         for (f in listed(dir).orEmpty().sorted().map { File(dir, it) }) {
+            // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
+            // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
+            // looks is gone.
             when (contained("type") { entry(f) } ?: EntryType.UNKNOWN) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f
-                EntryType.UNKNOWN -> unknown++
-                // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
-                // there (one this process cannot address), or a listing that fails, is unknown; one gone between the
-                // two looks is gone.
-                EntryType.GONE -> if (again?.contains(f.name) != false) unknown++
+                EntryType.UNKNOWN -> unknown += unread(f, EntryType.UNKNOWN)
+                EntryType.GONE -> if (again?.contains(f.name) != false) unknown += unread(f, EntryType.GONE)
                 EntryType.OTHER, EntryType.REGULAR -> others += f
             }
         }
         return Triple(dirs, others, unknown)
+    }
+
+    /**
+     * An entry this pass could not read (decisions-7 §24.4): named with its [type] in the debug trace only (a path is
+     * never written to a release log); counted once, as 1.
+     */
+    private fun unread(
+        file: File,
+        type: EntryType,
+    ): Int {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs unread type=$type path=${file.path}")
+        return 1
     }
 
     /** What became of [file] in this pass: not to be offered, taken, refused, or not compared ([needsScan] null). */
@@ -189,7 +215,9 @@ class RecoveryScan(
         if (now == null) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
             val type = contained("type") { entry(file) } ?: EntryType.UNKNOWN
-            return if (type.mustBeRead) null else false
+            if (!type.mustBeRead) return false
+            unread(file, type)
+            return null
         }
         val row = results.get(file.path)
         if (row == null) {

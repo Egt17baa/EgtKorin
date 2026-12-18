@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -358,6 +359,24 @@ class RecoveryScanTest {
         extraNames.clear()
         extraOnce[download] = listOf("vanished.apk")
         assertEquals("gone between the two looks", 0, run().unread)
+    }
+
+    /**
+     * Decisions-7 §24.4 (rereview m-2): an entry a pass could not read is named, at each such pass, in the debug trace
+     * (its path, never in a release log), so a file that never stamps can be found.
+     */
+    @Test
+    fun an_unread_entry_is_traced_with_its_path_at_each_pass() {
+        val there = file("never-stamps.apk")
+        unstampable += there
+        val sub = file("sub/inner.apk").parentFile!!
+        entries[sub] = EntryType.UNKNOWN
+
+        repeat(2) { pass ->
+            run()
+            assertTrue("pass $pass", TestHooks.traced("rt8 rs unread type=REGULAR path=${there.path}"))
+            assertTrue("pass $pass", TestHooks.traced("rt8 rs unread type=UNKNOWN path=${sub.path}"))
+        }
     }
 
     @Test
