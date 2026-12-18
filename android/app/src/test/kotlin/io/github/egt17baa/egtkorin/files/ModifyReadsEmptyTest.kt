@@ -178,7 +178,7 @@ class ModifyReadsEmptyTest {
         looks.event(empty.path, LookGate.Seen.CLOSED)
         val gap = File(dir, "gap.bin").apply { writeText("payload") }
         looks.event(gap.path, LookGate.Seen.CREATED)
-        looks.forgetUnder(dir)
+        looks.gapUnder(dir)
         looks.event(gap.path, LookGate.Seen.CLOSED)
 
         listOf(written, empty, gap).forEach(::scan)

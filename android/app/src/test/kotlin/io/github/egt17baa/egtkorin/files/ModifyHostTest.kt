@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -271,9 +272,40 @@ class ModifyHostTest {
             r.stop()
         }
 
-    /** §32.1: CREATE heard, the run stops, the file is written in the gap; the next run's first recovery reads it. */
+    /**
+     * §35.2 (I-1): after a real gap, an unwritten name is unvouched: no walk or recovery that is not periodic looks it
+     * up, the watch reads behind while it is, and the 15-minute check's one look settles it (and reads what the gap
+     * hid). [gap] makes the gap on the rig [r] and returns the rig the name is watched by afterwards.
+     */
+    private fun TestScope.unvouchedAfter(
+        download: File,
+        f: File,
+        looks: LookGate,
+        r: Rig,
+        gap: TestScope.(Rig) -> Rig,
+    ) {
+        val now = gap(r)
+        f.writeText(EICAR_PART)
+        after(Q * 10)
+        assertTrue("unvouched", looks.unvouched(f.path))
+        val byRecovery = now.looked.filter { it.first == f.path }
+        assertEquals("looked up by a recovery", emptyList<Pair<String, Long>>(), byRecovery)
+        assertEquals("offered", emptyList<Long>(), now.offersOf(f))
+        assertTrue("behind: ${now.coverage.last()}", now.coverage.last().behind)
+        val looked = mutableListOf<String>()
+        val offered = mutableListOf<String>()
+        backgroundScope.launch { periodic(download, looks, looked, offered).run() }
+        after(Q * 4)
+        assertTrue("read by the 15-minute check: $offered", f.path in offered)
+        assertFalse("settled", looks.unvouched(f.path))
+        // The host's minute tick publishes the coverage as it reads now.
+        after(TICK_MS)
+        assertTrue("complete once settled: ${now.coverage.last()}", now.coverage.last().complete)
+        now.stop()
+    }
+
     @Test
-    fun a_name_created_before_a_stop_is_read_by_the_next_run() =
+    fun a_name_created_before_a_stop_is_unvouched_until_the_periodic_check_reads_it() =
         runTest {
             val download = tmp.newFolder("Download")
             val looks = gate()
@@ -281,47 +313,71 @@ class ModifyHostTest {
             val f = File(download, "gap.com").apply { createNewFile() }
             first.observers.getValue(download)(FileObserver.CREATE, f.name)
             after(Q * 4)
-            first.stop()
-            f.writeText(EICAR_PART)
-            val second = rig(download, looks)
-            after(Q * 4)
-            assertTrue("offers=${second.offers}", second.offersOf(f).isNotEmpty())
-            second.stop()
+            unvouchedAfter(download, f, looks, first) { r ->
+                r.stop()
+                rig(download, looks)
+            }
         }
 
-    /** §32.1: CREATE heard, then a burst drops events; written with its MODIFY lost: a recovery reads it. */
     @Test
-    fun a_name_created_before_a_drop_is_read_by_the_recovery() =
+    fun a_name_created_before_a_burst_is_unvouched_until_the_periodic_check_reads_it() =
         runTest {
             val download = tmp.newFolder("Download")
-            val r = rig(download)
-            val on = r.observers.getValue(download)
+            val looks = gate()
+            val r = rig(download, looks)
             val f = File(download, "drop.com").apply { createNewFile() }
-            on(FileObserver.CREATE, f.name)
+            r.observers.getValue(download)(FileObserver.CREATE, f.name)
             after(Q * 4)
-            // A drained full queue: events back to back, each its own name (the MODIFY of f lost in the overflow).
-            repeat(FileWatcher.BURST_EVENTS) { on(FileObserver.ATTRIB, "other-$it") }
-            f.writeText(EICAR_PART)
-            after(Q * 10)
-            assertTrue("offers=${r.offersOf(f)}", r.offersOf(f).isNotEmpty())
-            r.stop()
+            unvouchedAfter(download, f, looks, r) { rig ->
+                // A drained full queue: events back to back, each its own name (the MODIFY of f lost in the overflow).
+                val on = rig.observers.getValue(download)
+                repeat(FileWatcher.BURST_EVENTS) { on(FileObserver.ATTRIB, "other-$it") }
+                rig
+            }
         }
 
-    /** §32.1: CREATE heard in a subfolder whose watch is then lost; written in the gap: a recovery reads it. */
     @Test
-    fun a_name_created_in_a_folder_whose_watch_is_lost_is_read_by_the_recovery() =
+    fun a_name_created_in_a_folder_whose_watch_is_lost_is_unvouched_until_the_periodic_check_reads_it() =
         runTest {
             val download = tmp.newFolder("Download")
             val sub = File(download, "sub").apply { mkdirs() }
-            val r = rig(download)
+            val looks = gate()
+            val r = rig(download, looks)
             val f = File(sub, "lost.com").apply { createNewFile() }
             r.observers.getValue(sub)(FileObserver.CREATE, f.name)
             after(Q * 4)
-            // The folder's watch ends (moved away and back: the folder is there, its watch is not).
-            r.observers.getValue(sub)(FileObserver.MOVE_SELF, null)
-            f.writeText(EICAR_PART)
-            after(Q * 10)
-            assertTrue("offers=${r.offersOf(f)}", r.offersOf(f).isNotEmpty())
+            unvouchedAfter(download, f, looks, r) { rig ->
+                // The folder's watch ends (moved away and back: the folder is there, its watch is not).
+                rig.observers.getValue(sub)(FileObserver.MOVE_SELF, null)
+                rig
+            }
+        }
+
+    /**
+     * §35.2.1 (I-1): more than [Debouncer.MAX_WAITING] waits is a debounce overflow, not a gap: every event was heard.
+     * An unwritten name in another folder is not looked up by the overflow's recovery, and stays unwritten.
+     */
+    @Test
+    fun a_debounce_overflow_does_not_make_an_unwritten_name_elsewhere_be_looked_up() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val sub = File(download, "sub").apply { mkdirs() }
+            val looks = gate()
+            val r = rig(download, looks)
+            val f = File(sub, "placeholder.bin").apply { createNewFile() }
+            r.observers.getValue(sub)(FileObserver.CREATE, f.name)
+            after(Q * 4)
+            val on = r.observers.getValue(download)
+            repeat(Debouncer.MAX_WAITING + 10) {
+                File(download, "w-$it.bin").writeText("x")
+                on(FileObserver.CREATE, "w-$it.bin")
+                on(FileObserver.MODIFY, "w-$it.bin")
+            }
+            after(Q * 20)
+            assertEquals("looked up", emptyList<Pair<String, Long>>(), r.looked.filter { it.first == f.path })
+            assertEquals("offered", emptyList<Long>(), r.offersOf(f))
+            assertTrue("still unwritten", looks.unwritten(f.path))
+            assertFalse("not unvouched", looks.unvouched(f.path))
             r.stop()
         }
 
@@ -331,6 +387,9 @@ class ModifyHostTest {
 
         /** One step of the virtual clock past a bound. */
         const val TICK = 1L
+
+        /** The host's tick, which publishes the coverage as it reads now. */
+        const val TICK_MS = 60_000L
 
         const val EICAR_PART = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR"
     }

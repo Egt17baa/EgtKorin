@@ -238,7 +238,7 @@ class FileWatcher(
                 watched.keys
                     .filter { d -> claimed[d]?.first?.let { it.path == null && it.ino !in kernel } == true }
                     .map { d ->
-                        looks.forgetUnder(d)
+                        looks.gapUnder(d)
                         watched.getValue(d) to claimed.remove(d).also { watched.remove(d) }
                     }
             }
@@ -501,7 +501,7 @@ class FileWatcher(
             safeLog("file watch: a new folder could not be handed off", e)
             synchronized(lock) {
                 walks--
-                drop(dir)
+                drop()
             }
             publish()
         }
@@ -510,18 +510,18 @@ class FileWatcher(
     /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
     private fun listed(dir: File): List<File>? {
         val entries = listDir(dir)
-        if (entries == null) synchronized(lock) { drop(dir) } else looks.listed(dir, entries.map { it.name })
+        if (entries == null) synchronized(lock) { drop() } else looks.listed(dir, entries.map { it.name })
         return entries
     }
 
     /**
-     * Under [lock]: a folder ([dir]; null: any, its events may be lost) is neither watched nor listed. What the gate
-     * knew of its names goes (director decisions-7 §32.1): no watch vouches for them now.
+     * Under [lock]: some folder may be neither watched nor listed: the coverage is not complete until a
+     * clean re-walk. The gate is not told: only a kernel gap is one ([LookGate.gapAll], [LookGate.gapUnder]; director
+     * decisions-7 §35.2), and its callers tell it.
      */
-    private fun drop(dir: File? = null) {
+    private fun drop() {
         dropped = true
         drops++
-        if (dir == null) looks.forgetAll() else looks.forgetUnder(dir)
     }
 
     fun coverage(): WatchCoverage = synchronized(lock) { coverageLocked() }
@@ -535,6 +535,8 @@ class FileWatcher(
             watched.keys.toList(),
             overflow.toList(),
             missing.toList(),
+            // §35.2: an unvouched name is behind until an event or the 15-minute check settles it.
+            behind = looks.anyUnvouched(),
             unlisted = dropped || walks > 0,
             stale = stale(),
         )
@@ -572,8 +574,8 @@ class FileWatcher(
                     // R-111 (§33.3): an add of this run still under way creates nothing, or stops what it made.
                     running = false
                     generation++
-                    // §32.1: no watch of this run vouches for any name any more.
-                    looks.forgetAll()
+                    // §35.2: a stop is a gap: no watch of this run vouches for any name any more.
+                    looks.gapAll()
                 }
             }
         release(all)
@@ -710,10 +712,10 @@ class FileWatcher(
 
     /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
     private fun overflowed(dir: File) {
-        // §32.1: no watch listens to [dir]: what the gate knew of its names goes.
-        looks.forgetUnder(dir)
+        // §35.2: no watch listens to [dir]: a gap there.
+        looks.gapUnder(dir)
         if (dir in overflow) return
-        if (overflow.size < maxOverflow) overflow += dir else drop(dir)
+        if (overflow.size < maxOverflow) overflow += dir else drop()
     }
 
     /**
@@ -839,6 +841,8 @@ class FileWatcher(
         if (!burst.heard(dir.path, event, name, nanos())) return
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch burst")
         synchronized(lock) { drop() }
+        // §35.2: the kernel dropped events: a gap everywhere.
+        looks.gapAll()
         publish()
         contained("overflow") { onOverflow() }
     }
@@ -857,7 +861,7 @@ class FileWatcher(
             synchronized(lock) {
                 val gone = watched.keys.filter(under)
                 overflow.removeAll(under)
-                looks.forgetUnder(dir)
+                looks.gapUnder(dir)
                 // Only a required root is missing when gone; a messaging root gone is no gap (review NR3-1).
                 if (roots.any { it.dir == dir }) missing += dir
                 gone.mapNotNull { d -> watched.remove(d)?.let { it to claimed.remove(d) } }
@@ -944,8 +948,9 @@ class FileWatcher(
     }
 
     /**
-     * Something outside the watcher dropped a file the watch saw (matrix F-1: the debouncer's cap): a drop, the same
-     * rule as a burst (review NR-2), so the watch is not complete until a full re-walk drops nothing.
+     * Something outside the watcher dropped a file the watch saw (matrix F-1: the debouncer's cap): a drop, so the
+     * watch is not complete until a full re-walk drops nothing (review NR-2). Not a gap (director decisions-7 §35.2):
+     * every event was heard, so the gate forgets nothing.
      */
     fun dropped() {
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch dropped")

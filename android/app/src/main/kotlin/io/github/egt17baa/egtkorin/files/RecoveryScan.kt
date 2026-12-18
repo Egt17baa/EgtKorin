@@ -67,7 +67,10 @@ class RecoveryScan(
     private val entry: ((File) -> EntryType)? = null,
     /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
     private val looks: LookGate = LookGate.process,
-    /** The 15-minute check (§29.4): a pass not timed by the writer. It looks up no unwritten name either (§35.1). */
+    /**
+     * The 15-minute check (§29.4): a pass not timed by the writer. It looks up no unwritten name either (§35.1), but
+     * it looks up an unvouched one, once, and settles it (§35.2).
+     */
     private val periodic: Boolean = false,
     /**
      * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
@@ -203,6 +206,8 @@ class RecoveryScan(
             // looks is gone.
             // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
+            // §35.2: the 15-minute check's one look settles an unvouched name (read empty: unwritten again).
+            if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked

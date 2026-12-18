@@ -72,13 +72,16 @@ class LookEmptyOpenWalkTest {
     }
 
     @Test
-    fun what_the_gate_knew_before_a_start_is_forgotten() {
+    fun an_unwritten_name_before_a_start_is_unvouched_and_not_looked_up_by_its_walk() {
         val held = File(download, "held.bin").apply { createNewFile() }
         quiet.event(held.path, LookGate.Seen.CREATED)
 
-        watcher().start()
+        val coverage = watcher().start()
 
-        assertEquals("§32.1: no watch vouched for it", 1, looked.count { it == held })
+        // §35.2: the start's stop is a gap; the name is unvouched, not «any other file».
+        assertEquals("looked up by the start's walk", 0, looked.count { it == held })
+        assertTrue(quiet.unvouched(held.path))
+        assertTrue("behind while unvouched: $coverage", coverage.behind)
     }
 
     @Test

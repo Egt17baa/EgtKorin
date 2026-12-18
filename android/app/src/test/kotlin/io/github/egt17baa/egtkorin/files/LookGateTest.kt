@@ -88,25 +88,42 @@ class LookGateTest {
         assertEquals(LookGate.Modify(0L, 1L), g.lastModify(f))
     }
 
-    /** §32.1: what the gate knew is forgotten when no watch can vouch for it: all, under a folder, a name gone. */
+    /**
+     * §35.2: a real gap turns an unwritten name unvouched (all, or under a folder): no pass but the 15-minute check
+     * looks it up, and its look settles it (read empty: unwritten again). An event on it or a listing without it ends
+     * it too.
+     */
     @Test
-    fun what_no_watch_vouches_for_is_forgotten() {
+    fun a_gap_makes_unwritten_names_unvouched_until_an_event_or_the_periodic_look() {
         val g = gate()
-        listOf("/d/a", "/d/sub/b", "/e/c", "/d/gone").forEach { g.event(it, LookGate.Seen.CREATED) }
-        g.event("/d/sub/w", LookGate.Seen.MODIFIED)
+        listOf("/d/a", "/d/sub/b", "/e/c", "/d/gone", "/e/m", "/e/x").forEach { g.event(it, LookGate.Seen.CREATED) }
 
-        g.forgetUnder(File("/d/sub"))
+        g.gapUnder(File("/d/sub"))
         assertFalse(g.unwritten("/d/sub/b"))
-        assertFalse(g.written("/d/sub/w"))
+        assertTrue(g.unvouched("/d/sub/b"))
+        assertFalse(g.mayLookAgain("/d/sub/b", periodic = false))
+        assertTrue(g.mayLookAgain("/d/sub/b", periodic = true))
         assertTrue(g.unwritten("/d/a"))
+        assertFalse(g.unvouched("/d/a"))
+        assertTrue(g.anyUnvouched())
+
+        g.gapAll()
+        listOf("/d/a", "/e/c", "/d/gone", "/e/m", "/e/x").forEach { assertTrue(it, g.unvouched(it)) }
 
         g.listed(File("/d"), listOf("a", "sub"))
-        assertFalse("listed gone", g.unwritten("/d/gone"))
-        assertTrue(g.unwritten("/d/a"))
+        assertFalse("listed gone", g.unvouched("/d/gone"))
+        g.event("/e/m", LookGate.Seen.MODIFIED)
+        assertFalse("a MODIFY settles it", g.unvouched("/e/m"))
+        g.event("/e/x", LookGate.Seen.CLOSED)
+        assertFalse("a close settles it", g.unvouched("/e/x"))
 
-        g.forgetAll()
-        assertFalse(g.unwritten("/d/a"))
+        g.settle("/d/a", 0L)
+        assertTrue("read empty: unwritten again", g.unwritten("/d/a"))
+        g.settle("/e/c", 5L)
+        assertFalse(g.unvouched("/e/c"))
         assertFalse(g.unwritten("/e/c"))
+        g.settle("/d/sub/b", null)
+        assertFalse(g.anyUnvouched())
     }
 
     /**

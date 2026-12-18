@@ -114,7 +114,7 @@ class FileWatchHost(
     /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
     override val changes: Flow<WatchCoverage>
         get() =
-            combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
+            combine(watcher.live, behindState) { c, b -> c.copy(behind = c.behind || b) }
 
     override fun refresh() {
         contained("watch refresh") { watcher.refresh() }

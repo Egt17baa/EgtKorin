@@ -27,9 +27,11 @@ import java.io.File
  *   [premiseBrokenUnder]);
  * - a `MODIFY` heard: the watch first looks a quiet time ([xMs]) after the last one, or at the close
  *   ([Debouncer.modified]); a walk skips a name with a `MODIFY` inside that quiet time ([mayLookAgain]);
- * - what the gate knows of a name holds only while a watch has listened to its folder without a gap (§32.1): it is
- *   forgotten when a run stops ([forgetAll]), under a folder that drops events or whose watch is lost ([forgetUnder]),
- *   and for a name a listing finds gone ([listed]); a forgotten name is any other file;
+ * - a real gap (§35.2: a kernel burst, a stop, a lost or overflowed folder, the cross-check; never a debounce
+ *   overflow, where every event was heard) turns each unwritten name in its scope «unvouched» ([gapAll],
+ *   [gapUnder]): no walk or recovery that is not periodic looks it up, the watch reads behind while one exists
+ *   ([anyUnvouched]), and it is settled by an event on it or by one look of the 15-minute check ([settle]); a name a
+ *   listing finds gone is forgotten ([listed]);
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
@@ -69,6 +71,15 @@ class LookGate(
      * ([read]): a read with bytes breaks the premise. Oldest first, at most [MAX_NAMES]. Guarded by [opened].
      */
     private val bare = LinkedHashSet<String>()
+
+    /**
+     * §35.2: the names that were [unwritten] when a gap came, with when, oldest first, at most [MAX_NAMES]. Guarded by
+     * [opened].
+     */
+    private val unvouched = LinkedHashMap<String, Long>()
+
+    /** How many names were pushed out of [unvouched] (each traced). Guarded by [opened]. */
+    private var unvouchedOut = 0
 
     /** §35.1: the names whose close's look read bytes with no `MODIFY` and no gap, at most [MAX_NAMES]. */
     private val broken = LinkedHashSet<String>()
@@ -158,6 +169,7 @@ class LookGate(
     private fun created(path: String) {
         written.remove(path)
         bare.remove(path)
+        unvouched.remove(path)
         opened.remove(path)
         opened.add(path)
         while (opened.size > MAX_NAMES) {
@@ -172,6 +184,7 @@ class LookGate(
     private fun modified(path: String) {
         opened.remove(path)
         bare.remove(path)
+        unvouched.remove(path)
         val seq = (written.remove(path)?.seq ?: 0L) + 1
         written[path] = Modify(elapsedMs(), seq)
         while (written.size > MAX_NAMES) {
@@ -187,10 +200,13 @@ class LookGate(
         opened.remove(path)
         written.remove(path)
         bare.remove(path)
+        unvouched.remove(path)
     }
 
     // Under the lock of [opened]: a close (§35.1) ends «unwritten»; one with no MODIFY is remembered until its read.
     private fun closed(path: String) {
+        // §35.2: a close settles an unvouched name too; its look follows.
+        unvouched.remove(path)
         if (!opened.remove(path)) return
         bare.remove(path)
         bare.add(path)
@@ -235,27 +251,72 @@ class LookGate(
     /** The last `MODIFY` heard on [path], or null (none, or forgotten). */
     fun lastModify(path: String): Modify? = synchronized(opened) { written[path] }
 
-    /** §32.1: no watch vouches for any name any more (a run stopped, or events dropped with no folder named). */
-    fun forgetAll() {
+    /**
+     * §35.2: a real gap with no folder named (a run stopped, a kernel burst): every unwritten name becomes unvouched,
+     * and no close is judged against the premise ([bare]).
+     */
+    fun gapAll() {
         synchronized(opened) {
-            if (TestHooks.TRACING && (opened.isNotEmpty() || written.isNotEmpty())) {
-                TestHooks.trace("rt8 gate forget all opened=${opened.size} written=${written.size}")
-            }
-            opened.clear()
+            if (TestHooks.TRACING && opened.isNotEmpty()) TestHooks.trace("rt8 gate gap all opened=${opened.size}")
+            unvouch { true }
             written.clear()
             bare.clear()
         }
     }
 
-    /** §32.1: no watch vouches for the names in or under [folder] any more (it dropped events, or its watch ended). */
-    fun forgetUnder(folder: File) {
+    /** §35.2: a real gap in or under [folder] (its watch lost or overflowed, or found deaf). */
+    fun gapUnder(folder: File) {
         val prefix = folder.path.trimEnd('/') + "/"
         synchronized(opened) {
-            val a = opened.removeAll { it.startsWith(prefix) }
+            val a = unvouch { it.startsWith(prefix) }
             val b = written.keys.removeAll { it.startsWith(prefix) }
             bare.removeAll { it.startsWith(prefix) }
-            if (TestHooks.TRACING && (a || b)) TestHooks.trace("rt8 gate forget under=${folder.path}")
+            if (TestHooks.TRACING && (a || b)) TestHooks.trace("rt8 gate gap under=${folder.path}")
         }
+    }
+
+    // Under the lock of [opened]: the unwritten names [which] selects become unvouched, the oldest past the bound
+    // pushed out (counted and traced). Returns whether there was one.
+    private fun unvouch(which: (String) -> Boolean): Boolean {
+        val moved = opened.filter(which)
+        if (moved.isEmpty()) return false
+        val now = elapsedMs()
+        moved.forEach { p ->
+            opened.remove(p)
+            unvouched.remove(p)
+            unvouched[p] = now
+        }
+        while (unvouched.size > MAX_NAMES) {
+            val oldest = unvouched.keys.first()
+            unvouched.remove(oldest)
+            unvouchedOut++
+            if (TestHooks.TRACING) TestHooks.trace("rt8 gate unvouched evicted total=$unvouchedOut path=$oldest")
+        }
+        return true
+    }
+
+    /** §35.2: [path] became unvouched in a gap and nothing settled it yet. */
+    fun unvouched(path: String): Boolean = synchronized(opened) { path in unvouched }
+
+    /** §35.2: some name is unvouched: the watch reads behind, never «Tiempo real». */
+    fun anyUnvouched(): Boolean = synchronized(opened) { unvouched.isNotEmpty() }
+
+    /**
+     * §35.2: the 15-minute check looked [path] up ([size]: its size then, null when it is no regular file). An
+     * unvouched name is settled: read empty, it is unwritten again from then on; otherwise it is any other file.
+     */
+    fun settle(
+        path: String,
+        size: Long?,
+    ) {
+        synchronized(opened) {
+            if (unvouched.remove(path) == null) return
+            if (size == 0L) {
+                opened.remove(path)
+                opened.add(path)
+            }
+        }
+        if (TestHooks.TRACING) TestHooks.trace("rt8 gate settled size=$size path=$path")
     }
 
     /** §32.1: a listing of [folder] found only [names]: what the gate knew of any other name directly in it goes. */
@@ -272,6 +333,7 @@ class LookGate(
             opened.removeAll(gone)
             written.keys.removeAll(gone)
             bare.removeAll(gone)
+            unvouched.keys.removeAll(gone)
         }
     }
 
@@ -283,9 +345,9 @@ class LookGate(
     /**
      * Whether [path] may be looked up now (§33.1, §35.1): never with a `MODIFY` heard inside the quiet time ([xMs]: the
      * watch's own look comes after it), and never while [unwritten], by any pass that asks, the 15-minute check
-     * ([periodic]) included; only the weekly or manual full pass, which does not ask, looks it up once.
+     * ([periodic]) included; only the weekly or manual full pass, which does not ask, looks it up once. An
+     * [unvouched] name only by the 15-minute check (§35.2), which then [settle]s it.
      */
-    @Suppress("UnusedParameter") // §35.2 gives the 15-minute check its own case (unvouched names).
     fun mayLookAgain(
         path: String,
         periodic: Boolean,
@@ -293,7 +355,7 @@ class LookGate(
         synchronized(opened) {
             val modify = written[path]
             val busy = modify != null && elapsedMs() - modify.atMs < xMs
-            !busy && path !in opened
+            !busy && path !in opened && (periodic || path !in unvouched)
         }
 
     /** What an event says of a file (§33.1). */
@@ -317,6 +379,10 @@ class LookGate(
     /** How many names were pushed out of the bounded set of unwritten names (m-1; each traced). */
     internal val openedEvicted: Int
         get() = synchronized(opened) { openedOut }
+
+    /** How many names were pushed out of the bounded set of unvouched names (each traced). */
+    internal val unvouchedEvicted: Int
+        get() = synchronized(opened) { unvouchedOut }
 
     /** How many names were pushed out of the bounded set of written names (each traced). */
     internal val writtenEvicted: Int
