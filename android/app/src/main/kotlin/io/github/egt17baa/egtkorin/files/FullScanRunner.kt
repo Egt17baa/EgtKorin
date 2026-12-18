@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
@@ -62,6 +63,8 @@ class FullScanRunner(
     private val clock: () -> Long,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val batch: Int = BATCH,
+    /** The analyzer's version now (decisions-7 §17 V4); null: unreadable. */
+    private val analyzerVersion: () -> Int? = { null },
 ) {
     private val lock = Mutex()
     private val examinedState = MutableStateFlow(0)
@@ -79,7 +82,11 @@ class FullScanRunner(
             val done = c
             c =
                 FullScanCursor(began, null, 0, 0, done.lastDoneMs, done.lastFound, done.initialDoneMs)
-                    .copy(lastCompleteMs = done.lastCompleteMs)
+                    .copy(
+                        lastCompleteMs = done.lastCompleteMs,
+                        passVersion = readVersion(),
+                        completeVersion = done.completeVersion,
+                    )
             cursor.write(c)
         }
         examinedState.value = c.examined
@@ -107,6 +114,7 @@ class FullScanRunner(
                     // Review I-2: only a pass that went through everything backs the weekly freshness; review N3: as
                     // fresh as its start (a pass resumed over days covered its first part days ago).
                     lastCompleteMs = if (complete) c.passStartedMs ?: now else c.lastCompleteMs,
+                    completeVersion = completeVersion(c, complete),
                 )
         }
         cursor.write(c)
@@ -188,6 +196,21 @@ class FullScanRunner(
         return forgotten
     }
 
+    /** Decisions-7 §17 V4: only a complete pass that ran wholly at one (known) version vouches for that version. */
+    private fun completeVersion(
+        c: FullScanCursor,
+        complete: Boolean,
+    ): Int? = c.passVersion.takeIf { complete && it != null && it == readVersion() } ?: c.completeVersion
+
+    @Suppress("TooGenericExceptionCaught") // A native call: whatever it throws is an unknown version.
+    private fun readVersion(): Int? =
+        try {
+            analyzerVersion()
+        } catch (e: Exception) {
+            safeLog("full scan: analyzer version unreadable", e)
+            null
+        }
+
     private fun speed(
         files: Int,
         ms: Long,
@@ -198,4 +221,28 @@ class FullScanRunner(
         const val BATCH = 256
         const val MS_PER_SECOND = 1_000.0
     }
+}
+
+/**
+ * Decisions-7 §17 V4: whether the full pass is brought forward to the next charging-and-idle window, instead of
+ * waiting for the weekly one.
+ */
+object FullScanCatchUp {
+    /**
+     * Due while a stored row that would back a positive is of another version ([oldPositives]) and no complete pass
+     * ran wholly at the [current] version ([FullScanCursor.completeVersion]). Never with the version unknown (no pass
+     * can read at it), and never again once such a pass ran (V5: what it could not refresh, a file it cannot open or a
+     * volume that is away, keeps the gap shown and waits for the weekly pass, not a pass at every window).
+     */
+    fun due(
+        cursor: FullScanCursor,
+        current: Int?,
+        oldPositives: Boolean,
+    ): Boolean = current != null && oldPositives && cursor.completeVersion != current
+
+    /** Whether a stored row that would back a positive ([FileLimits.backsPositive]) is of another version. */
+    suspend fun oldPositives(
+        results: FileScanDao,
+        current: Int,
+    ): Boolean = results.noMatchOfOtherVersion(current).any(FileLimits::backsPositive)
 }

@@ -66,6 +66,7 @@ import io.github.egt17baa.egtkorin.files.FileScanScheduler
 import io.github.egt17baa.egtkorin.files.FileScreenRequests
 import io.github.egt17baa.egtkorin.files.FileWatchHost
 import io.github.egt17baa.egtkorin.files.FileWatchService
+import io.github.egt17baa.egtkorin.files.FullScanCatchUp
 import io.github.egt17baa.egtkorin.files.FullScanCursorStore
 import io.github.egt17baa.egtkorin.files.FullScanKind
 import io.github.egt17baa.egtkorin.files.FullScanRoots
@@ -510,7 +511,29 @@ class AppGraph(
             recovery = ::recoveryScan,
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
-        ).run()
+        ).run().also { bringFullPassForward() }
+    }
+
+    /**
+     * Decisions-7 §17 V4: while a stored result of another analyzer version would back a positive and no complete pass
+     * ran at this one, the full pass is due at the next charging-and-idle window (`files-catch-up`), not after 7
+     * days. Read at every 15-minute check; a failure leaves it for the next one.
+     */
+    @Suppress("TooGenericExceptionCaught") // A read that fails leaves the decision to the next check.
+    private suspend fun bringFullPassForward() {
+        try {
+            if (filesOn() && catchUpDue()) FileScanScheduler.catchUp(appContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("files: catch-up decision failed", e)
+        }
+    }
+
+    private suspend fun catchUpDue(): Boolean {
+        val current = analyzerVersionOrNull() ?: return false
+        val old = FullScanCatchUp.oldPositives(db.fileScans(), current)
+        return FullScanCatchUp.due(fullScanCursor.read(), current, old)
     }
 
     /** When the 15-minute check last ran to its end (audit C-4), in its own DataStore. */
@@ -565,6 +588,7 @@ class AppGraph(
             access = StorageAccess { storageAccess.check() },
             cursor = fullScanCursor,
             clock = fileClock,
+            analyzerVersion = ::analyzerVersionOrNull,
         )
     }
 
@@ -580,6 +604,14 @@ class AppGraph(
         safeLog("full scan ($kind): ${outcome.examined} files, ${"%.1f".format(outcome.filesPerSecond)} files/s")
         return fullScanCursor.read().passStartedMs == null || !filesOn()
     }
+
+    /** Decisions-7 §17 V4: the full pass brought forward (`files-catch-up`). */
+    suspend fun catchUpFileScan(): Boolean =
+        if (!filesOn() || (fullScanCursor.read().passStartedMs == null && !catchUpDue())) {
+            true
+        } else {
+            fullFileScan(FullScanKind.WEEKLY)
+        }
 
     private suspend fun filesOn(): Boolean = settings.settings.first().filesEnabled && storageAccess.check()
 
@@ -625,21 +657,20 @@ class AppGraph(
      * The analyzer's version now (decisions-7 §17 V1), read once per collection off the main thread; a failure (the
      * engine not loaded) is null: unknown, so no stored «Sin coincidencias» backs anything.
      */
+    fun analyzerVersionNow(): Flow<Int?> = flow { emit(analyzerVersionOrNull()) }.flowOn(Dispatchers.IO)
+
+    /** The analyzer's version, or null when the engine cannot say it (never a crash). */
     @Suppress("TooGenericExceptionCaught") // A native call: whatever it throws is an unknown version.
-    fun analyzerVersionNow(): Flow<Int?> =
-        flow {
-            val version =
-                try {
-                    native.nativeAnalyzerVersion()
-                } catch (e: Exception) {
-                    safeLog("analyzer version unreadable", e)
-                    null
-                } catch (e: LinkageError) {
-                    safeLog("analyzer version unreadable", e)
-                    null
-                }
-            emit(version)
-        }.flowOn(Dispatchers.IO)
+    private fun analyzerVersionOrNull(): Int? =
+        try {
+            native.nativeAnalyzerVersion()
+        } catch (e: Exception) {
+            safeLog("analyzer version unreadable", e)
+            null
+        } catch (e: LinkageError) {
+            safeLog("analyzer version unreadable", e)
+            null
+        }
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =

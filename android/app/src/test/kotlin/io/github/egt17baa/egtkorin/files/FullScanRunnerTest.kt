@@ -65,6 +65,10 @@ class FullScanRunnerTest {
     @Volatile private var granted = true
     private var now = NOW
 
+    /** The analyzer's version now (decisions-7 §17); null: unreadable. */
+    private var version: Int? = VERSION
+
+
     @Before
     fun setUp() {
         root = tmp.newFolder("storage")
@@ -167,7 +171,7 @@ class FullScanRunnerTest {
             settings = settingsRepo,
             access = StorageAccess { granted },
             hashesListAt = { LIST_AT },
-            analyzerVersion = { VERSION },
+            analyzerVersion = { checkNotNull(version) { "no version" } },
             clock = { now },
         )
     }
@@ -176,7 +180,18 @@ class FullScanRunnerTest {
         walker: FullScanWalker = walker(),
         listDir: (File) -> List<String>? = { it.list()?.toList() },
         batch: Int = 2,
-    ) = FullScanRunner(walker, queue(), results, restored, StorageAccess { granted }, cursor, { now }, listDir, batch)
+    ) = FullScanRunner(
+        walker,
+        queue(),
+        results,
+        restored,
+        StorageAccess { granted },
+        cursor,
+        { now },
+        listDir,
+        batch,
+        analyzerVersion = { version },
+    )
 
     private fun walker(
         maxFiles: Int = 200_000,
@@ -221,6 +236,64 @@ class FullScanRunnerTest {
     }
 
     private fun gone(rel: String) = row("${root.path}/$rel")
+
+    // --- Decisions-7 §17: a new analyzer version ---
+
+    /** V4: a complete pass that ran wholly at one version records it; one that did not, or was cut, does not. */
+    @Test
+    fun v4_only_a_complete_pass_wholly_at_one_version_records_that_version() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+
+        // The app updated half way through a pass: that pass does not record the new version.
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.during["a.txt"] = { version = VERSION + 2 }
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+        engine.during.clear()
+
+        // A pass cut by a cap records nothing either.
+        now += HOUR_MS
+        assertFalse(runBlocking { runner(walker(maxFiles = 1)).run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+
+        // A version that cannot be read is recorded as nothing.
+        version = null
+        now += HOUR_MS
+        runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertEquals(VERSION, cursor.value.completeVersion)
+    }
+
+    /**
+     * V4: while a row that would back a positive is of another version, and no complete pass ran at the current one,
+     * the full pass is brought forward; V5: once it ran, a second pass at the same version reads nothing on account
+     * of the version, and nothing is brought forward again (no loop), even with a residual row left.
+     */
+    @Test
+    fun v4_the_pass_is_brought_forward_until_a_complete_pass_at_the_current_version_and_v5_no_loop() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertFalse("nothing old", FullScanCatchUp.due(cursor.value, VERSION, oldPositives = false))
+
+        version = VERSION + 1
+        assertTrue("brought forward", FullScanCatchUp.due(cursor.value, version, oldPositives = true))
+        assertFalse("unknown version", FullScanCatchUp.due(cursor.value, null, oldPositives = true))
+
+        now += HOUR_MS
+        engine.analysed.clear()
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(2, engine.analysed.size)
+        assertFalse("not again", FullScanCatchUp.due(cursor.value, version, oldPositives = true))
+
+        now += HOUR_MS
+        engine.analysed.clear()
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals("V5: nothing read again", emptyList<String>(), engine.analysed.toList())
+    }
 
     // --- Tests ---
 

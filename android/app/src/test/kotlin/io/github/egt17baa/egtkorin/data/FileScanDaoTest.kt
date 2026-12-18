@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.data
 
 import androidx.room.Room
+import io.github.egt17baa.egtkorin.files.FullScanCatchUp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -129,6 +130,22 @@ class FileScanDaoTest {
             assertEquals(200L, dao.get("/b")?.hashesListAtUnix)
             assertEquals("RISK", dao.get("/b")?.alertedKind)
             assertEquals(listOf("/a"), dao.notComparedWith(200).map { it.path })
+        }
+
+    @Test
+    fun `old_positives - a no-match of another version that would back a positive, failure rows apart`() =
+        runBlocking {
+            val dao = db.fileScans()
+            dao.upsert(fileRow("/current"))
+            dao.upsert(fileRow("/risk").copy(verdict = FileVerdict.RISK, analyzerVersion = 0))
+            dao.upsert(fileRow("/failed").copy(status = FileStatus.PARTIAL, analyzerVersion = 0, issues = listOf("x")))
+            assertEquals(listOf("/failed"), dao.noMatchOfOtherVersion(1).map { it.path })
+            assertEquals(false, FullScanCatchUp.oldPositives(dao, 1))
+
+            val declared = fileRow("/declared").copy(status = FileStatus.PARTIAL, issues = listOf(HASH_ONLY_FORMAT))
+            dao.upsert(declared.copy(analyzerVersion = 0))
+            assertEquals(true, FullScanCatchUp.oldPositives(dao, 1))
+            assertEquals(true, FullScanCatchUp.oldPositives(dao, 2))
         }
 
     @Test

@@ -7,6 +7,7 @@ import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineDao
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
@@ -337,6 +338,9 @@ class FakeFileScanDao(
         val prefix = dir.trimEnd('/') + "/"
         return rows.value.values.filter { it.path.startsWith(prefix) }
     }
+
+    override suspend fun noMatchOfOtherVersion(version: Int): List<FileScanResultEntity> =
+        rows.value.values.filter { it.verdict == FileVerdict.NO_MATCH && it.analyzerVersion != version }
 
     override suspend fun notComparedWith(at: Long): List<FileScanResultEntity> =
         rows.value.values.filter { it.sha256 != null && it.hashesListAtUnix != at }
