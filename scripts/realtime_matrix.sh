@@ -57,6 +57,16 @@ root_rm() {
   adb unroot > /dev/null 2>&1 || true
   adb wait-for-device || true
 }
+# as_root COMMAND: COMMAND's output through `adb shell` as root; `unrooted` when adb root is refused.
+as_root() {
+  local said=unrooted
+  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+    said="$(adb shell "$1" 2>&1 | tr -d '\r' || true)"
+  fi
+  adb unroot > /dev/null 2>&1 || true
+  adb wait-for-device || true
+  printf '%s' "$said"
+}
 # spent: fewer than two minutes left before the deadline. Every step that takes long (a burst, a reboot, the service
 # killed and awaited) is then not started: it logs `not run` and its row is red (re-review m-D, decisions-7 §31.4).
 spent() { [ "$(left_s 120)" -lt 120 ]; }
@@ -476,9 +486,10 @@ else
 fi
 echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
 look_case isdir none
-# §26.4 (R-105): the kernel's inotify queue size, read by the shell; the app's own reading is the isdir case's line.
-echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inotify/max_queued_events 2>&1 \
-  | tr -d '\r')" | tee -a "$look_file"
+# §26.4 (R-105): the kernel's inotify queue size; the app's own reading is the isdir case's line. The shell is refused
+# it (facts run ff1f9fd, all five versions): read as root (decisions-7 §33.7).
+echo "rt8 look inotify max_queued_events_root=$(as_root "cat /proc/sys/fs/inotify/max_queued_events")" \
+  | tee -a "$look_file"
 for config in both file-observer media-store walks; do look_case burst "$config"; done
 look_case writers both
 # Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager; whether the folder's mtime read through the mount

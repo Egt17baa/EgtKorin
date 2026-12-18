@@ -495,8 +495,9 @@ class NonUtf8LeftoverTest(unittest.TestCase):
 
 
 class RootReadsTest(unittest.TestCase):
-    """Director decisions-7 §33.2: the positive control's looker events (stuck_modify: whether a stuck file showed
-    MODIFY), written into the other app's files, are read by the host as root."""
+    """Director decisions-7 §33.2 and §33.7: two readings the shell is refused («Permission denied» on all five versions
+    in facts run ff1f9fd) are made by the host as root: the positive control's looker events (stuck_modify) and the
+    kernel's max_queued_events."""
 
     def _calls(self):
         import os
@@ -520,6 +521,9 @@ class RootReadsTest(unittest.TestCase):
 
     def test_the_control_looker_events_are_read_as_root(self):
         self._as_root(self._calls(), "adb shell cat /data/data/io.github.egt17baa.e2ewriter/files/pc-events.txt")
+
+    def test_max_queued_events_is_read_as_root(self):
+        self._as_root(self._calls(), "adb shell cat /proc/sys/fs/inotify/max_queued_events")
 
 
 class NonUtf8PidTest(unittest.TestCase):
