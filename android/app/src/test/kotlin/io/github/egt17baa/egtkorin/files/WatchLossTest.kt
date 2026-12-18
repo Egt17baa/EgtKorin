@@ -173,6 +173,21 @@ class WatchLossTest {
             host.stop()
         }
 
+    /**
+     * Start is a gap too (a handover, a service the system killed: nothing watched meanwhile): until the start's
+     * recovery has ended, the watch is not complete; then «Tiempo real» comes.
+     */
+    @Test
+    fun after_a_start_the_watch_is_not_complete_until_its_recovery_ended() =
+        runTest {
+            recording = true
+            host = started()
+            assertTrue("the start's recovery ran", atListing.isNotEmpty())
+            assertFalse("mid-recovery at start: $atListing", atListing.first().second.complete)
+            assertTrue(host.changes.first().claims())
+            host.stop()
+        }
+
     /** A recovery that fails (an exception) does not end the loss: it is tried again, and «Tiempo real» comes back. */
     @Test
     fun a_recovery_that_failed_is_tried_again() =

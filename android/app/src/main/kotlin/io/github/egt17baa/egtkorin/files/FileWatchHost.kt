@@ -54,8 +54,13 @@ class FileWatchHost(
     private var runCauses = ""
 
     override fun start(): WatchCoverage {
-        synchronized(lock) { asked += CAUSE_START }
-        val coverage = watcher.start()
+        // Nothing watched before now (a handover, a service the system killed): a loss until the start's recovery ends.
+        synchronized(lock) {
+            asked += CAUSE_START
+            losses++
+            behindState.value = true
+        }
+        val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
         synchronized(lock) {
             recovering =
