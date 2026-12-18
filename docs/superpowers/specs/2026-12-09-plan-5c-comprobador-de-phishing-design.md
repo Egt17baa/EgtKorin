@@ -349,3 +349,26 @@ sus condiciones.
   datos personales.
 - Opcional en este plan: un nuevo dictamen sobre Unit 42 limitado a los indicadores marcados claramente como
   maliciosos, con revisión a mano y sin programas legítimos. Solo entra con la aprobación del usuario.
+
+### 13.4 Limpieza del enlace antes de abrirlo (decisión del usuario del 2026-12-18)
+
+El usuario aprobó la propuesta «sanitizador pre-clic» en tres partes:
+
+1. **En este plan: limpiar el enlace.** Un analizador más (§2.6), local, sin red y sin abrir el enlace:
+   - quita del enlace los parámetros de rastreo (`utm_*`, `fbclid`, `gclid` y similares);
+   - el dominio real sigue resaltado (§2.4);
+   - un botón **«Copiar enlace limpio»** copia la versión sin rastreadores. No es un botón «Abrir enlace»
+     (§4 sigue en pie), y el enlace limpio no cambia el nivel del resultado: limpiar no es «seguro».
+   - La lista de parámetros es **propia** (en `data/`, Apache-2.0). Usar una lista ajena (por ejemplo
+     ClearURLs, LGPL-3.0, o el filtro de URL de AdGuard, GPL-3.0) necesita el visto bueno del abogado y del
+     usuario, como cualquier fuente nueva.
+   - Límites, para que una entrada hostil no cuelgue la app (§4): la misma longitud máxima y el mismo tope de
+     enlaces del resto del análisis. Un enlace que no se pueda leer bien no se «limpia»: se dice que no se ha
+     podido limpiar.
+   - Los textos nuevos los revisa el abogado.
+2. **Plan 6 o V2, decisión aparte del usuario:** que EgtKorin se ofrezca para abrir enlaces («Abrir con
+   EgtKorin»), los compruebe y los pase al navegador. Cambia el «no abre» de este plan, así que no entra
+   sin una decisión nueva. Descartado del todo: vigilar los toques en otras apps con el servicio de
+   accesibilidad (es lo que hacen las apps espía).
+3. **V3:** una IA que juzgue el enlace. Lo que diga cuenta como «desconocido», nunca como positivo, y nunca
+   visita el enlace.
