@@ -21,7 +21,9 @@ import java.io.File
  * - a file seen created is first looked up after its `CLOSE_WRITE` or `MOVED_TO` (then the debounce), or [xMs] after
  *   its `CREATE`, whichever comes first ([Debouncer.created]); a file its writer never closes is still offered;
  * - a file whose first look read it empty, with no close since ([readEmptyOpen]), is not looked up again before an
- *   event on it ([event]) or a periodic check ([mayLookAgain]);
+ *   event on it ([event]) or a periodic check ([mayLookAgain]). «Open» is only what the kernel said (director
+ *   decisions-7 §31.1, NI-1): a name is empty-open only when this process heard its `CREATE` and no `CLOSE_WRITE`,
+ *   `MOVED_TO` or `DELETE` since ([Seen]); any other zero-byte file read is a normal row, not behind;
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]).
@@ -43,6 +45,15 @@ class LookGate(
 ) {
     /** Paths whose first look read them empty with no close since, oldest first, at most [MAX_EMPTY_OPEN]. */
     private val emptyOpen = LinkedHashSet<String>()
+
+    /**
+     * §31.1: the files whose `CREATE` this process heard with no `CLOSE_WRITE`, `MOVED_TO`, `DELETE` or `MOVED_FROM`
+     * since, oldest first, at most [MAX_EMPTY_OPEN]. Guarded by [emptyOpen].
+     */
+    private val opened = LinkedHashSet<String>()
+
+    /** §31.1: how many empty-open names were pushed out of the bounded set (each traced). Guarded by [emptyOpen]. */
+    private var evicted = 0
 
     /**
      * How many names are empty-open now (director decisions-7 §28.1 step 1): while any is, the watch is behind (the
@@ -88,15 +99,28 @@ class LookGate(
         return if (changed != null && changed <= wallMs() - xMs) listedAtMs else listedAtMs + xMs
     }
 
-    /** [path]'s first look read it empty and no close came since: not looked up again before [event] (§25.3.3). */
-    fun readEmptyOpen(path: String) {
+    /**
+     * A look read [path] empty (§25.3.3). True when it is empty-open: its `CREATE` was heard and no close since
+     * (§31.1); then it is not looked up again before [event] or a periodic check, and the watch is behind while it
+     * stays. False for any other empty file: the reader takes it as a normal row.
+     */
+    fun readEmptyOpen(path: String): Boolean =
         synchronized(emptyOpen) {
+            if (path !in opened) {
+                if (emptyOpen.remove(path)) counted()
+                return false
+            }
             emptyOpen.remove(path)
             emptyOpen.add(path)
-            while (emptyOpen.size > MAX_EMPTY_OPEN) emptyOpen.remove(emptyOpen.first())
+            while (emptyOpen.size > MAX_EMPTY_OPEN) {
+                val oldest = emptyOpen.first()
+                emptyOpen.remove(oldest)
+                evicted++
+                if (TestHooks.TRACING) TestHooks.trace("rt8 gate empty-open evicted total=$evicted path=$oldest")
+            }
             counted()
+            true
         }
-    }
 
     /**
      * The periodic check read [path] with bytes, or not as a regular file (§28.1 step 1): no longer empty-open. Read
@@ -134,9 +158,36 @@ class LookGate(
         emptyOpenState.value = n
     }
 
-    /** An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again. */
-    fun event(path: String) {
-        synchronized(emptyOpen) { if (emptyOpen.remove(path)) counted() }
+    /**
+     * An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again.
+     * [seen] says what it tells of the name's being open (§31.1).
+     */
+    fun event(
+        path: String,
+        seen: Seen = Seen.OTHER,
+    ) {
+        synchronized(emptyOpen) {
+            if (emptyOpen.remove(path)) counted()
+            when (seen) {
+                Seen.CREATED -> {
+                    opened.remove(path)
+                    opened.add(path)
+                    while (opened.size > MAX_EMPTY_OPEN) {
+                        val oldest = opened.first()
+                        opened.remove(oldest)
+                        if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted path=$oldest")
+                    }
+                }
+
+                Seen.ENDED -> {
+                    opened.remove(path)
+                }
+
+                Seen.OTHER -> {
+                    Unit
+                }
+            }
+        }
         val folder = File(path).parent ?: return
         synchronized(folderEvents) {
             folderEvents.remove(folder)
@@ -160,6 +211,22 @@ class LookGate(
         path: String,
         periodic: Boolean,
     ): Boolean = periodic || synchronized(emptyOpen) { path !in emptyOpen }
+
+    /** What an event says of a file's being open (§31.1). */
+    enum class Seen {
+        /** A file's `CREATE`: open until one of [ENDED]. */
+        CREATED,
+
+        /** `CLOSE_WRITE`, `MOVED_TO`, `DELETE` or `MOVED_FROM`: not open (any more). */
+        ENDED,
+
+        /** A folder's event, or one that says nothing of it. */
+        OTHER,
+    }
+
+    /** How many empty-open names were pushed out of the bounded set (§31.1; each traced). */
+    internal val emptyOpenEvicted: Int
+        get() = synchronized(emptyOpen) { evicted }
 
     /** How many empty-open names are kept (for the tests). */
     internal fun emptyOpenCount(): Int = synchronized(emptyOpen) { emptyOpen.size }

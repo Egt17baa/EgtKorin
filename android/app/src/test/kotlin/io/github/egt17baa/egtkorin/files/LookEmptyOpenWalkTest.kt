@@ -60,6 +60,7 @@ class LookEmptyOpenWalkTest {
     @Test
     fun a_watcher_walk_does_not_look_up_an_empty_open_file() {
         val held = File(download, "held.bin").apply { createNewFile() }
+        quiet.event(held.path, LookGate.Seen.CREATED)
         quiet.readEmptyOpen(held.path)
         val w = watcher()
 
@@ -89,6 +90,7 @@ class LookEmptyOpenWalkTest {
         val held = File(download, "held.bin").apply { createNewFile() }
         val w = watcher()
         w.start()
+        quiet.event(held.path, LookGate.Seen.CREATED)
         quiet.readEmptyOpen(held.path)
 
         checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, held.name)

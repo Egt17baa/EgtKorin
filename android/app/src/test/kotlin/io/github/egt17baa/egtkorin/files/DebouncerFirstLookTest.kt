@@ -75,6 +75,8 @@ class DebouncerFirstLookTest {
     @Test
     fun an_empty_open_file_is_not_stamped_again_before_an_event() {
         size = 0
+        // As the watcher does at a CREATE: the gate hears it first (§31.1), then the debouncer.
+        looks.event(f.path, LookGate.Seen.CREATED)
         debouncer.created(f)
         scope.advanceUntilIdle()
 

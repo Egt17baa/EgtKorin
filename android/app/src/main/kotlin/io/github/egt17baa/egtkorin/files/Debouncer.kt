@@ -256,9 +256,9 @@ class Debouncer(
         val open = wait.open
         delay(if (open) firstLookMs else quietMs)
         var before = read(file) ?: return gone(file, wait)
-        if (open && before.size == 0L) {
+        // §31.1: empty-open only when the gate still has its CREATE with no close since; else a normal read.
+        if (open && before.size == 0L && looks.readEmptyOpen(file.path)) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 deb empty-open path=${file.path}")
-            looks.readEmptyOpen(file.path)
             return
         }
         val first = before

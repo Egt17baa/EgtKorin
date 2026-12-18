@@ -77,7 +77,15 @@ class LookFullScanTest {
         val held = File(root, "held.bin").apply { createNewFile() }
         File(root, "old.bin").writeText("x")
         val looks =
-            LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { 0L })
+            LookGate(
+                xMs = 3_000,
+                elapsedMs = { elapsed },
+                wallMs = { 1_000_000L },
+                folderMtimeMs = { 0L },
+                // The CREATE heard here is about [held]'s being open (§31.1), not about the folder's quiet (m-6).
+                eventsWait = false,
+            )
+        looks.event(held.path, LookGate.Seen.CREATED)
         looks.readEmptyOpen(held.path)
 
         val files = walker(root, folderMtime = 0L, looks = looks).walk(null).toList()

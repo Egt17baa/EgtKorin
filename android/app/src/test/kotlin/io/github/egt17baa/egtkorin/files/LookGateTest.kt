@@ -53,6 +53,7 @@ class LookGateTest {
         val f = "/storage/emulated/0/Download/a.bin"
         assertTrue(g.mayLookAgain(f, periodic = false))
 
+        g.event(f, LookGate.Seen.CREATED)
         g.readEmptyOpen(f)
 
         assertFalse(g.mayLookAgain(f, periodic = false))
@@ -120,11 +121,34 @@ class LookGateTest {
         assertEquals(3_100L, g.namesSafeAt(File("/storage/emulated/0/Download/x"), 3_100L))
     }
 
+    /**
+     * Director decisions-7 §31.1 (NI-1, option (a)): only a name whose CREATE this process saw, with no CLOSE_WRITE,
+     * MOVED_TO or DELETE since, is recorded empty-open; any other empty read is a normal row.
+     */
+    @Test
+    fun only_a_name_created_and_not_closed_since_is_empty_open() {
+        val g = gate()
+        assertFalse("never seen created", g.readEmptyOpen("/d/never"))
+        g.event("/d/closed", LookGate.Seen.CREATED)
+        g.event("/d/closed", LookGate.Seen.ENDED)
+        assertFalse("closed since", g.readEmptyOpen("/d/closed"))
+        g.event("/d/open", LookGate.Seen.CREATED)
+        g.event("/d/open")
+        assertTrue("created, no close", g.readEmptyOpen("/d/open"))
+        assertTrue("read empty again, still open", g.readEmptyOpen("/d/open"))
+        assertEquals(1, g.emptyOpenNow.value)
+    }
+
     @Test
     fun the_empty_open_names_are_bounded() {
         val g = gate()
-        repeat(LookGate.MAX_EMPTY_OPEN + 10) { g.readEmptyOpen("/d/f$it") }
+        repeat(LookGate.MAX_EMPTY_OPEN + 10) {
+            g.event("/d/f$it", LookGate.Seen.CREATED)
+            g.readEmptyOpen("/d/f$it")
+        }
         assertEquals(LookGate.MAX_EMPTY_OPEN, g.emptyOpenCount())
+        // Director decisions-7 §31.1: each one pushed out is counted (and traced).
+        assertEquals(10, g.emptyOpenEvicted)
         // The oldest went first: a name forgotten here may be looked up once more by a walk, never sooner than X.
         assertTrue(g.mayLookAgain("/d/f0", periodic = false))
         assertFalse(g.mayLookAgain("/d/f${LookGate.MAX_EMPTY_OPEN + 9}", periodic = false))

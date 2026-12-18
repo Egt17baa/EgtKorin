@@ -615,6 +615,18 @@ class FileWatcher(
             }
         }
 
+    /** What [mask] tells the gate of a file's being open (director decisions-7 §31.1). */
+    private fun seen(
+        mask: Int,
+        isDir: Boolean,
+    ): LookGate.Seen =
+        when {
+            isDir -> LookGate.Seen.OTHER
+            mask and ENDS_OPEN != 0 -> LookGate.Seen.ENDED
+            mask and FileObserver.CREATE != 0 -> LookGate.Seen.CREATED
+            else -> LookGate.Seen.OTHER
+        }
+
     private fun onEvent(
         root: WatchedRoot,
         dir: File,
@@ -633,7 +645,7 @@ class FileWatcher(
         // Director decisions-7 §25.3.1: nothing is looked up at an event. Folder or file is the event's own IN_ISDIR
         // bit; every event on a name ends what the gate knew of it ([LookGate.event]).
         val isDir = event and IN_ISDIR != 0
-        looks.event(target.path)
+        looks.event(target.path, seen(mask, isDir))
         if (TestHooks.TRACING) {
             TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
         }
@@ -840,6 +852,10 @@ class FileWatcher(
 
         /** The longest pause between two events of one run: a reader draining a full queue never pauses that long. */
         const val BURST_GAP_NS = 100_000_000L
+
+        /** §31.1: the events after which a created file is no longer open (or no longer there by that name). */
+        private const val ENDS_OPEN =
+            FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.DELETE or FileObserver.MOVED_FROM
 
         /** inotify's bit for an event about a folder, as `FileObserver` hands the event's mask over (§25.3.1). */
         const val IN_ISDIR = 0x40000000

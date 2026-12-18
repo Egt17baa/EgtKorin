@@ -310,8 +310,8 @@ class RecoveryScan(
         now: FileIdentity,
         run: Int,
     ): Boolean {
-        if (now.size != 0L || looked.type != EntryType.REGULAR) return false
-        looks.readEmptyOpen(file.path)
+        // §31.1 (NI-1): only a name whose CREATE was heard, with no close since, is empty-open; any other is a row.
+        if (now.size != 0L || looked.type != EntryType.REGULAR || !looks.readEmptyOpen(file.path)) return false
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
         return !periodic
     }

@@ -103,6 +103,7 @@ class LookRecoveryTest {
         runTest {
             val f = File(download, "open.bin").apply { createNewFile() }
             val looks = gate()
+            looks.event(f.path, LookGate.Seen.CREATED)
             looks.readEmptyOpen(f.path)
 
             val result = recovery(looks).run()
@@ -125,6 +126,7 @@ class LookRecoveryTest {
         runTest {
             val f = File(download, "slow.pdf").apply { createNewFile() }
             val looks = gate()
+            looks.event(f.path, LookGate.Seen.CREATED)
 
             recovery(looks).run()
             assertTrue("looked up once by this pass: $looked", looked.any { it.second == f })
@@ -137,6 +139,54 @@ class LookRecoveryTest {
 
             recovery(looks, periodic = true).run()
             assertEquals(listOf(f.path), offered)
+        }
+
+    /**
+     * Director decisions-7 §31.1 (NI-1, option (a)): a name is empty-open only when this process saw its CREATE and no
+     * CLOSE_WRITE, MOVED_TO or DELETE since. Its CREATE and no close: a recovery that reads it empty puts the watch
+     * behind and does not offer it.
+     */
+    @Test
+    fun a_create_with_no_close_then_a_recovery_reads_zero_is_behind() =
+        runTest {
+            val f = File(download, "held.pdf").apply { createNewFile() }
+            val looks = gate()
+            looks.event(f.path, LookGate.Seen.CREATED)
+
+            recovery(looks).run()
+
+            assertEquals("behind", 1, looks.emptyOpenNow.value)
+            assertTrue("not offered: $offered", offered.isEmpty())
+        }
+
+    /** §31.1: closed since its CREATE, a zero-byte file read by a recovery is a normal row, offered; not behind. */
+    @Test
+    fun a_close_then_a_recovery_reads_zero_is_not_behind_and_a_normal_row() =
+        runTest {
+            val f = File(download, "done.pdf").apply { createNewFile() }
+            val looks = gate()
+            looks.event(f.path, LookGate.Seen.CREATED)
+            looks.event(f.path, LookGate.Seen.ENDED)
+
+            recovery(looks).run()
+
+            assertEquals("not behind", 0, looks.emptyOpenNow.value)
+            assertEquals(listOf(f.path), offered)
+        }
+
+    /** §31.1: its CREATE and no close, still empty at the periodic check: still behind (the check offers it). */
+    @Test
+    fun still_empty_at_the_periodic_check_with_no_close_is_still_behind() =
+        runTest {
+            val f = File(download, "still.pdf").apply { createNewFile() }
+            val looks = gate()
+            looks.event(f.path, LookGate.Seen.CREATED)
+
+            recovery(looks).run()
+            recovery(looks, periodic = true).run()
+            recovery(looks, periodic = true).run()
+
+            assertEquals("still behind", 1, looks.emptyOpenNow.value)
         }
 
     @Test
