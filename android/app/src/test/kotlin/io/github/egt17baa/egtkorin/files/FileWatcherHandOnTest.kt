@@ -312,17 +312,23 @@ class FileWatcherHandOnTest {
                 listDir = { d ->
                     d.listFiles()?.toList()?.plus(if (d == download) extra.map { File(d, it) } else emptyList())
                 },
-                looks = quietLooks(),
+                looks = quietLooks { clock },
             )
         w.start()
         assertTrue("a name still listed that does not open", !w.live.value.complete)
 
         File(download, "plain.txt").writeText("x")
         extra = listOf("plain.txt")
+        clock += 1
         w.refresh()
         assertTrue("a name listed twice", !w.live.value.complete)
 
+        // §40.1 rule 2: only a listing that started after the doubt settles it.
         extra = emptyList()
+        w.refresh()
+        assertTrue("listed once in the instant of the doubt: not settled", !w.live.value.complete)
+
+        clock += 1
         w.refresh()
         assertTrue("none left: complete again", w.live.value.complete)
     }

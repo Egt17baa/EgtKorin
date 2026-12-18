@@ -416,6 +416,24 @@ class RecoveryScanTest {
         assertEquals("settled: not looked at is no longer unread", 0, run().unread)
     }
 
+    /**
+     * §40.1 rule 2: a listing that did not start after the doubt (here the same instant) may not have had the other
+     * entry: the name it has once, and that opens, is not settled and still counts unread; a later one settles it.
+     */
+    @Test
+    fun a_doubted_name_that_opens_in_a_listing_not_after_the_doubt_is_still_unread() {
+        var now = 1_000L
+        gate = quietLooks { now }
+        file("real.apk")
+        extraNames[download] = listOf("real.apk")
+        assertEquals("listed twice", 1, run().unread)
+
+        extraNames.clear()
+        assertEquals("the same instant: not settled", 1, run().unread)
+        now += 1
+        assertEquals("a later listing: settled", 0, run().unread)
+    }
+
     /** §40.1 rule 2: a later listing without the name settles it (none there). */
     @Test
     fun a_doubted_name_a_later_listing_lacks_is_settled() {

@@ -466,7 +466,8 @@ class FileWatcher(
      * ([again]: once per folder, only if some name needs it), or when that listing fails. Such a name is unread, never
      * gone. §40.1: it is doubted ([Arrivals.doubt]), as the names listed twice ([twice]) are; any other typed name
      * that opened is settled, when doubted before its [listing] started ([Arrivals.settle]); and a doubted name the
-     * listing has that was not typed (the gate held the lookup back) is not settled, so it is unread too.
+     * listing has that was not settled (not typed: the gate held the lookup back; or the listing did not start after
+     * the doubt) is unread too.
      */
     private fun unread(
         dir: File,
@@ -475,7 +476,7 @@ class FileWatcher(
         twice: Set<File>,
         again: Lazy<List<String>?>,
     ): Boolean {
-        var any = listing.names.any { it !in types && it !in twice && looks.arrivals.doubtful(it.path) }
+        var any = false
         for ((e, type) in types) {
             val unreadable =
                 type == EntryType.UNKNOWN || (type == EntryType.GONE && again.value?.contains(e.name) != false)
@@ -490,6 +491,9 @@ class FileWatcher(
                 }
             }
         }
+        // Rule 2: a doubted name the listing has that was not settled (not typed, or the listing did not start after
+        // the doubt) is unread too.
+        if (listing.names.any { it !in twice && looks.arrivals.doubtful(it.path) }) any = true
         if (TestHooks.TRACING && any) TestHooks.trace("rt8 watch unread dir=${dir.path}")
         return any
     }

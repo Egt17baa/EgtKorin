@@ -243,7 +243,7 @@ class RecoveryScan(
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
             // §35.2: the 15-minute check's one look settles an unvouched name (read empty: unwritten again).
             if (periodic) looks.settle(f.path, looked.stamp?.size?.takeIf { looked.type == EntryType.REGULAR })
-            settleOpened(f, looked.type, started)
+            unknown += settleOpened(f, looked.type, started, duplicate)
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
 
@@ -275,16 +275,19 @@ class RecoveryScan(
 
     /**
      * §40.1: a name listed once that opened (of [type]) settles a doubt raised before its listing started
-     * ([listedAtMs]; only a listing settles one, and a listing whose start is not known settles nothing). A name
-     * listed twice is never settled: [Arrivals.settle] is asked after this listing doubted it, so it refuses.
+     * ([listedAtMs]; only a listing settles one, and a listing whose start is not known settles nothing). A doubt that
+     * is left (the listing did not start after it) still counts unread (1). A name that did not open, or listed twice
+     * ([duplicate]), is counted by its own branch (0 here).
      */
     private fun settleOpened(
         file: File,
         type: EntryType,
         listedAtMs: Long?,
-    ) {
-        if (listedAtMs == null || type == EntryType.UNKNOWN || type == EntryType.GONE) return
-        looks.arrivals.settle(file.path, listedAtMs)
+        duplicate: Boolean,
+    ): Int {
+        if (duplicate || type == EntryType.UNKNOWN || type == EntryType.GONE) return 0
+        if (listedAtMs != null) looks.arrivals.settle(file.path, listedAtMs)
+        return if (looks.arrivals.doubtful(file.path)) unread(file, DOUBTED) else 0
     }
 
     /**
@@ -492,7 +495,7 @@ class RecoveryScan(
         /** The trace reason of a name listed twice in one listing (§38.2). */
         const val DUPLICATE = "DUPLICATE"
 
-        /** As traced: a name a listing doubted, listed once by this pass and not looked up (§40.1 rule 2). */
+        /** As traced: a name a listing doubted, listed once by this pass and not settled by it (§40.1 rule 2). */
         const val DOUBTED = "DOUBTED"
     }
 }

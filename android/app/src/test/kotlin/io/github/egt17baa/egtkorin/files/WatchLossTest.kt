@@ -52,6 +52,12 @@ class WatchLossTest {
 
     /** What the queue says one file cannot explain (decisions-7 §40.1, R-108: an arrival that found the twin's row). */
     private val queueUnexplained = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** The gate's clock: the test's virtual time once a host is [started] (§40.1: a doubt is settled by time). */
+    private var gateClock: () -> Long = { 0L }
+
+    /** One gate for the watch and its recovery, as the process has. */
+    private val gate = quietLooks { gateClock() }
     private lateinit var host: FileWatchHost
     private val stamp: (File) -> FileIdentity? = { f ->
         if (f.isFile && f !in neverStamps) FakeQuarantineFs.identityOf(f) else null
@@ -464,6 +470,7 @@ class WatchLossTest {
 
     private fun TestScope.started(): FileWatchHost {
         download = tmp.newFolder("Download")
+        gateClock = { testScheduler.currentTime }
         val background = backgroundScope.coroutineContext
         val h = host(CoroutineScope(background + SupervisorJob(background[Job])))
         host = h
@@ -499,7 +506,7 @@ class WatchLossTest {
                     access = access,
                     stamp = stamp,
                     listDir = ::listDir,
-                    looks = quietLooks(),
+                    looks = gate,
                 )
             },
             resolver = RuntimeEnvironment.getApplication().contentResolver,
@@ -515,7 +522,7 @@ class WatchLossTest {
             },
             stamp = { f -> if (unreadableOnce.remove(f)) null else stamp(f) },
             quietMs = 1_000L,
-            looks = quietLooks(),
+            looks = gate,
         )
     }
 }
