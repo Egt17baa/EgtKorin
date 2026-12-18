@@ -208,6 +208,7 @@ class WatchRootsTest {
                     queue = offers,
                     access = access,
                     stamp = stamp,
+                    looks = quietLooks(),
                 )
             },
             resolver = RuntimeEnvironment.getApplication().contentResolver,

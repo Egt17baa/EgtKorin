@@ -71,6 +71,7 @@ class RecoveryScanTest {
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
             entry = { f -> entries[f] ?: FileStamps.entry(f) },
+            looks = quietLooks(),
         )
 
     private fun file(

@@ -435,6 +435,7 @@ class WatchLossTest {
                     access = access,
                     stamp = stamp,
                     listDir = ::listDir,
+                    looks = quietLooks(),
                 )
             },
             resolver = RuntimeEnvironment.getApplication().contentResolver,

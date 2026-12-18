@@ -201,6 +201,7 @@ class LongSleepTest {
                     queue = offers,
                     access = StorageAccess { true },
                     stamp = stamp,
+                    looks = quietLooks(),
                 )
             },
             resolver = RuntimeEnvironment.getApplication().contentResolver,

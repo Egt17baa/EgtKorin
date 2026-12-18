@@ -291,6 +291,7 @@ class FileWatchServiceTest {
                             queue = offers,
                             access = access,
                             stamp = ::stampOf,
+                            looks = quietLooks(),
                         )
                     },
                     resolver = app.contentResolver,
@@ -411,6 +412,7 @@ class FileWatchServiceTest {
                             queue = offers,
                             access = access,
                             stamp = ::stampOf,
+                            looks = quietLooks(),
                         )
                     },
                     resolver = app.contentResolver,
@@ -506,6 +508,7 @@ class FileWatchServiceTest {
         queue = offers,
         access = access,
         stamp = ::stampOf,
+        looks = quietLooks(),
     )
 
     private companion object {

@@ -58,6 +58,7 @@ class LookHostTest {
                             restored = FakeRestoredFileDao(Cutter()),
                             queue = offers,
                             access = access,
+                            looks = quietLooks(),
                         )
                     },
                     resolver = RuntimeEnvironment.getApplication().contentResolver,

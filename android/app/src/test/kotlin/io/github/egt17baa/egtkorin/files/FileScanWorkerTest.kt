@@ -79,6 +79,7 @@ class FileScanWorkerTest {
                     queue = offers,
                     access = access,
                     stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+                    looks = quietLooks(),
                 )
             },
             ran = ran,

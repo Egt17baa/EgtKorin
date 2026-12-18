@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.io.File
 
 /** What a recovery pass did: paths the queue took, and rows of files whose absence was established. */
@@ -58,6 +59,10 @@ class RecoveryScan(
     private val emulated: (File) -> Boolean = { false },
     /** What a listed entry is without following a link ([FileStamps.entry]): decides an entry that does not stamp. */
     private val entry: (File) -> EntryType = FileStamps::entry,
+    /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
+    private val looks: LookGate = LookGate.process,
+    /** The 15-minute check (§25.3.3): it alone looks up again a file whose first look read it empty and open. */
+    private val periodic: Boolean = false,
 ) {
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
@@ -126,7 +131,7 @@ class RecoveryScan(
      * The entries under [root] down to its depth that are not folders (their stamp decides), and how many entries
      * were of a type that could not be read (review C-1: unread, never «a file with no stamp»).
      */
-    private fun files(
+    private suspend fun files(
         root: WatchedRoot,
         listed: (File) -> List<String>?,
     ): Pair<List<File>, Int> {
@@ -150,7 +155,7 @@ class RecoveryScan(
      * [dir]'s folders, its other entries, and how many entries are of a type that could not be read. The type is read
      * without following a link ([entry]); a link counts as a folder only if it leads to one (as before).
      */
-    private fun children(
+    private suspend fun children(
         dir: File,
         listed: (File) -> List<String>?,
     ): Triple<List<File>, List<File>, Int> {
@@ -159,7 +164,11 @@ class RecoveryScan(
         var unknown = 0
         // The folder listed once more, only if some entry needs it (null inside: that listing failed).
         val again by lazy { contained("list") { listDir(dir) } }
-        for (f in listed(dir).orEmpty().sorted().map { File(dir, it) }) {
+        val names = listed(dir).orEmpty()
+        awaitLook(dir)
+        for (f in names.sorted().map { File(dir, it) }) {
+            // Read empty and open at its first look, no event since: the periodic check takes it (§25.3.3).
+            if (!looks.mayLookAgain(f.path, periodic)) continue
             // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
             // looks is gone.
@@ -172,6 +181,18 @@ class RecoveryScan(
             }
         }
         return Triple(dirs, others, unknown)
+    }
+
+    /**
+     * Director decisions-7 §25.3.4: [dir] was just listed; its names are looked up only once they may be, at once when
+     * it had not changed for X, else X after the listing.
+     */
+    private suspend fun awaitLook(dir: File) {
+        val listedAt = looks.now()
+        val wait = looks.namesSafeAt(dir, listedAt) - listedAt
+        if (wait <= 0) return
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs defer ms=$wait dir=${dir.path}")
+        delay(wait)
     }
 
     /**
@@ -245,7 +266,7 @@ class RecoveryScan(
     suspend fun traceZeroRows() {
         if (!TestHooks.TRACING) return
         for (root in lastRoots) {
-            for (row in results.under(root.dir.path).filter { it.size == 0L }) {
+            for (row in results.under(root.dir.path).filter { it.size == 0L && looks.mayLookAgain(it.path, false) }) {
                 val file = File(row.path)
                 val stat = contained("stamp") { stamp(file) }
                 val read =
