@@ -244,6 +244,7 @@ fi
 # shell writes one in Download (bytes 0xFF 0xFE in the name), lists it back and removes it at once. It runs once,
 # after row 10, while the watch of row 10's app is still running (rereview m-1); `left=` counts what the `rm` left.
 # §26.3's probe, with the watch looking at such a name on purpose, is in the look phase below.
+# shellcheck disable=SC2016 # The $(printf) is the device shell's, on purpose.
 nonutf8="$(adb shell 'n="/sdcard/Download/egtkorin-nonutf8-$(printf "\377\376").txt"
   if (echo x > "$n") 2> /dev/null; then
     echo "accepted, listed=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"
