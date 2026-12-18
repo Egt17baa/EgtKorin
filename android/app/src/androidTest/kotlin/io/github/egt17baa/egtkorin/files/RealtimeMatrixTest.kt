@@ -287,6 +287,9 @@ class RealtimeMatrixTest {
             val dir = track(writer.mkdirs(relative))
             awaitWatched(dir)
             writer.deleteTree(relative)
+            // Director decisions-7 §33.7 (facts run ff1f9fd, 37.2): the delete itself is a change the watch must
+            // catch up with (an honest «parcial» meanwhile); the arrival starts once «Tiempo real» is back, bounded.
+            awaitClaim(true, ROW_BOUND_MS, null)
             arrive {
                 writer.mkdirs(relative)
                 listOf(writer.write("$relative/after.com"))
