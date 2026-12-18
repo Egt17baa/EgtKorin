@@ -394,7 +394,7 @@ class RiskScorerTest {
     /**
      * Decisions-7 §9.2 ruling 1: the scorer scores twice, each unknown fact absent and present. For each of the six
      * facts, a case where its presence raises the level is undetermined (no level), and a case where it does not keeps
-     * the level, complete. The overlay is one of the six: an unread AppOps answer is not a known «asks for it».
+     * the level, complete. The overlay is not one of them: unread, asking for it counts (review C1, see below).
      */
     @Test
     fun installed_two_scores_differ_for_each_unknown_fact_is_undetermined() {
@@ -414,7 +414,6 @@ class RiskScorerTest {
                         declaresNotificationListener = true,
                         granted = setOf(READ_SMS),
                     ),
-                "overlay" to facts(overlayAllowed = null, requested = setOf(SYSTEM_ALERT_WINDOW), origin = sideloaded),
                 "launcher" to
                     facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES)),
                 "source" to
@@ -438,7 +437,6 @@ class RiskScorerTest {
                         granted = setOf(SEND_SMS),
                     ),
                 "listener" to facts(notificationListenerEnabled = null, declaresNotificationListener = true),
-                "overlay" to facts(overlayAllowed = null, requested = setOf(SYSTEM_ALERT_WINDOW)),
                 "launcher" to facts(hiddenFromLauncher = null),
                 "source" to facts(origin = InstallOrigin.UNREADABLE),
             )
@@ -448,6 +446,35 @@ class RiskScorerTest {
             assertTrue(name, risk.unknown.isEmpty())
             assertEquals(name, RiskScorer.score(f), risk)
         }
+    }
+
+    /**
+     * Review C1: AppOps will not tell about another app on a real device (`overlayAllowed == null` for every app that
+     * asks for the overlay), so an overlay asked for and unread counts as present, as before §9: never an unknown fact.
+     * The H1 profile is HIGH and complete; a sideloaded app that only asks for the overlay is MEDIUM (M3).
+     */
+    @Test
+    fun installed_overlay_asked_for_and_unread_counts_as_present() {
+        val h1 =
+            facts(
+                accessibilityEnabled = true,
+                declaresAccessibilityService = true,
+                overlayAllowed = null,
+                requested = setOf(SYSTEM_ALERT_WINDOW, SEND_SMS),
+                granted = setOf(SEND_SMS),
+            )
+        val high = RiskScorer.scoreInstalled(h1)
+        assertEquals(RiskLevel.HIGH, high.level)
+        assertEquals("H1", high.rule)
+        assertFalse(high.undetermined)
+        assertEquals(emptyList<RiskReason>(), high.unknown)
+
+        val overlayOnly = setOf(SYSTEM_ALERT_WINDOW)
+        val sideloadedOverlay = facts(overlayAllowed = null, requested = overlayOnly, origin = sideloaded)
+        val m3 = RiskScorer.scoreInstalled(sideloadedOverlay)
+        assertEquals(RiskLevel.MEDIUM, m3.level)
+        assertFalse(m3.undetermined)
+        assertEquals(emptyList<RiskReason>(), m3.unknown)
     }
 
     /**

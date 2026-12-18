@@ -145,16 +145,16 @@ object RiskScorer {
      */
     fun scoreInstalled(f: AppFacts): Risk {
         val unknown = unknownSignalsOf(f)
-        // An overlay AppOps would not tell about is unknown here, not «asked for»: absent in the low score.
-        val known = signalsOf(f) - setOfNotNull(OVERLAY.takeIf { OVERLAY in unknown })
+        // An overlay AppOps would not tell about counts as asked for ([signalsOf]): known, never one of the unknown.
+        val known = signalsOf(f)
         val same = levelOf(known) == levelOf(known + unknown)
         return if (same) score(f) else riskOf(known).copy(unknown = unknown.sorted(), undetermined = true)
     }
 
     /**
      * The signals whose fact is unknown: a capability the app declares whose state could not be read (one it does not
-     * declare cannot be on), an overlay it asks for that AppOps would not tell about, an unreadable installer, a
-     * launcher that could not be read.
+     * declare cannot be on), an unreadable installer, a launcher that could not be read. Not the overlay (review C1):
+     * AppOps does not tell about another app on a real device, so asking for it counts as present, as it always did.
      */
     private fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
         buildSet {
@@ -163,7 +163,6 @@ object RiskScorer {
             if (f.notificationListenerEnabled == null && f.declaresNotificationListener) {
                 add(NOTIFICATION_ACCESS_ACTIVE)
             }
-            if (f.overlayAllowed == null && SYSTEM_ALERT_WINDOW in f.requested) add(OVERLAY)
             if (f.origin == InstallOrigin.UNREADABLE) add(UNKNOWN_SOURCE)
             if (f.hiddenFromLauncher == null) add(HIDDEN_FROM_LAUNCHER)
         }

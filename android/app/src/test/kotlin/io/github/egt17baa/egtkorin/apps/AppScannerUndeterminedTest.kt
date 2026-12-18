@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.ui.apps.verdictTitle
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,17 +50,6 @@ class AppScannerUndeterminedTest : AppScannerFixture() {
                         accessibilityEnabled = false,
                         declaresNotificationListener = true,
                         notificationListenerEnabled = known,
-                    ),
-                ),
-            // M3 with the overlay on (sideloaded).
-            "overlay" to
-                named(
-                    "overlay",
-                    base.copy(
-                        accessibilityEnabled = false,
-                        origin = sideloaded,
-                        installerPackage = null,
-                        overlayAllowed = known,
                     ),
                 ),
             // H3 with no icon (installs apps, sideloaded).
@@ -186,6 +176,44 @@ class AppScannerUndeterminedTest : AppScannerFixture() {
                 assertEquals(name, r.verdict, now.verdict)
                 assertEquals(name, ScanStatus.PARTIAL, now.status)
                 assertTrue(name, unknownFacts(now.reasons).isNotEmpty())
+            }
+        }
+
+    /**
+     * Review C1, through the scanner: on a real device AppOps does not tell about another app (`overlayAllowed` null),
+     * and an overlay asked for counts as present. The H1 profile is HIGH, complete, alerted; a sideloaded app that
+     * only asks for the overlay is MEDIUM (M3), complete. Neither is undetermined.
+     */
+    @Test
+    fun an_overlay_asked_for_and_unread_counts_as_present() =
+        runTest {
+            answer = policyAnswer()
+            val h1 = appFacts("h1", accessibility = true).copy(overlayAllowed = null)
+            val m3 =
+                appFacts("m3").copy(
+                    requested = setOf(SensitivePermission.SYSTEM_ALERT_WINDOW),
+                    granted = emptySet(),
+                    declaresAccessibilityService = false,
+                    overlayAllowed = null,
+                    origin = sideloaded,
+                    installerPackage = null,
+                )
+            apps.install(h1)
+            apps.install(m3)
+
+            scanner(this).scanPackages(listOf("h1", "m3"))
+
+            val high = results.rows.getValue("h1")
+            assertEquals(AppVerdict.HIGH, high.verdict)
+            assertEquals(ScanStatus.COMPLETE, high.status)
+            assertEquals(AlertKind.HIGH_RISK.name, high.alertedKind)
+            assertTrue(alerts.any { it.current.packageName == "h1" && it.current.verdict == AppVerdict.HIGH })
+            val medium = results.rows.getValue("m3")
+            assertEquals(AppVerdict.MEDIUM, medium.verdict)
+            assertEquals(ScanStatus.COMPLETE, medium.status)
+            listOf(high, medium).forEach {
+                assertTrue(unknownFacts(it.reasons).isEmpty())
+                assertFalse(undetermined(it))
             }
         }
 
