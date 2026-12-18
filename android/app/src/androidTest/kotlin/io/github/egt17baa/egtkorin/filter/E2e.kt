@@ -399,8 +399,10 @@ object E2e {
             packages: Set<String>,
             what: String,
         ) {
-            val now = anrDialog()
+            // The packages first (two dumpsys calls, hundreds of ms), then the dialog, read last before the tap: the
+            // tap goes only to bounds from that last read (review-mx3 m-c).
             val nowPackages = ForeignAnr.packages(shell("dumpsys window windows"), shell("dumpsys activity processes"))
+            val now = anrDialog()
             if (!ForeignAnr.stillForeign(dialog.title, packages, now != null, now?.title, nowPackages)) {
                 log(
                     "e2e-foreign-anr-refused test=$test step=${token(what)} reason=the_dialog_changed_before_the_tap " +
