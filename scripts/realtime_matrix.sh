@@ -403,8 +403,8 @@ echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inot
 for config in both file-observer media-store walks; do look_case burst "$config"; done
 look_case writers both
 # Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager; whether the folder's mtime read through the mount
-# moves for those writes (fuse_mtime).
-for c in burst_media burst_download writers_media writers_download fuse_mtime; do look_case "$c" both; done
+# moves for those writes (fuse_mtime); §28.1.2's MODIFY measurement (modify).
+for c in burst_media burst_download writers_media writers_download fuse_mtime modify; do look_case "$c" both; done
 if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file"; then
   echo "rt8 look fuse_mtime bypass_unmoved=yes" | tee -a "$look_file"
   echo "::warning::look on API $sdk: a folder's mtime read through the mount did not move for a file made by MediaStore" \
@@ -484,7 +484,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes nonutf8-debug nonutf8-nd 9 10 11 11b 12)
+  mtime-writes modify nonutf8-debug nonutf8-nd 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -504,6 +504,7 @@ declare -A names=(
   [t2-media]="T2 by MediaStore: pauses before or after its stream is opened, by the oracle (review I-4)"
   [t2-download]="T2 by DownloadManager: the server pauses mid-body (up to X+100 ms), by the oracle (review I-4)"
   [mtime-writes]="the files of the folder-mtime measurement (direct, MediaStore, DownloadManager), by the oracle (I-4)"
+  [modify]="64 MiB in 8 KiB writes, one file then two in turn (§28.1.2 measurement), by the oracle"
   [t3]="T3: EICAR written at once and held open, analysed or held within its bound (§25.3.2)"
   [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
   [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"

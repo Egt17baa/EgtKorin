@@ -58,6 +58,9 @@ public final class WriterProvider extends ContentProvider {
     /** How long the positive control's looker may still read the burst's last names after it ends. */
     private static final long LOOKER_DRAIN_MS = 2_000L;
     private static final long SELF_LOOK_PAUSE_MS = 50L;
+    /** §28.1.2: the size of each write of {@code big_writes}, and the largest file it writes. */
+    private static final int BIG_CHUNK = 8 * 1024;
+    private static final long BIG_MAX = 64L * 1024 * 1024;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
@@ -150,6 +153,10 @@ public final class WriterProvider extends ContentProvider {
             case "media_writes":
                 out.putInt("count", mediaWrites(arg, in.getLongArray("pausesMs"), in.getInt("each", 1),
                         in.getBoolean("openFirst")));
+                break;
+            case "big_writes":
+                out.putLong("ms", bigWrites(file(arg), in.getInt("files", 1), in.getLong("bytes"),
+                        in.getInt("chunk", BIG_CHUNK)));
                 break;
             default:
                 throw new IllegalArgumentException("unknown method " + method);
@@ -553,6 +560,35 @@ public final class WriterProvider extends ContentProvider {
         try (OutputStream stream = openStream(item)) {
             stream.write(bytes);
         }
+    }
+
+    /**
+     * Director decisions-7 §28.1.2 (a measurement): [files] files of [bytes] each written into [dir] (made first) in
+     * writes of [chunk] bytes; with two, one write to each in turn. Answers the time taken.
+     */
+    private static long bigWrites(File dir, int files, long bytes, int chunk) throws IOException {
+        if (files < 1 || files > 2 || bytes < 1 || bytes > BIG_MAX || chunk < 1 || chunk > bytes) {
+            throw new IllegalArgumentException("files, bytes or chunk");
+        }
+        mkdirs(dir);
+        byte[] block = new byte[chunk];
+        Arrays.fill(block, (byte) 'k');
+        FileOutputStream[] streams = new FileOutputStream[files];
+        long start = SystemClock.elapsedRealtime();
+        try {
+            for (int f = 0; f < files; f++) {
+                streams[f] = new FileOutputStream(new File(dir, "big-" + files + "-" + f + ".bin"));
+            }
+            for (long done = 0; done < bytes; done += chunk) {
+                int n = (int) Math.min(chunk, bytes - done);
+                for (FileOutputStream stream : streams) stream.write(block, 0, n);
+            }
+        } finally {
+            for (FileOutputStream stream : streams) {
+                if (stream != null) stream.close();
+            }
+        }
+        return SystemClock.elapsedRealtime() - start;
     }
 
     private static void join(List<Thread> threads) throws IOException {

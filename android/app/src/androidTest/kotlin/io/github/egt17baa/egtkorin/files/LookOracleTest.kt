@@ -36,6 +36,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Director decisions-7 §25.4 (close item R16) and §25.5's facts, in EgtKorin's process with the watch as shipped. Each
@@ -58,6 +59,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   MediaStore's stream and by DownloadManager), `writers_media` and `writers_download` (T2 by the same); `fuse_mtime`
  *   measures whether the folder's `mtime`, read through the mount, moves when another way of writing makes a file in
  *   it (what [LookGate.namesSafeAt] reads), logged per write.
+ * - `modify` (director decisions-7 §28.1.2, a measurement): one 64 MiB file in 8 KiB writes, then two written in
+ *   turn; the MODIFY events the looker hears and how long after the writes end the last one arrives.
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
  * host after the instrumentation ended.
@@ -251,6 +254,43 @@ class LookOracleTest {
                             )
                         }
                     }
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Director decisions-7 §28.1.2 (a measurement, no product change): one file of [BIG_BYTES] written in 8 KiB writes,
+     * then two such files written in turn; per round the MODIFY events the looker heard and how long after the writes
+     * ended its last event came (`drain_ms`).
+     */
+    @Test
+    fun modify() =
+        case("modify") { relative ->
+            val looker = looker(relative)
+            try {
+                for (files in 1..2) {
+                    val events = looker.events.get()
+                    val modifies = looker.modifyTotal()
+                    val ms =
+                        call("big_writes", relative) {
+                            putInt("files", files)
+                            putLong("bytes", BIG_BYTES)
+                        }.getLong("ms")
+                    val ended = SystemClock.elapsedRealtime()
+                    runCatching {
+                        E2e.waitUntil("the looker quiet", STEP_TIMEOUT_MS, POLL_MS) {
+                            SystemClock.elapsedRealtime() - looker.lastAtMs >= DRAIN_QUIET_MS
+                        }
+                    }
+                    log(
+                        "rt8 look modify files=$files bytes=$BIG_BYTES write_ms=$ms " +
+                            "events=${looker.events.get() - events} modify=${looker.modifyTotal() - modifies} " +
+                            "drain_ms=${looker.lastAtMs - ended} by_name=${looker.modifyByName()}",
+                    )
                 }
                 settle()
             } finally {
@@ -511,7 +551,10 @@ class LookOracleTest {
                 "ev $relative/$name ${synchronized(kinds) { kinds.joinToString(",") }}\n"
             },
         )
-        log("rt8 look dumped rows=${rows.size} events=${looker.kinds.size}")
+        log(
+            "rt8 look dumped rows=${rows.size} events=${looker.kinds.size} looker_events=${looker.events.get()} " +
+                "looker_modify=${looker.modifyTotal()}",
+        )
     }
 
     /**
@@ -530,11 +573,24 @@ class LookOracleTest {
     ) : FileObserver(dir, CREATE or MODIFY or CLOSE_WRITE) {
         val kinds = ConcurrentHashMap<String, MutableList<String>>()
 
+        /** §28.1.2: every event heard, the MODIFY events by name, and when (elapsed ms) the last one came. */
+        val events = AtomicInteger()
+        private val modifies = ConcurrentHashMap<String, AtomicInteger>()
+
+        @Volatile var lastAtMs = 0L
+
+        fun modifyTotal(): Int = modifies.values.sumOf { it.get() }
+
+        fun modifyByName(): String = modifies.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" }
+
         override fun onEvent(
             event: Int,
             path: String?,
         ) {
             if (path == null) return
+            events.incrementAndGet()
+            lastAtMs = SystemClock.elapsedRealtime()
+            if (event and ALL_EVENTS == MODIFY) modifies.getOrPut(path) { AtomicInteger() }.incrementAndGet()
             val kind =
                 when (event and ALL_EVENTS) {
                     CREATE -> "C"
@@ -650,6 +706,8 @@ class LookOracleTest {
         const val DOWNLOAD_BOUND_MS = 600_000L
         const val MTIME_REPEAT = 3
         const val MTIME_QUIET_EXTRA_MS = 500L
+        const val BIG_BYTES = 64L * 1024 * 1024
+        const val DRAIN_QUIET_MS = 2_000L
         const val NS_PER_S = 1_000_000_000L
         const val EACH = 20
         val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)

@@ -156,6 +156,7 @@ class WritersTest(unittest.TestCase):
 
     def test_the_measurement_cases_are_judged_too(self):
         self.assertEqual(("fuse_mtime", "both"), lr.ORACLE_CASES["mtime-writes"])
+        self.assertEqual(("modify", "both"), lr.ORACLE_CASES["modify"])
 
 
 class NonUtf8Test(unittest.TestCase):

@@ -31,6 +31,7 @@ ORACLE_CASES = {
     "t3": ("never_closed", "both"),
     "self-look": ("self_look", "both"),
     "mtime-writes": ("fuse_mtime", "both"),
+    "modify": ("modify", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
