@@ -83,6 +83,7 @@ internal val FILES_PROTECTING =
         notificationsAllowed = true,
         periodicStamp = FILES_CHECKED,
         clock = FILES_NOW,
+        analyzerVersion = 1,
     )
 
 /** A cursor whose first and last passes were complete, just now. */
@@ -315,106 +316,6 @@ class FilesModuleStateTest {
                 runCurrent()
                 assertEquals(issue, FilesGap.SOME_UNANALYSED, seen.last().gap)
             }
-        }
-
-    // --- Decisions-7 §17 V1: a row backs a positive only at the current analyzer version ---
-
-    private val declaredLimit =
-        storedRow("/s/Download/app.apk", status = FileStatus.PARTIAL).copy(issues = listOf("hash_only_format"))
-
-    @Test
-    fun v1_rows_all_at_the_current_version_back_the_module() =
-        runTest {
-            val seen = follow()
-            rows.value = listOf(storedRow("/s/a.pdf"), declaredLimit)
-            runCurrent()
-            assertEquals(setOf(1), seen.last().positiveVersions)
-            assertNull(seen.last().gap)
-            assertTrue(seen.last().protects)
-            assertEquals(Shield.Protected, homeShield(seen.last()))
-        }
-
-    @Test
-    fun v1_one_positive_row_of_another_analyzer_version_is_a_gap() =
-        runTest {
-            val seen = follow()
-            val olds = listOf(storedRow("/s/a.pdf").copy(analyzerVersion = 0), declaredLimit.copy(analyzerVersion = 2))
-            for (old in olds) {
-                rows.value = listOf(storedRow("/s/b.pdf"), old)
-                runCurrent()
-                assertFalse(old.toString(), seen.last().protects)
-                assertEquals(old.toString(), FilesGap.ANALYZER_UPDATED, seen.last().gap)
-                assertTrue(homeShield(seen.last()) != Shield.Protected)
-            }
-            assertEquals(R.string.files_gap_analyzer_updated, filesGapText(FilesGap.ANALYZER_UPDATED))
-        }
-
-    @Test
-    fun v1_a_current_analyzer_version_that_cannot_be_read_is_a_gap() =
-        runTest {
-            rows.value = listOf(storedRow("/s/a.pdf"))
-            val unknown = follow()
-            version.value = null
-            runCurrent()
-            assertFalse(unknown.last().protects)
-            assertEquals(FilesGap.ANALYZER_UPDATED, unknown.last().gap)
-
-            val failed = follow(sources(versionFlow = flow { throw IOException("engine") }))
-            assertFalse(failed.last().protects)
-            assertEquals(FilesGap.ANALYZER_UPDATED, failed.last().gap)
-        }
-
-    /** A failure row of another version is not touched by V1: it holds the module with its own gap, only. */
-    @Test
-    fun v1_an_old_failure_row_holds_only_its_own_gap() =
-        runTest {
-            val seen = follow()
-            val failures =
-                listOf(
-                    storedRow("/s/b.zip", FileVerdict.UNSCANNED, FileStatus.FAILED)
-                        .copy(analyzerVersion = 0, issues = listOf("engine_unavailable")),
-                    storedRow("/s/c.zip", status = FileStatus.PARTIAL)
-                        .copy(analyzerVersion = 0, issues = listOf("time_limit")),
-                )
-            for (failure in failures) {
-                rows.value = listOf(storedRow("/s/a.pdf"), failure)
-                runCurrent()
-                assertEquals(failure.toString(), setOf(1), seen.last().positiveVersions)
-                assertEquals(failure.toString(), FilesGap.SOME_UNANALYSED, seen.last().gap)
-            }
-        }
-
-    /** Re-review-2 I-1: a version source that fails first (library not loaded) is read again, and the gap ends. */
-    @Test
-    fun v1_a_version_that_fails_first_is_read_again_and_the_gap_ends() =
-        runTest {
-            rows.value = listOf(storedRow("/s/a.pdf"))
-            var failures = 1
-            val seen =
-                follow(
-                    sources(
-                        versionFlow =
-                            flow {
-                                if (failures-- > 0) throw IOException("analyzer version unknown")
-                                emit(1)
-                            },
-                    ),
-                )
-            assertFalse(seen.last().protects)
-            advanceTimeBy(2_000)
-            runCurrent()
-            assertTrue(seen.last().protects)
-        }
-
-    /** Before the version is read nothing is claimed and no gap is shown: the shield is still checking. */
-    @Test
-    fun v1_the_analyzer_version_not_read_yet_is_pending() =
-        runTest {
-            rows.value = listOf(storedRow("/s/a.pdf"))
-            val seen = follow(sources(versionFlow = flow { awaitCancellation() }))
-            assertFalse(seen.last().protects)
-            assertNull(seen.last().gap)
-            assertTrue(seen.last().listPending)
         }
 
     @Test

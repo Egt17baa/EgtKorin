@@ -250,14 +250,15 @@ data class FilesModuleState(
      * broken archive, any code this app does not know) keeps the module partial until the file is analysed complete
      * or gone; it is never acknowledged away. A declared limit alone (`hash_only_format`) does not: the file stays
      * «Análisis parcial», counted in [partial]. Decisions-7 §17 V1: a row that would back a positive
-     * ([positiveVersions]) of another analyzer version, or with the current one unknown, does not either.
+     * ([positiveVersions]) of another analyzer version does not either. Decisions-7 §19.3 4a: an analyzer that cannot
+     * say its version ([analyzerVersion] null once read) is not answering, whatever rows exist.
      */
     private val analysisGap: FilesGap?
         get() =
             when {
                 hashListAt == null -> FilesGap.NO_HASH_LIST
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
-                analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
+                analyzerUnstable || unanswered > 0 || analyzerVersion == null -> FilesGap.ANALYZER_NOT_ANSWERING
                 hashed > 0 || unscanned > 0 || partialFailures > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
                 positiveVersions.any { it != analyzerVersion } -> FilesGap.ANALYZER_UPDATED
                 else -> null

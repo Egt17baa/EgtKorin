@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.files
+
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.FileScanProgress
+import io.github.egt17baa.egtkorin.files.QuarantineUsage
+import io.github.egt17baa.egtkorin.files.WatchCoverage
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.RecordingLog
+import io.github.egt17baa.egtkorin.ui.home.Shield
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+
+/**
+ * The file module and the analyzer's version (decisions-7 §17 V1, §19): a stored result backs a positive only at the
+ * current version; a version that cannot be read is an analyzer not answering.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class FilesModuleVersionTest {
+    private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
+    private val version = MutableStateFlow<Int?>(1)
+    private val log = RecordingLog()
+
+    private fun sources(versionFlow: Flow<Int?> = version) =
+        FilesSources(
+            settings = MutableStateFlow(Settings(filesEnabled = true)),
+            access = MutableStateFlow(true),
+            cursor = MutableStateFlow(FILES_CURSOR),
+            rows = rows,
+            quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
+            watch = MutableStateFlow(WatchMode.REALTIME),
+            stoppedReason = MutableStateFlow(null),
+            coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
+            progress = MutableStateFlow(FileScanProgress.IDLE),
+            fullRunning = MutableStateFlow(false),
+            analyzerUnstable = MutableStateFlow(false),
+            hashListAt = MutableStateFlow(1_700_000_000),
+            canPost = { true },
+            periodicLast = MutableStateFlow(FILES_CHECKED),
+            clock = MutableStateFlow(FILES_NOW),
+            analyzerVersion = versionFlow,
+        )
+
+    private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
+        val seen = mutableListOf<FilesModuleState>()
+        backgroundScope.launch { filesModule(s, MutableSharedFlow(), log).collect { seen += it } }
+        runCurrent()
+        return seen
+    }
+
+    // --- Decisions-7 §17 V1: a row backs a positive only at the current analyzer version ---
+
+    private val declaredLimit =
+        storedRow("/s/Download/app.apk", status = FileStatus.PARTIAL).copy(issues = listOf("hash_only_format"))
+
+    @Test
+    fun v1_rows_all_at_the_current_version_back_the_module() =
+        runTest {
+            val seen = follow()
+            rows.value = listOf(storedRow("/s/a.pdf"), declaredLimit)
+            runCurrent()
+            assertEquals(setOf(1), seen.last().positiveVersions)
+            assertNull(seen.last().gap)
+            assertTrue(seen.last().protects)
+            assertEquals(Shield.Protected, homeShield(seen.last()))
+        }
+
+    @Test
+    fun v1_one_positive_row_of_another_analyzer_version_is_a_gap() =
+        runTest {
+            val seen = follow()
+            val olds = listOf(storedRow("/s/a.pdf").copy(analyzerVersion = 0), declaredLimit.copy(analyzerVersion = 2))
+            for (old in olds) {
+                rows.value = listOf(storedRow("/s/b.pdf"), old)
+                runCurrent()
+                assertFalse(old.toString(), seen.last().protects)
+                assertEquals(old.toString(), FilesGap.ANALYZER_UPDATED, seen.last().gap)
+                assertTrue(homeShield(seen.last()) != Shield.Protected)
+            }
+            assertEquals(R.string.files_gap_analyzer_updated, filesGapText(FilesGap.ANALYZER_UPDATED))
+        }
+
+    /**
+     * Decisions-7 §19.3 4a: an analyzer that cannot say its version is not answering. The module does not protect,
+     * whatever rows exist (none, current ones), with the existing kind and text; `ANALYZER_UPDATED` stays for «version
+     * read, older rows».
+     */
+    @Test
+    fun v1_a_current_analyzer_version_that_cannot_be_read_is_a_gap() =
+        runTest {
+            val unknown = follow()
+            for (stored in listOf(emptyList(), listOf(storedRow("/s/a.pdf")))) {
+                rows.value = stored
+                version.value = null
+                runCurrent()
+                assertFalse(stored.toString(), unknown.last().protects)
+                assertEquals(stored.toString(), FilesGap.ANALYZER_NOT_ANSWERING, unknown.last().gap)
+                version.value = 1
+                runCurrent()
+                assertTrue(stored.toString(), unknown.last().protects)
+            }
+
+            rows.value = emptyList()
+            val failed = follow(sources(versionFlow = flow { throw IOException("engine") }))
+            assertFalse(failed.last().protects)
+            assertEquals(FilesGap.ANALYZER_NOT_ANSWERING, failed.last().gap)
+            assertEquals(R.string.files_gap_analyzer, filesGapText(FilesGap.ANALYZER_NOT_ANSWERING))
+        }
+
+    /** A failure row of another version is not touched by V1: it holds the module with its own gap, only. */
+    @Test
+    fun v1_an_old_failure_row_holds_only_its_own_gap() =
+        runTest {
+            val seen = follow()
+            val failures =
+                listOf(
+                    storedRow("/s/b.zip", FileVerdict.UNSCANNED, FileStatus.FAILED)
+                        .copy(analyzerVersion = 0, issues = listOf("engine_unavailable")),
+                    storedRow("/s/c.zip", status = FileStatus.PARTIAL)
+                        .copy(analyzerVersion = 0, issues = listOf("time_limit")),
+                )
+            for (failure in failures) {
+                rows.value = listOf(storedRow("/s/a.pdf"), failure)
+                runCurrent()
+                assertEquals(failure.toString(), setOf(1), seen.last().positiveVersions)
+                assertEquals(failure.toString(), FilesGap.SOME_UNANALYSED, seen.last().gap)
+            }
+        }
+
+    /** Re-review-2 I-1: a version source that fails first (library not loaded) is read again, and the gap ends. */
+    @Test
+    fun v1_a_version_that_fails_first_is_read_again_and_the_gap_ends() =
+        runTest {
+            rows.value = listOf(storedRow("/s/a.pdf"))
+            var failures = 1
+            val seen =
+                follow(
+                    sources(
+                        versionFlow =
+                            flow {
+                                if (failures-- > 0) throw IOException("analyzer version unknown")
+                                emit(1)
+                            },
+                    ),
+                )
+            assertFalse(seen.last().protects)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertTrue(seen.last().protects)
+        }
+
+    /** Before the version is read nothing is claimed and no gap is shown: the shield is still checking. */
+    @Test
+    fun v1_the_analyzer_version_not_read_yet_is_pending() =
+        runTest {
+            rows.value = listOf(storedRow("/s/a.pdf"))
+            val seen = follow(sources(versionFlow = flow { awaitCancellation() }))
+            assertFalse(seen.last().protects)
+            assertNull(seen.last().gap)
+            assertTrue(seen.last().listPending)
+        }
+}
