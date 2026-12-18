@@ -697,6 +697,9 @@ jobs:
           analyzer_test="$pkg.apps.AnalyzerEndToEndTest"
           files_test="$pkg.files.FileScanEndToEndTest"
           watch_test="$pkg.files.WatchEndToEndTest"
+          # R15: the real-time proof matrix runs in its own step (scripts/realtime_matrix.sh: a fresh boot, a clean
+          # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
+          matrix_test="$pkg.files.RealtimeMatrixTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # The app alerts need POST_NOTIFICATIONS (the tests check it is granted).
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
@@ -1158,7 +1161,7 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test" "$runner" 2>&1 || true)"
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test,$matrix_test" "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
