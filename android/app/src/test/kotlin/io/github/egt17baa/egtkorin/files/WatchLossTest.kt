@@ -173,6 +173,24 @@ class WatchLossTest {
             host.stop()
         }
 
+    /** A recovery that fails (an exception) does not end the loss: it is tried again, and «Tiempo real» comes back. */
+    @Test
+    fun a_recovery_that_failed_is_tried_again() =
+        runTest {
+            host = started()
+            failRoots = 1
+            burst()
+            advanceTimeBy(60_000)
+            runCurrent()
+
+            assertEquals("the failing pass happened", 0, failRoots)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
+
+    /** How many of the next recovery passes fail (their roots cannot be read). */
+    private var failRoots = 0
+
     private fun TestScope.started(): FileWatchHost {
         download = tmp.newFolder("Download")
         val background = backgroundScope.coroutineContext
@@ -193,7 +211,10 @@ class WatchLossTest {
             queue = { path -> true.also { offered += path } },
             recovery = { offers ->
                 RecoveryScan(
-                    roots = { listOf(WatchedRoot(download, 2)) },
+                    roots = {
+                        check(failRoots <= 0 || failRoots-- < 0) { "roots unreadable" }
+                        listOf(WatchedRoot(download, 2))
+                    },
                     results = FakeFileScanDao(Cutter()),
                     restored = FakeRestoredFileDao(Cutter()),
                     queue = offers,

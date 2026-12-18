@@ -189,16 +189,17 @@ class FileWatchHost(
             val result = contained("recovery") { recovery.run() }
             val wait =
                 synchronized(lock) {
-                    val refused = (result?.refused ?: 0) > 0 || refusals != before
+                    // A pass that failed (null) offered nothing for sure: tried again like a refusal, never caught up.
+                    val refused = result == null || result.refused > 0 || refusals != before
                     if (refused) {
                         backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
                         again = true
-                    } else if (result != null) {
+                    } else {
                         backoffMs = 0
                     }
                     // Caught up only when this pass offered everything, nothing was refused meanwhile, and no loss
                     // came after this pass started (review NR3-2, §22.1: it may have listed too early).
-                    if (result != null && !refused && losses == lossesBefore) behindState.value = false
+                    if (!refused && losses == lossesBefore) behindState.value = false
                     if (TestHooks.TRACING) {
                         TestHooks.trace(
                             "rt8 host recovery end result=$result overflows=$losses behind=${behindState.value}",
