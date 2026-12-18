@@ -134,6 +134,7 @@ class MainActivity :
                 { graph.db.fileScans().observe(it) },
                 graph.fileQueue::moveByUser,
                 graph.trackerSignatures::entries,
+                graph.analyzerVersionNow(),
             )
         }
     }

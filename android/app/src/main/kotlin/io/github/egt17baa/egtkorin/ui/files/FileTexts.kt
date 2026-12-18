@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
@@ -16,6 +17,18 @@ import java.io.File
 /** The texts of the Files tab, the file details and the quarantine (spec Plan 5b §5.8; legal opinion 2026-12-11). */
 @Suppress("TooManyFunctions") // One small lookup per text the file screens show.
 object FileTexts {
+    /**
+     * The one decision of what a stored row may say (decisions-7 §17 V1, §19.3 4b): a complete «Sin coincidencias» (an
+     * APK with reasons too: its level is that analysis') of another analyzer version, or with the [version] now
+     * unknown, never says «Sin coincidencias», in the list or on its sheet, by any way in: it waits for a read.
+     */
+    fun pendingAgain(
+        row: FileScanResultEntity,
+        version: Int?,
+    ): Boolean =
+        row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE &&
+            (version == null || row.analyzerVersion != version)
+
     /** What a name that is only hidden characters shows (never the path). */
     private const val NO_NAME = "?"
 

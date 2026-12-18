@@ -190,6 +190,38 @@ class FilesViewModelsTest {
         log,
     )
 
+    /** Decisions-7 §19.3 4b: the sheet follows the analyzer's version; a failing read is unknown, then read again. */
+    @Test
+    fun detail_follows_the_analyzer_version_and_reads_it_again_after_a_failure() =
+        runTest {
+            val row = storedRow("/sdcard/Download/z.txt")
+            var failures = 1
+            val version =
+                flow {
+                    if (failures-- > 0) throw IOException("analyzer version unknown")
+                    emit(2)
+                }
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(
+                        row = { MutableStateFlow(row) },
+                        moveByUser = { _, _ -> null },
+                        analyzerVersion = version,
+                    ),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(row.path)
+            testScheduler.runCurrent()
+            assertNull(vm.state.value.analyzerVersion)
+            assertTrue(FileTexts.pendingAgain(vm.state.value.row!!, vm.state.value.analyzerVersion))
+            testScheduler.advanceUntilIdle()
+            assertEquals(2, vm.state.value.analyzerVersion)
+            assertTrue("version 1 row at version 2", FileTexts.pendingAgain(vm.state.value.row!!, 2))
+            assertFalse(FileTexts.pendingAgain(row, row.analyzerVersion))
+            vm.close()
+        }
+
     @Test
     fun detail_move_calls_move_by_user() =
         runTest {

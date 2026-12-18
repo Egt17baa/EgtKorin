@@ -3,8 +3,11 @@
 package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.retryWhen
 import java.io.IOException
 
 /**
@@ -37,3 +40,20 @@ class AnalyzerVersionReader(
      */
     fun flow(): Flow<Int> = flow { emit(read() ?: throw IOException("analyzer version unknown")) }
 }
+
+/**
+ * A screen's view of [AnalyzerVersionReader.flow] (re-review-2 I-1): while the version cannot be read it is unknown
+ * (null, logged), and it is read again with the 1 s → 60 s backoff until it answers.
+ */
+internal fun Flow<Int?>.unknownWhileFailing(log: (String, Throwable?) -> Unit): Flow<Int?> =
+    retryWhen { e, attempt ->
+        if (e is CancellationException) throw e
+        log("analyzer version unreadable", e)
+        emit(null)
+        delay(minOf(VERSION_RETRY_MAX_MS, VERSION_RETRY_FIRST_MS shl minOf(attempt, VERSION_RETRY_SHIFT).toInt()))
+        true
+    }
+
+private const val VERSION_RETRY_FIRST_MS = 1_000L
+private const val VERSION_RETRY_MAX_MS = 60_000L
+private const val VERSION_RETRY_SHIFT = 6L

@@ -447,7 +447,11 @@ class FilesScreensTest {
                 .copy(apkRisk = "LOW", apkReasons = listOf("OVERLAY"))
         var shown by mutableStateOf(row(pairs.first()))
         rule.setContent {
-            AuroraTheme { FileDetailScreen(FileDetailState(path = shown.path, loaded = true, row = shown)) }
+            AuroraTheme {
+                FileDetailScreen(
+                    FileDetailState(shown.path, loaded = true, row = shown, analyzerVersion = shown.analyzerVersion),
+                )
+            }
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
         for (pair in pairs) {
@@ -456,6 +460,37 @@ class FilesScreensTest {
             val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second))
             rule.assertApkLevelOnlyOnNoMatch(context, pair, context.getString(R.string.files_detail_title), title)
         }
+    }
+
+    /**
+     * Decisions-7 §19.3 4b (re-review-2 m-1): the sheet opened straight on a «Sin coincidencias» of another analyzer
+     * version, or with the version unknown (an alert's tap, a restored back stack), never says «Sin coincidencias» nor
+     * that analysis's APK level: it says the file waits for a read at the current version. The same decision as the
+     * list ([FileTexts.pendingAgain]).
+     */
+    @Test
+    fun the_sheet_of_a_no_match_of_another_version_says_it_waits_for_a_read() {
+        val old = storedRow("/sdcard/Download/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("OVERLAY"))
+        var version by mutableStateOf<Int?>(old.analyzerVersion + 1)
+        rule.setContent {
+            AuroraTheme {
+                FileDetailScreen(FileDetailState(path = old.path, loaded = true, row = old, analyzerVersion = version))
+            }
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pending = context.getString(R.string.files_gap_analyzer_updated)
+        val noMatch = context.getString(R.string.files_verdict_no_match)
+        for (now in listOf(old.analyzerVersion + 1, null)) {
+            version = now
+            rule.waitForIdle()
+            assertEquals("$now", 0, count(noMatch))
+            assertEquals("$now", 0, count(context.getString(R.string.apps_risk_low)))
+            assertEquals("$now", 1, count(pending))
+        }
+        version = old.analyzerVersion
+        rule.waitForIdle()
+        assertEquals(1, count(noMatch, substring = false))
+        assertEquals(0, count(pending))
     }
 
     @Test
@@ -521,7 +556,8 @@ class FilesScreensTest {
                 apkReasons = listOf("OVERLAY", "UNKNOWN_SOURCE"),
                 apkTrackers = listOf("com.example.ads"),
             )
-        rule.setContent { AuroraTheme { FileDetailScreen(FileDetailState(path = apk.path, loaded = true, row = apk)) } }
+        val state = FileDetailState(path = apk.path, loaded = true, row = apk, analyzerVersion = apk.analyzerVersion)
+        rule.setContent { AuroraTheme { FileDetailScreen(state) } }
 
         lazy("Sin coincidencias")
         lazy("APK sin instalar: Riesgo medio")
