@@ -331,7 +331,7 @@ look_file="$out/look.txt"
 # would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
 # whatever came before it.
 declare -A case_s=(
-  [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
+  [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
   [observers]=300
 )
@@ -462,7 +462,7 @@ for config in both file-observer media-store walks; do look_case burst "$config"
 look_case writers both
 # Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager; whether the folder's mtime read through the mount
 # moves for those writes (fuse_mtime); §28.1.2's MODIFY measurement (modify).
-for c in burst_media burst_download writers_media writers_download fuse_mtime modify; do look_case "$c" both; done
+for c in burst_media burst_pending burst_download writers_media writers_download fuse_mtime modify; do look_case "$c" both; done
 if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file"; then
   echo "rt8 look fuse_mtime bypass_unmoved=yes" | tee -a "$look_file"
   echo "::warning::look on API $sdk: a folder's mtime read through the mount did not move for a file made by MediaStore" \
@@ -553,7 +553,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-download t2 t2-media t2-download t3 self-look
+rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
@@ -570,6 +570,7 @@ declare -A names=(
   [8o-walks]="T1 with the walks alone (two periodic checks 2X apart), by the oracle (§25.4)"
   [t2]="T2: writes with pauses (X and X+100 ms included) and two-part writes, by the oracle (§25.4, §27.3)"
   [8o-media]="T1 by MediaStore: 1 000 items inserted and written by its stream, by the oracle (review I-4)"
+  [8o-pending]="T1 by MediaStore with IS_PENDING: 1 000 items inserted pending, written, then published (m-C, §31.4)"
   [8o-download]="T1 by DownloadManager: 50 downloads at once from a loopback server, by the oracle (review I-4)"
   [t2-media]="T2 by MediaStore: pauses before or after its stream is opened, by the oracle (review I-4)"
   [t2-download]="T2 by DownloadManager: the server pauses mid-body (up to X+100 ms), by the oracle (review I-4)"

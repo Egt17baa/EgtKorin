@@ -163,6 +163,32 @@ class WritersTest(unittest.TestCase):
         self.assertEqual(("modify", "both"), lr.ORACLE_CASES["modify"])
 
 
+class PendingTest(unittest.TestCase):
+    """Re-review m-C (decisions-7 §31.4): a MediaStore writer that uses IS_PENDING, as apps normally write through
+    MediaStore (the file is `.pending-…` until published, then renamed), judged by the oracle like the others: a T1
+    row of its own."""
+
+    def test_the_is_pending_burst_is_an_oracle_row_of_t1(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(("burst_pending", "both"), lr.ORACLE_CASES["8o-pending"])
+        self.assertIn("8o-pending", lr.T1_ROWS)
+        script = (root / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("[burst_pending]=", script)
+        self.assertRegex(script, r"for c in [^;]*\bburst_pending\b[^;]*; do look_case \"\$c\" both; done")
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+        self.assertIn("fun burst_pending()", test)
+        self.assertIn('putBoolean("pending", true)', test)
+        writer = (root / "android/e2e-writer/src/io/github/egt17baa/e2ewriter/WriterProvider.java").read_text(
+            encoding="utf-8")
+        self.assertIn('in.getBoolean("pending")', writer)
+
+    def test_a_red_pending_burst_fails_its_row(self):
+        text = all_green().replace(f"look case=burst_pending config=both {GREEN}",
+                                   f"look case=burst_pending config=both {RED}")
+        self.assertEqual("fail", verdicts(text)["8o-pending"].result)
+
+
 class PredictedTest(unittest.TestCase):
     """Director decisions-7 §29.1: each red is marked predicted or not; predicted are t2, t2-media and t2-download at X
     and X+100 ms (every differing file one of those pauses), and self-look. Nothing is demoted: a predicted red is
@@ -423,6 +449,7 @@ class BudgetGuardRunTest(unittest.TestCase):
         self.assertEqual(300, budgets["LookOracleTest#isdir"])
         self.assertEqual(2100, budgets["LookOracleTest#burst"])
         self.assertEqual(1200, budgets["LookOracleTest#writers"])
+        self.assertEqual(1800, budgets["LookOracleTest#burst_pending"])
         self.assertEqual(300, budgets["SharedObserverFactTest"])
         self.assertEqual(600, budgets["LookOracleTest#nonutf8"])
         self.assertNotIn("reason=budget", out["look.txt"])

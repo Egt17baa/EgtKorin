@@ -56,7 +56,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
  * - Review I-4, other ways of writing, judged by the same oracle: `burst_media` and `burst_download` (T1 by
- *   MediaStore's stream and by DownloadManager), `writers_media` and `writers_download` (T2 by the same); `fuse_mtime`
+ *   MediaStore's stream and by DownloadManager; `burst_pending` by MediaStore with IS_PENDING, re-review m-C),
+ *   `writers_media` and `writers_download` (T2 by the same); `fuse_mtime`
  *   measures whether the folder's `mtime`, read through the mount, moves when another way of writing makes a file in
  *   it (what [LookGate.namesSafeAt] reads), logged per write.
  * - `modify` (director decisions-7 §28.1.2, a measurement): one 64 MiB file in 8 KiB writes, then two written in
@@ -136,6 +137,29 @@ class LookOracleTest {
             try {
                 val ms = call("media_burst", relative) { putInt("count", MEDIA_BURST) }.getLong("ms")
                 log("rt8 look burst_media_written ms=$ms count=$MEDIA_BURST")
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Director decisions-7 §31.4 (re-review m-C), T1 by MediaStore as apps normally write through it: [MEDIA_BURST]
+     * items inserted with IS_PENDING (a hidden `.pending-…` file), written by its stream, then published (renamed).
+     */
+    @Test
+    fun burst_pending() =
+        case("burst_pending") { relative ->
+            val looker = looker(relative)
+            try {
+                val ms =
+                    call("media_burst", relative) {
+                        putInt("count", MEDIA_BURST)
+                        putString("prefix", "pm")
+                        putBoolean("pending", true)
+                    }.getLong("ms")
+                log("rt8 look burst_pending_written ms=$ms count=$MEDIA_BURST")
                 settle()
             } finally {
                 looker.stopWatching()

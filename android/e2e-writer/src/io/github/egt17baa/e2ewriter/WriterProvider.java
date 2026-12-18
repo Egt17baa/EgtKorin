@@ -149,7 +149,8 @@ public final class WriterProvider extends ContentProvider {
                 mediaRow(file(arg), out);
                 break;
             case "media_burst":
-                out.putLong("ms", mediaBurst(arg, in.getInt("count"), in.getString("prefix", "m")));
+                out.putLong("ms", mediaBurst(arg, in.getInt("count"), in.getString("prefix", "m"),
+                        in.getBoolean("pending")));
                 break;
             case "media_writes":
                 out.putInt("count", mediaWrites(arg, in.getLongArray("pausesMs"), in.getInt("each", 1),
@@ -491,16 +492,26 @@ public final class WriterProvider extends ContentProvider {
      * Review I-4 of the look round: [count] text files inserted one after another through MediaStore's Downloads into
      * [relative] (a folder under Download, made first) as {@code <prefix>-<i>.txt}, each published at once (no
      * IS_PENDING) and written by the stream MediaStore opens; the time taken. The files are created and written by
-     * MediaStore, not through this app's own view of the mount.
+     * MediaStore, not through this app's own view of the mount. With [pending] (director decisions-7 §31.4, re-review
+     * m-C), as apps normally write through MediaStore: each item inserted with IS_PENDING (its file a hidden
+     * {@code .pending-…} name), written, then published (IS_PENDING 0, which gives the file its name).
      */
-    private long mediaBurst(String relative, int count, String prefix) throws IOException {
+    private long mediaBurst(String relative, int count, String prefix, boolean pending) throws IOException {
         if (count < 1) throw new IllegalArgumentException("count: " + count);
         if (!prefix.matches("[A-Za-z0-9]+")) throw new IllegalArgumentException("prefix: " + prefix);
         mkdirs(file(relative));
         long start = SystemClock.elapsedRealtime();
         for (int i = 0; i < count; i++) {
             String name = String.format(java.util.Locale.ROOT, "%s-%05d.txt", prefix, i);
-            mediaWrite(mediaInsert(relative, name), content(new File(name), false));
+            Uri item = pending ? mediaInsertPending(relative, name) : mediaInsert(relative, name);
+            mediaWrite(item, content(new File(name), false));
+            if (pending) {
+                ContentValues published = new ContentValues();
+                published.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (getContext().getContentResolver().update(item, published, null, null) != 1) {
+                    throw new IOException("MediaStore publish refused: " + name);
+                }
+            }
         }
         return SystemClock.elapsedRealtime() - start;
     }
@@ -546,6 +557,19 @@ public final class WriterProvider extends ContentProvider {
         join(threads);
         if (!failed.isEmpty()) throw failed.get(0);
         return threads.size();
+    }
+
+    /** A pending Downloads item named [name] under [relative] (re-review m-C): MediaStore creates its hidden file. */
+    private Uri mediaInsertPending(String relative, String name) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative + "/");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri item = getContext().getContentResolver().insert(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+        if (item == null) throw new IOException("MediaStore insert refused: " + name);
+        return item;
     }
 
     /** A published Downloads item named [name] under [relative]: MediaStore creates its file, empty. */

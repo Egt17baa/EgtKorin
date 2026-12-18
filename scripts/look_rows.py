@@ -33,6 +33,7 @@ ORACLE_CASES = {
     "8o-ms": ("burst", "media-store"),
     "8o-walks": ("burst", "walks"),
     "8o-media": ("burst_media", "both"),
+    "8o-pending": ("burst_pending", "both"),
     "8o-download": ("burst_download", "both"),
     "t2": ("writers", "both"),
     "t2-media": ("writers_media", "both"),
@@ -46,7 +47,7 @@ ORACLE_CASES = {
 # counts only when the case's own line says the file is held (`held=yes`).
 MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
-T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-download")
+T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
 # §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
 # where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
 # `me<ms>-i`; downloads `p<ms>-i`.
