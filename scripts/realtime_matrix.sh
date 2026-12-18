@@ -457,17 +457,19 @@ observer_started() {
   n="$(wc -l <<<"$ms" | tr -d ' ')"
   echo "rt8 look observer_started case=$1 config=$2 n=$n max_ms=$(tail -n 1 <<<"$ms")" | tee -a "$look_file"
 }
-# arrivals CASE CONFIG TRACE (§40.1, a fact, not judged): how many events EgtKorin called an arrival one file cannot
-# explain or an event on a doubted name (`rt8 arrival unexplained`), and how many first looks found the stored row's own
-# file (`rt8 scan arrival-of-stored-file`), in the case. Each costs a recovery; in a case with no twin, more than 0 is a
-# false loss and goes to the director.
+# arrivals CASE CONFIG TRACE (§40.1; §41.2 m-4: judged by look_rows.py's row `arrivals`): how many events EgtKorin
+# called an arrival one file cannot explain or an event on a doubted name (`rt8 arrival unexplained`), and how many
+# first looks found the stored row's own file (`rt8 scan arrival-of-stored-file`), in the case. Each costs a recovery; every look case run here has no twin
+# (the non-UTF-8 case, the one with a twin, does not come through look_case), so more than 0 is a false loss: red, and
+# it goes to the director.
 arrivals() {
   echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$(grep -c 'rt8 arrival unexplained' "$3" || true)" \
     "stored_file=$(grep -c 'rt8 scan arrival-of-stored-file' "$3" || true)" | tee -a "$look_file"
 }
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
-# write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open, follow, attributes), a recovery's `rt8 rs
+# write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open (the queue's and, §41.2 m-5, the pending paths'
+# sniff), follow, attributes), a recovery's `rt8 rs
 # row|norow|nostat`, and the scans (`rt8 scan`, opened or not, read or unchanged). One lookup may trace more than one
 # line; the row passes only at 0. And whether its CREATE (bit 0x100) was heard: without it the gate was not tested.
 # look_rows.py's row `held-empty` reads the line.
@@ -631,9 +633,10 @@ observers_fact
 # the debug build's CheckJNI abort is the platform's, §38.2); EgtKorin's pid before and after, any `JNI DETECTED ERROR`,
 # how many `rt8 rs unread` lines name the folder (`unread=`), the trace's lines for the folder (`rt8 ev`, `deb gone`,
 # `host recovery`; §40.1: `rt8 arrival unexplained|settled` and `rt8 scan arrival-of-stored-file`, which rule saw the
-# twin). §40.1: the test judges the twin there first, made after and deleted while the unreadable file exists.
+# twin). §40.1: the test judges the twin there first, made after and deleted while the unreadable file exists. §41.1:
+# `twin_first_by=` says whether a §40 rule or a listing saw the twin first in the twin-first folder.
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni left unread
+  local text trace dir pid_before pid_after jni left unread by first
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
@@ -653,7 +656,20 @@ nonutf8_probe() {
   dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
   unread=0
   if [ -n "$dir" ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
+  # §41.1: who saw the twin first in the twin-first folder (<dir>/tw), by the trace's order: a §40 rule (`rule`) or a
+  # listing (`listing`); `none`: neither. Only the first line counts: once a listing doubted the name, every event on
+  # it traces `rt8 arrival unexplained` too.
+  by=none
+  if [ -n "$dir" ]; then
+    first="$({ grep -F "$dir/tw" "$trace" || true; } \
+      | { grep -m 1 -oE 'rt8 (scan arrival-of-stored-file|arrival unexplained|rs unread|watch unread)' || true; })"
+    case "$first" in
+      *arrival*) by=rule ;;
+      *unread*) by=listing ;;
+    esac
+  fi
   echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni unread=$unread" \
+    "twin_first_by=$by" \
     "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
     "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
@@ -705,7 +721,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify dropper-late dropper-append held-empty nonutf8-nd observers observers-paths
-  premise-direct premise-media premise-pending premise-download stuck-watched 9 10 11 11b 12)
+  premise-direct premise-media premise-pending premise-download arrivals stuck-watched 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -735,6 +751,7 @@ declare -A names=(
   [nonutf8-nd]="a non-UTF-8 file name in a watched folder, the build made not debuggable: same pid, no JNI error, unread and never «Tiempo real» while it exists, also after a full pass and with a clean twin there first, made after and deleted (§26.3, §38.2, §40.1)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
   [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
+  [arrivals]="arrivals EgtKorin called unexplained in the look cases with no twin: 0 in each (a false loss otherwise; §40.1, §41.2)"
   [premise-direct]="closes whose look read bytes with no MODIFY and no gap: 0, direct writes (T2's case; §35.1)"
   [premise-media]="the same, MediaStore writes (T2 by MediaStore; §35.1)"
   [premise-pending]="the same, MediaStore with IS_PENDING (T1's pending case; §35.1)"

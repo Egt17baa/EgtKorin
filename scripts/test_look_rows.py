@@ -4,6 +4,7 @@
 """Tests for look_rows.py (review I-2): every case of the look phase becomes a matrix row that can fail the job; a case
 that did not run, a red oracle, a JUnit failure or a dead process is a failed row, never a pass."""
 import sys
+import re
 import unittest
 from pathlib import Path
 
@@ -16,10 +17,11 @@ PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven
 UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
 OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
              "after_stop_first={h} fresh=yes")
-NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 crashed=no junit=ok "
-           "checkjni=1/1")
+NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 twin_first_by=rule "
+           "crashed=no junit=ok checkjni=1/1")
 JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078002ddbbadfb400780074 alive=yes "
-          "twin_first=written shown_before_first=yes shown_twin_first=no "
+          "twin_first=written first_triggers=file-observer grace_first_ms=12000 shown_before_first=yes "
+          "shown_twin_first=no "
           "shown_before=yes grace_ms=6000 shown_watch=no twin=written shown_twin_after=no shown_twin=no "
           "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=no shown_full=no "
           "pid_end=411")
@@ -47,6 +49,8 @@ def all_green():
         lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
                      "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append(HELD_EMPTY)
+    lines.append("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0")
+    lines.append("rt8 look arrivals case=held_empty config=both unexplained_events=0 stored_file=0")
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(JUDGED)
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -528,6 +532,56 @@ class NonUtf8Test(unittest.TestCase):
         for key in ("shown_twin_first", "shown_twin_after", "shown_twin_deleted"):
             self.assertIn(key, r.reason)
 
+    def test_the_twin_first_grace_is_4x_and_an_older_grace_is_not_judged_green(self):
+        """§41.1: rule (b) acts at the close + the debounce's two quiet times + the queue, so the twin-first phase
+        judges from 4X (12 s) after the write, not 2X. A line with a shorter grace, or none, is red."""
+        import re
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+        self.assertRegex(test, r"const val NONUTF8_TWIN_FIRST_GRACE_MS = LookGate\.X_MS \* 4\n")
+        first = test[test.index("    private fun twinFirst("):]
+        first = first[:first.index("\n    }\n")]
+        steps = [first.index(step) for step in (
+            "val said = writeNonUtf8(tw)", "SystemClock.sleep(NONUTF8_TWIN_FIRST_GRACE_MS)",
+            "shown.since()\n            SystemClock.sleep(NONUTF8_JUDGE_MS)", "val twinFirst = shown.since()")]
+        self.assertEqual(sorted(steps), steps)
+        self.assertNotIn("SystemClock.sleep(NONUTF8_GRACE_MS)", first)
+        self.assertIn("grace_first_ms=$NONUTF8_TWIN_FIRST_GRACE_MS", test)
+        x_ms = int(re.search(r"const val X_MS = ([0-9_]+)L?", (root / "android/app/src/main/kotlin/io/github/egt17baa/"
+                                                                "egtkorin/files/LookGate.kt").read_text(encoding="utf-8"))
+                   .group(1).replace("_", ""))
+        self.assertIn(f"grace_first_ms={4 * x_ms} ", JUDGED)
+        for bad in (JUDGED.replace("grace_first_ms=12000", "grace_first_ms=6000"),
+                    JUDGED.replace("grace_first_ms=12000 ", "")):
+            r = self._nd(all_green().replace(JUDGED, bad))
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn("grace_first_ms", r.reason)
+
+    def test_twin_first_is_green_only_when_a_rule_saw_the_twin_before_any_listing(self):
+        """§41.1: green needs the rule's own line for the twin's folder (`rt8 scan arrival-of-stored-file` or
+        `rt8 arrival unexplained`), first. A listing that got there first, or no line at all, is the row's own value
+        and red: it comes to the director and is not a product failure by itself."""
+        for by in ("listing", "none"):
+            r = self._nd(all_green().replace(self.ND, self.ND.replace("twin_first_by=rule", f"twin_first_by={by}")))
+            self.assertEqual("fail", r.result, by)
+            self.assertIn(f"twin_first_by={by}", r.reason)
+        r = self._nd(all_green().replace(self.ND, self.ND.replace("twin_first_by=rule ", "")))
+        self.assertEqual("fail", r.result)
+        self.assertIn("twin_first_by=None", r.reason)
+
+    def test_the_twin_first_phase_runs_with_the_mediastore_trigger_off(self):
+        """§41.1: so that a listing cannot get there first, the phase runs with the FileObserver trigger only; the
+        watch has both again for the phases after it."""
+        test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
+                "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
+        body = test[test.index("    fun nonutf8() ="):test.index("    private fun twinAfter(")]
+        order = [body.index(step) for step in (
+            'startWatch("file-observer")', "val first = twinFirst(dir, state, shown)", "startWatch(TRIGGERS_BOTH)",
+            "val before = claimShown(state)", "val said = writeNonUtf8(dir)")]
+        self.assertEqual(sorted(order), order)
+        self.assertIn("first_triggers=file-observer", body)
+
     def test_the_test_judges_the_twin_from_the_moments_the_director_set(self):
         """§40.1, read in the instrumented test: the twin-first window opens at the unreadable file's write (the
         grace discarded), the twin-after window at the twin's creation and the deleted window at its deletion, with no
@@ -555,7 +609,8 @@ class NonUtf8Test(unittest.TestCase):
         first = body[body.index("    private fun twinFirst("):]
         self.assertLess(body.index("val full = runBlocking"), body.index("    private fun twinFirst("))
         steps = [first.index(step) for step in (
-            "val before = claimShown(state)", "val said = writeNonUtf8(tw)", "SystemClock.sleep(NONUTF8_GRACE_MS)",
+            "val before = claimShown(state)", "val said = writeNonUtf8(tw)",
+            "SystemClock.sleep(NONUTF8_TWIN_FIRST_GRACE_MS)",
             "shown.since()\n            SystemClock.sleep(NONUTF8_JUDGE_MS)", "val twinFirst = shown.since()")]
         self.assertEqual(sorted(steps), steps)
         self.assertNotIn("periodicFileCheck", first)
@@ -1144,8 +1199,99 @@ class NonUtf8PidTest(unittest.TestCase):
             look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
         line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
         self.assertIn("pid_before=411 pid_after=411 ", line)
+        self.assertIn(" twin_first_by=none ", line)
         # §38.2: the `rt8 rs unread` lines that name the case's folder, counted (not another folder's).
         self.assertIn(" unread=2 ", line)
+
+
+class TwinFirstByTest(unittest.TestCase):
+    """§41.1: the script says who saw the twin first in the twin-first folder (`<dir>/tw`), from the trace's order:
+    a §40 rule (`rt8 scan arrival-of-stored-file`, `rt8 arrival unexplained`) or a listing (`rt8 rs unread`,
+    `rt8 watch unread`). After a listing doubted the name every event traces `rt8 arrival unexplained` too, so only the
+    first line counts."""
+
+    D = "Download/egtkorin-look-nonutf8-7"
+    P = "12-18 14:22:0{s}.000   411   431 I EgtKorinE2E: "
+
+    def _by(self, lines):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            logcat = Path(d) / "logcat.txt"
+            head = (self.P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={self.D}\n"
+                    + self.P.format(s=0) + "rt8 look nonutf8 pid=411 debuggable=false\n")
+            tail = self.P.format(s=9) + "rt8 look nonutf8 shell=written alive=yes pid_end=411\n"
+            logcat.write_text(head + "".join(self.P.format(s=i + 1) + ln + "\n" for i, ln in enumerate(lines)) + tail,
+                              encoding="utf-8")
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            nd = Path(d) / "nd.apk"
+            nd.write_bytes(b"")
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out",
+                            str(nd)], env=env, capture_output=True, text=True, timeout=120, check=False)
+            look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
+        line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
+        return re.search(r" twin_first_by=(\S+)", line).group(1)
+
+    def test_who_saw_the_twin_first(self):
+        tw = f"/storage/emulated/0/{self.D}/tw"
+        rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
+        rule_a = f"rt8 arrival unexplained seen=CREATED path={tw}/x"
+        listed = f"rt8 rs unread type=DUPLICATE path={tw}/x"
+        walked = f"rt8 watch unread dir={tw}"
+        self.assertEqual("rule", self._by([rule_b, listed]))
+        self.assertEqual("rule", self._by([rule_a, walked]))
+        self.assertEqual("listing", self._by([listed, rule_a]))
+        self.assertEqual("listing", self._by([walked, rule_b]))
+        self.assertEqual("none", self._by([]))
+        # Another folder's lines (the watched folder itself, the stage below it) say nothing of the twin-first one.
+        other = f"/storage/emulated/0/{self.D}"
+        self.assertEqual("none", self._by([f"rt8 rs unread type=GONE path={other}/x",
+                                           f"rt8 arrival unexplained seen=CREATED path={other}/stage/deep/tw/x"]))
+
+
+class ArrivalsRowTest(unittest.TestCase):
+    """§41.2 m-4: every look case with no twin logs how many arrivals EgtKorin called unexplained (each costs a
+    recovery and «Tiempo real» for its pass). A count above 0 there is a false loss: red, and it comes to the
+    director."""
+
+    LINE = "rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0"
+
+    def test_no_unexplained_arrival_in_any_case_passes(self):
+        self.assertIn("arrivals", lr.ROW_IDS)
+        self.assertEqual("pass", verdicts(all_green())["arrivals"].result)
+
+    def test_a_count_above_0_in_a_case_with_no_twin_is_red_and_names_the_case(self):
+        for bad in (self.LINE.replace("unexplained_events=0", "unexplained_events=3"),
+                    self.LINE.replace("stored_file=0", "stored_file=1")):
+            r = verdicts(all_green().replace(self.LINE, bad))["arrivals"]
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn("writers/both", r.reason)
+            self.assertNotIn("held_empty", r.reason)
+
+    def test_no_line_at_all_is_not_run(self):
+        text = "\n".join(ln for ln in all_green().splitlines() if not ln.startswith("rt8 look arrivals ")) + "\n"
+        r = verdicts(text)["arrivals"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+
+    def test_a_count_that_is_not_a_number_is_red(self):
+        r = verdicts(all_green().replace(self.LINE, self.LINE.replace("stored_file=0", "stored_file=")))["arrivals"]
+        self.assertEqual("fail", r.result)
+
+    def test_the_twin_case_logs_no_such_line(self):
+        """The non-UTF-8 case is the one with a twin: it does not go through look_case, so it has no arrivals line."""
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        probe = script[script.index("\nnonutf8_probe() {"):]
+        probe = probe[:probe.index("\n}\n")]
+        self.assertNotIn("arrivals ", probe)
+        case = script[script.index("\nlook_case() {"):]
+        self.assertIn('\n  arrivals "$1" "$2" "$trace"\n', case[:case.index("\n}\n")])
 
 
 class FreshRowsTest(unittest.TestCase):

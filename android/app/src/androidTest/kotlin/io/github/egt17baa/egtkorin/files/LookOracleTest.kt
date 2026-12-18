@@ -580,7 +580,7 @@ class LookOracleTest {
      * ([ShownLog]), not a poll:
      * - **the twin there first** (`shown_twin_first`, [twinFirst]): a clean file named like the mangled name, stored
      *   and under «Tiempo real» (`twin_first`, `shown_before_first`), then the unreadable file written; judged from
-     *   that write on, after [NONUTF8_GRACE_MS] (2X);
+     *   that write on, after [NONUTF8_TWIN_FIRST_GRACE_MS] (4X, §41.1), with the FileObserver trigger only;
      * - in the watch, no twin (`shown_watch`), from [NONUTF8_GRACE_MS] after the write; `shown_before` says the claim
      *   was shown before it;
      * - **the twin made after** (`shown_twin_after`): judged from the twin's creation on; then after the 15-minute
@@ -600,7 +600,13 @@ class LookOracleTest {
             val state = home()
             val shown = ShownLog(state)
             try {
+                // §41.1: the twin-first phase with the FileObserver trigger only, so that no MediaStore recovery lists
+                // the folder before a §40 rule can act; then both triggers again, as the case was asked for.
+                startWatch("file-observer")
+                E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                 val first = twinFirst(dir, state, shown)
+                startWatch(TRIGGERS_BOTH)
+                E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                 val before = claimShown(state)
                 val said = writeNonUtf8(dir)
                 // The watch's grace (its event, the debounce, X): what the claim says before it is not judged.
@@ -615,7 +621,8 @@ class LookOracleTest {
                 log(
                     "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
                         "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
-                        "twin_first=${first.twin} shown_before_first=${yesNo(first.before)} " +
+                        "twin_first=${first.twin} first_triggers=file-observer " +
+                        "grace_first_ms=$NONUTF8_TWIN_FIRST_GRACE_MS shown_before_first=${yesNo(first.before)} " +
                         "shown_twin_first=${yesNo(first.shown)} " +
                         "shown_before=${yesNo(before)} grace_ms=$NONUTF8_GRACE_MS shown_watch=${yesNo(watch)} " +
                         "$twin " +
@@ -684,9 +691,11 @@ class LookOracleTest {
      * mangled name is learned where nothing watches ([dir]'s `stage/deep`, below the watch's depth); a folder with a
      * clean file of that name is made there and moved into [dir], so the watch hands the file on without having heard
      * its `CREATE`; once its row is stored and «Tiempo real» shown, the shell writes the unreadable file beside it.
-     * Judged from that write on, after [NONUTF8_GRACE_MS]. Everything is removed afterwards (the next phases need the
-     * claim back). `twin_first`: `written`, or `none` (the shell cannot write such a name here: nothing to judge),
-     * `move_failed`, `not_watched`, `no_row`.
+     * Judged from that write on, after [NONUTF8_TWIN_FIRST_GRACE_MS]: rule (b) acts at the file's close + the
+     * debounce's two quiet times + the queue (§41.1), and until then «Tiempo real» may be shown, as for any file inside
+     * its debounce. The script requires the rule's own trace line for this folder. Everything is removed afterwards
+     * (the next phases need the claim back). `twin_first`: `written`, or `none` (the shell cannot write such a name
+     * here: nothing to judge), `move_failed`, `not_watched`, `no_row`.
      */
     @Suppress("ReturnCount") // Each step of the setup that fails says which one, and nothing is judged.
     private fun twinFirst(
@@ -719,7 +728,7 @@ class LookOracleTest {
             val before = claimShown(state)
             shown.since()
             val said = writeNonUtf8(tw)
-            SystemClock.sleep(NONUTF8_GRACE_MS)
+            SystemClock.sleep(NONUTF8_TWIN_FIRST_GRACE_MS)
             shown.since()
             SystemClock.sleep(NONUTF8_JUDGE_MS)
             val twinFirst = shown.since()
@@ -1216,6 +1225,12 @@ class LookOracleTest {
 
         /** §38.2: the watch's grace after the name is written (its event, the debounce, X), not judged. */
         const val NONUTF8_GRACE_MS = LookGate.X_MS * 2
+
+        /**
+         * §41.1: the twin-first phase's grace after the write. Rule (b) acts at the close + the debounce's two quiet
+         * times (2X) + the queue; 4X leaves the queue 2X.
+         */
+        const val NONUTF8_TWIN_FIRST_GRACE_MS = LookGate.X_MS * 4
 
         /** §38.2: how long the claim is waited for before the name is written. */
         const val NONUTF8_CLAIM_MS = 120_000L

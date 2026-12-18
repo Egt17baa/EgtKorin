@@ -78,11 +78,15 @@ _PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
 # §38.2: the debug build's probe left the matrix (its CheckJNI abort is the platform's); the not-debuggable build is
 # judged: alive, and while the name exists unread (>= 1) and «Tiempo real» never shown.
 NONUTF8_ROWS = {"nonutf8-nd": "not-debuggable"}
+# §41.1: the twin-first phase's grace after the write, 4X (X = 3 s).
+TWIN_FIRST_GRACE_MS = 12_000
 OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
 # §35.1: the premise «a write raises MODIFY» per way of writing, read from the case that writes that way.
 PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "premise-pending": "burst_pending",
                 "premise-download": "writers_download"}
-ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS, *PREMISE_ROWS)
+# §41.2 m-4: the arrivals EgtKorin called unexplained in the look cases with no twin (all but the non-UTF-8 one).
+ARRIVAL_ROWS = ("arrivals",)
+ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS, *PREMISE_ROWS, *ARRIVAL_ROWS)
 
 
 @dataclass
@@ -249,8 +253,9 @@ def _nonutf8(text, build):
 def _nonutf8_unread(text, build, probe):
     """§38.2 (R-108): where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
     never shown while it exists: in the watch, after a manual full pass (which must not end complete) and with a clean
-    file named like the mangled one. §40.1, the twin: there first (judged from the unreadable file's write on, after
-    the 2X grace; the twin stored and the claim shown before, else not judged), made after (from its creation on, and
+    file named like the mangled one. §40.1, §41.1, the twin: there first (judged from the unreadable file's write on,
+    after the 4X grace; the twin stored and the claim shown before, else not judged; and a §40 rule saw it before any
+    listing, `twin_first_by=rule` in the probe's line), made after (from its creation on, and
     after the 15-minute check) and deleted while the unreadable file exists (one entry left). Where the shell could
     not write the name (36 and later), nothing to judge."""
     lines = [ln for ln in _lines(text, f"build={build} rt8 look nonutf8 shell=")]
@@ -260,6 +265,14 @@ def _nonutf8_unread(text, build, probe):
     if _field("shell", judged) != "written":
         return True, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
     problems = []
+    # §41.1: rule (b) acts at the close + the debounce's two quiet times + the queue: judged from 4X after the write.
+    grace = _field("grace_first_ms", judged)
+    if not (grace and grace.isdigit() and int(grace) >= TWIN_FIRST_GRACE_MS):
+        problems.append(f"not judged: grace_first_ms={grace}, below {TWIN_FIRST_GRACE_MS}")
+    # §41.1: green needs the rule's own line for the twin's folder, before any listing of it.
+    if _field("twin_first", judged) == "written" and _field("twin_first_by", probe) != "rule":
+        problems.append(f"twin_first_by={_field('twin_first_by', probe)}: no §40 rule saw the twin before a listing "
+                        "(to the director; not a product failure by itself)")
     for key in ("shown_before", "shown_before_first"):
         if _field(key, judged) != "yes":
             problems.append(f"not judged: «Tiempo real» not shown before the name was written ({key}="
@@ -310,6 +323,24 @@ def _premise(text, case):
     if broken == "0":
         return True, ""
     return False, f"premise broken: {broken} closes of {case} read bytes with no MODIFY and no gap (§35.1)"
+
+
+def _arrivals(text):
+    """Director decisions-7 §41.2 m-4: (passed, reason). Every look case with no twin logs how many events EgtKorin
+    called an arrival one file cannot explain (`unexplained_events`) and how many first looks found the stored row's
+    own file (`stored_file`). With no twin each is a false loss (a recovery, and «Tiempo real» off for its pass): any
+    count that is not 0 is red and names its case."""
+    lines = _lines(text, "rt8 look arrivals case=")
+    if not lines:
+        return False, "not run: no arrivals line"
+    bad = []
+    for ln in lines:
+        events, stored = _field("unexplained_events", ln), _field("stored_file", ln)
+        if events != "0" or stored != "0":
+            bad.append(f"{_field('case', ln)}/{_field('config', ln)} unexplained_events={events} stored_file={stored}")
+    if bad:
+        return False, "unexplained arrivals in a case with no twin (§40.1 rule 1, a false loss): " + "; ".join(bad)
+    return True, ""
 
 
 def _diff_all(text, case, config):
@@ -366,6 +397,8 @@ def judge(text):
         out[rid] = _nonutf8(text, build)
     for rid, case in PREMISE_ROWS.items():
         out[rid] = _premise(text, case)
+    for rid in ARRIVAL_ROWS:
+        out[rid] = _arrivals(text)
     rows = [
         Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
         for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS if r not in OBSERVER_ROWS)
