@@ -249,7 +249,7 @@ uno de ellos no se ve; no se presenta como «analizado por dentro».
 | RAC-M7 | Minor — `ui/settings/SettingsScreen.kt:49,88`: el texto de CRY-013 (DNS de salida en claro y «DNS privado: Automático») está solo en Ajustes; falta en el primer arranque del filtro, como pide A-I7. Los textos nuevos necesitan al abogado. La primera `v*` sigue bloqueada por `CRY-013` en `docs/release-gate.toml` hasta que esté | review-andc.md M7 | Plan 6 (texto del primer arranque, con CRY-013) |
 | RCI3-M1 | Minor — `scripts/plan_publish.py` (`stamp`, `check_sources`), `scripts/publish_lists.py` (paso 3), `.github/workflows/lists.yml` («previous manifest»): `build.out` está atado al manifiesto firmado por su línea `manifest-sha256`, pero no está firmado. Quien tenga escritura en el repositorio puede subir un `build.out` con la cabecera correcta y recuentos bajos (`entries=0`) y la siguiente ejecución dejaría pasar el desplome de una fuente. Ese permiso ya da control de los flujos de trabajo (puede cambiar `lists.yml`), así que no abre una vía nueva, pero sí mete un dato sin firmar en un control de publicación. Arreglo: que el trabajo `sign` firme también `build.out` (o su sha256) y «previous manifest» lo verifique, o que `korin` meta los recuentos por fuente en el manifiesto firmado. Documentado en `docs/claves.md` §1.6 punto 4 | rereview-ci-lane-3.md m1 (re-revisión 3 del carril de CI) | Plan 6 (con REN-M4) |
 
-## 9. Límites declarados del tiempo real (decisiones-7 §33.1, §35.1)
+## 9. Límites declarados del tiempo real (decisiones-7 §33.1, §35.1, §36)
 
 **Límite declarado (RT-L1, residuo de MODIFY):** el tiempo real decide cuándo mira un archivo por los avisos del
 núcleo (`CREATE`, `MODIFY`, el cierre). Escribir a través de una proyección de memoria compartida (`mmap`) no da
@@ -263,6 +263,14 @@ vigilancia escuchando sin hueco está vacío según el núcleo y nadie lo mira: 
 las recuperaciones, ni la comprobación de cada 15 minutos. La pasada completa semanal o manual lo mira una vez por
 pasada; esa mirada puede dejarlo atascado a 0 bytes si la app que lo escribe lo hace después (R-106). Va con los
 demás límites al titular en el cierre.
+
+**Límite declarado (RT-L2b, nombres «sin confirmar» de más):** tras un hueco, cada nombre «sin escribir» pasa a «sin
+confirmar» y la vigilancia se muestra atrasada hasta que la comprobación de cada 15 minutos lo mira (decisiones-7
+§35.2). Esa memoria guarda 4 096 nombres. Pasado ese número, el más antiguo sale (se cuenta y se registra), vuelve a
+ser un archivo cualquiera, deja de contar para «atrasada» y la siguiente recuperación que no es la de 15 minutos lo
+mira: una mirada más, acotada, que puede dejarlo atascado a 0 bytes si la app que lo escribe lo hace después (R-106).
+Es la misma clase que la salida de la memoria de nombres «sin escribir» (decisiones-7 §36.4 m-2). Va con los demás
+límites al titular en el cierre.
 
 **Límite declarado (RT-L3, archivos vacíos que llegan por un movimiento):** un `MOVED_TO` oído marca el nombre de
 destino como «puede estar escrito», venga de donde venga (decisiones-7 §36.2: un renombrado mueve el hecho, no lo
@@ -284,5 +292,6 @@ Es una mala noticia que puede ser falsa. Va con los demás límites al titular e
 |---|---|---|---|
 | RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos, o solo la pasada completa si el archivo nunca se cerró | decisiones-7 §33.1.5, §35.1 | titular: en el cierre del 5b, con los demás límites |
 | RT-L2 | Límite declarado — `files/LookGate.kt` (`mayLookAgain`) y `files/FullScanWalker.kt`: un nombre «sin escribir» solo lo mira la pasada completa semanal o manual, una vez por pasada | decisiones-7 §35.1 (m-4) | titular: en el cierre del 5b, con los demás límites |
+| RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | decisiones-7 §36.4 (m-2) | titular: en el cierre del 5b, con los demás límites |
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`) y `files/EvictedNames.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (65 536, 3 MiB) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasado ese límite decide un tramo de tiempo | decisiones-7 §36.3 | titular: en el cierre del 5b, con los demás límites |
