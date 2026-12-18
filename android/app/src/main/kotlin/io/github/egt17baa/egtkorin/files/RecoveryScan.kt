@@ -187,8 +187,7 @@ class RecoveryScan(
         val again by lazy { contained("list") { listDir(dir) } }
         val listing = listed(dir)
         val names = listing.orEmpty()
-        // §28.1 step 1: the periodic check ends «behind» for an empty-open name its listing no longer has.
-        if (periodic && listing != null) looks.listed(dir, listing)
+        noteListed(dir, listing)
         awaitLook(dir)
         for (f in names.sorted().map { File(dir, it) }) {
             // Read empty and open at its first look, no event since: the periodic check takes it (§25.3.3).
@@ -198,11 +197,7 @@ class RecoveryScan(
             // looks is gone.
             // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
-            // §28.1 step 1: read with bytes (or as no regular file at all), it is no longer empty-open.
-            val known = looked.type != EntryType.UNKNOWN && looked.type != EntryType.GONE
-            if (known && (looked.type != EntryType.REGULAR || (looked.stamp?.size ?: 0L) > 0L)) {
-                looks.readWithBytes(f.path)
-            }
+            noteRead(f.path, looked)
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
@@ -212,6 +207,23 @@ class RecoveryScan(
             }
         }
         return Triple(dirs, others, unknown)
+    }
+
+    /** §28.1 step 1: the periodic check ends «behind» for an empty-open name its listing of [dir] no longer has. */
+    private fun noteListed(
+        dir: File,
+        listing: List<String>?,
+    ) {
+        if (periodic && listing != null) looks.listed(dir, listing)
+    }
+
+    /** §28.1 step 1: read with bytes (or as no regular file at all), [path] is no longer empty-open. */
+    private fun noteRead(
+        path: String,
+        looked: Looked,
+    ) {
+        val known = looked.type != EntryType.UNKNOWN && looked.type != EntryType.GONE
+        if (known && (looked.type != EntryType.REGULAR || (looked.stamp?.size ?: 0L) > 0L)) looks.readWithBytes(path)
     }
 
     /**
@@ -273,13 +285,7 @@ class RecoveryScan(
             unread(file, looked.type)
             return null
         }
-        // §25.3.3 (review I-1 of the look round): an empty read is recorded as the debouncer's is, so no later pass
-        // but the periodic check looks it up again; only that check offers it (the queue would open it twice).
-        if (now.size == 0L && looked.type == EntryType.REGULAR) {
-            looks.readEmptyOpen(file.path)
-            if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
-            if (!periodic) return false
-        }
+        if (leftToThePeriodicCheck(file, looked, now, run)) return false
         val row = results.get(file.path)
         if (row == null) {
             if (TestHooks.TRACING && now.size == 0L) {
@@ -289,13 +295,40 @@ class RecoveryScan(
         }
         // The queue's own decision (audit R-1/I1): only on an emulated volume, with all five values the stored ones.
         val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
-        if (TestHooks.TRACING && (0L in listOf(now.size, row.size) || row.size != now.size)) {
-            TestHooks.trace(
-                "rt8 rs row run=$run same=$same stat=${now.traced()} row=s=${row.size} m=${row.mtimeNs} " +
-                    "c=${row.ctimeNs} i=${row.ino} skippable=${row.skippable} status=${row.status} path=${file.path}",
-            )
-        }
+        traceRow(file, row, now, same, run)
         return !same || stale(row, listAt)
+    }
+
+    /**
+     * §25.3.3 (review I-1 of the look round): an empty read is recorded as the debouncer's is, so no later pass but
+     * the periodic check looks it up again; only that check offers it (the queue would open it twice). True when
+     * [file] is left to it.
+     */
+    private fun leftToThePeriodicCheck(
+        file: File,
+        looked: Looked,
+        now: FileIdentity,
+        run: Int,
+    ): Boolean {
+        if (now.size != 0L || looked.type != EntryType.REGULAR) return false
+        looks.readEmptyOpen(file.path)
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
+        return !periodic
+    }
+
+    private fun traceRow(
+        file: File,
+        row: FileScanResultEntity,
+        now: FileIdentity,
+        same: Boolean,
+        run: Int,
+    ) {
+        val notable = 0L in listOf(now.size, row.size) || row.size != now.size
+        if (!TestHooks.TRACING || !notable) return
+        TestHooks.trace(
+            "rt8 rs row run=$run same=$same stat=${now.traced()} row=s=${row.size} m=${row.mtimeNs} " +
+                "c=${row.ctimeNs} i=${row.ino} skippable=${row.skippable} status=${row.status} path=${file.path}",
+        )
     }
 
     /**

@@ -109,7 +109,8 @@ class LookHostTest {
         looks: LookGate,
     ): Rig {
         val observers = mutableMapOf<File, (Int, String?) -> Unit>()
-        val scope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
+        val context = backgroundScope.coroutineContext
+        val scope = CoroutineScope(context + SupervisorJob(context[Job]))
         val access = StorageAccess { true }
         val host =
             FileWatchHost.create(

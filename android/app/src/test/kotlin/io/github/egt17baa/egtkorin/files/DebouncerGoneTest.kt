@@ -75,7 +75,9 @@ class DebouncerGoneTest {
         assertEquals("CREATE after the DELETE", 2, losses)
     }
 
-    /** Review m-3 of the look round (§26.2e): an event past the restart bound (the dirty branch) ends a DELETE's word. */
+    /**
+     * Review m-3 of the look round (§26.2e): an event past the restart bound (the dirty branch) ends a DELETE's word.
+     */
     @Test
     fun a_write_event_past_the_restart_bound_after_a_delete_is_a_loss() {
         val f = File(download, "busy.apk")

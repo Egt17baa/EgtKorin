@@ -70,10 +70,9 @@ class LookGate(
         listedAtMs: Long,
     ): Long {
         val heard = if (eventsWait) synchronized(folderEvents) { folderEvents[dir.path] } else null
-        if (heard != null && elapsedMs() - heard < xMs) return listedAtMs + xMs
-        val changed = folderMtimeMs(dir) ?: return listedAtMs + xMs
-        val now = wallMs()
-        return if (changed <= now - xMs) listedAtMs else listedAtMs + xMs
+        val eventWithinX = heard != null && elapsedMs() - heard < xMs
+        val changed = if (eventWithinX) null else folderMtimeMs(dir)
+        return if (changed != null && changed <= wallMs() - xMs) listedAtMs else listedAtMs + xMs
     }
 
     /** [path]'s first look read it empty and no close came since: not looked up again before [event] (§25.3.3). */
