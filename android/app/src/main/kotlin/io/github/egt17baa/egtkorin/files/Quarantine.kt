@@ -629,16 +629,18 @@ class Quarantine(
             ),
         )
         if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target, id))
-        // Decisions-7 §16.1: the read is asked for now; the row alone carries the need if this offer is lost.
-        onRestored(target.path)
         try {
             fs.delete(stored(row))
         } catch (e: IOException) {
-            // The file is back; the row stays DELETING and the next start deletes the copy.
+            // The file is back; the row stays DELETING and the next start deletes the copy and offers the read then
+            // (this function again). The result row carries the need meanwhile.
             safeLog("quarantine: restored copy not deleted", e)
             return
         }
         dao.delete(row.id)
+        // Decisions-7 §16.1, re-review m-A: the read is asked for once the restore is done (no longer a restore
+        // target, which the queue skips); the row alone carries the need if this offer is lost.
+        onRestored(target.path)
     }
 
     /**

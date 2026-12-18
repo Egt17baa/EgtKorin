@@ -37,6 +37,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -88,6 +89,9 @@ class FileScanQueueTest {
 
     /** The paths a committed restore asked the queue to read (decisions-7 §16.1 point 3). */
     private val restoreOffers = Collections.synchronizedList(mutableListOf<String>())
+
+    /** What a committed restore's offer does besides being recorded (a test may drain it at once: review m-A). */
+    private var onRestoredHook: (String) -> Unit = {}
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private var granted = true
     private var listAt: Long? = LIST_AT
@@ -330,7 +334,10 @@ class FileScanQueueTest {
                 "id${++nextId}"
             },
             restoredSuffix = { "restaurado" },
-            onRestored = { restoreOffers += it },
+            onRestored = {
+                restoreOffers += it
+                onRestoredHook(it)
+            },
         )
 
     private fun queue(
@@ -2021,6 +2028,32 @@ class FileScanQueueTest {
 
         assertTrue(f.path in engine.hashes)
         assertFalse(f.exists())
+    }
+
+    /**
+     * Re-review m-A: the read is offered once the restore is done (its row gone), so a drain that runs at once, before
+     * anything else, reads the restored file instead of skipping it as still being restored.
+     */
+    @Test
+    fun a_restore_offer_drained_at_once_reads_the_restored_file() {
+        emulatedVolume = false
+        val f = file("Download/doc.docm")
+        engine.script[f.name] = mutableListOf(Answer.Risky, Answer.Risky)
+        scan(f)
+        val q = queue()
+        val moved = runBlocking { q.moveByUser(f.path, sha(f)) } as MoveResult.Moved
+        engine.analyses.clear()
+        var restoringAtOffer: Boolean? = null
+        onRestoredHook = { path ->
+            restoringAtOffer = runBlocking { quarantine().restoreTargets() }.contains(path)
+            runBlocking { q.scanPaths(listOf(path), ScanCause.WATCH) }
+        }
+
+        runBlocking { quarantine().restore(moved.id) } as RestoreResult.Restored
+
+        assertEquals("read once by the offer", listOf(f.name), engine.analyses.toList())
+        assertEquals("still being restored when offered", false, restoringAtOffer)
+        assertNotEquals(FileStatus.HASHED, row(f)?.status)
     }
 
     /** No list installed: the restored row is still never unchanged (off an emulated volume too). */
