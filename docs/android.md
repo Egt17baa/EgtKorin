@@ -2277,12 +2277,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     anota como hecha si su recuperación no pudo leerlo todo.
     Cuándo se mira un nombre (decisiones del director 7 §25.3; `files/LookGate`): EgtKorin no consulta (`lookup`,
     `stat`) un archivo de otra app entre su creación y su primera escritura, porque en las pruebas, tras una consulta
-    así, el tamaño leído a través del montaje podía no coincidir con el del disco. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo
-    llega tras su `CLOSE_WRITE` o `MOVED_TO`, o X = 3 s después de verlo, lo que llegue antes; un archivo vacío aún
-    abierto no se vuelve a mirar (lo recoge la revisión de 15 min); y un recorrido (vigilancia, recuperación,
-    análisis completo) no mira los nombres de una carpeta cambiada hace menos de X: espera. Cada entrada se mira una
-    sola vez por paso (tipo y sello de un mismo `lstat`, §26.6). El rastro de depuración y las pruebas siguen la misma
-    regla. Lo que queda: un escritor que tarda más de X entre `creat` y la primera escritura.
+    así, el tamaño leído a través del montaje podía no coincidir con el del disco. Por eso un evento no mira nada
+    (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo llega tras su `CLOSE_WRITE` o `MOVED_TO`, o X = 3 s
+    después de verlo, lo que llegue antes; y un recorrido (vigilancia, recuperación, análisis completo) no mira los
+    nombres de una carpeta cambiada hace menos de X, ni de una en la que EgtKorin oyó un evento hace menos de X:
+    espera. Un archivo leído vacío y aún abierto, sea por la vigilancia o por una recuperación, queda anotado y nada lo
+    vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
+    sobre él o la revisión de 15 min, que es la única que lo ofrece; mientras alguno esté así, la vigilancia cuenta como
+    atrasada (los textos de «pendientes», no «Tiempo real»), y deja de estarlo con un evento sobre él o cuando la
+    revisión de 15 min lo lee con bytes (si sigue vacío, sigue atrasada; §28.1). Se anotan como mucho 4 096 nombres; el
+    más antiguo se olvida y se mira como cualquier otro. Cada entrada se mira una sola vez por paso (tipo y sello de un
+    mismo `lstat`, §26.6; el recorrido que inicia la vigilancia no vuelve a mirar al relistar lo que ya miró). El rastro
+    de depuración y las pruebas siguen la misma regla. Lo que queda: un escritor que tarda más de X entre `creat` y la
+    primera escritura.
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
