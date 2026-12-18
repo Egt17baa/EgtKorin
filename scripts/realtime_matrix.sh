@@ -525,7 +525,9 @@ nonutf8_probe() {
   trace="$out/trace-look-nonutf8-$1.txt"
   { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
   pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
-  pid_after="$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)"
+  # The pid the test logged at its end (facts run ff1f9fd): `am instrument -w` stops the process when it ends («stop …
+  # due to finished inst»), so a pid read after it is always none. A process that died during the test logs no end.
+  pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
   dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
   echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \

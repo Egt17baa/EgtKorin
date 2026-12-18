@@ -379,9 +379,9 @@ class LookOracleTest {
 
     /**
      * Director decisions-7 §26.3 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the shell into a
-     * watched folder while the watch runs. Logs this process's pid (the script compares it after the run, and looks for
-     * `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is debuggable (CheckJNI).
-     * The script runs it on the debug build and on the same build made not debuggable.
+     * watched folder while the watch runs. Logs this process's pid at its start and at its end (the script compares
+     * them, and looks for `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is
+     * debuggable (CheckJNI). The script runs it on the debug build and on the same build made not debuggable.
      */
     @Test
     fun nonutf8() =
@@ -398,7 +398,11 @@ class LookOracleTest {
                 dir.list().orEmpty().joinToString(",") { listed ->
                     listed.map { "%04x".format(it.code) }.joinToString("")
                 }
-            log("rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes")
+            // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no evidence).
+            log(
+                "rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes " +
+                    "pid_end=${android.os.Process.myPid()}",
+            )
         }
 
     /**
