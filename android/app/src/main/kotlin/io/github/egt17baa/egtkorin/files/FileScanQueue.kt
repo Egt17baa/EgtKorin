@@ -714,9 +714,10 @@ class FileScanQueue(
     /**
      * The steps of one opened file [B3]; [retryChanged]: a file that changed while it was read, or before its move, is
      * scanned once more. [carried]: [previous]'s entry hashes, read by the first try before its step 1 dropped them
-     * (null: read them here).
+     * (null: read them here). Suppressed: one exit per way the file's scan ends; the scan state passed on; the last
+     * complexity point is the debug-only row-8 trace branch (TestHooks.TRACING is a const, false in release).
      */
-    @Suppress("ReturnCount", "LongParameterList") // One exit per way the file's scan ends; the scan state passed on.
+    @Suppress("ReturnCount", "LongParameterList", "CyclomaticComplexMethod")
     private suspend fun scanOpened(
         pass: Pass,
         path: String,
