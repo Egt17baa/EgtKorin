@@ -552,3 +552,35 @@ fn tracker_as_array_is_rejected() {
         Err(TrackerDbError::Json(_))
     ));
 }
+
+/// The shared fixtures of trackers.json (`fixtures/json/trackers/`, decisions-7 §18.4): the
+/// engine accepts every `accept-*.json` and rejects every `reject-*.json`, like the app
+/// (`TrackerSignaturesTest`) and the data check (`scripts/test_data_files.py`). A file that is not
+/// UTF-8 is rejected before parsing, as `korin scan --trackers` and the app read it.
+#[test]
+fn shared_fixtures_agree() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures/json/trackers");
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().expect("name").to_string_lossy().into_owned();
+        let accept = if name.starts_with("accept-") {
+            true
+        } else if name.starts_with("reject-") {
+            false
+        } else {
+            panic!("{name}: neither accept-* nor reject-*");
+        };
+        let bytes = std::fs::read(&path).expect("read");
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|s| TrackerDb::from_json(s).map_err(|e| e.to_string()));
+        if parsed.is_ok() != accept {
+            wrong.push(format!("{name}: {:?}", parsed.map(|_| ())));
+        }
+        seen += 1;
+    }
+    assert!(seen >= 60, "only {seen} fixtures in {dir}");
+    assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
+}
