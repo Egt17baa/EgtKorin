@@ -33,6 +33,10 @@ import kotlinx.coroutines.launch
  * filter's service). If Android refuses its foreground start, it tells the coordinator
  * ([WatchCoordinator.serviceRefused]: the 15-minute check covers) and stops. Its callbacks only post work; nothing
  * blocks the main thread.
+ *
+ * Its notification is true in every state it runs (decisions-7 §30.1): it follows [WatchCoordinator.serviceNotice],
+ * so «Revisando los archivos nuevos de Descargas» only while a watcher of this service runs; while the access cannot
+ * be read, the existing «no pudo leer si tiene el permiso… se vuelve a intentar»; else the stopped text.
  */
 class FileWatchService : Service() {
     private val coordinator: WatchCoordinator get() = (application as EgtKorinApplication).graph.fileWatch
@@ -67,6 +71,8 @@ class FileWatchService : Service() {
                 coordinator.serviceAttached(token)
             }
             scope.launch { coordinator.serviceWanted.collect { wanted -> if (wanted == false) stopNow() } }
+            // Decisions-7 §30.1: the notification follows what the service does now (its first one was posted above).
+            scope.launch { coordinator.serviceNotice.collect { update(it) } }
         }
         return START_STICKY
     }
@@ -86,8 +92,22 @@ class FileWatchService : Service() {
 
     private fun enterForeground(): Boolean =
         contained("startForeground") {
-            startForeground(NOTIFICATION_ID, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            val first = notification(this, notice())
+            startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } != null
+
+    /** The notice now; its read failing, the stopped one (never «Revisando…» by default). */
+    private fun notice(): ServiceNotice {
+        val now = contained("notice") { coordinator.serviceNotice.value }
+        return now ?: ServiceNotice.STOPPED
+    }
+
+    /** The foreground notification replaced by [notice]'s (same id: Android keeps it the service's own). */
+    private fun update(notice: ServiceNotice) {
+        contained("notification update") {
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(this, notice))
+        }
+    }
 
     @Suppress("TooGenericExceptionCaught") // Nothing in a service callback may take the process down.
     private inline fun <T> contained(
@@ -112,6 +132,15 @@ class FileWatchService : Service() {
             context.startForegroundService(Intent(context, FileWatchService::class.java))
         }
 
+        /** The text of [notice]: «Revisando…» only while a watcher of the service runs. */
+        fun textOf(notice: ServiceNotice): Int =
+            when (notice) {
+                ServiceNotice.WATCHING -> R.string.watch_notification_text
+                ServiceNotice.ACCESS_UNKNOWN -> R.string.files_access_unknown
+                ServiceNotice.STOPPED_PERIODIC_ON -> R.string.files_watch_stopped_periodic_on_no_cause
+                ServiceNotice.STOPPED -> R.string.files_watch_stopped
+            }
+
         /** «Vigilancia de archivos», low importance, private on the lock screen (CRY-009). */
         fun createChannel(context: Context) {
             val channel =
@@ -124,9 +153,16 @@ class FileWatchService : Service() {
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
 
-        /** The ongoing notification: what is watched, never a file name; a tap opens the app. */
-        fun notification(context: Context): Notification {
+        /**
+         * The ongoing notification: what the service does now ([notice], decisions-7 §30.1), never a file name; a tap
+         * opens the app. Each text is an existing one, true in its state.
+         */
+        fun notification(
+            context: Context,
+            notice: ServiceNotice,
+        ): Notification {
             val title = context.getString(R.string.watch_notification_title)
+            val text = context.getString(textOf(notice))
             val public =
                 Notification
                     .Builder(context, CHANNEL)
@@ -137,7 +173,8 @@ class FileWatchService : Service() {
                 .Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
-                .setContentText(context.getString(R.string.watch_notification_text))
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(AppIntents.openApp(context))
                 .setOngoing(true)
                 .setShowWhen(false)

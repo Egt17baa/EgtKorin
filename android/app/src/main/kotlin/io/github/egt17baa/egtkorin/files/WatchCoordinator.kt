@@ -33,6 +33,9 @@ interface WatchRun {
     fun refresh() = Unit
 }
 
+/** What `FileWatchService`'s ongoing notification says (decisions-7 §30.1): true in every state the service runs. */
+enum class ServiceNotice { WATCHING, ACCESS_UNKNOWN, STOPPED_PERIODIC_ON, STOPPED }
+
 /** Starts `FileWatchService`; throws when Android refuses (`ForegroundServiceStartNotAllowedException`). */
 fun interface WatchServiceStarter {
     fun start()
@@ -54,8 +57,10 @@ interface PeriodicCheck {
  * [StorageAccessMonitor.check] at [start] and at every [reevaluate]; a granted access that is withdrawn **or can no
  * longer be read** stops the watchers at once through [StorageAccessMonitor.onRevoked] (`StorageAccess.check`; the
  * coverage is then none and the mode no longer real time); while it cannot be read the owner is not decided again
- * ([evaluate] waits for a read, so who owns the watch and whether its service is wanted stay as they were)) and the
- * services that announce themselves, and decides with [WatchPlan.owner]:
+ * ([evaluate] waits for a read, so who owns the watch and whether its service is wanted stay as they were: the
+ * service is kept, with no watcher, and its notification says the access could not be read, [serviceNotice],
+ * decisions-7 §30.1; the next read that succeeds, at the latest the 15-minute check's, decides again and starts the
+ * watchers) and the services that announce themselves, and decides with [WatchPlan.owner]:
  *
  * - **FILTER**: the running VPN service ([filterAttached]) hosts the watch ([newRun]) and its ongoing notification says
  *   so ([filterHosting]); `FileWatchService` is not wanted ([serviceWanted] false: it stops itself). One ongoing
@@ -116,6 +121,15 @@ class WatchCoordinator(
     /** The folders watched now and those left to the 15-minute check (the Files tab lists them, Task 23). */
     val coverage: StateFlow<WatchCoverage> = coverageState.asStateFlow()
 
+    private val noticeState = MutableStateFlow(ServiceNotice.STOPPED)
+
+    /**
+     * What `FileWatchService`'s ongoing notification says now (decisions-7 §30.1, re-review NI-2): [ServiceNotice.WATCHING]
+     * only while the service hosts a run that watches a folder; [ServiceNotice.ACCESS_UNKNOWN] while the last read of
+     * the access failed; otherwise stopped, with the 15-minute check said only while it is known to be enqueued.
+     */
+    val serviceNotice: StateFlow<ServiceNotice> = noticeState.asStateFlow()
+
     // Only touched on [scope].
     private var current: Settings? = null
     private var accessNow: Boolean? = null
@@ -142,8 +156,10 @@ class WatchCoordinator(
             access.state.collect { granted ->
                 accessNow = granted
                 contained("evaluation") { evaluate() }
+                publishNotice() // an unknown access is not evaluated: the notice is told all the same
             }
         }
+        scope.launch { access.unreadable.collect { publishNotice() } }
         scope.launch {
             settings.collect {
                 current = it
@@ -246,7 +262,8 @@ class WatchCoordinator(
 
     private fun evaluate() {
         val s = current ?: return
-        // Unknown: the owner is not decided again until the next read (the watchers were stopped by onRevoked).
+        // Unknown: the owner is not decided again until the next read (the watchers were stopped by onRevoked; the
+        // service, if it runs, is kept and says the access could not be read: [publishNotice], decisions-7 §30.1).
         val granted = accessNow ?: return
         val stuck = filters.isNotEmpty() && filters.values.all { it.stuck }
         val owner =
@@ -297,6 +314,24 @@ class WatchCoordinator(
         if (TestHooks.TRACING && modeState.value != before) {
             TestHooks.trace("rt8 mode ${modeState.value} cov=${covered.traced()}")
         }
+        publishNotice()
+    }
+
+    /**
+     * Decisions-7 §30.1: the service's notification is true in every state the service runs. «Revisando…» only while
+     * the service hosts a run that watches a folder; an access whose last read failed says so (the watchers were
+     * stopped by [StorageAccessMonitor.onRevoked], and the service is kept: Android may refuse to start it again from
+     * the background); any other state (not attached yet, a run that could not start or watches nothing, the filter or
+     * nobody owning the watch) is the stopped text.
+     */
+    private fun publishNotice() {
+        noticeState.value =
+            when {
+                runHolder == WatchOwner.SERVICE && coverageState.value.watched.isNotEmpty() -> ServiceNotice.WATCHING
+                accessNow == null && access.unreadable.value -> ServiceNotice.ACCESS_UNKNOWN
+                periodicOn == true -> ServiceNotice.STOPPED_PERIODIC_ON
+                else -> ServiceNotice.STOPPED
+            }
     }
 
     /**
@@ -357,6 +392,7 @@ class WatchCoordinator(
         if (modeState.value == WatchMode.REALTIME || modeState.value == WatchMode.PARTIAL) {
             modeState.value = withoutWatcher()
         }
+        publishNotice()
     }
 
     private fun requestService() {

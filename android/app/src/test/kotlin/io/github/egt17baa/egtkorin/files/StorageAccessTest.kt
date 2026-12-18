@@ -117,6 +117,20 @@ class StorageAccessTest {
         assertEquals(2, log.entries.size)
     }
 
+    /** Decisions-7 §30.1: a failed read is told apart from a read not made yet (both leave [state] null). */
+    @Test
+    fun unreadable_says_the_last_read_failed() {
+        val access = FakeAccess(true)
+        val monitor = StorageAccessMonitor(access) { _, _ -> }
+        assertFalse(monitor.unreadable.value) // not read yet: not a failure
+        access.failure = SecurityException("app ops refused")
+        monitor.check()
+        assertTrue(monitor.unreadable.value)
+        access.failure = null
+        monitor.check()
+        assertFalse(monitor.unreadable.value)
+    }
+
     @Test
     fun never_granted_does_not_stop_anything() {
         var stops = 0
