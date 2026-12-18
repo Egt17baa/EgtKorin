@@ -2260,10 +2260,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
     retrollamadas fallidas se registran y no paran nada.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
-    ráfaga de 4096 eventos en 1 s cuenta como pérdida (`drop()`): la vigilancia no es completa (no es «Tiempo real»)
-    hasta que un recorrido completo no pierda nada, y se pide una revisión de recuperación. **Límite declarado:** un
+    ráfaga de 4096 eventos en 1 s cuenta como pérdida y pide una revisión de recuperación. **Límite declarado:** un
     desbordamiento sin esa ráfaga (el hilo de los observadores parado que se pone al día despacio) no se ve (lista
     manual).
+    Pérdidas posibles (decisiones del director 7 §22.1, W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
+    oferta que la cola rechaza, un sello (`stat`) ilegible de un archivo que está o del que no se sabe si está (uno que
+    ya no está no cuenta), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
+    por primera vez o perdida, y el arranque de la vigilancia (traspaso, servicio matado). Se cuentan en un solo sitio
+    (`FileWatchHost.losses`): con una pendiente, la vigilancia va «con retraso» y no es completa (no es «Tiempo real»)
+    hasta que termina una revisión de recuperación **empezada después de la última pérdida** sin nada rechazado, sin
+    fallar y sin nada sin leer (una carpeta que no se pudo listar, o una entrada que no se pudo sellar y que, leída sin
+    seguir enlaces, es un archivo, una carpeta o de tipo desconocido). Un recorrido de carpetas no la borra. Mientras
+    una revisión debe repetirse, espera al menos el tiempo de calma entre pasadas. La revisión de 15 min tampoco se
+    anota como hecha si su recuperación no pudo leerlo todo.
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
