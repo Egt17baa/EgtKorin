@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.FileObserver
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -170,6 +172,30 @@ class LookOracleTest {
             )
         }
 
+    /**
+     * Director decisions-7 §26.3 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the shell into a
+     * watched folder while the watch runs. Logs this process's pid (the script compares it after the run, and looks for
+     * `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is debuggable (CheckJNI).
+     * The script runs it on the debug build and on the same build made not debuggable.
+     */
+    @Test
+    fun nonutf8() =
+        case("nonutf8") { relative ->
+            val dir = File(storage, relative)
+            call("mkdirs", relative)
+            E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
+            val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+            log("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
+            val name = "${dir.path}/x-$(printf '\\377\\376').txt"
+            val said = shellScript("n=\"$name\"; echo x > \"${'$'}n\" && echo written")
+            SystemClock.sleep(NONUTF8_WAIT_MS)
+            val names =
+                dir.list().orEmpty().joinToString(",") { listed ->
+                    listed.map { "%04x".format(it.code) }.joinToString("")
+                }
+            log("rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes")
+        }
+
     @Test
     fun isdir() {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "isdir")
@@ -319,6 +345,12 @@ class LookOracleTest {
         return reply
     }
 
+    private fun shellScript(script: String): String {
+        val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$script\n".toByteArray()) }
+        return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
     private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)
 
     private fun arm(name: String) {
@@ -348,6 +380,9 @@ class LookOracleTest {
         const val T3_BOUND_MS = 60_000L
         const val EVADE_WAIT_MS = 60_000L
         const val ISDIR_WAIT_MS = 1_000L
+
+        /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */
+        const val NONUTF8_WAIT_MS = 30_000L
         const val SETTLE_BOUND_MS = 1_200_000L
         const val IDLE_MS = 30_000L
         const val STEP_TIMEOUT_MS = 60_000L

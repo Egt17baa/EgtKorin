@@ -547,7 +547,8 @@ jobs:
     runs-on: ubuntu-latest
     # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
     # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
-    # Row 8's step 0 (director decisions-7 §22.2, a diagnostic at the matrix's end) adds about 75 minutes: 150 became 240.
+    # Row 8's step 0 (director decisions-7 §22.2) added about 75 minutes: 150 became 240. It is gone; §25.4's look
+    # phase (bursts judged by the lower file system) and §26.3's probe on two builds take its place (about 40 minutes).
     timeout-minutes: ${{ inputs.foreground_stress && 300 || 240 }}
     strategy:
       fail-fast: false
@@ -631,9 +632,17 @@ jobs:
             --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # Director decisions-7 §26.3 (R-108): first the debug APK made not debuggable (CheckJNI off, as in what ships),
+      # kept aside for the real-time matrix's non-UTF-8 name probe; then the debug APK and its test APK as always.
       - name: build debug APK and instrumented test APK
         id: apks
-        run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew --no-daemon --offline :app:assembleDebug -Pegtkorin.e2eNotDebuggable=true
+          mkdir -p "$RUNNER_TEMP/not-debuggable"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/not-debuggable/app-debug.apk"
+          ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
       # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
       # on the emulator only; it never enters the app's APK.
       - name: build e2e target APK
@@ -1726,7 +1735,7 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
-          script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix
+          script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix ${{ runner.temp }}/not-debuggable/app-debug.apk
       - name: upload real-time matrix table
         if: ${{ !cancelled() && steps.realtime_matrix.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

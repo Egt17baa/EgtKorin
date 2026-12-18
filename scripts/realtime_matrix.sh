@@ -13,12 +13,14 @@
 # (4) fila 10: reinicio (svc power reboot), EICAR escrito en cuanto termina el arranque, y la comprobación. Si el
 # emulador no reinicia, la fila 10 queda «owed on device» con el motivo.
 # Uso: scripts/realtime_matrix.sh <directorio-apk-de-gradle> <directorio-e2e-target> <directorio-salida>
+#   [<APK debug no depurable>] (decisiones 7 §26.3: el nombre no UTF-8 también con CheckJNI apagado)
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
-  echo "uso: $0 <android/app/build/outputs/apk> <salida de build_e2e_target.sh> <salida>" >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+  echo "uso: $0 <android/app/build/outputs/apk> <salida de build_e2e_target.sh> <salida> [<apk no depurable>]" >&2
   exit 2
 fi
+not_debuggable="${4:-}"
 apks="$1"
 e2e="$2"
 mkdir -p "$3"
@@ -239,15 +241,17 @@ else
 fi
 
 # Decisions-7 §24.3 (measurement only, never fails): does shared storage accept a file name that is not UTF-8? The
-# shell writes one in Download (bytes 0xFF 0xFE in the name), lists it back and removes it at once, after every row,
-# so that no row's watch meets it. The answer goes in the risk register.
+# shell writes one in Download (bytes 0xFF 0xFE in the name), lists it back and removes it at once. It runs once,
+# after row 10, while the watch of row 10's app is still running (rereview m-1); `left=` counts what the `rm` left.
+# §26.3's probe, with the watch looking at such a name on purpose, is in the look phase below.
 nonutf8="$(adb shell 'n="/sdcard/Download/egtkorin-nonutf8-$(printf "\377\376").txt"
   if (echo x > "$n") 2> /dev/null; then
     echo "accepted, listed=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"
   else
     echo "refused: $( (echo x > "$n") 2>&1 | head -n 1)"
   fi
-  rm -f /sdcard/Download/egtkorin-nonutf8-* 2> /dev/null' 2>&1 | tr -d '\r' || true)"
+  rm -f /sdcard/Download/egtkorin-nonutf8-* 2> /dev/null
+  echo "left=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"' 2>&1 | tr -d '\r' | paste -sd ' ' || true)"
 echo "non-UTF-8 file name in Download on API $sdk: ${nonutf8:-no answer}" | tee -a "$log"
 
 # Row 8's step 0 (director decisions-7 §22.2): a diagnostic, not a row. It decides nothing and its outcome does not
@@ -354,6 +358,33 @@ for config in both file-observer media-store walks; do look_case burst "$config"
 look_case writers both
 look_case never_closed both
 look_case evade both
+# nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
+# `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
+nonutf8_probe() {
+  local text trace dir pid_before pid_after jni
+  adb logcat -c || true
+  text="$(timeout 600 adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both \
+    -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
+  printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
+  trace="$out/trace-look-nonutf8-$1.txt"
+  { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
+  pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
+  pid_after="$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)"
+  jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
+  dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
+  echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
+    "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
+    "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
+    | tr -d '\r')" | tee -a "$look_file"
+  { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+  if [ -n "$dir" ]; then
+    { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|deb gone|host recovery|rs unread|watch offer).*' || true; } \
+      | sed "s/^/build=$1 /" >> "$look_file"
+    { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+    adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
+  fi
+}
+nonutf8_probe debug
 # Row 8 by the oracle: the burst with both triggers, every file whole on the lower file system, through FUSE and in
 # its row.
 o8="$({ grep -E '^look case=burst config=both ' "$look_file" || true; } | tail -n 1)"
@@ -365,6 +396,18 @@ echo "LookOracleTest row=8o result=$o8r ms=- bound=- triggers=both reason=$o8why
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
+# §26.3: the same build made not debuggable (CheckJNI off, as in what ships), installed over the debug one with the
+# test APK kept. Last, after every `run-as` (which a build that is not debuggable refuses).
+if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
+  adb uninstall "$pkg" > /dev/null 2>&1 || true
+  adb install -r "$not_debuggable"
+  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+  adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
+  nonutf8_probe not-debuggable
+else
+  echo "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk" | tee -a "$look_file"
+fi
+
 # The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not

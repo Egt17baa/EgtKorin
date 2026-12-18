@@ -36,6 +36,9 @@ val abis: List<String> =
 
 // Release version, from the tag in .github/workflows/release.yml (scripts/release_version.py); local builds
 // get the defaults. versionCode = major*10000 + minor*100 + patch.
+// CI only (director decisions-7 §26.3, R-108): the debug build made not debuggable, so that CheckJNI is off as in what
+// ships, for the real-time matrix's non-UTF-8 name probe. Never set for a build that is published.
+val e2eNotDebuggable: Boolean = providers.gradleProperty("egtkorin.e2eNotDebuggable").isPresent
 val appVersionName: String = providers.gradleProperty("egtkorin.versionName").orElse("0.0.0-dev").get()
 val appVersionCode: Int =
     providers.gradleProperty("egtkorin.versionCode").orElse("1").get().let { raw ->
@@ -92,6 +95,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (e2eNotDebuggable) isDebuggable = false
+        }
         release {
             // R8 with the keep rules the native library needs (proguard-rules.pro). Signing is done
             // outside Gradle, so the release APK is unsigned here.
