@@ -39,6 +39,11 @@ data class FileRow(
      * NA-1): a known match, a risk, an unscanned file or a partial analysis keeps its verdict's title.
      */
     val apkRisk: String? = null,
+    /**
+     * Decisions-7 §23.6: a «Sin coincidencias» APK with reasons of another analyzer version (or with the version now
+     * unknown). Bad news is never hidden by «pending»: it is listed, marked pending, with no level shown as current.
+     */
+    val pendingAgain: Boolean = false,
 )
 
 /** A stored row as the results show it. */
@@ -61,7 +66,7 @@ fun fileRow(row: FileScanResultEntity): FileRow =
  */
 fun isNoMatch(row: FileRow): Boolean {
     val noMatch = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
-    return noMatch && row.apkRisk == null
+    return noMatch && row.apkRisk == null && !row.pendingAgain
 }
 
 /** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, then «Sin coincidencias». */
@@ -91,7 +96,8 @@ data class FilesListState(
     val noMatch: Int = 0,
     /**
      * Files with no match found by another analyzer version, or with the current one unreadable (decisions-7 §17 V1):
-     * neither listed nor counted as «Sin coincidencias»; the screen says they wait for a read at the current version.
+     * never counted as «Sin coincidencias»; the screen says they wait for a read at the current version. Listed only
+     * with reasons (§23.6), marked [FileRow.pendingAgain].
      */
     val pendingAgain: Int = 0,
     /** The rows could not be read (logged, retried). */
@@ -133,7 +139,13 @@ class FilesViewModel(
     ): FilesListState {
         val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
         val (quiet, listed) = current.map(::fileRow).partition(::isNoMatch)
-        return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size, pendingAgain = old.size)
+        // Decisions-7 §23.6: bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
+        val kept =
+            old
+                .filter { r -> r.apkReasons.isNotEmpty() }
+                .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
+        val shown = sortFileRows(listed + kept)
+        return FilesListState(loaded = true, rows = shown, noMatch = quiet.size, pendingAgain = old.size)
     }
 
     fun close() = scope.cancel()

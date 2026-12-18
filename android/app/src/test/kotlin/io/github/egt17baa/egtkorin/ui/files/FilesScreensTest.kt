@@ -496,6 +496,24 @@ class FilesScreensTest {
         assertEquals(0, count(pending))
     }
 
+    /** Decisions-7 §23.6: a pending row in the list says it waits for a read: no «Sin coincidencias», no level. */
+    @Test
+    fun a_pending_row_in_the_list_says_it_waits_for_a_read() {
+        val row =
+            FileRow("/sdcard/Download/t.apk", "t.apk", "Download", FileVerdict.NO_MATCH, FileStatus.COMPLETE)
+                .copy(pendingAgain = true)
+        var texts: FileRowTexts? = null
+        rule.setContent { AuroraTheme { texts = fileRowTexts(row) } }
+        rule.waitForIdle()
+        assertEquals(
+            FileRowTexts(
+                "Pendiente de analizar de nuevo con la versión actual de EgtKorin · Download",
+                "t.apk. Pendiente de analizar de nuevo con la versión actual de EgtKorin. Download",
+            ),
+            texts,
+        )
+    }
+
     @Test
     fun detail_shows_full_sha256_and_hash_only_note() {
         val row =

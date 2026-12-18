@@ -137,6 +137,29 @@ class FilesViewModelsTest {
             vm.close()
         }
 
+    /**
+     * Decisions-7 §23.6: bad news is never hidden by «pending». A «Sin coincidencias» APK with reasons of another
+     * analyzer version stays listed, marked pending, with no level shown as current; it still counts as pending.
+     */
+    @Test
+    fun an_apk_with_reasons_of_another_version_stays_listed_marked_pending() =
+        runTest {
+            val apk =
+                storedRow("/sdcard/t.apk")
+                    .copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"), analyzerVersion = 0)
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+
+            val listed = vm.state.value.rows.single()
+            assertEquals("t.apk", listed.name)
+            assertTrue(listed.pendingAgain)
+            assertNull("no level shown as current", listed.apkRisk)
+            assertEquals(1, vm.state.value.pendingAgain)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
     /** Re-review-2 I-1: a version source that fails before the library is loaded is read again until it answers. */
     @Test
     fun a_version_that_fails_first_is_read_again_until_it_answers() =
