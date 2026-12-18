@@ -12,14 +12,16 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The re-review's probe of NI-1 (`rereview-look-1.md`; director decisions-7 §31.1), kept as a test: a closed zero-byte
- * `.nomedia` and `a.pdf` in a quiet folder, read by one recovery and then two periodic checks, never hold the watch
- * behind. Red before §31.1 (`afterRecovery=1 … expected:<0> but was:<1>`): every empty read was taken as empty-open.
+ * The re-review's probe of NI-1 (`rereview-look-1.md`; director decisions-7 §31.1), kept as a test, as §33.1 now
+ * says: a zero-byte `.nomedia` and `a.pdf` the gate heard nothing of, in a quiet folder, are normal rows, offered by
+ * one recovery (§33.1 removed the «behind» state the probe was about).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RvProbe2Test {
     @get:Rule
     val tmp = TemporaryFolder()
+
+    private val offered = mutableListOf<String>()
 
     private fun TestScope.recovery(
         download: File,
@@ -29,7 +31,10 @@ class RvProbe2Test {
         roots = { listOf(WatchedRoot(download, 2)) },
         results = FakeFileScanDao(Cutter()),
         restored = FakeRestoredFileDao(Cutter()),
-        queue = { true },
+        queue = {
+            offered += it
+            true
+        },
         access = StorageAccess { true },
         stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
         listDir = { d -> d.list()?.toList() },
@@ -53,10 +58,7 @@ class RvProbe2Test {
                 )
 
             recovery(download, looks, periodic = false).run()
-            val afterRecovery = looks.emptyOpenNow.value
-            recovery(download, looks, periodic = true).run()
-            recovery(download, looks, periodic = true).run()
 
-            assertEquals("afterRecovery=$afterRecovery afterTwoPeriodic", 0, looks.emptyOpenNow.value)
+            assertEquals(setOf(".nomedia", "a.pdf"), offered.map { File(it).name }.toSet())
         }
 }

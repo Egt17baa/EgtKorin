@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * Director decisions-7 §33.1 (MODIFY, reading (c)) and §32.1, through the host as the app wires it, on the fake
+ * observer: a name is looked up by the events the kernel gives, not by a timer. A `CREATE` with no `MODIFY` is an empty
+ * file and nobody looks it up, also after its close; a `MODIFY` is first looked at a quiet time ([Q]) after the last
+ * one, with no close needed (both droppers); a walk skips a name with a `MODIFY` inside [Q]; what the gate knows of a
+ * name is forgotten when no watch can vouch for it (a run stopped, a drop, a lost folder), so a file written in that
+ * gap is read.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ModifyHostTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private class Rig(
+        val host: FileWatchHost,
+        val observers: Map<File, (Int, String?) -> Unit>,
+        val offers: List<Pair<String, Long>>,
+        val looked: List<Pair<String, Long>>,
+        val coverage: List<WatchCoverage>,
+        val scope: CoroutineScope,
+    ) {
+        fun offersOf(f: File): List<Long> = offers.filter { it.first == f.path }.map { it.second }
+
+        fun stop() {
+            host.stop()
+            scope.cancel()
+        }
+    }
+
+    private fun TestScope.gate(): LookGate =
+        LookGate(
+            elapsedMs = { testScheduler.currentTime },
+            wallMs = { LookGate.X_MS * 1_000 },
+            folderMtimeMs = { 0L },
+            eventsWait = false,
+        )
+
+    private fun TestScope.rig(
+        download: File,
+        looks: LookGate = gate(),
+        depth: Int = 2,
+    ): Rig {
+        val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+        val offers = mutableListOf<Pair<String, Long>>()
+        val looked = mutableListOf<Pair<String, Long>>()
+        val context = backgroundScope.coroutineContext
+        val scope = CoroutineScope(context + SupervisorJob(context[Job]))
+        val access = StorageAccess { true }
+        val roots = listOf(WatchedRoot(download, depth))
+        val host =
+            FileWatchHost.create(
+                roots = roots,
+                access = access,
+                queue = { p ->
+                    offers += p to testScheduler.currentTime
+                    true
+                },
+                recovery = { offer ->
+                    RecoveryScan(
+                        roots = { roots },
+                        results = FakeFileScanDao(Cutter()),
+                        restored = FakeRestoredFileDao(Cutter()),
+                        queue = offer,
+                        access = access,
+                        looks = looks,
+                        look = { f ->
+                            looked += f.path to testScheduler.currentTime
+                            when {
+                                f.isDirectory -> Looked(EntryType.FOLDER, null)
+                                f.isFile -> Looked(EntryType.REGULAR, FakeQuarantineFs.identityOf(f))
+                                else -> Looked(EntryType.GONE, null)
+                            }
+                        },
+                    )
+                },
+                resolver = RuntimeEnvironment.getApplication().contentResolver,
+                handler = Handler(Looper.getMainLooper()),
+                parent = scope,
+                observerFactory = { dir, onEvent ->
+                    observers[dir] = onEvent
+                    Stoppable {}
+                },
+                stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+                quietMs = Q,
+                looks = looks,
+            )
+        val seen = mutableListOf<WatchCoverage>()
+        backgroundScope.launch { host.changes.collect { seen += it } }
+        host.start()
+        advanceTimeBy(Q * 4)
+        runCurrent()
+        return Rig(host, observers, offers, looked, seen, scope)
+    }
+
+    private fun TestScope.after(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun a_create_with_no_modify_is_never_looked_up_by_the_watch_also_after_its_close() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val r = rig(download)
+            val on = r.observers.getValue(download)
+            val open = File(download, "open.bin").apply { createNewFile() }
+            val closed = File(download, "closed.bin").apply { createNewFile() }
+            on(FileObserver.CREATE, open.name)
+            on(FileObserver.CREATE, closed.name)
+            on(FileObserver.CLOSE_WRITE, closed.name)
+            after(Q * 20)
+            assertEquals(emptyList<Long>(), r.offersOf(open))
+            assertEquals(emptyList<Long>(), r.offersOf(closed))
+            assertTrue("${r.coverage.last()}", r.coverage.last().complete)
+            r.stop()
+        }
+
+    /** The first dropper: created, nothing written for longer than X, then written and never closed. */
+    @Test
+    fun wait_then_write_is_offered_a_quiet_time_after_its_last_modify_with_no_close() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val r = rig(download)
+            val on = r.observers.getValue(download)
+            val f = File(download, "late.com").apply { createNewFile() }
+            on(FileObserver.CREATE, f.name)
+            after(LookGate.X_MS + 1_000)
+            repeat(3) {
+                f.appendText(EICAR_PART)
+                on(FileObserver.MODIFY, f.name)
+                after(100)
+            }
+            val lastModify = testScheduler.currentTime - 100
+            after(Q + TICK)
+            val offered = r.offersOf(f)
+            assertTrue("offers=$offered", offered.isNotEmpty())
+            assertTrue("offers=$offered last=$lastModify", offered.first() <= lastModify + Q + TICK)
+            r.stop()
+        }
+
+    /** The second dropper: written, closed never, read once; the payload appended after that read, still open. */
+    @Test
+    fun append_after_the_scan_is_offered_again_with_no_close() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val r = rig(download)
+            val on = r.observers.getValue(download)
+            val f = File(download, "grow.com").apply { createNewFile() }
+            on(FileObserver.CREATE, f.name)
+            f.writeText("X")
+            on(FileObserver.MODIFY, f.name)
+            after(Q * 4)
+            assertEquals("first offer", 1, r.offersOf(f).size)
+            f.appendText(EICAR_PART)
+            on(FileObserver.MODIFY, f.name)
+            val lastModify = testScheduler.currentTime
+            after(Q + TICK)
+            val offered = r.offersOf(f)
+            assertEquals("offers=$offered", 2, offered.size)
+            assertTrue("offers=$offered last=$lastModify", offered[1] <= lastModify + Q + TICK)
+            r.stop()
+        }
+
+    @Test
+    fun a_walk_skips_a_name_modified_within_the_quiet_time_and_the_watch_still_offers_it() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val r = rig(download)
+            val on = r.observers.getValue(download)
+            val f = File(download, "busy.bin").apply { createNewFile() }
+            File(download, "other.bin").writeText("there for long")
+            on(FileObserver.CREATE, f.name)
+            val from = testScheduler.currentTime
+            r.host.requestRecovery()
+            // Written every second for 3 Q: the recovery runs Q after its request, inside the writes.
+            repeat((3 * Q / 1_000).toInt()) {
+                f.appendText("x")
+                on(FileObserver.MODIFY, f.name)
+                after(1_000)
+            }
+            val lastModify = testScheduler.currentTime - 1_000
+            val byWalk = r.looked.filter { it.first == f.path && it.second < lastModify + Q }
+            assertEquals("looked up by a walk inside its writes: $byWalk", emptyList<Pair<String, Long>>(), byWalk)
+            assertTrue("a recovery ran: ${r.looked}", r.looked.any { it.second >= from })
+            after(Q + TICK)
+            assertTrue("offers=${r.offers}", r.offersOf(f).isNotEmpty())
+            r.stop()
+        }
+
+    /** §32.1: CREATE heard, the run stops, the file is written in the gap; the next run's first recovery reads it. */
+    @Test
+    fun a_name_created_before_a_stop_is_read_by_the_next_run() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val looks = gate()
+            val first = rig(download, looks)
+            val f = File(download, "gap.com").apply { createNewFile() }
+            first.observers.getValue(download)(FileObserver.CREATE, f.name)
+            after(Q * 4)
+            first.stop()
+            f.writeText(EICAR_PART)
+            val second = rig(download, looks)
+            after(Q * 4)
+            assertTrue("offers=${second.offers}", second.offersOf(f).isNotEmpty())
+            second.stop()
+        }
+
+    /** §32.1: CREATE heard, then a burst drops events; written with its MODIFY lost: a recovery reads it. */
+    @Test
+    fun a_name_created_before_a_drop_is_read_by_the_recovery() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val r = rig(download)
+            val on = r.observers.getValue(download)
+            val f = File(download, "drop.com").apply { createNewFile() }
+            on(FileObserver.CREATE, f.name)
+            after(Q * 4)
+            // A drained full queue: events back to back, each its own name (the MODIFY of f lost in the overflow).
+            repeat(FileWatcher.BURST_EVENTS) { on(FileObserver.ATTRIB, "other-$it") }
+            f.writeText(EICAR_PART)
+            after(Q * 10)
+            assertTrue("offers=${r.offersOf(f)}", r.offersOf(f).isNotEmpty())
+            r.stop()
+        }
+
+    /** §32.1: CREATE heard in a subfolder whose watch is then lost; written in the gap: a recovery reads it. */
+    @Test
+    fun a_name_created_in_a_folder_whose_watch_is_lost_is_read_by_the_recovery() =
+        runTest {
+            val download = tmp.newFolder("Download")
+            val sub = File(download, "sub").apply { mkdirs() }
+            val r = rig(download)
+            val f = File(sub, "lost.com").apply { createNewFile() }
+            r.observers.getValue(sub)(FileObserver.CREATE, f.name)
+            after(Q * 4)
+            // The folder's watch ends (moved away and back: the folder is there, its watch is not).
+            r.observers.getValue(sub)(FileObserver.MOVE_SELF, null)
+            f.writeText(EICAR_PART)
+            after(Q * 10)
+            assertTrue("offers=${r.offersOf(f)}", r.offersOf(f).isNotEmpty())
+            r.stop()
+        }
+
+    private companion object {
+        /** The debounce's quiet time, Q (= X, §33.1). */
+        const val Q = LookGate.X_MS
+
+        /** One step of the virtual clock past a bound. */
+        const val TICK = 1L
+
+        const val EICAR_PART = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR"
+    }
+}

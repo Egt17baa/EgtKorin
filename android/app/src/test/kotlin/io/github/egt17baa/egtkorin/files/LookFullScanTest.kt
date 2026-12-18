@@ -85,8 +85,8 @@ class LookFullScanTest {
                 // The CREATE heard here is about [held]'s being open (§31.1), not about the folder's quiet (m-6).
                 eventsWait = false,
             )
+        // §33.1: created and never written (the look round's «empty open» name is now this one).
         looks.event(held.path, LookGate.Seen.CREATED)
-        looks.readEmptyOpen(held.path)
 
         val files = walker(root, folderMtime = 0L, looks = looks).walk(null).toList()
 

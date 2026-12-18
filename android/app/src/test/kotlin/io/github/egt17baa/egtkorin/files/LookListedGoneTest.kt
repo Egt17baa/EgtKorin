@@ -11,9 +11,10 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * Re-review 1 of look, m-A (F10): the periodic check's listing ends «behind» for an empty-open name its folder no
- * longer has (director decisions-7 §28.1 step 1, `LookGate.listed`, `RecoveryScan.noteListed`). The name went while no
- * event was heard: nothing else would ever end it. Red with either call removed.
+ * Re-review 1 of look, m-A (F10), as director decisions-7 §32.1 now says: a listing that no longer has a name the gate
+ * knew of (here: created and never written, so no walk looks it up) forgets it (`LookGate.listed`,
+ * `RecoveryScan.noteListed`). The name went while no event was heard: a later file at that name, also unheard, is then
+ * read. Red with either call removed.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LookListedGoneTest {
@@ -23,34 +24,40 @@ class LookListedGoneTest {
     private fun recovery(
         download: File,
         looks: LookGate,
-        periodic: Boolean,
+        offered: MutableList<String>,
     ) = RecoveryScan(
         roots = { listOf(WatchedRoot(download, 2)) },
         results = FakeFileScanDao(Cutter()),
         restored = FakeRestoredFileDao(Cutter()),
-        queue = { true },
+        queue = {
+            offered += it
+            true
+        },
         access = StorageAccess { true },
         stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
         listDir = { d -> d.list()?.toList() },
         entry = { f -> FileStamps.entry(f) },
         looks = looks,
-        periodic = periodic,
     )
 
     @Test
-    fun an_empty_open_name_gone_from_the_periodic_listing_is_no_longer_behind() =
+    fun a_name_gone_from_a_listing_is_forgotten_and_a_later_file_there_is_read() =
         runTest {
             val download = tmp.newFolder("storage", "Download")
             val looks = quietLooks()
+            val offered = mutableListOf<String>()
             val file = File(download, "a.apk").apply { createNewFile() }
             looks.event(file.path, LookGate.Seen.CREATED)
-            recovery(download, looks, periodic = false).run()
-            assertEquals("read empty and open", 1, looks.emptyOpenNow.value)
+            recovery(download, looks, offered).run()
+            assertEquals("created, never written: not looked up", emptyList<String>(), offered)
 
-            // Gone with no event heard (the watch not running then).
+            // Gone with no event heard (the watch not running then): the listing forgets it.
             file.delete()
-            recovery(download, looks, periodic = true).run()
+            recovery(download, looks, offered).run()
+            // Another file at that name, written, still unheard.
+            file.writeText("payload")
+            recovery(download, looks, offered).run()
 
-            assertEquals("gone from the listing", 0, looks.emptyOpenNow.value)
+            assertEquals(listOf(file.path), offered)
         }
 }

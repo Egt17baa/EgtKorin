@@ -48,18 +48,59 @@ class LookGateTest {
     }
 
     @Test
-    fun an_empty_open_file_is_looked_up_again_only_by_a_periodic_check_until_an_event() {
+    fun a_file_created_and_never_written_is_looked_up_only_by_a_periodic_pass_until_a_write_or_a_move() {
         val g = gate()
         val f = "/storage/emulated/0/Download/a.bin"
         assertTrue(g.mayLookAgain(f, periodic = false))
 
         g.event(f, LookGate.Seen.CREATED)
-        g.readEmptyOpen(f)
+        g.event(f, LookGate.Seen.CLOSED)
 
+        assertTrue(g.unwritten(f))
         assertFalse(g.mayLookAgain(f, periodic = false))
         assertTrue(g.mayLookAgain(f, periodic = true))
-        g.event(f)
+        g.event(f, LookGate.Seen.ENDED)
         assertTrue(g.mayLookAgain(f, periodic = false))
+    }
+
+    /** §33.1: a walk, periodic or not, skips a name with a MODIFY inside the quiet time; the watch reads it after. */
+    @Test
+    fun a_name_modified_within_the_quiet_time_is_not_looked_up() {
+        var elapsed = 0L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        val f = "/d/a.bin"
+        g.event(f, LookGate.Seen.CREATED)
+        g.event(f, LookGate.Seen.MODIFIED)
+        elapsed = 2_999L
+
+        assertFalse(g.unwritten(f))
+        assertTrue(g.written(f))
+        assertFalse(g.mayLookAgain(f, periodic = false))
+        assertFalse(g.mayLookAgain(f, periodic = true))
+        elapsed = 3_000L
+        assertTrue(g.mayLookAgain(f, periodic = false))
+        assertEquals(LookGate.Modify(0L, 1L), g.lastModify(f))
+    }
+
+    /** §32.1: what the gate knew is forgotten when no watch can vouch for it: all, under a folder, a name gone. */
+    @Test
+    fun what_no_watch_vouches_for_is_forgotten() {
+        val g = gate()
+        listOf("/d/a", "/d/sub/b", "/e/c", "/d/gone").forEach { g.event(it, LookGate.Seen.CREATED) }
+        g.event("/d/sub/w", LookGate.Seen.MODIFIED)
+
+        g.forgetUnder(File("/d/sub"))
+        assertFalse(g.unwritten("/d/sub/b"))
+        assertFalse(g.written("/d/sub/w"))
+        assertTrue(g.unwritten("/d/a"))
+
+        g.listed(File("/d"), listOf("a", "sub"))
+        assertFalse("listed gone", g.unwritten("/d/gone"))
+        assertTrue(g.unwritten("/d/a"))
+
+        g.forgetAll()
+        assertFalse(g.unwritten("/d/a"))
+        assertFalse(g.unwritten("/e/c"))
     }
 
     /**
@@ -95,7 +136,7 @@ class LookGateTest {
         mtime = 0L
         val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
         g.event("/d/first/new.apk")
-        repeat(LookGate.MAX_EMPTY_OPEN) { g.event("/d/f$it/x.txt") }
+        repeat(LookGate.MAX_NAMES) { g.event("/d/f$it/x.txt") }
         elapsed = 100L
 
         assertEquals(3_100L, g.namesSafeAt(File("/d/first"), 100L))
@@ -121,36 +162,19 @@ class LookGateTest {
         assertEquals(3_100L, g.namesSafeAt(File("/storage/emulated/0/Download/x"), 3_100L))
     }
 
-    /**
-     * Director decisions-7 §31.1 (NI-1, option (a)): only a name whose CREATE this process saw, with no CLOSE_WRITE,
-     * MOVED_TO or DELETE since, is recorded empty-open; any other empty read is a normal row.
-     */
     @Test
-    fun only_a_name_created_and_not_closed_since_is_empty_open() {
+    fun the_names_are_bounded_and_each_one_pushed_out_is_counted() {
         val g = gate()
-        assertFalse("never seen created", g.readEmptyOpen("/d/never"))
-        g.event("/d/closed", LookGate.Seen.CREATED)
-        g.event("/d/closed", LookGate.Seen.ENDED)
-        assertFalse("closed since", g.readEmptyOpen("/d/closed"))
-        g.event("/d/open", LookGate.Seen.CREATED)
-        g.event("/d/open")
-        assertTrue("created, no close", g.readEmptyOpen("/d/open"))
-        assertTrue("read empty again, still open", g.readEmptyOpen("/d/open"))
-        assertEquals(1, g.emptyOpenNow.value)
-    }
-
-    @Test
-    fun the_empty_open_names_are_bounded() {
-        val g = gate()
-        repeat(LookGate.MAX_EMPTY_OPEN + 10) {
+        repeat(LookGate.MAX_NAMES + 10) {
             g.event("/d/f$it", LookGate.Seen.CREATED)
-            g.readEmptyOpen("/d/f$it")
+            g.event("/d/w$it", LookGate.Seen.MODIFIED)
         }
-        assertEquals(LookGate.MAX_EMPTY_OPEN, g.emptyOpenCount())
-        // Director decisions-7 §31.1: each one pushed out is counted (and traced).
-        assertEquals(10, g.emptyOpenEvicted)
-        // The oldest went first: a name forgotten here may be looked up once more by a walk, never sooner than X.
+        assertEquals(10, g.openedEvicted)
+        assertEquals(10, g.writtenEvicted)
+        // The oldest went first: a name forgotten here is any other name.
         assertTrue(g.mayLookAgain("/d/f0", periodic = false))
-        assertFalse(g.mayLookAgain("/d/f${LookGate.MAX_EMPTY_OPEN + 9}", periodic = false))
+        assertFalse(g.mayLookAgain("/d/f${LookGate.MAX_NAMES + 9}", periodic = false))
+        assertFalse(g.written("/d/w0"))
+        assertTrue(g.written("/d/w${LookGate.MAX_NAMES + 9}"))
     }
 }

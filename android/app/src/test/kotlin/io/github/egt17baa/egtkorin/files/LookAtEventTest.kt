@@ -78,6 +78,7 @@ class LookAtEventTest {
         val g = File(download, "g.bin").apply { writeText("y") }
 
         event(FileObserver.CREATE, f.name)
+        event(FileObserver.MODIFY, f.name)
         event(FileObserver.CLOSE_WRITE, f.name)
         event(FileObserver.MOVED_TO, g.name)
         event(FileObserver.DELETE, f.name)

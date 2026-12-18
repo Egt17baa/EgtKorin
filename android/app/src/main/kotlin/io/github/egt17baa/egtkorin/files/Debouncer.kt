@@ -117,7 +117,7 @@ enum class EntryType(
  * Each file waits on its own, in [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [emit],
  * [onOverflow] and [onLoss] are contained.
  */
-@Suppress("LongParameterList") // Each callback and each read of the file system is a seam for the tests.
+@Suppress("LongParameterList", "TooManyFunctions") // Each read is a seam for the tests; one function per event.
 class Debouncer(
     private val scope: CoroutineScope,
     private val quietMs: Long = 3_000,
@@ -126,17 +126,15 @@ class Debouncer(
     private val maxWaiting: Int = MAX_WAITING,
     private val onOverflow: () -> Unit = {},
     private val onLoss: () -> Unit = {},
-    /** What may be looked up when (director decisions-7 §25.3): the empty-open files are told to it. */
+    /** What may be looked up when (director decisions-7 §25.3, §33.1): the last `MODIFY` of each name. */
     private val looks: LookGate = LookGate.process,
-    /** How long after a file's `CREATE` it is first looked up when no close came first ([created], §25.3.2). */
-    private val firstLookMs: Long = LookGate.X_MS,
 ) {
     /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
     private class Wait(
         /** How many times an event started this file's wait again; past [MAX_RESTARTS] events no longer do. */
         val restarts: Int,
-        /** Started by the file's `CREATE`, with no close since (§25.3.2): first looked up [firstLookMs] after it. */
-        val open: Boolean = false,
+        /** Started by a `MODIFY` (§33.1): looked at once quiet, with no close needed and no second read. */
+        val modify: Boolean = false,
     ) {
         var job: Job? = null
 
@@ -145,6 +143,12 @@ class Debouncer(
 
         /** A DELETE or MOVED_FROM came after the last CREATE, CLOSE_WRITE or MOVED_TO (§26.2): gone, if unstamped. */
         var deleted = false
+
+        /** Its reads began: a `MODIFY` from now on is read by a wait of its own, after this one ([again]). */
+        var done = false
+
+        /** A `MODIFY` came once its reads began: a `MODIFY` wait follows this one. */
+        var again = false
     }
 
     private val waiting = HashMap<File, Wait>()
@@ -185,17 +189,28 @@ class Debouncer(
     }
 
     /**
-     * [file] was seen created (director decisions-7 §25.3.2): it is first looked up [firstLookMs] after now unless an
-     * event ([touch]: its close or a move in) comes first; a file its writer never closes is still offered. A file that
-     * already waits keeps its wait. Past [maxWaiting] files waiting it is not kept, as in [touch].
+     * [file] was seen created (director decisions-7 §33.1): empty by the kernel's word, so nothing waits for it; a wait
+     * it already has no longer reads it as gone.
      */
     fun created(file: File) {
+        synchronized(waiting) { waiting[file]?.deleted = false }
+    }
+
+    /**
+     * A `MODIFY` of [file] (§33.1, R-109): it is looked at a quiet time after its last `MODIFY`
+     * ([LookGate.lastModify]), with no close needed, so a writer that never closes is still read, and read again after
+     * each write. O(1): a wait already there takes the new time from the gate, and a `MODIFY` is never a restart
+     * ([MAX_RESTARTS]). Past
+     * [maxWaiting] files waiting it is not kept, as in [touch].
+     */
+    fun modified(file: File) {
         val overflow =
             synchronized(waiting) {
                 val previous = waiting[file]
                 when {
                     previous != null -> {
                         previous.deleted = false
+                        if (previous.done) previous.again = true
                         false
                     }
 
@@ -205,7 +220,7 @@ class Debouncer(
                     }
 
                     else -> {
-                        start(file, Wait(0, open = true))
+                        start(file, Wait(0, modify = true))
                         false
                     }
                 }
@@ -236,7 +251,9 @@ class Debouncer(
                     synchronized(waiting) {
                         if (waiting[file] === wait) {
                             waiting.remove(file)
-                            if (wait.dirty && scope.isActive) start(file, Wait(0))
+                            if ((wait.dirty || wait.again) && scope.isActive) {
+                                start(file, Wait(0, modify = !wait.dirty))
+                            }
                         }
                     }
                 }
@@ -244,26 +261,22 @@ class Debouncer(
     }
 
     /**
-     * Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. A wait
-     * started by a `CREATE` ([open]) first looks [firstLookMs] after it; if that look reads the file empty, it is not
-     * stamped again (director decisions-7 §25.3.3): its close, or the next periodic check, takes it.
+     * Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. Never
+     * inside a quiet time after a `MODIFY` ([quiet], §33.1). A wait started by a `MODIFY` ([Wait.modify]) is handed on
+     * at its first read: the quiet time is the kernel's word that the writes paused.
      */
-    @Suppress("ReturnCount") // Gone, empty and open, or stable: each ends the wait before the next read.
+    @Suppress("ReturnCount") // Gone, or stable: each ends the wait before the next read.
     private suspend fun settle(
         file: File,
         wait: Wait,
     ) {
-        val open = wait.open
-        delay(if (open) firstLookMs else quietMs)
+        if (!wait.modify) delay(quietMs)
+        quiet(file)
+        synchronized(waiting) { wait.done = true }
         var before = read(file) ?: return gone(file, wait)
-        // §31.1: empty-open only when the gate still has its CREATE with no close since; else a normal read.
-        if (open && before.size == 0L && looks.readEmptyOpen(file.path)) {
-            if (TestHooks.TRACING) TestHooks.trace("rt8 deb empty-open path=${file.path}")
-            return
-        }
         val first = before
         var rounds = 0
-        while (rounds < MAX_ROUNDS) {
+        while (!wait.modify && rounds < MAX_ROUNDS) {
             delay(quietMs)
             rounds++
             val now = read(file) ?: return gone(file, wait)
@@ -273,11 +286,27 @@ class Debouncer(
         }
         if (TestHooks.TRACING) {
             TestHooks.trace(
-                "rt8 deb emit rounds=$rounds first=${first.traced()} last=${before.traced()} path=${file.path}",
+                "rt8 deb emit rounds=$rounds modify=${wait.modify} first=${first.traced()} last=${before.traced()} " +
+                    "path=${file.path}",
             )
         }
         // Stable, or still changing after its bound: the queue scans what is there now, and a later change again.
         contained("emit") { emit(file) }
+    }
+
+    /**
+     * Waits until [quietMs] passed since [file]'s last `MODIFY` (§33.1). Each `MODIFY` heard meanwhile pushes the
+     * look back; a clock that does not move (the tests' `quietLooks`) waits once per `MODIFY` heard.
+     */
+    private suspend fun quiet(file: File) {
+        var seen = -1L
+        while (true) {
+            val m = looks.lastModify(file.path) ?: return
+            val left = m.atMs + quietMs - looks.now()
+            if (left <= 0 || m.seq == seen) return
+            seen = m.seq
+            delay(left)
+        }
     }
 
     /**

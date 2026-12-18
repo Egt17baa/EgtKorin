@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -15,10 +16,11 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Review I-1 and m-3 of the look round (the reviewer's probe, adopted): director decisions-7 §25.3.3 holds for the
- * watcher's walks too. A file whose first look read it empty, with no event since, is not looked up by the walk at a
- * start, at a refresh (the one before every recovery) or after; a start looks each other file up once; and an event on
- * the name lets it be looked up again (m-2: [LookGate.event] from the watcher).
+ * Review I-1 and m-3 of the look round (the reviewer's probe, adopted), as director decisions-7 §33.1 and §32.1 now
+ * say: a file whose `CREATE` was heard and that was never written, closed or not, is not looked up by the watcher's
+ * walk (a refresh is the one before every recovery); what the gate knew before the watch started is forgotten; a start
+ * looks each other file up once; and a move in onto the name lets it be looked up (m-2: [LookGate.event] from the
+ * watcher).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -58,19 +60,26 @@ class LookEmptyOpenWalkTest {
         )
 
     @Test
-    fun a_watcher_walk_does_not_look_up_an_empty_open_file() {
-        val held = File(download, "held.bin").apply { createNewFile() }
-        quiet.event(held.path, LookGate.Seen.CREATED)
-        quiet.readEmptyOpen(held.path)
+    fun a_watcher_walk_does_not_look_up_a_file_created_and_never_written() {
         val w = watcher()
-
         w.start()
-        val atStart = looked.count { it == held }
+        val held = File(download, "held.bin").apply { createNewFile() }
+        checkNotNull(observers[download])(FileObserver.CREATE, held.name)
+        checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, held.name)
         looked.clear()
         w.refresh()
 
-        val atRefresh = looked.count { it == held }
-        assertEquals("start=$atStart refresh=$atRefresh", listOf(0, 0), listOf(atStart, atRefresh))
+        assertEquals("looked up by the walk", 0, looked.count { it == held })
+    }
+
+    @Test
+    fun what_the_gate_knew_before_a_start_is_forgotten() {
+        val held = File(download, "held.bin").apply { createNewFile() }
+        quiet.event(held.path, LookGate.Seen.CREATED)
+
+        watcher().start()
+
+        assertEquals("§32.1: no watch vouched for it", 1, looked.count { it == held })
     }
 
     @Test
@@ -86,15 +95,16 @@ class LookEmptyOpenWalkTest {
     }
 
     @Test
-    fun an_event_on_an_empty_open_name_lets_it_be_looked_up_again() {
+    fun a_move_in_onto_an_unwritten_name_lets_it_be_looked_up() {
         val held = File(download, "held.bin").apply { createNewFile() }
         val w = watcher()
         w.start()
-        quiet.event(held.path, LookGate.Seen.CREATED)
-        quiet.readEmptyOpen(held.path)
-
+        checkNotNull(observers[download])(FileObserver.CREATE, held.name)
         checkNotNull(observers[download])(FileObserver.CLOSE_WRITE, held.name)
+        assertFalse("closed empty: still unwritten", quiet.mayLookAgain(held.path, periodic = false))
 
-        assertTrue("CLOSE_WRITE ends the empty-open mark", quiet.mayLookAgain(held.path, periodic = false))
+        checkNotNull(observers[download])(FileObserver.MOVED_TO, held.name)
+
+        assertTrue("MOVED_TO: another file at the name", quiet.mayLookAgain(held.path, periodic = false))
     }
 }

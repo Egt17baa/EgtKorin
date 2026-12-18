@@ -3,46 +3,29 @@
 package io.github.egt17baa.egtkorin.files
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
- * Re-review 2 of look, m-1: the set of names whose `CREATE` was heard is bounded ([LookGate.MAX_EMPTY_OPEN]); a name
- * pushed out of it is counted, and is then read as any other zero-byte file: offered, never silently kept back. Red
- * with the bound removed (G7), with the eviction not counted, or with the debouncer back to «record and return» on
- * any empty first look (G9).
+ * Re-review 2 of look, m-1, as director decisions-7 §33.1 now says: the set of names whose `CREATE` was heard and that
+ * were never written is bounded ([LookGate.MAX_NAMES]); a name pushed out of it is counted, and is then any other name:
+ * a walk looks it up, never silently kept back. Red with the bound removed (G7) or with the eviction not counted.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LookOpenedEvictedTest {
     @Test
-    fun a_name_pushed_out_of_the_open_names_is_counted_and_offered() {
-        val scope = TestScope()
+    fun a_name_pushed_out_of_the_unwritten_names_is_counted_and_looked_up() {
         val looks = quietLooks()
-        val offered = mutableListOf<File>()
-        val debouncer =
-            Debouncer(
-                scope,
-                quietMs = 3_000,
-                stamp = { FileIdentity(1, 1, 0, 1) },
-                emit = { offered += it },
-                looks = looks,
-                firstLookMs = 3_000,
-            )
-        val first = File("/storage/emulated/0/Download/first.bin")
-        // As the watcher does at a CREATE: the gate hears it, then the debouncer.
-        looks.event(first.path, LookGate.Seen.CREATED)
-        debouncer.created(first)
-        repeat(LookGate.MAX_EMPTY_OPEN) { i ->
+        val first = "/storage/emulated/0/Download/first.bin"
+        looks.event(first, LookGate.Seen.CREATED)
+        assertFalse(looks.mayLookAgain(first, periodic = false))
+        repeat(LookGate.MAX_NAMES) { i ->
             looks.event("/storage/emulated/0/Download/n$i.bin", LookGate.Seen.CREATED)
         }
 
-        scope.advanceUntilIdle()
-
         assertEquals("pushed out, counted", 1, looks.openedEvicted)
-        assertEquals("read empty, not open by the kernel's word: offered", listOf(first), offered)
-        assertEquals("not empty-open", 0, looks.emptyOpenNow.value)
+        assertTrue("any other name now: a walk looks it up", looks.mayLookAgain(first, periodic = false))
     }
 }

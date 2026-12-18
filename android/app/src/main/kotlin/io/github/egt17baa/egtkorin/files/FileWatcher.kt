@@ -90,6 +90,8 @@ class FileWatcher(
     private val onCreated: (File) -> Unit = {},
     /** A file's `DELETE` or `MOVED_FROM` (director decisions-7 §26.2): the debouncer's word that it went. */
     private val onDeleted: (File) -> Unit = {},
+    /** A file's `MODIFY` (§33.1): the debouncer looks it up a quiet time after the last one ([Debouncer.modified]). */
+    private val onModified: (File) -> Unit = {},
     /** Runs a block after a delay in ms (the host's scope): a walk's names not yet safe to look up are typed then. */
     private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
     /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
@@ -238,7 +240,10 @@ class FileWatcher(
             synchronized(lock) {
                 watched.keys
                     .filter { d -> claimed[d]?.first?.let { it.path == null && it.ino !in kernel } == true }
-                    .map { d -> watched.getValue(d) to claimed.remove(d).also { watched.remove(d) } }
+                    .map { d ->
+                        looks.forgetUnder(d)
+                        watched.getValue(d) to claimed.remove(d).also { watched.remove(d) }
+                    }
             }
         if (ended.isEmpty()) return false
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch deaf n=${ended.size}")
@@ -499,7 +504,7 @@ class FileWatcher(
             safeLog("file watch: a new folder could not be handed off", e)
             synchronized(lock) {
                 walks--
-                drop()
+                drop(dir)
             }
             publish()
         }
@@ -508,14 +513,18 @@ class FileWatcher(
     /** A folder's entries for a walk; one that cannot be listed hides its subfolders: a drop (review N1). */
     private fun listed(dir: File): List<File>? {
         val entries = listDir(dir)
-        if (entries == null) synchronized(lock) { drop() }
+        if (entries == null) synchronized(lock) { drop(dir) } else looks.listed(dir, entries.map { it.name })
         return entries
     }
 
-    /** Under [lock]: a folder is neither watched nor listed. */
-    private fun drop() {
+    /**
+     * Under [lock]: a folder ([dir]; null: any, its events may be lost) is neither watched nor listed. What the gate
+     * knew of its names goes (director decisions-7 §32.1): no watch vouches for them now.
+     */
+    private fun drop(dir: File? = null) {
         dropped = true
         drops++
+        if (dir == null) looks.forgetAll() else looks.forgetUnder(dir)
     }
 
     fun coverage(): WatchCoverage = synchronized(lock) { coverageLocked() }
@@ -566,6 +575,8 @@ class FileWatcher(
                     // R-111 (§33.3): an add of this run still under way creates nothing, or stops what it made.
                     running = false
                     generation++
+                    // §32.1: no watch of this run vouches for any name any more.
+                    looks.forgetAll()
                 }
             }
         release(all)
@@ -702,8 +713,10 @@ class FileWatcher(
 
     /** Under [lock]: [dir] is left out of the watch; at most [MAX_OVERFLOW] are listed (review m3). */
     private fun overflowed(dir: File) {
+        // §32.1: no watch listens to [dir]: what the gate knew of its names goes.
+        looks.forgetUnder(dir)
         if (dir in overflow) return
-        if (overflow.size < maxOverflow) overflow += dir else drop()
+        if (overflow.size < maxOverflow) overflow += dir else drop(dir)
     }
 
     /**
@@ -727,7 +740,7 @@ class FileWatcher(
             }
         }
 
-    /** What [mask] tells the gate of a file's being open (director decisions-7 §31.1). */
+    /** What [mask] tells the gate of a file (director decisions-7 §31.1, §33.1). */
     private fun seen(
         mask: Int,
         isDir: Boolean,
@@ -736,6 +749,8 @@ class FileWatcher(
             isDir -> LookGate.Seen.OTHER
             mask and ENDS_OPEN != 0 -> LookGate.Seen.ENDED
             mask and FileObserver.CREATE != 0 -> LookGate.Seen.CREATED
+            mask and FileObserver.MODIFY != 0 -> LookGate.Seen.MODIFIED
+            mask and FileObserver.CLOSE_WRITE != 0 -> LookGate.Seen.CLOSED
             else -> LookGate.Seen.OTHER
         }
 
@@ -777,11 +792,37 @@ class FileWatcher(
                 Unit
             }
 
-            mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
+            else -> {
+                onFile(target, mask)
+            }
+        }
+    }
+
+    /** A file's event ([mask]) on [target], after the gate heard it (director decisions-7 §33.1). Nothing looked up. */
+    private fun onFile(
+        target: File,
+        mask: Int,
+    ) {
+        when {
+            mask and FileObserver.MOVED_TO != 0 -> {
                 onPath(target)
             }
 
-            // Its first lookup waits for its close or X (§25.3.2): a file its writer never closes is still offered.
+            // §33.1: closed with no MODIFY since its CREATE, the file is empty by the kernel's word: not looked up.
+            mask and FileObserver.CLOSE_WRITE != 0 -> {
+                if (looks.unwritten(target.path)) {
+                    if (TestHooks.TRACING) TestHooks.trace("rt8 watch closed unwritten path=${target.path}")
+                } else {
+                    onPath(target)
+                }
+            }
+
+            // §33.1: looked up a quiet time after its last MODIFY, or at its close; a writer that never closes is read.
+            mask and FileObserver.MODIFY != 0 -> {
+                onModified(target)
+            }
+
+            // §33.1: empty until a MODIFY; nothing waits for it.
             mask and FileObserver.CREATE != 0 -> {
                 onCreated(target)
             }
@@ -825,6 +866,7 @@ class FileWatcher(
             synchronized(lock) {
                 val gone = watched.keys.filter(under)
                 overflow.removeAll(under)
+                looks.forgetUnder(dir)
                 // Only a required root is missing when gone; a messaging root gone is no gap (review NR3-1).
                 if (roots.any { it.dir == dir }) missing += dir
                 gone.mapNotNull { d -> watched.remove(d)?.let { it to claimed.remove(d) } }
@@ -966,8 +1008,7 @@ class FileWatcher(
         const val BURST_GAP_NS = 100_000_000L
 
         /** §31.1: the events after which a created file is no longer open (or no longer there by that name). */
-        private const val ENDS_OPEN =
-            FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.DELETE or FileObserver.MOVED_FROM
+        private const val ENDS_OPEN = FileObserver.MOVED_TO or FileObserver.DELETE or FileObserver.MOVED_FROM
 
         /** inotify's bit for an event about a folder, as `FileObserver` hands the event's mask over (§25.3.1). */
         const val IN_ISDIR = 0x40000000
@@ -995,7 +1036,8 @@ class FileWatcher(
         }
 
         /**
-         * The real observer on [dir], started at once: `CLOSE_WRITE | MOVED_TO | CREATE`, and the ends of folders
+         * The real observer on [dir], started at once: `CLOSE_WRITE | MOVED_TO | CREATE | MODIFY` (§33.1), and the ends
+         * of folders
          * (`DELETE_SELF | MOVE_SELF | DELETE | MOVED_FROM`, audit C-1).
          */
         fun androidObserver(
@@ -1003,8 +1045,8 @@ class FileWatcher(
             callback: (Int, String?) -> Unit,
         ): Stoppable {
             val mask =
-                FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE or FileObserver.DELETE_SELF or
-                    FileObserver.MOVE_SELF or FileObserver.DELETE or FileObserver.MOVED_FROM
+                FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.CREATE or FileObserver.MODIFY or
+                    FileObserver.DELETE_SELF or FileObserver.MOVE_SELF or FileObserver.DELETE or FileObserver.MOVED_FROM
             val observer =
                 object : FileObserver(dir, mask) {
                     override fun onEvent(
