@@ -28,6 +28,8 @@ class LookFullScanTest {
     private fun walker(
         root: File,
         folderMtime: Long,
+        looks: LookGate =
+            LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { folderMtime }),
     ) = FullScanWalker(
         { listOf(root) },
         { emptyList() },
@@ -35,8 +37,7 @@ class LookFullScanTest {
             looked += it.name to elapsed
             Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         },
-        looks =
-            LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { folderMtime }),
+        looks = looks,
         sleep = { elapsed += it },
     )
 
@@ -64,5 +65,24 @@ class LookFullScanTest {
         assertEquals(listOf("old.bin"), files.map { it.name })
         assertEquals(listOf("old.bin" to 0L), looked)
         assertTrue(elapsed == 0L)
+    }
+
+    /**
+     * Review m-5 of the look round: the weekly and the manual pass are not the periodic check, so they do not look up
+     * a name read empty and open (§25.3.3); it is behind meanwhile (§28.1) and the 15-minute check reads it.
+     */
+    @Test
+    fun a_full_pass_does_not_look_up_an_empty_open_name() {
+        val root = tmp.newFolder("storage")
+        val held = File(root, "held.bin").apply { createNewFile() }
+        File(root, "old.bin").writeText("x")
+        val looks =
+            LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { 0L })
+        looks.readEmptyOpen(held.path)
+
+        val files = walker(root, folderMtime = 0L, looks = looks).walk(null).toList()
+
+        assertEquals(listOf("old.bin"), files.map { it.name })
+        assertEquals(listOf("old.bin" to 0L), looked)
     }
 }
