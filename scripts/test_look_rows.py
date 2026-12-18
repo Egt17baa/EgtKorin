@@ -525,6 +525,26 @@ class NonUtf8LeftoverTest(unittest.TestCase):
         self.assertNotIn("/data/media/0/Download/egtkorin-nonutf8-*", calls)
 
 
+class MediaSamplesTest(unittest.TestCase):
+    """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
+    DownloadManager, which judge little). Counted from LookOracleTest's own constants."""
+
+    def test_writers_media_and_writers_download_write_500_or_more(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        src = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+
+        def const(name):
+            return int(re.search(rf"const val {name} = ([0-9_]+)", src).group(1).replace("_", ""))
+
+        def count(name):
+            return len(re.search(rf"val {name} = longArrayOf\(([^)]*)\)", src).group(1).split(","))
+
+        self.assertGreaterEqual(count("PAUSES") * const("MEDIA_EACH") * 2, 500, "writers_media")
+        self.assertGreaterEqual(count("DOWNLOAD_PAUSES") * const("DOWNLOAD_EACH"), 500, "writers_download")
+
+
 class RootReadsTest(unittest.TestCase):
     """Director decisions-7 §33.2 and §33.7: two readings the shell is refused («Permission denied» on all five versions
     in facts run ff1f9fd) are made by the host as root: the positive control's looker events (stuck_modify) and the

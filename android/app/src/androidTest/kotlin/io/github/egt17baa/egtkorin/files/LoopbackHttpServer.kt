@@ -15,8 +15,8 @@ import kotlin.concurrent.thread
 
 /**
  * The smallest HTTP/1.1 server that a `DownloadManager` download needs (row 3 of [RealtimeMatrixTest]; no library):
- * on 127.0.0.1, a random port, every `GET` answered `200` with [body] and `Connection: close`, one connection at a
- * time on its own thread. The device's download service reaches it on the loopback, so the download needs no
+ * on 127.0.0.1, a random port, every `GET` answered `200` with [body] and `Connection: close`, each connection on its
+ * own thread. The device's download service reaches it on the loopback, so the download needs no
  * internet. [requests] counts the requests answered.
  *
  * With [pauseAfterHalfMs] > 0 (row 3b, director decisions 7 §18.2: the ordinary slow download) the body is sent in two
@@ -46,10 +46,14 @@ class LoopbackHttpServer(
                     } catch (_: SocketException) {
                         break // closed
                     }
-                try {
-                    client.use(::answer)
-                } catch (_: IOException) {
-                    // A client that went away: the download service tries again.
+                // Each client on its own thread (decisions-7 §33.4: 100 downloads a server, each pausing up to X +
+                // 100 ms, would otherwise queue behind one another past the download service's timeouts).
+                thread(name = "e2e-http-client", isDaemon = true) {
+                    try {
+                        client.use(::answer)
+                    } catch (_: IOException) {
+                        // A client that went away: the download service tries again.
+                    }
                 }
             }
         }
@@ -99,7 +103,7 @@ class LoopbackHttpServer(
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
-        const val BACKLOG = 8
+        const val BACKLOG = 128
         const val READ_TIMEOUT_MS = 10_000
         const val MAX_HEAD = 16_384
         const val JOIN_MS = 2_000L

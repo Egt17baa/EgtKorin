@@ -762,9 +762,15 @@ class LookOracleTest {
         const val OUT_DIR = "look"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
-        const val MEDIA_EACH = 3
+
+        /** §33.4: 8 pauses × 32 × 2 rounds = 512 files by MediaStore (ff1f9fd's 48 judged little). */
+        const val MEDIA_EACH = 32
+
         const val DOWNLOAD_BURST = 50
-        const val DOWNLOAD_EACH = 2
+
+        /** §33.4: 5 pauses × 100 = 500 downloads (ff1f9fd's 10 judged little). */
+        const val DOWNLOAD_EACH = 100
+
         val DOWNLOAD_PAUSES = longArrayOf(0, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val DOWNLOAD_BODY: ByteArray = "EgtKorin e2e download\n".repeat(64).toByteArray()
         const val DOWNLOAD_BOUND_MS = 600_000L
