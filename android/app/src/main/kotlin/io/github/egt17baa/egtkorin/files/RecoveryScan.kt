@@ -16,6 +16,8 @@ data class RecoveryResult(
     val forgotten: Int,
     /** Paths to scan the queue could not take now (too many waiting): a later recovery offers them again. */
     val refused: Int = 0,
+    /** Folders this pass could not list, or 1 when it read nothing for want of access: not a complete pass. */
+    val unread: Int = 0,
 )
 
 /** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
@@ -62,7 +64,7 @@ class RecoveryScan(
     private var lastRoots: List<WatchedRoot> = emptyList()
 
     suspend fun run(): RecoveryResult {
-        if (!Absence.granted(access)) return RecoveryResult(0, 0)
+        if (!Absence.granted(access)) return RecoveryResult(0, 0, unread = 1)
         val startedAt = clock()
         val run = ++runs
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs start run=$run at=$startedAt")
@@ -70,12 +72,16 @@ class RecoveryScan(
         var queued = 0
         var refused = 0
         var forgotten = 0
+        var unread = 0
         val walked = roots()
         if (TestHooks.TRACING) lastRoots = walked
         for (root in walked) {
             val listings = HashMap<File, List<String>?>()
             val listed: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
-            if (listed(root.dir) == null) continue
+            if (listed(root.dir) == null) {
+                unread++
+                continue
+            }
             val seen = HashSet<String>()
             for (file in files(root, listed)) {
                 seen += file.path
@@ -85,12 +91,16 @@ class RecoveryScan(
                     else -> refused++
                 }
             }
+            // A folder that could not be listed hid its files from this pass (director decisions-7 §22.1).
+            unread += listings.values.count { it == null }
             forgotten += forget(root, seen, startedAt)
         }
+        // Access lost on the way: a listing without it may read as empty.
+        if (!Absence.granted(access)) unread++
         if (TestHooks.TRACING) {
             TestHooks.trace("rt8 rs end run=$run queued=$queued refused=$refused forgotten=$forgotten")
         }
-        return RecoveryResult(queued, forgotten, refused)
+        return RecoveryResult(queued, forgotten, refused, unread)
     }
 
     /** The regular files under [root] down to its depth: names a listing gives that are not folders and stat. */

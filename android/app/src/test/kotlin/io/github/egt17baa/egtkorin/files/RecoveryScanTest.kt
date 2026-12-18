@@ -259,8 +259,30 @@ class RecoveryScanTest {
         // And with no access at all nothing is read, queued or forgotten.
         file("new.pdf")
         val none = run()
-        assertEquals(RecoveryResult(0, 0), none)
+        assertEquals(RecoveryResult(0, 0, unread = 1), none)
         assertNotNull(row(gone))
+    }
+
+    /**
+     * Director decisions-7 §22.1: a pass that could not read everything is not a complete pass, so it cannot end a
+     * loss. A folder (or a root) that cannot be listed, or access lost by the end, counts as unread.
+     */
+    @Test
+    fun a_pass_that_could_not_list_a_folder_or_lost_access_is_unread() {
+        file("a.pdf")
+        assertEquals(0, run().unread)
+
+        unreadable += file("locked/b.pdf").parentFile!!
+        assertEquals(1, run().unread)
+
+        unreadable.clear()
+        unreadable += download
+        assertEquals(1, run().unread)
+
+        unreadable.clear()
+        grants = ArrayDeque(listOf(true))
+        granted = false
+        assertTrue(run().unread > 0)
     }
 
     @Test

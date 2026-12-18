@@ -194,8 +194,9 @@ class FileWatchHost(
             val result = contained("recovery") { recovery.run() }
             val wait =
                 synchronized(lock) {
-                    // A pass that failed (null) offered nothing for sure: tried again like a refusal, never caught up.
-                    val refused = result == null || result.refused > 0 || refusals != before
+                    // A pass that failed (null) or could not list a folder (unread) did not compare everything: tried
+                    // again like a refusal, never caught up (director decisions-7 §22.1).
+                    val refused = result == null || result.refused > 0 || result.unread > 0 || refusals != before
                     if (refused) {
                         backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
                         again = true

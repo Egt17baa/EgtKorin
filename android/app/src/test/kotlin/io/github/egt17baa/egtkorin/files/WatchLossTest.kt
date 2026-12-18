@@ -64,7 +64,12 @@ class WatchLossTest {
             it()
         }
         if (recording) atListing += pass to runBlocking { host.changes.first() }
-        return names
+        val fails = unlistableOnce
+        if (fails) {
+            unlistableOnce = false
+            failedAt = pass
+        }
+        return if (fails) null else names
     }
 
     /** What the screen may claim from the coverage: «Tiempo real» needs it complete and not behind. */
@@ -226,6 +231,33 @@ class WatchLossTest {
             following.cancel()
             host.stop()
         }
+
+    /**
+     * A recovery pass after a loss that cannot list `Download` (an I/O error) did not compare its files, so it does not
+     * end the loss: the next pass still reads not complete mid-walk, and «Tiempo real» comes back once one lists it.
+     */
+    @Test
+    fun a_recovery_that_could_not_list_a_folder_does_not_end_a_loss() =
+        runTest {
+            host = started()
+            unlistableOnce = true
+            burst()
+            recording = true
+            advanceTimeBy(60_000)
+            runCurrent()
+            val failedPass = failedAt
+
+            val later = atListing.filter { it.first > failedPass }
+            assertTrue("the failing pass happened: $failedPass", failedPass > 0)
+            assertTrue("a later pass ran: $atListing", later.isNotEmpty())
+            assertFalse("the pass after it reads not complete: $later", later.first().second.complete)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
+
+    /** The next listing of `Download` by a recovery fails, and at which pass it did. */
+    private var unlistableOnce = false
+    private var failedAt = 0
 
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()
