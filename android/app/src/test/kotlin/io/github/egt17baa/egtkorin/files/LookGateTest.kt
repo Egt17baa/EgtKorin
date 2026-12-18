@@ -61,6 +61,28 @@ class LookGateTest {
         assertTrue(g.mayLookAgain(f, periodic = false))
     }
 
+    /**
+     * Review m-6 of the look round: a wall clock set forward by more than X right after a create would make a folder
+     * changed «just now» (its mtime by the old clock) read as quiet. An event EgtKorin heard in the folder within X,
+     * by the monotonic clock, keeps it waiting.
+     */
+    @Test
+    fun a_folder_with_an_event_within_x_waits_x_whatever_the_wall_clock_says() {
+        var elapsed = 0L
+        wall = 1_000_000L
+        mtime = 1_000_000L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        val dir = File("/storage/emulated/0/Download")
+        g.event(File(dir, "new.apk").path)
+        elapsed = 100L
+        wall += 86_400_000L
+
+        assertEquals(3_100L, g.namesSafeAt(dir, 100L))
+
+        elapsed = 3_100L
+        assertEquals("quiet once X passed by the monotonic clock too", 3_100L, g.namesSafeAt(dir, 3_100L))
+    }
+
     @Test
     fun the_empty_open_names_are_bounded() {
         val g = gate()

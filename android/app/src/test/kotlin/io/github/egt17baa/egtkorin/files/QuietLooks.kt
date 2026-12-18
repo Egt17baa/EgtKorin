@@ -4,7 +4,8 @@ package io.github.egt17baa.egtkorin.files
 
 /**
  * A [LookGate] whose folders all read unchanged for longer than X (a folder's date at the epoch), so a walk may look
- * into them at once: for the tests of what a walk does, not of when it may look (those build their own gate).
+ * into them at once, whatever events it heard: for the tests of what a walk does, not of when it may look (those build
+ * their own gate).
  */
 fun quietLooks(elapsedMs: () -> Long = { 0L }): LookGate =
-    LookGate(elapsedMs = elapsedMs, wallMs = { LookGate.X_MS * 1_000 }, folderMtimeMs = { 0L })
+    LookGate(elapsedMs = elapsedMs, wallMs = { LookGate.X_MS * 1_000 }, folderMtimeMs = { 0L }, eventsWait = false)

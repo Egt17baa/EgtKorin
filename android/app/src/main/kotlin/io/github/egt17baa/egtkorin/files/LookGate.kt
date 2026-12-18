@@ -31,9 +31,20 @@ class LookGate(
     private val wallMs: () -> Long = System::currentTimeMillis,
     /** A folder's own `mtime` in ms (a lookup of the folder, never of a name in it); null when it cannot be read. */
     private val folderMtimeMs: (File) -> Long? = ::folderMtime,
+    /**
+     * Whether an event heard in a folder within [xMs] keeps its names waiting (review m-6); false only for the tests
+     * of what a walk does, whose clock does not move (the tests' `quietLooks`).
+     */
+    private val eventsWait: Boolean = true,
 ) {
     /** Paths whose first look read them empty with no close since, oldest first, at most [MAX_EMPTY_OPEN]. */
     private val emptyOpen = LinkedHashSet<String>()
+
+    /**
+     * Review m-6 of the look round: when (by [elapsedMs]) EgtKorin last heard an event in each folder, at most
+     * [MAX_EMPTY_OPEN] folders, so a wall clock set forward never makes a folder changed «just now» read as quiet.
+     */
+    private val folderEvents = LinkedHashMap<String, Long>()
 
     /** The monotonic clock the walks time their listings with. */
     fun now(): Long = elapsedMs()
@@ -47,6 +58,8 @@ class LookGate(
         dir: File,
         listedAtMs: Long,
     ): Long {
+        val heard = if (eventsWait) synchronized(folderEvents) { folderEvents[dir.path] } else null
+        if (heard != null && elapsedMs() - heard < xMs) return listedAtMs + xMs
         val changed = folderMtimeMs(dir) ?: return listedAtMs + xMs
         val now = wallMs()
         return if (changed <= now - xMs) listedAtMs else listedAtMs + xMs
@@ -64,6 +77,12 @@ class LookGate(
     /** An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again. */
     fun event(path: String) {
         synchronized(emptyOpen) { emptyOpen.remove(path) }
+        val folder = File(path).parent ?: return
+        synchronized(folderEvents) {
+            folderEvents.remove(folder)
+            folderEvents[folder] = elapsedMs()
+            while (folderEvents.size > MAX_EMPTY_OPEN) folderEvents.remove(folderEvents.keys.first())
+        }
     }
 
     /** Whether [path] may be looked up again now: always by a [periodic] check, else unless it reads empty-open. */
