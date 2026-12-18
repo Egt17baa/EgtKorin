@@ -450,6 +450,7 @@ class WatchLossTest {
             },
             stamp = { f -> if (unreadableOnce.remove(f)) null else stamp(f) },
             quietMs = 1_000L,
+            looks = quietLooks(),
         )
     }
 }

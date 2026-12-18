@@ -73,6 +73,7 @@ class FileWatcherHandOnTest {
                         }
                     }
                 },
+                looks = quietLooks(),
             )
         w.start()
         moved.mkdir()
@@ -106,6 +107,7 @@ class FileWatcherHandOnTest {
                 listDir = { d ->
                     d.listFiles()?.toList()?.plus(if (d == moved) listOf(File(d, ghost)) else emptyList())
                 },
+                looks = quietLooks(),
             )
         w.start()
         moved.mkdir()
@@ -147,6 +149,7 @@ class FileWatcherHandOnTest {
                         }
                     }
                 },
+                looks = quietLooks(),
             )
         w.start()
         moved.mkdir()

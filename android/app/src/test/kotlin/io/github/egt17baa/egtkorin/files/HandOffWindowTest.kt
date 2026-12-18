@@ -42,7 +42,7 @@ class HandOffWindowTest {
     fun a_new_folder_waiting_for_its_hand_off_is_not_complete() {
         val later = ArrayDeque<() -> Unit>()
         val root = listOf(WatchedRoot(download, 2))
-        val w = FileWatcher(root, factory, {}, StorageAccess { true }, handOff = { later += it })
+        val w = FileWatcher(root, factory, {}, StorageAccess { true }, handOff = { later += it }, looks = quietLooks())
         w.start()
         while (later.isNotEmpty()) later.removeFirst()()
         assertTrue(w.live.value.complete)
@@ -70,6 +70,7 @@ class HandOffWindowTest {
                 {},
                 StorageAccess { true },
                 handOff = { throw IllegalStateException("no thread to hand off to") },
+                looks = quietLooks(),
             )
         w.start()
         assertTrue(w.live.value.complete)

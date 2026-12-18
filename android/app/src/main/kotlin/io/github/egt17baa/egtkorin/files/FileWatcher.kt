@@ -202,7 +202,7 @@ class FileWatcher(
                 continue
             }
             synchronized(lock) { missing.remove(root.dir) }
-            for ((dir, depth) in walk(root, ::listed)) candidates += Triple(root, dir, depth)
+            for ((dir, depth) in folders(root)) candidates += Triple(root, dir, depth)
         }
         val known = candidates.mapTo(HashSet()) { it.second }
         // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
@@ -234,6 +234,103 @@ class FileWatcher(
         return (roots + optional.filterNot { o -> roots.any { it.dir == o.dir } }).distinctBy { it.dir }
     }
 
+    /**
+     * The folders of [root], breadth first, with their depth: the root, then down to its depth, no links. A folder
+     * whose names may not be looked up yet (director decisions-7 §25.3.4: it changed within X) gives only the folders
+     * already known (watched or in the overflow); its other names are typed X after its listing ([deferred]), and a
+     * folder among them is then handled as a new one.
+     */
+    private fun folders(root: WatchedRoot): List<Pair<File, Int>> {
+        val out = mutableListOf(root.dir to 0)
+        var i = 0
+        while (i < out.size) {
+            val (dir, depth) = out[i++]
+            if (depth >= root.maxDepth) continue
+            val entries = listed(dir) ?: continue
+            val (known, committed) =
+                synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
+            val wait = waitFor(dir)
+            // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
+            if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
+            val subfolders = if (wait > 0) known else entries.filter { isFolder(it) }
+            subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
+        }
+        return out
+    }
+
+    /**
+     * Director decisions-7 §25.3.4: whether the names of [dir], listed just now, may be looked up now. If not, [step]
+     * runs once they may ([later]), X after the listing at most, counted as a walk until it has run: the watch is not
+     * complete meanwhile. A [later] that throws leaves the names untyped: a drop.
+     */
+    private fun deferred(
+        dir: File,
+        step: () -> Unit,
+    ): Boolean {
+        val wait = waitFor(dir)
+        if (wait <= 0) return true
+        defer(dir, wait, step)
+        return false
+    }
+
+    /** How long (ms) until the names of [dir], listed just now, may be looked up; 0 or less: now (§25.3.4). */
+    private fun waitFor(dir: File): Long {
+        val listedAt = looks.now()
+        return looks.namesSafeAt(dir, listedAt) - listedAt
+    }
+
+    /** [step] after [wait] ms ([later]), counted as a walk until it has run; a [later] that throws is a drop. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun defer(
+        dir: File,
+        wait: Long,
+        step: () -> Unit,
+    ) {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 watch defer ms=$wait dir=${dir.path}")
+        synchronized(lock) { walks++ }
+        try {
+            later(wait) {
+                try {
+                    contained("deferred walk step") { step() }
+                } finally {
+                    synchronized(lock) { walks-- }
+                    publish()
+                }
+            }
+        } catch (e: RuntimeException) {
+            safeLog("file watch: a walk step could not be deferred", e)
+            synchronized(lock) {
+                walks--
+                drop()
+            }
+            publish()
+        }
+    }
+
+    /**
+     * [dir]'s [names], typed once they may be looked up: a folder not watched yet is handled as a new one; with
+     * [handOn] (a folder just created or moved in), its files are handed on, at most [MAX_HAND_ON] (past that, or
+     * with an entry that cannot be handed on, [onOverflow] asks for a recovery scan).
+     */
+    private fun typeLater(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+        names: List<File>,
+        handOn: Boolean,
+    ) {
+        if (!isFolder(dir)) return
+        val (subfolders, others) = names.partition { isFolder(it) }
+        if (depth < root.maxDepth) {
+            subfolders
+                .filter { synchronized(lock) { it !in watched && it !in overflow } }
+                .forEach { queueNewFolder(root, it, depth + 1) }
+        }
+        if (!handOn) return
+        val left = handOnFiles(others.filter { it.isFile }, MAX_HAND_ON)
+        if (left < 0 || unsure(dir, others)) contained("overflow") { onOverflow() }
+    }
+
     private fun under(
         root: File,
         dir: File,
@@ -243,15 +340,19 @@ class FileWatcher(
      * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
      * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
      * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s entries
-     * that are not folders (empty when it could not be listed).
+     * that are not folders (empty when it could not be listed), or null when its names are typed later
+     * ([deferred], director decisions-7 §25.3.4: with [handOn], its files are handed on then).
      */
     private fun relist(
         root: WatchedRoot,
         dir: File,
         depth: Int,
         known: Set<File>,
-    ): List<File> {
+        handOn: Boolean = false,
+    ): List<File>? {
         val entries = listed(dir) ?: return emptyList()
+        // §25.3.4: names of a folder that changed within X are typed (and, with [handOn], its files handed on) later.
+        if (!deferred(dir) { typeLater(root, dir, depth, entries.filter { it !in known }, handOn) }) return null
         if (depth < root.maxDepth) {
             entries
                 .filter { it !in known && isFolder(it) }
@@ -577,18 +678,12 @@ class FileWatcher(
     ) {
         // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
         if (!isFolder(dir)) return
-        val sub = WatchedRoot(dir, root.maxDepth - depth)
-        var left = MAX_HAND_ON
-        val folders = walk(sub, ::listed)
-        val known = folders.mapTo(HashSet()) { it.first }
-        var unsure = false
-        for ((d, level) in folders) {
-            add(root, d, depth + level, replace = true)
-            val entries = relist(root, d, depth + level, known)
-            unsure = unsure || unsure(d, entries)
-            if (left >= 0) left = handOnFiles(entries.filter { it.isFile }, left)
-        }
-        if (left < 0 || unsure) contained("overflow") { onOverflow() }
+        add(root, dir, depth, replace = true)
+        // Its subfolders are handled as new folders by the re-list, each its own hand-on; its names wait X when it
+        // changed within X (director decisions-7 §25.3.4), and its files are handed on then.
+        val entries = relist(root, dir, depth, emptySet(), handOn = true) ?: return
+        val left = handOnFiles(entries.filter { it.isFile }, MAX_HAND_ON)
+        if (left < 0 || unsure(dir, entries)) contained("overflow") { onOverflow() }
     }
 
     /**

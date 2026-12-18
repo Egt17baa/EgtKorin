@@ -47,6 +47,7 @@ class FileWatcherPropertyTest {
                 handOff = { later += it },
                 maxDirs = MAX_DIRS,
                 maxOverflow = MAX_OVERFLOW,
+                looks = quietLooks(),
             )
 
         private fun observe(

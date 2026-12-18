@@ -71,6 +71,7 @@ class LongSleepTest {
                 StorageAccess { true },
                 handOff = { later += it },
                 elapsedMs = { now },
+                looks = quietLooks(),
             )
         w.start()
         assertTrue(later.isEmpty())
@@ -107,6 +108,7 @@ class LongSleepTest {
                 handOff = { later += it },
                 listDir = { d -> if (d == locked) null else d.listFiles()?.toList() },
                 elapsedMs = { now },
+                looks = quietLooks(),
             )
         w.start()
         assertFalse(w.live.value.complete)
@@ -208,6 +210,7 @@ class LongSleepTest {
             stamp = stamp,
             quietMs = QUIET_MS,
             elapsedMs = elapsedMs,
+            looks = quietLooks(),
         )
     }
 

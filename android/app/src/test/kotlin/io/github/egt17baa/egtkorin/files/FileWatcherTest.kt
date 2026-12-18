@@ -55,7 +55,7 @@ class FileWatcherTest {
     private fun watcher(
         onPath: (File) -> Unit,
         depth: Int = 2,
-    ) = FileWatcher(listOf(WatchedRoot(download, depth)), factory, onPath, StorageAccess { granted })
+    ) = FileWatcher(listOf(WatchedRoot(download, depth)), factory, onPath, StorageAccess { granted }, looks = quietLooks())
 
     private fun event(
         dir: File,
@@ -102,6 +102,7 @@ class FileWatcherTest {
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
                 nanos = { nowNs },
+                looks = quietLooks(),
             )
         w.start()
 
@@ -123,7 +124,7 @@ class FileWatcherTest {
      */
     @Test
     fun a_burst_keeps_the_watch_incomplete_until_a_clean_re_walk() {
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), factory, {}, StorageAccess { granted }, nanos = { 0L })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), factory, {}, StorageAccess { granted }, nanos = { 0L }, looks = quietLooks())
         w.start()
         assertTrue(w.live.value.complete)
 
@@ -151,6 +152,7 @@ class FileWatcherTest {
                 StorageAccess { granted },
                 handOff = { later += it },
                 elapsedMs = { now },
+                looks = quietLooks(),
             )
         w.start()
         assertTrue(w.live.value.complete)
@@ -182,6 +184,7 @@ class FileWatcherTest {
                 {},
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
+                looks = quietLooks(),
             )
         w.start()
         assertEquals("the first walk asks for nothing (the host recovers at start)", 0, overflows)
@@ -247,6 +250,7 @@ class FileWatcherTest {
                 StorageAccess { granted },
                 handOff = { later += it },
                 onOverflow = { overflows++ },
+                looks = quietLooks(),
             )
         w.start()
         val moved = File(download, "flood").apply { mkdir() }
@@ -356,6 +360,7 @@ class FileWatcherTest {
                 {},
                 StorageAccess { granted },
                 onOverflow = { gaps++ },
+                looks = quietLooks(),
             )
         w.start()
 
@@ -446,7 +451,7 @@ class FileWatcherTest {
             check(dir != a) { "not watching" }
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
 
         val coverage = w.start()
 
@@ -472,6 +477,7 @@ class FileWatcherTest {
                 {},
                 StorageAccess { granted },
                 handOff = { later += it },
+                looks = quietLooks(),
             )
         w.start()
         val a = File(download, "a").apply { mkdir() }
@@ -492,7 +498,7 @@ class FileWatcherTest {
             check(dir != a) { "not watching" }
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
         assertEquals(listOf(a), w.start().overflow)
 
         a.delete()
@@ -531,7 +537,7 @@ class FileWatcherTest {
             factory(dir, callback)
         }
         val offered = Collections.synchronizedList(mutableListOf<File>())
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), slowFactory, { offered += it }, StorageAccess { granted })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), slowFactory, { offered += it }, StorageAccess { granted }, looks = quietLooks())
         w.start()
         slow.mkdir()
         val refresher = Thread { w.refresh() }.apply { start() }
@@ -595,7 +601,7 @@ class FileWatcherTest {
             }
             factory(dir, callback)
         }
-        w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+        w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted }, looks = quietLooks())
         assertEquals(listOf(a), w.start().overflow)
 
         fail = false
@@ -620,7 +626,7 @@ class FileWatcherTest {
             if (dir == a) b.mkdir()
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted }, looks = quietLooks())
 
         w.start()
 
@@ -637,7 +643,7 @@ class FileWatcherTest {
             if (dir == a) b.mkdir()
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted })
+        val w = FileWatcher(listOf(WatchedRoot(download, 2)), f, {}, StorageAccess { granted }, looks = quietLooks())
         w.start()
 
         a.mkdir()
@@ -678,6 +684,7 @@ class FileWatcherTest {
                 {},
                 StorageAccess { granted },
                 listDir = { d -> if (d == a && ++listings > 1) null else d.listFiles()?.toList() },
+                looks = quietLooks(),
             )
 
         w.start()

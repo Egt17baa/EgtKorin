@@ -66,6 +66,7 @@ class WatchRootsTest {
         StorageAccess { true },
         onOverflow = onOverflow,
         optionalRoots = messaging,
+        looks = quietLooks(),
     )
 
     /** A messaging root that goes away (an app uninstalled, a cleaner) is not missing: complete again without it. */
@@ -216,6 +217,7 @@ class WatchRootsTest {
             stamp = stamp,
             quietMs = QUIET_MS,
             optionalRoots = messaging,
+            looks = quietLooks(),
         )
     }
 
