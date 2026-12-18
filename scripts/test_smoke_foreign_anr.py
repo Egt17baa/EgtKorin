@@ -42,7 +42,7 @@ def function(script, name):
 
 
 class ForeignAnrOnEveryExit(unittest.TestCase):
-    def run_exit(self, code):
+    def run_exit(self, code, before_exit=""):
         script = smoke()
         with tempfile.TemporaryDirectory() as tmp:
             summary = os.path.join(tmp, "summary")
@@ -62,6 +62,7 @@ class ForeignAnrOnEveryExit(unittest.TestCase):
                     function(script, "foreign_anr_summary"),
                     function(script, "on_exit"),
                     "trap on_exit EXIT",
+                    before_exit,
                     "exit %d" % code,
                 ]
             )
@@ -75,7 +76,8 @@ class ForeignAnrOnEveryExit(unittest.TestCase):
         self.assertIn("system ANR dialogs of another package closed and the step retried (§18.3), API 35: 1", written)
 
     def test_a_green_exit_stays_green(self):
-        rc, written = self.run_exit(0)
+        # As the real green path runs it (review-mx3 m-d): foreign_anr_summary at the script's end, then the trap.
+        rc, written = self.run_exit(0, before_exit="foreign_anr_summary")
         self.assertEqual(rc, 0)
         self.assertEqual(written.count("§18.3"), 1)
 
