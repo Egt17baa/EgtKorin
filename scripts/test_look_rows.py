@@ -14,6 +14,8 @@ GREEN = "files=5000 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=
 RED = "files=5000 stuck=3 row_diff=3 missing=0 stuck_modify=0 stuck_no_modify=3 stuck_no_events=0 verdict=red"
 PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven"
 UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
+OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
+             "after_stop_first={h} fresh=yes")
 NONUTF8 = "look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} crashed=no junit=ok checkjni=1/1"
 
 
@@ -33,6 +35,8 @@ def all_green():
     lines.append("rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true")
     lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
+    lines.append(OBSERVERS.format(p="one", h="yes"))
+    lines.append(OBSERVERS.format(p="two", h="yes"))
     return "\n".join(lines) + "\n"
 
 
@@ -245,6 +249,72 @@ class TableRunTest(unittest.TestCase):
         self.assertIn("Reds not predicted (to the director by name, decisions-7 §29.1): 1 ", done.stdout)
 
 
+class ObserverFactTest(unittest.TestCase):
+    """Director decisions-7 §30.2.1, a fact: two FileObservers on one folder in EgtKorin's process, the second stopped;
+    does the first still hear a write? Same folder by one path, then by two. «Does not hear» is a fact for the director
+    (`result=fact`, `red=fact`), not a red; a case not run, a JUnit failure or a control that heard nothing is."""
+
+    def test_the_first_still_hearing_passes(self):
+        rows = verdicts(all_green())
+        self.assertEqual("pass", rows["observers"].result)
+        self.assertEqual("pass", rows["observers-paths"].result)
+
+    def test_the_first_not_hearing_is_a_fact_not_a_red(self):
+        text = all_green().replace(OBSERVERS.format(p="two", h="yes"), OBSERVERS.format(p="two", h="no"))
+        r = verdicts(text)["observers-paths"]
+        self.assertEqual("fact", r.result)
+        self.assertEqual("fact", r.red)
+        self.assertIn("does not hear", r.reason)
+        self.assertRegex(r.line(), r"row=observers-paths result=fact .*triggers=both red=fact reason=")
+        self.assertEqual("pass", verdicts(text)["observers"].result)
+
+    def test_a_control_that_heard_nothing_fails_unpredicted(self):
+        for broken in ("alone=yes", "fresh=yes"):
+            line = OBSERVERS.format(p="one", h="no").replace(broken, broken.replace("yes", "no"))
+            r = verdicts(all_green().replace(OBSERVERS.format(p="one", h="yes"), line))["observers"]
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
+            self.assertIn("control", r.reason)
+
+    def test_not_run_or_junit_failed_fails_unpredicted(self):
+        gone = all_green().replace(OBSERVERS.format(p="one", h="yes") + "\n", "")
+        self.assertEqual(("fail", "not_predicted"), (verdicts(gone)["observers"].result, verdicts(gone)["observers"].red))
+        self.assertIn("not run", verdicts(gone)["observers"].reason)
+        budget = gone + "look observers verdict=not_run reason=budget\n"
+        self.assertIn("budget", verdicts(budget)["observers"].reason)
+        junit = all_green() + "look observers junit=failed\n"
+        self.assertEqual("fail", verdicts(junit)["observers"].result)
+        self.assertEqual("fail", verdicts(junit)["observers-paths"].result)
+
+    def test_the_table_marks_a_fact_and_it_does_not_turn_the_column_red(self):
+        import subprocess
+        import tempfile
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        table_part = script[script.index("\nrows=(1 2 3") + 1:]
+        listed = __import__("re").search(r"^rows=\(([^)]*)\)", script, __import__("re").M).group(1).split()
+        text = all_green().replace(OBSERVERS.format(p="two", h="yes"), OBSERVERS.format(p="two", h="no"))
+        lines = [r.line() for r in lr.judge(text)]
+        # Every other row passes (the matrix's own rows too), so only the fact is left to judge.
+        lines += [f"RealtimeMatrixTest row={n} result=pass ms=1 bound=2 triggers=both" for n in listed
+                  if n not in lr.ROW_IDS]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "rows.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
+            (Path(d) / "j.txt").write_text("", encoding="utf-8")
+            done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
+        rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
+        self.assertIn("| fact (decisions-7 §30.2) |", rows["observers-paths"])
+        self.assertIn("Facts for the director (decisions-7 §30.2): observers-paths", done.stdout)
+        self.assertNotIn("Reds not predicted", done.stdout)
+        self.assertIn("Column green", done.stdout)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
+    def test_the_script_runs_the_fact_case_with_its_budget(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("[observers]=", script)
+        self.assertIn("SharedObserverFactTest", script)
+        self.assertIn('left_s "${case_s[observers]}"', script)
+
+
 class NonUtf8Test(unittest.TestCase):
     def test_a_new_pid_or_a_jni_error_fails_the_probe(self):
         moved = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="977", j="0"))
@@ -298,7 +368,7 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('left_s "${case_s[$1]', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(2, script.count("verdict=not_run reason=budget\" | tee -a"))
+        self.assertEqual(3, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class OverdueJobTest(unittest.TestCase):

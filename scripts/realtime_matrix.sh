@@ -318,6 +318,7 @@ look_file="$out/look.txt"
 declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
+  [observers]=300
 )
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -445,6 +446,28 @@ if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file
 fi
 look_case never_closed both
 look_case self_look both
+# Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
+# FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
+# whether the first still hears it (`rt8 look observers …`). look_rows.py makes rows `observers` and `observers-paths`.
+observers_fact() {
+  local text trace left
+  left="$(left_s "${case_s[observers]}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look observers verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb logcat -c || true
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook observers \
+    -e class "$pkg.files.SharedObserverFactTest" "$runner" 2>&1 || true)"
+  printf -- '--- look observers\n%s\n' "$text" >> "$log"
+  trace="$out/trace-look-observers.txt"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
+  { grep -oE 'rt8 look observers .*' "$trace" || true; } | tee -a "$look_file"
+  if ! clean "$text"; then
+    echo "look observers junit=failed" | tee -a "$look_file"
+  fi
+}
+observers_fact
 # nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
 # `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
 nonutf8_probe() {
@@ -507,7 +530,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes modify nonutf8-debug nonutf8-nd 9 10 11 11b 12)
+  mtime-writes modify nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -532,6 +555,8 @@ declare -A names=(
   [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
   [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"
   [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
+  [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
+  [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
   [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
@@ -557,17 +582,23 @@ green=1
 # self-look: look_rows.py's `red=predicted`) or not predicted; the ones not predicted are named below and go to the
 # director by name. A predicted red is still a red: the job fails on any.
 unpredicted=()
+# Director decisions-7 §30.2.1: a row `result=fact` (the first observer does not hear) is a fact for the director, marked
+# as such and named below; it does not turn the column red. Its controls failing, or the case not running, is a red.
+facts=()
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
   echo "| Row | Arrival | Result | Red | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
   echo "|---|---|---|---|---|---|---|---|---|---|"
   for n in "${rows[@]}"; do
-    line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
+    line="$({ grep -E "row=$n result=(pass|fail|owed|fact) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
     result="$(field result "$line")"
     [ -n "$result" ] || result="not run"
     red=""
-    if [ "$result" != "pass" ]; then
+    if [ "$result" = "fact" ]; then
+      red="fact (decisions-7 §30.2)"
+      facts+=("$n")
+    elif [ "$result" != "pass" ]; then
       green=0
       if [ "$(field red "$line")" = predicted ]; then
         red="predicted (decisions-7 §29.1)"
@@ -600,6 +631,10 @@ unpredicted=()
     echo "Reds not predicted (to the director by name, decisions-7 §29.1): ${unpredicted[*]}."
     echo
   fi
+  if [ "${#facts[@]}" -gt 0 ]; then
+    echo "Facts for the director (decisions-7 §30.2): ${facts[*]}."
+    echo
+  fi
   if [ "$green" -eq 1 ]; then
     echo "Column green: «Tiempo real» may be claimed on API $sdk."
   else
@@ -610,6 +645,9 @@ cat "$table"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
 if [ "${#unpredicted[@]}" -gt 0 ]; then
   echo "::error::real-time matrix on API $sdk: reds not predicted (decisions-7 §29.1): ${unpredicted[*]}"
+fi
+if [ "${#facts[@]}" -gt 0 ]; then
+  echo "::warning::real-time matrix on API $sdk: facts for the director (decisions-7 §30.2): ${facts[*]}"
 fi
 if [ "$green" -ne 1 ]; then
   echo "::error::real-time matrix on API $sdk: not every row passed (table above; rows.txt and instrument.txt)"

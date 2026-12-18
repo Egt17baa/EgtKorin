@@ -13,6 +13,11 @@ RealtimeMatrixTest's rows. Every row must pass for the column to be green, so ev
 Director decisions-7 §29.1: each failed row is marked `red=predicted` or `red=not_predicted` (a pass: `red=-`).
 Predicted: t2, t2-media and t2-download when every differing file is one of the X or X + 100 ms pauses, and
 self-look; any other red, a JUnit failure or a case not run is not predicted. A predicted red is still a fail.
+
+Director decisions-7 §30.2.1, a fact (SharedObserverFactTest): two FileObservers on one folder in EgtKorin's process,
+the second stopped, a file written; does the first still hear it (`observers`: one path; `observers-paths`: the same
+folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for the director that does not turn the
+column red; a case not run, a JUnit failure or a control that heard nothing fails, not predicted.
 """
 import re
 import sys
@@ -50,7 +55,8 @@ PREDICTED_AT_PAUSES = ("t2", "t2-media", "t2-download")
 PREDICTED_WHOLE = ("self-look",)
 _PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
 NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
-ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS)
+OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
+ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS)
 
 
 @dataclass
@@ -169,6 +175,25 @@ def _nonutf8(text, build):
     return not problems, " ".join(problems)
 
 
+def _observers(text, paths):
+    """(result, reason) for §30.2.1's fact: pass, fact (the first does not hear after the second is stopped) or fail."""
+    if any(_field("junit", ln) == "failed" for ln in _lines(text, "look observers ")):
+        return "fail", "junit failed (instrument.txt)"
+    skipped = [ln for ln in _lines(text, "look observers ") if _field("verdict", ln) == "not_run"]
+    lines = _lines(text, f"rt8 look observers paths={paths} ")
+    if not lines:
+        return "fail", f"not run: {_field('reason', skipped[-1]) if skipped else 'no observers line'}"
+    last = lines[-1]
+    controls = {k: _field(k, last) for k in ("alone", "fresh")}
+    if any(v != "yes" for v in controls.values()):
+        return "fail", "control heard nothing, the fact is unproven: " + " ".join(f"{k}={v}" for k, v in controls.items())
+    seen = " ".join(f"{k}={_field(k, last)}" for k in ("same_inode", "both_first", "both_second"))
+    if _field("after_stop_first", last) == "yes":
+        return "pass", ""
+    return "fact", (f"the first observer does not hear a write once the second is stopped "
+                    f"(after_stop_first={_field('after_stop_first', last)} {seen})")
+
+
 def _diff_all(text, case, config):
     """The last oracle line's differing files, or None (no list, or `over`)."""
     judged = [ln for ln in _lines(text, f"look case={case} config={config} ") if _field("verdict", ln)]
@@ -215,10 +240,14 @@ def judge(text):
             out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
     for rid, build in NONUTF8_ROWS.items():
         out[rid] = _nonutf8(text, build)
-    return [
+    rows = [
         Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
-        for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS)
+        for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS if r not in OBSERVER_ROWS)
     ]
+    for rid, paths in OBSERVER_ROWS.items():
+        result, why = _observers(text, paths)
+        rows.append(Row(rid, result, why, {"pass": "", "fact": "fact"}.get(result, "not_predicted")))
+    return rows
 
 
 def main(argv=None):
