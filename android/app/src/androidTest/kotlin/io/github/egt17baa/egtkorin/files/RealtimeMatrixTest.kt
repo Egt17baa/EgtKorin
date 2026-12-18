@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -570,6 +571,7 @@ class RealtimeMatrixTest {
             done(ms)
             // The reopened app: its claim, and a new file within the ordinary bound.
             launchApp()
+            awaitStartWindow()
             awaitClaim(true, STEP_TIMEOUT_MS, null)
             awaitQuiet()
             val after = track(writer.write("Download/${unique(number)}-after.com"))
@@ -712,6 +714,7 @@ class RealtimeMatrixTest {
         E2e.waitUntil("a verified hash list installed (the bundled snapshot)", STEP_TIMEOUT_MS) {
             home().value.files.hashListAt != null
         }
+        awaitStartWindow()
         awaitClaim(true, STEP_TIMEOUT_MS, null)
         // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
         // quiet time passes before the idle window, so that it never counts as a trigger of the arrival.
@@ -742,6 +745,22 @@ class RealtimeMatrixTest {
             POLL_MS,
             { "claim ${claimNow()}, coverage ${graph.fileWatch.coverage.value}; ${log?.trail()}" },
         ) { claimNow().shown == shown }
+    }
+
+    /**
+     * Director decisions-7 §27.1: right after a start (a clean install, a boot) the 15-minute check has not run yet,
+     * so its gap shows and no line says «Tiempo real» (§27.2) until its first run. A row waits through that window
+     * before it waits for the claim; its length is logged (`start_window_ms=`). A row red for it is a test matter.
+     */
+    private fun awaitStartWindow() {
+        val start = SystemClock.elapsedRealtime()
+        E2e.waitUntil(
+            "the 15-minute check's first run after the start (§27.1, the start window)",
+            START_WINDOW_MS,
+            POLL_MS,
+            { "gap ${home().value.files.gap}" },
+        ) { !home().value.files.periodicOverdue }
+        Log.i(TRACE_TAG, "RealtimeMatrixTest start_window_ms=${SystemClock.elapsedRealtime() - start}")
     }
 
     private fun awaitOwner(owner: WatchOwner) {
@@ -1063,6 +1082,9 @@ class RealtimeMatrixTest {
         const val PROBE_BOUND_MS = 10_000L
         const val DOWNLOAD_TIMEOUT_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
+
+        /** §27.1: the start window, one 15-minute period and a minute; the check normally runs within seconds. */
+        const val START_WINDOW_MS = 16 * 60_000L
         const val QUIET_TIMEOUT_MS = 600_000L
         const val QUIET_MS = 60_000L
         const val QUIET_IDLE_MS = 3_000L

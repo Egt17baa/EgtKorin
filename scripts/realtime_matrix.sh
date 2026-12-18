@@ -69,6 +69,9 @@ run() {
     echo "$name" >> "$junit_file"
   fi
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
+  # §27.1: how long each start waited for the 15-minute check's first run before the claim (the start window).
+  { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest start_window_ms=[0-9]+' || true; } \
+    | sed "s|^|$name |" | tee -a "$out/start-window.txt"
   # The watch's detailed debug trace (`rt8 …`, director decisions-7 §18.1: row 8's per-file timeline), kept whole.
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-$(tr -c 'A-Za-z0-9' '-' <<<"$name").txt"
   # Row 8's step 0 (decisions-7 §18.1, §22.2): each stuck file read by EgtKorin, the shell, the writer and
