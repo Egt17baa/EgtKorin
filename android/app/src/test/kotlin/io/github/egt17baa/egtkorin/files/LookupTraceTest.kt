@@ -74,4 +74,12 @@ class LookupTraceTest {
         scope.advanceUntilIdle()
         traced("deb", f)
     }
+
+    /** §41.2 m-5: the offered paths' order reads each file's first bytes: an open by path, traced as `open`. */
+    @Test
+    fun the_pending_paths_sniff_is_traced_as_an_open() {
+        val f = File(tmp.root, "sniffed.bin").apply { writeText("PK") }
+        FilePriority.urgent(f.path)
+        traced("open", f)
+    }
 }
