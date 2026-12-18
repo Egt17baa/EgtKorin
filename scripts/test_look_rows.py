@@ -142,6 +142,22 @@ class MovedFileTest(unittest.TestCase):
         self.assertEqual("fail", verdicts(text)["self-look"].result)
 
 
+class WritersTest(unittest.TestCase):
+    """Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager, judged by the oracle like the direct
+    writer; the bursts by those writers are T1 too (they count only with the positive control proven)."""
+
+    def test_the_media_store_and_download_manager_cases_are_rows(self):
+        self.assertEqual(("burst_media", "both"), lr.ORACLE_CASES["8o-media"])
+        self.assertEqual(("burst_download", "both"), lr.ORACLE_CASES["8o-download"])
+        self.assertEqual(("writers_media", "both"), lr.ORACLE_CASES["t2-media"])
+        self.assertEqual(("writers_download", "both"), lr.ORACLE_CASES["t2-download"])
+        self.assertIn("8o-media", lr.T1_ROWS)
+        self.assertIn("8o-download", lr.T1_ROWS)
+
+    def test_the_measurement_cases_are_judged_too(self):
+        self.assertEqual(("fuse_mtime", "both"), lr.ORACLE_CASES["mtime-writes"])
+
+
 class NonUtf8Test(unittest.TestCase):
     def test_a_new_pid_or_a_jni_error_fails_the_probe(self):
         moved = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="977", j="0"))

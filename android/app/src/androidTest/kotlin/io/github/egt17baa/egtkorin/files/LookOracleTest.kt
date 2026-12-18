@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.app.DownloadManager
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.Os
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,6 +54,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - `self_look` (§25.5.2): the other app reads its own EICAR file's attributes once before writing it; logs EgtKorin's
  *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
+ * - Review I-4, other ways of writing, judged by the same oracle: `burst_media` and `burst_download` (T1 by
+ *   MediaStore's stream and by DownloadManager), `writers_media` and `writers_download` (T2 by the same); `fuse_mtime`
+ *   measures whether the folder's `mtime`, read through the mount, moves when another way of writing makes a file in
+ *   it (what [LookGate.namesSafeAt] reads), logged per write.
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
  * host after the instrumentation ended.
@@ -110,6 +116,140 @@ class LookOracleTest {
                     call("write_slow", "$relative/two-$pause.txt") {
                         putLong("pauseMs", pause)
                         putBoolean("eicar", false)
+                    }
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /** Review I-4, T1 by MediaStore: [MEDIA_BURST] files inserted and written by MediaStore's stream, one by one. */
+    @Test
+    fun burst_media() =
+        case("burst_media") { relative ->
+            val looker = looker(relative)
+            try {
+                val ms = call("media_burst", relative) { putInt("count", MEDIA_BURST) }.getLong("ms")
+                log("rt8 look burst_media_written ms=$ms count=$MEDIA_BURST")
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /** Review I-4, T1 by DownloadManager: [DOWNLOAD_BURST] downloads from this test's loopback server, all at once. */
+    @Test
+    fun burst_download() =
+        case("burst_download") { relative ->
+            val looker = looker(relative)
+            try {
+                LoopbackHttpServer(DOWNLOAD_BODY).use { server ->
+                    downloads(server, relative, "d", DOWNLOAD_BURST)
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Review I-4, T2 by MediaStore: for each pause of [PAUSES], [MEDIA_EACH] items inserted at once; the stream opened
+     * then the pause then the write, and (a second round) the pause then the stream opened and the write.
+     */
+    @Test
+    fun writers_media() =
+        case("writers_media") { relative ->
+            val looker = looker(relative)
+            try {
+                for (openFirst in listOf(true, false)) {
+                    call("media_writes", relative) {
+                        putLongArray("pausesMs", PAUSES)
+                        putInt("each", MEDIA_EACH)
+                        putBoolean("openFirst", openFirst)
+                    }
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Review I-4, T2 by DownloadManager: for each pause of [DOWNLOAD_PAUSES], [DOWNLOAD_EACH] downloads whose server
+     * sends half the body, pauses that long, then the rest (0: the whole body at once).
+     */
+    @Test
+    fun writers_download() =
+        case("writers_download") { relative ->
+            val looker = looker(relative)
+            try {
+                val servers = DOWNLOAD_PAUSES.map { LoopbackHttpServer(DOWNLOAD_BODY, pauseAfterHalfMs = it) }
+                try {
+                    val ids =
+                        servers.zip(DOWNLOAD_PAUSES.toList()).flatMap { (server, pause) ->
+                            enqueue(server, relative, "p$pause", DOWNLOAD_EACH)
+                        }
+                    awaitDownloads(ids, "writers_download")
+                    log("rt8 look writers_download server_pauses_ms=${servers.map { it.pausesMs.toList() }}")
+                } finally {
+                    servers.forEach { it.close() }
+                }
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Review I-4: whether the folder's `mtime` read through the mount (what [LookGate.namesSafeAt] reads) moves when a
+     * file is made in it by the other app directly, by MediaStore's stream and by DownloadManager. Each write comes
+     * after the folder was quiet for more than X; right after it, the folder's `mtime` is read again and a gate asked
+     * whether a walk may look up its names at once (`let_through=yes` would let a walk look up the new file before X).
+     */
+    @Test
+    fun fuse_mtime() =
+        case("fuse_mtime") { relative ->
+            val looker = looker(relative)
+            val dir = File(storage, relative)
+            val gate = LookGate(eventsWait = false)
+            try {
+                LoopbackHttpServer(DOWNLOAD_BODY).use { server ->
+                    for (i in 0 until MTIME_REPEAT) {
+                        for (writer in listOf("direct", "media", "download")) {
+                            SystemClock.sleep(LookGate.X_MS + MTIME_QUIET_EXTRA_MS)
+                            val before = folderMtime(dir)
+                            val start = SystemClock.elapsedRealtime()
+                            when (writer) {
+                                "direct" -> {
+                                    call("write", "$relative/w-$i.txt")
+                                }
+
+                                "media" -> {
+                                    call("media_burst", relative) {
+                                        putInt("count", 1)
+                                        putString("prefix", "mt$i")
+                                    }
+                                }
+
+                                else -> {
+                                    awaitDownloads(enqueue(server, relative, "x$i", 1), "fuse_mtime")
+                                }
+                            }
+                            val writeMs = SystemClock.elapsedRealtime() - start
+                            val after = folderMtime(dir)
+                            val now = gate.now()
+                            val let = gate.namesSafeAt(dir, now) <= now
+                            log(
+                                "rt8 look fuse_mtime writer=$writer i=$i moved=${yesNo(before != after)} " +
+                                    "let_through=${yesNo(let)} write_ms=$writeMs before=$before after=$after",
+                            )
+                        }
                     }
                 }
                 settle()
@@ -441,6 +581,55 @@ class LookOracleTest {
 
     private fun yesNo(b: Boolean) = if (b) "yes" else "no"
 
+    /** A folder's own `mtime` in ns through the mount (a lookup of the folder, never of a name in it); -1 if unread. */
+    private fun folderMtime(dir: File): Long =
+        runCatching { Os.stat(dir.path).let { it.st_mtim.tv_sec * NS_PER_S + it.st_mtim.tv_nsec } }.getOrDefault(-1L)
+
+    /** [count] downloads by the other app from [server] into [relative] (`<prefix>-<i>.txt`), until all ended. */
+    private fun downloads(
+        server: LoopbackHttpServer,
+        relative: String,
+        prefix: String,
+        count: Int,
+    ) {
+        val start = SystemClock.elapsedRealtime()
+        awaitDownloads(enqueue(server, relative, prefix, count), prefix)
+        log(
+            "rt8 look downloads prefix=$prefix n=$count ms=${SystemClock.elapsedRealtime() - start} " +
+                "requests=${server.requests.get()}",
+        )
+    }
+
+    private fun enqueue(
+        server: LoopbackHttpServer,
+        relative: String,
+        prefix: String,
+        count: Int,
+    ): List<Long> {
+        val sub = relative.removePrefix("Download/")
+        return (0 until count).map { i ->
+            val name = "$sub/$prefix-$i.txt"
+            call("download", server.url("$prefix-$i.txt")) { putString("name", name) }.getLong("id")
+        }
+    }
+
+    /** Until every download of [ids] ended (at most [DOWNLOAD_BOUND_MS]); fails unless all succeeded. */
+    private fun awaitDownloads(
+        ids: List<Long>,
+        what: String,
+    ) {
+        val status = HashMap<Long, Int>()
+        runCatching {
+            E2e.waitUntil("$what: downloads ended", DOWNLOAD_BOUND_MS, POLL_MS) {
+                ids.forEach { status[it] = call("download_status", it.toString()).getInt("status") }
+                status.values.all { it == DownloadManager.STATUS_SUCCESSFUL || it == DownloadManager.STATUS_FAILED }
+            }
+        }
+        val ok = status.values.count { it == DownloadManager.STATUS_SUCCESSFUL }
+        log("rt8 look downloads_ended what=$what n=${ids.size} ok=$ok")
+        assertEquals("$what: downloads that succeeded", ids.size, ok)
+    }
+
     private companion object {
         const val CASE_ARGUMENT = "e2eLook"
         const val TRIGGERS_ARGUMENT = "e2eLookTriggers"
@@ -452,6 +641,16 @@ class LookOracleTest {
         val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
         const val OUT_DIR = "look"
         const val BURST = 5_000
+        const val MEDIA_BURST = 1_000
+        const val MEDIA_EACH = 3
+        const val DOWNLOAD_BURST = 50
+        const val DOWNLOAD_EACH = 2
+        val DOWNLOAD_PAUSES = longArrayOf(0, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
+        val DOWNLOAD_BODY: ByteArray = "EgtKorin e2e download\n".repeat(64).toByteArray()
+        const val DOWNLOAD_BOUND_MS = 600_000L
+        const val MTIME_REPEAT = 3
+        const val MTIME_QUIET_EXTRA_MS = 500L
+        const val NS_PER_S = 1_000_000_000L
         const val EACH = 20
         val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val EMPTY_PAUSES = longArrayOf(100, LookGate.X_MS + 100)

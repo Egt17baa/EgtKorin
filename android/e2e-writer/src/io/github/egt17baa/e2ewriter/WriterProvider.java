@@ -144,6 +144,13 @@ public final class WriterProvider extends ContentProvider {
             case "media_row":
                 mediaRow(file(arg), out);
                 break;
+            case "media_burst":
+                out.putLong("ms", mediaBurst(arg, in.getInt("count"), in.getString("prefix", "m")));
+                break;
+            case "media_writes":
+                out.putInt("count", mediaWrites(arg, in.getLongArray("pausesMs"), in.getInt("each", 1),
+                        in.getBoolean("openFirst")));
+                break;
             default:
                 throw new IllegalArgumentException("unknown method " + method);
         }
@@ -460,6 +467,102 @@ public final class WriterProvider extends ContentProvider {
             SystemClock.sleep(SELF_LOOK_PAUSE_MS);
             stream.write(eicar());
             stream.getFD().sync();
+        }
+    }
+
+    /**
+     * Review I-4 of the look round: [count] text files inserted one after another through MediaStore's Downloads into
+     * [relative] (a folder under Download, made first) as {@code <prefix>-<i>.txt}, each published at once (no
+     * IS_PENDING) and written by the stream MediaStore opens; the time taken. The files are created and written by
+     * MediaStore, not through this app's own view of the mount.
+     */
+    private long mediaBurst(String relative, int count, String prefix) throws IOException {
+        if (count < 1) throw new IllegalArgumentException("count: " + count);
+        if (!prefix.matches("[A-Za-z0-9]+")) throw new IllegalArgumentException("prefix: " + prefix);
+        mkdirs(file(relative));
+        long start = SystemClock.elapsedRealtime();
+        for (int i = 0; i < count; i++) {
+            String name = String.format(java.util.Locale.ROOT, "%s-%05d.txt", prefix, i);
+            mediaWrite(mediaInsert(relative, name), content(new File(name), false));
+        }
+        return SystemClock.elapsedRealtime() - start;
+    }
+
+    /**
+     * Review I-4, §25.4 T2 by MediaStore: for each pause of [pausesMs], [each] writers into [relative] at once, one
+     * thread each: an item inserted (published, so its file exists), then with [openFirst] its stream opened, the
+     * pause, the line written ({@code mo<pause>-<i>.txt}); else the pause, then the stream opened and the line written
+     * ({@code me<pause>-<i>.txt}). Answers how many were written.
+     */
+    private int mediaWrites(String relative, long[] pausesMs, int each, boolean openFirst) throws IOException {
+        if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
+        for (long p : pausesMs) {
+            if (p < 0 || p > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + p);
+        }
+        mkdirs(file(relative));
+        List<Thread> threads = new ArrayList<>();
+        List<IOException> failed = Collections.synchronizedList(new ArrayList<>());
+        for (long pause : pausesMs) {
+            for (int i = 0; i < each; i++) {
+                String name = (openFirst ? "mo" : "me") + pause + "-" + i + ".txt";
+                Thread t = new Thread(() -> {
+                    try {
+                        Uri item = mediaInsert(relative, name);
+                        byte[] bytes = content(new File(name), false);
+                        if (openFirst) {
+                            try (OutputStream stream = openStream(item)) {
+                                SystemClock.sleep(pause);
+                                stream.write(bytes);
+                            }
+                        } else {
+                            SystemClock.sleep(pause);
+                            mediaWrite(item, bytes);
+                        }
+                    } catch (IOException e) {
+                        failed.add(e);
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+        }
+        join(threads);
+        if (!failed.isEmpty()) throw failed.get(0);
+        return threads.size();
+    }
+
+    /** A published Downloads item named [name] under [relative]: MediaStore creates its file, empty. */
+    private Uri mediaInsert(String relative, String name) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative + "/");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        Uri item = getContext().getContentResolver().insert(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+        if (item == null) throw new IOException("MediaStore insert refused: " + name);
+        return item;
+    }
+
+    private OutputStream openStream(Uri item) throws IOException {
+        OutputStream stream = getContext().getContentResolver().openOutputStream(item, "w");
+        if (stream == null) throw new IOException("MediaStore stream not opened: " + item);
+        return stream;
+    }
+
+    private void mediaWrite(Uri item, byte[] bytes) throws IOException {
+        try (OutputStream stream = openStream(item)) {
+            stream.write(bytes);
+        }
+    }
+
+    private static void join(List<Thread> threads) throws IOException {
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
         }
     }
 

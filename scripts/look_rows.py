@@ -23,15 +23,20 @@ ORACLE_CASES = {
     "8o-fo": ("burst", "file-observer"),
     "8o-ms": ("burst", "media-store"),
     "8o-walks": ("burst", "walks"),
+    "8o-media": ("burst_media", "both"),
+    "8o-download": ("burst_download", "both"),
     "t2": ("writers", "both"),
+    "t2-media": ("writers_media", "both"),
+    "t2-download": ("writers_download", "both"),
     "t3": ("never_closed", "both"),
     "self-look": ("self_look", "both"),
+    "mtime-writes": ("fuse_mtime", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
 MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
-T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks")
+T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-download")
 NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
 ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS)
 
