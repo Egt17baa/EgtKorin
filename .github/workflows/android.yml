@@ -1728,6 +1728,9 @@ jobs:
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
         if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
+        # Director decisions-7 §27.3: the ~70-minute overdue observation runs on API 34 and 37.2 only (240-minute bound).
+        env:
+          LOOK_OVERDUE: ${{ (matrix.api-level == '34' || matrix.api-level == '37.2') && 'yes' || 'no' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}

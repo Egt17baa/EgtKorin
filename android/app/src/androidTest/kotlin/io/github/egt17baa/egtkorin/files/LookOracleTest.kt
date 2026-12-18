@@ -44,8 +44,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - `burst` (T1): 5 000 files by the other app under `-e e2eLookTriggers` both, file-observer, media-store or walks
  *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker here subscribed to
  *   CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events (§25.5.1).
- * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s and X+0.1 s between create and first write;
- *   files closed empty and written later; two-part writes whose second part comes about X after the create, when the
+ * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
+ *   first write; files closed empty and written later; two-part writes whose second part comes about X after the create, when the
  *   watch first looks at an open file.
  * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
  *   here.
@@ -440,7 +440,7 @@ class LookOracleTest {
         const val OUT_DIR = "look"
         const val BURST = 5_000
         const val EACH = 20
-        val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS + 100)
+        val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val EMPTY_PAUSES = longArrayOf(100, LookGate.X_MS + 100)
         val TWO_PART_PAUSES = longArrayOf(LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
 
