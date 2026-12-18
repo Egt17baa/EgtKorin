@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
@@ -47,6 +48,8 @@ object FileStamps {
         } catch (_: NoSuchFileException) {
             EntryType.GONE
         } catch (_: IOException) {
+            EntryType.UNKNOWN
+        } catch (_: InvalidPathException) { // A name that cannot become a path is unknown, never gone (m-3).
             EntryType.UNKNOWN
         } catch (_: SecurityException) {
             EntryType.UNKNOWN
