@@ -87,12 +87,15 @@ class FileWatchHost(
     private var backoffMs = 0L
 
     /**
-     * Under [lock]: the debouncer's overflows so far (review NR3-2). A recovery pass clears «behind» only if none came
-     * after it started: one that came later dropped files this pass may have listed before they were there.
+     * Under [lock]: every possible loss so far, counted here only (director decisions-7 §22.1; review NR3-2): the
+     * debouncer's cap, an unreadable stamp, a refused offer, and whatever the watcher reports (an inotify burst, files
+     * of a folder it did not hand on, a folder it watches only now). A recovery pass clears «behind» only if none came
+     * after it started: one that came later may have lost files this pass listed before they were there. A folder walk
+     * ([FileWatcher.refresh]) never clears it.
      */
-    private var overflows = 0L
+    private var losses = 0L
 
-    /** The watchers' coverage, and whether an offer the queue refused waits for a recovery scan (audit D-1). */
+    /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
     override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
 
     override fun refresh() {
@@ -114,8 +117,7 @@ class FileWatchHost(
         if (taken) return
         // Not taken: the watch is behind (shown, never «Tiempo real») until a recovery offers it again (audit D-1).
         synchronized(lock) { refusals++ }
-        behindState.value = true
-        requestRecovery(CAUSE_REFUSED)
+        loss(CAUSE_REFUSED)
     }
 
     /** A path a recovery scan offers to the queue, traced in debug builds with what asked for that scan (F-3). */
@@ -126,17 +128,25 @@ class FileWatchHost(
     }
 
     /**
-     * Matrix F-1: the [debouncer] kept no more files. The watch is not complete until a clean re-walk
-     * ([FileWatcher.dropped]) and is behind until a recovery scan offered everything ([recoverWhileAsked]).
+     * Matrix F-1: the [debouncer] kept no more files: a loss ([loss]), so the watch is behind, and not complete, until
+     * a recovery scan that started after it offered everything ([recoverWhileAsked]).
      */
     fun debounceOverflow() {
         if (TestHooks.TRACING) TestHooks.trace("rt8 host debounce-overflow")
         contained("watch drop") { watcher.dropped() }
+        loss(CAUSE_DEBOUNCE)
+    }
+
+    /**
+     * A possible loss ([cause]): the watch is behind, so never complete, until a recovery scan that started after it
+     * has ended with nothing refused ([recoverWhileAsked], director decisions-7 §22.1).
+     */
+    fun loss(cause: String) {
         synchronized(lock) {
-            overflows++
+            losses++
             behindState.value = true
         }
-        requestRecovery(CAUSE_DEBOUNCE)
+        requestRecovery(cause)
     }
 
     /** A recovery scan soon, asked for by [cause]; one already waiting or running takes this request too. */
@@ -162,19 +172,20 @@ class FileWatchHost(
      */
     private suspend fun recoverWhileAsked() {
         do {
-            val overflowsBefore =
+            val lossesAsked =
                 synchronized(lock) {
                     again = false
                     runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
                     asked.clear()
-                    overflows
+                    losses
                 }
             if (TestHooks.TRACING) {
-                TestHooks.trace("rt8 host recovery start causes=$runCauses overflows=$overflowsBefore")
+                TestHooks.trace("rt8 host recovery start causes=$runCauses overflows=$lossesAsked")
             }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
-            val before = synchronized(lock) { refusals }
+            // Taken right before the scan starts (§22.1): a loss counted up to here, the walk's included, is covered.
+            val (before, lossesBefore) = synchronized(lock) { refusals to losses }
             val result = contained("recovery") { recovery.run() }
             val wait =
                 synchronized(lock) {
@@ -185,12 +196,12 @@ class FileWatchHost(
                     } else if (result != null) {
                         backoffMs = 0
                     }
-                    // Caught up only when this pass offered everything, nothing was refused meanwhile, and the
-                    // debouncer did not overflow after this pass started (review NR3-2: it may have listed too early).
-                    if (result != null && !refused && overflows == overflowsBefore) behindState.value = false
+                    // Caught up only when this pass offered everything, nothing was refused meanwhile, and no loss
+                    // came after this pass started (review NR3-2, §22.1: it may have listed too early).
+                    if (result != null && !refused && losses == lossesBefore) behindState.value = false
                     if (TestHooks.TRACING) {
                         TestHooks.trace(
-                            "rt8 host recovery end result=$result overflows=$overflows behind=${behindState.value}",
+                            "rt8 host recovery end result=$result overflows=$losses behind=${behindState.value}",
                         )
                     }
                     if (again) backoffMs else 0
@@ -272,7 +283,7 @@ class FileWatchHost(
                     debouncer::touch,
                     access,
                     handOff = { block -> scope.launch { block() } },
-                    onOverflow = { host.requestRecovery(CAUSE_WATCHER) },
+                    onOverflow = { host.loss(CAUSE_WATCHER) },
                     elapsedMs = elapsedMs,
                     optionalRoots = optionalRoots,
                 )

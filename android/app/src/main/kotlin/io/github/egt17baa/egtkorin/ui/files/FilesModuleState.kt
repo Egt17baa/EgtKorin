@@ -158,7 +158,10 @@ data class FilesModuleState(
     val hashListRead: Boolean = true,
     /** Offered files waiting for the queue (`FileScanQueue.waiting`). */
     val queued: Int = 0,
-    /** The queue refused an offer, and no recovery scan has offered everything again since. */
+    /**
+     * A possible loss (the queue refused an offer, the debouncer's cap, an inotify burst, an unreadable stamp), and no
+     * recovery scan that started after it has offered everything since (director decisions-7 §22.1).
+     */
     val watchBehind: Boolean = false,
     /** When the 15-minute check last ran to its end (null: no record). */
     val periodicStamp: CheckStamp? = null,

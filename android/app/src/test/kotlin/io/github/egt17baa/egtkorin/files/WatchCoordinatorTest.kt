@@ -214,6 +214,28 @@ class WatchCoordinatorTest {
         }
 
     /**
+     * Director decisions-7 §22.1 (W1): a run behind (a possible loss no recovery has covered yet) is not
+     * «Tiempo real»; once a recovery clears it, «Tiempo real» comes back.
+     */
+    @Test
+    fun a_run_behind_is_not_realtime_until_recovered() =
+        watch { f ->
+            val c = f.coordinator
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+            val run = f.runs.made.single() as FakeRun
+
+            run.live.value = FULL.copy(behind = true)
+            runCurrent()
+            assertTrue("behind: ${c.mode.value}", c.mode.value != WatchMode.REALTIME)
+
+            run.live.value = FULL
+            runCurrent()
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+        }
+
+    /**
      * Audit C-2: a run that starts watching nothing (no `Download` yet, the access unreadable at its start) is not
      * real time, and every later decision asks it to watch again what it can.
      */

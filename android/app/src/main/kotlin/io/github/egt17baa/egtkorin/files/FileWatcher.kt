@@ -37,9 +37,12 @@ data class WatchCoverage(
      */
     val stale: Boolean = false,
 ) {
-    /** Everything the watch should cover is watched: only then is it «Tiempo real». */
+    /**
+     * Everything the watch should cover is watched, and no possible loss waits for a recovery ([behind], director
+     * decisions-7 §22.1): only then is it «Tiempo real».
+     */
     val complete: Boolean
-        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale
+        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale && !behind
 }
 
 /** The coverage in a debug trace line (row 8 of the real-time matrix). */
