@@ -770,7 +770,7 @@ class FreshRowsTest(unittest.TestCase):
         test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
                 ).read_text(encoding="utf-8")
         bodies = re.split(r"\n    @Test\n", test)
-        found = ((re.search(r'case\("([a-z_]+)"\)', b), b) for b in bodies)
+        found = ((re.search(r'case\("([a-z_]+)"[,)]', b), b) for b in bodies)
         return test, {m.group(1): b for m, b in found if m}
 
     def test_every_case_the_oracle_judges_with_rows_dumps_its_own(self):

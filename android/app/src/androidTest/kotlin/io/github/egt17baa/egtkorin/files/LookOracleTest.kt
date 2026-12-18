@@ -84,6 +84,9 @@ class LookOracleTest {
     private var moduleTurnedOn = false
     private val args = InstrumentationRegistry.getArguments()
 
+    /** §38 item 1: EICAR in the app's own list, for the cases whose outcome needs a match (test-only, restored). */
+    private val eicarList = E2eEicarList(graph)
+
     /** §38 item 1: the case's failures, asserted only once its rows are dumped (after a settle) and its end logged. */
     private val failures = mutableListOf<String>()
 
@@ -96,6 +99,7 @@ class LookOracleTest {
             if (moduleTurnedOn) {
                 runBlocking { graph.settings.update { it.copy(filesEnabled = false, realtimeWatch = true) } }
             }
+            eicarList.restore()
         } finally {
             scenario?.close()
             TRIGGER_FLAGS.forEach { hookFile(it).delete() }
@@ -385,7 +389,7 @@ class LookOracleTest {
      */
     @Test
     fun never_closed() =
-        case("never_closed") { relative ->
+        case("never_closed", eicar = true) { relative ->
             val held = "$relative/held.com"
             call("mkdirs", relative)
             val start = SystemClock.elapsedRealtime()
@@ -431,7 +435,7 @@ class LookOracleTest {
      */
     @Test
     fun dropper_late() =
-        case("dropper_late") { relative ->
+        case("dropper_late", eicar = true) { relative ->
             val held = "$relative/late.com"
             call("mkdirs", relative)
             call("hold_late", held) { putLong("waitMs", LookGate.X_MS + DROPPER_LATE_EXTRA_MS) }
@@ -450,7 +454,7 @@ class LookOracleTest {
      */
     @Test
     fun dropper_append() =
-        case("dropper_append") { relative ->
+        case("dropper_append", eicar = true) { relative ->
             val held = "$relative/grow.com"
             call("mkdirs", relative)
             call("hold_part", held)
@@ -747,12 +751,13 @@ class LookOracleTest {
     // ---- the cases' frame ----
 
     /**
-     * Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`. The
-     * failures [expect] collected are asserted last, after the case's rows were dumped and its premise counter and end
-     * logged (§38 item 1).
+     * Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`; with
+     * [eicar], EICAR's hash is in the app's list first ([E2eEicarList]). The failures [expect] collected are asserted
+     * last, after the case's rows were dumped and its premise counter and end logged (§38 item 1).
      */
     private fun case(
         name: String,
+        eicar: Boolean = false,
         body: (String) -> Unit,
     ) {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == name)
@@ -761,6 +766,7 @@ class LookOracleTest {
         File(File(context.filesDir, OUT_DIR), "events.txt").delete()
         val config = args.getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
         startWatch(config)
+        if (eicar) log("rt8 look eicar_list hashes=${eicarList.install(EICAR_SHA)}")
         val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
         log("rt8 look case=$name config=$config dir=$relative")
         body(relative)
