@@ -213,14 +213,8 @@ class RealtimeMatrixTest {
                     val pauses = server.pausesMs.toList()
                     note("download_ms=$downloadMs requests=${server.requests.get()} server_pauses_ms=$pauses")
                     // Review-mx2 m1: without both pauses this row is rows 1 and 3 again, and proves nothing more.
-                    assertTrue(
-                        "the writer's pause did not happen: gap $writeGap ms, call $writeMs ms, want $SLOW_PAUSE_MS",
-                        writeGap >= SLOW_PAUSE_MS && writeMs >= SLOW_PAUSE_MS,
-                    )
-                    assertTrue(
-                        "the server's pause did not happen: $pauses ms, download $downloadMs ms, want $SLOW_PAUSE_MS",
-                        pauses.isNotEmpty() && pauses.all { it >= SLOW_PAUSE_MS } && downloadMs >= SLOW_PAUSE_MS,
-                    )
+                    val missing = SlowPauses.missing(writeGap, writeMs, pauses, downloadMs, SLOW_PAUSE_MS)
+                    assertNull(missing, missing)
                     listOf(download, writer.file(written))
                 }
             }
