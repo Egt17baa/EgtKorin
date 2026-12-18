@@ -268,6 +268,10 @@ class RecoveryScan(
         for (root in lastRoots) {
             for (row in results.under(root.dir.path).filter { it.size == 0L && looks.mayLookAgain(it.path, false) }) {
                 val file = File(row.path)
+                // §25.3.6: the trace looks up no name of a folder that changed within X (it is skipped, not awaited).
+                val folder = file.parentFile ?: continue
+                val now = looks.now()
+                if (looks.namesSafeAt(folder, now) > now) continue
                 val stat = contained("stamp") { stamp(file) }
                 val read =
                     contained("read") {

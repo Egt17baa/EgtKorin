@@ -5,6 +5,9 @@ package io.github.egt17baa.egtkorin.files
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -24,6 +27,7 @@ class LookRecoveryTest {
     val tmp = TemporaryFolder()
 
     private lateinit var download: File
+    private val results = FakeFileScanDao(Cutter())
     private val offered = mutableListOf<String>()
 
     /** Every lookup (`lstat` for the type, `stat` for the stamp) with the virtual time it was made at. */
@@ -41,7 +45,7 @@ class LookRecoveryTest {
         periodic: Boolean = false,
     ) = RecoveryScan(
         roots = { listOf(WatchedRoot(download, 2)) },
-        results = FakeFileScanDao(Cutter()),
+        results = results,
         restored = FakeRestoredFileDao(Cutter()),
         queue = { path -> true.also { offered += path } },
         access = StorageAccess { true },
@@ -108,4 +112,42 @@ class LookRecoveryTest {
 
             assertEquals(listOf(f.path), offered)
         }
+
+    @Test
+    fun the_zero_row_trace_looks_up_no_name_of_a_folder_changed_within_x() =
+        runTest {
+            val scan = recovery(gate())
+            scan.run()
+            val f = File(download, "z.bin").apply { writeText("being written") }
+            results.upsert(zeroRow(f.path))
+            folderMtime = 1_000_000L
+            looked.clear()
+
+            scan.traceZeroRows()
+
+            assertTrue("looked up: $looked", looked.none { it.second == f })
+
+            folderMtime = 0L
+            scan.traceZeroRows()
+
+            assertEquals(listOf(f), looked.map { it.second })
+        }
+
+    private fun zeroRow(path: String) =
+        FileScanResultEntity(
+            path = path,
+            size = 0,
+            mtimeMs = 1,
+            sha256 = null,
+            verdict = FileVerdict.NO_MATCH,
+            status = FileStatus.COMPLETE,
+            findings = emptyList(),
+            issues = emptyList(),
+            entries = 0,
+            analyzerVersion = 1,
+            hashesListAtUnix = null,
+            scannedAtMs = 0,
+            moveFailure = null,
+            alertedKind = null,
+        )
 }
