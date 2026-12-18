@@ -396,12 +396,12 @@ class HomeViewModelTest {
             apps.canPost = false
             val vm = viewModel()
             testScheduler.advanceUntilIdle()
-            assertFalse(vm.state.value.apps.notificationsAllowed)
+            assertEquals(false, vm.state.value.apps.notificationsAllowed)
 
             apps.canPost = true
             vm.refresh()
             testScheduler.advanceUntilIdle()
-            assertTrue(vm.state.value.apps.notificationsAllowed)
+            assertEquals(true, vm.state.value.apps.notificationsAllowed)
             vm.close()
         }
 }

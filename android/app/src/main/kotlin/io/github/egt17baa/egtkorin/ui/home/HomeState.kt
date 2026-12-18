@@ -80,7 +80,8 @@ enum class ListsGap {
 /**
  * Why the app scanner does not back «Estás protegido» yet. [SOME_UNSCANNED]: some app could not be analysed (FAILED),
  * so it was never compared with the list (general audit A-I2), or its level is undetermined (decisions-7 §9.2).
- * [NOTIFICATIONS_OFF]: an app alert cannot be shown, or that is not known yet (decisions-7 §8, R-90).
+ * [NOTIFICATIONS_OFF]: an app alert cannot be shown (decisions-7 §8, R-90); [NOTIFICATIONS_UNREAD]: whether one can is
+ * not known (not read yet, or its read failed: review m1).
  */
 enum class AppsGap {
     OFF,
@@ -90,6 +91,7 @@ enum class AppsGap {
     NO_HASH_LIST,
     NOT_REMATCHED,
     NOTIFICATIONS_OFF,
+    NOTIFICATIONS_UNREAD,
 }
 
 /** What the shield says. Only [Protected] says «Estás protegido». */
@@ -294,7 +296,8 @@ data class HomeState(
 
     /**
      * Null when the app scanner backs «Estás protegido» ([AppsModuleState.protects]); what is left last is the alerts:
-     * off, or not read yet (decisions-7 §8, R-90).
+     * off, or not known: not read yet, or its read failed (decisions-7 §8, R-90; review m1). An unreadable state is
+     * [Shield.Unknown] and a pending list [Shield.Checking] before this.
      */
     private fun appsGap(): AppsGap? =
         when {
@@ -305,7 +308,8 @@ data class HomeState(
             apps.failed > 0 -> AppsGap.SOME_UNSCANNED
             apps.listGap == AppsListGap.NO_HASH_LIST -> AppsGap.NO_HASH_LIST
             apps.listGap == AppsListGap.NOT_REMATCHED -> AppsGap.NOT_REMATCHED
-            else -> AppsGap.NOTIFICATIONS_OFF
+            apps.notificationsAllowed == false -> AppsGap.NOTIFICATIONS_OFF
+            else -> AppsGap.NOTIFICATIONS_UNREAD
         }
 
     /**

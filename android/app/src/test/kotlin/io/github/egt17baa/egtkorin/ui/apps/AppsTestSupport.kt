@@ -74,6 +74,9 @@ internal class FakeAppsSources(
     @Volatile var canPost = true
     var canPostCalls = 0
 
+    /** Thrown by the next reads of the notification state (a failed read). */
+    var canPostError: Exception? = null
+
     fun sources(
         cursorFlow: Flow<ScanCursor> = cursor,
         fullRunningFlow: Flow<Boolean> = fullRunning,
@@ -90,6 +93,7 @@ internal class FakeAppsSources(
         hashListAt = hashListFlow,
         canPost = {
             canPostCalls++
+            canPostError?.let { throw it }
             canPost
         },
     )

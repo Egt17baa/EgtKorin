@@ -54,10 +54,11 @@ data class AppsModuleState(
      */
     val trackerStepStopped: Boolean = false,
     /**
-     * An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). False until
-     * it is read (decisions-7 §8, R-90): an unread state is not «allowed», and it is a gap ([protects]).
+     * An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). Null until
+     * it is read, or when its read failed (decisions-7 §8, R-90): an unread state is not «allowed», and it is a gap
+     * ([protects]), said as not known (review m1), never as «off».
      */
-    val notificationsAllowed: Boolean = false,
+    val notificationsAllowed: Boolean? = null,
     /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
     val unreadable: Boolean = false,
     /**
@@ -95,7 +96,7 @@ data class AppsModuleState(
     val protects: Boolean
         get() =
             enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null &&
-                notificationsAllowed
+                notificationsAllowed == true
 
     /**
      * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed
@@ -212,17 +213,17 @@ private fun stored(
     }
 }
 
-/** False when the notification state cannot be read: the hint then shows, which only invites a check. */
+/** Null when the notification state cannot be read: the hint then shows, which only invites a check. */
 @Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged, never a crash.
 private fun readCanPost(
     canPost: () -> Boolean,
     log: (String, Throwable?) -> Unit,
-): Boolean =
+): Boolean? =
     try {
         canPost()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         log("apps module: notification state unreadable", e)
-        false
+        null
     }

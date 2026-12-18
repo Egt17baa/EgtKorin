@@ -80,7 +80,7 @@ class AppsModuleStateTest {
     @Test
     fun unread_notification_state_is_a_gap() {
         val unread = PROTECTING.copy(notificationsAllowed = AppsModuleState().notificationsAllowed)
-        assertFalse(AppsModuleState().notificationsAllowed)
+        assertEquals(null, AppsModuleState().notificationsAllowed)
         assertFalse(unread.protects)
         assertFalse(PROTECTING.copy(notificationsAllowed = false).protects)
         assertTrue(PROTECTING.protects)
@@ -306,13 +306,23 @@ class AppsModuleStateTest {
         runTest {
             fake.canPost = false
             val seen = follow()
-            assertFalse(seen.last().notificationsAllowed)
+            assertEquals(false, seen.last().notificationsAllowed)
 
             fake.canPost = true
             refresh.tryEmit(Unit)
             runCurrent()
-            assertTrue(seen.last().notificationsAllowed)
+            assertEquals(true, seen.last().notificationsAllowed)
             assertEquals(2, fake.canPostCalls)
+        }
+
+    /** Review m1: a notification state whose read failed is not known (null), never «off». */
+    @Test
+    fun a_failed_notification_read_is_not_known() =
+        runTest {
+            fake.canPostError = IllegalStateException("binder")
+            val seen = follow()
+            assertEquals(null, seen.last().notificationsAllowed)
+            assertFalse(seen.last().protects)
         }
 
     @Test

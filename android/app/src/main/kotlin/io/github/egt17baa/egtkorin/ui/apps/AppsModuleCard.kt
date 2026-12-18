@@ -172,7 +172,7 @@ fun AppsModuleCard(
         }
         // A root notice from a module the user switched off is a statement nobody checks any more.
         if (apps.enabled) rootBannerText(apps.root)?.let { NoticeCard(it) }
-        if (apps.enabled && !apps.notificationsAllowed) NotificationsHint(actions.onNotificationSettings)
+        if (apps.enabled && apps.notificationsAllowed != true) NotificationsHint(actions.onNotificationSettings)
         LinkCard(stringResource(R.string.apps_open_list), onClick = actions.onOpenList)
         LinkCard(stringResource(R.string.apps_open_settings), onClick = actions.onOpenSettings)
     }
