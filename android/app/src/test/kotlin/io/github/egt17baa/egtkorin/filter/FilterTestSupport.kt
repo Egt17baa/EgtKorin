@@ -5,7 +5,6 @@ package io.github.egt17baa.egtkorin.filter
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
-import io.github.egt17baa.egtkorin.data.AllowListUsage
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventDao
@@ -294,15 +293,9 @@ internal class FakeAllowedDao : AllowedDomainDao() {
         rows.value = rows.value.filter { it.domain != domain }
     }
 
-    override suspend fun usage(): AllowListUsage = usageOf(rows.value)
-
-    override suspend fun usageExcept(domain: String): AllowListUsage =
-        usageOf(rows.value.filter { it.domain != domain })
+    override suspend fun rows(): List<AllowedDomainEntity> = rows.value
 
     override suspend fun find(domain: String): AllowedDomainEntity? = rows.value.firstOrNull { it.domain == domain }
-
-    private fun usageOf(list: List<AllowedDomainEntity>) =
-        AllowListUsage(list.size, list.sumOf { AllowListPolicy.cost(it.domain, it.categories).toLong() })
 
     fun exceptions(): Flow<List<UserException>> =
         rows.map { list -> list.map { UserException(it.domain, it.categories) } }

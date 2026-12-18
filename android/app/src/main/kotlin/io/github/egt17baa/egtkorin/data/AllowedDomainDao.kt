@@ -61,16 +61,20 @@ abstract class AllowedDomainDao {
 
     /**
      * How many exceptions there are, and the bytes they take in the engine's JSON `allow` array: each name, its
-     * stored categories (`["ADS","TRACKERS"]` is exactly as long as the `["ads","trackers"]` sent) and 28 for the rest
-     * of its object and a comma (names are ASCII), as `AllowListPolicy.cost` (`OBJECT_OVERHEAD`). A cell that does not
-     * decode is priced by its length (more than what is sent: never less).
+     * categories as decoded (what is sent, review m5: never the raw cell; `["ADS","TRACKERS"]` is exactly as long as
+     * the `["ads","trackers"]` sent) and 28 for the rest of its object and a comma (names are ASCII), as
+     * `AllowListPolicy.cost` (`OBJECT_OVERHEAD`). A row whose categories decode to none is not sent, and still priced.
      */
-    @Query("SELECT COUNT(*) AS entries, $USAGE_BYTES AS bytes FROM allowed_domains")
-    abstract suspend fun usage(): AllowListUsage
+    open suspend fun usage(): AllowListUsage = usageOf(rows())
 
     /** [usage] of every exception but [domain]'s. */
-    @Query("SELECT COUNT(*) AS entries, $USAGE_BYTES AS bytes FROM allowed_domains WHERE domain != :domain")
-    protected abstract suspend fun usageExcept(domain: String): AllowListUsage
+    protected open suspend fun usageExcept(domain: String): AllowListUsage {
+        val others = rows().filter { it.domain != domain }
+        return usageOf(others)
+    }
+
+    @Query("SELECT * FROM allowed_domains")
+    protected abstract suspend fun rows(): List<AllowedDomainEntity>
 
     @Query("SELECT * FROM allowed_domains WHERE domain = :domain")
     protected abstract suspend fun find(domain: String): AllowedDomainEntity?
@@ -82,8 +86,18 @@ abstract class AllowedDomainDao {
     protected abstract suspend fun delete(domain: String)
 }
 
-/** The bytes of [AllowedDomainDao.usage] in SQL (`AllowListPolicy.OBJECT_OVERHEAD` is the 28). */
-private const val USAGE_BYTES = "COALESCE(SUM(LENGTH(domain) + 28 + LENGTH(categories)), 0)"
+/** The bytes of [AllowedDomainDao.usage] (`AllowListPolicy.OBJECT_OVERHEAD` is the 28). */
+private fun usageOf(rows: List<AllowedDomainEntity>): AllowListUsage =
+    AllowListUsage(
+        rows.size,
+        rows.sumOf { it.domain.length + OBJECT_OVERHEAD + jsonBytes(it.categories).toLong() },
+    )
+
+private const val OBJECT_OVERHEAD = 28
+
+/** `["ADS","TRACKERS"]` as stored, as long as the `["ads","trackers"]` sent: each name quoted, commas, brackets. */
+private fun jsonBytes(categories: Set<FilterCategory>): Int =
+    2 + categories.sumOf { it.name.length + 2 } + (categories.size - 1).coerceAtLeast(0)
 
 /** Size of the allow list: rows and the bytes of their names in the engine's JSON (see [AllowedDomainDao.usage]). */
 data class AllowListUsage(

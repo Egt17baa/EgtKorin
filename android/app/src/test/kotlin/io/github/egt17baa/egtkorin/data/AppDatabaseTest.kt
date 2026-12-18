@@ -264,4 +264,21 @@ class AppDatabaseTest {
             assertEquals(listOf(Triple(AllowListUsage(2, others.toLong()), "ads.example", wanted)), asked)
             assertEquals(UserException.DEFAULT, dao.all().first().single { it.domain == "ads.example" }.categories)
         }
+
+    /**
+     * Review m5: a cell the lenient JSON reader still decodes (unquoted `[MALWARE]`, 9 bytes) is sent as `["malware"]`
+     * (11): the usage prices what is sent, from the decoded categories, never the raw cell.
+     */
+    @Test
+    fun allowed_domain_usage_prices_the_decoded_categories() =
+        runBlocking {
+            db.openHelper.writableDatabase.execSQL(
+                "INSERT INTO allowed_domains (domain, addedMs, categories) VALUES ('bad.example', 1, '[MALWARE]')",
+            )
+            val dao = db.allowedDomains()
+            val malware = setOf(FilterCategory.MALWARE)
+            assertEquals(malware, dao.all().first().single().categories)
+            val sent = AllowListPolicy.cost("bad.example", malware)
+            assertEquals(AllowListUsage(1, sent.toLong()), dao.usage())
+        }
 }
