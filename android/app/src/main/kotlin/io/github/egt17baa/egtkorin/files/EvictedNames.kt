@@ -4,9 +4,10 @@ package io.github.egt17baa.egtkorin.files
 
 /**
  * Director decisions-7 §36.3: the names pushed out of [LookGate]'s bounded `written` (and moved-in) marks, kept by name
- * as a 64-bit hash of the path ([hash]), oldest first: a name is pushed out only after [capacity] other names came in
- * after it, so every name not ended by a [remove] among the last [capacity] stays. A collision only gives a false
- * failure row (bad news), never «complete».
+ * as a 64-bit hash of the path (§37.2: keyed, [KeyedNameHash]; never 0), oldest first: a name is pushed out only after
+ * [capacity] other names came in after it, so every name not ended by a [remove] among the last [capacity] stays.
+ * With the hash keyed, two names share a value by chance only (§37.2: a [remove] then ends both, about 2^-48 per
+ * removal).
  *
  * Memory, allocated at the first [add] only: a linear-probing table of `2 × capacity` slots (a `Long` key and an `Int`
  * ring position each) and a ring of `capacity` entries (the hash and the span's two ends, `Long` each): for the default
@@ -137,35 +138,11 @@ internal class EvictedNames(
         }
     }
 
-    private fun slotOf(hash: Long): Int = (mix(hash) and (slots - 1).toLong()).toInt()
+    // The hash is keyed (§37.2), so its low bits are as good as any.
+    private fun slotOf(hash: Long): Int = (hash and (slots - 1).toLong()).toInt()
 
     companion object {
         /** §36.3: at least 65 536 names. */
         const val CAPACITY = 65_536
-
-        private const val FNV_OFFSET = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
-        private const val FNV_PRIME = 0x100000001b3L
-        private const val MIX_1 = -0x40a7b892e31b1a47L // 0xbf58476d1ce4e5b9
-        private const val MIX_2 = -0x6b2fb644ecceee15L // 0x94d049bb133111eb
-        private const val SHIFT_1 = 30
-        private const val SHIFT_2 = 27
-        private const val SHIFT_3 = 31
-
-        /** A path's 64-bit FNV-1a hash over its UTF-16 code units; never 0 (0 marks an empty slot). */
-        fun hash(path: String): Long {
-            var h = FNV_OFFSET
-            for (c in path) {
-                h = (h xor c.code.toLong()) * FNV_PRIME
-            }
-            return if (h == 0L) 1L else h
-        }
-
-        // A finaliser (splitmix64's), so the table's slots do not depend on the hash's low bits alone.
-        private fun mix(x: Long): Long {
-            var z = x
-            z = (z xor (z ushr SHIFT_1)) * MIX_1
-            z = (z xor (z ushr SHIFT_2)) * MIX_2
-            return z xor (z ushr SHIFT_3)
-        }
     }
 }

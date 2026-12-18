@@ -4,7 +4,6 @@ package io.github.egt17baa.egtkorin.files
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,12 +11,6 @@ import kotlin.random.Random
 
 /** §36.3: the by-name set of pushed-out names keeps the last [EvictedNames] capacity names, oldest out first. */
 class EvictedNamesTest {
-    @Test
-    fun a_hash_is_never_zero_and_differs_by_name() {
-        assertNotEquals(0L, EvictedNames.hash(""))
-        assertNotEquals(EvictedNames.hash("/s/Download/a.apk"), EvictedNames.hash("/s/Download/b.apk"))
-    }
-
     @Test
     fun the_oldest_name_goes_out_past_the_bound_with_its_span() {
         val set = EvictedNames(capacity = 4)

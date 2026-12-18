@@ -59,7 +59,20 @@ class LookGate(
      * of what a walk does, whose clock does not move (the tests' `quietLooks`).
      */
     private val eventsWait: Boolean = true,
+    /**
+     * §37.2: a test seam only, the by-name set's hash of a path. Null, in production: this gate's own
+     * [KeyedNameHash] (HMAC-SHA256 with a key of its own).
+     */
+    nameHash: ((String) -> Long)? = null,
 ) {
+    /** §37.2: whether this gate hashes names with its own key (every gate but a test seam's). */
+    internal val keyedNameHash: Boolean = nameHash == null
+
+    private val hashName: (String) -> Long = nameHash ?: KeyedNameHash()::of
+
+    /** §37.2, tests only: the by-name set's hash of [path] (never traced, logged or stored). */
+    internal fun nameHashOf(path: String): Long = hashName(path)
+
     /**
      * §33.1: the files whose `CREATE` this process heard with no `MODIFY`, `MOVED_TO`, `DELETE` or `MOVED_FROM` since,
      * oldest first, at most [MAX_NAMES]: empty by the kernel's word.
@@ -256,7 +269,7 @@ class LookGate(
         from: Long,
         to: Long,
     ) {
-        val out = pushedOut.add(EvictedNames.hash(path), from, to) ?: return
+        val out = pushedOut.add(hashName(path), from, to) ?: return
         spansOut++
         evict(out.from, out.to)
         if (TestHooks.TRACING) TestHooks.trace("rt8 gate pushed-out past bound total=$spansOut")
@@ -285,7 +298,7 @@ class LookGate(
 
     // Under the lock of [opened]: the name no longer names the file the gate knew of.
     private fun ended(path: String) {
-        pushedOut.remove(EvictedNames.hash(path))
+        pushedOut.remove(hashName(path))
         opened.remove(path)
         written.remove(path)
         moved.remove(path)
@@ -370,7 +383,7 @@ class LookGate(
         synchronized(opened) {
             when {
                 path in written || path in moved -> true
-                pushedOut.size > 0 && EvictedNames.hash(path) in pushedOut -> true
+                pushedOut.size > 0 && hashName(path) in pushedOut -> true
                 evicted.isEmpty() || path in opened -> false
                 mtimeMs == null -> true
                 else -> evicted.any { mtimeMs in it[0]..it[1] }
