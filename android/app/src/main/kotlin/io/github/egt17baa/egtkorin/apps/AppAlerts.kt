@@ -89,11 +89,23 @@ class AppAlerts internal constructor(
             val manager = ctx.getSystemService(NotificationManager::class.java)
             manager != null &&
                 manager.areNotificationsEnabled() &&
-                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+                channelOn(manager)
         } catch (e: RuntimeException) {
             safeLog("app alert: notification state unreadable", e)
             false
         }
+
+    /**
+     * The channel is there and not turned off (rereview n3). One this object has not created yet is created first, as
+     * [post] would; a channel still missing (its creation failed, or it was deleted) drops what is posted: false.
+     */
+    private fun channelOn(manager: NotificationManager): Boolean {
+        if (manager.getNotificationChannel(CHANNEL) == null && !channelReady.get()) {
+            contained("channel") { createChannel() }
+        }
+        val channel = manager.getNotificationChannel(CHANNEL)
+        return channel != null && channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     /**
      * Runs [block] as one background run (one `AppScanWorker` run, any mode): inside it only the first high-risk alert
