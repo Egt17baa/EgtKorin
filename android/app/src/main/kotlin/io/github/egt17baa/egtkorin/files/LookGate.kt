@@ -56,6 +56,12 @@ class LookGate(
     private var evicted = 0
 
     /**
+     * Re-review 2 of look, m-1: how many names were pushed out of [opened] (each traced). Such a name is then read as
+     * any other zero-byte file: a normal row, offered. Guarded by [emptyOpen].
+     */
+    private var openedOut = 0
+
+    /**
      * How many names are empty-open now (director decisions-7 §28.1 step 1): while any is, the watch is behind (the
      * host's coverage), until an event on it or a periodic check that reads it with bytes ([readWithBytes]).
      */
@@ -175,7 +181,8 @@ class LookGate(
                     while (opened.size > MAX_EMPTY_OPEN) {
                         val oldest = opened.first()
                         opened.remove(oldest)
-                        if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted path=$oldest")
+                        openedOut++
+                        if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted total=$openedOut path=$oldest")
                     }
                 }
 
@@ -227,6 +234,10 @@ class LookGate(
     /** How many empty-open names were pushed out of the bounded set (§31.1; each traced). */
     internal val emptyOpenEvicted: Int
         get() = synchronized(emptyOpen) { evicted }
+
+    /** How many names were pushed out of the bounded set of open names (m-1; each traced). */
+    internal val openedEvicted: Int
+        get() = synchronized(emptyOpen) { openedOut }
 
     /** How many empty-open names are kept (for the tests). */
     internal fun emptyOpenCount(): Int = synchronized(emptyOpen) { emptyOpen.size }
