@@ -7,7 +7,6 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -104,6 +103,12 @@ class FileScanEndToEndTest {
     private var hashesFile: File? = null
     private var moduleTurnedOn = false
     private var providerUsed = false
+
+    /**
+     * A system «isn't responding» dialog of another package over a UI step (director decisions 7 §18.3; API 35, the
+     * launcher's): closed and the step retried once, logged, carried on the pass line. One per test instance.
+     */
+    private val anr by lazy { E2e.ForeignAnrGuard(testName.methodName) }
 
     @Before
     fun setUp() {
@@ -232,34 +237,22 @@ class FileScanEndToEndTest {
         instrumentation.waitForIdleSync()
         val before = checkNotNull(runBlocking { graph.db.quarantine().get(held.id) })
 
-        action.actionIntent.send(context, 0, null, null, null, null, E2e.tapOptions())
-        val fromAlert = context.getString(R.string.quarantine_from_alert)
-        E2e.waitUntil("the quarantine open on the alert's row", STEP_TIMEOUT_MS, diagnose = {
-            val window = instrumentation.uiAutomation.rootInActiveWindow?.packageName
-            val shown = E2e.windowTexts().take(MAX_TEXTS_SHOWN).joinToString(" | ") { it.first }
-            "resumed: ${E2e.resumedActivities()}\nwindow: $window\ntexts: $shown"
-        }) { nodes(fromAlert).isNotEmpty() }
-        SystemClock.sleep(SETTLE_MS)
+        // Each step may run twice (QuarantineScreen, E2e.ForeignAnrGuard: another package's ANR dialog over it).
+        val screen = QuarantineScreen(anr, STEP_TIMEOUT_MS)
+        screen.openFromAlert(context, action, context.getString(R.string.quarantine_from_alert))
+        SystemClock.sleep(QuarantineScreen.SETTLE_MS)
         assertEquals("the alert's intent changed no row", before, runBlocking { graph.db.quarantine().get(held.id) })
 
         val label = context.getString(R.string.quarantine_action_delete)
-        val button = nodes(label).single()
-        tap(button)
-        val title = context.getString(R.string.quarantine_confirm_delete_title)
-        E2e.waitUntil("the confirmation", STEP_TIMEOUT_MS) { nodes(title).isNotEmpty() }
+        screen.askToDelete(label, context.getString(R.string.quarantine_confirm_delete_title))
         assertEquals("a tap alone deletes nothing", before, runBlocking { graph.db.quarantine().get(held.id) })
-        val confirm = nodes(label).filter { it != button }
-        assertEquals("one confirm button: $confirm", 1, confirm.size)
-        tap(confirm.single())
-        E2e.waitUntil("the row deleted after the confirmation", STEP_TIMEOUT_MS) {
-            runBlocking { graph.db.quarantine().get(held.id) } == null
-        }
+        screen.confirmDelete(label) { runBlocking { graph.db.quarantine().get(held.id) } != null }
         heldIds -= held.id
         val copy = File(File(context.noBackupFilesDir, "quarantine"), held.storedName)
         assertFalse("the held copy is gone", copy.exists())
         passed(
             "delete_from_alert_opens_quarantine_and_deletes_only_after_tap_and_confirm",
-            "intent opened ${held.id} unchanged; deleted after tap $button and confirm ${confirm.single()}",
+            "intent opened ${held.id} unchanged; deleted after tap ${screen.button} and confirm ${screen.confirm}",
         )
     }
 
@@ -811,13 +804,16 @@ class FileScanEndToEndTest {
 
     // ---- the screen ----
 
-    /** Nodes of the active window whose text is exactly [text], as their bounds on the screen. */
-    private fun nodes(text: String): List<Rect> = E2e.windowTexts().filter { it.first == text }.map { it.second }
-
-    /** A real tap (`input tap`) at the middle of [bounds]. */
-    private fun tap(bounds: Rect) {
-        E2e.shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
-        SystemClock.sleep(SETTLE_MS)
+    /**
+     * The line CI requires of each test (`FileScanEndToEndTest passed <name>:`), with the system ANR dialog of another
+     * package closed in the test, if one was ([anr], `foreign_anr_retry=`).
+     */
+    private fun passed(
+        test: String,
+        detail: String,
+    ) {
+        val retry = if (test == testName.methodName) anr.note() else ""
+        E2e.log("$PASSED $test: $detail$retry (API ${Build.VERSION.SDK_INT})")
     }
 
     private fun diagnostics(): String {
@@ -852,8 +848,6 @@ class FileScanEndToEndTest {
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
-        const val SETTLE_MS = 1_500L
-        const val MAX_TEXTS_SHOWN = 40
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L
@@ -884,13 +878,6 @@ class FileScanEndToEndTest {
         fun bytesOf(hex: String): ByteArray {
             val pairs = hex.chunked(2)
             return ByteArray(pairs.size) { pairs[it].toInt(16).toByte() }
-        }
-
-        fun passed(
-            test: String,
-            detail: String,
-        ) {
-            E2e.log("$PASSED $test: $detail (API ${Build.VERSION.SDK_INT})")
         }
     }
 }

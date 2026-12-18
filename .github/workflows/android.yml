@@ -716,6 +716,7 @@ jobs:
           # the low-memory killer and the memory left (Task 6d round 3: a run killed for memory, not by a fault, must
           # be told apart), the default network and the stub's log.
           dump_failure() {
+            foreign_anr_summary
             echo "--- logcat (EgtKorin, AndroidRuntime, linker, DEBUG, Vpn, ActivityManager, NotificationService, WM-*, lmkd)"
             adb logcat -d \
               | grep -E ' [VDIWEF] (EgtKorin|AndroidRuntime|linker|DEBUG|Vpn|ActivityManager|NotificationService|WM-[A-Za-z]+|lowmemorykiller|lmkd) *: ' \
@@ -778,7 +779,37 @@ jobs:
           # (a lag is left to the next step's fault check, which then fails on it).
           clear_log() {
             sync_stream || echo "::warning::the streamed log lags before a clear (the next fault check reads it)"
+            count_foreign_anr
             adb logcat -c || true
+          }
+          # Director decisions 7 §18.3: a system «isn't responding» dialog of ANOTHER package (the launcher on API 35,
+          # run 50203408560) that the e2e helper closed before it retried a UI step once (E2e.ForeignAnrGuard; never
+          # for our packages, at most once per test). Counted from the log before each clear and put in the job
+          # summary at the end (or at a failure), so that the rate per version can be seen: more than one run in three
+          # on a version goes to the director (an app that starves the launcher would look the same).
+          foreign_anr_count=0
+          foreign_anr_seen=""
+          foreign_anr_said=0
+          count_foreign_anr() {
+            local lines
+            lines="$({ adb logcat -d -s EgtKorinE2E:I || true; } \
+              | { grep -oE 'e2e-foreign-anr-(dismissed|refused) test=[^ ]+ step=[^ ]+ [a-z]+=[^ ]+' || true; })"
+            [ -n "$lines" ] || return 0
+            foreign_anr_count=$((foreign_anr_count + $(grep -c 'e2e-foreign-anr-dismissed' <<<"$lines" || true)))
+            foreign_anr_seen="${foreign_anr_seen:+$foreign_anr_seen; }$(paste -sd ';' <<<"$lines")"
+          }
+          foreign_anr_summary() {
+            [ "${foreign_anr_said:-0}" -eq 0 ] || return 0
+            foreign_anr_said=1
+            count_foreign_anr
+            echo "system ANR dialogs of another package closed (step retried once) on API $sdk: $foreign_anr_count" \
+              "${foreign_anr_seen:+($foreign_anr_seen)}"
+            echo "- system ANR dialogs of another package closed and the step retried (§18.3), API $sdk:" \
+              "$foreign_anr_count${foreign_anr_seen:+ ($foreign_anr_seen)}" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$foreign_anr_seen" ]; then
+              echo "::warning::API $sdk: a system ANR dialog of another package over a UI step ($foreign_anr_seen);" \
+                "more than one run in three on a version goes to the director (decisions 7 §18.3)"
+            fi
           }
           # Sets every buffer to 16 MiB and reads the sizes back; false when one did not take.
           set_log_buffers() {
@@ -1640,6 +1671,7 @@ jobs:
             echo "::warning::the fault check took more than 10 s in $check_cost_warns step(s), or more than 10 % of a" \
               "step longer than 60 s, on API $sdk: to the director (director decisions 6 §17)"
           fi
+          foreign_anr_summary
           EOF
       - name: enable KVM
         run: |
