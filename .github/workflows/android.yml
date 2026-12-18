@@ -547,7 +547,8 @@ jobs:
     runs-on: ubuntu-latest
     # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
     # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
-    timeout-minutes: ${{ inputs.foreground_stress && 300 || 150 }}
+    # Row 8's step 0 (director decisions-7 §22.2, a diagnostic at the matrix's end) adds about 75 minutes: 150 became 240.
+    timeout-minutes: ${{ inputs.foreground_stress && 300 || 240 }}
     strategy:
       fail-fast: false
       matrix:

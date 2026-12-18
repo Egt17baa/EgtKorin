@@ -69,6 +69,10 @@ run() {
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
   # The watch's detailed debug trace (`rt8 …`, director decisions-7 §18.1: row 8's per-file timeline), kept whole.
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-$(tr -c 'A-Za-z0-9' '-' <<<"$name").txt"
+  # Row 8's step 0 (decisions-7 §18.1, §22.2): each stuck file read by EgtKorin, the shell, the writer and
+  # MediaProvider (`rt8 probe`), and the step-0 phase's own lines (`rt8 s0`).
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } | { grep -E 'rt8 (probe|s0)' || true; } \
+    >> "$out/row8-probe.txt"
 }
 
 # A row that could not run here: its line, with the reason.
@@ -232,6 +236,44 @@ else
       -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
       -e e2eMatrixServiceSeconds "$seconds"
   fi
+fi
+
+# Row 8's step 0 (director decisions-7 §22.2): a diagnostic, not a row. It decides nothing and its outcome does not
+# change the verdict; its lines go to row8-probe.txt (row8-report.md «Step 0 diagnostic» says how to read them).
+# §22.2.5, the control: a burst written while EgtKorin is not running, counted by the shell.
+probe_file="$out/row8-probe.txt"
+adb shell am force-stop "$pkg" || true
+sleep 2
+if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_running=yes; else app_running=no; fi
+ctl="Download/egtkorin-s0-control-$(date +%s%N)"
+ctl_said="$(adb shell content call --uri "content://$writer" --method burst --arg "$ctl" \
+  --extra count:i:5000 --extra eicarLast:b:false 2>&1 | tr -d '\r' | tr '\n' ' ' || true)"
+ctl_files="$(adb shell "find /sdcard/$ctl -type f | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+ctl_empty="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+sleep 30
+ctl_empty_later="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=yes; else app_after=no; fi
+echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
+  "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
+adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
+# §22.2.1-.4 and .6 in EgtKorin's process (Row8Step0Test): the census, the two-part writes, the looked bursts and
+# what refreshes the view. Over an hour (its 30 and 60 minute looks): its own bound, and no junit line.
+adb logcat -c || true
+echo "--- row 8, step 0"
+# Streamed while it runs: an hour of the watch's trace could push its first lines out of the logcat buffer.
+adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-row-8--step-0.txt" 2>/dev/null &
+s0_logcat=$!
+s0_text="$(timeout 6000 adb shell am instrument -w -e e2eStep0 run -e class "$pkg.files.Row8Step0Test" "$runner" 2>&1 \
+  || true)"
+printf -- '--- row 8, step 0\n%s\n' "$s0_text" >> "$log"
+printf '%s\n' "$s0_text" | tail -n 10
+sleep 2
+kill "$s0_logcat" 2>/dev/null || true
+wait "$s0_logcat" 2>/dev/null || true
+{ grep -E 'rt8 (probe|s0)' "$out/trace-row-8--step-0.txt" || true; } >> "$probe_file"
+if ! grep -q 'rt8 s0 end' "$probe_file"; then
+  echo "rt8 s0 incomplete: the step-0 phase logged no end (its instrument output is in instrument.txt)" \
+    | tee -a "$probe_file"
 fi
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
