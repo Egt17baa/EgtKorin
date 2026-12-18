@@ -50,6 +50,18 @@ class E2eWriter(
         return file(relative)
     }
 
+    /**
+     * EICAR written slowly into [relative] by one open stream (row 3b): the first half, synced, a pause of [pauseMs],
+     * the rest, synced, then closed. The call returns when the file is whole.
+     */
+    fun writeSlow(
+        relative: String,
+        pauseMs: Long,
+    ): File {
+        call("write_slow", relative) { putLong("pauseMs", pauseMs) }
+        return file(relative)
+    }
+
     fun mkdirs(relative: String): File {
         call("mkdirs", relative)
         return file(relative)

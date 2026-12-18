@@ -71,13 +71,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  * (row 8) passes only if every file is analysed whole, and the claim is never shown while a file is neither analysed
  * whole nor in the queue ([BurstAccount]; a row for other bytes is not reached: director decisions 7 §18.2).
  *
- * The run without `-e e2eMatrixPhase` holds rows 1–8, 11 and 12, with both triggers as shipped
- * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 and 11 with one trigger alone
- * (`file-observer` or `media-store`, the debug build's `watch-only-*` flags): there a row is a measurement that never
- * fails, and it says which trigger sees each way of arriving. Rows 9 and 10 run in CI phases around a kill and a
- * reboot: `kill-prepare` / `kill-check` and `boot-prepare` / `boot-check` (CI writes the file through the writer's
- * provider with `content call` while the app is dead or just booted, and passes its path, the wall-clock time of the
- * write, and whether `FileWatchService` came back).
+ * The run without `-e e2eMatrixPhase` holds rows 1–8 (with 3b), 11 (with 11b) and 12, with both triggers as shipped
+ * (`-e e2eMatrixTriggers both`, the default: the verdict). CI also runs rows 1–7 (with 3b) and 11 (with 11b) with
+ * one trigger alone (`file-observer` or `media-store`, the debug build's `watch-only-*` flags): there a row is a
+ * measurement that never fails, and it says which trigger sees each way of arriving. Rows 9 and 10 run in CI phases
+ * around a kill and a reboot: `kill-prepare` / `kill-check` and `boot-prepare` / `boot-check` (CI writes the file
+ * through the writer's provider with `content call` while the app is dead or just booted, and passes its path, the
+ * wall-clock time of the write, and whether `FileWatchService` came back).
  *
  * Each row logs one line `RealtimeMatrixTest row=<n> result=<pass|fail|seen|missed> …` with its trigger
  * configuration, the time in ms, the bound and the claims it saw; CI builds the per-version table from these lines
@@ -176,16 +176,52 @@ class RealtimeMatrixTest {
             LoopbackHttpServer(E2eSamples.eicar()).use { server ->
                 val enqueued = SystemClock.elapsedRealtime()
                 val id = writer.download(server.url(name), name)
-                var status = 0 to 0
-                E2e.waitUntil("the download $id done", DOWNLOAD_TIMEOUT_MS, POLL_MS, { "status $status" }) {
-                    status = writer.downloadStatus(id)
-                    check(status.first != DownloadManager.STATUS_FAILED) { "download failed, reason ${status.second}" }
-                    status.first == DownloadManager.STATUS_SUCCESSFUL
-                }
+                awaitDownload(id)
                 note("download_ms=${SystemClock.elapsedRealtime() - enqueued} requests=${server.requests.get()}")
                 arrive { listOf(file) }
             }
         }
+
+    /**
+     * Row 3b, the ordinary slow download (director decisions 7 §18.2): the file's content arrives in two halves
+     * [SLOW_PAUSE_MS] apart, longer than the debounce and the racy window, so the watch may read it before its content
+     * is whole. Two files, at once: a real `DownloadManager` download from this test's server, which sends half of
+     * the body, pauses, and sends the rest; and EICAR written by the other app through one open stream, half, the
+     * pause, the rest (a browser writing straight into `Download`). Each must be analysed whole (the size and SHA-256
+     * of all its bytes) within [ROW_BOUND_MS] past the pause: the bound runs from the arrival's start, so it is
+     * [ROW_BOUND_MS] + [SLOW_PAUSE_MS], and the line's `ms` counts the pause too (`write_ms=`, `download_ms=`: each
+     * arrival's own time).
+     */
+    @Test
+    fun row03b_slow_download() =
+        row(3, "slow_download", ROW_BOUND_MS + SLOW_PAUSE_MS, suffix = "b") {
+            startWatch()
+            val fetched = "${unique(3)}-slow-download.com"
+            val download = track(writer.file("${Environment.DIRECTORY_DOWNLOADS}/$fetched"))
+            val written = "Download/${unique(3)}-slow-write.com"
+            track(writer.file(written))
+            LoopbackHttpServer(E2eSamples.eicar(), pauseAfterHalfMs = SLOW_PAUSE_MS).use { server ->
+                arrive {
+                    val start = SystemClock.elapsedRealtime()
+                    val id = writer.download(server.url(fetched), fetched)
+                    val file = writer.writeSlow(written, SLOW_PAUSE_MS)
+                    note("write_ms=${SystemClock.elapsedRealtime() - start}")
+                    awaitDownload(id)
+                    note("download_ms=${SystemClock.elapsedRealtime() - start} requests=${server.requests.get()}")
+                    listOf(download, file)
+                }
+            }
+        }
+
+    /** Waits for the writer's `DownloadManager` download [id] to succeed; a failed download fails the row. */
+    private fun awaitDownload(id: Long) {
+        var status = 0 to 0
+        E2e.waitUntil("the download $id done", DOWNLOAD_TIMEOUT_MS, POLL_MS, { "status $status" }) {
+            status = writer.downloadStatus(id)
+            check(status.first != DownloadManager.STATUS_FAILED) { "download failed, reason ${status.second}" }
+            status.first == DownloadManager.STATUS_SUCCESSFUL
+        }
+    }
 
     /** Row 4: inserted through MediaStore's Downloads by the other app and written by its stream (P6-07). */
     @Test
@@ -964,6 +1000,12 @@ class RealtimeMatrixTest {
          * at 6.0–6.5 s on every SDK: decisions 6 §15). The same as WatchEndToEndTest's trigger window.
          */
         const val ROW_BOUND_MS = 30_000L
+
+        /**
+         * Row 3b: the pause between the two halves of a slow download (director decisions 7 §18.2: 10 s, longer than
+         * the debounce and the racy window).
+         */
+        const val SLOW_PAUSE_MS = 10_000L
 
         /** The burst: every file offered or reached by a recovery scan, and analysed. */
         const val BURST_BOUND_MS = 900_000L

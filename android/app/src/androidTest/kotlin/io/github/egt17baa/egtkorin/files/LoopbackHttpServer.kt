@@ -17,9 +17,14 @@ import kotlin.concurrent.thread
  * on 127.0.0.1, a random port, every `GET` answered `200` with [body] and `Connection: close`, one connection at a
  * time on its own thread. The device's download service reaches it on the loopback, so the download needs no
  * internet. [requests] counts the requests answered.
+ *
+ * With [pauseAfterHalfMs] > 0 (row 3b, director decisions 7 §18.2: the ordinary slow download) the body is sent in two
+ * halves: the first, flushed, then a pause of that long, then the rest, on the same connection (the length is the
+ * whole body's from the start, as a real server sends it).
  */
 class LoopbackHttpServer(
     private val body: ByteArray,
+    private val pauseAfterHalfMs: Long = 0,
 ) : Closeable {
     private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
     val requests = AtomicInteger()
@@ -56,7 +61,15 @@ class LoopbackHttpServer(
             }
         val out = client.getOutputStream()
         out.write(head.toByteArray(Charsets.US_ASCII))
-        if (request.startsWith("GET ")) out.write(body)
+        if (request.startsWith("GET ")) {
+            val half = if (pauseAfterHalfMs > 0) body.size / 2 else body.size
+            out.write(body, 0, half)
+            out.flush()
+            if (half < body.size) {
+                Thread.sleep(pauseAfterHalfMs)
+                out.write(body, half, body.size - half)
+            }
+        }
         out.flush()
         requests.incrementAndGet()
     }
