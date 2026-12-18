@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,6 +93,27 @@ class ForeignAnrTest {
 
         assertTrue("$decision", decision is ForeignAnr.Decision.Refuse)
         assertTrue("$decision", "second" in (decision as ForeignAnr.Decision.Refuse).reason)
+    }
+
+    /**
+     * Review-mx2 m5: before the fallback tap (the click was not taken), the dialog on screen must still be the one
+     * decided on: the same title, the same packages, still none of ours. Otherwise no tap.
+     */
+    @Test
+    fun the_fallback_tap_needs_the_same_foreign_dialog_still_there() {
+        val title = "Pixel Launcher isn't responding"
+        val decided = setOf(LAUNCHER)
+
+        assertTrue(ForeignAnr.stillForeign(title, decided, nowShown = true, title, setOf(LAUNCHER)))
+        assertFalse("gone", ForeignAnr.stillForeign(title, decided, nowShown = false, null, emptySet()))
+        val ours = "io.github.egt17baa.egtkorin"
+        assertFalse(
+            "ours took its place",
+            ForeignAnr.stillForeign(title, decided, true, "EgtKorin isn't responding", setOf(ours)),
+        )
+        assertFalse("ours joined it", ForeignAnr.stillForeign(title, decided, true, title, setOf(LAUNCHER, ours)))
+        assertFalse("another title", ForeignAnr.stillForeign(title, decided, true, "Chrome isn't responding", decided))
+        assertFalse("package not known now", ForeignAnr.stillForeign(title, decided, true, title, emptySet()))
     }
 
     private companion object {

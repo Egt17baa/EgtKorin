@@ -79,4 +79,20 @@ object ForeignAnr {
         if (used) return Decision.Refuse("a second system ANR dialog in this test ($packages): at most one retry")
         return Decision.Dismiss(packages)
     }
+
+    /**
+     * Review-mx2 m5: whether the dialog on screen now ([nowShown], [nowTitle], [nowPackages] read again) is still the
+     * one decided on ([title], [packages]) and still another package's, before the fallback tap at its button: the
+     * same title, the same packages, and [decide] would still dismiss it.
+     */
+    fun stillForeign(
+        title: String?,
+        packages: Set<String>,
+        nowShown: Boolean,
+        nowTitle: String?,
+        nowPackages: Set<String>,
+    ): Boolean =
+        nowTitle == title &&
+            nowPackages == packages &&
+            decide(nowShown, nowTitle, nowPackages, used = false) is Decision.Dismiss
 }
