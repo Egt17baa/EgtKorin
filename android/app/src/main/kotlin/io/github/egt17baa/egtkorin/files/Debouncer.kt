@@ -49,7 +49,8 @@ object FileStamps {
             EntryType.GONE
         } catch (_: IOException) {
             EntryType.UNKNOWN
-        } catch (_: InvalidPathException) { // A name that cannot become a path is unknown, never gone (m-3).
+        } catch (_: InvalidPathException) {
+            // A name that cannot become a path is unknown, never gone (rereview m-3).
             EntryType.UNKNOWN
         } catch (_: SecurityException) {
             EntryType.UNKNOWN
