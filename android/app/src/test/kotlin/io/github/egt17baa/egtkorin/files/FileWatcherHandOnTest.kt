@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
+import io.github.egt17baa.egtkorin.TestHooks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -42,6 +43,36 @@ class FileWatcherHandOnTest {
         mask: Int,
         name: String,
     ) = observers.getValue(dir).invoke(mask, name)
+
+    /**
+     * Director decisions-7 §38.3 (a): one trace line per new folder, the ms from its folder's event to its observer
+     * started (a hand-off that waits shows in it).
+     */
+    @Test
+    fun a_new_folder_traces_the_ms_from_its_event_to_its_observer_started() {
+        var now = 1_000L
+        val later = ArrayDeque<() -> Unit>()
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                handOff = { later += it },
+                elapsedMs = { now },
+                looks = quietLooks(),
+            )
+        w.start()
+        while (later.isNotEmpty()) later.removeFirst()()
+        val made = File(download, "new").apply { mkdir() }
+
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
+        now += 250
+        while (later.isNotEmpty()) later.removeFirst()()
+
+        assertTrue("watched", made in observers)
+        assertTrue("traced", TestHooks.traced("rt8 watch observer_started ms=250 dir=${made.path}"))
+    }
 
     /**
      * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails, §26.6) is

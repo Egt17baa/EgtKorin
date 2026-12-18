@@ -511,19 +511,21 @@ class FileWatcher(
 
     /**
      * [newFolder] off the observers' thread ([handOff]); counted as a walk from now, so the watch is not complete
-     * while it waits (review NR-1). A hand-off that throws leaves the folder unwatched: a drop.
+     * while it waits (review NR-1). A hand-off that throws leaves the folder unwatched: a drop. [heardAtMs]: when (by
+     * [elapsedMs]) the folder's own event was heard, if one was (director decisions-7 §38.3 (a): traced).
      */
     @Suppress("TooGenericExceptionCaught")
     private fun queueNewFolder(
         root: WatchedRoot,
         dir: File,
         depth: Int,
+        heardAtMs: Long? = null,
     ) {
         synchronized(lock) { walks++ }
         try {
             handOff {
                 try {
-                    contained("new folder") { newFolder(root, dir, depth) }
+                    contained("new folder") { newFolder(root, dir, depth, heardAtMs) }
                 } finally {
                     synchronized(lock) { walks-- }
                     publish()
@@ -822,7 +824,7 @@ class FileWatcher(
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
                 // Listed off the observers' shared thread (audit D-2): a big folder never holds other folders' events.
-                if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1)
+                if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1, elapsedMs())
             }
 
             isDir -> {
@@ -922,10 +924,15 @@ class FileWatcher(
         root: WatchedRoot,
         dir: File,
         depth: Int,
+        heardAtMs: Long? = null,
     ) {
         // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
         if (!isFolder(dir)) return
-        add(root, dir, depth, replace = true)
+        val started = add(root, dir, depth, replace = true)
+        // §38.3 (a): how long from the folder's event to its observer started (a name made in between is unheard).
+        if (TestHooks.TRACING && started && heardAtMs != null) {
+            TestHooks.trace("rt8 watch observer_started ms=${elapsedMs() - heardAtMs} dir=${dir.path}")
+        }
         // Its subfolders are handled as new folders by the re-list, each its own hand-on; its names wait X when it
         // changed within X (director decisions-7 §25.3.4), and its files are handed on then.
         relist(root, dir, depth, emptySet(), handOn = true)
