@@ -44,6 +44,8 @@ class FileWatchHost(
     private val prepare: suspend () -> Unit = {},
     private val recoveryQuietMs: Long = RECOVERY_QUIET_MS,
     private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
+    /** Its names read empty and still open are behind (director decisions-7 §28.1 step 1). */
+    private val looks: LookGate = LookGate.process,
 ) : WatchRun {
     private val lock = Any()
 
@@ -108,7 +110,12 @@ class FileWatchHost(
     private var losses = 0L
 
     /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
-    override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
+    override val changes: Flow<WatchCoverage>
+        get() =
+            combine(watcher.live, behindState, looks.emptyOpenNow) { c, b, emptyOpen ->
+                // §28.1 step 1: a name read empty and still open is a file not read yet: behind, with no lookup added.
+                c.copy(behind = b || emptyOpen > 0)
+            }
 
     override fun refresh() {
         contained("watch refresh") { watcher.refresh() }
@@ -339,7 +346,7 @@ class FileWatchHost(
                 DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }
             // The recovery's offers go through the host, which traces them in debug builds (matrix F-3).
             val scan = recovery { host.recoveryOffer(it) }
-            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs)
+            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs, looks = looks)
             return host
         }
     }

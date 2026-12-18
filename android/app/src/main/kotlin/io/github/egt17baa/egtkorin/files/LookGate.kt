@@ -5,6 +5,10 @@ package io.github.egt17baa.egtkorin.files
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
+import io.github.egt17baa.egtkorin.TestHooks
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 /**
@@ -41,6 +45,13 @@ class LookGate(
     private val emptyOpen = LinkedHashSet<String>()
 
     /**
+     * How many names are empty-open now (director decisions-7 §28.1 step 1): while any is, the watch is behind (the
+     * host's coverage), until an event on it or a periodic check that reads it with bytes ([readWithBytes]).
+     */
+    private val emptyOpenState = MutableStateFlow(0)
+    val emptyOpenNow: StateFlow<Int> = emptyOpenState.asStateFlow()
+
+    /**
      * Review m-6 of the look round: when (by [elapsedMs]) EgtKorin last heard an event in each folder, at most
      * [MAX_EMPTY_OPEN] folders, so a wall clock set forward never makes a folder changed «just now» read as quiet.
      */
@@ -71,12 +82,49 @@ class LookGate(
             emptyOpen.remove(path)
             emptyOpen.add(path)
             while (emptyOpen.size > MAX_EMPTY_OPEN) emptyOpen.remove(emptyOpen.first())
+            counted()
         }
+    }
+
+    /**
+     * The periodic check read [path] with bytes, or not as a regular file (§28.1 step 1): no longer empty-open. Read
+     * still empty, it stays ([readEmptyOpen]).
+     */
+    fun readWithBytes(path: String) {
+        synchronized(emptyOpen) { if (emptyOpen.remove(path)) counted() }
+    }
+
+    /**
+     * The periodic check listed [folder] and found only [names] (§28.1 step 1): an empty-open name of [folder] not
+     * among them went with no event heard (the watch not running then); it is no longer behind.
+     */
+    fun listed(
+        folder: File,
+        names: Collection<String>,
+    ) {
+        val prefix = folder.path.trimEnd('/') + "/"
+        synchronized(emptyOpen) {
+            val gone =
+                emptyOpen.filter { p ->
+                    p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in names
+                }
+            if (gone.isNotEmpty()) {
+                emptyOpen.removeAll(gone.toSet())
+                counted()
+            }
+        }
+    }
+
+    // Under the lock of [emptyOpen].
+    private fun counted() {
+        val n = emptyOpen.size
+        if (emptyOpenState.value != n && TestHooks.TRACING) TestHooks.trace("rt8 gate empty-open n=$n")
+        emptyOpenState.value = n
     }
 
     /** An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again. */
     fun event(path: String) {
-        synchronized(emptyOpen) { emptyOpen.remove(path) }
+        synchronized(emptyOpen) { if (emptyOpen.remove(path)) counted() }
         val folder = File(path).parent ?: return
         synchronized(folderEvents) {
             folderEvents.remove(folder)

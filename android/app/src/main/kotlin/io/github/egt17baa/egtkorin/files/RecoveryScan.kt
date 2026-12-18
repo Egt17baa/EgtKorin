@@ -185,7 +185,10 @@ class RecoveryScan(
         var unknown = 0
         // The folder listed once more, only if some entry needs it (null inside: that listing failed).
         val again by lazy { contained("list") { listDir(dir) } }
-        val names = listed(dir).orEmpty()
+        val listing = listed(dir)
+        val names = listing.orEmpty()
+        // §28.1 step 1: the periodic check ends «behind» for an empty-open name its listing no longer has.
+        if (periodic && listing != null) looks.listed(dir, listing)
         awaitLook(dir)
         for (f in names.sorted().map { File(dir, it) }) {
             // Read empty and open at its first look, no event since: the periodic check takes it (§25.3.3).
@@ -195,6 +198,11 @@ class RecoveryScan(
             // looks is gone.
             // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
+            // §28.1 step 1: read with bytes (or as no regular file at all), it is no longer empty-open.
+            val known = looked.type != EntryType.UNKNOWN && looked.type != EntryType.GONE
+            if (known && (looked.type != EntryType.REGULAR || (looked.stamp?.size ?: 0L) > 0L)) {
+                looks.readWithBytes(f.path)
+            }
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked

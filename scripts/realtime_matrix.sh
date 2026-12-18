@@ -72,6 +72,10 @@ run() {
   # §27.1: how long each start waited for the 15-minute check's first run before the claim (the start window).
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest start_window_ms=[0-9]+' || true; } \
     | sed "s|^|$name |" | tee -a "$out/start-window.txt"
+  # §28.1 step 1: how often a name read empty and still open held the watch behind in this row (the gate's changes).
+  echo "$name empty_open_changes=$({ adb logcat -d -s EgtKorinE2E:I || true; } | grep -c 'rt8 gate empty-open n=' \
+    || true) empty_open_max=$({ adb logcat -d -s EgtKorinE2E:I || true; } | grep -oE 'rt8 gate empty-open n=[0-9]+' \
+    | cut -d= -f2 | sort -n | tail -n 1 || true)" | tee -a "$out/empty-open.txt"
   # The watch's detailed debug trace (`rt8 …`, director decisions-7 §18.1: row 8's per-file timeline), kept whole.
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-$(tr -c 'A-Za-z0-9' '-' <<<"$name").txt"
   # Row 8's step 0 (decisions-7 §18.1, §22.2): each stuck file read by EgtKorin, the shell, the writer and
