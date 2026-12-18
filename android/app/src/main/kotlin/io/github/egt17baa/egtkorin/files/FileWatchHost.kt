@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.file.Files
 
 /**
  * One owner's real-time watch (spec Plan 5b §5.4), started by the [WatchCoordinator] inside the service that owns it
@@ -291,6 +292,8 @@ class FileWatchHost(
             elapsedMs: () -> Long = SystemClock::elapsedRealtime,
             optionalRoots: () -> List<WatchedRoot> = { emptyList() },
             looks: LookGate = LookGate.process,
+            /** Whether an entry is a folder (a lookup); the tests' model of shared storage records each one. */
+            isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -320,6 +323,7 @@ class FileWatchHost(
                     optionalRoots = optionalRoots,
                     looks = looks,
                     onCreated = debouncer::created,
+                    isFolder = isFolder,
                     later = { ms, block ->
                         scope.launch {
                             delay(ms)
