@@ -203,15 +203,18 @@ class FileWatcher(
                 .toSet()
         if (goneOver.isNotEmpty()) synchronized(lock) { overflow.removeAll(goneOver) }
         val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
+        // The names this walk typed already (§26.6, review m-3 of the look round): the re-list after a commit types
+        // only the names it had not.
+        val typed = HashSet<File>()
         for (root in now) {
             if (!isFolder(root.dir)) {
                 lost(root.dir, publish = false)
                 continue
             }
             synchronized(lock) { missing.remove(root.dir) }
-            for ((dir, depth) in folders(root)) candidates += Triple(root, dir, depth)
+            for ((dir, depth) in folders(root, typed)) candidates += Triple(root, dir, depth)
         }
-        val known = candidates.mapTo(HashSet()) { it.second }
+        val known = candidates.mapTo(HashSet()) { it.second } + typed
         // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
         candidates
             .map { it to rank(it.second) }
@@ -247,7 +250,10 @@ class FileWatcher(
      * already known (watched or in the overflow); its other names are typed X after its listing ([deferred]), and a
      * folder among them is then handled as a new one.
      */
-    private fun folders(root: WatchedRoot): List<Pair<File, Int>> {
+    private fun folders(
+        root: WatchedRoot,
+        typed: MutableSet<File>,
+    ): List<Pair<File, Int>> {
         val out = mutableListOf(root.dir to 0)
         var i = 0
         while (i < out.size) {
@@ -258,7 +264,12 @@ class FileWatcher(
             val wait = waitFor(dir)
             // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
             if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
-            val subfolders = if (wait > 0) known else entries.filter { mayLook(it) && type(it) == EntryType.FOLDER }
+            val subfolders =
+                if (wait > 0) {
+                    known
+                } else {
+                    entries.filter { mayLook(it) && type(it) == EntryType.FOLDER }.also { typed += entries }
+                }
             subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
         }
         return out

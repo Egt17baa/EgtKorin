@@ -73,6 +73,18 @@ class LookEmptyOpenWalkTest {
     }
 
     @Test
+    fun a_watch_start_looks_each_file_up_once() {
+        val plain = File(download, "plain.bin").apply { writeText("x") }
+        val sub = File(download, "sub").apply { mkdir() }
+        val inner = File(sub, "inner.bin").apply { writeText("y") }
+
+        watcher().start()
+
+        assertEquals("plain.bin", 1, looked.count { it == plain })
+        assertEquals("sub/inner.bin", 1, looked.count { it == inner })
+    }
+
+    @Test
     fun an_event_on_an_empty_open_name_lets_it_be_looked_up_again() {
         val held = File(download, "held.bin").apply { createNewFile() }
         val w = watcher()
