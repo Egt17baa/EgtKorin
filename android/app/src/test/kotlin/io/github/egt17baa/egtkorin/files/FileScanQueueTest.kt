@@ -85,6 +85,9 @@ class FileScanQueueTest {
 
     /** The entry hashes of containers (route S); null: rows only, as before version 6. */
     private var fileRows: FakeFileRows? = null
+
+    /** The paths a committed restore asked the queue to read (decisions-7 §16.1 point 3). */
+    private val restoreOffers = Collections.synchronizedList(mutableListOf<String>())
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
     private var granted = true
     private var listAt: Long? = LIST_AT
@@ -212,6 +215,8 @@ class FileScanQueueTest {
                 Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
                 Answer.Container -> container(hash, analysis(entries = 2))
 
+                Answer.RiskyContainer -> container(hash, analysis(listOf(MACRO), entries = 2))
+
                 is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)
@@ -250,6 +255,9 @@ class FileScanQueueTest {
         data object Risky : Answer
 
         data object Container : Answer
+
+        /** A container with a rule finding (a macro) and two entries. */
+        data object RiskyContainer : Answer
 
         /** A container of [entries] entries (`%064x` of 1..n), with [issues] (none: a complete analysis). */
         data class ContainerOf(
@@ -315,8 +323,6 @@ class FileScanQueueTest {
             restored = restored,
             fs = fs,
             results = results,
-            analyzerVersion = { version },
-            hashesListAt = { listAt },
             sharedRoots = { listOf(shared) },
             clock = { NOW },
             ids = {
@@ -324,6 +330,7 @@ class FileScanQueueTest {
                 "id${++nextId}"
             },
             restoredSuffix = { "restaurado" },
+            onRestored = { restoreOffers += it },
         )
 
     private fun queue(
@@ -1905,6 +1912,158 @@ class FileScanQueueTest {
         scan(f)
         assertTrue("the HASHED row kept an old list", runBlocking { inAnalysis.await() })
         assertNotNull(fileRows!!.storedFor(f.path, sha(f)))
+    }
+
+    // --- Decisions-7 §16.1: a restore writes only what it knows, and every restored file is read once ---
+
+    /**
+     * [rel] scanned with [answer] (a risk), moved by the user and restored: the file back at its path. The offer the
+     * restore asked for is recorded, not drained (the test drives the read).
+     */
+    private fun restoredRisk(
+        rel: String,
+        answer: Answer = Answer.RiskyContainer,
+    ): File {
+        val f = file(rel)
+        engine.script[f.name] = mutableListOf(answer)
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        val moved = runBlocking { queue().moveByUser(f.path, sha(f)) } as MoveResult.Moved
+        val back = runBlocking { quarantine().restore(moved.id) } as RestoreResult.Restored
+        engine.opens.clear()
+        engine.hashes.clear()
+        engine.analyses.clear()
+        published.clear()
+        return File(back.path)
+    }
+
+    /** What a restore writes: the old verdict, findings and mark; no list stamp, no analyzer, not analysed. */
+    private fun assertRestoredUnread(f: File) {
+        val r = row(f)!!
+        assertEquals(FileStatus.HASHED, r.status)
+        assertNull("a restore claims no list", r.hashesListAtUnix)
+        assertEquals("a restore claims no analyzer", -1, r.analyzerVersion)
+        assertEquals(sha(f), r.sha256)
+        assertTrue("a restored row is never unchanged", FileScanRules.mustRetry(r, listNow = listAt != null, NOW))
+        assertEquals("the read is asked for at commit", listOf(f.path), restoreOffers.toList())
+    }
+
+    private fun restoredContainerThenEntryListed(emulated: Boolean) {
+        emulatedVolume = emulated
+        val f = restoredRisk("Documents/a.zip")
+        assertRestoredUnread(f)
+        engine.known += entryHash(1)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        assertTrue("read once: ${engine.hashes}", f.path in engine.hashes)
+        assertFalse("a restored risk now known is moved", f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+        assertTrue("and alerted: $published", published.any { it.second?.reason == QuarantineReason.KNOWN_MALWARE })
+    }
+
+    /** Review-dfiles Important (§16.1 point 6): the reviewer's scenario off an emulated volume (an SD card). */
+    @Test
+    fun restored_risk_container_off_emulated_is_read_and_moved_when_the_list_learns_an_entry() =
+        restoredContainerThenEntryListed(emulated = false)
+
+    @Test
+    fun restored_risk_container_on_emulated_is_read_and_moved_when_the_list_learns_an_entry() =
+        restoredContainerThenEntryListed(emulated = true)
+
+    /** The file's own hash was listed while it sat in the quarantine: the read the restore asks for moves it. */
+    @Test
+    fun restored_risk_whose_own_hash_is_listed_at_restore_time_is_moved_by_its_read() {
+        emulatedVolume = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+        engine.known += sha(f)
+        assertRestoredUnread(f)
+
+        scan(f) // the offer the restore asked for, drained
+
+        assertFalse(f.exists())
+        assertEquals(QuarantineReason.KNOWN_MALWARE, quarantined().single().reason)
+    }
+
+    /** Analyzer away at the read: never stamped by a later list, still a gap and retried, moved when it answers. */
+    @Test
+    fun restored_risk_container_read_with_the_analyzer_away_stays_unstamped_and_is_retried() {
+        emulatedVolume = false
+        val f = restoredRisk("Documents/a.zip")
+        val away = Answer.Fails("analyzer_unavailable")
+        engine.script[f.name] = mutableListOf(away, away, Answer.RiskyContainer)
+        scan(f)
+        assertEquals(FileStatus.HASHED, row(f)?.status)
+        val atRead = row(f)?.hashesListAtUnix
+
+        engine.known += entryHash(2)
+        listAt = LIST_AT + 1
+        runBlocking { queue().rematchStored() }
+        assertEquals("a HASHED row is never stamped by a list", atRead, row(f)?.hashesListAtUnix)
+        assertTrue(f.exists())
+        assertTrue(FileScanRules.mustRetry(row(f)!!, listNow = true, NOW))
+
+        now += HOUR_MS
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+        assertFalse("read again once the analyzer answers, and moved", f.exists())
+    }
+
+    /** The app killed between the restore and its read: the row alone carries the need; the next start reads it. */
+    @Test
+    fun restored_file_is_read_by_the_next_start_when_its_offer_was_lost() {
+        emulatedVolume = false
+        val f = restoredRisk("Documents/a.zip")
+        engine.known += entryHash(1)
+
+        // A new process (a new queue), its first pass with nothing offered, a few seconds after the restore.
+        runBlocking { queue().scanPaths(emptyList(), ScanCause.PERIODIC) }
+
+        assertTrue(f.path in engine.hashes)
+        assertFalse(f.exists())
+    }
+
+    /** No list installed: the restored row is still never unchanged (off an emulated volume too). */
+    @Test
+    fun restored_file_with_no_list_installed_is_read_once() {
+        emulatedVolume = false
+        listAt = null
+        engine.hashesLoaded = false
+        val f = restoredRisk("Download/doc.docm", Answer.Risky)
+        assertRestoredUnread(f)
+
+        scan(f)
+
+        assertEquals(listOf(f.name), engine.analyses)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertTrue("a risk still a risk is not alerted again: $published", published.isEmpty())
+    }
+
+    /** A restored known match is read once, stays where the user put it, and gets no new alert. */
+    @Test
+    fun restored_known_match_is_read_once_and_neither_moved_nor_alerted_again() {
+        emulatedVolume = false
+        val f = knownMalware("Download/evil.apk")
+        scan(f)
+        val held = quarantined().single()
+        val back = runBlocking { quarantine().restore(held.id) } as RestoreResult.Restored
+        assertEquals(f.path, back.path)
+        published.clear()
+        engine.analyses.clear()
+        assertRestoredUnread(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+        scan(f)
+
+        assertTrue("read once: ${engine.analyses}", engine.analyses.count { it == f.name } >= 1)
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+        assertTrue(
+            "a new alert: $published",
+            published.none { (r, q) -> q != null || (r != null && FileAlertKind.of(r) != null) },
+        )
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
     }
 
     // --- «Mover a cuarentena» of a risk [S21] ---

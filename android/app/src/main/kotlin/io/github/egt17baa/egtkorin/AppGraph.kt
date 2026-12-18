@@ -350,12 +350,12 @@ class AppGraph(
             restored = db.restoredFiles(),
             fs = AndroidQuarantineFs(appContext.contentResolver),
             results = db.fileScans(),
-            analyzerVersion = native::nativeAnalyzerVersion,
-            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
             sharedRoots = ::sharedStorageRoots,
             clock = System::currentTimeMillis,
             ids = { UUID.randomUUID().toString() },
             restoredSuffix = { appContext.getString(R.string.files_restored_name_suffix) },
+            // Decisions-7 §16.1: every restored file is read once; the row alone carries the need if this is lost.
+            onRestored = { fileQueue.offer(it) },
         )
     }
 

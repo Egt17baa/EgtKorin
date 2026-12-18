@@ -353,6 +353,10 @@ class FileScanQueue(
         when {
             newMatch -> rescan(pass, row.path, row)
 
+            // Never analysed (cut, or restored: decisions-7 §16.1): never stamped. A restored row is read in this
+            // pass ([readStale]); a cut one waits for its retry ([retryStored]).
+            row.status == FileStatus.HASHED -> if (FileScanRules.unread(row)) pass.stale += row.path
+
             // A known match the list no longer knows is left as it is (not stamped): never a false claim.
             row.verdict == FileVerdict.KNOWN_MALWARE && !known -> Unit
 
@@ -413,12 +417,7 @@ class FileScanQueue(
         val now = clock()
         val atOnce = !storedTakenUp
         storedTakenUp = true
-        val due =
-            results.all().filter { row ->
-                val old = now - row.scannedAtMs >= RETRY_AFTER_MS || now < row.scannedAtMs
-                (pendingMove(row) && (atOnce || old)) ||
-                    (old && (FileScanRules.mustRetry(row, pass.listAt != null, now) || retryMove(row)))
-            }
+        val due = results.all().filter { row -> due(row, pass, now, atOnce) }
         for (row in due) {
             currentCoroutineContext().ensureActive()
             if (stopForDeaths(pass)) return
@@ -427,6 +426,20 @@ class FileScanQueue(
             val skip = row.path in pass.scanned || (!move && (pass.analyzerAway || offersWaiting()))
             if (!skip) rescan(pass, row.path, row)
         }
+    }
+
+    /** Whether [retryStored] takes [row] up now ([atOnce]: this queue's first take-up). */
+    private suspend fun due(
+        row: FileScanResultEntity,
+        pass: Pass,
+        now: Long,
+        atOnce: Boolean,
+    ): Boolean {
+        val old = now - row.scannedAtMs >= RETRY_AFTER_MS || now < row.scannedAtMs
+        return (pendingMove(row) && (atOnce || old)) ||
+            // Decisions-7 §16.1: a restored file not read yet, at once (its offer may have been lost).
+            FileScanRules.unread(row) ||
+            (old && (FileScanRules.mustRetry(row, pass.listAt != null, now) || retryMove(row)))
     }
 
     /** Whether a watcher's path waits for the drain ([offer]). */
@@ -1082,6 +1095,19 @@ class FileScanQueue(
 /** The pure rules of the queue: what is never scanned and which stored rows are scanned again. */
 @Suppress("TooManyFunctions") // One pure rule per function, each tested on its own.
 internal object FileScanRules {
+    /** The analyzer version of a row no known analyzer wrote: a restore's, or a pass that could not read its own. */
+    const val NO_ANALYZER = -1
+
+    /**
+     * A row never analysed by a known analyzer and only hashed: a restored file not read yet (decisions-7 §16.1), or a
+     * read whose analyzer version was unknown. Read at once by the next pass that takes up what is stored, never
+     * stamped by a list, never unchanged.
+     */
+    fun unread(row: FileScanResultEntity): Boolean {
+        val hashedOnly = row.status == FileStatus.HASHED
+        return hashedOnly && row.analyzerVersion == NO_ANALYZER
+    }
+
     /**
      * [previous] when it is a final row (not HASHED) of [hashed]'s content, now with [hashed]'s identity and never
      * skippable: what a read that did not stay steady keeps (review F-I3). Null otherwise.

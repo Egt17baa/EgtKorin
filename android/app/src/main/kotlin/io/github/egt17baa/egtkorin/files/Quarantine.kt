@@ -112,8 +112,6 @@ class Quarantine(
     private val restored: RestoredFileDao,
     private val fs: QuarantineFs,
     private val results: FileScanDao,
-    private val analyzerVersion: () -> Int,
-    private val hashesListAt: () -> Long?,
     private val sharedRoots: () -> List<File>,
     private val clock: () -> Long,
     private val ids: () -> String,
@@ -122,6 +120,8 @@ class Quarantine(
     /** Where «Guardar como» writes into the user's document: another app's provider, never under [lock]. */
     private val foreign: BoundedCalls = BoundedCalls(FOREIGN_THREADS, "egtkorin-save-as"),
     private val saveBudgetMs: Long = SAVE_BUDGET_MS,
+    /** Told the path of each committed restore: the file scan queue reads it once (decisions-7 §16.1 point 3). */
+    private val onRestored: (String) -> Unit = {},
 ) {
     private val lock = Mutex()
 
@@ -629,6 +629,8 @@ class Quarantine(
             ),
         )
         if (verified || sameHash(fs.hash(target), row.sha256)) results.upsert(restoredResult(row, target, id))
+        // Decisions-7 §16.1: the read is asked for now; the row alone carries the need if this offer is lost.
+        onRestored(target.path)
         try {
             fs.delete(stored(row))
         } catch (e: IOException) {
@@ -640,11 +642,14 @@ class Quarantine(
     }
 
     /**
-     * The result row of a restored path [S10]: the verdict the reason gives, the restored file's size and mtime
-     * ([stamp]; -1 when unread, never a made-up value: audit M2), the current analyzer and list, and the mark of the
-     * alert it would merit, so nothing is posted for it (Task 17's ledger also skips paths in `restored_files`).
-     * `entries = 0`: the queue does not scan it again for a new list. No identity: the file was just written, within
-     * the racy window of any later read (CRY-024), so the queue reads it once more (and the restore exempts it).
+     * The result row of a restored path [S10], with only what the restore knows (decisions-7 §16.1): the hash, the
+     * verdict the reason gives and the held findings (bad news, which may be old), the restored file's size and mtime
+     * ([stamp]; -1 when unread, never a made-up value: audit M2), and the mark of the alert it would merit, so nothing
+     * is posted for it (Task 17's ledger also skips paths in `restored_files`). Not known, so not claimed: the row is
+     * [FileStatus.HASHED] (not analysed), with no list stamp and no analyzer ([FileScanRules.NO_ANALYZER]), so every
+     * decision of the queue refuses it until it is read once ([FileScanRules.unread]): never stamped by a list, never
+     * unchanged, on or off an emulated volume, with or without a list. No identity: the file was just written, within
+     * the racy window of any later read (CRY-024).
      */
     private fun restoredResult(
         row: QuarantineEntity,
@@ -658,12 +663,12 @@ class Quarantine(
             mtimeMs = stamp?.mtimeMs ?: -1L,
             sha256 = row.sha256,
             verdict = if (match) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
-            status = FileStatus.COMPLETE,
+            status = FileStatus.HASHED,
             findings = row.findings,
             issues = emptyList(),
             entries = 0,
-            analyzerVersion = analyzerVersion(),
-            hashesListAtUnix = hashesListAt(),
+            analyzerVersion = FileScanRules.NO_ANALYZER,
+            hashesListAtUnix = null,
             scannedAtMs = clock(),
             moveFailure = null,
             alertedKind = if (match) RESTORED_MATCH_MARK else RESTORED_RISK_MARK,

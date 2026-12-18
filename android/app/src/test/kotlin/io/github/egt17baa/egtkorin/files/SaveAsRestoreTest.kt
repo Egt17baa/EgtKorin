@@ -74,8 +74,6 @@ class SaveAsRestoreTest {
             restored = restored,
             fs = fs,
             results = results,
-            analyzerVersion = { 1 },
-            hashesListAt = { 1L },
             sharedRoots = { listOf(tmp.root) },
             clock = { 1_000L },
             // The held picked file is ID; another capture taken meanwhile gets its own id.

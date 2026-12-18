@@ -157,8 +157,6 @@ class FullScanRunnerTest {
                     restored = restored,
                     fs = FakeQuarantineFs(cutter),
                     results = results,
-                    analyzerVersion = { VERSION },
-                    hashesListAt = { LIST_AT },
                     sharedRoots = { listOf(root) },
                     clock = { now },
                     ids = { "id" },
