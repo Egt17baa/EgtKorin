@@ -36,7 +36,6 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Director decisions-7 §25.4 (close item R16) and §25.5's facts, in EgtKorin's process with the watch as shipped. Each
@@ -45,8 +44,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * and the rows dumped here), and logs `rt8 look …` lines, tag `EgtKorinE2E`.
  *
  * - `burst` (T1): 5 000 files by the other app under `-e e2eLookTriggers` both, file-observer, media-store or walks
- *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker here subscribed to
- *   CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events (§25.5.1).
+ *   (both triggers off: only the start recovery and the 15-minute check, run here, look). A looker in the other app
+ *   ([Looker]) subscribed to CREATE, MODIFY and CLOSE_WRITE, which looks nothing up, records each file's events
+ *   (§25.5.1).
  * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
  *   first write; files closed empty and written later; two-part writes whose second part comes about X after the
  *   create, when the watch first looks at an open file.
@@ -273,7 +273,7 @@ class LookOracleTest {
             val looker = looker(relative)
             try {
                 for (files in 1..2) {
-                    val events = looker.events.get()
+                    val events = looker.events
                     val modifies = looker.modifyTotal()
                     val ms =
                         call("big_writes", relative) {
@@ -288,7 +288,7 @@ class LookOracleTest {
                     }
                     log(
                         "rt8 look modify files=$files bytes=$BIG_BYTES write_ms=$ms " +
-                            "events=${looker.events.get() - events} modify=${looker.modifyTotal() - modifies} " +
+                            "events=${looker.events - events} modify=${looker.modifyTotal() - modifies} " +
                             "drain_ms=${looker.lastAtMs - ended} by_name=${looker.modifyByName()}",
                     )
                 }
@@ -546,61 +546,44 @@ class LookOracleTest {
                 "row ${r.status} ${r.size} ${r.sha256 ?: "-"} ${r.path.removePrefix(storage.path + "/")}\n"
             },
         )
-        File(out, "events.txt").writeText(
-            looker.kinds.entries.joinToString("") { (name, kinds) ->
-                "ev $relative/$name ${synchronized(kinds) { kinds.joinToString(",") }}\n"
-            },
-        )
+        File(out, "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
         log(
-            "rt8 look dumped rows=${rows.size} events=${looker.kinds.size} looker_events=${looker.events.get()} " +
+            "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
                 "looker_modify=${looker.modifyTotal()}",
         )
     }
 
+    /** The test looker on [relative], in the other app's process (it makes the folder first). */
+    private fun looker(relative: String): Looker = Looker(relative).also { call("looker_start", relative) }
+
     /**
-     * The test looker on [relative], made first: inotify cannot watch a folder that does not exist yet, so a looker
-     * started before the writer made the folder heard nothing (its events.txt was empty). The writer's own `mkdirs`
-     * then finds it made; the burst follows at once, as before.
+     * CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). It
+     * runs in the other app (e2e-writer's `looker_*`), not here: Android's FileObserver shares one inotify descriptor
+     * per process and adds each watch without IN_MASK_ADD, so a second observer of the case's folder in EgtKorin's
+     * process would replace EgtKorin's own watch of it (mask and observer), and stopping it would end that watch.
      */
-    private fun looker(relative: String): Looker {
-        call("mkdirs", relative)
-        return Looker(File(storage, relative)).also { it.startWatching() }
-    }
+    private inner class Looker(
+        private val relative: String,
+    ) {
+        private var stopped: Bundle? = null
 
-    /** CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). */
-    private class Looker(
-        dir: File,
-    ) : FileObserver(dir, CREATE or MODIFY or CLOSE_WRITE) {
-        val kinds = ConcurrentHashMap<String, MutableList<String>>()
-
-        /** §28.1.2: every event heard, the MODIFY events by name, and when (elapsed ms) the last one came. */
-        val events = AtomicInteger()
-        private val modifies = ConcurrentHashMap<String, AtomicInteger>()
-
-        @Volatile var lastAtMs = 0L
-
-        fun modifyTotal(): Int = modifies.values.sumOf { it.get() }
-
-        fun modifyByName(): String = modifies.entries.sortedBy { it.key }.joinToString(",") { "${it.key}:${it.value}" }
-
-        override fun onEvent(
-            event: Int,
-            path: String?,
-        ) {
-            if (path == null) return
-            events.incrementAndGet()
-            lastAtMs = SystemClock.elapsedRealtime()
-            if (event and ALL_EVENTS == MODIFY) modifies.getOrPut(path) { AtomicInteger() }.incrementAndGet()
-            val kind =
-                when (event and ALL_EVENTS) {
-                    CREATE -> "C"
-                    MODIFY -> "M"
-                    CLOSE_WRITE -> "W"
-                    else -> return
-                }
-            val list = kinds.getOrPut(path) { mutableListOf() }
-            synchronized(list) { if (list.lastOrNull() != kind) list += kind }
+        fun stopWatching() {
+            if (stopped == null) stopped = call("looker_stop", relative)
         }
+
+        private fun state(): Bundle = stopped ?: call("looker_state", relative)
+
+        /** §28.1.2: every event heard, the MODIFY events (by name), and when (elapsed ms) the last one came. */
+        val events: Int get() = state().getInt("events")
+        val lastAtMs: Long get() = state().getLong("lastAtMs")
+
+        fun modifyTotal(): Int = state().getInt("modify")
+
+        fun modifyByName(): String = state().getString("modifyByName").orEmpty()
+
+        fun names(): Int = state().getInt("names")
+
+        fun lines(): List<String> = state().getStringArray("lines")?.toList().orEmpty()
     }
 
     private fun call(

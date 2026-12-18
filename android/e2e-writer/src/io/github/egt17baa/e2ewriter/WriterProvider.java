@@ -62,6 +62,7 @@ public final class WriterProvider extends ContentProvider {
     private static final int BIG_CHUNK = 8 * 1024;
     private static final long BIG_MAX = 64L * 1024 * 1024;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
+    private static final Map<String, Looker> LOOKERS = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
     @Override
@@ -153,6 +154,15 @@ public final class WriterProvider extends ContentProvider {
             case "media_writes":
                 out.putInt("count", mediaWrites(arg, in.getLongArray("pausesMs"), in.getInt("each", 1),
                         in.getBoolean("openFirst")));
+                break;
+            case "looker_start":
+                lookerStart(arg);
+                break;
+            case "looker_state":
+                lookerState(arg, false, out);
+                break;
+            case "looker_stop":
+                lookerState(arg, true, out);
                 break;
             case "big_writes":
                 out.putLong("ms", bigWrites(file(arg), in.getInt("files", 1), in.getLong("bytes"),
@@ -600,6 +610,90 @@ public final class WriterProvider extends ContentProvider {
                 throw new IOException("interrupted");
             }
         }
+    }
+
+    /**
+     * The look oracle's test looker (director decisions-7 §25.5.1, §28.1.2), in this app's process: Android's
+     * FileObserver shares one inotify descriptor per process and adds each watch without IN_MASK_ADD, so a second
+     * observer of a folder in EgtKorin's process would replace EgtKorin's own watch of it (its mask and its observer),
+     * and stopping it would end EgtKorin's watch. Here it has its own descriptor. It records CREATE, MODIFY and
+     * CLOSE_WRITE by name, never looks a file up, and counts every event, the MODIFY events by name and when the last
+     * came ({@link SystemClock#elapsedRealtime}, the same clock in every process).
+     */
+    private static final class Looker extends FileObserver {
+        private final String relative;
+        private final Map<String, StringBuilder> kinds = new java.util.LinkedHashMap<>();
+        private final Map<String, Integer> modifies = new java.util.TreeMap<>();
+        private int events;
+        private long lastAtMs;
+
+        Looker(File dir, String relative) {
+            super(dir, CREATE | MODIFY | CLOSE_WRITE);
+            this.relative = relative;
+        }
+
+        @Override
+        public synchronized void onEvent(int event, String path) {
+            if (path == null) return;
+            events++;
+            lastAtMs = SystemClock.elapsedRealtime();
+            int kind = event & ALL_EVENTS;
+            char k;
+            if (kind == CREATE) {
+                k = 'C';
+            } else if (kind == MODIFY) {
+                k = 'M';
+                modifies.merge(path, 1, Integer::sum);
+            } else if (kind == CLOSE_WRITE) {
+                k = 'W';
+            } else {
+                return;
+            }
+            StringBuilder seen = kinds.computeIfAbsent(path, x -> new StringBuilder());
+            if (seen.length() == 0 || seen.charAt(seen.length() - 1) != k) {
+                if (seen.length() > 0) seen.append(',');
+                seen.append(k);
+            }
+        }
+
+        synchronized void state(Bundle out) {
+            int total = 0;
+            StringBuilder byName = new StringBuilder();
+            for (Map.Entry<String, Integer> e : modifies.entrySet()) {
+                total += e.getValue();
+                if (byName.length() > 0) byName.append(',');
+                byName.append(e.getKey()).append(':').append(e.getValue());
+            }
+            String[] lines = new String[kinds.size()];
+            int i = 0;
+            for (Map.Entry<String, StringBuilder> e : kinds.entrySet()) {
+                lines[i++] = "ev " + relative + "/" + e.getKey() + " " + e.getValue();
+            }
+            out.putInt("events", events);
+            out.putInt("modify", total);
+            out.putString("modifyByName", byName.toString());
+            out.putLong("lastAtMs", lastAtMs);
+            out.putInt("names", kinds.size());
+            out.putStringArray("lines", lines);
+        }
+    }
+
+    /** Starts the looker on [relative] (made first: inotify cannot watch a folder that is not there yet). */
+    private static void lookerStart(String relative) throws IOException {
+        File dir = file(relative);
+        mkdirs(dir);
+        Looker looker = new Looker(dir, relative);
+        Looker before = LOOKERS.put(relative, looker);
+        if (before != null) before.stopWatching();
+        looker.startWatching();
+    }
+
+    /** The looker's state on [relative]; with [stop], it stops and is forgotten. */
+    private static void lookerState(String relative, boolean stop, Bundle out) throws IOException {
+        Looker looker = stop ? LOOKERS.remove(relative) : LOOKERS.get(relative);
+        if (looker == null) throw new IOException("no looker on " + relative);
+        if (stop) looker.stopWatching();
+        looker.state(out);
     }
 
     /** MediaStore's row for [file] (by its path): {@code uri} and {@code size}, or {@code uri} null when it has none. */
