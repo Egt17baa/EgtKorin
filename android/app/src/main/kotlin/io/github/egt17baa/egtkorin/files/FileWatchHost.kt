@@ -269,7 +269,8 @@ class FileWatchHost(
          * [FileWatcher] ([observerFactory]: `FileObserver` on the device) hands written files to a [Debouncer]
          * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
-         * [queue]. Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
+         * [queue]. A file's `CREATE` is first looked up [looks]' X later unless its close comes first (director
+         * decisions-7 §25.3.2). Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
          * true in the app; the emulator tests turn one off to measure the other alone.
          */
         @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
@@ -289,6 +290,7 @@ class FileWatchHost(
             mediaStore: Boolean = true,
             elapsedMs: () -> Long = SystemClock::elapsedRealtime,
             optionalRoots: () -> List<WatchedRoot> = { emptyList() },
+            looks: LookGate = LookGate.process,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -301,6 +303,8 @@ class FileWatchHost(
                     emit = { host.offer(it) },
                     onOverflow = { host.debounceOverflow() },
                     onLoss = { host.loss(CAUSE_STAMP) },
+                    looks = looks,
+                    firstLookMs = looks.xMs,
                 )
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
@@ -314,6 +318,14 @@ class FileWatchHost(
                     onOverflow = { host.loss(CAUSE_WATCHER) },
                     elapsedMs = elapsedMs,
                     optionalRoots = optionalRoots,
+                    looks = looks,
+                    onCreated = debouncer::created,
+                    later = { ms, block ->
+                        scope.launch {
+                            delay(ms)
+                            block()
+                        }
+                    },
                 )
             val observer =
                 DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }

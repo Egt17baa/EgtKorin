@@ -109,11 +109,17 @@ class Debouncer(
     private val onOverflow: () -> Unit = {},
     private val onLoss: () -> Unit = {},
     private val exists: (File) -> Boolean? = FileStamps::exists,
+    /** What may be looked up when (director decisions-7 §25.3): the empty-open files are told to it. */
+    private val looks: LookGate = LookGate.process,
+    /** How long after a file's `CREATE` it is first looked up when no close came first ([created], §25.3.2). */
+    private val firstLookMs: Long = LookGate.X_MS,
 ) {
     /** One file's wait: its entry is told apart by this object, made before its job starts (T1718-m7). */
     private class Wait(
         /** How many times an event started this file's wait again; past [MAX_RESTARTS] events no longer do. */
         val restarts: Int,
+        /** Started by the file's `CREATE`, with no close since (§25.3.2): first looked up [firstLookMs] after it. */
+        val open: Boolean = false,
     ) {
         var job: Job? = null
 
@@ -157,6 +163,33 @@ class Debouncer(
         if (overflow) contained("overflow") { onOverflow() }
     }
 
+    /**
+     * [file] was seen created (director decisions-7 §25.3.2): it is first looked up [firstLookMs] after now unless an
+     * event ([touch]: its close or a move in) comes first; a file its writer never closes is still offered. A file that
+     * already waits keeps its wait. Past [maxWaiting] files waiting it is not kept, as in [touch].
+     */
+    fun created(file: File) {
+        val overflow =
+            synchronized(waiting) {
+                when {
+                    file in waiting -> {
+                        false
+                    }
+
+                    waiting.size >= maxWaiting -> {
+                        if (TestHooks.TRACING) TestHooks.trace("rt8 deb drop waiting=${waiting.size} path=${file.path}")
+                        true
+                    }
+
+                    else -> {
+                        start(file, Wait(0, open = true))
+                        false
+                    }
+                }
+            }
+        if (overflow) contained("overflow") { onOverflow() }
+    }
+
     // Called under the lock of [waiting].
     private fun start(
         file: File,
@@ -167,7 +200,7 @@ class Debouncer(
         wait.job =
             scope.launch {
                 try {
-                    settle(file)
+                    settle(file, wait.open)
                 } finally {
                     synchronized(waiting) {
                         if (waiting[file] === wait) {
@@ -179,10 +212,22 @@ class Debouncer(
             }
     }
 
-    /** Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. */
-    private suspend fun settle(file: File) {
-        delay(quietMs)
+    /**
+     * Two reads [quietMs] apart that agree, or at most [MAX_ROUNDS] reads: then the file is handed on anyway. A wait
+     * started by a `CREATE` ([open]) first looks [firstLookMs] after it; if that look reads the file empty, it is not
+     * stamped again (director decisions-7 §25.3.3): its close, or the next periodic check, takes it.
+     */
+    private suspend fun settle(
+        file: File,
+        open: Boolean,
+    ) {
+        delay(if (open) firstLookMs else quietMs)
         var before = read(file) ?: return gone(file)
+        if (open && before.size == 0L) {
+            if (TestHooks.TRACING) TestHooks.trace("rt8 deb empty-open path=${file.path}")
+            looks.readEmptyOpen(file.path)
+            return
+        }
         val first = before
         var rounds = 0
         while (rounds < MAX_ROUNDS) {
