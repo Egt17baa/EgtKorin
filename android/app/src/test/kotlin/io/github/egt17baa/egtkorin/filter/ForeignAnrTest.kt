@@ -116,6 +116,25 @@ class ForeignAnrTest {
         assertFalse("package not known now", ForeignAnr.stillForeign(title, decided, true, title, emptySet()))
     }
 
+    /** Review-mx3 m-b: the same title, but another foreign package does not respond now: not the dialog decided on. */
+    @Test
+    fun the_fallback_tap_needs_the_same_packages() {
+        val title = "Pixel Launcher isn't responding"
+
+        assertFalse(ForeignAnr.stillForeign(title, setOf(LAUNCHER), true, title, setOf("com.android.chrome")))
+    }
+
+    /**
+     * Review-mx3 m-b: a dialog whose title was read as null is gone now, though the packages read the same: there is
+     * nothing to tap.
+     */
+    @Test
+    fun the_fallback_tap_needs_a_dialog_still_shown() {
+        val decided = setOf(LAUNCHER)
+
+        assertFalse(ForeignAnr.stillForeign(null, decided, nowShown = false, nowTitle = null, nowPackages = decided))
+    }
+
     private companion object {
         const val LAUNCHER = "com.google.android.apps.nexuslauncher"
         const val WINDOWS_LAUNCHER =
