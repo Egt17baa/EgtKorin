@@ -266,12 +266,10 @@ class RecoveryScan(
     suspend fun traceZeroRows() {
         if (!TestHooks.TRACING) return
         for (root in lastRoots) {
-            for (row in results.under(root.dir.path).filter { it.size == 0L && looks.mayLookAgain(it.path, false) }) {
+            // §25.3.6: the trace looks up no name of a folder that changed within X (it is skipped, not awaited).
+            val zero = results.under(root.dir.path).filter { it.size == 0L && mayTrace(File(it.path)) }
+            for (row in zero) {
                 val file = File(row.path)
-                // §25.3.6: the trace looks up no name of a folder that changed within X (it is skipped, not awaited).
-                val folder = file.parentFile ?: continue
-                val now = looks.now()
-                if (looks.namesSafeAt(folder, now) > now) continue
                 val stat = contained("stamp") { stamp(file) }
                 val read =
                     contained("read") {
@@ -288,6 +286,13 @@ class RecoveryScan(
                 )
             }
         }
+    }
+
+    /** Whether the debug trace may look up [file]: not empty-open, and its folder quiet for X (§25.3.6). */
+    private fun mayTrace(file: File): Boolean {
+        val folder = file.parentFile ?: return false
+        val now = looks.now()
+        return looks.mayLookAgain(file.path, false) && looks.namesSafeAt(folder, now) <= now
     }
 
     private fun stale(

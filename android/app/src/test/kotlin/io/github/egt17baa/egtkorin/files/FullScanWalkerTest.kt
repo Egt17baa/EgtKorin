@@ -127,7 +127,12 @@ class FullScanWalkerTest {
         file(root, "a/x.txt")
         file(root, "b/y.txt")
         val walker =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = { if (it.name == "a") null else it.list() }, looks = quietLooks())
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                listDir = { if (it.name == "a") null else it.list() },
+                looks = quietLooks(),
+            )
         assertEquals(listOf("b/y.txt"), rel(root, walker.walk(null)))
         assertTrue(walker.unlisted)
         assertFalse(walker.truncated)

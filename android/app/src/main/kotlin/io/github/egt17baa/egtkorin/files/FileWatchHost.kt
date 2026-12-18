@@ -271,8 +271,8 @@ class FileWatchHost(
          * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
          * [queue]. A file's `CREATE` is first looked up [looks]' X later unless its close comes first (director
-         * decisions-7 §25.3.2). Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
-         * true in the app; the emulator tests turn one off to measure the other alone.
+         * decisions-7 §25.3.2). Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and
+         * [mediaStore] are true in the app; the emulator tests turn one off to measure the other alone.
          */
         @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
         fun create(

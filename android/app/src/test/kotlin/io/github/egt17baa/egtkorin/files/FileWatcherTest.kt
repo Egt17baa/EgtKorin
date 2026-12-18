@@ -55,7 +55,13 @@ class FileWatcherTest {
     private fun watcher(
         onPath: (File) -> Unit,
         depth: Int = 2,
-    ) = FileWatcher(listOf(WatchedRoot(download, depth)), factory, onPath, StorageAccess { granted }, looks = quietLooks())
+    ) = FileWatcher(
+        listOf(WatchedRoot(download, depth)),
+        factory,
+        onPath,
+        StorageAccess { granted },
+        looks = quietLooks(),
+    )
 
     private fun event(
         dir: File,
@@ -124,7 +130,15 @@ class FileWatcherTest {
      */
     @Test
     fun a_burst_keeps_the_watch_incomplete_until_a_clean_re_walk() {
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), factory, {}, StorageAccess { granted }, nanos = { 0L }, looks = quietLooks())
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                nanos = { 0L },
+                looks = quietLooks(),
+            )
         w.start()
         assertTrue(w.live.value.complete)
 
@@ -451,7 +465,8 @@ class FileWatcherTest {
             check(dir != a) { "not watching" }
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
+        val w =
+            FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
 
         val coverage = w.start()
 
@@ -498,7 +513,8 @@ class FileWatcherTest {
             check(dir != a) { "not watching" }
             factory(dir, callback)
         }
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
+        val w =
+            FileWatcher(listOf(WatchedRoot(download, 2)), failing, {}, StorageAccess { granted }, looks = quietLooks())
         assertEquals(listOf(a), w.start().overflow)
 
         a.delete()
@@ -537,7 +553,14 @@ class FileWatcherTest {
             factory(dir, callback)
         }
         val offered = Collections.synchronizedList(mutableListOf<File>())
-        val w = FileWatcher(listOf(WatchedRoot(download, 2)), slowFactory, { offered += it }, StorageAccess { granted }, looks = quietLooks())
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                slowFactory,
+                { offered += it },
+                StorageAccess { granted },
+                looks = quietLooks(),
+            )
         w.start()
         slow.mkdir()
         val refresher = Thread { w.refresh() }.apply { start() }

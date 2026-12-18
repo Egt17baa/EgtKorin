@@ -35,7 +35,8 @@ class LookFullScanTest {
             looked += it.name to elapsed
             Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         },
-        looks = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { folderMtime }),
+        looks =
+            LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { folderMtime }),
         sleep = { elapsed += it },
     )
 

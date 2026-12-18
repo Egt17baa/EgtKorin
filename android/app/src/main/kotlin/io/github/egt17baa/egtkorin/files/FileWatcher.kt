@@ -245,8 +245,7 @@ class FileWatcher(
         var i = 0
         while (i < out.size) {
             val (dir, depth) = out[i++]
-            if (depth >= root.maxDepth) continue
-            val entries = listed(dir) ?: continue
+            val entries = (if (depth < root.maxDepth) listed(dir) else null) ?: continue
             val (known, committed) =
                 synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
             val wait = waitFor(dir)
@@ -343,6 +342,7 @@ class FileWatcher(
      * that are not folders (empty when it could not be listed), or null when its names are typed later
      * ([deferred], director decisions-7 §25.3.4: with [handOn], its files are handed on then).
      */
+    @Suppress("ReturnCount") // Not listed, or its names typed later: each ends before the folders are handled.
     private fun relist(
         root: WatchedRoot,
         dir: File,

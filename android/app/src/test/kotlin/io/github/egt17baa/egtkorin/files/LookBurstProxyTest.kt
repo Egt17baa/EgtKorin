@@ -71,6 +71,7 @@ class LookBurstProxyTest {
         return w
     }
 
+    @Suppress("ReturnCount") // Not in the model, not created yet, or its stamp.
     private fun stampOf(
         f: File,
         now: Long,
@@ -82,6 +83,7 @@ class LookBurstProxyTest {
         return FileIdentity(dev = 1, ino = w.ino, size = size, mtimeMs = mtime)
     }
 
+    @Suppress("LongMethod") // One burst: the model, the host as wired, the writers, the trigger, the verdict.
     private fun TestScope.burst(config: Config) {
         val download = tmp.newFolder("Download-$config")
         val observers = mutableMapOf<File, (Int, String?) -> Unit>()

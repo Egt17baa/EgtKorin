@@ -35,7 +35,7 @@ import java.nio.file.attribute.BasicFileAttributes
  * does not decode back to its file), is passed over and said by [unlisted]; only an entry that really vanished since
  * its folder was listed (its name is no longer listed) is passed over silently.
  */
-@Suppress("LongParameterList") // The plan's roots and caps, and the file system's two reads for the tests.
+@Suppress("LongParameterList") // The plan's roots and caps; the reads and the look gate's wait, for the tests.
 class FullScanWalker(
     private val roots: () -> List<File>,
     private val excluded: () -> List<File>,
@@ -138,7 +138,9 @@ class FullScanWalker(
             truncated = true
             return
         }
-        awaitLook(dir, listedAt)
+        // §25.3.4: the names of a folder that changed within X are looked up X after its listing, not before.
+        val wait = looks.namesSafeAt(dir, listedAt) - looks.now()
+        if (wait > 0) sleep(wait)
         if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
         for (name in names.sortedWith(CODE_POINTS)) {
@@ -210,19 +212,6 @@ class FullScanWalker(
                 }
             }
         }
-    }
-
-    /**
-     * Waits until the names of [dir], listed at [listedAt], may be looked up (§25.3.4): at once when [dir] had not
-     * changed for X, else X after the listing, so no name is looked up while its writer may be between `creat` and its
-     * first `write`.
-     */
-    private fun awaitLook(
-        dir: File,
-        listedAt: Long,
-    ) {
-        val wait = looks.namesSafeAt(dir, listedAt) - looks.now()
-        if (wait > 0) sleep(wait)
     }
 
     @Suppress("TooGenericExceptionCaught") // A folder that cannot be listed is passed over, never a failed pass.

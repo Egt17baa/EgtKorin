@@ -81,7 +81,10 @@ class LookRecoveryTest {
 
             recovery(gate()).run()
 
-            assertTrue("looked up before X: $looked", looked.isNotEmpty() && looked.all { it.first >= listedAt + 3_000 })
+            assertTrue(
+                "looked up before X: $looked",
+                looked.isNotEmpty() && looked.all { it.first >= listedAt + 3_000 },
+            )
             assertEquals(listOf(f.path), offered)
         }
 

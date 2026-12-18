@@ -38,7 +38,8 @@ class LookWalkTest {
     private var elapsed = 0L
 
     /** Every folder changed «now»: its names wait X after each listing. */
-    private val busy = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { 1_000_000L })
+    private val busy =
+        LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { 1_000_000L }, folderMtimeMs = { 1_000_000L })
 
     @Before
     fun setUp() {

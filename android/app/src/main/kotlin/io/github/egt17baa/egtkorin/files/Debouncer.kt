@@ -217,6 +217,7 @@ class Debouncer(
      * started by a `CREATE` ([open]) first looks [firstLookMs] after it; if that look reads the file empty, it is not
      * stamped again (director decisions-7 §25.3.3): its close, or the next periodic check, takes it.
      */
+    @Suppress("ReturnCount") // Gone, empty and open, or stable: each ends the wait before the next read.
     private suspend fun settle(
         file: File,
         open: Boolean,
