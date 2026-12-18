@@ -137,4 +137,44 @@ class SecondObserverTest {
         val f = write(real)
         assertEquals(listOf(f), heard)
     }
+
+    /**
+     * Re-review of lane 1 round 2, m-1: each observer is stopped before its claim is released. At every stop, another
+     * run's claim on that folder must still be refused (TAKEN); released first, it would win and create an observer
+     * the stop then ends (R-111). Red under M12 (the two lines of `release` swapped).
+     */
+    @Test
+    fun every_observer_is_stopped_while_its_claim_is_still_held() {
+        val root = tmp.newFolder("Download")
+        File(root, "sub").mkdir()
+        val claims = WatchClaims()
+        val probe = Any()
+        val atStop = mutableListOf<Pair<File, WatchClaims.Claim>>()
+        val keyOf: (File) -> WatchClaims.Key? = { WatchClaims.Key(1, it.path.hashCode().toLong()) }
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(root, 2)),
+                { dir, cb ->
+                    val inner = platform.factory(dir, cb)
+                    Stoppable {
+                        // Another run claims the folder while this one stops it.
+                        val got = claims.claim(keyOf(dir)!!, probe, File(dir.path + "-other")) { keyOf(dir) }
+                        if (got == WatchClaims.Claim.WON) claims.release(keyOf(dir)!!, probe)
+                        atStop += dir to got
+                        inner.stop()
+                    }
+                },
+                {},
+                StorageAccess { true },
+                looks = quietLooks(),
+                claims = claims,
+                folderKey = keyOf,
+            )
+        w.start()
+        w.stop()
+
+        assertEquals(2, atStop.size)
+        assertTrue("$atStop", atStop.all { it.second == WatchClaims.Claim.TAKEN })
+        assertEquals("all released after", 0, claims.count())
+    }
 }
