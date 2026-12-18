@@ -176,6 +176,28 @@ class FileWatchServiceTest {
         assertTrue(shadowOf(service).isForegroundStopped)
     }
 
+    /**
+     * Review m-3 of lane 2: once the service stopped its foreground (the watch no longer wants it), a notice change
+     * that comes after posts nothing: no ongoing notification is left behind without its service.
+     */
+    @Test
+    fun no_notification_is_left_after_the_service_stops() {
+        moduleOnWithAccess()
+        val service = Robolectric.buildService(FileWatchService::class.java).create().get()
+        service.onStartCommand(null, 0, 1)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.WATCHING })
+        // The switch goes off: the service is not wanted, and the notice changes in the same decision.
+        runBlocking { graph.settings.update { it.copy(realtimeWatch = false) } }
+        assertTrue(until { shadowOf(service).isStoppedBySelf })
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.STOPPED_PERIODIC_ON })
+        // A later change of the notice (the module off: no 15-minute check) reaches a service that already stopped.
+        runBlocking { graph.settings.update { it.copy(filesEnabled = false) } }
+        assertTrue(until { graph.fileWatch.serviceNotice.value == ServiceNotice.STOPPED })
+        repeat(5) { shadowOf(Looper.getMainLooper()).idle() }
+        assertEquals(null, shadowOf(manager).getNotification(FileWatchService.NOTIFICATION_ID))
+    }
+
     @Test
     fun foreground_refused_reports_stopped_with_periodic_enqueued() {
         moduleOnWithAccess()

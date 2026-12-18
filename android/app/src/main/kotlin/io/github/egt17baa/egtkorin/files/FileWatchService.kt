@@ -45,6 +45,9 @@ class FileWatchService : Service() {
     private var attached = false // main thread only
     private var lastStartId = 0 // main thread only
 
+    /** Main thread only: the foreground was stopped ([stopNow]); nothing is posted until it is entered again. */
+    private var stopping = false
+
     override fun onCreate() {
         super.onCreate()
         contained("channel") { createChannel(this) }
@@ -79,6 +82,11 @@ class FileWatchService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        stopping = true
+        // Review m-3 of lane 2: nothing of this service's notification outlives it.
+        contained("notification cancel") {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
         if (attached) contained("detach") { coordinator.serviceDetached(token) }
         super.onDestroy()
     }
@@ -86,15 +94,20 @@ class FileWatchService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopNow() {
+        stopping = true
         contained("stop foreground") { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf(lastStartId)
     }
 
-    private fun enterForeground(): Boolean =
-        contained("startForeground") {
-            val first = notification(this, notice())
-            startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } != null
+    private fun enterForeground(): Boolean {
+        val entered =
+            contained("startForeground") {
+                val first = notification(this, notice())
+                startForeground(NOTIFICATION_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } != null
+        if (entered) stopping = false
+        return entered
+    }
 
     /** The notice now; its read failing, the stopped one (never «Revisando…» by default). */
     private fun notice(): ServiceNotice {
@@ -104,6 +117,8 @@ class FileWatchService : Service() {
 
     /** The foreground notification replaced by [notice]'s (same id: Android keeps it the service's own). */
     private fun update(notice: ServiceNotice) {
+        // Review m-3 of lane 2: after [stopNow] a post would be an ongoing notification with no service behind it.
+        if (stopping) return
         contained("notification update") {
             getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(this, notice))
         }
