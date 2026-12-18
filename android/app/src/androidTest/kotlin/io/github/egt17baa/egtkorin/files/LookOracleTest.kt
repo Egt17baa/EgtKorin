@@ -230,6 +230,10 @@ class LookOracleTest {
                 "moved_to=${isDir("moved:${FileObserver.MOVED_TO}")} " +
                 "delete=${isDir("moved:${FileObserver.DELETE}")} file=${isDir("file.bin:${FileObserver.CREATE}")}",
         )
+        // §26.4: whether the app itself can read the kernel's queue size (the script logs the shell's reading).
+        val queued =
+            runCatching { File(MAX_QUEUED).readText().trim() }.getOrElse { "unreadable:${it.javaClass.simpleName}" }
+        log("rt8 look inotify max_queued_events_app=$queued")
         assertEquals("a folder's CREATE carries IN_ISDIR", true, isDir("sub:${FileObserver.CREATE}"))
         assertEquals("a file's CREATE does not", false, isDir("file.bin:${FileObserver.CREATE}"))
     }
@@ -380,6 +384,7 @@ class LookOracleTest {
         const val T3_BOUND_MS = 60_000L
         const val EVADE_WAIT_MS = 60_000L
         const val ISDIR_WAIT_MS = 1_000L
+        const val MAX_QUEUED = "/proc/sys/fs/inotify/max_queued_events"
 
         /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */
         const val NONUTF8_WAIT_MS = 30_000L

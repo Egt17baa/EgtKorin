@@ -123,9 +123,9 @@ class FileWatcher(
     private var walkedAtMs: Long? = null
     private var rewalkAsked = false
 
-    /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
+    /** The current run of events delivered back to back ([counted]): when the last came, and how many so far. */
     private val burstLock = Any()
-    private var burstStart = Long.MIN_VALUE
+    private var lastEventNs = Long.MIN_VALUE
     private var burstEvents = 0
 
     /** What the watch covers now, after every change. */
@@ -622,19 +622,19 @@ class FileWatcher(
 
     /**
      * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
-     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window, and are a
-     * drop (review NR-2): the events of new folders may be lost, so the watch is not complete until a full re-walk
-     * drops nothing. An overflow without such a burst (a stalled observer thread) is not seen (docs/android.md).
+     * folder). It is seen as its reader drains the full queue: [BURST_EVENTS] events delivered back to back (each
+     * within [BURST_GAP_NS] of the one before, whatever the reader's speed: director decisions-7 §26.4, R-105) ask for
+     * a recovery scan, and again at every further [BURST_EVENTS] of the same run, and are a drop (review NR-2): the
+     * events of new folders may be lost, so the watch is not complete until a full re-walk drops nothing. O(1), no I/O.
+     * A false burst (a person's app writing that fast) only costs a recovery.
      */
     private fun counted() {
         val now = nanos()
         val burst =
             synchronized(burstLock) {
-                if (burstStart == Long.MIN_VALUE || now - burstStart > BURST_WINDOW_NS) {
-                    burstStart = now
-                    burstEvents = 0
-                }
-                ++burstEvents == BURST_EVENTS
+                if (lastEventNs == Long.MIN_VALUE || now - lastEventNs > BURST_GAP_NS) burstEvents = 0
+                lastEventNs = now
+                ++burstEvents % BURST_EVENTS == 0
             }
         if (!burst) return
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch burst")
@@ -790,9 +790,14 @@ class FileWatcher(
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
 
-        /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
+        /**
+         * Events delivered back to back that make a burst: a quarter of the lowest `max_queued_events` seen (Android's
+         * default 16 384; CI logs each image's, §26.4).
+         */
         const val BURST_EVENTS = 4_096
-        const val BURST_WINDOW_NS = 1_000_000_000L
+
+        /** The longest pause between two events of one run: a reader draining a full queue never pauses that long. */
+        const val BURST_GAP_NS = 100_000_000L
 
         /** inotify's bit for an event about a folder, as `FileObserver` hands the event's mask over (§25.3.1). */
         const val IN_ISDIR = 0x40000000

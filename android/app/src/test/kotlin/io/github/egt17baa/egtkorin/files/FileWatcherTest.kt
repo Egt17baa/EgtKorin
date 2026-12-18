@@ -115,10 +115,10 @@ class FileWatcherTest {
         repeat(100) { event(download, FileObserver.CLOSE_WRITE, "f$it.bin") }
         assertEquals(0, overflows)
 
-        repeat(20_000) { event(download, FileObserver.CREATE, "f$it.bin") }
+        repeat(FileWatcher.BURST_EVENTS) { event(download, FileObserver.CREATE, "f$it.bin") }
         assertEquals(1, overflows)
 
-        // A second later the count starts again.
+        // After a pause the count starts again (§26.4: a run of events delivered back to back).
         nowNs += 2_000_000_000L
         repeat(100) { event(download, FileObserver.CLOSE_WRITE, "g$it.bin") }
         assertEquals(1, overflows)

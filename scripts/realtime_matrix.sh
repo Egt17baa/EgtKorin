@@ -354,6 +354,9 @@ echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
 oracle t0 control "$t0" no
 adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
 look_case isdir none
+# §26.4 (R-105): the kernel's inotify queue size, read by the shell; the app's own reading is the isdir case's line.
+echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inotify/max_queued_events 2>&1 \
+  | tr -d '\r')" | tee -a "$look_file"
 for config in both file-observer media-store walks; do look_case burst "$config"; done
 look_case writers both
 look_case never_closed both

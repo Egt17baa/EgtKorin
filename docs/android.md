@@ -2260,9 +2260,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     la tarea 19 lo arranca y lo para con `StorageAccessMonitor.check()` (acceso retirado: se para sin aviso). Las
     retrollamadas fallidas se registran y no paran nada.
     Desbordamiento de la cola de inotify (revisión NR-2): `IN_Q_OVERFLOW` no llega a ningún `FileObserver`. Una
-    ráfaga de 4096 eventos en 1 s cuenta como pérdida y pide una revisión de recuperación. **Límite declarado:** un
-    desbordamiento sin esa ráfaga (el hilo de los observadores parado que se pone al día despacio) no se ve (lista
-    manual).
+    ráfaga de 4096 eventos seguidos (cada uno a menos de 100 ms del anterior, a la velocidad que sea: decisiones del
+    director 7 §26.4) cuenta como pérdida, y otra vez cada 4096 más de la misma racha, y pide una revisión de
+    recuperación. Un lector lento que vacía la cola llena también la produce. Una racha falsa (una app que escribe así
+    de deprisa) solo cuesta una revisión.
     Pérdidas posibles (decisiones del director 7 §22.1, W1 y W2): la ráfaga de inotify, el tope del antirrebote, una
     oferta que la cola rechaza, un sello (`stat`) ilegible de un archivo que está o del que no se sabe si está (uno que
     ya no está no cuenta), un archivo de una carpeta movida dentro que no se pudo pasar a la cola, una carpeta vigilada
