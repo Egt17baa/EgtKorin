@@ -360,7 +360,7 @@ look_file="$out/look.txt"
 declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=1200
-  [observers]=300 [dropper_late]=300 [dropper_append]=300 [stuck_watched]=2400
+  [observers]=300 [dropper_late]=300 [dropper_append]=300 [held_empty]=300 [stuck_watched]=2400
 )
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -448,6 +448,44 @@ clean() {
   grep -Eq '^OK \([0-9]+ tests?\)' <<<"$1" \
     && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
 }
+# observer_started CASE CONFIG TRACE (director decisions-7 §38.3 (a)): the ms from a folder's event to its observer
+# started, as EgtKorin traced them in the case (`rt8 watch observer_started ms=`): how many and the longest.
+observer_started() {
+  local ms n
+  ms="$({ grep -oE 'rt8 watch observer_started ms=-?[0-9]+' "$3" || true; } | sed 's/.*ms=//' | sort -n)"
+  if [ -z "$ms" ]; then return; fi
+  n="$(wc -l <<<"$ms" | tr -d ' ')"
+  echo "rt8 look observer_started case=$1 config=$2 n=$n max_ms=$(tail -n 1 <<<"$ms")" | tee -a "$look_file"
+}
+# held_empty_looks TRACE (§38.3 (a)): held_empty's judge. EgtKorin's looks at the held file (its scans: `rt8 scan`,
+# opened or not, read or unchanged) before the first MODIFY heard on it (`rt8 ev`, bit 0x2), and whether its CREATE
+# (bit 0x100) was heard; look_rows.py's row `held-empty` reads the line.
+held_empty_looks() {
+  local p line mask n=0 modify=no create=no
+  p="$({ grep -oE 'rt8 look held_empty path=[^ ]+' "$1" || true; } | tail -n 1 | sed 's/.* path=//')"
+  if [ -z "$p" ]; then
+    echo "rt8 look held_empty modify_seen=unknown reason=no_path" | tee -a "$look_file"
+    return
+  fi
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in
+      *"rt8 ev mask="*" path=$p")
+        mask="${line##*rt8 ev mask=}"
+        mask="${mask%% *}"
+        if [[ "$mask" =~ ^[0-9a-f]+$ ]]; then
+          if (((16#$mask) & 0x100)); then create=yes; fi
+          if (((16#$mask) & 0x2)); then
+            modify=yes
+            break
+          fi
+        fi
+        ;;
+      *"rt8 scan "*" path=$p") n=$((n + 1)) ;;
+    esac
+  done < "$1"
+  echo "rt8 look held_empty looks_before_modify=$n modify_seen=$modify create_heard=$create" | tee -a "$look_file"
+}
 # look_case CASE CONFIG [RESERVE]: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it
 # names; RESERVE seconds before the deadline are kept for what must run after it. The reserve comes off the time left
 # before the deadline, never off the case's cap (§39 I-1): the budget is min(cap, deadline - now - reserve).
@@ -467,6 +505,8 @@ look_case() {
   trace="$out/trace-look-$1-$2.txt"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
   { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
+  observer_started "$1" "$2" "$trace"
+  if [ "$1" = held_empty ]; then held_empty_looks "$trace"; fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
   fi
@@ -549,6 +589,8 @@ look_case never_closed both
 # Director decisions-7 §33.1.4: both droppers (wait, then write; append after the scan), no close, each within its bound.
 look_case dropper_late both
 look_case dropper_append both
+# §38.3 (a): a file held open and empty for 4 s in a folder older than X, then written: no look before its first MODIFY.
+look_case held_empty both
 look_case self_look both
 # Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
 # FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
@@ -648,7 +690,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes modify dropper-late dropper-append nonutf8-nd observers observers-paths
+  mtime-writes modify dropper-late dropper-append held-empty nonutf8-nd observers observers-paths
   premise-direct premise-media premise-pending premise-download stuck-watched 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
@@ -675,6 +717,7 @@ declare -A names=(
   [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
   [dropper-late]="dropper: kept open empty past X, then EICAR written, never closed; held or detected within Q + 10 s (§33.1)"
   [dropper-append]="dropper: part of EICAR read, the rest appended, never closed; held or detected within Q + 10 s (§33.1)"
+  [held-empty]="a file held open and empty for 4 s in a folder older than X, then EICAR written: no look before its first MODIFY; held or detected within Q + 10 s (§38.3)"
   [nonutf8-nd]="a non-UTF-8 file name in a watched folder, the build made not debuggable: same pid, no JNI error, unread and never «Tiempo real» while it exists, also after a full pass and with a clean twin (§26.3, §38.2)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
   [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"

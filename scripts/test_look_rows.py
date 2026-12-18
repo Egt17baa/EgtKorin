@@ -22,6 +22,8 @@ JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078
           "shown_before=yes grace_ms=6000 shown_watch=no full_completed=no shown_full=no twin=written shown_twin=no "
           "pid_end=411")
 
+HELD_EMPTY = "rt8 look held_empty looks_before_modify=0 modify_seen=yes create_heard=yes"
+
 
 def all_green():
     """A look.txt where every case passed."""
@@ -39,9 +41,10 @@ def all_green():
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
-    for key in ("dropper_late", "dropper_append"):
+    for key in ("dropper_late", "dropper_append", "held_empty"):
         lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
                      "verdict=KNOWN_MALWARE alert=yes held=yes")
+    lines.append(HELD_EMPTY)
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(JUDGED)
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -565,6 +568,85 @@ class DropperTest(unittest.TestCase):
         self.assertEqual("pass", verdicts(text)["dropper-late"].result)
 
 
+class HeldEmptyTest(unittest.TestCase):
+    """Director decisions-7 §38.3 (a): a file held open and empty for 4 s in a folder older than X, then written. Its
+    row passes only when the trace shows no look at it before its first MODIFY, and its outcome is a dropper's."""
+
+    def test_a_look_before_the_first_modify_fails(self):
+        text = all_green().replace(HELD_EMPTY, HELD_EMPTY.replace("looks_before_modify=0", "looks_before_modify=1"))
+        r = verdicts(text)["held-empty"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("looked at 1 time(s) before its first MODIFY", r.reason)
+
+    def test_no_modify_heard_fails(self):
+        text = all_green().replace(HELD_EMPTY, HELD_EMPTY.replace("modify_seen=yes", "modify_seen=no"))
+        r = verdicts(text)["held-empty"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("no MODIFY heard", r.reason)
+
+    def test_no_judge_line_fails_as_not_run(self):
+        text = all_green().replace(HELD_EMPTY + "\n", "")
+        r = verdicts(text)["held-empty"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+
+    def test_its_outcome_is_a_droppers(self):
+        line = ("rt8 look held_empty outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                "verdict=KNOWN_MALWARE alert=yes held=yes")
+        text = all_green().replace(line, line.replace("outcome_ms=4200", "outcome_ms=-1").replace(
+            "alert=yes held=yes", "alert=no held=no"))
+        self.assertEqual("fail", verdicts(text)["held-empty"].result)
+
+    def _script(self, trace):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            t = Path(d) / "trace.txt"
+            t.write_text(trace, encoding="utf-8")
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_LOOK_TRACE=str(t), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            return (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
+
+    P = "/storage/emulated/0/Download/egtkorin-look-held_empty-9/held.com"
+    HEAD = ("12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look case=held_empty config=both "
+            "dir=Download/egtkorin-look-held_empty-9\n"
+            f"12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 look held_empty path={P} held_ms=4000\n"
+            f"12-18 14:22:05.001   411   432 I EgtKorinE2E: rt8 ev mask=100 dir=false path={P}\n"
+            f"12-18 14:22:05.002   411   432 I EgtKorinE2E: rt8 ev mask=20 dir=false path={P}\n")
+
+    def _line(self, look):
+        return next(ln for ln in look.splitlines() if ln.startswith("rt8 look held_empty looks_before_modify="))
+
+    def test_the_script_counts_the_scans_of_the_held_file_before_its_first_modify(self):
+        look = self._script(
+            self.HEAD
+            + f"12-18 14:22:07.000   411   433 I EgtKorinE2E: rt8 scan unopened path={self.P}\n"
+            + f"12-18 14:22:07.100   411   433 I EgtKorinE2E: rt8 scan unopened path={self.P}.other\n"
+            + f"12-18 14:22:09.005   411   432 I EgtKorinE2E: rt8 ev mask=2 dir=false path={self.P}\n"
+            + f"12-18 14:22:12.100   411   433 I EgtKorinE2E: rt8 scan readStart=1 bytes=68 path={self.P}\n")
+        self.assertEqual("rt8 look held_empty looks_before_modify=1 modify_seen=yes create_heard=yes",
+                         self._line(look))
+
+    def test_no_modify_in_the_trace_says_so(self):
+        look = self._script(self.HEAD)
+        self.assertEqual("rt8 look held_empty looks_before_modify=0 modify_seen=no create_heard=yes",
+                         self._line(look))
+
+    def test_the_ms_from_a_folders_event_to_its_observer_are_logged_per_case(self):
+        look = self._script(
+            self.HEAD
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 watch observer_started ms=12 dir=/a\n"
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 watch observer_started ms=1400 dir=/b\n")
+        self.assertIn("rt8 look observer_started case=held_empty config=both n=2 max_ms=1400", look)
+
+
 class TableTest(unittest.TestCase):
     """The matrix's table lists every look row, so a failed one turns the column (and the job) red."""
 
@@ -1078,6 +1160,7 @@ def _stand_ins(d):
         '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;;\n'
         '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;\n'
         '  "logcat -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_TRACE:-}" ] && cat "$FAKE_TRACE" ;;\n'
+        '  "logcat -d -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_LOOK_TRACE:-}" ] && cat "$FAKE_LOOK_TRACE" ;;\n'
         '  *"am instrument"*) [ -n "${FAKE_INSTRUMENT:-}" ] && echo "$FAKE_INSTRUMENT" ;;'
         ' esac\nexit 0\n',
         encoding="utf-8")

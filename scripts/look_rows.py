@@ -52,14 +52,16 @@ ORACLE_CASES = {
     "modify": ("modify", "both"),
     "dropper-late": ("dropper_late", "both"),
     "dropper-append": ("dropper_append", "both"),
+    "held-empty": ("held_empty", "both"),
     "stuck-watched": ("stuck_watched", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
 MOVED_CASES = {"t3": "t3", "self-look": "self_look", "dropper-late": "dropper_late",
-               "dropper-append": "dropper_append"}
-# Director decisions-7 §33.1.4: the droppers (no close), each judged by its own outcome line within its stated bound.
-DROPPER_ROWS = ("dropper-late", "dropper-append")
+               "dropper-append": "dropper_append", "held-empty": "held_empty"}
+# Director decisions-7 §33.1.4: the droppers (no close), each judged by its own outcome line within its stated bound;
+# held_empty (§38.3 (a)) is judged as one, and by its own line too.
+DROPPER_ROWS = ("dropper-late", "dropper-append", "held-empty")
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
 # Director decisions-7 §36.2: the looker while EgtKorin watches; its oracle (look_oracle.py --stuck-not-complete) is
@@ -204,6 +206,21 @@ def _dropper(text, rid):
                    f"bound_ms={_field('bound_ms', last)} (outcome_ms={ms} held={held} verdict={verdict} alert={alert})")
 
 
+def _held_empty(text):
+    """Director decisions-7 §38.3 (a): no look at the held file before its first MODIFY (the script's count from the
+    trace); its outcome is judged as a dropper's."""
+    lines = _lines(text, "rt8 look held_empty looks_before_modify=")
+    if not lines:
+        return False, "not run: no judge line (held_empty)"
+    last = lines[-1]
+    looks, modify = _field("looks_before_modify", last), _field("modify_seen", last)
+    if modify != "yes":
+        return False, f"held_empty: no MODIFY heard on the held file (modify_seen={modify})"
+    if looks != "0":
+        return False, f"held_empty: looked at {looks} time(s) before its first MODIFY"
+    return True, ""
+
+
 def _nonutf8(text, build):
     lines = _lines(text, f"look nonutf8 build={build} ")
     if not lines:
@@ -326,6 +343,8 @@ def judge(text):
     for rid in DROPPER_ROWS:
         if out[rid][0]:
             out[rid] = _dropper(text, rid)
+    if out["held-empty"][0]:
+        out["held-empty"] = _held_empty(text)
     if out["t3"][0]:
         out["t3"] = _t3(text)
     if out["self-look"][0]:

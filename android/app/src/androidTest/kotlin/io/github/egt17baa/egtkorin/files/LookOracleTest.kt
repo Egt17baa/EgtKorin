@@ -480,6 +480,31 @@ class LookOracleTest {
         }
 
     /**
+     * Director decisions-7 §38.3 (a), the judged case: in a folder watched and older than X, the other app creates a
+     * file, keeps it open and empty for [HELD_EMPTY_MS], then writes EICAR, still open. The script judges from the
+     * trace that EgtKorin did not look at it before its first MODIFY (`dropper_late` does not judge this: its folder
+     * is new); the outcome is a dropper's.
+     */
+    @Test
+    fun held_empty() =
+        case("held_empty", eicar = true) { relative ->
+            val held = "$relative/held.com"
+            val dir = File(storage, relative)
+            call("mkdirs", relative)
+            E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
+            SystemClock.sleep(LookGate.X_MS + HELD_EMPTY_AGE_EXTRA_MS)
+            val path = File(storage, held).path
+            log("rt8 look held_empty path=$path held_ms=$HELD_EMPTY_MS")
+            call("hold_late", held) { putLong("waitMs", HELD_EMPTY_MS) }
+            try {
+                dropperOutcome("held_empty", path, SystemClock.elapsedRealtime())
+                dumpRows(relative)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    /**
      * Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it, and its failure is
      * asserted at the case's end (§38 item 1: after its rows are dumped).
      */
@@ -1050,6 +1075,12 @@ class LookOracleTest {
 
         /** How much longer than X the first dropper keeps its file empty before it writes. */
         const val DROPPER_LATE_EXTRA_MS = 1_000L
+
+        /** §38.3 (a): how long the held file stays open and empty before it is written. */
+        const val HELD_EMPTY_MS = 4_000L
+
+        /** §38.3 (a): how much older than X its folder is (watched) when the file is created. */
+        const val HELD_EMPTY_AGE_EXTRA_MS = 2_000L
 
         const val SELF_LOOK_WAIT_MS = 60_000L
 

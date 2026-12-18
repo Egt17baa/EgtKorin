@@ -303,6 +303,14 @@ una puerta de publicación del Plan 6, con un texto que nombre la carpeta. La co
 usarse en un móvil 14/15 con ese nombre en una carpeta vigilada: CheckJNI aborta en el hilo de `FileObserver` del
 propio sistema (fallo de la plataforma, no de EgtKorin). Va con los demás límites al titular en el cierre.
 
+**Límite declarado (RT-L6, los primeros instantes de una carpeta nueva, decisiones-7 §38.3 (a)):** un archivo creado
+en una carpeta nueva antes de que su observador empiece (entre el `CREATE` de la carpeta y su observador; la traza
+`rt8 watch observer_started` da cuánto tarda en cada versión) no se oye crear: se mira X después del último cambio de
+su carpeta, y si se escribe por primera vez más de 3 s después de crearse, esa mirada lo lee una vez vacío. En la
+ejecución 1ea358e, 4 de 4 no se congelaron, y la detección siguió en pie: el `MODIFY` se oyó y el archivo se leyó
+entero. En una carpeta ya vigilada y con más de X de antigüedad no hay mirada antes del primer `MODIFY` (lo juzga la
+fila `held-empty` de la matriz). Va con los demás límites al titular en el cierre.
+
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos, o solo la pasada completa si el archivo nunca se cerró | decisiones-7 §33.1.5, §35.1 | titular: en el cierre del 5b, con los demás límites |
@@ -311,3 +319,4 @@ propio sistema (fallo de la plataforma, no de EgtKorin). Va con los demás lími
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3, §39 m-2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6 | decisiones-7 §38.2 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
+| RT-L6 | Límite declarado — `files/FileWatcher.kt` (`queueNewFolder`, `newFolder`, `deferred`): un archivo creado en una carpeta nueva antes de que empiece su observador y escrito por primera vez más de 3 s después se mira una vez vacío; en una carpeta vigilada y con más de X no hay mirada antes de su primer `MODIFY` (fila `held-empty`) | decisiones-7 §38.3 (a) | titular: en el cierre del 5b, con los demás límites |
