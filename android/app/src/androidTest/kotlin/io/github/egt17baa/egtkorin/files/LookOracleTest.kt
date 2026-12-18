@@ -1005,8 +1005,12 @@ class LookOracleTest {
 
         const val DOWNLOAD_BURST = 50
 
-        /** §33.4: 5 pauses × 100 = 500 downloads (ff1f9fd's 10 judged little). */
-        const val DOWNLOAD_EACH = 100
+        /**
+         * §38.5.3: 5 pauses × 40 = 200 downloads. The 37 images download one at a time (run 1ea358e: 369 of 500 in
+         * the 600 s bound); one at a time these take about 40 × (0 + 1 + 2.9 + 3 + 3.1) s = 400 s, within
+         * [DOWNLOAD_BOUND_MS].
+         */
+        const val DOWNLOAD_EACH = 40
 
         val DOWNLOAD_PAUSES = longArrayOf(0, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val DOWNLOAD_BODY: ByteArray = "EgtKorin e2e download\n".repeat(64).toByteArray()

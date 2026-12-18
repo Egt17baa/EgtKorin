@@ -681,9 +681,10 @@ class LookAssertOrderTest(unittest.TestCase):
 
 class MediaSamplesTest(unittest.TestCase):
     """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
-    DownloadManager, which judge little). Counted from LookOracleTest's own constants."""
+    DownloadManager, which judge little); §38.5.3: DownloadManager's writers sized for an image that downloads one at a
+    time. Counted from LookOracleTest's own constants."""
 
-    def test_writers_media_and_writers_download_write_500_or_more(self):
+    def test_writers_media_500_or_more_and_writers_download_sized_for_one_at_a_time(self):
         import re
         root = Path(__file__).resolve().parent.parent
         src = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
@@ -696,7 +697,23 @@ class MediaSamplesTest(unittest.TestCase):
             return len(re.search(rf"val {name} = longArrayOf\(([^)]*)\)", src).group(1).split(","))
 
         self.assertGreaterEqual(count("PAUSES") * const("MEDIA_EACH") * 2, 500, "writers_media")
-        self.assertGreaterEqual(count("DOWNLOAD_PAUSES") * const("DOWNLOAD_EACH"), 500, "writers_download")
+        # §38.5.3: writers_download is sized to end within its bound on an image that downloads one at a time (the
+        # 37 images, run 1ea358e: 369 of 500 in 600 s), with a quarter of the bound to spare; still 200 or more.
+        x_ms = int(re.search(r"const val X_MS = ([0-9_]+)L?", (root / "android/app/src/main/kotlin/io/github/egt17baa/"
+                                                                "egtkorin/files/LookGate.kt").read_text(encoding="utf-8"))
+                   .group(1).replace("_", ""))
+
+        def ms(term):
+            m = re.fullmatch(r"(LookGate\.X_MS|[0-9_]+)(?: ([-+]) ([0-9_]+))?", term.strip())
+            base = x_ms if m.group(1) == "LookGate.X_MS" else int(m.group(1).replace("_", ""))
+            delta = int(m.group(3).replace("_", "")) if m.group(2) else 0
+            return base - delta if m.group(2) == "-" else base + delta
+
+        pauses = [ms(p) for p in re.search(r"val DOWNLOAD_PAUSES = longArrayOf\(([^)]*)\)", src).group(1).split(",")]
+        bound = int(re.search(r"const val DOWNLOAD_BOUND_MS = ([0-9_]+)L", src).group(1).replace("_", ""))
+        self.assertEqual(600_000, bound, "no longer bound")
+        self.assertLessEqual(const("DOWNLOAD_EACH") * sum(pauses), bound * 3 // 4, "writers_download one at a time")
+        self.assertGreaterEqual(len(pauses) * const("DOWNLOAD_EACH"), 200, "writers_download")
 
 
 class RootReadsTest(unittest.TestCase):
