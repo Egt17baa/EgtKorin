@@ -93,6 +93,30 @@ write_eicar() {
   grep -q 'ok=true' <<<"$said"
 }
 
+# writer_ready WHEN: whether e2e-writer's «Acceso a todos los archivos» is in effect in the process that answers it: a
+# folder made (and removed) at the storage root, where only that access may write (Download takes any app's files, so
+# a write there proves nothing). Rows 6 and 12 write at the root; row 10 writes at boot_completed. A writer process
+# that started before its app op took effect keeps the storage view it started with: each failed try logs the op,
+# sets it again and stops the writer, so the next call starts a new process. At most 15 tries, 2 s apart.
+writer_ready() {
+  local probe said i
+  for i in $(seq 1 15); do
+    probe="egtkorin-rt-probe-$(date +%s%N)"
+    said="$(adb shell content call --uri "content://$writer" --method mkdirs --arg "$probe" 2>&1 | tr -d '\r')"
+    if grep -q 'ok=true' <<<"$said"; then
+      adb shell content call --uri "content://$writer" --method delete_tree --arg "$probe" > /dev/null 2>&1 || true
+      echo "e2e-writer ready $1 (try $i)"
+      return 0
+    fi
+    echo "e2e-writer not ready $1 (try $i): $said; app op:" \
+      "$(adb shell appops get "$writer" MANAGE_EXTERNAL_STORAGE 2>&1 | tr -d '\r')"
+    adb shell appops set "$writer" MANAGE_EXTERNAL_STORAGE allow || true
+    adb shell am force-stop "$writer" || true
+    sleep 2
+  done
+  return 1
+}
+
 # wait_until_ms MS: sleeps until the device clock passes MS.
 wait_until_ms() {
   local now
@@ -100,6 +124,12 @@ wait_until_ms() {
   if [ "$now" -lt "$1" ]; then sleep $(( ($1 - now) / 1000 + 1 )); fi
 }
 
+# The writer must write as an app with all-files access before any row runs (API 35, run 50189307839: it could not
+# make a folder at the storage root, so rows 6 and 12 failed on the helper, not on the watch).
+if ! writer_ready "before the rows"; then
+  echo "::warning::e2e-writer could not write at the storage root on API $sdk: the rows that write there fail on the" \
+    "helper (lines above)"
+fi
 # (1) The verdict: both triggers, as shipped.
 run "rows 1-8, 11, 11b, 12 (both triggers)" -e e2eMatrixTriggers both -e class "$cls"
 # (2) Which trigger sees each arrival (measurement).
@@ -176,6 +206,9 @@ if [ "$booted" -ne 1 ]; then
 else
   for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
   rel="Download/egtkorin-rt-10-$(date +%s%N).com"
+  # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
+  # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
+  writer_ready "after the boot" || true
   written="$(device_ms)"
   if ! write_eicar "$rel"; then
     owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
