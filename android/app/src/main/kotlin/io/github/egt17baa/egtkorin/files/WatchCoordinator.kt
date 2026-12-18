@@ -125,7 +125,7 @@ class WatchCoordinator(
 
     /**
      * What `FileWatchService`'s ongoing notification says now (decisions-7 §30.1, re-review NI-2): [ServiceNotice.WATCHING]
-     * only while the service hosts a run that watches a folder; [ServiceNotice.ACCESS_UNKNOWN] while the last read of
+     * only while the service hosts a run that watches `Download`; [ServiceNotice.ACCESS_UNKNOWN] while the last read of
      * the access failed; otherwise stopped, with the 15-minute check said only while it is known to be enqueued.
      */
     val serviceNotice: StateFlow<ServiceNotice> = noticeState.asStateFlow()
@@ -319,15 +319,18 @@ class WatchCoordinator(
 
     /**
      * Decisions-7 §30.1: the service's notification is true in every state the service runs. «Revisando…» only while
-     * the service hosts a run that watches a folder; an access whose last read failed says so (the watchers were
-     * stopped by [StorageAccessMonitor.onRevoked], and the service is kept: Android may refuse to start it again from
-     * the background); any other state (not attached yet, a run that could not start or watches nothing, the filter or
-     * nobody owning the watch) is the stopped text.
+     * the service hosts a run that watches `Download` (review m-2 of lane 2); an access whose last read failed says so
+     * (the watchers were stopped by [StorageAccessMonitor.onRevoked], and the service is kept: Android may refuse to
+     * start it again from the background); any other state (not attached yet, a run that could not start, watches
+     * nothing or not `Download`, the filter or nobody owning the watch) is the stopped text.
      */
     private fun publishNotice() {
+        // m-2 of lane 2: the text names `Download`; only a required root (`Download`) is ever missing, so a run that
+        // watches only a messaging folder while `Download` is missing does not say «Revisando… Descargas».
+        fun downloadsWatched(c: WatchCoverage) = c.watched.isNotEmpty() && c.missing.isEmpty()
         noticeState.value =
             when {
-                runHolder == WatchOwner.SERVICE && coverageState.value.watched.isNotEmpty() -> ServiceNotice.WATCHING
+                runHolder == WatchOwner.SERVICE && downloadsWatched(coverageState.value) -> ServiceNotice.WATCHING
                 accessNow == null && access.unreadable.value -> ServiceNotice.ACCESS_UNKNOWN
                 periodicOn == true -> ServiceNotice.STOPPED_PERIODIC_ON
                 else -> ServiceNotice.STOPPED

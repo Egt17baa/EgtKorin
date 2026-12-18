@@ -578,6 +578,27 @@ class WatchCoordinatorTest {
             assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
         }
 
+    /**
+     * Review m-2 of lane 2: «Revisando los archivos nuevos de Descargas» names `Download`, so it is not shown while the
+     * run watches only a messaging folder and `Download` is missing (deleted, or its watch lost until a re-walk).
+     */
+    @Test
+    fun service_notice_is_not_watching_while_download_is_missing() =
+        watch { f ->
+            val c = f.coordinator
+            c.serviceAttached(Any())
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+            val messaging = File("/sdcard/WhatsApp/Media/WhatsApp Documents")
+            f.runs.made.single().live.value =
+                WatchCoverage(listOf(messaging), emptyList(), missing = listOf(DOWNLOAD))
+            runCurrent()
+            assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, c.serviceNotice.value)
+            f.runs.made.single().live.value = FULL
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+        }
+
     /** §30.1: the filter hosts the watch; the service's own notification never claims it (it is not wanted). */
     @Test
     fun service_notice_is_not_watching_while_the_filter_hosts() =
