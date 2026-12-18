@@ -8,8 +8,9 @@ the manifest's sha256 by plan_publish.py stamp, read by the next run for --previ
 files the manifest references; --notice (default: the repository's NOTICE) is attached as NOTICE.txt.
 Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
 then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
-upload right after its delete, (4) delete assets referenced by neither the new nor the previous
-manifest. Reads GITHUB_TOKEN from the environment; the token is never printed.
+upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
+previous one given as --previous (the manifest korin verified in this run); without --previous nothing is
+deleted. Reads GITHUB_TOKEN from the environment; the token is never printed.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
 import argparse
@@ -288,18 +289,29 @@ def read_manifest(raw):
         raise PublishError("%s is not valid JSON" % MANIFEST)
 
 
-def previous_files(api, assets, warn):
-    """File names the currently published manifest references; None = unknown (delete nothing)."""
-    prev = next((a for a in assets if a.get("name") == MANIFEST), None)
-    if prev is None:
-        return set()
+KEPT_NO_PREVIOUS = "old list files kept: no previous manifest verified in this run"
+
+
+def previous_files(path, warn):
+    """File names of the previous manifest korin verified in this run (`--previous`: lists.yml passes the very
+    bytes it verified, never a second download); None = unknown, and then nothing is deleted (decisions-7 §20)."""
+    if path is None:
+        return None
     try:
-        names = _manifest_files(read_manifest(api.download_asset(prev["id"])))
-    except (PublishError, ValueError, KeyError):
+        names = _manifest_files(read_manifest(Path(path).read_bytes()))
+    except (OSError, PublishError):
         names = None
     if names is None:
         warn("warning: previous manifest unreadable; no assets will be deleted")
     return names
+
+
+def stale_files(asset_names, new_names, prev):
+    """Step 4's deletion set: list files neither the new manifest nor the verified previous one names. With no
+    verified previous manifest (prev None) it is empty; a file the new manifest names is never in it."""
+    if prev is None:
+        return []
+    return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev)
 
 
 def load_notice(path):
@@ -312,7 +324,7 @@ def load_notice(path):
     return data
 
 
-def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
+def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
     body = release_body(repo, manifest_licences(read_manifest(manifest)))
@@ -334,7 +346,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     by_name = {}
     for a in assets:
         by_name.setdefault(a["name"], []).append(a)
-    prev = previous_files(api, assets, lambda m: print(m, file=sys.stderr)) if api else set()
+    prev = previous_files(previous, lambda m: print(m, file=sys.stderr))
 
     def intact(a, data):
         """An uploaded asset of the right size whose bytes hash to `data`'s sha256 (audit M2: never name and size
@@ -385,10 +397,11 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
-    if prev is not None:  # step 4: only list files nobody references; anything else is left alone
-        keep = new_names | prev
-        for name in sorted(n for n in by_name if FILE_RE.match(n) and n not in keep):
-            delete(name)
+    # Step 4: only list files neither manifest references; anything else is left alone.
+    for name in stale_files(by_name, new_names, prev):
+        delete(name)
+    if prev is None:
+        out(KEPT_NO_PREVIOUS)
     return 0
 
 
@@ -399,6 +412,8 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--dir", required=True)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
+    ap.add_argument("--previous", help="the previous manifest.json korin verified in this run (the same bytes); "
+                    "without it no old list file is deleted")
     args = ap.parse_args(argv)
     try:
         if not REPO_RE.match(args.repo):
@@ -409,7 +424,7 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
                 api = GitHubApi(args.repo, token, sleep, api_base, upload_base)
             elif not args.dry_run:
                 raise PublishError("GITHUB_TOKEN is not set")
-        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice)
+        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous)
     except PublishError as e:
         print("error: %s" % e, file=sys.stderr)
     except Exception as e:  # any other failure must still end cleanly with exit 1

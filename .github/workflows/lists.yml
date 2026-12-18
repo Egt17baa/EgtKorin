@@ -367,6 +367,30 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true
+      # decisions-7 §20: publish_lists deletes old list files only by the previous manifest korin verified in
+      # this run, the same bytes ($PREVIOUS, downloaded once above), never a second download. No verified
+      # previous manifest (no baseline, bootstrap): the marker file `none`, and nothing old is deleted.
+      - name: keep the verified previous manifest (for the publish job)
+        if: env.PUBLISH == 'true'
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/previous"
+          mkdir "$d"
+          if [ -n "${PREVIOUS:-}" ]; then
+            cp "$PREVIOUS" "$d/manifest.json"
+            cp "$(dirname "$PREVIOUS")/manifest.sig" "$d/manifest.sig"
+          else
+            echo none > "$d/none"
+          fi
+      - name: upload the verified previous manifest (for the publish job)
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lists-previous
+          path: ${{ runner.temp }}/previous/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
       # Every run that does not publish exercises sign and verify end to end with
       # a throwaway keypair that exists only in this run, then lists what a
       # publish would change (read-only token). Runs after the uploads, so the
@@ -388,7 +412,11 @@ jobs:
         if: env.PUBLISH != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run
+        # $PREVIOUS: the previous manifest korin verified in this job (empty without a baseline).
+        run: |
+          set -euo pipefail
+          python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run \
+            ${PREVIOUS:+--previous "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -406,6 +434,9 @@ jobs:
               echo "- Result: dry run with a throwaway key, nothing published (job status: ${{ job.status }})"
             fi
             echo "- Reason: ${REASON:-unknown}"
+            if [ -f "$RUNNER_TEMP/publish.log" ]; then
+              grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed 's/^/- Publish (dry run): /' || true
+            fi
             if [ -f "$RUNNER_TEMP/build.out" ]; then
               echo "- Per-source lines of korin lists build:"
               grep '^source ' "$RUNNER_TEMP/build.out" | sed 's/^/  - /' || true
@@ -555,6 +586,11 @@ jobs:
         with:
           name: lists-signature
           path: ${{ runner.temp }}/sig
+      - name: download the verified previous manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lists-previous
+          path: ${{ runner.temp }}/previous
       # Only the expected names reach the release.
       - name: join and check contents
         run: |
@@ -578,10 +614,32 @@ jobs:
       - name: verify signature
         run: |
           "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      # The previous manifest the build job verified, checked again here (the same bytes, carried as an artifact).
+      # Unverified or absent: publish_lists gets no --previous and deletes no old list file (decisions-7 §20).
+      - name: verify the previous manifest
+        run: |
+          set -u
+          p="$RUNNER_TEMP/previous"
+          ok=false
+          if [ -f "$p/manifest.json" ] && [ -f "$p/manifest.sig" ] && [ ! -L "$p/manifest.json" ] && [ ! -L "$p/manifest.sig" ]; then
+            if "$KORIN" manifest verify --public data/keys/lists.pub --sig "$p/manifest.sig" "$p/manifest.json"; then
+              ok=true
+            elif [ -f data/keys/lists-previous.pub ] && "$KORIN" manifest verify --public data/keys/lists-previous.pub --sig "$p/manifest.sig" "$p/manifest.json"; then
+              ok=true
+            fi
+          fi
+          if [ "$ok" = true ]; then
+            echo "PREVIOUS_MANIFEST=$p/manifest.json" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no verified previous manifest; old list files are kept"
+          fi
       - name: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out"
+        run: |
+          set -euo pipefail
+          python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" \
+            ${PREVIOUS_MANIFEST:+--previous "$PREVIOUS_MANIFEST"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -589,6 +647,9 @@ jobs:
             echo "### Lists pipeline: publish"
             if [ "${{ job.status }}" = success ]; then
               echo "- Result: published to the lists-current release"
+              if grep -Fxq "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log"; then
+                echo "- Old list files kept: no previous manifest verified in this run"
+              fi
             else
               echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
             fi

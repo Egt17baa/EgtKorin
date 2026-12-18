@@ -142,6 +142,12 @@ class PublishTests(unittest.TestCase):
         return run(["--repo", "o/r", "--dir", str(self.dir), "--notice", str(self.notice), *extra],
                    api=api, environ=env or {})
 
+    def previous(self, raw):
+        """`--previous PATH` for a previous manifest korin verified in this run (lists.yml does the verifying)."""
+        p = Path(self.notice_dir.name) / "previous-manifest.json"
+        p.write_bytes(raw)
+        return "--previous", str(p)
+
     def test_missing_release_is_created_then_exact_order(self):
         api = FakeApi(release=False)
         code, out, _ = self.go(api)
@@ -205,7 +211,7 @@ class PublishTests(unittest.TestCase):
                  "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z",
                  "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "NOTICE.txt": NOTICE}
         api = FakeApi(store)
-        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(self.go(api, *self.previous(manifest_for(old)))[0], 0)
         self.assertEqual(api.ops(), [
             ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
             ("upload", "build.out"),
@@ -218,17 +224,59 @@ class PublishTests(unittest.TestCase):
 
     def test_unparseable_previous_manifest_deletes_nothing(self):
         api = FakeApi({"manifest.json": b"not json", "phishing-3333333333333333.kfl": b"?"})
-        code, _, err = self.go(api)
+        code, _, err = self.go(api, *self.previous(b"not json"))
         self.assertEqual(code, 0)
         self.assertIn("phishing-3333333333333333.kfl", api.store)
         self.assertNotIn(("delete", "phishing-3333333333333333.kfl"), api.ops())
         self.assertIn("warning", err)
 
-    def test_no_previous_manifest_asset_means_empty_previous_set(self):
+    def test_no_previous_manifest_deletes_nothing_and_says_so(self):
+        # decisions-7 §20: without a previous manifest korin verified in this run, step 4 deletes nothing.
         api = FakeApi({"phishing-3333333333333333.kfl": b"?", "notes.txt": b"hi"})
-        self.assertEqual(self.go(api)[0], 0)
-        self.assertNotIn("phishing-3333333333333333.kfl", api.store)
-        self.assertIn("notes.txt", api.store)  # not a list file: never deleted
+        code, out, _ = self.go(api)
+        self.assertEqual(code, 0)
+        self.assertIn("phishing-3333333333333333.kfl", api.store)
+        self.assertIn("notes.txt", api.store)
+        self.assertIn(pl.KEPT_NO_PREVIOUS, out)
+
+    def test_previous_manifest_with_repeated_key_naming_current_files_deletes_nothing(self):
+        # A repeated "lists" key: last-wins would read the empty list and delete ads-1111…, which the first
+        # "lists" names. korin refuses such a manifest, so it is no previous manifest at all.
+        old = "ads-1111111111111111.kfl"
+        dup = (b'{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{"id":"ads","kind":"ads","file":"'
+               + old.encode() + b'","sha256":"' + b"0" * 64 + b'","size":1,"sources":[]}],"lists":[]}')
+        api = FakeApi({"manifest.json": dup, "manifest.sig": b"x" * 64, old: b"o",
+                       "trackers-2222222222222222.kfl": b"z"})
+        code, out, err = self.go(api, *self.previous(dup))
+        self.assertEqual(code, 0)
+        self.assertIn(old, api.store)
+        self.assertIn("trackers-2222222222222222.kfl", api.store)
+        self.assertEqual([n for op, n in api.ops() if op == "delete" and pl.FILE_RE.match(n)], [])
+        self.assertIn(pl.KEPT_NO_PREVIOUS, out)
+        self.assertIn("warning", err)
+
+    def test_unverified_previous_manifest_in_the_release_deletes_nothing(self):
+        # The release's manifest.json is valid and names nothing, but nobody verified it in this run (no
+        # --previous): it is never read to choose deletions.
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
+                       "ads-1111111111111111.kfl": b"o"})
+        code, out, _ = self.go(api)
+        self.assertEqual(code, 0)
+        self.assertIn("ads-1111111111111111.kfl", api.store)
+        self.assertNotIn(("delete", "ads-1111111111111111.kfl"), api.ops())
+        self.assertIn(pl.KEPT_NO_PREVIOUS, out)
+
+    def test_a_new_manifest_file_is_never_in_the_deletion_set(self):
+        new = set(self.files)
+        assets = new | {"ads-1111111111111111.kfl", "manifest.json", "NOTICE.txt"}
+        self.assertEqual(pl.stale_files(assets, new, set()), ["ads-1111111111111111.kfl"])
+        self.assertEqual(pl.stale_files(assets, new, None), [])
+        self.assertEqual(pl.stale_files(new, new, set()), [])
+        # End to end: a previous manifest naming none of the new files still deletes none of them.
+        api = FakeApi({"manifest.json": manifest_for({}), "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        self.assertEqual(self.go(api, *self.previous(manifest_for({})))[0], 0)
+        self.assertNotIn(("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), api.ops())
+        self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
 
     def test_step2_failure_leaves_published_manifest_untouched(self):
         store = {"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64}
@@ -342,7 +390,7 @@ class PublishTests(unittest.TestCase):
         store = {"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
                  "trackers-2222222222222222.kfl": b"z"}
         api = FakeApi(store, fail_upload="manifest.json")
-        code, _, err = self.go(api)
+        code, _, err = self.go(api, *self.previous(manifest_for({})))
         self.assertEqual(code, 1)
         self.assertIn(("upload", "manifest.sig"), api.ops())
         self.assertNotIn(("upload", "manifest.json"), api.ops())
@@ -354,7 +402,7 @@ class PublishTests(unittest.TestCase):
                  "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z"}
         api = FakeApi(store)
         before = dict(api.store)
-        code, out, _ = self.go(api, "--dry-run")
+        code, out, _ = self.go(api, "--dry-run", *self.previous(manifest_for(old)))
         self.assertEqual(code, 0)
         self.assertEqual(api.ops(), [])
         self.assertEqual(api.store, before)
@@ -398,7 +446,7 @@ class PublishTests(unittest.TestCase):
     def test_step4_never_deletes_notice(self):
         api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
                        "NOTICE.txt": NOTICE, "trackers-2222222222222222.kfl": b"z"})
-        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(self.go(api, *self.previous(manifest_for({})))[0], 0)
         self.assertIn(("delete", "trackers-2222222222222222.kfl"), api.ops())
         self.assertNotIn(("delete", "NOTICE.txt"), api.ops())
         self.assertEqual(api.store["NOTICE.txt"], NOTICE)
