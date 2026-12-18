@@ -57,19 +57,32 @@ class LookGate(
      */
     private val folderEvents = LinkedHashMap<String, Long>()
 
+    /**
+     * Director decisions-7 §29.3: when (by [elapsedMs]) an event was last heard that holds every folder: a change that
+     * names no folder ([anyEvent]), or a folder's event forgotten past the cap while within X. Guarded by
+     * [folderEvents].
+     */
+    private var everyFolderAt: Long? = null
+
     /** The monotonic clock the walks time their listings with. */
     fun now(): Long = elapsedMs()
 
     /**
-     * When (by [elapsedMs]) the names of [dir], listed at [listedAtMs], may be looked up: at once when [dir] (read
-     * now, after the listing) had not changed for [xMs] by the wall clock; else [xMs] after the listing. A folder
+     * When (by [elapsedMs]) the names of [dir], listed at [listedAtMs], may be looked up: at once only when [dir]
+     * (read now, after the listing) had not changed for [xMs] by the wall clock **and** no event in it (nor one that
+     * holds every folder, [anyEvent]) was heard for [xMs] (decisions-7 §29.3); else [xMs] after the listing. A folder
      * dated ahead of the clock, or whose date cannot be read, waits.
      */
     fun namesSafeAt(
         dir: File,
         listedAtMs: Long,
     ): Long {
-        val heard = if (eventsWait) synchronized(folderEvents) { folderEvents[dir.path] } else null
+        val heard =
+            if (eventsWait) {
+                synchronized(folderEvents) { listOfNotNull(folderEvents[dir.path], everyFolderAt).maxOrNull() }
+            } else {
+                null
+            }
         val eventWithinX = heard != null && elapsedMs() - heard < xMs
         val changed = if (eventWithinX) null else folderMtimeMs(dir)
         return if (changed != null && changed <= wallMs() - xMs) listedAtMs else listedAtMs + xMs
@@ -128,8 +141,18 @@ class LookGate(
         synchronized(folderEvents) {
             folderEvents.remove(folder)
             folderEvents[folder] = elapsedMs()
-            while (folderEvents.size > MAX_EMPTY_OPEN) folderEvents.remove(folderEvents.keys.first())
+            while (folderEvents.size > MAX_EMPTY_OPEN) {
+                val oldest = folderEvents.keys.first()
+                val at = folderEvents.remove(oldest)
+                // Forgotten within X: no folder may be called quiet by its mtime alone until X has passed (§29.3).
+                if (at != null && elapsedMs() - at < xMs) everyFolderAt = maxOf(everyFolderAt ?: at, at)
+            }
         }
+    }
+
+    /** §29.3: a change EgtKorin heard of that names no folder (a MediaStore change); every folder waits X after it. */
+    fun anyEvent() {
+        synchronized(folderEvents) { everyFolderAt = elapsedMs() }
     }
 
     /** Whether [path] may be looked up again now: always by a [periodic] check, else unless it reads empty-open. */

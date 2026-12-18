@@ -343,7 +343,11 @@ class FileWatchHost(
                     },
                 )
             val observer =
-                DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }
+                DownloadsObserver(resolver, handler) {
+                    // §29.3: a MediaStore change names no folder: every folder waits X before a walk looks into it.
+                    looks.anyEvent()
+                    if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE)
+                }
             // The recovery's offers go through the host, which traces them in debug builds (matrix F-3).
             val scan = recovery { host.recoveryOffer(it) }
             host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs, looks = looks)

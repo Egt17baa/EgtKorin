@@ -83,6 +83,43 @@ class LookGateTest {
         assertEquals("quiet once X passed by the monotonic clock too", 3_100L, g.namesSafeAt(dir, 3_100L))
     }
 
+    /**
+     * Director decisions-7 §29.3: «quiet» needs the mtime AND no event seen for X. A folder whose event record was
+     * forgotten past the cap while its event was within X is not taken as quiet: every folder waits X then.
+     */
+    @Test
+    fun a_folder_event_forgotten_within_x_still_makes_folders_wait() {
+        var elapsed = 0L
+        wall = 1_000_000L
+        mtime = 0L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        g.event("/d/first/new.apk")
+        repeat(LookGate.MAX_EMPTY_OPEN) { g.event("/d/f$it/x.txt") }
+        elapsed = 100L
+
+        assertEquals(3_100L, g.namesSafeAt(File("/d/first"), 100L))
+        elapsed = 3_100L
+        assertEquals("quiet once X passed", 3_100L, g.namesSafeAt(File("/d/first"), 3_100L))
+    }
+
+    /**
+     * §29.3: a MediaStore change is an event EgtKorin saw with no folder named, so every folder waits X after it; a
+     * write that leaves the folder's mtime unmoved is then still waited for.
+     */
+    @Test
+    fun a_media_store_change_makes_every_folder_wait_x() {
+        var elapsed = 0L
+        wall = 1_000_000L
+        mtime = 0L
+        val g = LookGate(xMs = 3_000, elapsedMs = { elapsed }, wallMs = { wall }, folderMtimeMs = { mtime })
+        g.anyEvent()
+        elapsed = 100L
+
+        assertEquals(3_100L, g.namesSafeAt(File("/storage/emulated/0/Download/x"), 100L))
+        elapsed = 3_100L
+        assertEquals(3_100L, g.namesSafeAt(File("/storage/emulated/0/Download/x"), 3_100L))
+    }
+
     @Test
     fun the_empty_open_names_are_bounded() {
         val g = gate()
