@@ -6,6 +6,8 @@
 Input --dir holds manifest.json, manifest.sig, build.out (the build's per-source report, stamped with
 the manifest's sha256 by plan_publish.py stamp, read by the next run for --previous-sources) and the list
 files the manifest references; --notice (default: the repository's NOTICE) is attached as NOTICE.txt.
+Before any write, --expect-live (the sha256 of the live manifest.json the build saw, or none) must still
+match the release, or this run's own manifest must be live; otherwise «stale run» (decisions-7 §21).
 Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
 then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
 upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
@@ -325,13 +327,45 @@ def load_notice(path):
     return data
 
 
-def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None):
+EXPECT_RE = re.compile(r"^([0-9a-f]{64}|none)$")
+
+
+def check_live(api, assets, expected, own_manifest):
+    """decisions-7 §21: before any upload or delete, the release's live manifest.json (the uploaded assets of that
+    name; bytes only, never parsed) must be the one this run's build saw (`expected`: its sha256, verified or
+    not, or "none"), or this run's own new manifest (a cut publish being finished), or absent with "none"
+    expected. Anything else is a stale run (a re-run after a newer publish would roll the release back and
+    delete the files of the live manifest): PublishError, nothing uploaded, nothing deleted."""
+    live = set()
+    for a in assets:
+        if a.get("name") == MANIFEST and a.get("state") == "uploaded":
+            try:
+                live.add(hashlib.sha256(api.download_asset(a["id"])).hexdigest())
+            except (PublishError, KeyError):
+                raise PublishError("cannot read the live %s; nothing uploaded or deleted" % MANIFEST)
+    own = hashlib.sha256(own_manifest).hexdigest()
+    if not live:
+        ok = expected == "none"
+    else:
+        ok = len(live) == 1 and live <= {expected, own}
+    if not ok:
+        raise PublishError("stale run: the release's live %s is not the one this run's build saw (expected %s); "
+                           "nothing uploaded or deleted" % (MANIFEST, expected))
+
+
+def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None,
+            expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
     body = release_body(repo, manifest_licences(read_manifest(manifest)))
     new_names = set(files)
     verb = "would " if dry_run else ""
+    if api is not None and (expect_live is None or not EXPECT_RE.match(expect_live)):
+        raise PublishError("--expect-live must be the sha256 of the live manifest.json the build saw, or none")
     release = api.get_release_by_tag(TAG) if api else None
+    if api is not None:  # no API: a dry run without a token, which reads and writes nothing
+        live_assets = api.list_assets(release.get("id")) if release and release.get("id") is not None else []
+        check_live(api, live_assets, expect_live, manifest)
     if release is None:
         out("%screate release %s (prerelease)" % (verb, TAG))
         if dry_run:
@@ -413,6 +447,8 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--dir", required=True)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
+    ap.add_argument("--expect-live", help="sha256 of the live manifest.json this run's build saw, verified or "
+                    "not, or none (decisions-7 §21); required with an API")
     ap.add_argument("--previous-manifest",
                     help="the previous manifest.json korin verified in this run (the same bytes); "
                     "without it no old list file is deleted")
@@ -426,7 +462,8 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
                 api = GitHubApi(args.repo, token, sleep, api_base, upload_base)
             elif not args.dry_run:
                 raise PublishError("GITHUB_TOKEN is not set")
-        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous_manifest)
+        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous_manifest,
+                       expect_live=args.expect_live)
     except PublishError as e:
         print("error: %s" % e, file=sys.stderr)
     except Exception as e:  # any other failure must still end cleanly with exit 1

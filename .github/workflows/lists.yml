@@ -143,6 +143,18 @@ jobs:
             exit 1
           fi
           echo "lists-current state: $state"
+          # decisions-7 §21: the sha256 of the live manifest.json this build saw, verified or not, or none.
+          # publish_lists (--expect-live) touches the release only while that is still what is live, or this
+          # run's own manifest: a later or re-run publish job never acts on a release that changed since.
+          live="$RUNNER_TEMP/live"
+          mkdir "$live"
+          expected=none
+          if [ "$state" != none ] && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "manifest.json" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            gh release download lists-current --repo "$REPO" --dir "$live" -p manifest.json
+            expected=$(sha256sum "$live/manifest.json" | cut -d' ' -f1)
+          fi
+          echo "EXPECTED_LIVE=$expected" >> "$GITHUB_ENV"
+          echo "live manifest.json seen by this build: $expected"
           # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
           # allowed to go on without one, sets PREVIOUS= and ends the step.
           decide() {
@@ -167,7 +179,9 @@ jobs:
             echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
             exit 1
           fi
-          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.json -p manifest.sig
+          # The very bytes whose sha256 is EXPECTED_LIVE (downloaded once, above); only the signature is fetched.
+          cp "$live/manifest.json" "$prev/manifest.json"
+          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.sig
           # Key rotation: the published manifest may still be signed by the old key,
           # kept as data/keys/lists-previous.pub for exactly one publish (docs/claves.md).
           ok=false
@@ -376,6 +390,8 @@ jobs:
           set -eu
           d="$RUNNER_TEMP/previous"
           mkdir "$d"
+          # decisions-7 §21: what was live when this build looked (sha256, verified or not, or none).
+          echo "$EXPECTED_LIVE" > "$d/expected-live"
           if [ -n "${PREVIOUS:-}" ]; then
             cp "$PREVIOUS" "$d/manifest.json"
             cp "$(dirname "$PREVIOUS")/manifest.sig" "$d/manifest.sig"
@@ -416,7 +432,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run \
-            ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
+            --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -638,8 +654,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          expected=$(cat "$RUNNER_TEMP/previous/expected-live")
+          if ! [[ $expected =~ ^([0-9a-f]{64}|none)$ ]]; then
+            echo "::error::the lists-previous artifact holds no valid expected-live value; nothing is published"
+            exit 1
+          fi
+          # Fails with «stale run» (nothing uploaded or deleted) when the release changed since the build job.
           python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" \
-            ${PREVIOUS_MANIFEST:+--previous-manifest "$PREVIOUS_MANIFEST"} | tee "$RUNNER_TEMP/publish.log"
+            --expect-live "$expected" ${PREVIOUS_MANIFEST:+--previous-manifest "$PREVIOUS_MANIFEST"} \
+            | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -652,5 +675,6 @@ jobs:
               fi
             else
               echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
+              echo "- If the log says «stale run», the release changed after this run's build: start a new run (Run workflow); re-running this one fails the same way"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

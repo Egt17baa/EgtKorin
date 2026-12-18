@@ -120,6 +120,17 @@ class FakeApi:
         return [c for c in self.calls if c[0] in ("create_release", "update_release", "upload", "delete")]
 
 
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def live_sha(api):
+    """What lists.yml passes as --expect-live when nothing changed since its build: the sha256 of the release's
+    uploaded manifest.json, or none."""
+    live = [a["data"] for a in api.assets if a["name"] == "manifest.json" and a["state"] == "uploaded"]
+    return sha(live[0]) if api.release and live else "none"
+
+
 def run(argv, **kw):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -139,6 +150,8 @@ class PublishTests(unittest.TestCase):
         self.notice.write_bytes(NOTICE)
 
     def go(self, api, *extra, env=None):
+        if "--expect-live" not in extra:  # the build job saw what is live now (the usual case)
+            extra = (*extra, "--expect-live", live_sha(api))
         return run(["--repo", "o/r", "--dir", str(self.dir), "--notice", str(self.notice), *extra],
                    api=api, environ=env or {})
 
@@ -266,6 +279,68 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(("delete", "ads-1111111111111111.kfl"), api.ops())
         self.assertIn(pl.KEPT_NO_PREVIOUS, out)
 
+    # decisions-7 §21: the release's live manifest.json must be the one this run's build saw (or this run's own
+    # new manifest, or none on both sides); otherwise «stale run», nothing uploaded, nothing deleted.
+    def stale_release(self, live_files, seen_files):
+        m_seen, m_live = manifest_for(seen_files), manifest_for(live_files)
+        store = {"manifest.json": m_live, "manifest.sig": b"x" * 64, "NOTICE.txt": NOTICE}
+        store.update({n: d for n, d in live_files.items()})
+        return m_seen, m_live, FakeApi(store)
+
+    def test_rerun_after_a_newer_publish_deletes_and_uploads_nothing(self):
+        # Run A's build saw M0; run B published M2 since; «Re-run failed jobs» on A with M0 verified.
+        m0, m2, api = self.stale_release({"ads-2222222222222222.kfl": b"two"}, {"ads-0000000000000000.kfl": b"z"})
+        code, _, err = self.go(api, "--expect-live", sha(m0), *self.previous(m0))
+        self.assertEqual(code, 1)
+        self.assertIn("stale run", err)
+        self.assertEqual(api.ops(), [])
+        self.assertEqual(api.store["ads-2222222222222222.kfl"], b"two")
+        self.assertEqual(api.store["manifest.json"], m2)
+
+    def test_rerun_never_rolls_the_release_back(self):
+        # The same, with no verified previous: the older new manifest must not replace the live newer one.
+        m0, m2, api = self.stale_release({"ads-2222222222222222.kfl": b"two"}, {})
+        code, _, err = self.go(api, "--expect-live", sha(m0))
+        self.assertEqual(code, 1)
+        self.assertIn("stale run", err)
+        self.assertEqual(api.ops(), [])
+        self.assertEqual(api.store["manifest.json"], m2)
+
+    def test_own_manifest_live_finishes_a_cut_publish(self):
+        # A publish cut after step 3: this run's own manifest is live. The re-run finishes (step 4 included).
+        m0 = manifest_for({"ads-1111111111111111.kfl": b"o"})
+        own = (self.dir / "manifest.json").read_bytes()
+        api = FakeApi({"manifest.json": own, "manifest.sig": b"s" * 64, "NOTICE.txt": NOTICE,
+                       "ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "malware-bbbbbbbbbbbbbbbb.khs": b"BBBB",
+                       "ads-1111111111111111.kfl": b"o", "trackers-2222222222222222.kfl": b"z"})
+        code, out, err = self.go(api, "--expect-live", sha(m0), *self.previous(m0))
+        self.assertEqual(code, 0, err)
+        self.assertIn(("delete", "trackers-2222222222222222.kfl"), api.ops())
+        self.assertIn("ads-1111111111111111.kfl", api.store)
+        self.assertEqual(api.store["manifest.json"], own)
+
+    def test_none_expected_but_one_live_fails(self):
+        # The build saw no manifest (first publish, bootstrap); one appeared since.
+        _, m2, api = self.stale_release({"ads-2222222222222222.kfl": b"two"}, {})
+        code, _, err = self.go(api, "--expect-live", "none")
+        self.assertEqual(code, 1)
+        self.assertIn("stale run", err)
+        self.assertEqual(api.ops(), [])
+        self.assertEqual(api.store["manifest.json"], m2)
+
+    def test_unverified_but_current_publishes_and_deletes_nothing(self):
+        # The build saw the live manifest but could not verify it (bootstrap): it is current, so the run
+        # publishes; with no verified previous, step 4 deletes nothing (§20.1.2).
+        m0 = manifest_for({"ads-1111111111111111.kfl": b"o"})
+        api = FakeApi({"manifest.json": m0, "manifest.sig": b"x" * 64, "ads-1111111111111111.kfl": b"o",
+                       "trackers-2222222222222222.kfl": b"z", "NOTICE.txt": NOTICE})
+        code, out, err = self.go(api, "--expect-live", sha(m0))
+        self.assertEqual(code, 0, err)
+        self.assertIn(("upload", "manifest.json"), api.ops())
+        self.assertIn("ads-1111111111111111.kfl", api.store)
+        self.assertIn("trackers-2222222222222222.kfl", api.store)  # named by no manifest, but none verified
+        self.assertIn(pl.KEPT_NO_PREVIOUS, out)
+
     def test_a_new_manifest_file_is_never_in_the_deletion_set(self):
         new = set(self.files)
         assets = new | {"ads-1111111111111111.kfl", "manifest.json", "NOTICE.txt"}
@@ -378,13 +453,21 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(A())[0], 1)
 
     def test_duplicate_manifest_assets_are_all_deleted(self):
+        # Duplicates of the live manifest with the same bytes (§21: two different live manifests are no single
+        # manifest the build saw, so that is a stale run, below).
         api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64},
-                      extra=[("manifest.json", b"{}"), ("manifest.sig", b"y" * 64)])
+                      extra=[("manifest.json", manifest_for({})), ("manifest.sig", b"y" * 64)])
         self.assertEqual(self.go(api)[0], 0)
         ops = api.ops()
         self.assertEqual(ops.count(("delete", "manifest.sig")), 2)
         self.assertEqual(ops.count(("delete", "manifest.json")), 2)
         self.assertEqual(sorted(a["name"] for a in api.assets).count("manifest.json"), 1)
+        api = FakeApi({"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64},
+                      extra=[("manifest.json", b"{}")])
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1)
+        self.assertIn("stale run", err)
+        self.assertEqual(api.ops(), [])
 
     def test_step3_manifest_upload_failure_aborts_before_cleanup(self):
         store = {"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64,
@@ -511,7 +594,8 @@ class PublishTests(unittest.TestCase):
         (d / "manifest.json").write_bytes(json.dumps(doc).encode())
         restamp(d)
         api = FakeApi(body="old")
-        code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)], api=api, environ={})
+        code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live", live_sha(api)],
+                           api=api, environ={})
         self.assertEqual(code, 0)
         self.assertEqual(api.body, pl.release_body("o/r", frozenset({"CC-BY-4.0"})))
         self.assertIn(pl.CC_BY_SENTENCE, api.body)
@@ -542,7 +626,7 @@ class PublishTests(unittest.TestCase):
     def test_publish_updates_release_notes_when_cc_by_source_appears(self):
         # Task 7c: lists-current already exists with today's notes; the first build with Echap updates them.
         d = self.echap_manifest_dir()
-        argv = ["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice)]
+        argv = ["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live", "none"]
         api = FakeApi(body=pl.release_body("o/r"))
         code, out, _ = run(argv + ["--dry-run"], api=api, environ={})
         self.assertEqual(code, 0)
@@ -693,7 +777,8 @@ class HttpTests(unittest.TestCase):
         return s
 
     def go(self, s, *extra):
-        return run(["--repo", "o/r", "--dir", str(self.dir), *extra], environ={"GITHUB_TOKEN": TOKEN},
+        return run(["--repo", "o/r", "--dir", str(self.dir), "--expect-live", "none", *extra],
+                   environ={"GITHUB_TOKEN": TOKEN},
                    sleep=lambda s: None, api_base=s.base, upload_base=s.base)
 
     def test_end_to_end_success_never_prints_token(self):
