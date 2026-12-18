@@ -679,6 +679,37 @@ class LookAssertOrderTest(unittest.TestCase):
         self.assertEqual("if (!settled) settle()", body.strip().splitlines()[0].strip())
 
 
+class ClaimReadTest(unittest.TestCase):
+    """Director decisions-7 §38.4 (run 1ea358e, rows 1/3b: «Tiempo real» shown with `cov_complete=false`, the two read
+    from two objects; the reason said «shown» with shown=false): before the arrival, RealtimeMatrixTest judges the
+    claim and logs its inputs from one read of the Files tab's state, logs the coverage apart, and its reason says
+    «not shown» when the claim was not shown."""
+
+    def _arrive(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        src = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/RealtimeMatrixTest.kt") \
+            .read_text(encoding="utf-8")
+        return src, re.search(r"fun arrive\(.*?\n            val log = recordClaims\(\)", src, re.S).group(0)
+
+    def test_one_read_of_the_state(self):
+        import re
+        src, arrive = self._arrive()
+        self.assertEqual(1, arrive.count("home().value.files"), arrive)
+        self.assertNotIn("claimNow()", arrive)
+        self.assertRegex(arrive, r"Claim\.of\(state\)")
+        self.assertRegex(arrive, r"claimInputs\(state\)")
+        inputs = re.search(r"private fun claimInputs\(f: FilesModuleState\): String \{.*?\n    }", src, re.S).group(0)
+        self.assertNotIn("home()", inputs)
+        self.assertNotIn("coverage", inputs)
+        self.assertIn('"rt8 claim before_arrival_coverage $coverage"', arrive)
+
+    def test_the_reason_says_not_shown(self):
+        _, arrive = self._arrive()
+        self.assertIn('if (before.shown) "shown" else "not shown"', arrive)
+        self.assertNotIn('"«Tiempo real» shown before the arrival: $before', arrive)
+
+
 class MediaSamplesTest(unittest.TestCase):
     """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
     DownloadManager, which judge little); §38.5.3: DownloadManager's writers sized for an image that downloads one at a

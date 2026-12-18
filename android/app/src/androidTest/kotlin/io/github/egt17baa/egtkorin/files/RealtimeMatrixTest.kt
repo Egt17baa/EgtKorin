@@ -607,11 +607,19 @@ class RealtimeMatrixTest {
          * action's start, and the watch must read REALTIME again within the bound.
          */
         fun arrive(action: () -> List<File>): List<File> {
-            val before = claimNow()
-            // Director decisions-7 §33.7 (rows 1 and 3b on 34 in ff1f9fd): every input of the claim, logged.
-            val inputs = claimInputs()
+            // Director decisions-7 §33.7 (rows 1 and 3b on 34 in ff1f9fd): every input of the claim, logged. §38.4: the
+            // claim and its inputs from one read of the Files tab's state; the coverage is another object, read apart.
+            val state = home().value.files
+            val before = Claim.of(state)
+            val inputs = claimInputs(state)
+            val coverage = coverageNow()
             E2e.log("rt8 claim before_arrival shown=${before.shown} $inputs")
-            assertTrue("«Tiempo real» shown before the arrival: $before ($inputs)", before.shown)
+            E2e.log("rt8 claim before_arrival_coverage $coverage")
+            assertTrue(
+                "«Tiempo real» ${if (before.shown) "shown" else "not shown"} before the arrival " +
+                    "(shown=${before.shown} claim=$before; read: $inputs; coverage, read apart after it: $coverage)",
+                before.shown,
+            )
             val log = recordClaims()
             val start = System.currentTimeMillis()
             val files = action()
@@ -739,18 +747,23 @@ class RealtimeMatrixTest {
 
     private fun claimNow(): Claim = Claim.of(home().value.files)
 
-    /** Every input of [Claim.of] as the Files tab's state has it now, and the coverage (director decisions-7 §33.7). */
-    private fun claimInputs(): String {
-        val f = home().value.files
+    /**
+     * Every input of [Claim.of] as the Files tab's state [f] has it (director decisions-7 §33.7), from that one read
+     * (§38.4: the claim judged and its inputs come from the same object).
+     */
+    private fun claimInputs(f: FilesModuleState): String {
         val text = runCatching { context.resources.getResourceEntryName(watchText(f)) }.getOrElse { "?" }
         return "enabled=${f.enabled} unreadable=${f.unreadable} access_unknown=${f.accessUnknown} " +
             "access=${f.access} delayed=${f.watchDelayed} watch_text=$text mode=${f.watch} queued=${f.queued} " +
-            "overdue=${f.periodicOverdue} gap=${f.gap} " +
-            graph.fileWatch.coverage.value.let { c ->
-                "cov_complete=${c.complete} behind=${c.behind} unlisted=${c.unlisted} stale=${c.stale} " +
-                    "watched=${c.watched.size} over=${c.overflow.size} missing=${c.missing.size}"
-            }
+            "overdue=${f.periodicOverdue} gap=${f.gap}"
     }
+
+    /** The watcher's coverage now: another object than the Files tab's state, so logged apart from it (§38.4). */
+    private fun coverageNow(): String =
+        graph.fileWatch.coverage.value.let { c ->
+            "cov_complete=${c.complete} behind=${c.behind} unlisted=${c.unlisted} stale=${c.stale} " +
+                "watched=${c.watched.size} over=${c.overflow.size} missing=${c.missing.size}"
+        }
 
     private fun awaitClaim(
         shown: Boolean,
