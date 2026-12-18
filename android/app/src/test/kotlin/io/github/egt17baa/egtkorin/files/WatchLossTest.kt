@@ -319,6 +319,36 @@ class WatchLossTest {
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()
 
+    /**
+     * Review I-2 (Invariant 1): a pass that failed compared nothing, so it never clears a loss. From the burst until a
+     * later pass has ended, nothing reads «Tiempo real»: not between the failed pass's end and the next pass, and not
+     * mid-way through that next pass.
+     */
+    @Test
+    fun a_failed_pass_never_clears_a_loss() =
+        runTest {
+            host = started()
+            val claimsAt = mutableListOf<Pair<Int, Boolean>>()
+            val following = backgroundScope.launch { host.changes.collect { claimsAt += pass to it.claims() } }
+            runCurrent()
+            val burstAt = pass
+            failRoots = 1
+            recording = true
+            burst()
+            advanceTimeBy(60_000)
+            runCurrent()
+
+            assertEquals("the failing pass happened", 0, failRoots)
+            // The failed pass lists nothing (its roots threw): every state before the next listing is still [burstAt].
+            val beforeNext = claimsAt.drop(1).filter { it.first == burstAt }
+            assertTrue("no «Tiempo real» after the failed pass: $claimsAt", beforeNext.none { it.second })
+            assertTrue("a pass after the failed one ran: $atListing", atListing.isNotEmpty())
+            assertFalse("the next pass reads not complete mid-walk: $atListing", atListing.first().second.complete)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            following.cancel()
+            host.stop()
+        }
+
     /** How many of the next recovery passes fail (their roots cannot be read). */
     private var failRoots = 0
 
