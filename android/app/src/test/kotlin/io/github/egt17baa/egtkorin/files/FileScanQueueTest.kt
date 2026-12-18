@@ -2066,6 +2066,38 @@ class FileScanQueueTest {
         assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
     }
 
+    /** Review-dfiles m2: a recovery pass reads the containers the rematch could not match without a read. */
+    @Test
+    fun a_recovery_pass_reads_a_stale_container_it_was_not_offered() {
+        val f = containerThenNewList("Documents/a.zip")
+        val other = file("Download/new.pdf")
+
+        runBlocking { queue().scanPaths(listOf(other.path), ScanCause.RECOVERY) }
+
+        assertTrue(engine.hashes.toString(), f.path in engine.hashes)
+        assertEquals(LIST_AT + 1, row(f)?.hashesListAtUnix)
+    }
+
+    /**
+     * Review-dfiles m4 (no code change, R14 row): a failure row with no entry (`entries == 0`) is stamped by a new
+     * list (`rematchOne`, its own hash compared), and stays a failure: retried, never «Sin coincidencias».
+     */
+    @Test
+    fun a_failure_row_without_entries_is_stamped_but_stays_a_failure_and_retried() {
+        val f = file("Documents/a.zip")
+        engine.script[f.name] = mutableListOf(Answer.Fails("engine_unavailable"))
+        scan(f)
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        val r = row(f)!!
+        assertEquals(LIST_AT + 1, r.hashesListAtUnix)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertTrue(FileScanRules.mustRetry(r, listNow = true, NOW))
+    }
+
     // --- «Mover a cuarentena» of a risk [S21] ---
 
     /**
