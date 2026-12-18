@@ -3,7 +3,10 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for look_oracle.py (director decisions-7 §25.4, R16): made-up listings of the lower file system, of the
 FUSE view, of EgtKorin's rows and of the test looker's events."""
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -180,6 +183,66 @@ class DiffListTest(unittest.TestCase):
         lower = {"d/a": (32, A)}
         r = lo.compare(lower, dict(lower), {}, {}, want_rows=False)
         self.assertNotIn("diff_all=", lo.line("b", "both", r))
+
+
+class StuckNotCompleteTest(unittest.TestCase):
+    """§36.2 (`stuck_watched`): every file the oracle proves stuck must have a row that is not COMPLETE; files under
+    the folder named by --apart (renamed after its files were written) are listed apart and not judged."""
+
+    LOWER = {"d/a": (32, A), "d/b": (32, A), "d/renamed/c": (32, A), "d/ok": (32, A)}
+    FUSE = {"d/a": (0, EMPTY), "d/b": (0, EMPTY), "d/renamed/c": (0, EMPTY), "d/ok": (32, A)}
+
+    def judged(self, row_map):
+        r = lo.compare(self.LOWER, self.FUSE, row_map, {}, want_rows=True)
+        s = lo.stuck_rows(r, row_map, "renamed")
+        return s, lo.stuck_line("stuck_watched", "both", r, s)
+
+    def test_stuck_files_with_rows_not_complete_are_green(self):
+        s, text = self.judged({"d/a": ("FAILED", 0, None), "d/b": ("FAILED", 0, None),
+                               "d/renamed/c": ("COMPLETE", 0, EMPTY)})
+        self.assertTrue(s.green)
+        self.assertIn("stuck_judged=2 stuck_complete=0 stuck_no_row=0", text)
+        self.assertIn("stuck_apart=1 apart_complete=1", text)
+        self.assertIn("verdict=green proven=yes", text)
+        self.assertIn("stuck_all=d/a:0/32:FAILED,d/b:0/32:FAILED", text)
+        self.assertIn("apart_all=d/renamed/c:0/32:COMPLETE", text)
+
+    def test_a_complete_row_of_a_stuck_file_is_red(self):
+        s, text = self.judged({"d/a": ("FAILED", 0, None), "d/b": ("COMPLETE", 0, EMPTY)})
+        self.assertFalse(s.green)
+        self.assertEqual(["d/b"], s.bad)
+        self.assertIn("stuck_complete=1", text)
+        self.assertIn("verdict=red", text)
+
+    def test_a_stuck_file_with_no_row_is_red(self):
+        s, text = self.judged({"d/a": ("FAILED", 0, None)})
+        self.assertEqual(["d/b"], s.bad)
+        self.assertIn("stuck_no_row=1", text)
+        self.assertIn("d/b:0/32:none", text)
+
+    def test_nothing_stuck_outside_the_apart_folder_proves_nothing(self):
+        lower = {"d/renamed/c": (32, A)}
+        r = lo.compare(lower, {"d/renamed/c": (0, EMPTY)}, {}, {}, want_rows=True)
+        s = lo.stuck_rows(r, {}, "renamed")
+        self.assertFalse(s.green)
+        self.assertIn("verdict=red proven=no", lo.stuck_line("stuck_watched", "both", r, s))
+
+    def test_the_cli_exit_follows_the_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p / "ls").write_text("32 d/a\n")
+            (p / "lh").write_text(f"{A}  d/a\n")
+            (p / "fs").write_text("0 d/a\n")
+            (p / "fh").write_text(f"{EMPTY}  d/a\n")
+            base = ["--case", "stuck_watched", "--lower-sizes", str(p / "ls"), "--lower-shas", str(p / "lh"),
+                    "--fuse-sizes", str(p / "fs"), "--fuse-shas", str(p / "fh"), "--stuck-not-complete",
+                    "--apart", "renamed", "--rows", str(p / "rows")]
+            (p / "rows").write_text("row FAILED 0 - d/a\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, lo.main(base))
+            (p / "rows").write_text(f"row COMPLETE 0 {EMPTY} d/a\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(1, lo.main(base))
 
 
 SHOWN_PLUS = lo.SHOWN + 3

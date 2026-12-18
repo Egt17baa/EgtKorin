@@ -19,6 +19,10 @@ the second stopped, a file written; does the first still hear it (`observers`: o
 folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for the director that does not turn the
 column red; a case not run, a JUnit failure or a control that heard nothing fails, not predicted.
 
+Director decisions-7 §36.2: `stuck-watched`, the positive control's looker while EgtKorin watches: every file the
+oracle proves stuck has a row that is not COMPLETE (a COMPLETE one, or no row, is red, not predicted); with no stuck
+file it proves nothing and fails; unproven while 8c is.
+
 Director decisions-7 §35.1: per way of writing (direct, MediaStore, IS_PENDING, DownloadManager), the closes whose look
 read bytes with no MODIFY and no gap (`rt8 look premise case=<case> broken=<n>`) must be 0: rows `premise-*`, red
 otherwise and red when the line is missing (not run), never predicted.
@@ -48,6 +52,7 @@ ORACLE_CASES = {
     "modify": ("modify", "both"),
     "dropper-late": ("dropper_late", "both"),
     "dropper-append": ("dropper_append", "both"),
+    "stuck-watched": ("stuck_watched", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
@@ -57,6 +62,10 @@ MOVED_CASES = {"t3": "t3", "self-look": "self_look", "dropper-late": "dropper_la
 DROPPER_ROWS = ("dropper-late", "dropper-append")
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
+# Director decisions-7 §36.2: the looker while EgtKorin watches; its oracle (look_oracle.py --stuck-not-complete) is
+# green only when some file is stuck and every stuck file has a row that is not COMPLETE. Like T1, it counts only once
+# the positive control proved the oracle on this version.
+STUCK_ROWS = ("stuck-watched",)
 # §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
 # where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
 # `me<ms>-i`; downloads `p<ms>-i`.
@@ -292,7 +301,7 @@ def judge(text):
     if out["self-look"][0]:
         out["self-look"] = _self_look(text)
     proven = out["8c"][0]
-    for rid in T1_ROWS:
+    for rid in (*T1_ROWS, *STUCK_ROWS):
         if out[rid][0] and not proven:
             out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
     for rid, build in NONUTF8_ROWS.items():

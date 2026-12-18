@@ -53,6 +53,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path), {@code self_look} (arg: folder;
  * extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
  * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
+ * {@code looked}), and the looker's {@code looker_start} (arg: folder; extra {@code look}: §36.2, read each new name's
+ * attributes at its CREATE), {@code looker_state} and {@code looker_stop} (arg: folder; answer its state, with
  * {@code looked}).
  */
 public final class WriterProvider extends ContentProvider {
@@ -175,7 +177,7 @@ public final class WriterProvider extends ContentProvider {
                         in.getBoolean("openFirst")));
                 break;
             case "looker_start":
-                lookerStart(arg);
+                lookerStart(arg, in.getBoolean("look", false));
                 break;
             case "looker_state":
                 lookerState(arg, false, out);
@@ -798,15 +800,20 @@ public final class WriterProvider extends ContentProvider {
             out.putString("modifyByName", byName.toString());
             out.putLong("lastAtMs", lastAtMs);
             out.putInt("names", kinds.size());
+        out.putInt("looked", looked);
             out.putStringArray("lines", lines);
         }
     }
 
-    /** Starts the looker on [relative] (made first: inotify cannot watch a folder that is not there yet). */
-    private static void lookerStart(String relative) throws IOException {
+    /**
+     * Starts the looker on [relative] (made first: inotify cannot watch a folder that is not there yet). With [look]
+     * (director decisions-7 §36.2, the case {@code stuck_watched}), it reads each new name's attributes once at its
+     * CREATE, as the positive control's looker does, while EgtKorin watches the same folder.
+     */
+    private static void lookerStart(String relative, boolean look) throws IOException {
         File dir = file(relative);
         mkdirs(dir);
-        Looker looker = new Looker(dir, relative);
+        Looker looker = new Looker(dir, relative, look);
         Looker before = LOOKERS.put(relative, looker);
         if (before != null) before.stopWatching();
         looker.startWatching();

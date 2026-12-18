@@ -12,6 +12,9 @@ Inputs (each read as data, never run; paths relative to the storage root):
 
 Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`.
 With `--expect-stuck` (the positive control, director decisions-7 §27.3) the verdict is green only when K > 0.
+With `--stuck-not-complete` (director decisions-7 §36.2, the looker while EgtKorin watches) the verdict is green only
+when the oracle proves some file stuck and every stuck file has a row that is not COMPLETE; files under a folder named
+by `--apart` (the folder renamed after its files were written, open with the director) are listed apart, not judged.
 Exits 0 on a green verdict and 1 on a red one (review I-2).
 A file is **stuck** when the FUSE view differs from the lower bytes; **missing** when FUSE does not list it.
 """
@@ -121,6 +124,53 @@ def compare(lower, fuse, row_map, event_map, want_rows):
     return r
 
 
+@dataclass
+class Stuck:
+    """§36.2: the stuck files and their rows' status (`none`: no row), judged ones and those under the apart folder."""
+    judged: dict
+    apart: dict
+
+    @property
+    def bad(self):
+        return [p for p, status in self.judged.items() if status in ("none", "COMPLETE")]
+
+    @property
+    def green(self):
+        return bool(self.judged) and not self.bad
+
+
+def stuck_rows(r, row_map, apart=None):
+    """Every stuck file of [r] with its row's status; those with a path segment [apart] go apart."""
+    judged, away = {}, {}
+    for path in r.stuck:
+        row = row_map.get(path)
+        status = row[0] if row else "none"
+        (away if apart and f"/{apart}/" in f"/{path}" else judged)[path] = status
+    return Stuck(judged, away)
+
+
+def stuck_line(case, config, r, s):
+    """§36.2's summary line: the stuck files judged by their rows, the apart ones listed with their rows' status."""
+    def listed(m):
+        if len(m) > DIFF_ALL_MAX:
+            return "over"
+        return ",".join(f"{p}:{r.fuse.get(p, (None,))[0]}/{r.lower[p][0]}:{status}" for p, status in m.items())
+
+    complete = sum(1 for st in s.judged.values() if st == "COMPLETE")
+    no_row = sum(1 for st in s.judged.values() if st == "none")
+    parts = [
+        f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} stuck_judged={len(s.judged)} "
+        f"stuck_complete={complete} stuck_no_row={no_row} missing={len(r.missing)}",
+        f"stuck_apart={len(s.apart)} apart_complete={sum(1 for st in s.apart.values() if st == 'COMPLETE')}",
+        f"verdict={'green' if s.green else 'red'} proven={'yes' if s.judged else 'no'}",
+    ]
+    if s.judged:
+        parts.append("stuck_all=" + listed(s.judged))
+    if s.apart:
+        parts.append("apart_all=" + listed(s.apart))
+    return " ".join(parts)
+
+
 def is_green(r, expect_stuck=False):
     """The verdict: no difference; for the positive control (§27.3), at least one stuck file."""
     return r.files > 0 and len(r.stuck) > 0 if expect_stuck else r.green
@@ -171,18 +221,26 @@ def parser():
     p.add_argument("--rows")
     p.add_argument("--events")
     p.add_argument("--expect-stuck", action="store_true", help="the positive control (§27.3)")
+    p.add_argument("--stuck-not-complete", action="store_true",
+                   help="§36.2: every stuck file must have a row that is not COMPLETE (needs --rows)")
+    p.add_argument("--apart", help="§36.2: stuck files under a folder of this name are listed apart, not judged")
     return p
 
 
 def main(argv=None):
     a = parser().parse_args(argv)
+    row_map = rows(_read(a.rows))
     r = compare(
         joined(_read(a.lower_sizes), _read(a.lower_shas)),
         joined(_read(a.fuse_sizes), _read(a.fuse_shas)),
-        rows(_read(a.rows)),
+        row_map,
         events(_read(a.events)),
         want_rows=a.rows is not None,
     )
+    if a.stuck_not_complete:
+        s = stuck_rows(r, row_map, a.apart)
+        print(stuck_line(a.case, a.config, r, s))
+        return 0 if s.green else 1
     print(line(a.case, a.config, r, expect_stuck=a.expect_stuck))
     # Review I-2: the exit status is the verdict, so no caller can read a difference or an unproven control as a pass.
     return 0 if is_green(r, a.expect_stuck) else 1

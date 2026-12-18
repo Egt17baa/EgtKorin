@@ -360,7 +360,7 @@ look_file="$out/look.txt"
 declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
-  [observers]=300 [dropper_late]=300 [dropper_append]=300
+  [observers]=300 [dropper_late]=300 [dropper_append]=300 [stuck_watched]=2400
 )
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -394,6 +394,8 @@ oracle() {
     adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
     rows_arg=(--rows "$tag.rows" --events "$tag.events")
+    # §36.2: every file proven stuck must have a row that is not COMPLETE; the renamed folder's files are apart.
+    if [ "$1" = stuck_watched ]; then rows_arg+=(--stuck-not-complete --apart renamed); fi
   fi
   # The oracle exits 1 on a red verdict (review I-2); the verdict is in its line, which look_rows.py judges.
   if ! python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
@@ -401,6 +403,31 @@ oracle() {
     | tee -a "$look_file"; then
     echo "rt8 look oracle_exit case=$1 config=$2 status=1"
   fi
+}
+# media_reads TAG (director decisions-7 §36.2, a fact, not judged): each file stuck_watched's oracle proved stuck (at
+# most 100), read through MediaStore's descriptor by the shell: its id by `_data`, then `content read`, whose SHA-256 is
+# compared with the lower file system's. One line per file and a total.
+media_reads() {
+  local last entry p status id sum want n=0 match=0
+  last="$({ grep -E '^look case=stuck_watched config=both .*verdict=' "$look_file" || true; } | tail -n 1)"
+  for entry in $({ grep -oE '(stuck|apart)_all=[^ ]+' <<<"$last" || true; } | cut -d= -f2- | tr ',' '\n'); do
+    case "$entry" in *:*) ;; *) continue ;; esac
+    [ "$n" -lt 100 ] || break
+    n=$((n + 1))
+    p="${entry%%:*}"
+    status="${entry##*:}"
+    id="$({ adb shell "content query --uri content://media/external/file --projection _id --where \"_data='/storage/emulated/0/$p'\"" \
+      2>/dev/null || true; } | tr -d '\r' | { grep -oE '_id=[0-9]+' || true; } | head -n 1 | cut -d= -f2)"
+    sum=none
+    if [ -n "$id" ]; then
+      sum="$({ adb shell content read --uri "content://media/external/file/$id" 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)"
+    fi
+    want="$(awk -v p="$p" '$2 == p { print $1; exit }' "$1.lower.shas" 2>/dev/null || true)"
+    if [ -n "$want" ] && [ "$sum" = "$want" ]; then match=$((match + 1)); fi
+    echo "rt8 look stuck_watched media_read path=$p row=$status id=${id:-none} sha_match=$([ -n "$want" ] \
+      && [ "$sum" = "$want" ] && echo yes || echo no)" | tee -a "$look_file"
+  done
+  echo "rt8 look stuck_watched media_reads=$n match=$match" | tee -a "$look_file"
 }
 # clean TEXT: the instrumentation ended «OK (n tests)» with no failure marker (as run() asks of the matrix rows).
 clean() {
@@ -442,6 +469,7 @@ look_case() {
         || echo no)" | tee -a "$look_file"
     fi
   fi
+  if [ "$1" = stuck_watched ]; then media_reads "$out/look-$1-$2"; fi
   adb shell content call --uri "content://$writer" --method delete_tree --arg "$dir" > /dev/null 2>&1 || true
 }
 # T0 (§25.4): the control, EgtKorin force-stopped: the other app's burst, the oracle without rows.
@@ -505,6 +533,10 @@ look_case never_closed both
 look_case dropper_late both
 look_case dropper_append both
 look_case self_look both
+# Director decisions-7 §36.2: the positive control's looker while EgtKorin watches (direct, IS_PENDING and
+# DownloadManager writers); every file proven stuck must have a row that is not COMPLETE. It also logs, not judged, each
+# stuck file read through MediaStore's descriptor and a folder written then renamed (predicted red, with the director).
+look_case stuck_watched both
 # Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
 # FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
 # whether the first still hears it (`rt8 look observers …`). look_rows.py makes rows `observers` and `observers-paths`.
@@ -624,7 +656,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify dropper-late dropper-append nonutf8-debug nonutf8-nd observers observers-paths
-  premise-direct premise-media premise-pending premise-download 9 10 11 11b 12)
+  premise-direct premise-media premise-pending premise-download stuck-watched 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -658,6 +690,7 @@ declare -A names=(
   [premise-media]="the same, MediaStore writes (T2 by MediaStore; §35.1)"
   [premise-pending]="the same, MediaStore with IS_PENDING (T1's pending case; §35.1)"
   [premise-download]="the same, DownloadManager (T2 by DownloadManager; §35.1)"
+  [stuck-watched]="another app looks at each CREATE while EgtKorin watches: every stuck file has a row not COMPLETE (§36.2)"
   [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
@@ -671,6 +704,7 @@ declare -A pending=(
   [t2-media]="as T2 (review m-1); to the director, never re-run"
   [t2-download]="as T2 (review m-1); to the director, never re-run"
   [self-look]="until the director rules §25.5 (b); a red goes to the director"
+  [stuck-watched]="a red (a stuck file with a COMPLETE row, or none) goes to the director (§36.2); never re-run"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )

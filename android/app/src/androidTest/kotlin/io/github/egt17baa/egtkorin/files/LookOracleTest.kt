@@ -67,6 +67,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   turn; the MODIFY events the looker hears and how long after the writes end the last one arrives.
  * - `dropper_late`, `dropper_append` (director decisions-7 §33.1.4): the two droppers, never closed, each held or
  *   detected and alerted within [DROPPER_BOUND_MS].
+ * - `stuck_watched` (director decisions-7 §36.2): the positive control's looker while EgtKorin watches; every file the
+ *   host's oracle proves stuck must have a row that is not COMPLETE.
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
  * host after the instrumentation ended.
@@ -166,6 +168,46 @@ class LookOracleTest {
                         putBoolean("pending", true)
                     }.getLong("ms")
                 log("rt8 look burst_pending_written ms=$ms count=$MEDIA_BURST")
+                settle()
+            } finally {
+                looker.stopWatching()
+                dump(relative, looker)
+            }
+        }
+
+    /**
+     * Director decisions-7 §36.2 (`stuck_watched`): the positive control's looker (another app reads each new name's
+     * attributes at its CREATE) **while EgtKorin watches**, with the writers direct ([BURST] files), MediaStore with
+     * IS_PENDING ([MEDIA_BURST] items) and DownloadManager ([DOWNLOAD_BURST]). The host's oracle requires every file
+     * it proves stuck to have a row that is not COMPLETE (`--stuck-not-complete`), and for each stuck file logs what a
+     * read through MediaStore's descriptor returns. Also logged, not judged (predicted red, open with the director):
+     * [STUCK_SUB_BURST] files written in `sub` under the same kind of looker, then `sub` renamed to `renamed`.
+     */
+    @Test
+    fun stuck_watched() =
+        case("stuck_watched") { relative ->
+            val looker = looker(relative, look = true)
+            try {
+                val ms = call("burst", relative) { putInt("count", BURST) }.getLong("ms")
+                val pendingMs =
+                    call("media_burst", relative) {
+                        putInt("count", MEDIA_BURST)
+                        putString("prefix", "pp")
+                        putBoolean("pending", true)
+                    }.getLong("ms")
+                LoopbackHttpServer(DOWNLOAD_BODY).use { server -> downloads(server, relative, "dl", DOWNLOAD_BURST) }
+                val sub = looker("$relative/sub", look = true)
+                val subMs =
+                    try {
+                        call("burst", "$relative/sub") { putInt("count", STUCK_SUB_BURST) }.getLong("ms")
+                    } finally {
+                        sub.stopWatching()
+                    }
+                call("move", "$relative/sub") { putString("to", "$relative/renamed") }
+                log(
+                    "rt8 look stuck_watched written direct_ms=$ms pending_ms=$pendingMs sub_ms=$subMs " +
+                        "looked=${looker.looked()} sub_looked=${sub.looked()} renamed=sub->renamed",
+                )
                 settle()
             } finally {
                 looker.stopWatching()
@@ -782,8 +824,14 @@ class LookOracleTest {
         return rows
     }
 
-    /** The test looker on [relative], in the other app's process (it makes the folder first). */
-    private fun looker(relative: String): Looker = Looker(relative).also { call("looker_start", relative) }
+    /**
+     * The test looker on [relative], in the other app's process (it makes the folder first); with [look] (§36.2) it
+     * reads each new name's attributes at its CREATE, as the positive control's looker does.
+     */
+    private fun looker(
+        relative: String,
+        look: Boolean = false,
+    ): Looker = Looker(relative).also { call("looker_start", relative) { putBoolean("look", look) } }
 
     /**
      * CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). It
@@ -811,6 +859,8 @@ class LookOracleTest {
         fun modifyByName(): String = state().getString("modifyByName").orEmpty()
 
         fun names(): Int = state().getInt("names")
+
+        fun looked(): Int = state().getInt("looked")
 
         fun lines(): List<String> = state().getStringArray("lines")?.toList().orEmpty()
     }
@@ -910,6 +960,9 @@ class LookOracleTest {
         const val OUT_DIR = "look"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
+
+        /** §36.2: the files written in `sub` before it is renamed (logged, not judged). */
+        const val STUCK_SUB_BURST = 1_000
 
         /** §33.4: 8 pauses × 32 × 2 rounds = 512 files by MediaStore (ff1f9fd's 48 judged little). */
         const val MEDIA_EACH = 32

@@ -120,6 +120,34 @@ class OracleCaseTest(unittest.TestCase):
             self.assertEqual("fail", rows[rid].result, rid)
             self.assertIn("unproven", rows[rid].reason, rid)
 
+    def test_stuck_watched_is_judged_by_its_rows_and_needs_the_positive_control(self):
+        """§36.2: the looker while EgtKorin watches; a stuck file with a COMPLETE row (or none) is a red, not
+        predicted; green only while 8c is proven."""
+        stuck_green = ("files=7050 stuck=40 stuck_judged=40 stuck_complete=0 stuck_no_row=0 missing=0 stuck_apart=3 "
+                       "apart_complete=3 verdict=green proven=yes stuck_all=d/f-1.txt:0/32:FAILED")
+        text = all_green().replace(f"look case=stuck_watched config=both {GREEN}",
+                                   f"look case=stuck_watched config=both {stuck_green}")
+        self.assertEqual("pass", verdicts(text)["stuck-watched"].result)
+        red = stuck_green.replace("stuck_complete=0", "stuck_complete=1").replace("verdict=green", "verdict=red")
+        r = verdicts(text.replace(stuck_green, red))["stuck-watched"]
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("stuck_complete=1", r.reason)
+        none = stuck_green.replace("stuck=40 stuck_judged=40", "stuck=3 stuck_judged=0") \
+            .replace("verdict=green proven=yes", "verdict=red proven=no")
+        self.assertEqual("fail", verdicts(text.replace(stuck_green, none))["stuck-watched"].result)
+        unproven = text.replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
+        r = verdicts(unproven)["stuck-watched"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("unproven", r.reason)
+
+    def test_stuck_watched_is_a_row_of_the_matrix_and_a_case_of_the_script(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        listed = __import__("re").search(r"^rows=\(([^)]*)\)", script, __import__("re").M).group(1).split()
+        self.assertIn("stuck-watched", listed)
+        self.assertIn("[stuck-watched]=", script)
+        self.assertIn("look_case stuck_watched both", script)
+        self.assertIn("[stuck_watched]=", script)
+
     def test_the_positive_control_needs_egtkorin_stopped(self):
         text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
         self.assertEqual("fail", verdicts(text)["8c"].result)
