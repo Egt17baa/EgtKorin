@@ -110,10 +110,21 @@ class LookGate(
 
     /**
      * §35.3: the spans of wall time (ms, from and to, sorted and apart, at most [MAX_SPANS]) in which the names pushed
-     * out of [written] last changed. For a file whose last change falls in one, the gate cannot say «no `MODIFY` was
-     * heard» ([mayHaveBeenWritten]). Guarded by [opened].
+     * out of [written] last changed, once past [pushedOut]'s bound (§36.3). For a file whose last change falls in
+     * one, the gate cannot say «no `MODIFY` was heard» ([mayHaveBeenWritten]). Guarded by [opened].
      */
     private val evicted = ArrayList<LongArray>()
+
+    /**
+     * §36.3: the names pushed out of [written] and [moved], kept by name (a 64-bit hash, [EvictedNames]) for at least
+     * [EvictedNames.CAPACITY] names: an empty read of one is never «complete», whatever its last change. Only a heard
+     * `DELETE` or `MOVED_FROM` of that name ends it; a listing does not. Past that bound a name falls to [evicted].
+     * Guarded by [opened].
+     */
+    private val pushedOut = EvictedNames()
+
+    /** How many names fell past [pushedOut]'s bound to the [evicted] spans (each traced). Guarded by [opened]. */
+    private var spansOut = 0
 
     /** When an event was heard: by the monotonic clock and by the wall clock. */
     data class Heard(
@@ -227,10 +238,22 @@ class LookGate(
             val oldest = written.keys.first()
             val gone = written.remove(oldest)
             writtenOut++
-            // §35.3: eviction never turns a contradiction into «complete»: the span it last changed in is kept.
-            if (gone != null) evict(gone.sinceWallMs - xMs, gone.wallMs)
+            // §35.3, §36.3: eviction never turns a contradiction into «complete»: the name is kept by its hash.
+            if (gone != null) pushOut(oldest, gone.sinceWallMs - xMs, gone.wallMs)
             if (TestHooks.TRACING) TestHooks.trace("rt8 gate written evicted total=$writtenOut path=$oldest")
         }
+    }
+
+    // Under the lock of [opened]: §36.3, [path] is kept by name; the name that falls past the bound keeps its span.
+    private fun pushOut(
+        path: String,
+        from: Long,
+        to: Long,
+    ) {
+        val out = pushedOut.add(EvictedNames.hash(path), from, to) ?: return
+        spansOut++
+        evict(out.from, out.to)
+        if (TestHooks.TRACING) TestHooks.trace("rt8 gate pushed-out past bound total=$spansOut")
     }
 
     // Under the lock of [opened]: [from]..[to] joins the evicted spans; past [MAX_SPANS] the two closest merge.
@@ -256,6 +279,7 @@ class LookGate(
 
     // Under the lock of [opened]: the name no longer names the file the gate knew of.
     private fun ended(path: String) {
+        pushedOut.remove(EvictedNames.hash(path))
         opened.remove(path)
         written.remove(path)
         moved.remove(path)
@@ -277,7 +301,7 @@ class LookGate(
             val gone = moved.remove(oldest)
             movedOut++
             // Pushed out by the cap: kept as an evicted written name (§36.2, §36.3).
-            if (gone != null) evict(gone.wallMs - xMs, gone.wallMs)
+            if (gone != null) pushOut(oldest, gone.wallMs - xMs, gone.wallMs)
             if (TestHooks.TRACING) TestHooks.trace("rt8 gate moved evicted total=$movedOut path=$oldest")
         }
     }
@@ -328,9 +352,10 @@ class LookGate(
     fun written(path: String): Boolean = synchronized(opened) { path in written }
 
     /**
-     * §33.2, §35.3: whether the gate cannot say «no `MODIFY` was heard» of [path], whose last change is [mtimeMs]
-     * (wall ms; null: unknown): a `MODIFY` heard ([written]), or, past an eviction, a last change inside an evicted
-     * span (or unknown) for a name not known unwritten. A look that reads such a file empty is never «complete».
+     * §33.2, §35.3, §36.3: whether the gate cannot say «no `MODIFY` was heard» of [path], whose last change is
+     * [mtimeMs] (wall ms; null: unknown): a `MODIFY` or `MOVED_TO` heard, a name pushed out of those marks and kept by
+     * name, or, past that bound, a last change inside an evicted span (or unknown) for a name not known unwritten. A
+     * look that reads such a file empty is never «complete».
      */
     fun mayHaveBeenWritten(
         path: String,
@@ -339,6 +364,7 @@ class LookGate(
         synchronized(opened) {
             when {
                 path in written || path in moved -> true
+                pushedOut.size > 0 && EvictedNames.hash(path) in pushedOut -> true
                 evicted.isEmpty() || path in opened -> false
                 mtimeMs == null -> true
                 else -> evicted.any { mtimeMs in it[0]..it[1] }
@@ -496,6 +522,10 @@ class LookGate(
     /** How many names were pushed out of the bounded set of written names (each traced). */
     internal val writtenEvicted: Int
         get() = synchronized(opened) { writtenOut }
+
+    /** §36.3: how many pushed-out names fell past the by-name bound to the spans (each traced). */
+    internal val pastNameBound: Int
+        get() = synchronized(opened) { spansOut }
 
     companion object {
         /** §25.3.2's X: the debounce's quiet time (3 s), itself above 1 s. */

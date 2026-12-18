@@ -287,6 +287,16 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
+    /** [count] other names in [dir] modified one after another, one ms of wall time apart. */
+    private fun others(
+        g: LookGate,
+        dir: File,
+        count: Int = LookGate.MAX_NAMES,
+    ) = repeat(count) {
+        wall++
+        g.event(File(dir, "other-$it").path, LookGate.Seen.MODIFIED)
+    }
+
     /** [LookGate.MAX_NAMES] other names modified after [f], one ms of wall time apart: [f] is pushed out. */
     private fun pushOut(
         g: LookGate,
@@ -294,10 +304,7 @@ class ModifyReadsEmptyTest {
     ) {
         g.event(f.path, LookGate.Seen.CREATED)
         g.event(f.path, LookGate.Seen.MODIFIED)
-        repeat(LookGate.MAX_NAMES) {
-            wall++
-            g.event(File(f.parentFile, "other-$it").path, LookGate.Seen.MODIFIED)
-        }
+        others(g, f.parentFile!!)
         assertFalse(g.written(f.path))
         assertEquals(1, g.writtenEvicted)
     }
@@ -314,17 +321,81 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
+    // ---- §36.3 (re-review I-1): a name pushed out of `written` is kept by name, not by a span of time ----
+
     @Test
-    fun a_file_made_empty_after_the_evicted_span_is_a_normal_row() {
+    fun a_long_lived_writer_pushed_out_does_not_make_an_empty_nomedia_in_its_life_a_failure_row() {
+        val dir = File(root, "Pictures/x").apply { mkdirs() }
+        val log = File(dir, "app.log")
+        val g = gate()
+        g.event(log.path, LookGate.Seen.CREATED)
+        g.event(log.path, LookGate.Seen.MODIFIED)
+        wall = NOW + DAY_MS
+        g.event(log.path, LookGate.Seen.MODIFIED)
+        others(g, dir)
+        assertEquals(1, g.writtenEvicted)
+        // The reviewer's probe: nobody heard of it; its mtime is inside the writer's life.
+        val nomedia = File(dir, ".nomedia").apply { createNewFile() }
+        nomedia.setLastModified(NOW + DAY_MS / 2)
+
+        scanWith(g, nomedia)
+
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(nomedia.path).status)
+    }
+
+    @Test
+    fun a_pushed_out_written_name_read_empty_is_a_failure_row_whatever_its_mtime() {
         val f = File(root, "Download/later.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
         val g = gate()
         pushOut(g, f)
-        // Truncated an hour after the span it last changed in (its MODIFY at NOW).
+        // Truncated an hour after anything the gate heard (its MODIFY at NOW): outside every span.
         f.setLastModified(NOW + HOUR_MS)
 
         scanWith(g, f)
 
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_pushed_out_name_whose_delete_was_heard_then_a_new_empty_file_is_a_normal_row() {
+        val f = File(root, "Download/again.com").apply { parentFile!!.mkdirs() }
+        val g = gate()
+        pushOut(g, f)
+        g.event(f.path, LookGate.Seen.ENDED)
+        f.createNewFile()
+        f.setLastModified(NOW)
+
+        scanWith(g, f)
+
         assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+    }
+
+    @Test
+    fun a_listing_without_a_pushed_out_name_does_not_end_it() {
+        val f = File(root, "Download/listed.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        val g = gate()
+        pushOut(g, f)
+        // §36.3: the gate no longer knows when it heard the name, so a listing cannot end it (m-3's rule).
+        g.listed(f.parentFile!!, emptyList(), sinceMs = Long.MAX_VALUE)
+        f.setLastModified(NOW + HOUR_MS)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun past_the_by_name_bound_the_span_still_makes_a_zero_byte_read_a_failure_row() {
+        val f = File(root, "Download/far.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        f.setLastModified(NOW)
+        val g = gate()
+        pushOut(g, f)
+        others(g, File(root, "Music"), EvictedNames.CAPACITY)
+        assertEquals(1, g.pastNameBound)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
     }
 
     // ---- §36.2 (re-review I-2): a file that arrives by a move «may have been written»; no pairing ----
@@ -412,6 +483,7 @@ class ModifyReadsEmptyTest {
 
     private companion object {
         const val HOUR_MS = 3_600_000L
+        const val DAY_MS = 24 * HOUR_MS
         const val NOW = 1_000_000L
         const val LIST_AT = 900L
         const val VERSION = 7
