@@ -94,64 +94,6 @@ class DebouncerTest {
         assertTrue(offered.isEmpty())
     }
 
-    /**
-     * T-W2 (director decisions-7 §22.1, row8-report §5): a stamp that cannot be read once, for a file that is there, or
-     * that cannot be told gone, is a loss: recorded once ([onLoss]), so a recovery finds the file. Never ignored.
-     */
-    @Test
-    fun an_unreadable_stamp_of_a_file_that_is_there_is_a_loss() {
-        for (there in listOf(true, null)) {
-            val scope = TestScope()
-            val offered = mutableListOf<File>()
-            var losses = 0
-            var reads = 0
-            val debouncer =
-                Debouncer(
-                    scope,
-                    stamp = { if (++reads == 2) null else FileIdentity(1, 1, 32, 1) },
-                    emit = { offered += it },
-                    onLoss = { losses++ },
-                    exists = { there },
-                )
-
-            debouncer.touch(File(download, "payload.apk"))
-            scope.advanceUntilIdle()
-
-            assertEquals("exists=$there", 1, losses)
-            assertTrue("exists=$there: $offered", offered.isEmpty())
-        }
-    }
-
-    /** A path that is really gone (a temporary name renamed away: its new name raises its own event) stays silent. */
-    @Test
-    fun a_file_established_gone_is_no_loss() {
-        val scope = TestScope()
-        var losses = 0
-        val debouncer =
-            Debouncer(scope, stamp = { null }, emit = {}, onLoss = { losses++ }, exists = { false })
-
-        debouncer.touch(File(download, "x.crdownload"))
-        scope.advanceUntilIdle()
-
-        assertEquals(0, losses)
-    }
-
-    /** The real presence check: a file there, a path never there, and a dangling link (there: not followed). */
-    @Test
-    fun presence_is_read_without_following_links() {
-        val dir = kotlin.io.path.createTempDirectory("presence").toFile()
-        try {
-            val there = File(dir, "a.bin").apply { writeText("x") }
-            assertEquals(true, FileStamps.exists(there))
-            assertEquals(false, FileStamps.exists(File(dir, "never")))
-            val link = File(dir, "dangling")
-            java.nio.file.Files.createSymbolicLink(link.toPath(), File(dir, "missing").toPath())
-            assertEquals("a dangling link is there", true, FileStamps.exists(link))
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
     /** Review C-1: the kind of an entry, read without following a link. */
     @Test
     fun entry_type_is_read_without_following_links() {

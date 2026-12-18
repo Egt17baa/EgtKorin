@@ -33,16 +33,6 @@ object FileStamps {
             null
         }
 
-    /** Whether [file] is there (not following a link): true, false (established gone), or null (cannot tell). */
-    fun exists(file: File): Boolean? {
-        val path = file.toPath()
-        return when {
-            Files.exists(path, LinkOption.NOFOLLOW_LINKS) -> true
-            Files.notExists(path, LinkOption.NOFOLLOW_LINKS) -> false
-            else -> null
-        }
-    }
-
     /** What [file] is, read without following a link (`lstat`), or [EntryType.UNKNOWN] when that cannot be read. */
     @Suppress("SwallowedException") // A failed read is the answer: unknown, or gone.
     fun entry(file: File): EntryType =
@@ -93,10 +83,11 @@ enum class EntryType(
  * ctime), [quietMs] apart, agree; every event starts its wait again (at most [MAX_RESTARTS] times, and a wait
  * reads at most [MAX_ROUNDS] times: a file written forever is handed on within [MAX_WAIT_MS], audit D-2). So a
  * file that is closed and opened again, or written in place with pauses (another app's writes may raise no event
- * through FUSE), is analysed once, when it is stable. A file whose [stamp] cannot be read (null) is dropped: if it is
- * established gone ([exists] false: a temporary name renamed away raises its own event) silently; if it is there, or
- * that cannot be told, it is a loss ([onLoss], director decisions-7 §22.1), so a recovery scan finds it. Each file
- * waits on its own, in [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [exists], [emit],
+ * through FUSE), is analysed once, when it is stable. A file whose [stamp] cannot be read (null) is dropped: silently
+ * when the kernel said it went ([deleted]: a DELETE or MOVED_FROM after its last CREATE, CLOSE_WRITE or MOVED_TO; a
+ * temporary name renamed away raises its own event), else as a loss ([onLoss], director decisions-7 §22.1, §26.2: a
+ * name EgtKorin cannot address is unknown, never gone), so a recovery scan finds it; nothing is looked up to tell.
+ * Each file waits on its own, in [scope], at most [maxWaiting] at once (past it, [onOverflow]); [stamp], [emit],
  * [onOverflow] and [onLoss] are contained.
  */
 @Suppress("LongParameterList") // Each callback and each read of the file system is a seam for the tests.
@@ -108,7 +99,6 @@ class Debouncer(
     private val maxWaiting: Int = MAX_WAITING,
     private val onOverflow: () -> Unit = {},
     private val onLoss: () -> Unit = {},
-    private val exists: (File) -> Boolean? = FileStamps::exists,
     /** What may be looked up when (director decisions-7 §25.3): the empty-open files are told to it. */
     private val looks: LookGate = LookGate.process,
     /** How long after a file's `CREATE` it is first looked up when no close came first ([created], §25.3.2). */
@@ -125,6 +115,9 @@ class Debouncer(
 
         /** An event came once the wait no longer restarts (review m2): the file waits again after its hand-on. */
         var dirty = false
+
+        /** A DELETE or MOVED_FROM came after the last CREATE, CLOSE_WRITE or MOVED_TO (§26.2): gone, if unstamped. */
+        var deleted = false
     }
 
     private val waiting = HashMap<File, Wait>()
@@ -144,6 +137,7 @@ class Debouncer(
                 when {
                     previous != null && previous.restarts >= MAX_RESTARTS -> {
                         previous.dirty = true // its wait goes on, ends within its bound, then waits again
+                        previous.deleted = false
                         if (TestHooks.TRACING) TestHooks.trace("rt8 deb dirty path=${file.path}")
                         false
                     }
@@ -171,8 +165,10 @@ class Debouncer(
     fun created(file: File) {
         val overflow =
             synchronized(waiting) {
+                val previous = waiting[file]
                 when {
-                    file in waiting -> {
+                    previous != null -> {
+                        previous.deleted = false
                         false
                     }
 
@@ -190,6 +186,14 @@ class Debouncer(
         if (overflow) contained("overflow") { onOverflow() }
     }
 
+    /**
+     * The kernel said [file] went (a DELETE or MOVED_FROM, director decisions-7 §26.2): if it waits and no stamp can be
+     * read at the end of its wait, it is gone, not a loss, unless a CREATE, CLOSE_WRITE or MOVED_TO came after.
+     */
+    fun deleted(file: File) {
+        synchronized(waiting) { waiting[file]?.deleted = true }
+    }
+
     // Called under the lock of [waiting].
     private fun start(
         file: File,
@@ -200,7 +204,7 @@ class Debouncer(
         wait.job =
             scope.launch {
                 try {
-                    settle(file, wait.open)
+                    settle(file, wait)
                 } finally {
                     synchronized(waiting) {
                         if (waiting[file] === wait) {
@@ -220,10 +224,11 @@ class Debouncer(
     @Suppress("ReturnCount") // Gone, empty and open, or stable: each ends the wait before the next read.
     private suspend fun settle(
         file: File,
-        open: Boolean,
+        wait: Wait,
     ) {
+        val open = wait.open
         delay(if (open) firstLookMs else quietMs)
-        var before = read(file) ?: return gone(file)
+        var before = read(file) ?: return gone(file, wait)
         if (open && before.size == 0L) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 deb empty-open path=${file.path}")
             looks.readEmptyOpen(file.path)
@@ -234,7 +239,7 @@ class Debouncer(
         while (rounds < MAX_ROUNDS) {
             delay(quietMs)
             rounds++
-            val now = read(file) ?: return gone(file)
+            val now = read(file) ?: return gone(file, wait)
             // The whole identity (re-triage AND-P): a new ctime or inode at the same size and date is a change.
             if (now == before) break
             before = now
@@ -249,13 +254,16 @@ class Debouncer(
     }
 
     /**
-     * A wait that ended with no stamp, so nothing was handed on: a loss unless [file] is established gone (§22.1, W2).
+     * A wait that ended with no stamp, so nothing was handed on: a loss unless the kernel said [file] went after its
+     * last write event (§22.1 W2, §26.2).
      */
-    private fun gone(file: File) {
-        if (TestHooks.TRACING) TestHooks.trace("rt8 deb gone path=${file.path}")
-        var there: Boolean? = null
-        contained("presence") { there = exists(file) }
-        if (there != false) contained("loss") { onLoss() }
+    private fun gone(
+        file: File,
+        wait: Wait,
+    ) {
+        val deleted = synchronized(waiting) { wait.deleted }
+        if (TestHooks.TRACING) TestHooks.trace("rt8 deb gone deleted=$deleted path=${file.path}")
+        if (!deleted) contained("loss") { onLoss() }
     }
 
     private fun read(file: File): FileIdentity? {

@@ -38,6 +38,7 @@ class LookAtEventTest {
     private val looked = mutableListOf<File>()
     private val created = mutableListOf<File>()
     private val closed = mutableListOf<File>()
+    private val deleted = mutableListOf<File>()
 
     @Before
     fun setUp() {
@@ -52,6 +53,7 @@ class LookAtEventTest {
             access = StorageAccess { true },
             looks = quietLooks(),
             onCreated = { created += it },
+            onDeleted = { deleted += it },
             isFolder = { f ->
                 looked += f
                 f.isDirectory
@@ -109,5 +111,20 @@ class LookAtEventTest {
         event(FileObserver.CREATE, f.name)
 
         assertTrue(TestHooks.traced("rt8 ev mask=100 dir=false path=${f.path}"))
+    }
+
+    /** §26.2: a file's DELETE and MOVED_FROM tell the debouncer it went (the kernel's word); a folder's do not. */
+    @Test
+    fun a_file_delete_or_move_away_is_told_without_a_lookup() {
+        val w = watcher()
+        w.start()
+        looked.clear()
+
+        event(FileObserver.DELETE, "a.bin")
+        event(FileObserver.MOVED_FROM, "b.bin")
+        event(FileObserver.DELETE or FileWatcher.IN_ISDIR, "sub")
+
+        assertEquals(listOf(File(download, "a.bin"), File(download, "b.bin")), deleted)
+        assertEquals(emptyList<File>(), looked)
     }
 }

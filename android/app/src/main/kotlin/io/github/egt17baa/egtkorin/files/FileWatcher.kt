@@ -84,6 +84,8 @@ class FileWatcher(
     private val looks: LookGate = LookGate.process,
     /** A file's `CREATE`: the debouncer looks it up X later unless it is closed first ([Debouncer.created]). */
     private val onCreated: (File) -> Unit = {},
+    /** A file's `DELETE` or `MOVED_FROM` (director decisions-7 §26.2): the debouncer's word that it went. */
+    private val onDeleted: (File) -> Unit = {},
     /** Runs a block after a delay in ms (the host's scope): a walk's names not yet safe to look up are typed then. */
     private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
     /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
@@ -593,6 +595,8 @@ class FileWatcher(
         }
         if (mask and (FileObserver.DELETE or FileObserver.MOVED_FROM) != 0) {
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
+            // §26.2: the kernel's word that a file went; a wait that then finds no stamp is no loss.
+            if (!isDir) contained("deleted") { onDeleted(target) }
             return
         }
         when {

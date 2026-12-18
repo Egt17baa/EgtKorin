@@ -323,6 +323,7 @@ class FileWatchHost(
                     optionalRoots = optionalRoots,
                     looks = looks,
                     onCreated = debouncer::created,
+                    onDeleted = debouncer::deleted,
                     isFolder = isFolder,
                     later = { ms, block ->
                         scope.launch {
