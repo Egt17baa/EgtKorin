@@ -10,7 +10,6 @@ this run is removed. Standard library only. Never prints URLs, queries or secret
 import argparse
 import fnmatch
 import http.client
-import json
 import os
 import re
 import stat
@@ -25,6 +24,9 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
 
 TIMEOUT = 60
 DEADLINE = 300
@@ -78,32 +80,6 @@ def _valid_column(column):
     return 0 < size <= COLUMN_MAX_BYTES and not any(unicodedata.category(c) == "Cc" for c in column)
 
 
-def _unique_keys(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key")
-        out[key] = value
-    return out
-
-
-def _not_json(name):
-    raise ValueError("%s is not JSON" % name)
-
-
-def _check_strings(value):
-    """Every string, keys included, is valid Unicode (a lone surrogate from a \\u escape is not)."""
-    if isinstance(value, str):
-        value.encode("utf-8")  # UnicodeEncodeError (a ValueError) on a lone surrogate
-    elif isinstance(value, dict):
-        for k, v in value.items():
-            _check_strings(k)
-            _check_strings(v)
-    elif isinstance(value, list):
-        for v in value:
-            _check_strings(v)
-
-
 def _uint(value, low):
     """An integer (not bool, not float) from `low` to u64::MAX, as `korin lists build` reads one."""
     return type(value) is int and low <= value <= U64_MAX
@@ -111,11 +87,9 @@ def _uint(value, low):
 
 def load_sources(path, allow_insecure_localhost=False):
     # Read as `korin lists build` reads it (decisions-7 §18.4, fixtures/json/sources/): UTF-8 without BOM, no
-    # repeated key, no NaN or Infinity, no lone surrogate.
+    # repeated key, no NaN or Infinity, no number out of a double's range, no lone surrogate (strict_json).
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_keys,
-                         parse_constant=_not_json)
-        _check_strings(doc)
+        doc = strict_json.loads(Path(path).read_bytes())
     except (OSError, ValueError) as e:
         raise FetchError("cannot read sources file: %s" % type(e).__name__)
     if (not isinstance(doc, dict) or set(doc) != {"version", "sources"} or not _uint(doc["version"], 1)

@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Sanity checks for data/sources.json, the own lists and never-block.txt."""
-import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json as _strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
@@ -119,38 +122,10 @@ def legal_anchors():
 TRACKER_CATEGORIES = {"ads", "analytics", "crash", "marketing"}
 
 
-def _unique_keys(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key %r" % key)
-        out[key] = value
-    return out
-
-
-def _not_json(name):
-    raise ValueError("%s is not JSON" % name)
-
-
-def _check_strings(value):
-    """Every string, keys included, is valid Unicode (a lone surrogate from a \\u escape is not)."""
-    if isinstance(value, str):
-        value.encode("utf-8")  # UnicodeEncodeError (a ValueError) on a lone surrogate
-    elif isinstance(value, dict):
-        for k, v in value.items():
-            _check_strings(k)
-            _check_strings(v)
-    elif isinstance(value, list):
-        for v in value:
-            _check_strings(v)
-
-
 def strict_json(raw):
-    """`raw` (bytes) read as the engine reads JSON: UTF-8 without BOM, no duplicate key, no NaN or Infinity, no
-    lone surrogate. ValueError otherwise."""
-    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_not_json)
-    _check_strings(doc)
-    return doc
+    """`raw` (bytes) read as the engine reads JSON (scripts/strict_json.py): UTF-8 without BOM, no duplicate key, no
+    NaN or Infinity, no number out of a double's range, no lone surrogate. ValueError otherwise."""
+    return _strict_json.loads(raw)
 
 
 def _int(value):
@@ -199,7 +174,7 @@ def read_trackers(raw):
 class SourcesJson(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.doc = json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))
+        cls.doc = strict_json((ROOT / "data" / "sources.json").read_bytes())
 
     def test_top_level(self):
         self.assertEqual(set(self.doc), {"version", "sources"})
@@ -672,7 +647,7 @@ class DomainFiles(unittest.TestCase):
     def test_every_id_has_provenance(self):
         # Opinion docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md, condition 4: each
         # signature names the vendor's own documentation page it was written from.
-        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        doc = strict_json((ROOT / "data" / "trackers.json").read_bytes())
         rows = {}
         text = (ROOT / "docs" / "legal" / "firmas-de-rastreadores.md").read_text(encoding="utf-8")
         for line in text.splitlines():
