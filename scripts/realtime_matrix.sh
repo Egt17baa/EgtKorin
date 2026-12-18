@@ -67,6 +67,8 @@ run() {
     echo "$name" >> "$junit_file"
   fi
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
+  # The watch's detailed debug trace (`rt8 …`, director decisions-7 §18.1: row 8's per-file timeline), kept whole.
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-$(tr -c 'A-Za-z0-9' '-' <<<"$name").txt"
 }
 
 # A row that could not run here: its line, with the reason.
