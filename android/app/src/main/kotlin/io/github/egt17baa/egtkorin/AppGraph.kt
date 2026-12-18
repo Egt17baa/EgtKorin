@@ -102,6 +102,7 @@ import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
+import io.github.egt17baa.egtkorin.ui.files.StorageRootsNow
 import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
 import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
@@ -653,7 +654,13 @@ class AppGraph(
             periodicLast = periodicChecks.last,
             clock = clockTicks.flowOn(Dispatchers.Default),
             analyzerVersion = analyzerVersionNow(),
+            // Decisions-7 §19.2: read again every minute, so a card taken out or put back is seen.
+            volumes = clockTicks.map { storageRootsNow() }.flowOn(Dispatchers.Default),
         )
+
+    /** The primary shared storage and the volumes mounted now (decisions-7 §19.2). */
+    private fun storageRootsNow(): StorageRootsNow =
+        StorageRootsNow(Environment.getExternalStorageDirectory().path, sharedStorageRoots().map { it.path })
 
     /**
      * The analyzer's version now (decisions-7 §17 V1), read off the main thread once the library is loaded. A version

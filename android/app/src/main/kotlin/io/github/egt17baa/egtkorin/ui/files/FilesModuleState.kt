@@ -399,7 +399,30 @@ class FilesSources(
     val clock: Flow<ClockNow?> = flowOf(null),
     /** The analyzer's version now (a native call, never on the main thread); null or a failure: unknown. */
     val analyzerVersion: Flow<Int?> = flowOf(null),
+    /**
+     * The storage volumes there now (decisions-7 §19.2); null, or a failure: unknown, and then every row counts. Its
+     * rows of a removable volume that is not there count neither as positive nor as a gap.
+     */
+    val volumes: Flow<StorageRootsNow?> = flowOf(null),
 )
+
+/**
+ * The primary shared storage and the volumes mounted now (decisions-7 §19.2). A row is **away** when its path is under
+ * neither: a removable volume (an SD card) that is not there. The primary storage is never away, whatever the list of
+ * volumes says, so no «storage not seen» can empty the count; rows away are kept (never forgotten) and count again
+ * when their volume is back.
+ */
+data class StorageRootsNow(
+    val primary: String,
+    val mounted: List<String>,
+) {
+    fun away(path: String): Boolean = !under(path, primary) && mounted.none { under(path, it) }
+
+    private fun under(
+        path: String,
+        root: String,
+    ): Boolean = path == root || path.startsWith(root.trimEnd('/') + "/")
+}
 
 /**
  * The file module's state, and the only UI reader of the full scan cursor. Never throws. A failure of the settings,
@@ -507,7 +530,9 @@ private fun CoroutineScope.followReads(
             }
     }
     launch {
-        combine(sources.cursor, sources.rows, sources.quarantine, ::stored)
+        // An unreadable list of volumes is unknown: every row counts (decisions-7 §19.2).
+        val volumes = sources.volumes.catch { emit(null) }
+        combine(sources.cursor, sources.rows, sources.quarantine, volumes, ::stored)
             .retryWithBackoff { e ->
                 log("files module: state unreadable", e)
                 fault(FilesFault.STORED, true)
@@ -563,12 +588,16 @@ private fun withFaults(
         settingRead = s.settingRead && FilesFault.SETTINGS !in faults,
     )
 
-/** What one good read of the four stored sources sets on the state. */
+/** What one good read of the stored sources (and of the volumes there now, §19.2) sets on the state. */
 private fun stored(
     cursor: FullScanCursor,
-    rows: List<FileScanResultEntity>,
+    all: List<FileScanResultEntity>,
     quarantine: QuarantineUsage,
+    volumes: StorageRootsNow?,
 ): (FilesModuleState) -> FilesModuleState {
+    // Decisions-7 §19.2: the rows of a removable volume that is not there back nothing and hold nothing (bad news
+    // aside: a known match or a risk is still shown); they count again when it is back.
+    val rows = if (volumes == null) all else all.filterNot { volumes.away(it.path) }
     val noMatch = rows.filter { it.verdict == FileVerdict.NO_MATCH }
     return {
         it.copy(
@@ -580,8 +609,8 @@ private fun stored(
             lastFullFound = cursor.lastFound,
             fullTruncated = cursor.truncated,
             fullUnlisted = cursor.unlisted,
-            threats = rows.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
-            risks = rows.count { r -> r.verdict == FileVerdict.RISK },
+            threats = all.count { r -> r.verdict == FileVerdict.KNOWN_MALWARE },
+            risks = all.count { r -> r.verdict == FileVerdict.RISK },
             unscanned = rows.count { r -> r.verdict == FileVerdict.UNSCANNED },
             hashed = rows.count { r -> r.status == FileStatus.HASHED },
             rowListTimes =

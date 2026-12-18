@@ -40,6 +40,7 @@ import java.io.IOException
 class FilesModuleVersionTest {
     private val rows = MutableStateFlow<List<FileScanResultEntity>>(emptyList())
     private val version = MutableStateFlow<Int?>(1)
+    private val volumes = MutableStateFlow<StorageRootsNow?>(null)
     private val log = RecordingLog()
 
     private fun sources(versionFlow: Flow<Int?> = version) =
@@ -60,6 +61,7 @@ class FilesModuleVersionTest {
             periodicLast = MutableStateFlow(FILES_CHECKED),
             clock = MutableStateFlow(FILES_NOW),
             analyzerVersion = versionFlow,
+            volumes = volumes,
         )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
@@ -179,5 +181,59 @@ class FilesModuleVersionTest {
             assertFalse(seen.last().protects)
             assertNull(seen.last().gap)
             assertTrue(seen.last().listPending)
+        }
+
+    // --- Decisions-7 §19.2: rows of a volume that is away ---
+
+    private val primary = "/storage/emulated/0"
+    private val card = "/storage/1234-5678"
+
+    private fun cardRows() =
+        listOf(
+            storedRow("$card/DCIM/old.jpg").copy(analyzerVersion = 0),
+            storedRow("$card/Download/b.zip", FileVerdict.UNSCANNED, FileStatus.FAILED)
+                .copy(issues = listOf("unreadable")),
+            storedRow("$card/Download/r.docm", FileVerdict.RISK),
+        )
+
+    @Test
+    fun a_card_away_counts_neither_as_positive_nor_as_a_gap_and_keeps_its_bad_news() =
+        runTest {
+            val seen = follow()
+            rows.value = listOf(storedRow("$primary/Download/a.pdf")) + cardRows()
+            volumes.value = StorageRootsNow(primary, listOf(primary))
+            runCurrent()
+            assertEquals(setOf(1), seen.last().positiveVersions)
+            assertEquals(0, seen.last().unscanned)
+            assertNull(seen.last().gap)
+            assertTrue(seen.last().protects)
+            assertEquals("a risk is still shown", 1, seen.last().risks)
+        }
+
+    @Test
+    fun a_card_back_with_rows_of_an_older_version_is_a_gap() =
+        runTest {
+            val seen = follow()
+            rows.value = listOf(storedRow("$primary/Download/a.pdf"), cardRows().first())
+            volumes.value = StorageRootsNow(primary, listOf(primary, card))
+            runCurrent()
+            assertEquals(FilesGap.ANALYZER_UPDATED, seen.last().gap)
+            assertFalse(seen.last().protects)
+        }
+
+    /** The primary storage counts whatever the list of volumes says; an unknown list counts every row. */
+    @Test
+    fun the_primary_storage_reported_absent_still_counts_and_unknown_volumes_count_all() =
+        runTest {
+            val seen = follow()
+            rows.value = listOf(storedRow("$primary/Download/a.pdf").copy(analyzerVersion = 0))
+            volumes.value = StorageRootsNow(primary, emptyList())
+            runCurrent()
+            assertEquals(FilesGap.ANALYZER_UPDATED, seen.last().gap)
+
+            rows.value = listOf(storedRow("$primary/Download/a.pdf"), cardRows().first())
+            volumes.value = null
+            runCurrent()
+            assertEquals(FilesGap.ANALYZER_UPDATED, seen.last().gap)
         }
 }
