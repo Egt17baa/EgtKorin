@@ -415,6 +415,13 @@ class HomeScreenTest {
         assertEquals(1, opened)
     }
 
+    /** Rereview n1: an alert state not read yet, or whose read failed, is never taken as «allowed»: the hint shows. */
+    @Test
+    fun `unread notification state shows the hint`() {
+        showApps(PROTECTING.copy(notificationsAllowed = null))
+        rule.onNodeWithText(NOTIFICATIONS_HINT).performScrollTo().assertExists()
+    }
+
     @Test
     fun `no notification hint when alerts can be shown`() {
         showApps(PROTECTING)
