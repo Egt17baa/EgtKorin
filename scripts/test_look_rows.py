@@ -148,6 +148,17 @@ class OracleCaseTest(unittest.TestCase):
         self.assertIn("look_case stuck_watched both", script)
         self.assertIn("[stuck_watched]=", script)
 
+    def test_stuck_watched_runs_last_after_the_observers_and_the_probes(self):
+        """§37.4 m-1: only the not-debuggable build's probes (which need every run-as done first) come after it, with
+        their time kept."""
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        at = script.index("\nlook_case stuck_watched both")
+        for before in ("\nobservers_fact\n", "\nnonutf8_probe debug\n", "\nnio_probe debug\n",
+                       "\nlook_case self_look both\n", "files/realtime-matrix/rows.txt"):
+            self.assertLess(script.index(before), at, before)
+        self.assertLess(at, script.index("    nonutf8_probe not-debuggable"))
+        self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(2 \* case_s\[nonutf8\] \+ \d+\)\)\n")
+
     def test_the_positive_control_needs_egtkorin_stopped(self):
         text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
         self.assertEqual("fail", verdicts(text)["8c"].result)

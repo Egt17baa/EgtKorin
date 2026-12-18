@@ -434,10 +434,12 @@ clean() {
   grep -Eq '^OK \([0-9]+ tests?\)' <<<"$1" \
     && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
 }
-# look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
+# look_case CASE CONFIG [RESERVE]: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it
+# names; RESERVE seconds before the deadline are kept for what must run after it.
 look_case() {
   local text trace dir left
   left="$(left_s "${case_s[$1]:-1200}")"
+  left=$((left - ${3:-0}))
   if [ "$left" -lt 120 ]; then
     echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
     return
@@ -533,10 +535,6 @@ look_case never_closed both
 look_case dropper_late both
 look_case dropper_append both
 look_case self_look both
-# Director decisions-7 §36.2: the positive control's looker while EgtKorin watches (direct, IS_PENDING and
-# DownloadManager writers); every file proven stuck must have a row that is not COMPLETE. It also logs, not judged, each
-# stuck file read through MediaStore's descriptor and a folder written then renamed (predicted red, with the director).
-look_case stuck_watched both
 # Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
 # FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
 # whether the first still hears it (`rt8 look observers …`). look_rows.py makes rows `observers` and `observers-paths`.
@@ -629,6 +627,13 @@ nio_probe debug
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
+# Director decisions-7 §36.2: the positive control's looker while EgtKorin watches (direct, IS_PENDING and
+# DownloadManager writers); every file proven stuck must have a row that is not COMPLETE. It also logs, not judged, each
+# stuck file read through MediaStore's descriptor and a folder written then renamed (predicted red, with the director).
+# §37.4 m-1: it runs last, after the observers, the non-UTF-8 and the NIO probes, so a long case cannot take their
+# time; only the not-debuggable build's probes come after it (they need every `run-as` done first), and their time
+# is kept (RESERVE: both probes' budgets and the install).
+look_case stuck_watched both $((2 * case_s[nonutf8] + 200))
 # §26.5 (fact 2), the `overdue` observation: its own job on API 34 and 37.2 (director decisions-7 §29.2,
 # scripts/look_overdue.sh).
 
