@@ -449,11 +449,12 @@ clean() {
     && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
 }
 # look_case CASE CONFIG [RESERVE]: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it
-# names; RESERVE seconds before the deadline are kept for what must run after it.
+# names; RESERVE seconds before the deadline are kept for what must run after it. The reserve comes off the time left
+# before the deadline, never off the case's cap (§39 I-1): the budget is min(cap, deadline - now - reserve).
 look_case() {
-  local text trace dir left
-  left="$(left_s "${case_s[$1]:-1200}")"
-  left=$((left - ${3:-0}))
+  local text trace dir left cap="${case_s[$1]:-1200}"
+  left=$((deadline - $(date +%s) - ${3:-0}))
+  if [ "$left" -gt "$cap" ]; then left="$cap"; fi
   if [ "$left" -lt 120 ]; then
     echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
     return

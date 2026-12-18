@@ -560,7 +560,7 @@ class BudgetTest(unittest.TestCase):
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
         # §29.2: each case its own budget, and one deadline from the job's start and limit.
         self.assertIn("declare -A case_s=(", script)
-        self.assertIn('left_s "${case_s[$1]', script)
+        self.assertIn('cap="${case_s[$1]:-1200}"', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
         self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
@@ -777,6 +777,55 @@ class RootReadsTest(unittest.TestCase):
 
     def test_max_queued_events_is_read_as_root(self):
         self._as_root(self._calls(), "adb shell cat /proc/sys/fs/inotify/max_queued_events")
+
+
+class ReserveTest(unittest.TestCase):
+    """Director decisions-7 §39 I-1 (review of the §37 round): a case's RESERVE comes off the time left before the
+    deadline, never off its own cap: its budget is min(cap, deadline - now - reserve). With the deadline far,
+    stuck_watched gets its whole cap; near, the reserve cuts it."""
+
+    def _budget(self, seconds_to_deadline):
+        import os
+        import re
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        margin = 900
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls), FAKE_ROOT="1",
+                       JOB_LIMIT_MIN="240", DEADLINE_MARGIN_S=str(margin),
+                       JOB_START_EPOCH=str(int(time.time()) + seconds_to_deadline + margin - 240 * 60))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            runs = [c for c in calls.read_text(encoding="utf-8").splitlines()
+                    if c.startswith("timeout ") and "LookOracleTest#stuck_watched" in c]
+        self.assertEqual(1, len(runs), runs)
+        return int(runs[0].split()[1])
+
+    def _script(self):
+        import re
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+
+        def case_s(name):
+            return int(re.search(rf"\[{name}\]=(\d+)", script).group(1))
+
+        reserve = int(re.search(r"\nlook_case stuck_watched both \$\(\(2 \* case_s\[nonutf8\] \+ (\d+)\)\)\n",
+                                script).group(1)) + 2 * case_s("nonutf8")
+        return case_s("stuck_watched"), reserve
+
+    def test_far_deadline_the_whole_cap(self):
+        cap, _ = self._script()
+        self.assertEqual(cap, self._budget(13_500))
+
+    def test_near_deadline_the_reserve_cuts(self):
+        cap, reserve = self._script()
+        budget = self._budget(reserve + 600)
+        self.assertLessEqual(budget, 600)
+        self.assertGreater(budget, 600 - 60)
+        self.assertLess(budget, cap)
 
 
 class NotRootedTest(unittest.TestCase):
