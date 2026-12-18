@@ -217,6 +217,30 @@ class AppScannerUndeterminedTest : AppScannerFixture() {
             }
         }
 
+    /**
+     * Review I1, decisions-7 §9.2 rulings 2 and 3: a MEDIUM (M2) whose facts become unread, with LOW and HIGH (H1)
+     * both possible, keeps its level (never lowered by not knowing) but counts as an app that could not be analysed.
+     */
+    @Test
+    fun a_held_medium_with_unknown_marks_counts_as_not_analysed() =
+        runTest {
+            val m2 = appFacts("m").copy(declaresNotificationListener = true, notificationListenerEnabled = true)
+            apps.install(m2)
+            val s = scanner(this)
+            s.scanPackages(listOf("m"))
+            assertEquals(AppVerdict.MEDIUM, results.rows.getValue("m").verdict)
+            assertFalse(notAnalysed(results.rows.getValue("m")))
+            apps.install(m2.copy(notificationListenerEnabled = null, accessibilityEnabled = null))
+
+            s.rescore()
+
+            val r = results.rows.getValue("m")
+            assertEquals(AppVerdict.MEDIUM, r.verdict)
+            assertEquals(ScanStatus.PARTIAL, r.status)
+            assertTrue(unknownFacts(r.reasons).isNotEmpty())
+            assertTrue(notAnalysed(r))
+        }
+
     @Test
     fun a_stored_low_is_not_kept_as_a_level_when_an_unknown_fact_could_raise_it() =
         runTest {

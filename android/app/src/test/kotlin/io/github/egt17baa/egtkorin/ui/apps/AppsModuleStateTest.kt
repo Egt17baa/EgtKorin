@@ -232,6 +232,37 @@ class AppsModuleStateTest {
         }
 
     /**
+     * Review I1: a rated row below HIGH that keeps an unknown mark (a MEDIUM held over an undetermined result) counts
+     * as not analysed and never backs «Estás protegido»; a held HIGH is the most a fact could make it, so it counts as
+     * analysed, and as high.
+     */
+    @Test
+    fun a_held_medium_with_unknown_marks_counts_as_not_analysed() =
+        runTest {
+            val marks = listOf("?ACCESSIBILITY_ACTIVE", "?NOTIFICATION_ACCESS_ACTIVE")
+            fake.rows.value =
+                listOf(
+                    scanRow("com.m", AppVerdict.MEDIUM, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                )
+            val seen = follow()
+
+            assertEquals(1, seen.last().failed)
+            assertEquals(1, seen.last().scanned)
+            assertFalse(seen.last().protects)
+
+            fake.rows.value =
+                listOf(
+                    scanRow("com.h", AppVerdict.HIGH, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                )
+            runCurrent()
+            assertEquals(0, seen.last().failed)
+            assertEquals(2, seen.last().scanned)
+            assertEquals(1, seen.last().high)
+        }
+
+    /**
      * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» is said: the list is pending.
      * A failed read is read as no list (fail-safe), not as pending.
      */

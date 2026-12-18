@@ -93,6 +93,16 @@ fun undetermined(row: AppScanResultEntity): Boolean {
 }
 
 /**
+ * Counts as an app that could not be analysed (decisions-7 §9.2 ruling 2; review I1): FAILED, [undetermined], or a
+ * rated row below HIGH that keeps an unknown mark (a MEDIUM held over an undetermined result: its level stands, ruling
+ * 3, but a fact could still make it HIGH). A held HIGH is the most any fact could make it: analysed.
+ */
+fun notAnalysed(row: AppScanResultEntity): Boolean =
+    row.status == ScanStatus.FAILED ||
+        undetermined(row) ||
+        (row.verdict == AppVerdict.MEDIUM && unknownFacts(row.reasons).isNotEmpty())
+
+/**
  * A row whose verdict was not read while its status says it was analysed (spec Plan 5b §5.6, §5.12): an unknown stored
  * verdict reads as UNSCANNED (Plan 5b Task 4), and every valid write pairs UNSCANNED with FAILED only. Such a row is
  * analysed again from its APKs: never skipped, re-matched or re-scored.
