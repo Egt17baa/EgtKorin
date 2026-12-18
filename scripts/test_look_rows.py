@@ -732,6 +732,18 @@ class HeldEmptyTest(unittest.TestCase):
         self.assertEqual("rt8 look held_empty looks_before_modify=0 modify_seen=no create_heard=yes",
                          self._line(look))
 
+    def test_the_arrivals_one_file_cannot_explain_are_counted_per_case(self):
+        """§40.1: a fact for every look case, not judged: how many arrivals EgtKorin called unexplained (each costs a
+        recovery), by rule. In a case with no twin, a count above 0 is a false loss to bring to the director."""
+        look = self._script(
+            self.HEAD
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 arrival unexplained seen=CREATED path=/a/x\n"
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 arrival unexplained seen=ENDED path=/a/x\n"
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 scan arrival-of-stored-file path=/a/y\n")
+        self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=2 stored_file=1", look)
+        self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=0 stored_file=0",
+                      self._script(self.HEAD))
+
     def test_the_ms_from_a_folders_event_to_its_observer_are_logged_per_case(self):
         look = self._script(
             self.HEAD

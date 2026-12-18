@@ -457,6 +457,14 @@ observer_started() {
   n="$(wc -l <<<"$ms" | tr -d ' ')"
   echo "rt8 look observer_started case=$1 config=$2 n=$n max_ms=$(tail -n 1 <<<"$ms")" | tee -a "$look_file"
 }
+# arrivals CASE CONFIG TRACE (§40.1, a fact, not judged): how many events EgtKorin called an arrival one file cannot
+# explain or an event on a doubted name (`rt8 arrival unexplained`), and how many first looks found the stored row's own
+# file (`rt8 scan arrival-of-stored-file`), in the case. Each costs a recovery; in a case with no twin, more than 0 is a
+# false loss and goes to the director.
+arrivals() {
+  echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$(grep -c 'rt8 arrival unexplained' "$3" || true)" \
+    "stored_file=$(grep -c 'rt8 scan arrival-of-stored-file' "$3" || true)" | tee -a "$look_file"
+}
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
 # write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open, follow, attributes), a recovery's `rt8 rs
@@ -510,6 +518,7 @@ look_case() {
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
   { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
   observer_started "$1" "$2" "$trace"
+  arrivals "$1" "$2" "$trace"
   if [ "$1" = held_empty ]; then held_empty_looks "$trace"; fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
