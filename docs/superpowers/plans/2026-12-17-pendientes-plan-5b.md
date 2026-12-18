@@ -285,9 +285,9 @@ secreta de cada proceso, HMAC-SHA256, decisiones-7 §36.3 y §37.2) en un conjun
 primer nombre que sale hasta que acaba el proceso; eran 3 MiB antes de §37.3, que quitó los tramos por nombre). Una lectura vacía de ese nombre da la fila de fallo de §19.1, sea cual sea su fecha de
 cambio, hasta que se oiga un `DELETE` o un `MOVED_FROM` de ese nombre; un listado no lo acaba. Con la clave, dos
 nombres comparten resumen solo por azar. Pasado ese límite (unos 70 000 nombres escritos o movidos en la vida del
-proceso: 4 096 + 65 536), cada nombre que sale deja un tramo abierto por el principio y que acaba en el momento en
-que salió (decisiones-7 §37.3): todo archivo leído vacío que EgtKorin no oyó crear, con fecha de cambio anterior a
-la última salida o desconocida, da la fila de fallo («Análisis parcial») hasta que el proceso se reinicia. Una app
+proceso: 4 096 + 65 536), todo archivo leído vacío que EgtKorin no oyó crear da la fila de fallo («Análisis
+parcial»), sea cual sea su fecha de cambio, hasta que el proceso se reinicia (decisiones-7 §37.3 y §39 m-2: no se
+consulta la fecha del archivo ni el reloj). Una app
 puede provocarlo a propósito. Se cuenta y se registra (`pastNameBound`, en el registro a 1, 2, 4, 8… nombres, sin
 ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser falsa. Va con los demás límites al titular en el cierre.
 
@@ -297,4 +297,4 @@ ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser 
 | RT-L2 | Límite declarado — `files/LookGate.kt` (`mayLookAgain`) y `files/FullScanWalker.kt`: un nombre «sin escribir» solo lo mira la pasada completa semanal o manual, una vez por pasada | decisiones-7 §35.1 (m-4) | titular: en el cierre del 5b, con los demás límites |
 | RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | decisiones-7 §36.4 (m-2) | titular: en el cierre del 5b, con los demás límites |
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
-| RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3 | titular: en el cierre del 5b, con los demás límites |
+| RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3, §39 m-2 | titular: en el cierre del 5b, con los demás límites |

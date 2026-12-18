@@ -163,7 +163,7 @@ class LookRecoveryTest {
             recovery(looks).run()
 
             assertEquals(listOf(f.path), offered)
-            assertTrue(looks.mayHaveBeenWritten(f.path, null))
+            assertTrue(looks.mayHaveBeenWritten(f.path))
         }
 
     @Test

@@ -36,8 +36,8 @@ import java.io.File
  *   `MOVED_FROM` on the name, or a listing that finds it gone, clears it; a heard `MOVED_TO` makes its name «may
  *   have been written» whatever came before (§36.2: a rename moves the fact, it does not end it; no pairing); a name
  *   pushed out past the bound is kept by its keyed hash (§36.3, §37.2), and past that set's bound every file not
- *   known unwritten whose last change is not after the latest push-out is «may have been written» (§37.3), so a look
- *   that reads it empty is never «complete» ([mayHaveBeenWritten]);
+ *   known unwritten is «may have been written», whatever its last change (§37.3, §39 m-2: no clock), so a look that
+ *   reads it empty is never «complete» ([mayHaveBeenWritten]);
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
@@ -129,17 +129,17 @@ class LookGate(
     private var movedOut = 0
 
     /**
-     * §37.3: once a name has fallen past [pushedOut]'s bound, the wall time (ms) of the latest such push-out; null
-     * before. Every such name leaves a span from [Long.MIN_VALUE] to this time: a file not known unwritten whose last
-     * change is at or before it, or unknown, may have been written ([mayHaveBeenWritten]). Guarded by [opened].
+     * §37.3, §39 m-2: whether a name has fallen past [pushedOut]'s bound. From then on every file not known unwritten
+     * may have been written ([mayHaveBeenWritten]), whatever its last change: no time is compared (a file's mtime and
+     * the gate's wall clock are not to be trusted against each other). Guarded by [opened].
      */
-    private var pastBoundUntil: Long? = null
+    private var pastBound = false
 
     /**
      * §36.3: the names pushed out of [written] and [moved], kept by name (a 64-bit hash, [EvictedNames]) for at least
      * [EvictedNames.CAPACITY] names: an empty read of one is never «complete», whatever its last change. Only a heard
      * `DELETE` or `MOVED_FROM` of that name ends it; a listing does not. Past that bound a name leaves the open span of
-     * [pastBoundUntil] (§37.3). Memory: 2 MiB from the first push-out until the process ends. Guarded by [opened].
+     * [pastBound] (§37.3). Memory: 2 MiB from the first push-out until the process ends. Guarded by [opened].
      */
     private val pushedOut = EvictedNames()
 
@@ -264,13 +264,12 @@ class LookGate(
         }
     }
 
-    // Under the lock of [opened]: §36.3, [path] is kept by name. §37.3: a name that falls past the bound leaves a span
-    // open at its start and ending no earlier than now (a file's visible mtime is not later than now).
+    // Under the lock of [opened]: §36.3, [path] is kept by name. §37.3, §39 m-2: once a name falls past the bound,
+    // every file not known unwritten may have been written, for the rest of the process.
     private fun pushOut(path: String) {
         if (!pushedOut.add(hashName(path))) return
         spansOut++
-        val now = wallMs()
-        pastBoundUntil = maxOf(pastBoundUntil ?: now, now)
+        pastBound = true
         if (TestHooks.TRACING) TestHooks.trace("rt8 gate pushed-out past bound total=$spansOut")
         // D1 (the owner's phone): how far real use is from the bound, with no path; at 1, 2, 4, 8, ... names.
         if (spansOut and (spansOut - 1) == 0) safeLog("file watch: $spansOut written names past the by-name bound")
@@ -352,21 +351,18 @@ class LookGate(
     fun written(path: String): Boolean = synchronized(opened) { path in written }
 
     /**
-     * §33.2, §35.3, §36.3: whether the gate cannot say «no `MODIFY` was heard» of [path], whose last change is
-     * [mtimeMs] (wall ms; null: unknown): a `MODIFY` or `MOVED_TO` heard, a name pushed out of those marks and kept by
-     * name, or, once a name fell past that bound (§37.3), a last change at or before the latest such push-out (or
-     * unknown) for a name not known unwritten. A look that reads such a file empty is never «complete».
+     * §33.2, §35.3, §36.3: whether the gate cannot say «no `MODIFY` was heard» of [path]: a `MODIFY` or `MOVED_TO`
+     * heard, a name pushed out of those marks and kept by name, or, once a name fell past that bound (§37.3, §39 m-2),
+     * any name not known unwritten, whatever its last change (no clock is consulted). A look that reads such a file
+     * empty is never «complete».
      */
-    fun mayHaveBeenWritten(
-        path: String,
-        mtimeMs: Long?,
-    ): Boolean =
+    fun mayHaveBeenWritten(path: String): Boolean =
         synchronized(opened) {
             when {
                 path in written || path in moved -> true
                 pushedOut.size > 0 && hashName(path) in pushedOut -> true
                 path in opened -> false
-                else -> pastBoundUntil.let { until -> until != null && (mtimeMs == null || mtimeMs <= until) }
+                else -> pastBound
             }
         }
 

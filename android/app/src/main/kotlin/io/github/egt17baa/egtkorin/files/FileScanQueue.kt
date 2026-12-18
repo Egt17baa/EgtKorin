@@ -144,10 +144,10 @@ class FileScanQueue(
     private val roots: () -> List<File> = { emptyList() },
     /**
      * Director decisions-7 §33.2 (detection (b) step 1), §35.3: whether the gate cannot say «no `MODIFY` was heard» of
-     * a path whose last change is the given wall time ([LookGate.mayHaveBeenWritten]); one whose read finds 0 bytes is
-     * a contradiction, never «complete». The process's gate, which the watch tells.
+     * a path ([LookGate.mayHaveBeenWritten]); one whose read finds 0 bytes is a contradiction, never «complete». The
+     * process's gate, which the watch tells.
      */
-    private val written: (String, Long?) -> Boolean = LookGate.process::mayHaveBeenWritten,
+    private val written: (String) -> Boolean = LookGate.process::mayHaveBeenWritten,
     /** §35.1: each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
     private val looked: (String, Long) -> Unit = LookGate.process::read,
 ) : FileOffers {
@@ -715,12 +715,9 @@ class FileScanQueue(
      * never ends «complete».
      */
     @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
-    private fun heardWritten(
-        path: String,
-        mtimeMs: Long?,
-    ): Boolean =
+    private fun heardWritten(path: String): Boolean =
         try {
-            written(path, mtimeMs)
+            written(path)
         } catch (e: RuntimeException) {
             safeLog("file scan: the look gate could not be read", e)
             true
@@ -818,7 +815,7 @@ class FileScanQueue(
         val hash = engine.hash(file)
         if (hash.sha256 != null) tellGate(path, hash.size)
         // §33.2: a MODIFY heard and 0 bytes read: never «complete».
-        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path, file.identity?.mtimeMs)
+        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
         if (contradiction) return readEmptyAfterModify(pass, path, previous)
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.

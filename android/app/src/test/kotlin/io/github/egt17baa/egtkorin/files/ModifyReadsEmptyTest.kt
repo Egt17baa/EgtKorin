@@ -128,7 +128,7 @@ class ModifyReadsEmptyTest {
     private fun queue(gate: LookGate): FileScanQueue = queue(gate::mayHaveBeenWritten, gate::read)
 
     private fun queue(
-        written: (String, Long?) -> Boolean,
+        written: (String) -> Boolean,
         looked: (String, Long) -> Unit,
     ): FileScanQueue {
         val cutter = Cutter()
@@ -459,6 +459,22 @@ class ModifyReadsEmptyTest {
         assertFailedRow(f)
     }
 
+    /**
+     * §39 m-2: past the by-name bound the mtime is not consulted at all: an empty file nobody heard of, changed later
+     * than every time the gate saw (a clock ahead, or a file made after the push-out), is still «may have been
+     * written».
+     */
+    @Test
+    fun past_the_bound_an_unheard_empty_file_with_an_mtime_later_than_every_time_seen_is_a_failure_row() {
+        val g = gate()
+        pastTheBound(g)
+        val f = emptyAt("ahead.com", NOW + HOUR_MS)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
     @Test
     fun an_empty_file_known_unwritten_past_the_bound_is_still_a_normal_row() {
         val f = emptyAt("unwritten.txt", NOW - TEN_S)
@@ -548,7 +564,7 @@ class ModifyReadsEmptyTest {
         val f = File(root, "Download/unknown.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
 
         runBlocking {
-            queue({ _, _ -> error("gate broken") }, { _, _ -> }).scanPaths(listOf(f.path), ScanCause.WATCH)
+            queue({ _ -> error("gate broken") }, { _, _ -> }).scanPaths(listOf(f.path), ScanCause.WATCH)
         }
 
         assertFailedRow(f)

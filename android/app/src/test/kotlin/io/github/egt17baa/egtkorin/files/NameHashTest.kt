@@ -44,7 +44,7 @@ class NameHashTest {
         var calls = 0
         val g = gate { p -> calls++.let { forced(p) } }
         for (seen in LookGate.Seen.entries) repeat(HASH_FREE_EVENTS) { g.event("/s/Download/n/$it", seen) }
-        g.mayHaveBeenWritten("/s/Download/n/0", null)
+        g.mayHaveBeenWritten("/s/Download/n/0")
         assertEquals(0, calls)
     }
 
@@ -53,12 +53,12 @@ class NameHashTest {
         // The seam reproduces the attack: with the two names equal, ending one ends the other's mark.
         val seamed = gate(forced)
         attack(seamed)
-        assertFalse("the seam's collision ends a's mark", seamed.mayHaveBeenWritten(a, null))
+        assertFalse("the seam's collision ends a's mark", seamed.mayHaveBeenWritten(a))
         // The production gate: a is still «may have been written».
         val production = gate()
         assertNotEquals(production.nameHashOf(a), production.nameHashOf(b))
         attack(production)
-        assertTrue(production.mayHaveBeenWritten(a, null))
+        assertTrue(production.mayHaveBeenWritten(a))
     }
 
     @Test
