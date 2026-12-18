@@ -85,7 +85,8 @@ class LookGateTest {
         assertFalse(g.mayLookAgain(f, periodic = true))
         elapsed = 3_000L
         assertTrue(g.mayLookAgain(f, periodic = false))
-        assertEquals(LookGate.Modify(0L, 1L), g.lastModify(f))
+        assertEquals(0L, g.lastModify(f)?.atMs)
+        assertEquals(1L, g.lastModify(f)?.seq)
     }
 
     /**
@@ -124,6 +125,27 @@ class LookGateTest {
         assertFalse(g.unwritten("/e/c"))
         g.settle("/d/sub/b", null)
         assertFalse(g.anyUnvouched())
+    }
+
+    /**
+     * §35.3 (review I-2): a gap cannot un-write a file. `written` survives a gap under its folder, a gap everywhere (a
+     * stop, a burst); only a heard end on the name or a listing that finds it gone clears it.
+     */
+    @Test
+    fun a_modify_heard_is_cleared_only_by_an_end_or_a_listing_without_it() {
+        val g = gate()
+        listOf("/d/sub/w", "/d/gone", "/d/moved", "/d/kept").forEach { g.event(it, LookGate.Seen.MODIFIED) }
+
+        g.gapUnder(File("/d/sub"))
+        g.gapAll()
+        listOf("/d/sub/w", "/d/gone", "/d/moved", "/d/kept").forEach { assertTrue(it, g.written(it)) }
+
+        g.listed(File("/d"), listOf("sub", "moved", "kept"))
+        g.event("/d/moved", LookGate.Seen.ENDED)
+        assertFalse(g.written("/d/gone"))
+        assertFalse(g.written("/d/moved"))
+        assertTrue(g.written("/d/kept"))
+        assertTrue(g.written("/d/sub/w"))
     }
 
     /**

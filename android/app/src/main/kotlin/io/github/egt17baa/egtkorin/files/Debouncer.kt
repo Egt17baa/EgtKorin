@@ -271,7 +271,7 @@ class Debouncer(
         wait: Wait,
     ) {
         if (!wait.modify) delay(quietMs)
-        quiet(file)
+        quiet(file, wait.modify)
         synchronized(waiting) { wait.done = true }
         var before = read(file) ?: return gone(file, wait)
         val first = before
@@ -296,12 +296,21 @@ class Debouncer(
 
     /**
      * Waits until [quietMs] passed since [file]'s last `MODIFY` (§33.1). Each `MODIFY` heard meanwhile pushes the
-     * look back; a clock that does not move (the tests' `quietLooks`) waits once per `MODIFY` heard.
+     * look back; a clock that does not move (the tests' `quietLooks`) waits once per `MODIFY` heard. A wait started by
+     * a `MODIFY` ([modify]) whose `MODIFY` the gate no longer holds (pushed out past its bound) waits a full quiet time
+     * (§35.3), never reads at once.
      */
-    private suspend fun quiet(file: File) {
+    private suspend fun quiet(
+        file: File,
+        modify: Boolean,
+    ) {
         var seen = -1L
         while (true) {
-            val m = looks.lastModify(file.path) ?: return
+            val m = looks.lastModify(file.path)
+            if (m == null) {
+                if (modify && seen < 0) delay(quietMs)
+                return
+            }
             val left = m.atMs + quietMs - looks.now()
             if (left <= 0 || m.seq == seen) return
             seen = m.seq

@@ -57,6 +57,17 @@ class DebouncerModifyTest {
         assertEquals(0, losses)
     }
 
+    /** §35.3: a wait a `MODIFY` started whose `MODIFY` the gate no longer holds waits a full quiet time. */
+    @Test
+    fun a_modify_wait_with_no_last_modify_left_waits_a_full_quiet_time() {
+        // As after the gate pushed the name out past its bound: the debouncer is told, the gate holds nothing.
+        debouncer.modified(f)
+        scope.advanceUntilIdle()
+
+        assertEquals(listOf(Q), stamped)
+        assertEquals(listOf(Q), offered)
+    }
+
     @Test
     fun a_modify_is_looked_up_a_quiet_time_after_the_last_one_once() {
         modify()

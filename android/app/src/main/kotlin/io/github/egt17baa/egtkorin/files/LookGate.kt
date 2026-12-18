@@ -32,6 +32,10 @@ import java.io.File
  *   [gapUnder]): no walk or recovery that is not periodic looks it up, the watch reads behind while one exists
  *   ([anyUnvouched]), and it is settled by an event on it or by one look of the 15-minute check ([settle]); a name a
  *   listing finds gone is forgotten ([listed]);
+ * - a `MODIFY` heard is never forgotten by a gap (§35.3: a gap cannot un-write a file): only a heard `DELETE`,
+ *   `MOVED_FROM` or `MOVED_TO` on the name, or a listing that finds it gone, clears it; a name pushed out past the
+ *   bound leaves the span its file last changed in, so a look that reads it empty is never «complete»
+ *   ([mayHaveBeenWritten]);
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
@@ -59,7 +63,7 @@ class LookGate(
      * §33.1: the files whose `CREATE` this process heard with no `MODIFY`, `MOVED_TO`, `DELETE` or `MOVED_FROM` since,
      * oldest first, at most [MAX_NAMES]: empty by the kernel's word.
      */
-    private val opened = LinkedHashSet<String>()
+    private val opened = LinkedHashMap<String, Heard>()
 
     /**
      * §33.1: the files a `MODIFY` was heard on, with the last one's time and count, oldest first, at most [MAX_NAMES].
@@ -93,10 +97,28 @@ class LookGate(
     /** How many names were pushed out of [written] (each traced). Guarded by [opened]. */
     private var writtenOut = 0
 
-    /** The last `MODIFY` heard on a name: when (by [elapsedMs]) and how many so far. */
+    /**
+     * §35.3: the spans of wall time (ms, from and to, sorted and apart, at most [MAX_SPANS]) in which the names pushed
+     * out of [written] last changed. For a file whose last change falls in one, the gate cannot say «no `MODIFY` was
+     * heard» ([mayHaveBeenWritten]). Guarded by [opened].
+     */
+    private val evicted = ArrayList<LongArray>()
+
+    /** When an event was heard: by the monotonic clock and by the wall clock. */
+    data class Heard(
+        val atMs: Long,
+        val wallMs: Long,
+    )
+
+    /**
+     * The last `MODIFY` heard on a name: when (by [elapsedMs]) and how many so far; and by the wall clock, when the
+     * gate first knew of the file ([sinceWallMs]: its `CREATE`, else its first `MODIFY`) and when the last came.
+     */
     data class Modify(
         val atMs: Long,
         val seq: Long,
+        val sinceWallMs: Long = 0,
+        val wallMs: Long = 0,
     )
 
     /**
@@ -171,9 +193,9 @@ class LookGate(
         bare.remove(path)
         unvouched.remove(path)
         opened.remove(path)
-        opened.add(path)
+        opened[path] = Heard(elapsedMs(), wallMs())
         while (opened.size > MAX_NAMES) {
-            val oldest = opened.first()
+            val oldest = opened.keys.first()
             opened.remove(oldest)
             openedOut++
             if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted total=$openedOut path=$oldest")
@@ -182,17 +204,42 @@ class LookGate(
 
     // Under the lock of [opened]: a MODIFY; the oldest name past the bound is forgotten, counted and traced.
     private fun modified(path: String) {
-        opened.remove(path)
+        val created = opened.remove(path)
         bare.remove(path)
         unvouched.remove(path)
-        val seq = (written.remove(path)?.seq ?: 0L) + 1
-        written[path] = Modify(elapsedMs(), seq)
+        val previous = written.remove(path)
+        val wall = wallMs()
+        val since = previous?.sinceWallMs ?: created?.wallMs ?: wall
+        written[path] = Modify(elapsedMs(), (previous?.seq ?: 0L) + 1, since, wall)
         while (written.size > MAX_NAMES) {
             val oldest = written.keys.first()
-            written.remove(oldest)
+            val gone = written.remove(oldest)
             writtenOut++
+            // §35.3: eviction never turns a contradiction into «complete»: the span it last changed in is kept.
+            if (gone != null) evict(gone.sinceWallMs - xMs, gone.wallMs)
             if (TestHooks.TRACING) TestHooks.trace("rt8 gate written evicted total=$writtenOut path=$oldest")
         }
+    }
+
+    // Under the lock of [opened]: [from]..[to] joins the evicted spans; past [MAX_SPANS] the two closest merge.
+    private fun evict(
+        from: Long,
+        to: Long,
+    ) {
+        evicted += longArrayOf(from, maxOf(from, to))
+        evicted.sortBy { it[0] }
+        val merged = ArrayList<LongArray>()
+        for (span in evicted) {
+            val last = merged.lastOrNull()
+            if (last != null && span[0] <= last[1]) last[1] = maxOf(last[1], span[1]) else merged += span.copyOf()
+        }
+        while (merged.size > MAX_SPANS) {
+            val i = (1 until merged.size).minBy { merged[it][0] - merged[it - 1][1] }
+            merged[i - 1][1] = maxOf(merged[i - 1][1], merged[i][1])
+            merged.removeAt(i)
+        }
+        evicted.clear()
+        evicted += merged
     }
 
     // Under the lock of [opened]: the name no longer names the file the gate knew of.
@@ -207,7 +254,7 @@ class LookGate(
     private fun closed(path: String) {
         // §35.2: a close settles an unvouched name too; its look follows.
         unvouched.remove(path)
-        if (!opened.remove(path)) return
+        if (opened.remove(path) == null) return
         bare.remove(path)
         bare.add(path)
         if (bare.size > MAX_NAMES) bare.remove(bare.first())
@@ -248,6 +295,24 @@ class LookGate(
     /** §33.2: a `MODIFY` was heard on [path] (and not forgotten): a look that reads it empty is a contradiction. */
     fun written(path: String): Boolean = synchronized(opened) { path in written }
 
+    /**
+     * §33.2, §35.3: whether the gate cannot say «no `MODIFY` was heard» of [path], whose last change is [mtimeMs]
+     * (wall ms; null: unknown): a `MODIFY` heard ([written]), or, past an eviction, a last change inside an evicted
+     * span (or unknown) for a name not known unwritten. A look that reads such a file empty is never «complete».
+     */
+    fun mayHaveBeenWritten(
+        path: String,
+        mtimeMs: Long?,
+    ): Boolean =
+        synchronized(opened) {
+            when {
+                path in written -> true
+                evicted.isEmpty() || path in opened -> false
+                mtimeMs == null -> true
+                else -> evicted.any { mtimeMs in it[0]..it[1] }
+            }
+        }
+
     /** The last `MODIFY` heard on [path], or null (none, or forgotten). */
     fun lastModify(path: String): Modify? = synchronized(opened) { written[path] }
 
@@ -259,7 +324,7 @@ class LookGate(
         synchronized(opened) {
             if (TestHooks.TRACING && opened.isNotEmpty()) TestHooks.trace("rt8 gate gap all opened=${opened.size}")
             unvouch { true }
-            written.clear()
+            // §35.3: a gap cannot un-write a file: `written` stays.
             bare.clear()
         }
     }
@@ -269,16 +334,15 @@ class LookGate(
         val prefix = folder.path.trimEnd('/') + "/"
         synchronized(opened) {
             val a = unvouch { it.startsWith(prefix) }
-            val b = written.keys.removeAll { it.startsWith(prefix) }
             bare.removeAll { it.startsWith(prefix) }
-            if (TestHooks.TRACING && (a || b)) TestHooks.trace("rt8 gate gap under=${folder.path}")
+            if (TestHooks.TRACING && a) TestHooks.trace("rt8 gate gap under=${folder.path}")
         }
     }
 
     // Under the lock of [opened]: the unwritten names [which] selects become unvouched, the oldest past the bound
     // pushed out (counted and traced). Returns whether there was one.
     private fun unvouch(which: (String) -> Boolean): Boolean {
-        val moved = opened.filter(which)
+        val moved = opened.keys.filter(which)
         if (moved.isEmpty()) return false
         val now = elapsedMs()
         moved.forEach { p ->
@@ -313,7 +377,7 @@ class LookGate(
             if (unvouched.remove(path) == null) return
             if (size == 0L) {
                 opened.remove(path)
-                opened.add(path)
+                opened[path] = Heard(elapsedMs(), wallMs())
             }
         }
         if (TestHooks.TRACING) TestHooks.trace("rt8 gate settled size=$size path=$path")
@@ -330,7 +394,7 @@ class LookGate(
             p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in present
         }
         synchronized(opened) {
-            opened.removeAll(gone)
+            opened.keys.removeAll(gone)
             written.keys.removeAll(gone)
             bare.removeAll(gone)
             unvouched.keys.removeAll(gone)
@@ -397,6 +461,9 @@ class LookGate(
          * other name (review m-4 of the look round: at once in a quiet folder).
          */
         const val MAX_NAMES = 4_096
+
+        /** The most evicted spans kept apart (§35.3); past it the two closest merge, never dropped. */
+        const val MAX_SPANS = 64
 
         /** The process's gate: the watch, the recoveries and the full scans share what it knows. */
         val process: LookGate by lazy { LookGate() }

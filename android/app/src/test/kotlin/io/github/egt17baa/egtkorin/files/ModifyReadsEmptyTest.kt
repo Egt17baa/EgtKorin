@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -82,37 +84,66 @@ class ModifyReadsEmptyTest {
 
     private val settings = MutableStateFlow(Settings(filesEnabled = true))
 
+    private val repository =
+        object : SettingsRepository {
+            override val settings: Flow<Settings> = this@ModifyReadsEmptyTest.settings
+
+            override suspend fun update(transform: (Settings) -> Settings) {
+                this@ModifyReadsEmptyTest.settings.value = transform(this@ModifyReadsEmptyTest.settings.value)
+            }
+        }
+
+    private fun quarantine(cutter: Cutter) =
+        Quarantine(
+            dir = File(tmp.root, "nobackup/quarantine"),
+            dao = FakeQuarantineDao(cutter),
+            restored = restored,
+            fs = FakeQuarantineFs(cutter),
+            results = results,
+            sharedRoots = { listOf(root) },
+            clock = { NOW },
+            ids = { "id" },
+            restoredSuffix = { "restaurado" },
+        )
+
+    /** The queue as the app wires it: the process's gate, by the queue's defaults. */
     private fun queue(): FileScanQueue {
         val cutter = Cutter()
         return FileScanQueue(
             engine = engine,
             results = results,
-            quarantine =
-                Quarantine(
-                    dir = File(tmp.root, "nobackup/quarantine"),
-                    dao = FakeQuarantineDao(cutter),
-                    restored = restored,
-                    fs = FakeQuarantineFs(cutter),
-                    results = results,
-                    sharedRoots = { listOf(root) },
-                    clock = { NOW },
-                    ids = { "id" },
-                    restoredSuffix = { "restaurado" },
-                ),
+            quarantine = quarantine(cutter),
             restored = restored,
             alerts = { _, _ -> Published.POSTED },
-            settings =
-                object : SettingsRepository {
-                    override val settings: Flow<Settings> = this@ModifyReadsEmptyTest.settings
-
-                    override suspend fun update(transform: (Settings) -> Settings) {
-                        this@ModifyReadsEmptyTest.settings.value = transform(this@ModifyReadsEmptyTest.settings.value)
-                    }
-                },
+            settings = repository,
             access = StorageAccess { true },
             hashesListAt = { LIST_AT },
             analyzerVersion = { VERSION },
             clock = { NOW },
+        )
+    }
+
+    /** The queue told by a gate of the test's own, [gate]. */
+    private fun queue(gate: LookGate): FileScanQueue = queue(gate::mayHaveBeenWritten, gate::read)
+
+    private fun queue(
+        written: (String, Long?) -> Boolean,
+        looked: (String, Long) -> Unit,
+    ): FileScanQueue {
+        val cutter = Cutter()
+        return FileScanQueue(
+            engine = engine,
+            results = results,
+            quarantine = quarantine(cutter),
+            restored = restored,
+            alerts = { _, _ -> Published.POSTED },
+            settings = repository,
+            access = StorageAccess { true },
+            hashesListAt = { LIST_AT },
+            analyzerVersion = { VERSION },
+            clock = { NOW },
+            written = written,
+            looked = looked,
         )
     }
 
@@ -186,7 +217,130 @@ class ModifyReadsEmptyTest {
         assertEquals(0, looks.premiseBrokenUnder(dir.path))
     }
 
+    // ---- §35.3 (review I-2): a MODIFY heard is never forgotten by a gap; eviction never yields «complete» ----
+
+    private var wall = NOW
+
+    private fun gate() = LookGate(xMs = 3_000, elapsedMs = { 0L }, wallMs = { wall }, folderMtimeMs = { 0L })
+
+    private fun scanWith(
+        gate: LookGate,
+        f: File,
+    ) = runBlocking { queue(gate).scanPaths(listOf(f.path), ScanCause.WATCH) }
+
+    /** A watcher of [download] on [gate], its observers kept by folder. */
+    private fun watcher(
+        download: File,
+        gate: LookGate,
+        observers: MutableMap<File, (Int, String?) -> Unit>,
+    ) = FileWatcher(
+        listOf(WatchedRoot(download, 2)),
+        { dir, callback ->
+            observers[dir] = callback
+            Stoppable {}
+        },
+        onPath = {},
+        access = StorageAccess { true },
+        looks = gate,
+        later = { _, block -> block() },
+    )
+
+    private fun assertFailedRow(f: File) {
+        val row = results.rows.value.getValue(f.path)
+        assertEquals(FileStatus.FAILED, row.status)
+        assertEquals(listOf(FileScanRules.NOT_READ), row.issues)
+    }
+
+    @Test
+    fun a_modify_heard_then_a_burst_then_a_zero_byte_read_is_a_failure_row() {
+        val download = File(root, "Download").apply { mkdirs() }
+        val f = File(download, "burst.com").apply { createNewFile() }
+        val g = gate()
+        val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+        watcher(download, g, observers).start()
+        val on = observers.getValue(download)
+        on(FileObserver.CREATE, f.name)
+        on(FileObserver.MODIFY, f.name)
+        // A drained full queue: events back to back, each its own name (a kernel gap: gapAll).
+        repeat(FileWatcher.BURST_EVENTS) { on(FileObserver.ATTRIB, "other-$it") }
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_modify_heard_then_a_stop_and_a_start_then_a_zero_byte_read_is_a_failure_row() {
+        val download = File(root, "Download").apply { mkdirs() }
+        val f = File(download, "stop.com").apply { createNewFile() }
+        val g = gate()
+        val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+        val w = watcher(download, g, observers)
+        w.start()
+        observers.getValue(download)(FileObserver.CREATE, f.name)
+        observers.getValue(download)(FileObserver.MODIFY, f.name)
+        w.stop()
+        w.start()
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    /** [LookGate.MAX_NAMES] other names modified after [f], one ms of wall time apart: [f] is pushed out. */
+    private fun pushOut(
+        g: LookGate,
+        f: File,
+    ) {
+        g.event(f.path, LookGate.Seen.CREATED)
+        g.event(f.path, LookGate.Seen.MODIFIED)
+        repeat(LookGate.MAX_NAMES) {
+            wall++
+            g.event(File(f.parentFile, "other-$it").path, LookGate.Seen.MODIFIED)
+        }
+        assertFalse(g.written(f.path))
+        assertEquals(1, g.writtenEvicted)
+    }
+
+    @Test
+    fun a_modify_heard_then_4096_other_modifies_then_a_zero_byte_read_is_a_failure_row() {
+        val f = File(root, "Download/evicted.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        f.setLastModified(NOW)
+        val g = gate()
+        pushOut(g, f)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_file_made_empty_after_the_evicted_span_is_a_normal_row() {
+        val f = File(root, "Download/later.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        val g = gate()
+        pushOut(g, f)
+        // Truncated an hour after the span it last changed in (its MODIFY at NOW).
+        f.setLastModified(NOW + HOUR_MS)
+
+        scanWith(g, f)
+
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+    }
+
+    /** Review I-2 (Q0): a gate that cannot be read is «may have been written»: a zero-byte read is never complete. */
+    @Test
+    fun a_gate_that_cannot_be_read_never_lets_a_zero_byte_read_end_complete() {
+        val f = File(root, "Download/unknown.com").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+
+        runBlocking {
+            queue({ _, _ -> error("gate broken") }, { _, _ -> }).scanPaths(listOf(f.path), ScanCause.WATCH)
+        }
+
+        assertFailedRow(f)
+    }
+
     private companion object {
+        const val HOUR_MS = 3_600_000L
         const val NOW = 1_000_000L
         const val LIST_AT = 900L
         const val VERSION = 7

@@ -143,10 +143,11 @@ class FileScanQueue(
      */
     private val roots: () -> List<File> = { emptyList() },
     /**
-     * Director decisions-7 §33.2 (detection (b) step 1): whether a `MODIFY` was heard on a path ([LookGate.written]);
-     * one whose read finds 0 bytes is a contradiction, never «complete». The process's gate, which the watch tells.
+     * Director decisions-7 §33.2 (detection (b) step 1), §35.3: whether the gate cannot say «no `MODIFY` was heard» of
+     * a path whose last change is the given wall time ([LookGate.mayHaveBeenWritten]); one whose read finds 0 bytes is
+     * a contradiction, never «complete». The process's gate, which the watch tells.
      */
-    private val written: (String) -> Boolean = LookGate.process::written,
+    private val written: (String, Long?) -> Boolean = LookGate.process::mayHaveBeenWritten,
     /** §35.1: each whole read ([LookGate.read]), so a close's look that reads bytes with no `MODIFY` is counted. */
     private val looked: (String, Long) -> Unit = LookGate.process::read,
 ) : FileOffers {
@@ -709,14 +710,20 @@ class FileScanQueue(
     private suspend fun kept(row: FileScanResultEntity): List<String>? =
         row.sha256?.let { rows.entriesOf(row.path, it) }?.map(EntryHashes::hex)
 
-    /** [written], contained: a failing read of the gate is «not heard», the normal read. */
+    /**
+     * [written], contained: a gate that cannot be read is «may have been written» (§35.3, review I-2 Q0): an unknown
+     * never ends «complete».
+     */
     @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
-    private fun heardWritten(path: String): Boolean =
+    private fun heardWritten(
+        path: String,
+        mtimeMs: Long?,
+    ): Boolean =
         try {
-            written(path)
+            written(path, mtimeMs)
         } catch (e: RuntimeException) {
             safeLog("file scan: the look gate could not be read", e)
-            false
+            true
         }
 
     /** [looked], contained: the gate only counts; a failure there never stops the pass. */
@@ -811,7 +818,7 @@ class FileScanQueue(
         val hash = engine.hash(file)
         if (hash.sha256 != null) tellGate(path, hash.size)
         // §33.2: a MODIFY heard and 0 bytes read: never «complete».
-        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
+        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path, file.identity?.mtimeMs)
         if (contradiction) return readEmptyAfterModify(pass, path, previous)
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
