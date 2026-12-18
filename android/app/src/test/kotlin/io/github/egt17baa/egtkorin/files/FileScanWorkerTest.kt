@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -166,6 +167,32 @@ class FileScanWorkerTest {
         for (name in listOf(FileScanScheduler.PERIODIC_WORK, FileScanScheduler.WEEKLY_WORK)) {
             assertTrue(work.getWorkInfosForUniqueWork(name).get().all { it.state == WorkInfo.State.CANCELLED })
         }
+    }
+
+    /** Decisions-7 §17 V4: the pass brought forward waits for charging and idle, once, and goes with the module. */
+    @Test
+    fun catch_up_work_is_one_pass_at_the_next_charging_and_idle_window() {
+        FileScanScheduler.catchUp(context)
+        val catchUp = work.getWorkInfosForUniqueWork(FileScanScheduler.CATCH_UP_WORK).get().single()
+        assertTrue(catchUp.constraints.requiresCharging())
+        assertTrue(catchUp.constraints.requiresDeviceIdle())
+        assertNull("once, not periodic", catchUp.periodicityInfo)
+        assertEquals(WorkInfo.State.ENQUEUED, catchUp.state)
+        FileScanScheduler.catchUp(context)
+        assertEquals(
+            catchUp.id,
+            work
+                .getWorkInfosForUniqueWork(FileScanScheduler.CATCH_UP_WORK)
+                .get()
+                .single()
+                .id,
+        )
+        FileScanScheduler.disable(context)
+        val infos = work.getWorkInfosForUniqueWork(FileScanScheduler.CATCH_UP_WORK).get()
+        assertTrue(infos.all { it.state == WorkInfo.State.CANCELLED })
+        assertEquals(WorkInfo.State.SUCCEEDED, runWorker(FileScanMode.CATCH_UP.name))
+        assertEquals(listOf(FileScanMode.CATCH_UP), FileWorkerDouble.modes)
+        assertTrue("never in the foreground", FileWorkerDouble.foregrounds.isEmpty())
     }
 
     @Test

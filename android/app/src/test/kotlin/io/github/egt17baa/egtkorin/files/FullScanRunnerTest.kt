@@ -6,12 +6,18 @@ import android.os.ParcelFileDescriptor
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileFinding
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import io.github.egt17baa.egtkorin.ui.files.FilesGap
+import io.github.egt17baa.egtkorin.ui.files.FilesSources
+import io.github.egt17baa.egtkorin.ui.files.filesModule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -19,8 +25,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -65,6 +75,15 @@ class FullScanRunnerTest {
     @Volatile private var granted = true
     private var now = NOW
 
+    /** The analyzer's version now (decisions-7 §17); null: unreadable. */
+    private var version: Int? = VERSION
+
+    /** Files the engine cannot open (decisions-7 §17 V3, a residual kind). */
+    private val unopenable = mutableSetOf<String>()
+
+    /** The roots of the walk now (a volume away is not one). */
+    private var roots: () -> List<File> = { listOf(root) }
+
     @Before
     fun setUp() {
         root = tmp.newFolder("storage")
@@ -90,7 +109,7 @@ class FullScanRunnerTest {
 
         override suspend fun open(source: FileSource.Path): OpenedFile {
             val f = source.file
-            if (!f.isFile) throw FileNotFoundException(f.path)
+            if (!f.isFile || f.name in unopenable) throw FileNotFoundException(f.path)
             val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
             pathOf[pfd] = f
             return OpenedFile(pfd, FakeQuarantineFs.identityOf(f), f.name, null).also { open += it }
@@ -98,8 +117,12 @@ class FullScanRunnerTest {
 
         override fun identity(file: OpenedFile): FileIdentity? = FakeQuarantineFs.identityOf(pathOf.getValue(file.pfd))
 
+        /** Every file hashed (off an emulated volume, each file a pass reaches). */
+        val hashed: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
         override suspend fun hash(file: OpenedFile): FileHash {
             val f = pathOf.getValue(file.pfd)
+            hashed += f.name
             val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
             val hex = digest.joinToString("") { "%02x".format(it) }
             return FileHash(true, hex, f.length(), null, false, 0, true)
@@ -157,8 +180,6 @@ class FullScanRunnerTest {
                     restored = restored,
                     fs = FakeQuarantineFs(cutter),
                     results = results,
-                    analyzerVersion = { VERSION },
-                    hashesListAt = { LIST_AT },
                     sharedRoots = { listOf(root) },
                     clock = { now },
                     ids = { "id" },
@@ -169,7 +190,7 @@ class FullScanRunnerTest {
             settings = settingsRepo,
             access = StorageAccess { granted },
             hashesListAt = { LIST_AT },
-            analyzerVersion = { VERSION },
+            analyzerVersion = { checkNotNull(version) { "no version" } },
             clock = { now },
         )
     }
@@ -178,15 +199,26 @@ class FullScanRunnerTest {
         walker: FullScanWalker = walker(),
         listDir: (File) -> List<String>? = { it.list()?.toList() },
         batch: Int = 2,
-    ) = FullScanRunner(walker, queue(), results, restored, StorageAccess { granted }, cursor, { now }, listDir, batch)
+    ) = FullScanRunner(
+        walker,
+        queue(),
+        results,
+        restored,
+        StorageAccess { granted },
+        cursor,
+        { now },
+        listDir,
+        batch,
+        analyzerVersion = { version },
+    )
 
     private fun walker(
         maxFiles: Int = 200_000,
         maxDepth: Int = 32,
         listDir: (File) -> Array<String>? = { it.list() },
     ) = FullScanWalker(
-        { listOf(root) },
-        { FullScanRoots.excluded(listOf(root), emptyList()) },
+        { roots() },
+        { FullScanRoots.excluded(roots(), emptyList()) },
         maxDepth = maxDepth,
         maxFiles = maxFiles,
         listDir = listDir,
@@ -224,6 +256,236 @@ class FullScanRunnerTest {
     }
 
     private fun gone(rel: String) = row("${root.path}/$rel")
+
+    // --- Decisions-7 §17: a new analyzer version ---
+
+    /** The analyzer versions of the stored rows that would back a positive ([FileLimits.backsPositive]). */
+    private fun positiveVersions(): Set<Int> =
+        results.rows.value.values
+            .filter(FileLimits::backsPositive)
+            .map { it.analyzerVersion }
+            .toSet()
+
+    /**
+     * V3: after a complete full pass at the current version no row that could back a positive carries another: each
+     * was read again (complete or a declared limit alone), or forgotten with its file.
+     */
+    @Test
+    fun v3_after_a_complete_pass_at_a_new_version_no_positive_row_has_another_version() {
+        file("a.txt")
+        file("Download/b.pdf")
+        val gone = file("Music/gone.mp3")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        val apk = row("${root.path}/Download/app.apk")
+        stored(apk.copy(status = FileStatus.PARTIAL, issues = listOf(HASH_ONLY_FORMAT)))
+        File(root, "Download/app.apk").writeText("an apk")
+        assertEquals(setOf(VERSION), positiveVersions())
+
+        gone.delete()
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.analysed.clear()
+        val outcome = runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(outcome.completed)
+        assertEquals(setOf("a.txt", "Download/app.apk", "Download/b.pdf"), engine.analysed.toSet())
+        assertEquals(setOf(VERSION + 1), positiveVersions())
+        assertNull("forgotten with its file", results.rows.value[gone.path])
+    }
+
+    /**
+     * Decisions-7 §19.1 (V3 turned round): a file the walk reaches but cannot open is not silent: its old «Sin
+     * coincidencias» becomes a failure row (the existing unreadable class), so no row of the old version is left and
+     * the «analizador actualizado» gap ends; the module is held by the failure's own gap until the file opens or goes.
+     */
+    @Test
+    fun v3_an_unopenable_file_ends_as_a_failure_row_and_the_version_gap_ends() {
+        file("locked.pdf")
+        file("a.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+
+        unopenable += "locked.pdf"
+        version = VERSION + 1
+        now += HOUR_MS
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+
+        val locked = results.rows.value.getValue("${root.path}/locked.pdf")
+        assertEquals(FileVerdict.UNSCANNED, locked.verdict)
+        assertEquals(FileStatus.FAILED, locked.status)
+        assertEquals(setOf(VERSION + 1), positiveVersions())
+    }
+
+    /** Decisions-7 §19.1: a pass whose every open fails reads nothing, and the module does not protect on it. */
+    @Test
+    fun a_pass_whose_every_open_fails_holds_the_module() {
+        file("a.txt")
+        file("b/c.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertNull(moduleGap())
+
+        unopenable += listOf("a.txt", "c.txt")
+        now += HOUR_MS
+        runBlocking { runner().run(FullScanKind.WEEKLY) }
+
+        assertTrue(results.rows.value.values.all { it.status == FileStatus.FAILED })
+        assertEquals(FilesGap.SOME_UNANALYSED, moduleGap())
+    }
+
+    /** The file module's analysis gap over the stored rows and the cursor now (the checks' clocks aside). */
+    private fun moduleGap(): FilesGap? =
+        runBlocking {
+            val sources =
+                FilesSources(
+                    settings = flowOf(Settings(filesEnabled = true)),
+                    access = flowOf(true),
+                    cursor = flowOf(cursor.value),
+                    rows = flowOf(results.rows.value.values.toList()),
+                    hashListAt = flowOf(LIST_AT),
+                    analyzerVersion = flowOf(version),
+                    canPost = { true },
+                    clock = flowOf(null),
+                )
+            val state =
+                filesModule(sources, emptyFlow()) { _, _ -> }
+                    .first { !it.listPending && it.settingRead && it.initialFullDone }
+            state.gap.takeUnless { it == FilesGap.WEEKLY_OVERDUE || it == FilesGap.PERIODIC_OVERDUE }
+        }
+
+    /** V4: a complete pass that ran wholly at one version records it; one that did not, or was cut, does not. */
+    @Test
+    fun v4_only_a_complete_pass_wholly_at_one_version_records_that_version() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+
+        // The app updated half way through a pass: that pass does not record the new version.
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.during["a.txt"] = { version = VERSION + 2 }
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+        engine.during.clear()
+
+        // A pass cut by a cap records nothing either.
+        now += HOUR_MS
+        assertFalse(runBlocking { runner(walker(maxFiles = 1)).run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(VERSION, cursor.value.completeVersion)
+
+        // A version that cannot be read is recorded as nothing.
+        version = null
+        now += HOUR_MS
+        runBlocking { runner().run(FullScanKind.WEEKLY) }
+        assertEquals(VERSION, cursor.value.completeVersion)
+    }
+
+    /**
+     * V4: while a row that would back a positive is of another version, and no complete pass ran at the current one,
+     * the full pass is brought forward; V5: once it ran, a second pass at the same version reads nothing on account
+     * of the version, and nothing is brought forward again (no loop), even with a residual row left.
+     */
+    @Test
+    fun v4_the_pass_is_brought_forward_until_a_complete_pass_at_the_current_version_and_v5_no_loop() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertFalse("nothing old", FullScanCatchUp.due(cursor.value, VERSION, oldPositives = false))
+        // Re-review-2 m-4 (M16): nothing old, no pass brought forward, even with no pass known at this version.
+        assertFalse("nothing old, no pass known", FullScanCatchUp.due(FullScanCursor(), VERSION, oldPositives = false))
+
+        version = VERSION + 1
+        assertTrue("brought forward", FullScanCatchUp.due(cursor.value, version, oldPositives = true))
+        assertFalse("unknown version", FullScanCatchUp.due(cursor.value, null, oldPositives = true))
+
+        now += HOUR_MS
+        engine.analysed.clear()
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals(2, engine.analysed.size)
+        assertFalse("not again", FullScanCatchUp.due(cursor.value, version, oldPositives = true))
+
+        now += HOUR_MS
+        engine.analysed.clear()
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        assertEquals("V5: nothing read again", emptyList<String>(), engine.analysed.toList())
+    }
+
+    // --- Re-review-2 m-3 and m-4: the brought-forward pass as the app runs it ---
+
+    private var enqueued = 0
+    private var filesOn = true
+
+    private fun catchUp(runner: FullScanRunner = runner()) =
+        FullScanCatchUpRun(runner, results, cursor, { version }, { filesOn }, { enqueued++ })
+
+    /** Two files read at [VERSION], then the app updated: their rows would back a positive at another version. */
+    private fun updated() {
+        file("a.txt")
+        file("b.txt")
+        assertTrue(runBlocking { runner().run(FullScanKind.WEEKLY) }.completed)
+        version = VERSION + 1
+        now += HOUR_MS
+        engine.analysed.clear()
+    }
+
+    /** m-4: the 15-minute check brings the pass forward only while it is due, with the module on and a version. */
+    @Test
+    fun the_periodic_check_brings_the_pass_forward_only_while_it_is_due() {
+        updated()
+        filesOn = false
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("module off", 0, enqueued)
+        filesOn = true
+        version = null
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("version unknown", 0, enqueued)
+        version = VERSION + 1
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals(1, enqueued)
+
+        assertTrue(runBlocking { catchUp().run() })
+        assertEquals(2, engine.analysed.size)
+        runBlocking { catchUp().afterPeriodicCheck() }
+        assertEquals("not again", 1, enqueued)
+        assertTrue("nothing due: finished, no pass", runBlocking { catchUp().run() })
+        assertEquals(2, engine.analysed.size)
+    }
+
+    /** m-3: a pass that cannot complete (a cap) at the current version is not brought forward at every window. */
+    @Test
+    fun a_pass_cut_by_a_cap_at_the_current_version_is_not_brought_forward_again() {
+        updated()
+        assertFalse(runBlocking { runner(walker(maxFiles = 1)).run(FullScanKind.WEEKLY) }.completed)
+        assertEquals("a row past the cap is still old", setOf(VERSION, VERSION + 1), positiveVersions())
+
+        runBlocking { catchUp(runner(walker(maxFiles = 1))).afterPeriodicCheck() }
+
+        assertEquals(0, enqueued)
+    }
+
+    /** m-3: a brought-forward run that waited for the weekly pass's lock runs no second pass once that one ended. */
+    @Test
+    fun a_catch_up_that_waited_for_the_weekly_pass_runs_no_second_pass() {
+        updated()
+        engine.hashed.clear()
+        val shared = runner()
+        val inPass = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        engine.during["a.txt"] = {
+            inPass.complete(Unit)
+            runBlocking { go.await() }
+        }
+        runBlocking {
+            val weekly = async(Dispatchers.IO) { shared.run(FullScanKind.WEEKLY) }
+            inPass.await()
+            val early = async(Dispatchers.IO) { catchUp(shared).run() }
+            delay(200)
+            go.complete(Unit)
+            assertTrue(weekly.await().completed)
+            assertTrue(early.await())
+        }
+        assertEquals("one pass", listOf("a.txt", "b.txt"), engine.analysed.toList())
+        assertEquals("one walk", listOf("a.txt", "b.txt"), engine.hashed.toList())
+    }
 
     // --- Tests ---
 
@@ -509,7 +771,8 @@ class FullScanRunnerTest {
             assertEquals(FullScanCursor(), store.read())
             val c =
                 FullScanCursor(NOW, "${root.path}/a.txt", 3, 1, NOW - 1, 2, NOW - 2, truncated = true)
-                    .copy(lastCompleteMs = NOW - 3)
+                    .copy(lastCompleteMs = NOW - 3, passVersion = VERSION + 1, completeVersion = VERSION)
+                    .copy(endedVersion = VERSION + 2)
             store.write(c.copy(unlisted = true))
             assertTrue(store.read().unlisted)
             store.write(c)

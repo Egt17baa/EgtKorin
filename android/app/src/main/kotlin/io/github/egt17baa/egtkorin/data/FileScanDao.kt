@@ -9,6 +9,7 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+@Suppress("TooManyFunctions") // One query per question the file module asks of its rows.
 interface FileScanDao {
     @Query("SELECT * FROM file_scan_results ORDER BY path")
     fun observeAll(): Flow<List<FileScanResultEntity>>
@@ -45,6 +46,13 @@ interface FileScanDao {
             "AND (hashesListAtUnix IS NULL OR hashesListAtUnix != :at)",
     )
     suspend fun notComparedWith(at: Long): List<FileScanResultEntity>
+
+    /**
+     * The rows with no match analysed by another analyzer version than [version] (decisions-7 §17 V4): those of them
+     * that would back a positive bring the full pass forward. A row with no analyzer (-1) is listed too.
+     */
+    @Query("SELECT * FROM file_scan_results WHERE verdict = 'NO_MATCH' AND analyzerVersion != :version")
+    suspend fun noMatchOfOtherVersion(version: Int): List<FileScanResultEntity>
 
     /**
      * Records that [path]'s stored hash [sha256] was compared with the list of [at] and is not in it; only while the

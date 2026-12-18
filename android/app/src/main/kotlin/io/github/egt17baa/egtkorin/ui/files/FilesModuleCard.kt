@@ -301,7 +301,7 @@ private fun fullScanLines(files: FilesModuleState): List<String> =
                 val found = files.lastFullFound ?: 0
                 when {
                     found > 0 -> add(stringResource(R.string.files_full_last_found, found))
-                    !files.fullIncomplete -> add(stringResource(R.string.files_verdict_no_match))
+                    files.fullNoMatchShown -> add(stringResource(R.string.files_verdict_no_match))
                 }
             }
 

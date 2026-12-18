@@ -72,19 +72,18 @@ class QuarantineTest {
         qdir = File(tmp.root, "nobackup$round/quarantine")
     }
 
-    private fun quarantine() =
+    private fun quarantine(onRestored: (String) -> Unit = {}) =
         Quarantine(
             dir = qdir,
             dao = dao,
             restored = restored,
             fs = fs,
             results = results,
-            analyzerVersion = { ANALYZER_VERSION },
-            hashesListAt = { LIST_AT },
             sharedRoots = { listOf(shared) },
             clock = { NOW },
             ids = { "id${++nextId}" },
             restoredSuffix = { "restaurado" },
+            onRestored = onRestored,
         )
 
     private fun file(
@@ -584,6 +583,7 @@ class QuarantineTest {
             assertNull(restored.get(f.path)!!.dev)
         }
 
+    /** Decisions-7 §16.1: a restore writes only what it knows, and asks for one read of the file at commit. */
     @Test
     fun `restore_writes_row_with_restored_stamp_and_mark`() =
         runBlocking {
@@ -594,19 +594,23 @@ class QuarantineTest {
             val riskMove = movePath(risk, reason = QuarantineReason.RISK_BY_USER, findings = findings)
             val riskId = (riskMove as MoveResult.Moved).id
 
-            quarantine().restore(matchId)
-            quarantine().restore(riskId)
+            val offers = mutableListOf<String>()
+            quarantine(onRestored = { offers += it }).restore(matchId)
+            quarantine(onRestored = { offers += it }).restore(riskId)
+            assertEquals("each restore asks for one read", listOf(match.path, risk.path), offers)
 
             val m = results.get(match.path)!!
             val stamp = FakeQuarantineFs.identityOf(match)!!
             assertEquals(FileVerdict.KNOWN_MALWARE, m.verdict)
-            assertEquals(FileStatus.COMPLETE, m.status)
+            assertEquals("not analysed: the restore does not know", FileStatus.HASHED, m.status)
             assertEquals(stamp.size, m.size)
             assertEquals(stamp.mtimeMs, m.mtimeMs)
             assertNull("read again once: never skipped by the stamp of a file just written", m.ctimeNs)
             assertEquals(sha(CONTENT), m.sha256)
-            assertEquals(ANALYZER_VERSION, m.analyzerVersion)
-            assertEquals(LIST_AT, m.hashesListAtUnix)
+            assertEquals("no analyzer claimed", FileScanRules.NO_ANALYZER, m.analyzerVersion)
+            assertNull("no list claimed", m.hashesListAtUnix)
+            assertEquals(0, m.entries)
+            assertTrue(FileScanRules.unread(m))
             assertEquals(NOW, m.scannedAtMs)
             assertNull(m.moveFailure)
             assertEquals("NOT_MOVED", m.alertedKind)
@@ -616,6 +620,9 @@ class QuarantineTest {
             assertEquals(findings, r.findings)
             assertEquals(FakeQuarantineFs.identityOf(risk)!!.size, r.size)
             assertEquals("RISK", r.alertedKind)
+            assertEquals(FileStatus.HASHED, r.status)
+            assertNull(r.hashesListAtUnix)
+            assertTrue(FileScanRules.unread(r))
         }
 
     @Test
@@ -965,8 +972,6 @@ class QuarantineTest {
 
     private companion object {
         const val CONTENT = "X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*"
-        const val ANALYZER_VERSION = 7
-        const val LIST_AT = 1_234L
         const val NOW = 5_000L
         const val SPACE_MARGIN = 16L * 1024 * 1024
 

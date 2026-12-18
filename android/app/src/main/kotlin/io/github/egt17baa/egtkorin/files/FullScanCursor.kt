@@ -41,6 +41,19 @@ data class FullScanCursor(
     val truncated: Boolean = false,
     val unlisted: Boolean = false,
     val lastCompleteMs: Long? = null,
+    /** The analyzer version when the pass in progress started (decisions-7 §17 V4); null: none, or unreadable. */
+    val passVersion: Int? = null,
+    /**
+     * The analyzer version of the last complete pass that ran wholly at one version ([passVersion] at its start and at
+     * its end): every file it reached was read at it or found unchanged at it (decisions-7 §17 V3, V4). Null: none
+     * known (not stored before this key existed).
+     */
+    val completeVersion: Int? = null,
+    /**
+     * The analyzer version of the last pass that reached the end of its walk wholly at one version, complete or cut by
+     * a cap or an unlisted folder (re-review-2 m-3): no later pass at that version could do more. Null: none known.
+     */
+    val endedVersion: Int? = null,
 )
 
 interface FullScanCursorStore {
@@ -78,6 +91,9 @@ class DataStoreFullScanCursor(
         val TRUNCATED = booleanPreferencesKey("truncated")
         val UNLISTED = booleanPreferencesKey("unlisted")
         val LAST_COMPLETE_MS = longPreferencesKey("last_complete_ms")
+        val PASS_VERSION = intPreferencesKey("pass_version")
+        val COMPLETE_VERSION = intPreferencesKey("complete_version")
+        val ENDED_VERSION = intPreferencesKey("ended_version")
 
         fun read(prefs: Preferences) =
             FullScanCursor(
@@ -91,6 +107,9 @@ class DataStoreFullScanCursor(
                 truncated = prefs[TRUNCATED] ?: false,
                 unlisted = prefs[UNLISTED] ?: false,
                 lastCompleteMs = prefs[LAST_COMPLETE_MS],
+                passVersion = prefs[PASS_VERSION],
+                completeVersion = prefs[COMPLETE_VERSION],
+                endedVersion = prefs[ENDED_VERSION],
             )
 
         fun write(
@@ -107,6 +126,9 @@ class DataStoreFullScanCursor(
             prefs[TRUNCATED] = c.truncated
             prefs[UNLISTED] = c.unlisted
             prefs.put(LAST_COMPLETE_MS, c.lastCompleteMs)
+            prefs.put(PASS_VERSION, c.passVersion)
+            prefs.put(COMPLETE_VERSION, c.completeVersion)
+            prefs.put(ENDED_VERSION, c.endedVersion)
         }
 
         fun <T> MutablePreferences.put(

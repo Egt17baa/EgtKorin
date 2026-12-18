@@ -2,9 +2,11 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +64,8 @@ class FullScanRunner(
     private val clock: () -> Long,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val batch: Int = BATCH,
+    /** The analyzer's version now (decisions-7 §17 V4); null: unreadable. */
+    private val analyzerVersion: () -> Int? = { null },
 ) {
     private val lock = Mutex()
     private val examinedState = MutableStateFlow(0)
@@ -71,6 +75,15 @@ class FullScanRunner(
 
     suspend fun run(kind: FullScanKind): FullScanOutcome = lock.withLock { pass(kind) }
 
+    /**
+     * A run only if [start] holds for the cursor read **under the lock** (re-review-2 m-3): a run that waited for
+     * another one to end decides on what that one left, never on what it read before. Null: not run.
+     */
+    suspend fun runWhen(
+        kind: FullScanKind,
+        start: suspend (FullScanCursor) -> Boolean,
+    ): FullScanOutcome? = lock.withLock { if (start(cursor.read())) pass(kind) else null }
+
     private suspend fun pass(kind: FullScanKind): FullScanOutcome {
         val began = clock()
         if (!Absence.granted(access)) return FullScanOutcome(0, 0, 0, false, false, 0.0)
@@ -79,7 +92,12 @@ class FullScanRunner(
             val done = c
             c =
                 FullScanCursor(began, null, 0, 0, done.lastDoneMs, done.lastFound, done.initialDoneMs)
-                    .copy(lastCompleteMs = done.lastCompleteMs)
+                    .copy(
+                        lastCompleteMs = done.lastCompleteMs,
+                        passVersion = readVersion(),
+                        completeVersion = done.completeVersion,
+                        endedVersion = done.endedVersion,
+                    )
             cursor.write(c)
         }
         examinedState.value = c.examined
@@ -107,6 +125,8 @@ class FullScanRunner(
                     // Review I-2: only a pass that went through everything backs the weekly freshness; review N3: as
                     // fresh as its start (a pass resumed over days covered its first part days ago).
                     lastCompleteMs = if (complete) c.passStartedMs ?: now else c.lastCompleteMs,
+                    completeVersion = completeVersion(c, complete),
+                    endedVersion = endedVersion(c),
                 )
         }
         cursor.write(c)
@@ -188,6 +208,27 @@ class FullScanRunner(
         return forgotten
     }
 
+    /** Decisions-7 §17 V4: only a complete pass that ran wholly at one (known) version vouches for that version. */
+    private fun completeVersion(
+        c: FullScanCursor,
+        complete: Boolean,
+    ): Int? = c.passVersion.takeIf { complete && it != null && it == readVersion() } ?: c.completeVersion
+
+    /** Re-review-2 m-3: a pass that reached its walk's end wholly at one (known) version, complete or not. */
+    private fun endedVersion(c: FullScanCursor): Int? {
+        val now = readVersion()
+        return if (c.passVersion != null && c.passVersion == now) c.passVersion else c.endedVersion
+    }
+
+    @Suppress("TooGenericExceptionCaught") // A native call: whatever it throws is an unknown version.
+    private fun readVersion(): Int? =
+        try {
+            analyzerVersion()
+        } catch (e: Exception) {
+            safeLog("full scan: analyzer version unreadable", e)
+            null
+        }
+
     private fun speed(
         files: Int,
         ms: Long,
@@ -197,5 +238,70 @@ class FullScanRunner(
         /** Paths per call of the queue: its lock is let go between batches, so the watch's files are not held up. */
         const val BATCH = 256
         const val MS_PER_SECOND = 1_000.0
+    }
+}
+
+/**
+ * Decisions-7 §17 V4: whether the full pass is brought forward to the next charging-and-idle window, instead of
+ * waiting for the weekly one.
+ */
+object FullScanCatchUp {
+    /**
+     * Due while a stored row that would back a positive is of another version ([oldPositives]) and no pass reached the
+     * end of its walk wholly at the [current] version ([FullScanCursor.endedVersion]: complete, or cut by a cap or an
+     * unlisted folder, re-review-2 m-3). Never with the version unknown (no pass can read at it), and never again once
+     * such a pass ran (V5): what it could not refresh (past a cap, on a volume that is away) keeps the gap shown and
+     * waits for the weekly pass, not a pass at every window.
+     */
+    fun due(
+        cursor: FullScanCursor,
+        current: Int?,
+        oldPositives: Boolean,
+    ): Boolean = current != null && oldPositives && cursor.endedVersion != current
+
+    /** Whether a stored row that would back a positive ([FileLimits.backsPositive]) is of another version. */
+    suspend fun oldPositives(
+        results: FileScanDao,
+        current: Int,
+    ): Boolean = results.noMatchOfOtherVersion(current).any(FileLimits::backsPositive)
+}
+
+/**
+ * Decisions-7 §17 V4, as the app runs it: after every 15-minute check ([afterPeriodicCheck]) the full pass is brought
+ * forward ([enqueue], `files-catch-up`) while [FullScanCatchUp.due]; the brought-forward work ([run]) runs a pass only
+ * while it is still due, or goes on with one in progress. With the module off or without access, nothing.
+ */
+@Suppress("LongParameterList") // The app's collaborators, each replaced by the tests.
+class FullScanCatchUpRun(
+    private val runner: FullScanRunner,
+    private val results: FileScanDao,
+    private val cursor: FullScanCursorStore,
+    private val version: () -> Int?,
+    private val filesOn: suspend () -> Boolean,
+    private val enqueue: () -> Unit,
+) {
+    /** A failure leaves the decision to the next check. */
+    @Suppress("TooGenericExceptionCaught") // A read that fails leaves the decision to the next check.
+    suspend fun afterPeriodicCheck() {
+        try {
+            if (filesOn() && due(cursor.read())) enqueue()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            safeLog("files: catch-up decision failed", e)
+        }
+    }
+
+    /** True when finished (as [FileScanWorker] reads it): the pass ended, nothing was due, or the module is off. */
+    suspend fun run(): Boolean {
+        if (!filesOn()) return true
+        // Decided under the runner's lock: after a weekly pass that just ended, nothing is due any more.
+        runner.runWhen(FullScanKind.WEEKLY) { c -> c.passStartedMs != null || due(c) }
+        return cursor.read().passStartedMs == null || !filesOn()
+    }
+
+    private suspend fun due(c: FullScanCursor): Boolean {
+        val current = version() ?: return false
+        return FullScanCatchUp.due(c, current, FullScanCatchUp.oldPositives(results, current))
     }
 }

@@ -87,8 +87,6 @@ class PickedScansTest {
             restored = restored,
             fs = fs,
             results = results,
-            analyzerVersion = { 1 },
-            hashesListAt = { 1L },
             sharedRoots = { listOf(tmp.root) },
             clock = { 1_000L },
             ids = { "id${++nextId}" },
