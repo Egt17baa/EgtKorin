@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""The oracle of director decisions-7 §25.4 (close item R16): for every file of a case, its size and SHA-256 on the
+lower file system (`/data/media/0`, read by the host through `adb root`) against the FUSE view (`/sdcard`, read by
+the shell) and, unless the case is the control, against EgtKorin's row (COMPLETE, the lower size and hash).
+
+Inputs (each read as data, never run; paths relative to the storage root):
+- `--lower`, `--fuse`: lines `<size> <sha256> <path>`;
+- `--rows`: lines `row <status> <size> <sha256|-> <path>` (LookOracleTest's dump of `file_scan_results`);
+- `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE, §25.5.1).
+
+Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`.
+A file is **stuck** when the FUSE view differs from the lower bytes; **missing** when FUSE does not list it.
+"""
+import argparse
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SHOWN = 5
+_LISTING = re.compile(r"^(\d+) ([0-9a-f]{64}) (.+)$")
+_ROW = re.compile(r"^row (\S+) (-?\d+) ([0-9a-f]{64}|-) (.+)$")
+_EVENT = re.compile(r"^ev (.+) ([A-Z](?:,[A-Z])*)$")
+
+
+def listing(text):
+    """`<size> <sha256> <path>` lines into {path: (size, sha)}; other lines are passed over."""
+    out = {}
+    for raw in text.splitlines():
+        m = _LISTING.match(raw.rstrip("\r"))
+        if m:
+            out[m.group(3)] = (int(m.group(1)), m.group(2))
+    return out
+
+
+def rows(text):
+    """`row <status> <size> <sha|-> <path>` lines into {path: (status, size, sha or None)}."""
+    out = {}
+    for raw in text.splitlines():
+        m = _ROW.match(raw.rstrip("\r"))
+        if m:
+            sha = None if m.group(3) == "-" else m.group(3)
+            out[m.group(4)] = (m.group(1), int(m.group(2)), sha)
+    return out
+
+
+def events(text):
+    """`ev <path> <C,M,W>` lines into {path: [kinds]}."""
+    out = {}
+    for raw in text.splitlines():
+        m = _EVENT.match(raw.rstrip("\r"))
+        if m:
+            out[m.group(1)] = m.group(2).split(",")
+    return out
+
+
+@dataclass
+class Result:
+    files: int
+    stuck: list = field(default_factory=list)
+    row_diff: list = field(default_factory=list)
+    missing: list = field(default_factory=list)
+    stuck_modify: int = 0
+    stuck_no_modify: int = 0
+    stuck_no_events: int = 0
+    lower: dict = field(default_factory=dict)
+    fuse: dict = field(default_factory=dict)
+
+    @property
+    def green(self):
+        return self.files > 0 and not (self.stuck or self.row_diff or self.missing)
+
+
+def compare(lower, fuse, row_map, event_map, want_rows):
+    """Every file of [lower] against [fuse] and, when [want_rows], against its row in [row_map]."""
+    r = Result(files=len(lower), lower=lower, fuse=fuse)
+    for path in sorted(lower):
+        want = lower[path]
+        seen = fuse.get(path)
+        if seen is None:
+            r.missing.append(path)
+        elif seen != want:
+            r.stuck.append(path)
+            kinds = event_map.get(path)
+            if kinds is None:
+                r.stuck_no_events += 1
+            elif "M" in kinds and "W" in kinds and kinds.index("M") < kinds.index("W"):
+                r.stuck_modify += 1
+            else:
+                r.stuck_no_modify += 1
+        if want_rows:
+            row = row_map.get(path)
+            if row is None or row != ("COMPLETE", want[0], want[1]):
+                r.row_diff.append(path)
+    return r
+
+
+def line(case, config, r):
+    """The case's one summary line (the matrix keeps it)."""
+    def sizes(path):
+        return f"{path}:{r.fuse.get(path, (None,))[0]}/{r.lower[path][0]}"
+
+    parts = [
+        f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} row_diff={len(r.row_diff)} "
+        f"missing={len(r.missing)}",
+        f"stuck_modify={r.stuck_modify} stuck_no_modify={r.stuck_no_modify} stuck_no_events={r.stuck_no_events}",
+        f"verdict={'green' if r.green else 'red'}",
+    ]
+    if r.stuck:
+        parts.append("stuck_first=" + ",".join(sizes(p) for p in r.stuck[:SHOWN]))
+    if r.row_diff:
+        parts.append("row_diff_first=" + ",".join(r.row_diff[:SHOWN]))
+    if r.missing:
+        parts.append("missing_first=" + ",".join(r.missing[:SHOWN]))
+    return " ".join(parts)
+
+
+def _read(path):
+    return Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--case", required=True)
+    p.add_argument("--config", default="both")
+    p.add_argument("--lower", required=True)
+    p.add_argument("--fuse", required=True)
+    p.add_argument("--rows")
+    p.add_argument("--events")
+    a = p.parse_args(argv)
+    r = compare(
+        listing(_read(a.lower)),
+        listing(_read(a.fuse)),
+        rows(_read(a.rows)),
+        events(_read(a.events)),
+        want_rows=a.rows is not None,
+    )
+    print(line(a.case, a.config, r))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
