@@ -35,6 +35,9 @@ class RecoveryScanTest {
     private val unreadable = mutableSetOf<File>()
     private val unstampable = mutableSetOf<File>()
     private val entries = mutableMapOf<File, EntryType>()
+
+    /** Names a folder's listing returns besides its real entries. */
+    private val extraNames = mutableMapOf<File, List<String>>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
@@ -54,7 +57,7 @@ class RecoveryScanTest {
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
             stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
-            listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
+            listDir = { d -> if (d in unreadable) null else d.list()?.toList()?.plus(extraNames[d].orEmpty()) },
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
             entry = { f -> entries[f] ?: FileStamps.entry(f) },
@@ -314,6 +317,22 @@ class RecoveryScanTest {
         val sub = file("sub/inner.apk").parentFile!!
         entries[sub] = EntryType.UNKNOWN
         assertEquals("a folder of unknown type", 1, run().unread)
+    }
+
+    /**
+     * Rereview I-1, decisions-7 §24.1: an entry whose type read fails for real (not through the injected type): its
+     * `lstat` fails with ENOTDIR (a child of a regular file), so it is unknown, never gone: unread.
+     */
+    @Test
+    fun an_entry_whose_lstat_really_fails_is_unread() {
+        val regular = file("plain.apk")
+        assertEquals(0, run().unread)
+
+        extraNames[download] = listOf("plain.apk/child")
+        val result = run()
+
+        assertEquals("an entry whose lstat fails is unread", 1, result.unread)
+        assertEquals(EntryType.UNKNOWN, FileStamps.entry(File(regular, "child")))
     }
 
     @Test

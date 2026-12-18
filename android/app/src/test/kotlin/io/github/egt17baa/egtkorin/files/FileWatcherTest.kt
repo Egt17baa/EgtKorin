@@ -274,6 +274,48 @@ class FileWatcherTest {
     }
 
     /**
+     * Rereview I-1 (N10): a subfolder of a folder moved in whose `stat` fails at hand-on is neither watched nor listed,
+     * and none of its files is handed on; read without following a link it is a folder, so that is a loss.
+     */
+    @Test
+    fun a_moved_in_subfolder_that_does_not_stat_is_a_loss() {
+        val offered = mutableListOf<File>()
+        var overflows = 0
+        val moved = File(download, "Telegram")
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                { offered += it },
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                listDir = { d ->
+                    d.listFiles()?.map { f ->
+                        if (f.name != "sub") {
+                            f
+                        } else {
+                            // Its `stat` fails: neither a file nor a folder to this process.
+                            object : File(f.path) {
+                                override fun isFile() = false
+
+                                override fun isDirectory() = false
+                            }
+                        }
+                    }
+                },
+            )
+        w.start()
+        moved.mkdir()
+        File(moved, "sub").mkdir()
+        File(moved, "sub/inside.pdf").writeText("pdf")
+
+        event(download, FileObserver.MOVED_TO, "Telegram")
+
+        assertTrue("$offered", offered.isEmpty())
+        assertEquals("a loss is recorded", 1, overflows)
+    }
+
+    /**
      * Audit D-2 (c): a folder moved in is listed off the observers' shared thread (handed to [FileWatcher]'s
      * `handOff`), and at most [FileWatcher.MAX_HAND_ON] of its files are handed on; the rest are left to a recovery.
      */

@@ -164,6 +164,9 @@ class DebouncerTest {
             val link = File(dir, "link")
             java.nio.file.Files.createSymbolicLink(link.toPath(), f.toPath())
             assertEquals(EntryType.LINK, FileStamps.entry(link))
+            // Rereview I-1 (N8): an `lstat` that fails with anything but «no such file» (here ENOTDIR, real I/O) is
+            // unknown, never gone.
+            assertEquals(EntryType.UNKNOWN, FileStamps.entry(File(f, "child")))
             val fifo = File(dir, "fifo")
             if (ProcessBuilder("mkfifo", fifo.path).start().waitFor() == 0) {
                 assertEquals(EntryType.OTHER, FileStamps.entry(fifo))
