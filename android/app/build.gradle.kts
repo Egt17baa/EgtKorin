@@ -307,6 +307,7 @@ val listsRepo = "Egt17baa/EgtKorin"
 val listsPublicKey: File = rootDir.resolve("../data/keys/lists.pub").canonicalFile
 val listsSnapshotLock: File = rootDir.resolve("lists-snapshot.lock")
 val fetchSnapshotScript: File = rootDir.resolve("../scripts/fetch_snapshot.py").canonicalFile
+val strictJsonScript: File = rootDir.resolve("../scripts/strict_json.py").canonicalFile
 val korinCli: File = coreDir.resolve("target/release/korin")
 
 abstract class FetchListsSnapshot : DefaultTask() {
@@ -336,6 +337,11 @@ abstract class FetchListsSnapshot : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val script: RegularFileProperty
+
+    /** Imported by the script (its manifest reader): a change to it alone re-runs the task too. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val strictJson: RegularFileProperty
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -410,6 +416,7 @@ val fetchListsSnapshot =
         lock.set(listsSnapshotLock)
         publicKey.set(listsPublicKey)
         script.set(fetchSnapshotScript)
+        strictJson.set(strictJsonScript)
         korin.set(layout.file(buildKorinCli.map { korinCli }))
         dependsOn(buildKorinCli)
         outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))
