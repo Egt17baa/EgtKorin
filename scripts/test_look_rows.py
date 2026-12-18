@@ -653,6 +653,32 @@ class NonUtf8LeftoverTest(unittest.TestCase):
         self.assertNotIn("/data/media/0/Download/egtkorin-nonutf8-*", calls)
 
 
+class LookAssertOrderTest(unittest.TestCase):
+    """Director decisions-7 §38.5.2 (run 1ea358e: the droppers asserted before they dumped, so their rows files were
+    empty and the oracle read `row_diff=1`): in LookOracleTest no case asserts before its rows are dumped. A case's
+    failures go through `expect` and are asserted by `case()` after its end; only the frame (`case`, `startWatch`,
+    `call`, `arm`) and `isdir` (which writes no rows) assert directly; `dumpRows` settles first."""
+
+    ALLOWED = {"case", "startWatch", "call", "arm", "isdir"}
+
+    def _src(self):
+        root = Path(__file__).resolve().parent.parent
+        return (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+
+    def test_only_the_frame_asserts(self):
+        import re
+        parts = re.split(r"\n    (?:private )?fun (\w+)", self._src())
+        asserting = {name for name, body in zip(parts[1::2], parts[2::2])
+                     if re.search(r"\bassert(?:True|Equals|NotNull|False)\(", body)}
+        self.assertEqual(set(), asserting - self.ALLOWED)
+
+    def test_rows_are_dumped_after_a_settle(self):
+        import re
+        body = re.search(r"private fun dumpRows\(relative: String\)[^{]*\{\n(.*?)\n    }", self._src(), re.S).group(1)
+        self.assertEqual("if (!settled) settle()", body.strip().splitlines()[0].strip())
+
+
 class MediaSamplesTest(unittest.TestCase):
     """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
     DownloadManager, which judge little). Counted from LookOracleTest's own constants."""

@@ -84,6 +84,12 @@ class LookOracleTest {
     private var moduleTurnedOn = false
     private val args = InstrumentationRegistry.getArguments()
 
+    /** §38 item 1: the case's failures, asserted only once its rows are dumped (after a settle) and its end logged. */
+    private val failures = mutableListOf<String>()
+
+    /** Whether [settle] ran in this case: [dumpRows] settles first otherwise. */
+    private var settled = false
+
     @After
     fun tearDown() {
         try {
@@ -410,9 +416,9 @@ class LookOracleTest {
                         "move_failure=${row?.moveFailure} alerted=${row?.alertedKind} " +
                         "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
                 )
+                expect(seenMs >= 0) { "T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms" }
+                expect(outcomeMs >= 0) { "T3: EICAR kept open neither quarantined nor detected and alerted" }
                 dumpRows(relative)
-                assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
-                assertTrue("T3: EICAR kept open neither quarantined nor detected and alerted", outcomeMs >= 0)
             } finally {
                 call("release", held)
             }
@@ -465,7 +471,10 @@ class LookOracleTest {
             }
         }
 
-    /** Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it and asserts. */
+    /**
+     * Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it, and its failure is
+     * asserted at the case's end (§38 item 1: after its rows are dumped).
+     */
     private fun dropperOutcome(
         key: String,
         path: String,
@@ -483,7 +492,7 @@ class LookOracleTest {
                 "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
                 "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
         )
-        assertTrue("$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms", outcomeMs >= 0)
+        expect(outcomeMs >= 0) { "$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms" }
     }
 
     /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with the alert posted. */
@@ -737,7 +746,11 @@ class LookOracleTest {
 
     // ---- the cases' frame ----
 
-    /** Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`. */
+    /**
+     * Runs [body] for [name] when CI names it, with the watch as configured, on a new folder under `Download`. The
+     * failures [expect] collected are asserted last, after the case's rows were dumped and its premise counter and end
+     * logged (§38 item 1).
+     */
     private fun case(
         name: String,
         body: (String) -> Unit,
@@ -755,6 +768,15 @@ class LookOracleTest {
         val broken = LookGate.process.premiseBrokenUnder(File(storage, relative).path)
         log("rt8 look premise case=$name broken=$broken")
         log("rt8 look end case=$name")
+        assertTrue("$name: ${failures.joinToString("; ")}", failures.isEmpty())
+    }
+
+    /** Records a failure of the case unless [ok]; asserted at the case's end, once its rows are dumped. */
+    private fun expect(
+        ok: Boolean,
+        message: () -> String,
+    ) {
+        if (!ok) failures += message().also { log("rt8 look failed $it") }
     }
 
     private fun startWatch(config: String) {
@@ -781,6 +803,7 @@ class LookOracleTest {
      * check is run here first, twice (the first may list while the last files are still within X).
      */
     private fun settle() {
+        settled = true
         if (args.getString(TRIGGERS_ARGUMENT) == TRIGGERS_WALKS) {
             repeat(2) {
                 SystemClock.sleep(LookGate.X_MS * 2)
@@ -811,8 +834,12 @@ class LookOracleTest {
         )
     }
 
-    /** [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written. */
+    /**
+     * [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written.
+     * Settles first if the case has not (§38 item 1: rows dumped after a settle).
+     */
     private fun dumpRows(relative: String): List<FileScanResultEntity> {
+        if (!settled) settle()
         val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path) }
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         File(out, "rows.txt").writeText(
@@ -931,7 +958,10 @@ class LookOracleTest {
         }
     }
 
-    /** Until every download of [ids] ended (at most [DOWNLOAD_BOUND_MS]); fails unless all succeeded. */
+    /**
+     * Until every download of [ids] ended (at most [DOWNLOAD_BOUND_MS]); unless all succeeded, the case fails at its
+     * end (§38 item 1: its rows and the oracle still run).
+     */
     private fun awaitDownloads(
         ids: List<Long>,
         what: String,
@@ -945,7 +975,7 @@ class LookOracleTest {
         }
         val ok = status.values.count { it == DownloadManager.STATUS_SUCCESSFUL }
         log("rt8 look downloads_ended what=$what n=${ids.size} ok=$ok")
-        assertEquals("$what: downloads that succeeded", ids.size, ok)
+        expect(ok == ids.size) { "$what: downloads that succeeded: $ok of ${ids.size}" }
     }
 
     private companion object {
