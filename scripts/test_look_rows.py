@@ -194,6 +194,23 @@ class TableTest(unittest.TestCase):
         self.assertIn('look_rows.py" "$look_file"', script)
 
 
+class BudgetTest(unittest.TestCase):
+    """Review m-8: the look phase has a wall-clock budget; a case past it logs `verdict=not_run reason=budget` (its row
+    fails) instead of the job being killed by its timeout, which would upload no artifact."""
+
+    def test_a_case_past_the_budget_fails_as_not_run(self):
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   "look case=writers config=both verdict=not_run reason=budget")
+        r = verdicts(text)["t2"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("budget", r.reason)
+
+    def test_the_script_guards_every_look_run_with_the_budget(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("LOOK_BUDGET_S", script)
+        self.assertEqual(2, script.count("verdict=not_run reason=budget\" | tee -a"))
+
+
 class MainTest(unittest.TestCase):
     def test_main_prints_one_line_per_row(self):
         import io

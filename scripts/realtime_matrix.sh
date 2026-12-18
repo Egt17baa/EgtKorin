@@ -291,6 +291,16 @@ adb shell content call --uri "content://$writer" --method delete_tree --arg "$ct
 # four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
 # logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
+# Review m-8: the look phase's wall-clock budget (LOOK_BUDGET_S, default 100 minutes). A case that would start past it,
+# or with less than two minutes left, logs `verdict=not_run reason=budget` and its row fails; a run is cut at what is
+# left. So the job ends inside its timeout and uploads its artifacts, rather than being killed with none.
+look_budget="${LOOK_BUDGET_S:-6000}"
+look_start=$SECONDS
+# left_s: the seconds left of the budget, at most CAP (each run's own bound).
+left_s() {
+  local left=$((look_budget - (SECONDS - look_start)))
+  if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
+}
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
 # listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
@@ -334,10 +344,15 @@ clean() {
 }
 # look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
 look_case() {
-  local text trace dir
+  local text trace dir left
+  left="$(left_s 2700)"
+  if [ "$left" -lt 120 ]; then
+    echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
   adb logcat -c || true
   echo "--- look $1 $2"
-  text="$(timeout 2700 adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" \
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" \
     -e class "$pkg.files.LookOracleTest#$1" "$runner" 2>&1 || true)"
   printf -- '--- look %s %s\n%s\n' "$1" "$2" "$text" >> "$log"
   trace="$out/trace-look-$1-$2.txt"
@@ -415,9 +430,14 @@ look_case self_look both
 # nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
 # `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni
+  local text trace dir pid_before pid_after jni left
+  left="$(left_s 600)"
+  if [ "$left" -lt 120 ]; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
   adb logcat -c || true
-  text="$(timeout 600 adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both \
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both \
     -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
   printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
   trace="$out/trace-look-nonutf8-$1.txt"
@@ -447,14 +467,17 @@ nonutf8_probe debug
 # §26.5 (fact 2), three observations on a cleared app: the Files card in the first minutes under «Tiempo real», after
 # 46 minutes of forced idle and how long its gap takes to clear, and any notification. About 70 minutes; never fails.
 # §27.3: on API 34 and 37.2 only (LOOK_OVERDUE=yes from android.yml), to fit the job's 240 minutes.
-if [ "${LOOK_OVERDUE:-yes}" = yes ]; then
+# Review m-8: it needs about 75 minutes of the look budget; with less left it is skipped, and the skip is logged.
+if [ "${LOOK_OVERDUE:-yes}" = yes ] && [ "$(left_s 4500)" -lt 4500 ]; then
+  echo "rt8 look overdue skipped=budget left_s=$(left_s 99999) (review m-8)" | tee -a "$look_file"
+elif [ "${LOOK_OVERDUE:-yes}" = yes ]; then
   adb shell pm clear "$pkg" > /dev/null 2>&1 || true
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
   adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
   adb logcat -c || true
   adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-look-overdue.txt" 2>/dev/null &
   overdue_logcat=$!
-  overdue_text="$(timeout 5400 adb shell am instrument -w -e e2eLook overdue \
+  overdue_text="$(timeout "$(left_s 5400)" adb shell am instrument -w -e e2eLook overdue \
     -e class "$pkg.files.LookOracleTest#overdue" "$runner" 2>&1 || true)"
   printf -- '--- look overdue\n%s\n' "$overdue_text" >> "$log"
   sleep 2
