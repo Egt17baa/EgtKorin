@@ -576,7 +576,8 @@ class LookOracleTest {
      * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
      * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
      * long the gap takes to clear (at most [OVERDUE_CLEAR_MS]); and whether a notification is posted. Logs
-     * `rt8 look overdue …` at each change; it never fails.
+     * `rt8 look overdue …` at each change, with the device's monotonic time (`el_ms`), and each check that ran
+     * (`check_ran`); it never fails: `scripts/look_overdue.sh` judges R-115 on those lines.
      */
     @Test
     fun overdue() {
@@ -586,9 +587,17 @@ class LookOracleTest {
         firstPass(state)
         val start = SystemClock.elapsedRealtime()
         var last = ""
+        var lastStamp: CheckStamp? = null
 
         fun observe(phase: String) {
             val files = state.value.files
+            // R-115 (decisions-7 §38.1): each 15-minute check that ran, on the device's monotonic clock, so the script
+            // can judge the card's overdue line against it.
+            val stamp = files.periodicStamp
+            if (stamp != null && stamp != lastStamp) {
+                log("rt8 look overdue check_ran stamp_el_ms=${stamp.elapsedMs} boot=${stamp.boot}")
+            }
+            lastStamp = stamp
             val notes =
                 context
                     .getSystemService(android.app.NotificationManager::class.java)
@@ -600,7 +609,9 @@ class LookOracleTest {
                     "gap_text=${files.gap?.let { context.resources.getResourceEntryName(filesGapText(it)) }} " +
                     "notifications=[$notes]"
             val seconds = (SystemClock.elapsedRealtime() - start) / 1_000
-            if (now != last) log("rt8 look overdue phase=$phase t_s=$seconds $now")
+            if (now != last) {
+                log("rt8 look overdue phase=$phase t_s=$seconds $now el_ms=${SystemClock.elapsedRealtime()}")
+            }
             last = now
         }
         while (SystemClock.elapsedRealtime() - start < OVERDUE_START_MS) {

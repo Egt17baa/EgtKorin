@@ -763,9 +763,47 @@ class OverdueJobTest(unittest.TestCase):
         pending = self._observed(seen)
         self.assertEqual(1, pending.returncode, pending.stdout)
         self.assertIn("first full pass", pending.stdout)
-        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n" + seen)
+        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+                              "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3\n" + seen)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
 
+
+    def test_an_observation_with_no_check_seen_or_no_time_is_unjudged_and_fails(self):
+        """R-115: the judgement needs a check that ran and the card's device time; without either, it fails."""
+        head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+        tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        none = self._observed(head + tail)
+        self.assertEqual(1, none.returncode, none.stdout)
+        self.assertIn("no 15-minute check was seen", none.stdout)
+        untimed = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3\n"
+                                 "I EgtKorinE2E: rt8 look overdue phase=idle t_s=900 "
+                                 "card=files_card_periodic_overdue notifications=[]\n" + tail)
+        self.assertEqual(1, untimed.returncode, untimed.stdout)
+        self.assertIn("unjudged: ", untimed.stdout)
+
+    def test_the_card_overdue_within_a_minute_after_a_check_that_ran_fails_the_job(self):
+        """Director decisions-7 §38.1 (R-115): in 1ea358e the card read «atrasada» 6 s after every 15-minute check
+        and the job passed. The observation stays, and the job fails when the card reads overdue within a minute
+        (device monotonic time) after a check that ran; an overdue line before a check, or long after it, is not."""
+        head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+        tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        ran = "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3\n"
+
+        def overdue(el_ms):
+            return ("I EgtKorinE2E: rt8 look overdue phase=idle t_s=900 watch=REALTIME gap=PERIODIC_OVERDUE "
+                    "overdue=true card=files_card_periodic_overdue gap_text=files_gap_periodic_overdue "
+                    f"notifications=[] el_ms={el_ms}\n")
+
+        # The run's own shape: the overdue line logged before the stamp's (same state change), 6 s after it.
+        bad = self._observed(head + overdue(962_000) + ran + tail)
+        self.assertEqual(1, bad.returncode, bad.stdout + bad.stderr)
+        self.assertIn("overdue within a minute after a check that ran", bad.stdout)
+        edge = self._observed(head + ran + overdue(1_016_000) + tail)
+        self.assertEqual(1, edge.returncode, edge.stdout + edge.stderr)
+        for fine in (head + overdue(900_000) + ran + tail, head + ran + overdue(1_016_001) + tail,
+                     head + ran + overdue(956_000 + 46 * 60_000) + tail):
+            done = self._observed(fine)
+            self.assertEqual(0, done.returncode, fine + done.stdout + done.stderr)
 
 def _stand_ins(d):
     """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""
