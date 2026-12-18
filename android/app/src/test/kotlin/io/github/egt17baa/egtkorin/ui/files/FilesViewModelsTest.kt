@@ -17,6 +17,7 @@ import io.github.egt17baa.egtkorin.ui.RecordingLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -219,6 +220,34 @@ class FilesViewModelsTest {
             assertEquals(2, vm.state.value.analyzerVersion)
             assertTrue("version 1 row at version 2", FileTexts.pendingAgain(vm.state.value.row!!, 2))
             assertFalse(FileTexts.pendingAgain(row, row.analyzerVersion))
+            vm.close()
+        }
+
+    /**
+     * Re-review-3 m-3 (mutant N7): the version is read once; a sheet opened after another keeps it, so a current
+     * «Sin coincidencias» is never shown as pending for want of a version already read.
+     */
+    @Test
+    fun a_second_sheet_keeps_the_version_already_read() =
+        runTest {
+            val first = storedRow("/sdcard/Download/a.txt")
+            val second = storedRow("/sdcard/Download/b.txt")
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(
+                        row = { p -> MutableStateFlow(if (p == first.path) first else second) },
+                        moveByUser = { _, _ -> null },
+                        analyzerVersion = flowOf(second.analyzerVersion),
+                    ),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(first.path)
+            testScheduler.advanceUntilIdle()
+            vm.show(second.path)
+            testScheduler.advanceUntilIdle()
+            assertEquals(second.analyzerVersion, vm.state.value.analyzerVersion)
+            assertFalse(FileTexts.pendingAgain(vm.state.value.row!!, vm.state.value.analyzerVersion))
             vm.close()
         }
 

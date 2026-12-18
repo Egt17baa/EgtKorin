@@ -44,7 +44,10 @@ class FilesModuleVersionTest {
     private val cursor = MutableStateFlow(FILES_CURSOR)
     private val log = RecordingLog()
 
-    private fun sources(versionFlow: Flow<Int?> = version) =
+    private fun sources(
+        versionFlow: Flow<Int?> = version,
+        volumesFlow: Flow<StorageRootsNow?> = volumes,
+    ) =
         FilesSources(
             settings = MutableStateFlow(Settings(filesEnabled = true)),
             access = MutableStateFlow(true),
@@ -62,7 +65,7 @@ class FilesModuleVersionTest {
             periodicLast = MutableStateFlow(FILES_CHECKED),
             clock = MutableStateFlow(FILES_NOW),
             analyzerVersion = versionFlow,
-            volumes = volumes,
+            volumes = volumesFlow,
         )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
@@ -270,5 +273,16 @@ class FilesModuleVersionTest {
             version.value = 2
             runCurrent()
             assertFalse(seen.last().fullNoMatchShown)
+        }
+
+    /** Re-review-3 m-3 (mutant N19): volumes that cannot be read count every row; the state stays readable. */
+    @Test
+    fun volumes_that_cannot_be_read_count_every_row_and_the_state_stays_readable() =
+        runTest {
+            rows.value = listOf(storedRow("/storage/CARD-1/a.pdf").copy(analyzerVersion = 0))
+            val failing = sources(volumesFlow = flow { throw IOException("volumes unreadable") })
+            val seen = follow(failing)
+            assertFalse(seen.last().unreadable)
+            assertEquals(FilesGap.ANALYZER_UPDATED, seen.last().gap)
         }
 }
