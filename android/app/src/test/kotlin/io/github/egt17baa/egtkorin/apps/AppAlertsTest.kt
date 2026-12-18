@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
@@ -41,10 +43,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executors
 
-/** Task 12: the app alerts on the real notification objects (Robolectric, API 35, English texts). */
+/**
+ * Task 12: the app alerts on the real notification objects (Robolectric, API 35, English texts).
+ * A plain `Application` (no app graph): the graph's start-up alert sweep runs on another thread and touches the
+ * same notification state (it creates a missing alert channel), which made these tests depend on its timing.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 @Suppress("LargeClass") // One test per rule of rulings C, D and F, with their doubles.
 class AppAlertsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
@@ -446,6 +452,9 @@ class AppAlertsTest {
     /** Rereview n3: a missing channel (never created, or its creation failed) is «cannot post», never «can». */
     @Test
     fun a_missing_channel_cannot_post() {
+        // No app graph in this class: its start-up alert sweep reads canPost on another thread, and its own alerts
+        // create a missing channel, so it could put the channel back between the delete and the assertions below.
+        assertFalse(context is EgtKorinApplication)
         manager.deleteNotificationChannel(AppAlerts.CHANNEL)
         assertNull(manager.getNotificationChannel(AppAlerts.CHANNEL))
         assertFalse(alerts.canPost())

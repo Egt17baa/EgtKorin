@@ -2,11 +2,13 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.service.notification.StatusBarNotification
+import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AlertAction
 import io.github.egt17baa.egtkorin.apps.AlertLedger
@@ -44,9 +46,13 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Task 17: the file alerts on the real notification objects, and their ledger in the alert sweep. */
+/**
+ * Task 17: the file alerts on the real notification objects, and their ledger in the alert sweep.
+ * A plain `Application` (no app graph): the graph's start-up alert sweep runs on another thread and touches the
+ * same notification state (it creates a missing alert channel), which made these tests depend on its timing.
+ */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 @Suppress("LargeClass") // One test per rule of spec Plan 5b §5.7 and §5.2, with their doubles.
 class FileAlertsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
@@ -182,6 +188,9 @@ class FileAlertsTest {
     /** Rereview n3: a missing channel (never created, or its creation failed) is «cannot post», never «can». */
     @Test
     fun a_missing_channel_cannot_post() {
+        // No app graph in this class: its start-up alert sweep reads canPost on another thread, and its own alerts
+        // create a missing channel, so it could put the channel back between the delete and the assertions below.
+        assertFalse(context is EgtKorinApplication)
         manager.deleteNotificationChannel(FileAlerts.CHANNEL)
         assertNull(manager.getNotificationChannel(FileAlerts.CHANNEL))
         assertFalse(alerts.canPost())
