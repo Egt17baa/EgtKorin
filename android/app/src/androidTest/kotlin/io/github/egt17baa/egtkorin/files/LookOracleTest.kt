@@ -65,10 +65,13 @@ import java.util.concurrent.ConcurrentHashMap
  *   it (what [LookGate.namesSafeAt] reads), logged per write.
  * - `modify` (director decisions-7 §28.1.2, a measurement): one 64 MiB file in 8 KiB writes, then two written in
  *   turn; the MODIFY events the looker hears and how long after the writes end the last one arrives.
+ * - `dropper_late`, `dropper_append` (director decisions-7 §33.1.4): the two droppers, never closed, each held or
+ *   detected and alerted within [DROPPER_BOUND_MS].
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
  * host after the instrumentation ended.
  */
+@Suppress("LargeClass") // One test per matrix case, each with the scripts' line it logs; split, they share less.
 @RunWith(AndroidJUnit4::class)
 class LookOracleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -372,6 +375,74 @@ class LookOracleTest {
                 call("release", held)
             }
         }
+
+    /**
+     * Director decisions-7 §33.1.4, the first dropper: the other app creates a file, keeps it open and empty for longer
+     * than X, then writes EICAR into it and never closes it. With no close, EgtKorin's look comes a quiet time after
+     * the last MODIFY: quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the write.
+     */
+    @Test
+    fun dropper_late() =
+        case("dropper_late") { relative ->
+            val held = "$relative/late.com"
+            call("mkdirs", relative)
+            call("hold_late", held) { putLong("waitMs", LookGate.X_MS + DROPPER_LATE_EXTRA_MS) }
+            try {
+                dropperOutcome("dropper_late", File(storage, held).path, SystemClock.elapsedRealtime())
+                dumpRows(relative)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    /**
+     * §33.1.4, the second dropper: the other app writes the first bytes of EICAR and keeps the file open; once
+     * EgtKorin has a row of that part, it appends the rest, still open. The append is read again with no close:
+     * quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the append.
+     */
+    @Test
+    fun dropper_append() =
+        case("dropper_append") { relative ->
+            val held = "$relative/grow.com"
+            call("mkdirs", relative)
+            call("hold_part", held)
+            try {
+                val path = File(storage, held).path
+                val partRead =
+                    runCatching {
+                        E2e.waitUntil("the first part read", DROPPER_BOUND_MS, POLL_MS) {
+                            runBlocking { graph.db.fileScans().get(path) }?.status == FileStatus.COMPLETE
+                        }
+                    }.isSuccess
+                log("rt8 look dropper_append part_read=${yesNo(partRead)}")
+                call("hold_rest", held)
+                dropperOutcome("dropper_append", path, SystemClock.elapsedRealtime())
+                dumpRows(relative)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    /** Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it and asserts. */
+    private fun dropperOutcome(
+        key: String,
+        path: String,
+        writtenAt: Long,
+    ) {
+        var outcomeMs = -1L
+        runCatching {
+            E2e.waitUntil("$key: quarantined, or its detection and alert", DROPPER_BOUND_MS, POLL_MS) {
+                t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - writtenAt }
+            }
+        }
+        val row = runBlocking { graph.db.fileScans().get(path) }
+        log(
+            "rt8 look $key outcome_ms=$outcomeMs bound_ms=$DROPPER_BOUND_MS x_ms=${LookGate.X_MS} " +
+                "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
+                "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
+        )
+        assertTrue("$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms", outcomeMs >= 0)
+    }
 
     /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with the alert posted. */
     private fun t3Outcome(path: String): Boolean =
@@ -811,6 +882,15 @@ class LookOracleTest {
 
         /** §33.5: the queue's scan, the move and the alert after the whole read: two minutes is far above them. */
         const val T3_OUTCOME_MS = 120_000L
+
+        /**
+         * §33.1.4's bound for both droppers, stated: Q (the quiet time after the last MODIFY, 3 s) and the row's scan,
+         * the move and the alert (the design note's 10 s); no close.
+         */
+        const val DROPPER_BOUND_MS = LookGate.X_MS + 10_000L
+
+        /** How much longer than X the first dropper keeps its file empty before it writes. */
+        const val DROPPER_LATE_EXTRA_MS = 1_000L
 
         const val SELF_LOOK_WAIT_MS = 60_000L
 

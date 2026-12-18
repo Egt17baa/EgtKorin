@@ -49,8 +49,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg:
- * folder; extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code hold_late} (arg:
+ * path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path), {@code self_look} (arg: folder;
+ * extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
  * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
  * {@code looked}).
  */
@@ -149,6 +150,15 @@ public final class WriterProvider extends ContentProvider {
                 break;
             case "release":
                 release(file(arg));
+                break;
+            case "hold_late":
+                holdLate(file(arg), in.getLong("waitMs"));
+                break;
+            case "hold_part":
+                holdPart(file(arg));
+                break;
+            case "hold_rest":
+                holdRest(file(arg));
                 break;
             case "self_look":
                 selfLook(file(arg), in.getInt("tries", 1), out);
@@ -466,6 +476,50 @@ public final class WriterProvider extends ContentProvider {
         FileOutputStream before = HELD.put(file.getPath(), stream);
         if (before != null) before.close();
     }
+
+    /**
+     * Director decisions-7 §33.1.4, the first dropper: [file] created and kept open empty for [waitMs], then EICAR
+     * written and synced, its descriptor kept open until {@code release}.
+     */
+    private static void holdLate(File file, long waitMs) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+        try {
+            Thread.sleep(waitMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+        stream.write(eicar());
+        stream.getFD().sync();
+    }
+
+    /**
+     * §33.1.4, the second dropper, its first half: the first {@link #PART} bytes of EICAR written into [file] and
+     * synced, the descriptor kept open; {@code hold_rest} appends the rest after EgtKorin read this part.
+     */
+    private static void holdPart(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        stream.write(eicar(), 0, PART);
+        stream.getFD().sync();
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+    }
+
+    /** §33.1.4: the rest of EICAR appended to the held [file] ({@code hold_part}), synced, still open. */
+    private static void holdRest(File file) throws IOException {
+        FileOutputStream stream = HELD.get(file.getPath());
+        if (stream == null) throw new IOException("not held: " + file);
+        byte[] all = eicar();
+        stream.write(all, PART, all.length - PART);
+        stream.getFD().sync();
+    }
+
+    /** How many bytes of EICAR the second dropper writes before EgtKorin's read. */
+    private static final int PART = 20;
 
     private static void release(File file) throws IOException {
         FileOutputStream stream = HELD.remove(file.getPath());

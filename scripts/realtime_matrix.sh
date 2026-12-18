@@ -360,7 +360,7 @@ look_file="$out/look.txt"
 declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
-  [observers]=300
+  [observers]=300 [dropper_late]=300 [dropper_append]=300
 )
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -501,6 +501,9 @@ if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file
     "or DownloadManager (fuse_mtime lines in look.txt); the walks' folder check does not see such a write (review I-4)"
 fi
 look_case never_closed both
+# Director decisions-7 §33.1.4: both droppers (wait, then write; append after the scan), no close, each within its bound.
+look_case dropper_late both
+look_case dropper_append both
 look_case self_look both
 # Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
 # FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
@@ -590,7 +593,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes modify nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
+  mtime-writes modify dropper-late dropper-append nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -614,6 +617,8 @@ declare -A names=(
   [modify]="64 MiB in 8 KiB writes, one file then two in turn (§28.1.2 measurement), by the oracle"
   [t3]="T3: EICAR written at once and held open, analysed or held within its bound (§25.3.2)"
   [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
+  [dropper-late]="dropper: kept open empty past X, then EICAR written, never closed; held or detected within Q + 10 s (§33.1)"
+  [dropper-append]="dropper: part of EICAR read, the rest appended, never closed; held or detected within Q + 10 s (§33.1)"
   [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"
   [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"

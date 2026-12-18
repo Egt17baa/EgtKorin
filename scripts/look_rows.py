@@ -42,10 +42,15 @@ ORACLE_CASES = {
     "self-look": ("self_look", "both"),
     "mtime-writes": ("fuse_mtime", "both"),
     "modify": ("modify", "both"),
+    "dropper-late": ("dropper_late", "both"),
+    "dropper-append": ("dropper_append", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
-MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
+MOVED_CASES = {"t3": "t3", "self-look": "self_look", "dropper-late": "dropper_late",
+               "dropper-append": "dropper_append"}
+# Director decisions-7 §33.1.4: the droppers (no close), each judged by its own outcome line within its stated bound.
+DROPPER_ROWS = ("dropper-late", "dropper-append")
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
 # §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
@@ -168,6 +173,19 @@ def _t3(text):
                    f"alert={alert} outcome_ms={_field('outcome_ms', last)})")
 
 
+def _dropper(text, rid):
+    key = MOVED_CASES[rid]
+    lines = _lines(text, f"rt8 look {key} outcome_ms=")
+    if not lines:
+        return False, f"not run: no outcome line ({key})"
+    last = lines[-1]
+    ms, held, verdict, alert = (_field(k, last) for k in ("outcome_ms", "held", "verdict", "alert"))
+    if ms and re.fullmatch(r"\d+", ms) and (held == "yes" or (verdict == "KNOWN_MALWARE" and alert == "yes")):
+        return True, ""
+    return False, (f"{key}: EICAR kept open, no close: neither quarantined nor detected and alerted within "
+                   f"bound_ms={_field('bound_ms', last)} (outcome_ms={ms} held={held} verdict={verdict} alert={alert})")
+
+
 def _nonutf8(text, build):
     lines = _lines(text, f"look nonutf8 build={build} ")
     if not lines:
@@ -245,8 +263,12 @@ def judge(text):
     out["isdir"] = _isdir(text)
     for rid, (case, config) in ORACLE_CASES.items():
         out[rid] = _oracle(text, case, config)
-    for rid, case in (("t3", "never_closed"), ("self-look", "self_look")):
+    for rid, case in (("t3", "never_closed"), ("self-look", "self_look"),
+                      *((r, ORACLE_CASES[r][0]) for r in DROPPER_ROWS)):
         out[rid] = _moved(text, rid, case, out[rid])
+    for rid in DROPPER_ROWS:
+        if out[rid][0]:
+            out[rid] = _dropper(text, rid)
     if out["t3"][0]:
         out["t3"] = _t3(text)
     if out["self-look"][0]:

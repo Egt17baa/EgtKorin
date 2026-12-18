@@ -35,6 +35,9 @@ def all_green():
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
+    for key in ("dropper_late", "dropper_append"):
+        lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                     "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -402,6 +405,30 @@ class NonUtf8Test(unittest.TestCase):
         text = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"),
                                    NONUTF8.format(b="debug", a="411", j="0").replace("junit=ok", "junit=failed"))
         self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
+
+
+class DropperTest(unittest.TestCase):
+    """Director decisions-7 §33.1.4: each dropper row passes only on its own outcome line within its bound."""
+
+    def test_no_outcome_line_fails(self):
+        text = "\n".join(ln for ln in all_green().splitlines() if not ln.startswith("rt8 look dropper_late "))
+        self.assertEqual("fail", verdicts(text)["dropper-late"].result)
+
+    def test_no_outcome_within_the_bound_fails(self):
+        text = all_green().replace("rt8 look dropper_append outcome_ms=4200", "rt8 look dropper_append outcome_ms=-1")
+        self.assertEqual("fail", verdicts(text)["dropper-append"].result)
+
+    def test_neither_held_nor_detected_and_alerted_fails(self):
+        line = ("rt8 look dropper_late outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                "verdict=KNOWN_MALWARE alert=yes held=yes")
+        text = all_green().replace(line, line.replace("alert=yes held=yes", "alert=no held=no"))
+        self.assertEqual("fail", verdicts(text)["dropper-late"].result)
+
+    def test_detected_and_alerted_not_held_passes(self):
+        line = ("rt8 look dropper_late outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                "verdict=KNOWN_MALWARE alert=yes held=yes")
+        text = all_green().replace(line, line.replace("held=yes", "held=no"))
+        self.assertEqual("pass", verdicts(text)["dropper-late"].result)
 
 
 class TableTest(unittest.TestCase):
