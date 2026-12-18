@@ -6,10 +6,13 @@
 Input --dir holds manifest.json, manifest.sig, build.out (the build's per-source report, stamped with
 the manifest's sha256 by plan_publish.py stamp, read by the next run for --previous-sources) and the list
 files the manifest references; --notice (default: the repository's NOTICE) is attached as NOTICE.txt.
+Before any write, --expect-live (the sha256 of the live manifest.json the build saw, or none) must still
+match the release, or this run's own manifest must be live; otherwise «stale run» (decisions-7 §21).
 Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
 then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
-upload right after its delete, (4) delete assets referenced by neither the new nor the previous
-manifest. Reads GITHUB_TOKEN from the environment; the token is never printed.
+upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
+previous one given as --previous-manifest (the manifest korin verified in this run); without it, nothing
+is deleted. Reads GITHUB_TOKEN from the environment; the token is never printed.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
 import argparse
@@ -26,6 +29,7 @@ import urllib.request
 from pathlib import Path
 
 import plan_publish
+import strict_json
 
 TAG = "lists-current"
 BUILD_OUT = plan_publish.BUILD_OUT
@@ -247,10 +251,7 @@ def load_local(directory):
         raise PublishError("--dir must hold readable %s and %s" % (MANIFEST, SIGNATURE))
     if len(sig) != 64:
         raise PublishError("%s must be exactly 64 bytes" % SIGNATURE)
-    try:
-        doc = json.loads(manifest)
-    except ValueError:
-        raise PublishError("%s is not valid JSON" % MANIFEST)
+    doc = read_manifest(manifest)
     lists = doc.get("lists") if isinstance(doc, dict) else None
     if not isinstance(lists, list) or not lists:
         raise PublishError("%s has no lists" % MANIFEST)
@@ -281,18 +282,39 @@ def load_local(directory):
     return manifest, sig, files, build_out
 
 
-def previous_files(api, assets, warn):
-    """File names the currently published manifest references; None = unknown (delete nothing)."""
-    prev = next((a for a in assets if a.get("name") == MANIFEST), None)
-    if prev is None:
-        return set()
+def read_manifest(raw):
+    """A manifest's bytes as JSON, read as korin reads it (strict_json.load_manifest), or PublishError. The field
+    rules are korin's (`korin manifest verify`); this is the JSON level only."""
     try:
-        names = _manifest_files(json.loads(api.download_asset(prev["id"])))
-    except (PublishError, ValueError, KeyError):
+        return strict_json.load_manifest(raw)
+    except ValueError:
+        raise PublishError("%s is not valid JSON" % MANIFEST)
+
+
+KEPT_NO_PREVIOUS = "old list files kept: no previous manifest verified in this run"
+
+
+def previous_files(path, warn):
+    """File names of the previous manifest korin verified in this run (`--previous-manifest`: lists.yml passes
+    the very bytes it verified, never a second download); None = unknown, and then nothing is deleted
+    (decisions-7 §20)."""
+    if path is None:
+        return None
+    try:
+        names = _manifest_files(read_manifest(Path(path).read_bytes()))
+    except (OSError, PublishError):
         names = None
     if names is None:
         warn("warning: previous manifest unreadable; no assets will be deleted")
     return names
+
+
+def stale_files(asset_names, new_names, prev):
+    """Step 4's deletion set: list files neither the new manifest nor the verified previous one names. With no
+    verified previous manifest (prev None) it is empty; a file the new manifest names is never in it."""
+    if prev is None:
+        return []
+    return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev)
 
 
 def load_notice(path):
@@ -305,13 +327,45 @@ def load_notice(path):
     return data
 
 
-def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print):
+EXPECT_RE = re.compile(r"^([0-9a-f]{64}|none)$")
+
+
+def check_live(api, assets, expected, own_manifest):
+    """decisions-7 §21: before any upload or delete, the release's live manifest.json (the uploaded assets of that
+    name; bytes only, never parsed) must be the one this run's build saw (`expected`: its sha256, verified or
+    not, or "none"), or this run's own new manifest (a cut publish being finished), or absent with "none"
+    expected. Anything else is a stale run (a re-run after a newer publish would roll the release back and
+    delete the files of the live manifest): PublishError, nothing uploaded, nothing deleted."""
+    live = set()
+    for a in assets:
+        if a.get("name") == MANIFEST and a.get("state") == "uploaded":
+            try:
+                live.add(hashlib.sha256(api.download_asset(a["id"])).hexdigest())
+            except (PublishError, KeyError):
+                raise PublishError("cannot read the live %s; nothing uploaded or deleted" % MANIFEST)
+    own = hashlib.sha256(own_manifest).hexdigest()
+    if not live:
+        ok = expected == "none"
+    else:
+        ok = len(live) == 1 and live <= {expected, own}
+    if not ok:
+        raise PublishError("stale run: the release's live %s is not the one this run's build saw (expected %s); "
+                           "nothing uploaded or deleted" % (MANIFEST, expected))
+
+
+def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None,
+            expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
-    body = release_body(repo, manifest_licences(json.loads(manifest)))
+    body = release_body(repo, manifest_licences(read_manifest(manifest)))
     new_names = set(files)
     verb = "would " if dry_run else ""
+    if api is not None and (expect_live is None or not EXPECT_RE.match(expect_live)):
+        raise PublishError("--expect-live must be the sha256 of the live manifest.json the build saw, or none")
     release = api.get_release_by_tag(TAG) if api else None
+    if api is not None:  # no API: a dry run without a token, which reads and writes nothing
+        live_assets = api.list_assets(release.get("id")) if release and release.get("id") is not None else []
+        check_live(api, live_assets, expect_live, manifest)
     if release is None:
         out("%screate release %s (prerelease)" % (verb, TAG))
         if dry_run:
@@ -327,17 +381,18 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     by_name = {}
     for a in assets:
         by_name.setdefault(a["name"], []).append(a)
-    prev = previous_files(api, assets, lambda m: print(m, file=sys.stderr)) if api else set()
+    prev = previous_files(previous, lambda m: print(m, file=sys.stderr))
 
     def intact(a, data):
         """An uploaded asset of the right size whose bytes hash to `data`'s sha256 (audit M2: never name and size
-        alone). An asset that cannot be downloaded is not intact (it is replaced)."""
+        alone). An uploaded asset of the right size that cannot be downloaded fails the run (rereview-trk-2 m-2):
+        the live manifest may name it, so it is never deleted on a transient error."""
         if a.get("state") != "uploaded" or a.get("size") != len(data):
             return False
         try:
             return hashlib.sha256(api.download_asset(a["id"])).digest() == hashlib.sha256(data).digest()
         except PublishError:
-            return False
+            raise PublishError("%s: cannot check the published asset; nothing of it deleted" % a.get("name"))
 
     def upload(name, data):
         out("%supload %s" % (verb, name))
@@ -378,10 +433,11 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
-    if prev is not None:  # step 4: only list files nobody references; anything else is left alone
-        keep = new_names | prev
-        for name in sorted(n for n in by_name if FILE_RE.match(n) and n not in keep):
-            delete(name)
+    # Step 4: only list files neither manifest references; anything else is left alone.
+    for name in stale_files(by_name, new_names, prev):
+        delete(name)
+    if prev is None:
+        out(KEPT_NO_PREVIOUS)
     return 0
 
 
@@ -392,6 +448,11 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
     ap.add_argument("--dir", required=True)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--notice", default=str(DEFAULT_NOTICE), help="attached as NOTICE.txt (default: repo NOTICE)")
+    ap.add_argument("--expect-live", help="sha256 of the live manifest.json this run's build saw, verified or "
+                    "not, or none (decisions-7 §21); required with an API")
+    ap.add_argument("--previous-manifest",
+                    help="the previous manifest.json korin verified in this run (the same bytes); "
+                    "without it no old list file is deleted")
     args = ap.parse_args(argv)
     try:
         if not REPO_RE.match(args.repo):
@@ -402,7 +463,8 @@ def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE,
                 api = GitHubApi(args.repo, token, sleep, api_base, upload_base)
             elif not args.dry_run:
                 raise PublishError("GITHUB_TOKEN is not set")
-        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice)
+        return publish(api, args.dir, args.dry_run, args.repo, notice_path=args.notice, previous=args.previous_manifest,
+                       expect_live=args.expect_live)
     except PublishError as e:
         print("error: %s" % e, file=sys.stderr)
     except Exception as e:  # any other failure must still end cleanly with exit 1

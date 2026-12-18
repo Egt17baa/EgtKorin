@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Sanity checks for data/sources.json, the own lists and never-block.txt."""
-import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json as _strict_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
@@ -116,10 +119,62 @@ def legal_anchors():
     return anchors
 
 
+TRACKER_CATEGORIES = {"ads", "analytics", "crash", "marketing"}
+
+
+def strict_json(raw):
+    """`raw` (bytes) read as the engine reads JSON (scripts/strict_json.py): UTF-8 without BOM, no duplicate key, no
+    NaN or Infinity, no number out of a double's range, no lone surrogate. ValueError otherwise."""
+    return _strict_json.loads(raw)
+
+
+def _int(value):
+    return type(value) is int  # not bool, not float
+
+
+def check_trackers_format(doc):
+    """The rules of trackers.json (docs/formats.md, «trackers.json»), exactly as TrackerDb::from_json applies them.
+    ValueError on the first one broken. Data-quality checks of the repository's own file are not here."""
+    if not isinstance(doc, dict) or set(doc) != {"format", "license", "trackers"}:
+        raise ValueError("root: an object with exactly format, license, trackers")
+    if not _int(doc["format"]) or doc["format"] != 1:
+        raise ValueError("format: the integer 1")
+    if doc["license"] != "Apache-2.0":
+        raise ValueError("license: exactly Apache-2.0")
+    trackers = doc["trackers"]
+    if not isinstance(trackers, list) or len(trackers) > 256:
+        raise ValueError("trackers: an array of at most 256")
+    ids = set()
+    for t in trackers:
+        if not isinstance(t, dict) or set(t) != {"id", "name", "category", "prefixes"}:
+            raise ValueError("tracker: an object with exactly id, name, category, prefixes")
+        tid, name, category, prefixes = t["id"], t["name"], t["category"], t["prefixes"]
+        if not isinstance(tid, str) or not re.fullmatch(r"[a-z0-9-]{1,64}", tid) or tid in ids:
+            raise ValueError("id: [a-z0-9-]{1,64}, unique")
+        ids.add(tid)
+        if not isinstance(name, str) or not name:
+            raise ValueError("%s: name" % tid)
+        if not isinstance(category, str) or category not in TRACKER_CATEGORIES:
+            raise ValueError("%s: category" % tid)
+        if not isinstance(prefixes, list) or not prefixes:
+            raise ValueError("%s: prefixes" % tid)
+        for p in prefixes:
+            if (not isinstance(p, str) or not p.isascii() or len(p) < 3 or not p.startswith("L")
+                    or not p.endswith("/")):
+                raise ValueError("%s: prefix %r" % (tid, p))
+
+
+def read_trackers(raw):
+    """A trackers.json document from its bytes, or ValueError (strict_json, then check_trackers_format)."""
+    doc = strict_json(raw)
+    check_trackers_format(doc)
+    return doc
+
+
 class SourcesJson(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.doc = json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))
+        cls.doc = strict_json((ROOT / "data" / "sources.json").read_bytes())
 
     def test_top_level(self):
         self.assertEqual(set(self.doc), {"version", "sources"})
@@ -527,26 +582,35 @@ class DomainFiles(unittest.TestCase):
             self.assertRegex(line, r"^[0-9a-f]{64}$", f"hashes-allow.txt:{n}")
 
     def check_trackers_doc(self, doc):
-        # Same rules the engine applies when it opens a scan context (docs/formats.md).
-        self.assertEqual(set(doc), {"format", "license", "trackers"})
-        self.assertEqual(doc["format"], 1)
-        self.assertEqual(doc["license"], "Apache-2.0")
+        # The format rules, exactly as the engine applies them when it opens a scan context (check_trackers_format),
+        # then data-quality rules for the repository's own files: at least one signature, no blank name, no `;` in a
+        # prefix (a DEX descriptor ends at its `;`).
+        check_trackers_format(doc)
         self.assertTrue(doc["trackers"])
-        # The analyzer's reply names at most 256 ids of at most 64 bytes (docs/formats.md,
-        # «Respuesta del analizador»): a signature past either limit fails every app holding it.
-        self.assertLessEqual(len(doc["trackers"]), 256)
-        ids = set()
         for t in doc["trackers"]:
-            self.assertRegex(t["id"], r"^[a-z0-9-]{1,64}$")
-            self.assertNotIn(t["id"], ids, f"{t['id']} duplicate")
-            ids.add(t["id"])
             self.assertTrue(t["name"].strip(), t["id"])
-            self.assertTrue(t["prefixes"], t["id"])
             for prefix in t["prefixes"]:
                 self.assertRegex(prefix, r"^L[^;]+/$", f"{t['id']}: {prefix}")
 
+    def test_trackers_shared_fixtures_agree(self):
+        # decisions-7 §18.4: fixtures/json/trackers/ is shared with the engine (trackers.rs) and the app
+        # (TrackerSignaturesTest.kt): accept-*.json accepted, reject-*.json rejected, by every reader.
+        wrong = []
+        files = sorted((ROOT / "fixtures" / "json" / "trackers").iterdir())
+        self.assertGreaterEqual(len(files), 60)
+        for f in files:
+            self.assertRegex(f.name, r"^(accept|reject)-.*\.json$")
+            try:
+                read_trackers(f.read_bytes())
+                accepted = True
+            except ValueError:
+                accepted = False
+            if accepted != f.name.startswith("accept-"):
+                wrong.append(f.name)
+        self.assertEqual(wrong, [])
+
     def test_trackers_json_license_and_ids(self):
-        self.check_trackers_doc(json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8")))
+        self.check_trackers_doc(read_trackers((ROOT / "data" / "trackers.json").read_bytes()))
         # The APK asset is read with a 1 MiB cap (TrackerSignatures).
         self.assertLessEqual((ROOT / "data" / "trackers.json").stat().st_size, 1 << 20)
 
@@ -554,8 +618,8 @@ class DomainFiles(unittest.TestCase):
         # Plan 5b Task 7: the debug APK's asset is data/trackers.json plus android/e2e-target/tracker.json
         # (Gradle task mergeDebugTrackers). The merged document must still pass the engine's rules, and the e2e
         # entry must never shadow a real signature.
-        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
-        extra_doc = json.loads((ROOT / "android" / "e2e-target" / "tracker.json").read_text(encoding="utf-8"))
+        doc = read_trackers((ROOT / "data" / "trackers.json").read_bytes())
+        extra_doc = read_trackers((ROOT / "android" / "e2e-target" / "tracker.json").read_bytes())
         self.check_trackers_doc(extra_doc)
         self.assertEqual(len(extra_doc["trackers"]), 1)
         extra = extra_doc["trackers"][0]
@@ -577,13 +641,13 @@ class DomainFiles(unittest.TestCase):
         self.check_trackers_doc(doc(["a" * 64]))
         self.check_trackers_doc(doc([f"t{n}" for n in range(256)]))
         for bad in (doc(["a" * 65]), doc([f"t{n}" for n in range(257)])):
-            with self.assertRaises(AssertionError):
+            with self.assertRaises(ValueError):
                 self.check_trackers_doc(bad)
 
     def test_every_id_has_provenance(self):
         # Opinion docs/legal/dictamenes/2026-12-08-firmas-de-rastreadores.md, condition 4: each
         # signature names the vendor's own documentation page it was written from.
-        doc = json.loads((ROOT / "data" / "trackers.json").read_text(encoding="utf-8"))
+        doc = strict_json((ROOT / "data" / "trackers.json").read_bytes())
         rows = {}
         text = (ROOT / "docs" / "legal" / "firmas-de-rastreadores.md").read_text(encoding="utf-8")
         for line in text.splitlines():

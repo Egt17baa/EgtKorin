@@ -143,6 +143,18 @@ jobs:
             exit 1
           fi
           echo "lists-current state: $state"
+          # decisions-7 §21: the sha256 of the live manifest.json this build saw, verified or not, or none.
+          # publish_lists (--expect-live) touches the release only while that is still what is live, or this
+          # run's own manifest: a later or re-run publish job never acts on a release that changed since.
+          live="$RUNNER_TEMP/live"
+          mkdir "$live"
+          expected=none
+          if [ "$state" != none ] && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "manifest.json" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            gh release download lists-current --repo "$REPO" --dir "$live" -p manifest.json
+            expected=$(sha256sum "$live/manifest.json" | cut -d' ' -f1)
+          fi
+          echo "EXPECTED_LIVE=$expected" >> "$GITHUB_ENV"
+          echo "live manifest.json seen by this build: $expected"
           # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
           # allowed to go on without one, sets PREVIOUS= and ends the step.
           decide() {
@@ -167,7 +179,9 @@ jobs:
             echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
             exit 1
           fi
-          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.json -p manifest.sig
+          # The very bytes whose sha256 is EXPECTED_LIVE (downloaded once, above); only the signature is fetched.
+          cp "$live/manifest.json" "$prev/manifest.json"
+          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.sig
           # Key rotation: the published manifest may still be signed by the old key,
           # kept as data/keys/lists-previous.pub for exactly one publish (docs/claves.md).
           ok=false
@@ -213,7 +227,10 @@ jobs:
           mkdir "$files"
           if names=$(python3 -I - "$prev/manifest.json" "$RUNNER_TEMP/rel.json" <<'PY'
           import json, re, sys
-          m = json.load(open(sys.argv[1]))
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from strict_json import load_manifest
+          m = load_manifest(Path(sys.argv[1]).read_bytes())
           assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}
           pat = re.compile(r"(ads|trackers|phishing|malware)-[0-9a-f]{16}\.kfl")
           for l in m.get("lists", []):
@@ -288,11 +305,12 @@ jobs:
           from pathlib import Path
           sys.path.insert(0, "scripts")
           from publish_lists import bare_platform_domains
+          from strict_json import load_manifest, loads
           PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-          manifest = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          manifest = load_manifest(Path(sys.argv[1]).read_bytes())
           out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
           downloads = Path(sys.argv[3])
-          echap = [s for s in json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))["sources"]
+          echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]
                    if s["url"].startswith(PREFIX)]
           errors = []
           kinds = sorted(s["kind"] for s in echap)
@@ -322,7 +340,7 @@ jobs:
           PY
           # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
           # CC_BY_SENTENCE (computed here, not read from the dry-run output).
-          python3 -I -c 'import json,sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; lic = manifest_licences(json.load(open(sys.argv[1], encoding="utf-8"))); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+          python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists
@@ -363,6 +381,32 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           overwrite: true
+      # decisions-7 §20: publish_lists deletes old list files only by the previous manifest korin verified in
+      # this run, the same bytes ($PREVIOUS, downloaded once above), never a second download. No verified
+      # previous manifest (no baseline, bootstrap): the marker file `none`, and nothing old is deleted.
+      - name: keep the verified previous manifest (for the publish job)
+        if: env.PUBLISH == 'true'
+        run: |
+          set -eu
+          d="$RUNNER_TEMP/previous"
+          mkdir "$d"
+          # decisions-7 §21: what was live when this build looked (sha256, verified or not, or none).
+          echo "$EXPECTED_LIVE" > "$d/expected-live"
+          if [ -n "${PREVIOUS:-}" ]; then
+            cp "$PREVIOUS" "$d/manifest.json"
+            cp "$(dirname "$PREVIOUS")/manifest.sig" "$d/manifest.sig"
+          else
+            echo none > "$d/none"
+          fi
+      - name: upload the verified previous manifest (for the publish job)
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lists-previous
+          path: ${{ runner.temp }}/previous/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
       # Every run that does not publish exercises sign and verify end to end with
       # a throwaway keypair that exists only in this run, then lists what a
       # publish would change (read-only token). Runs after the uploads, so the
@@ -384,14 +428,18 @@ jobs:
         if: env.PUBLISH != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run
+        # $PREVIOUS: the previous manifest korin verified in this job (empty without a baseline).
+        run: |
+          set -euo pipefail
+          python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run \
+            --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
           {
             echo "### Lists pipeline: build"
             if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
-              n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["lists"]))' "$RUNNER_TEMP/out/manifest.json")
+              n=$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))' "$RUNNER_TEMP/out/manifest.json")
               echo "- Lists built: $n"
             else
               echo "- Lists built: none (the build did not complete)"
@@ -402,6 +450,9 @@ jobs:
               echo "- Result: dry run with a throwaway key, nothing published (job status: ${{ job.status }})"
             fi
             echo "- Reason: ${REASON:-unknown}"
+            if [ -f "$RUNNER_TEMP/publish.log" ]; then
+              grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed 's/^/- Publish (dry run): /' || true
+            fi
             if [ -f "$RUNNER_TEMP/build.out" ]; then
               echo "- Per-source lines of korin lists build:"
               grep '^source ' "$RUNNER_TEMP/build.out" | sed 's/^/  - /' || true
@@ -551,6 +602,11 @@ jobs:
         with:
           name: lists-signature
           path: ${{ runner.temp }}/sig
+      - name: download the verified previous manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lists-previous
+          path: ${{ runner.temp }}/previous
       # Only the expected names reach the release.
       - name: join and check contents
         run: |
@@ -574,10 +630,39 @@ jobs:
       - name: verify signature
         run: |
           "$KORIN" manifest verify --public data/keys/lists.pub --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      # The previous manifest the build job verified, checked again here (the same bytes, carried as an artifact).
+      # Unverified or absent: publish_lists gets no --previous-manifest and deletes no old list file (decisions-7 §20).
+      - name: verify the previous manifest
+        run: |
+          set -u
+          p="$RUNNER_TEMP/previous"
+          ok=false
+          if [ -f "$p/manifest.json" ] && [ -f "$p/manifest.sig" ] && [ ! -L "$p/manifest.json" ] && [ ! -L "$p/manifest.sig" ]; then
+            if "$KORIN" manifest verify --public data/keys/lists.pub --sig "$p/manifest.sig" "$p/manifest.json"; then
+              ok=true
+            elif [ -f data/keys/lists-previous.pub ] && "$KORIN" manifest verify --public data/keys/lists-previous.pub --sig "$p/manifest.sig" "$p/manifest.json"; then
+              ok=true
+            fi
+          fi
+          if [ "$ok" = true ]; then
+            echo "PREVIOUS_MANIFEST=$p/manifest.json" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no verified previous manifest; old list files are kept"
+          fi
       - name: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out"
+        run: |
+          set -euo pipefail
+          expected=$(cat "$RUNNER_TEMP/previous/expected-live")
+          if ! [[ $expected =~ ^([0-9a-f]{64}|none)$ ]]; then
+            echo "::error::the lists-previous artifact holds no valid expected-live value; nothing is published"
+            exit 1
+          fi
+          # Fails with «stale run» (nothing uploaded or deleted) when the release changed since the build job.
+          python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" \
+            --expect-live "$expected" ${PREVIOUS_MANIFEST:+--previous-manifest "$PREVIOUS_MANIFEST"} \
+            | tee "$RUNNER_TEMP/publish.log"
       - name: summary
         if: always()
         run: |
@@ -585,7 +670,11 @@ jobs:
             echo "### Lists pipeline: publish"
             if [ "${{ job.status }}" = success ]; then
               echo "- Result: published to the lists-current release"
+              if grep -Fxq "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log"; then
+                echo "- Old list files kept: no previous manifest verified in this run"
+              fi
             else
               echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
+              echo "- If the log says «stale run», the release changed after this run's build: start a new run (Run workflow); re-running this one fails the same way"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

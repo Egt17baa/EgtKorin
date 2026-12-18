@@ -86,4 +86,29 @@ class TrackerSignaturesTest {
         assertTrue(entries.isNotEmpty())
         assertEquals(setOf("ads", "analytics", "crash", "marketing"), entries.values.map { it.category }.toSet())
     }
+
+    @Test
+    fun `shared_fixtures_agree - the app accepts and refuses the same trackers_json files as the engine`() {
+        // decisions-7 §18.4: fixtures/json/trackers/ is shared with the engine (trackers.rs) and the data check
+        // (scripts/test_data_files.py). accept-*.json is accepted, reject-*.json refused, by every reader.
+        val files = File("../../fixtures/json/trackers").listFiles().orEmpty().sortedBy { it.name }
+        assertTrue("only ${files.size} fixtures", files.size >= FIXTURES_AT_LEAST)
+        val wrong =
+            files.filter { f ->
+                assertTrue(f.name, f.name.startsWith("accept-") || f.name.startsWith("reject-"))
+                val accepted =
+                    try {
+                        TrackerSignatures { f.inputStream() }.entries()
+                        true
+                    } catch (_: IOException) {
+                        false
+                    }
+                accepted != f.name.startsWith("accept-")
+            }
+        assertEquals(emptyList<String>(), wrong.map { it.name })
+    }
+
+    private companion object {
+        const val FIXTURES_AT_LEAST = 60
+    }
 }

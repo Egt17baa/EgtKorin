@@ -10,7 +10,6 @@ this run is removed. Standard library only. Never prints URLs, queries or secret
 import argparse
 import fnmatch
 import http.client
-import json
 import os
 import re
 import stat
@@ -26,6 +25,9 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
+
 TIMEOUT = 60
 DEADLINE = 300
 ATTEMPTS = 3
@@ -35,6 +37,9 @@ LOCAL_HOSTS = {"127.0.0.1"}
 REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
 # max_skipped_ratio and min_entries are build bounds: korin lists build checks them, the fetcher only accepts them.
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries"}
+# Fields that must be non-empty strings (id is checked against ID_RE, url and column on their own).
+STRINGS = {"kind", "format", "url", "name", "license", "legal"}
+U64_MAX = (1 << 64) - 1
 COLUMN_MAX_BYTES = 64
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 
@@ -75,12 +80,20 @@ def _valid_column(column):
     return 0 < size <= COLUMN_MAX_BYTES and not any(unicodedata.category(c) == "Cc" for c in column)
 
 
+def _uint(value, low):
+    """An integer (not bool, not float) from `low` to u64::MAX, as `korin lists build` reads one."""
+    return type(value) is int and low <= value <= U64_MAX
+
+
 def load_sources(path, allow_insecure_localhost=False):
+    # Read as `korin lists build` reads it (decisions-7 §18.4, fixtures/json/sources/): UTF-8 without BOM, no
+    # repeated key, no NaN or Infinity, no number out of a double's range, no lone surrogate (strict_json).
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        doc = strict_json.loads(Path(path).read_bytes())
     except (OSError, ValueError) as e:
         raise FetchError("cannot read sources file: %s" % type(e).__name__)
-    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("sources"), list):
+    if (not isinstance(doc, dict) or set(doc) != {"version", "sources"} or not _uint(doc["version"], 1)
+            or doc["version"] != 1 or not isinstance(doc["sources"], list)):
         raise FetchError("sources file: bad structure or version")
     out, seen, excludes = [], set(), []
     for raw in doc["sources"]:
@@ -94,6 +107,8 @@ def load_sources(path, allow_insecure_localhost=False):
         if label == "?" or sid in seen:
             raise FetchError("source %s: invalid or duplicate id" % label)
         seen.add(sid)
+        if not all(isinstance(raw[k], str) and raw[k] for k in STRINGS):
+            raise FetchError("source %s: %s must be non-empty strings" % (sid, ", ".join(sorted(STRINGS))))
         if raw["auth"] is not None:
             raise FetchError("source %s: auth is not supported (must be null)" % sid)
         url = raw["url"]
@@ -112,8 +127,14 @@ def load_sources(path, allow_insecure_localhost=False):
             raise FetchError("source %s: column must be a non-empty string of at most %d bytes without control "
                              "characters" % (sid, COLUMN_MAX_BYTES))
         mb = raw["max_bytes"]
-        if not isinstance(mb, int) or isinstance(mb, bool) or mb <= 0:
+        if not _uint(mb, 1):
             raise FetchError("source %s: max_bytes must be a positive integer" % sid)
+        # The build bounds are judged by korin lists build; here only their types, as it reads them.
+        ratio = raw.get("max_skipped_ratio", 0)
+        if type(ratio) not in (int, float):
+            raise FetchError("source %s: max_skipped_ratio must be a number" % sid)
+        if not _uint(raw.get("min_entries", 1), 1):
+            raise FetchError("source %s: min_entries must be a positive integer" % sid)
         exclude = raw.get("exclude", [])
         if "exclude" in raw and not (isinstance(exclude, list) and exclude
                                      and all(isinstance(e, str) and e for e in exclude)

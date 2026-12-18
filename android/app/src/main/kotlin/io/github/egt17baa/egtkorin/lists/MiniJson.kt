@@ -21,6 +21,25 @@ internal object MiniJson {
     private fun hexChar(hex: String): Char? =
         if (hex.length == UNICODE_DIGITS && hex.all { it in HEX_DIGITS }) hex.toInt(HEX_RADIX).toChar() else null
 
+    /**
+     * Whether every surrogate in [s] is paired, as `serde_json` (the engine) requires: a `\u` escape can name half a
+     * pair, which is not a Unicode string (decisions-7 §18.4).
+     */
+    private fun paired(s: CharSequence): Boolean {
+        var k = 0
+        while (k < s.length) {
+            val c = s[k]
+            if (Character.isHighSurrogate(c) && k + 1 < s.length && Character.isLowSurrogate(s[k + 1])) {
+                k += 2
+            } else if (Character.isSurrogate(c)) {
+                return false
+            } else {
+                k++
+            }
+        }
+        return true
+    }
+
     fun parse(text: String): Any? {
         val reader = Reader(text)
         val value = reader.value(0)
@@ -115,7 +134,7 @@ internal object MiniJson {
                 if (i >= s.length) fail("unterminated string")
                 val c = s[i++]
                 when {
-                    c == '"' -> return sb.toString()
+                    c == '"' -> return if (paired(sb)) sb.toString() else fail("lone surrogate")
                     c < ' ' -> fail("control character in string")
                     c == '\\' -> sb.append(escape())
                     else -> sb.append(c)

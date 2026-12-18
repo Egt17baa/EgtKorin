@@ -25,7 +25,6 @@ import contextlib
 import datetime
 import hashlib
 import http.client
-import json
 import os
 import re
 import shutil
@@ -36,6 +35,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
 
 MAX_MANIFEST = 1 << 20  # same cap as the native verifier
 SIG_SIZE = 64
@@ -211,7 +213,7 @@ def _check_pin(manifest_sha, doc, lock, now):
 
 def _load(manifest_path):
     try:
-        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        doc = strict_json.load_manifest(manifest_path.read_bytes())
     except (OSError, ValueError):
         raise SnapshotError("manifest.json: unreadable structure")
     if not isinstance(doc, dict):

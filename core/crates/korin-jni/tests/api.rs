@@ -438,6 +438,46 @@ fn config_unknown_field_rejected() {
     }
 }
 
+/// `serde` derives also accept a struct as a sequence of its field values, and a unit enum as
+/// a one-key object (`{"zero":null}`). `configJson` is objects and plain strings only: each of
+/// those other forms, at every level, is rejected.
+#[test]
+fn config_array_and_enum_object_forms_rejected() {
+    parse_filter_config(&full_config().to_string()).expect("valid config");
+    let whole = serde_json::json!([
+        ["9.9.9.9:53"],
+        "nxdomain",
+        {"ads": true, "trackers": false, "phishing": true, "malware": true},
+        true,
+        [],
+        []
+    ]);
+    let mut categories = full_config();
+    categories["categories"] = serde_json::json!([true, false, true, true]);
+    let mut list = full_config();
+    list["lists"][0] = serde_json::json!(["ads", "/data/ads.kfl"]);
+    let mut granted = full_config();
+    granted["allow"] = serde_json::json!([["example.com", ["ads"]]]);
+    let mut block_mode = full_config();
+    block_mode["block_mode"] = serde_json::json!({"zero": null});
+    let mut list_kind = full_config();
+    list_kind["lists"][0]["kind"] = serde_json::json!({"ads": null});
+    let mut grant_kind = full_config();
+    grant_kind["allow"] =
+        serde_json::json!([{"domain": "example.com", "categories": [{"ads": null}]}]);
+    let accepted: Vec<String> = [
+        whole, categories, list, granted, block_mode, list_kind, grant_kind,
+    ]
+    .iter()
+    .filter(|cfg| {
+        !parse_filter_config(&cfg.to_string())
+            .is_err_and(|e| e.message.starts_with("invalid filter config: "))
+    })
+    .map(ToString::to_string)
+    .collect();
+    assert!(accepted.is_empty(), "accepted: {accepted:#?}");
+}
+
 #[test]
 fn config_missing_or_bad_fields_rejected() {
     for field in [

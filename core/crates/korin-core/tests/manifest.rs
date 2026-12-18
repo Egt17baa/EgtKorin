@@ -338,3 +338,86 @@ fn list_entry_check_io_error() {
     }
     assert!(matches!(entry(b"x").check(Boom), Err(ManifestError::Io(_))));
 }
+
+/// `serde` derives also accept a struct as a sequence of its field values, and a unit enum as
+/// a one-key object (`{"ads":null}`). The manifest format is objects and plain strings only: each
+/// of those other forms, at every level, is rejected (signed or not).
+#[test]
+fn array_and_enum_object_forms_are_rejected() {
+    let ok = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[{{"name":"n","url":"https://e.org/l","license":"MIT"}}]}}]}}"#
+    );
+    assert!(verify_signed(ok.as_bytes()).is_ok());
+    let bad = [
+        // Manifest as an array.
+        format!(
+            r#"[1,"2026-12-04T00:00:00Z",[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}]]"#
+        ),
+        // ListEntry as an array.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[["ads","ads","ads.kfl","{SHA}",12,[]]]}}"#
+        ),
+        // SourceInfo as an array.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[["n","https://e.org/l","MIT"]]}}]}}"#
+        ),
+        // ListKind as a one-key object.
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":{{"ads":null}},"file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}]}}"#
+        ),
+    ];
+    let accepted: Vec<&String> = bad
+        .iter()
+        .filter(|m| {
+            !matches!(verify_signed(m.as_bytes()), Err(ManifestError::Json(_)))
+                || !matches!(
+                    validate_manifest_json(m.as_bytes()),
+                    Err(ManifestError::Json(_))
+                )
+        })
+        .collect();
+    assert!(accepted.is_empty(), "accepted: {accepted:#?}");
+}
+
+/// The shared JSON-level fixtures of manifest.json (`fixtures/json/manifest/`, decisions-7
+/// §20.1): the engine accepts every `accept-*.json` and refuses every `reject-*.json` (BOM,
+/// repeated keys, NaN and Infinity, lone surrogates, a boolean where a number goes, bytes that
+/// are not UTF-8, trailing data...), like every Python reader of a manifest
+/// (`scripts/test_strict_json.py`). The manifest's field rules are tested here only.
+#[test]
+fn shared_json_level_fixtures_agree() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/json/manifest"
+    );
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+        let path = entry.expect("entry").path();
+        let name = path
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        let accept = if name.starts_with("accept-") {
+            true
+        } else if name.starts_with("reject-") {
+            false
+        } else {
+            panic!("{name}: neither accept-* nor reject-*");
+        };
+        let bytes = std::fs::read(&path).expect("read");
+        let parsed = validate_manifest_json(&bytes);
+        let verified = verify_signed(&bytes);
+        if parsed.is_ok() != accept || verified.is_ok() != accept {
+            wrong.push(format!(
+                "{name}: {:?} / {:?}",
+                parsed.map(|_| ()),
+                verified.map(|_| ())
+            ));
+        }
+        seen += 1;
+    }
+    assert!(seen >= 30, "only {seen} fixtures in {dir}");
+    assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
+}

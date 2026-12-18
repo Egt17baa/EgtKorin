@@ -2606,6 +2606,28 @@ fn zip64_size_near_the_end_of_u64_does_not_overflow() {
     assert!(analyze(&stored(&[("f.bin", &f)])).issues.is_empty());
 }
 
+/// The committed fuzz seeds `core/fuzz/seeds/{zip_walk,file_analyze}/zip64_size_near_u64_max`
+/// (passed to `cargo fuzz run` as a second corpus directory by `core.yml`) hold the input of
+/// [`zip64_size_near_the_end_of_u64`] with constant filler (`x` before, `y` after) instead of its
+/// noise: the same length and, byte for byte, the same header and ZIP64 extra field, and no `P`
+/// in the filler. So they cannot drift from the input the test above pins.
+#[test]
+fn zip64_fuzz_seeds_are_the_pinned_input() {
+    let pinned = zip64_size_near_the_end_of_u64();
+    let record = 1000..1000 + 30 + 5 + 20;
+    for target in ["zip_walk", "file_analyze"] {
+        let path = format!(
+            "{}/../../fuzz/seeds/{target}/zip64_size_near_u64_max",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let seed = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert_eq!(seed.len(), pinned.len(), "{path}");
+        assert_eq!(seed[record.clone()], pinned[record.clone()], "{path}");
+        assert!(seed[..record.start].iter().all(|&b| b == b'x'), "{path}");
+        assert!(seed[record.end..].iter().all(|&b| b == b'y'), "{path}");
+    }
+}
+
 /// `head` (a plausible header and what follows it) between junk with no
 /// `P`, then more than 66 KiB of junk, or nothing after when `tail` is
 /// false.

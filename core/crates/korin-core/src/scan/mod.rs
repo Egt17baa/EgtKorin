@@ -33,4 +33,4 @@ pub use reply::{
     ReplyError, ReplyFinding, ReplyKind, encode_app_reply, encode_file_reply, parse_reply,
 };
 pub use rules::{ApkReport, Finding, ScanContext, ScanReport, Verdict, scan_bytes, scan_path};
-pub use trackers::{TrackerDb, TrackerDbError, TrackerSig};
+pub use trackers::{MAX_TRACKER_JSON_BYTES, TrackerDb, TrackerDbError, TrackerSig};

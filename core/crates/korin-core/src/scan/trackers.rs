@@ -9,7 +9,7 @@ use std::collections::HashSet;
 const CATEGORIES: [&str; 4] = ["ads", "analytics", "crash", "marketing"];
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TrackerSig {
     pub id: String,
     pub name: String,
@@ -19,16 +19,27 @@ pub struct TrackerSig {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 struct File {
     format: u32,
     license: String,
     trackers: Vec<TrackerSig>,
 }
 
+// Objects only: not the array of field values a derive also accepts (strict_json).
+crate::strict_json!(object TrackerSig);
+crate::strict_json!(object File);
+
+/// The largest trackers.json [`TrackerDb::from_json`] reads: 1 MiB, the cap of the APK asset
+/// (`TrackerSignatures`) and of `nativeScanOpen` (decisions-7 §20.2).
+pub const MAX_TRACKER_JSON_BYTES: usize = 1 << 20;
+
 /// Why a tracker signature file was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TrackerDbError {
+    /// Longer than [`MAX_TRACKER_JSON_BYTES`] (the length, in bytes); not parsed.
+    #[error("tracker JSON larger than 1 MiB: {0} bytes")]
+    TooLarge(usize),
     /// Not well-formed JSON, or unknown or missing fields.
     #[error("invalid tracker JSON: {0}")]
     Json(String),
@@ -100,7 +111,11 @@ fn validate(t: &TrackerSig) -> Result<(), TrackerDbError> {
 
 impl TrackerDb {
     /// Parses and validates a tracker signature file (`data/trackers.json` format).
+    /// At most [`MAX_TRACKER_JSON_BYTES`], checked before anything is parsed.
     pub fn from_json(s: &str) -> Result<TrackerDb, TrackerDbError> {
+        if s.len() > MAX_TRACKER_JSON_BYTES {
+            return Err(TrackerDbError::TooLarge(s.len()));
+        }
         let f: File = serde_json::from_str(s).map_err(|e| TrackerDbError::Json(e.to_string()))?;
         if f.format != 1 {
             return Err(TrackerDbError::UnsupportedFormat(f.format));

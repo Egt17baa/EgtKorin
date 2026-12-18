@@ -53,6 +53,21 @@ class MiniJsonTest {
     }
 
     @Test
+    fun `surrogate escapes must pair - as serde_json and the engine read them`() {
+        // decisions-7 §18.4: a lone surrogate is not a Unicode string; the engine refuses it.
+        assertEquals("\uD83D\uDE00", MiniJson.parse(""""\ud83d\ude00""""))
+        val lone = listOf(""""\ud800"""", """"\udc00"""", """"\ud800\u0041"""", """"a\ud83d"""", """{"\udfff":1}""")
+        for (text in lone) {
+            try {
+                MiniJson.parse(text)
+                fail("accepted: $text")
+            } catch (_: JsonException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
     fun `bounds nesting depth`() {
         try {
             MiniJson.parse("[".repeat(1000) + "]".repeat(1000))

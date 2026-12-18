@@ -517,3 +517,96 @@ fn detect_100_sigs_65535_names_under_50ms() {
     assert_eq!(found, vec!["t42".to_string()]);
     assert!(took < std::time::Duration::from_millis(50), "{took:?}");
 }
+
+/// The CI long-fuzz crash (run 50164668136): `[1,"Apache-2.0",[]]` with CR/tab
+/// whitespace. `serde` derives also accept a struct as a sequence of its field values;
+/// trackers.json is an object, so the array form must be rejected. The input is the
+/// committed fuzz seed `core/fuzz/seeds/tracker_db/top_level_array_crlf_tab`.
+#[test]
+fn top_level_array_is_rejected() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tracker_db/top_level_array_crlf_tab"
+    );
+    let seed = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert_eq!(seed, b"[1,\r\r\"Apache-2.0\"\r\t,\r\r\r[\r]\r\r\r\r]\r ");
+    let text = std::str::from_utf8(&seed).expect("utf-8");
+    assert!(matches!(
+        TrackerDb::from_json(text),
+        Err(TrackerDbError::Json(_))
+    ));
+    assert!(matches!(
+        TrackerDb::from_json(r#"[1,"Apache-2.0",[]]"#),
+        Err(TrackerDbError::Json(_))
+    ));
+}
+
+/// A signature written as an array of its field values is not an object either.
+#[test]
+fn tracker_as_array_is_rejected() {
+    let ok = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"x","name":"X","category":"ads","prefixes":["Lcom/x/"]}]}"#;
+    assert!(TrackerDb::from_json(ok).is_ok());
+    let arr = r#"{"format":1,"license":"Apache-2.0","trackers":[["x","X","ads",["Lcom/x/"]]]}"#;
+    assert!(matches!(
+        TrackerDb::from_json(arr),
+        Err(TrackerDbError::Json(_))
+    ));
+}
+
+/// The shared fixtures of trackers.json (`fixtures/json/trackers/`, decisions-7 §18.4): the
+/// engine accepts every `accept-*.json` and rejects every `reject-*.json`, like the app
+/// (`TrackerSignaturesTest`) and the data check (`scripts/test_data_files.py`). A file that is not
+/// UTF-8 is rejected before parsing, as `korin scan --trackers` and the app read it.
+#[test]
+fn shared_fixtures_agree() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/json/trackers"
+    );
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+        let path = entry.expect("entry").path();
+        let name = path
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        let accept = if name.starts_with("accept-") {
+            true
+        } else if name.starts_with("reject-") {
+            false
+        } else {
+            panic!("{name}: neither accept-* nor reject-*");
+        };
+        let bytes = std::fs::read(&path).expect("read");
+        let parsed = std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|s| TrackerDb::from_json(s).map_err(|e| e.to_string()));
+        if parsed.is_ok() != accept {
+            wrong.push(format!("{name}: {:?}", parsed.map(|_| ())));
+        }
+        seen += 1;
+    }
+    assert!(seen >= 60, "only {seen} fixtures in {dir}");
+    assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
+}
+
+/// decisions-7 §20.2: the parser holds its own limit, the 1 MiB of the APK asset and of
+/// `nativeScanOpen` (`MAX_TRACKER_JSON_BYTES`), whatever its caller checks. A generated document
+/// padded with JSON whitespace: exactly the cap is read, one byte more is refused before parsing.
+#[test]
+fn json_over_one_mib_is_refused() {
+    use korin_core::scan::MAX_TRACKER_JSON_BYTES;
+    assert_eq!(MAX_TRACKER_JSON_BYTES, 1 << 20);
+    let doc = r#"{"format":1,"license":"Apache-2.0","trackers":[{"id":"x","name":"X","category":"ads","prefixes":["Lcom/x/"]}]}"#;
+    let mut exact = doc.to_owned();
+    exact.push_str(&" ".repeat(MAX_TRACKER_JSON_BYTES - doc.len()));
+    assert_eq!(exact.len(), MAX_TRACKER_JSON_BYTES);
+    assert!(TrackerDb::from_json(&exact).is_ok());
+    let over = format!("{exact} ");
+    assert_eq!(
+        TrackerDb::from_json(&over).map(|_| ()),
+        Err(TrackerDbError::TooLarge(MAX_TRACKER_JSON_BYTES + 1))
+    );
+}

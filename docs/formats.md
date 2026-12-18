@@ -128,7 +128,9 @@ el JSON.
    "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
 ```
 
-- Campos desconocidos: error. `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
+- Campos desconocidos: error. El manifiesto, cada lista y cada fuente son objetos JSON (un array
+  con los valores de los campos es un error) y `kind` es una cadena (`{"ads":null}` es un error).
+  `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
   el cliente rechaza un manifiesto que no sea más reciente que el instalado (anti-rollback).
 - `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2) o `hashes` (KHS1).
 - `id` no vacío y único; `file` único, 1–128 caracteres de `[A-Za-z0-9._-]`, sin `.` inicial (sin
@@ -426,8 +428,11 @@ rastreadores. `TrackerDb::from_json` la rechaza entera si no cumple todas estas 
 }
 ```
 
+- Como mucho **1 MiB** (1 048 576 bytes): `TrackerDb::from_json` rechaza un documento más largo antes
+  de leerlo (`tracker JSON larger than 1 MiB`), sea quien sea quien lo llame.
 - Solo existen estos campos, en el objeto raíz y en cada firma: un campo desconocido o ausente es
-  un error.
+  un error. La raíz y cada firma son objetos JSON: un array con los valores de los campos
+  (`[1,"Apache-2.0",[]]`) es un error.
 - `format`: entero, exactamente `1`.
 - `license`: obligatorio y exactamente `"Apache-2.0"`, la licencia de los datos propios (el código es GPL-3.0-only
   desde el 2026-12-11; los datos siguen con Apache-2.0); así una lista de
@@ -1129,7 +1134,9 @@ encajan.
 ### Filtro DNS
 
 `configJson` (como máximo 1 MiB en bytes MUTF-8; todos los campos obligatorios; un campo
-desconocido es un error, para que una errata en la app no desactive una categoría en silencio):
+desconocido es un error, para que una errata en la app no desactive una categoría en silencio;
+cada objeto del ejemplo tiene que ser un objeto, no un array con los valores de sus campos, y
+`block_mode` y cada `kind` o categoría, una cadena, no `{"zero":null}`):
 
 ```json
 {"upstream":["9.9.9.9:53"],"block_mode":"zero","categories":{"ads":true,"trackers":true,"phishing":true,"malware":true},
@@ -1501,8 +1508,10 @@ Una respuesta lleva como mucho unos 2 900 hashes distintos. Lo que aun así no c
 1. como mucho **256 KiB** (`MAX_REPLY_BYTES`), mirado con la longitud antes de copiar nada (`reply too
    large`);
 2. JSON con **exactamente** los campos de su `kind` (si es el esperado): ni uno de más
-   (`deny_unknown_fields`; un campo del otro tipo tampoco), ni uno de menos (`apk`, `package` y
-   `launcher` pueden ser `null` pero tienen que estar), ni repetido, cada uno de su tipo; `trackers`
+   (`deny_unknown_fields`; un campo del otro tipo tampoco, ni siquiera `null`), ni uno de menos (`apk`, `package` y
+   `launcher` pueden ser `null` pero tienen que estar), ni repetido, cada uno de su tipo (la
+   respuesta, `apk`, cada hallazgo y cada entrada son objetos, no arrays con los valores de sus
+   campos; `kind` es una cadena, no `{"app":null}`); `trackers`
    con como mucho 256 elementos, `issues` con como mucho 16 (app) o 32 (archivo), `findings` 1000,
    `entries` 10 000 y `permissions` 1024 (la lista se corta al leer el elemento que pasa del tope).
    Si no, `invalid reply JSON: <detalle>`, recortado a 200 caracteres;
