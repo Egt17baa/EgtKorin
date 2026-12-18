@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
@@ -347,6 +348,7 @@ class LookOracleTest {
                     "rt8 look t3 seen_ms=$seenMs bound_ms=$T3_BOUND_MS x_ms=${LookGate.X_MS} " +
                         "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} held=${yesNo(held(path))}",
                 )
+                dumpRows(relative)
                 assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
             } finally {
                 call("release", held)
@@ -375,6 +377,7 @@ class LookOracleTest {
                     "media_uri=$uri media_size=${media.getLong("size", -1)} " +
                     "media_read=${read?.size} media_eicar=${read?.let { sha(it) == EICAR_SHA }} eicar_sha=$EICAR_SHA",
             )
+            dumpRows(relative)
         }
 
     /**
@@ -513,6 +516,9 @@ class LookOracleTest {
         body: (String) -> Unit,
     ) {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == name)
+        // Facts run ff1f9fd: a case that dumped nothing was judged on the case before it's rows (`row_diff=1`).
+        File(File(context.filesDir, OUT_DIR), "rows.txt").delete()
+        File(File(context.filesDir, OUT_DIR), "events.txt").delete()
         val config = args.getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
         startWatch(config)
         val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
@@ -567,6 +573,16 @@ class LookOracleTest {
         relative: String,
         looker: Looker,
     ) {
+        val rows = dumpRows(relative)
+        File(File(context.filesDir, OUT_DIR), "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
+        log(
+            "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
+                "looker_modify=${looker.modifyTotal()}",
+        )
+    }
+
+    /** [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written. */
+    private fun dumpRows(relative: String): List<FileScanResultEntity> {
         val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path) }
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         File(out, "rows.txt").writeText(
@@ -574,11 +590,8 @@ class LookOracleTest {
                 "row ${r.status} ${r.size} ${r.sha256 ?: "-"} ${r.path.removePrefix(storage.path + "/")}\n"
             },
         )
-        File(out, "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
-        log(
-            "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
-                "looker_modify=${looker.modifyTotal()}",
-        )
+        File(out, "events.txt").writeText("")
+        return rows
     }
 
     /** The test looker on [relative], in the other app's process (it makes the folder first). */

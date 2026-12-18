@@ -512,6 +512,34 @@ class NonUtf8PidTest(unittest.TestCase):
         self.assertIn("pid_before=411 pid_after=411 ", line)
 
 
+class FreshRowsTest(unittest.TestCase):
+    """Facts run ff1f9fd: never_closed (T3) and self_look dumped no rows, so the oracle compared their files with the
+    rows the case before them (modify) had dumped: `row_diff=1` for a file whose own row was COMPLETE and whole. Every
+    case judged with rows dumps its own, and a case starts with no dump of an earlier one."""
+
+    def _cases(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+        bodies = re.split(r"\n    @Test\n", test)
+        found = ((re.search(r'case\("([a-z_]+)"\)', b), b) for b in bodies)
+        return test, {m.group(1): b for m, b in found if m}
+
+    def test_every_case_the_oracle_judges_with_rows_dumps_its_own(self):
+        test, cases = self._cases()
+        judged = {case for case, _ in lr.ORACLE_CASES.values()}
+        for case in judged:
+            self.assertIn(case, cases)
+            self.assertRegex(cases[case], r"\bdump(Rows)?\(", case)
+
+    def test_a_case_starts_with_no_earlier_dump(self):
+        test, _ = self._cases()
+        start = test.index("    private fun case(")
+        body = test[start:test.index("\n    }\n", start)]
+        self.assertIn('File(File(context.filesDir, OUT_DIR), "rows.txt").delete()', body)
+
+
 class OverdueJobTest(unittest.TestCase):
     """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
     outcome; both jobs give their scripts the job's start and limit."""
