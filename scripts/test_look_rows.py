@@ -384,6 +384,87 @@ class OverdueJobTest(unittest.TestCase):
         self.assertIn("if: ${{ always() && steps.overdue.outcome != 'skipped' }}", wf)
         self.assertEqual(2, wf.count('echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"'))
 
+    def _overdue_job(self, wf):
+        start = wf.index("\n  overdue:\n")
+        end = wf.index("\n  prueba:\n", start)
+        return wf[start:end]
+
+    def test_overdue_really_runs_on_34_and_37_2_in_its_own_job_and_budget(self):
+        """Re-review m-E (decisions-7 §31.4): the observation is not left to what the matrix's budget leaves over. Its
+        job needs only the build, runs on exactly 34 and 37.2, and its own limit and the script's cap hold the whole
+        observation (LookOracleTest's three phases) with the emulator's boot."""
+        import re
+        root = Path(__file__).resolve().parent.parent
+        wf = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        job = self._overdue_job(wf)
+        self.assertIn("    needs: build\n", job)
+        self.assertEqual(["34", "37.2"], re.findall(r'- api-level: "([^"]+)"', job))
+        self.assertIn("scripts/look_overdue.sh", job)
+        limit_min = int(re.search(r"timeout-minutes: (\d+)", job).group(1))
+        self.assertIn(f'JOB_LIMIT_MIN: "{limit_min}"', job)
+        # Nowhere else: the matrix no longer runs it, so nothing there can skip it.
+        self.assertNotIn("LookOracleTest#overdue", (root / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8"))
+        self.assertEqual(1, wf.count("bash scripts/look_overdue.sh"))
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+
+        def ms(name):
+            expr = re.search(rf"const val {name} = ([0-9_ *]+)L", test).group(1).replace("_", "")
+            total = 1
+            for factor in expr.split("*"):
+                total *= int(factor)
+            return total
+
+        observation_s = (ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS") + ms("OVERDUE_CLEAR_MS")) // 1000
+        script = (root / "scripts" / "look_overdue.sh").read_text(encoding="utf-8")
+        cap = int(re.search(r'\[ "\$left" -gt (\d+) \] && left=', script).group(1))
+        margin = int(re.search(r"DEADLINE_MARGIN_S:-(\d+)", script).group(1))
+        boot_s, install_s = 900, 300
+        self.assertGreaterEqual(cap, observation_s + install_s, "the script's cap cuts the observation")
+        self.assertGreaterEqual(limit_min * 60 - margin - boot_s, observation_s + install_s,
+                                "the job's limit cuts the observation after a slow boot")
+
+    def test_the_overdue_script_runs_the_observation_under_its_own_budget(self):
+        """The script itself, with a stand-in adb: it installs both APKs, runs LookOracleTest#overdue named by
+        `-e e2eLook overdue` under a timeout that holds the observation, and fails when no line came back."""
+        import os
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       JOB_LIMIT_MIN="120", JOB_START_EPOCH=str(int(__import__("time").time())))
+            done = subprocess.run(["bash", str(root / "scripts" / "look_overdue.sh"), "/apks", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=60, check=False)
+            log = calls.read_text(encoding="utf-8")
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+        self.assertIn("did not run to its end", done.stdout)
+        self.assertIn("adb install -r /apks/debug/app-debug.apk", log)
+        self.assertIn("adb install -r /apks/androidTest/debug/app-debug-androidTest.apk", log)
+        line = next(ln for ln in log.splitlines() if "am instrument" in ln)
+        self.assertIn("-e e2eLook overdue", line)
+        self.assertIn("LookOracleTest#overdue", line)
+        budget = int(next(ln for ln in log.splitlines() if ln.startswith("timeout ")).split()[1])
+        self.assertGreaterEqual(budget, 4560)
+
+
+def _stand_ins(d):
+    """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""
+    calls = d / "calls.txt"
+    calls.write_text("", encoding="utf-8")
+    (d / "bin").mkdir()
+    (d / "bin" / "adb").write_text(
+        '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
+        'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
+        'echo 14 ;; "shell date +%s") date +%s ;; esac\nexit 0\n', encoding="utf-8")
+    (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',
+                                       encoding="utf-8")
+    (d / "bin" / "sleep").write_text('#!/bin/sh\necho "sleep $*" >> "$FAKE_LOG"\n', encoding="utf-8")
+    for f in (d / "bin").iterdir():
+        f.chmod(0o755)
+    return calls
+
 
 class MainTest(unittest.TestCase):
     def test_main_prints_one_line_per_row(self):
