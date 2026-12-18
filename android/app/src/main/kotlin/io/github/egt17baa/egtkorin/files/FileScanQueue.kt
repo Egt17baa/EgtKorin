@@ -358,7 +358,7 @@ class FileScanQueue(
     ) {
         val newMatch = known && row.verdict != FileVerdict.KNOWN_MALWARE && !restoredAs(row.path, sha)
         when {
-            newMatch -> rescan(pass, row.path, row)
+            newMatch -> rescan(pass, row.path, row, listKnows = true)
 
             // Never analysed (cut, or restored: decisions-7 §16.1): never stamped. A restored row is read in this
             // pass ([readStale]); a cut one waits for its retry ([retryStored]).
@@ -392,7 +392,7 @@ class FileScanQueue(
         val known = stored?.let { list -> engine.knownHashes(list.map(EntryHashes::hex)) }
         when {
             stored == null || known == null || known.size != stored.size -> pass.stale += row.path
-            known.any { it } -> rescan(pass, row.path, row)
+            known.any { it } -> rescan(pass, row.path, row, listKnows = true)
             else -> results.setHashesListAt(row.path, sha, at)
         }
     }
@@ -589,17 +589,21 @@ class FileScanQueue(
         }
     }
 
-    /** [path] scanned again from scratch, whatever is stored for it (a new list matched its stored hash). */
+    /**
+     * [path] scanned again from scratch, whatever is stored for it. [listKnows]: a new list matched its stored hash or
+     * one of its stored entry hashes (decisions-7 §23.3, for a file that cannot be opened now).
+     */
     private suspend fun rescan(
         pass: Pass,
         path: String,
         previous: FileScanResultEntity?,
+        listKnows: Boolean = false,
     ) {
         if (skipped(path, pass.ownDirs) || restoring(path)) return
         pass.scanned += path
         val file = openOrNull(path)
         if (file == null) {
-            notOpened(pass, path, previous)
+            notOpened(pass, path, previous, listKnows)
             return
         }
         file.use { scanOpened(pass, path, it, previous, retryChanged = true) }
@@ -617,10 +621,59 @@ class FileScanQueue(
         pass: Pass,
         path: String,
         previous: FileScanResultEntity?,
+        listKnows: Boolean = false,
     ): Outcome {
         val stored = results.get(path)
         val badNews = listOfNotNull(previous, stored).any { it.verdict.badNews() }
-        if (badNews || Absence.established(File(path), access, listDir, rootOf(path))) return Outcome.UNOPENED
+        val retried = stored?.takeIf(FileScanRules::failedMove)
+        val known = (stored ?: previous)?.takeIf { listKnows && it.sha256 != null }
+        val gone = (!badNews || retried != null) && Absence.established(File(path), access, listDir, rootOf(path))
+        when {
+            gone || (badNews && retried == null) -> return Outcome.UNOPENED
+
+            // §23.3: a failed move tried again that cannot be opened is one more failed move (the existing bound).
+            retried != null -> store(retried.copy(shortReads = retried.shortReads + 1), false, entries = kept(retried))
+
+            known != null -> matchNotOpened(pass, known)
+
+            else -> storeNotRead(pass, path, stored)
+        }
+        return Outcome.WRITTEN
+    }
+
+    /**
+     * Decisions-7 §23.3: a new list knows [row]'s stored hash (or a stored entry hash) and the file cannot be opened
+     * now. Bad news may be old (§0): a known match not moved ([MoveFailure.OTHER], «No se pudo mover. El archivo sigue
+     * donde estaba.»), alerted, its hash and entries kept, tried again within the bound of failed moves; once it opens,
+     * the normal read decides.
+     */
+    private suspend fun matchNotOpened(
+        pass: Pass,
+        row: FileScanResultEntity,
+    ) {
+        val match =
+            row.copy(
+                verdict = FileVerdict.KNOWN_MALWARE,
+                moveFailure = null,
+                shortReads = 0,
+                hashesListAtUnix = pass.listAt ?: row.hashesListAtUnix,
+                scannedAtMs = clock(),
+            )
+        val entries = kept(row)
+        storeFailed(match, MoveFailure.OTHER, Known(row.sha256!!, newContent = true, failedBefore = null, entries))
+        count(pass, match)
+    }
+
+    /** [row]'s stored entry hashes, written again with it (a row write drops them: route S, concern 1). */
+    private suspend fun kept(row: FileScanResultEntity): List<String>? =
+        row.sha256?.let { rows.entriesOf(row.path, it) }?.map(EntryHashes::hex)
+
+    /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
+    private suspend fun storeNotRead(
+        pass: Pass,
+        path: String,
+        stored: FileScanResultEntity?,
+    ) {
         val failed =
             FileScanResultEntity(
                 path = path,
@@ -639,7 +692,6 @@ class FileScanQueue(
                 alertedKind = null,
             )
         store(failed.copy(shortReads = FileScanRules.shortReads(stored, failed)), alert = false)
-        return Outcome.WRITTEN
     }
 
     /** The root [path] is under (null: none, or the roots cannot be read: then its own folder only). */

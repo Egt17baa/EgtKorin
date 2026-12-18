@@ -1441,6 +1441,73 @@ class FileScanQueueTest {
         assertNotRead(f)
     }
 
+    /**
+     * Decisions-7 §23.3 (re-review-3 m-2): a new list knows the stored hash of a file that cannot be opened now. Bad
+     * news may be old (§0): it ends as a known match not moved (the existing state, its text «No se pudo mover. El
+     * archivo sigue donde estaba.» and its retry limits), its hash kept, never a generic failure with the hash erased.
+     */
+    @Test
+    fun a_new_list_that_knows_the_hash_of_a_file_that_cannot_be_opened_keeps_it_a_known_match_not_moved() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        assertEquals(FileVerdict.NO_MATCH, row(f)?.verdict)
+        engine.known += sha(f)
+        engine.refused += f.name
+        listAt = LIST_AT + 1
+
+        runBlocking { queue().rematchStored() }
+
+        val kept = row(f)!!
+        assertEquals(FileVerdict.KNOWN_MALWARE, kept.verdict)
+        assertEquals("the hash the list knows is kept", sha(f), kept.sha256)
+        assertEquals(MoveFailure.OTHER, kept.moveFailure)
+        assertEquals(LIST_AT + 1, kept.hashesListAtUnix)
+        assertTrue(f.exists())
+        val alerted = published.map { it.first?.verdict }
+        assertEquals("alerted once, as a match not moved", listOf(FileVerdict.KNOWN_MALWARE), alerted)
+    }
+
+    /** §23.3, route S: an entry the new list knows, in a container that cannot be opened now; its entries are kept. */
+    @Test
+    fun route_s_an_entry_the_new_list_knows_in_a_container_that_cannot_be_opened_keeps_it_a_known_match() {
+        val stored = FakeFileRows(results)
+        fileRows = stored
+        val f = containerThenNewList("Documents/a.zip")
+        val sha = row(f)!!.sha256!!
+        engine.known += entryHash(2)
+        engine.refused += f.name
+
+        runBlocking { queue().rematchStored() }
+
+        val kept = row(f)!!
+        assertEquals(FileVerdict.KNOWN_MALWARE, kept.verdict)
+        assertEquals(sha, kept.sha256)
+        assertEquals(MoveFailure.OTHER, kept.moveFailure)
+        assertEquals("its entry hashes are written again with it", 2, stored.storedFor(f.path, sha)?.size)
+    }
+
+    /** §23.3: such a match is tried again on its own within the existing bound of failed moves, then waits. */
+    @Test
+    fun a_known_match_that_cannot_be_opened_is_tried_again_within_the_move_bound() {
+        val f = file("Download/evil.apk", "MALWARE")
+        scan(f)
+        engine.known += sha(f)
+        engine.refused += f.name
+        listAt = LIST_AT + 1
+        runBlocking { queue().rematchStored() }
+        engine.opens.clear()
+
+        idlePassesLater(FileScanRules.MOVE_RETRIES + 3)
+
+        assertEquals(
+            "tried again on its own exactly ${FileScanRules.MOVE_RETRIES} times",
+            FileScanRules.MOVE_RETRIES,
+            engine.opens.count { it == f.path },
+        )
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals("one alert, the reason did not change", 1, published.size)
+    }
+
     /** Seam I3: the `fstat` after the analysis could not be read: not verifiable, so never stored complete. */
     @Test
     fun a_file_whose_identity_cannot_be_read_after_it_is_never_complete() {
