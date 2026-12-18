@@ -37,9 +37,12 @@ data class WatchCoverage(
      */
     val stale: Boolean = false,
 ) {
-    /** Everything the watch should cover is watched: only then is it «Tiempo real». */
+    /**
+     * Everything the watch should cover is watched, and no possible loss waits for a recovery ([behind], director
+     * decisions-7 §22.1): only then is it «Tiempo real».
+     */
     val complete: Boolean
-        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale
+        get() = watched.isNotEmpty() && overflow.isEmpty() && missing.isEmpty() && !unlisted && !stale && !behind
 }
 
 /** The coverage in a debug trace line (row 8 of the real-time matrix). */
@@ -77,6 +80,21 @@ class FileWatcher(
     private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
     private val optionalRoots: () -> List<WatchedRoot> = { emptyList() },
+    /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
+    private val looks: LookGate = LookGate.process,
+    /** A file's `CREATE`: the debouncer looks it up X later unless it is closed first ([Debouncer.created]). */
+    private val onCreated: (File) -> Unit = {},
+    /** A file's `DELETE` or `MOVED_FROM` (director decisions-7 §26.2): the debouncer's word that it went. */
+    private val onDeleted: (File) -> Unit = {},
+    /** Runs a block after a delay in ms (the host's scope): a walk's names not yet safe to look up are typed then. */
+    private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
+    /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
+    private val isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
+    /**
+     * What a listed entry is, read once without following a link (`lstat`, director decisions-7 §26.6): a walk step
+     * looks each entry up once; the seam the tests count.
+     */
+    private val typeOf: (File) -> EntryType = FileStamps::entry,
 ) {
     private val lock = Any()
 
@@ -110,9 +128,9 @@ class FileWatcher(
     private var walkedAtMs: Long? = null
     private var rewalkAsked = false
 
-    /** The events of the current [BURST_WINDOW_NS] window ([counted]). */
+    /** The current run of events delivered back to back ([counted]): when the last came, and how many so far. */
     private val burstLock = Any()
-    private var burstStart = Long.MIN_VALUE
+    private var lastEventNs = Long.MIN_VALUE
     private var burstEvents = 0
 
     /** What the watch covers now, after every change. */
@@ -185,15 +203,18 @@ class FileWatcher(
                 .toSet()
         if (goneOver.isNotEmpty()) synchronized(lock) { overflow.removeAll(goneOver) }
         val candidates = mutableListOf<Triple<WatchedRoot, File, Int>>()
+        // The names this walk typed already (§26.6, review m-3 of the look round): the re-list after a commit types
+        // only the names it had not.
+        val typed = HashSet<File>()
         for (root in now) {
             if (!isFolder(root.dir)) {
                 lost(root.dir, publish = false)
                 continue
             }
             synchronized(lock) { missing.remove(root.dir) }
-            for ((dir, depth) in walk(root, ::listed)) candidates += Triple(root, dir, depth)
+            for ((dir, depth) in folders(root, typed)) candidates += Triple(root, dir, depth)
         }
-        val known = candidates.mapTo(HashSet()) { it.second }
+        val known = candidates.mapTo(HashSet()) { it.second } + typed
         // The roots, the known messaging folders and the folders in use first: empty ones cannot take their slots.
         candidates
             .map { it to rank(it.second) }
@@ -223,6 +244,146 @@ class FileWatcher(
         return (roots + optional.filterNot { o -> roots.any { it.dir == o.dir } }).distinctBy { it.dir }
     }
 
+    /**
+     * The folders of [root], breadth first, with their depth: the root, then down to its depth, no links. A folder
+     * whose names may not be looked up yet (director decisions-7 §25.3.4: it changed within X) gives only the folders
+     * already known (watched or in the overflow); its other names are typed X after its listing ([deferred]), and a
+     * folder among them is then handled as a new one.
+     */
+    private fun folders(
+        root: WatchedRoot,
+        typed: MutableSet<File>,
+    ): List<Pair<File, Int>> {
+        val out = mutableListOf(root.dir to 0)
+        var i = 0
+        while (i < out.size) {
+            val (dir, depth) = out[i++]
+            val entries = (if (depth < root.maxDepth) listed(dir) else null) ?: continue
+            val (known, committed) =
+                synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
+            val wait = waitFor(dir)
+            // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
+            if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
+            val subfolders =
+                if (wait > 0) {
+                    known
+                } else {
+                    entries.filter { mayLook(it) && type(it) == EntryType.FOLDER }.also { typed += entries }
+                }
+            subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
+        }
+        return out
+    }
+
+    /**
+     * Director decisions-7 §25.3.4: whether the names of [dir], listed just now, may be looked up now. If not, [step]
+     * runs once they may ([later]), X after the listing at most, counted as a walk until it has run: the watch is not
+     * complete meanwhile. A [later] that throws leaves the names untyped: a drop.
+     */
+    private fun deferred(
+        dir: File,
+        step: () -> Unit,
+    ): Boolean {
+        val wait = waitFor(dir)
+        if (wait <= 0) return true
+        defer(dir, wait, step)
+        return false
+    }
+
+    /** How long (ms) until the names of [dir], listed just now, may be looked up; 0 or less: now (§25.3.4). */
+    private fun waitFor(dir: File): Long {
+        val listedAt = looks.now()
+        return looks.namesSafeAt(dir, listedAt) - listedAt
+    }
+
+    /** [step] after [wait] ms ([later]), counted as a walk until it has run; a [later] that throws is a drop. */
+    @Suppress("TooGenericExceptionCaught")
+    private fun defer(
+        dir: File,
+        wait: Long,
+        step: () -> Unit,
+    ) {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 watch defer ms=$wait dir=${dir.path}")
+        synchronized(lock) { walks++ }
+        try {
+            later(wait) {
+                try {
+                    contained("deferred walk step") { step() }
+                } finally {
+                    synchronized(lock) { walks-- }
+                    publish()
+                }
+            }
+        } catch (e: RuntimeException) {
+            safeLog("file watch: a walk step could not be deferred", e)
+            synchronized(lock) {
+                walks--
+                drop()
+            }
+            publish()
+        }
+    }
+
+    /**
+     * [dir]'s [names], typed once they may be looked up, each by one lookup ([typeOf], §26.6): a folder not watched yet
+     * is handled as a new one; with [handOn] (a folder just created or moved in), its files are handed on, at most
+     * [MAX_HAND_ON] (past that, or with an entry that cannot be handed on, [onOverflow] asks for a recovery scan). A
+     * link is handed on when it leads to a file (its one more lookup, through the link). [checked]: [dir] was just
+     * found a folder (a deferred step looks again: it may be gone since).
+     */
+    @Suppress("LongParameterList") // The folder, where it is, its names, and what the step does with them.
+    private fun typeLater(
+        root: WatchedRoot,
+        dir: File,
+        depth: Int,
+        names: List<File>,
+        handOn: Boolean,
+        checked: Boolean = false,
+    ) {
+        if (!checked && !isFolder(dir)) return
+        // §25.3.3 (review I-1 of the look round): a name read empty and open, no event since, is a file the periodic
+        // check reads; no walk looks it up again.
+        val names = names.filter(::mayLook)
+        val types = names.associateWith { type(it) }
+        if (depth < root.maxDepth) {
+            names
+                .filter { types[it] == EntryType.FOLDER }
+                .filter { synchronized(lock) { it !in watched && it !in overflow } }
+                .forEach { queueNewFolder(root, it, depth + 1) }
+        }
+        if (!handOn) return
+        val others = names.filter { types[it] != EntryType.FOLDER }
+        val files =
+            others.filter {
+                types[it] == EntryType.REGULAR ||
+                    (types[it] == EntryType.LINK && readOr(false) { it.isFile })
+            }
+        val left = handOnFiles(files, MAX_HAND_ON)
+        if (left < 0 || unsure(dir, others.filterNot { it in files }, types)) contained("overflow") { onOverflow() }
+    }
+
+    /**
+     * Whether a walk may look [f] up (§25.3.3): not a name read empty and open with no event since. Such a name is a
+     * file (its first look read one), so no folder is missed; the 15-minute check's recovery looks it up again.
+     */
+    private fun mayLook(f: File): Boolean = looks.mayLookAgain(f.path, periodic = false)
+
+    /** [f]'s type by its one lookup ([typeOf]); unknown when that fails. */
+    private fun type(f: File): EntryType = readOr(EntryType.UNKNOWN) { typeOf(f) }
+
+    /** [read]'s answer, or [otherwise] when it throws (logged). */
+    @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not known», never a stopped watch.
+    private inline fun <T> readOr(
+        otherwise: T,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: Exception) {
+            safeLog("file watch: a type read failed", e)
+            otherwise
+        }
+
     private fun under(
         root: File,
         dir: File,
@@ -231,23 +392,21 @@ class FileWatcher(
     /**
      * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
      * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
-     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s files
-     * (empty when it could not be listed).
+     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. With [handOn] (a folder
+     * just created or moved in) its files are handed on ([typeLater]). Its names are typed X after the listing when it
+     * changed within X ([deferred], director decisions-7 §25.3.4), each by one lookup (§26.6).
      */
     private fun relist(
         root: WatchedRoot,
         dir: File,
         depth: Int,
         known: Set<File>,
-    ): List<File> {
-        val entries = listed(dir) ?: return emptyList()
-        if (depth < root.maxDepth) {
-            entries
-                .filter { it !in known && isFolder(it) }
-                .filter { synchronized(lock) { it !in watched && it !in overflow } }
-                .forEach { queueNewFolder(root, it, depth + 1) }
+        handOn: Boolean = false,
+    ) {
+        val names = (listed(dir) ?: return).filter { it !in known }
+        if (deferred(dir) { typeLater(root, dir, depth, names, handOn) }) {
+            typeLater(root, dir, depth, names, handOn, checked = true)
         }
-        return entries.filter { it.isFile }
     }
 
     /**
@@ -456,6 +615,18 @@ class FileWatcher(
             }
         }
 
+    /** What [mask] tells the gate of a file's being open (director decisions-7 §31.1). */
+    private fun seen(
+        mask: Int,
+        isDir: Boolean,
+    ): LookGate.Seen =
+        when {
+            isDir -> LookGate.Seen.OTHER
+            mask and ENDS_OPEN != 0 -> LookGate.Seen.ENDED
+            mask and FileObserver.CREATE != 0 -> LookGate.Seen.CREATED
+            else -> LookGate.Seen.OTHER
+        }
+
     private fun onEvent(
         root: WatchedRoot,
         dir: File,
@@ -471,16 +642,18 @@ class FileWatcher(
             return
         }
         val target = File(dir, name)
+        // Director decisions-7 §25.3.1: nothing is looked up at an event. Folder or file is the event's own IN_ISDIR
+        // bit; every event on a name ends what the gate knew of it ([LookGate.event]).
+        val isDir = event and IN_ISDIR != 0
+        looks.event(target.path, seen(mask, isDir))
+        if (TestHooks.TRACING) {
+            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
+        }
         if (mask and (FileObserver.DELETE or FileObserver.MOVED_FROM) != 0) {
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
+            // §26.2: the kernel's word that a file went; a wait that then finds no stamp is no loss.
+            if (!isDir) contained("deleted") { onDeleted(target) }
             return
-        }
-        // Debug builds only (row 8, step 0): what this process's lookup of the name sees as the event is handled, taken
-        // just before the folder check's own lookup (the first look of a file it is told was created).
-        val seen = if (TestHooks.TRACING) runCatching { FileStamps.read(target) }.getOrNull().traced() else ""
-        val isDir = isFolder(target)
-        if (TestHooks.TRACING) {
-            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir stat=$seen path=${target.path}")
         }
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
@@ -488,27 +661,36 @@ class FileWatcher(
                 if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1)
             }
 
-            !isDir && mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
+            isDir -> {
+                Unit
+            }
+
+            mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
                 onPath(target)
+            }
+
+            // Its first lookup waits for its close or X (§25.3.2): a file its writer never closes is still offered.
+            mask and FileObserver.CREATE != 0 -> {
+                onCreated(target)
             }
         }
     }
 
     /**
      * Audit C-5: the system's event queue overflows in a flood, and that overflow reaches no watch (it has no
-     * folder). [BURST_EVENTS] events within [BURST_WINDOW_NS] ask for a recovery scan, once per window, and are a
-     * drop (review NR-2): the events of new folders may be lost, so the watch is not complete until a full re-walk
-     * drops nothing. An overflow without such a burst (a stalled observer thread) is not seen (docs/android.md).
+     * folder). It is seen as its reader drains the full queue: [BURST_EVENTS] events delivered back to back (each
+     * within [BURST_GAP_NS] of the one before, whatever the reader's speed: director decisions-7 §26.4, R-105) ask for
+     * a recovery scan, and again at every further [BURST_EVENTS] of the same run, and are a drop (review NR-2): the
+     * events of new folders may be lost, so the watch is not complete until a full re-walk drops nothing. O(1), no I/O.
+     * A false burst (a person's app writing that fast) only costs a recovery.
      */
     private fun counted() {
         val now = nanos()
         val burst =
             synchronized(burstLock) {
-                if (burstStart == Long.MIN_VALUE || now - burstStart > BURST_WINDOW_NS) {
-                    burstStart = now
-                    burstEvents = 0
-                }
-                ++burstEvents == BURST_EVENTS
+                if (lastEventNs == Long.MIN_VALUE || now - lastEventNs > BURST_GAP_NS) burstEvents = 0
+                lastEventNs = now
+                ++burstEvents % BURST_EVENTS == 0
             }
         if (!burst) return
         if (TestHooks.TRACING) TestHooks.trace("rt8 watch burst")
@@ -556,16 +738,27 @@ class FileWatcher(
     ) {
         // Gone before its hand-off (created and deleted at once): nothing to watch, nothing left over (review m3).
         if (!isFolder(dir)) return
-        val sub = WatchedRoot(dir, root.maxDepth - depth)
-        var left = MAX_HAND_ON
-        val folders = walk(sub, ::listed)
-        val known = folders.mapTo(HashSet()) { it.first }
-        for ((d, level) in folders) {
-            add(root, d, depth + level, replace = true)
-            val files = relist(root, d, depth + level, known)
-            if (left >= 0) left = handOnFiles(files, left)
+        add(root, dir, depth, replace = true)
+        // Its subfolders are handled as new folders by the re-list, each its own hand-on; its names wait X when it
+        // changed within X (director decisions-7 §25.3.4), and its files are handed on then.
+        relist(root, dir, depth, emptySet(), handOn = true)
+    }
+
+    /**
+     * Whether some of [dir]'s [entries] (not handed on) cannot be and are not established gone (review C-1): by their
+     * one lookup ([types], §26.6) a file, a folder or of unknown type; or gone to `lstat` and still listed when [dir]
+     * is listed once more (decisions-7 §24.3: a name this process cannot address), or when that listing fails.
+     */
+    private fun unsure(
+        dir: File,
+        entries: List<File>,
+        types: Map<File, EntryType>,
+    ): Boolean {
+        val again by lazy { listed(dir)?.map { it.name } }
+        return entries.any { e ->
+            val type = types[e] ?: EntryType.UNKNOWN
+            if (type == EntryType.GONE) again?.contains(e.name) != false else type.mustBeRead
         }
-        if (left < 0) contained("overflow") { onOverflow() }
     }
 
     /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */
@@ -618,8 +811,6 @@ class FileWatcher(
     /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
     fun republish() = publish()
 
-    private fun isFolder(f: File): Boolean = f.isDirectory && !Files.isSymbolicLink(f.toPath())
-
     @Suppress("TooGenericExceptionCaught") // An unreadable app op is no access.
     private fun granted(): Boolean =
         try {
@@ -653,9 +844,21 @@ class FileWatcher(
         /** The most files of a folder moved in that are handed on one by one (audit D-2). */
         const val MAX_HAND_ON = 512
 
-        /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
+        /**
+         * Events delivered back to back that make a burst: a quarter of the lowest `max_queued_events` seen (Android's
+         * default 16 384; CI logs each image's, §26.4).
+         */
         const val BURST_EVENTS = 4_096
-        const val BURST_WINDOW_NS = 1_000_000_000L
+
+        /** The longest pause between two events of one run: a reader draining a full queue never pauses that long. */
+        const val BURST_GAP_NS = 100_000_000L
+
+        /** §31.1: the events after which a created file is no longer open (or no longer there by that name). */
+        private const val ENDS_OPEN =
+            FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO or FileObserver.DELETE or FileObserver.MOVED_FROM
+
+        /** inotify's bit for an event about a folder, as `FileObserver` hands the event's mask over (§25.3.1). */
+        const val IN_ISDIR = 0x40000000
 
         /** How often the host re-walks the folders by itself (director decisions-7 §11). */
         const val REWALK_PERIOD_MS = 15 * 60_000L

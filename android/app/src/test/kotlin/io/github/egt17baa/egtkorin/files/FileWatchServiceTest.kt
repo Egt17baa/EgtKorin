@@ -172,6 +172,7 @@ class FileWatchServiceTest {
                     },
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
+                    looks = quietLooks(),
                 )
             val coverage = host.start()
             assertEquals(listOf(download), coverage.watched)
@@ -235,6 +236,7 @@ class FileWatchServiceTest {
                     },
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
+                    looks = quietLooks(),
                 )
             host.start()
             runCurrent()
@@ -289,6 +291,7 @@ class FileWatchServiceTest {
                             queue = offers,
                             access = access,
                             stamp = ::stampOf,
+                            looks = quietLooks(),
                         )
                     },
                     resolver = app.contentResolver,
@@ -300,6 +303,7 @@ class FileWatchServiceTest {
                     },
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
+                    looks = quietLooks(),
                 )
             host.start()
             runCurrent()
@@ -355,6 +359,7 @@ class FileWatchServiceTest {
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
                     elapsedMs = { testScheduler.currentTime },
+                    looks = quietLooks(),
                 )
             host.start()
             runCurrent()
@@ -407,6 +412,7 @@ class FileWatchServiceTest {
                             queue = offers,
                             access = access,
                             stamp = ::stampOf,
+                            looks = quietLooks(),
                         )
                     },
                     resolver = app.contentResolver,
@@ -415,6 +421,7 @@ class FileWatchServiceTest {
                     observerFactory = { _, _ -> Stoppable {} },
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
+                    looks = quietLooks(),
                 )
             host.start()
             advanceTimeBy(QUIET_MS * 5)
@@ -458,6 +465,7 @@ class FileWatchServiceTest {
                     },
                     stamp = ::stampOf,
                     quietMs = QUIET_MS,
+                    looks = quietLooks(),
                 )
             host.start()
             runCurrent()
@@ -500,6 +508,7 @@ class FileWatchServiceTest {
         queue = offers,
         access = access,
         stamp = ::stampOf,
+        looks = quietLooks(),
     )
 
     private companion object {

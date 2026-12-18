@@ -42,13 +42,13 @@ class HandOffWindowTest {
     fun a_new_folder_waiting_for_its_hand_off_is_not_complete() {
         val later = ArrayDeque<() -> Unit>()
         val root = listOf(WatchedRoot(download, 2))
-        val w = FileWatcher(root, factory, {}, StorageAccess { true }, handOff = { later += it })
+        val w = FileWatcher(root, factory, {}, StorageAccess { true }, handOff = { later += it }, looks = quietLooks())
         w.start()
         while (later.isNotEmpty()) later.removeFirst()()
         assertTrue(w.live.value.complete)
 
         val made = File(download, "new").apply { mkdir() }
-        observers.getValue(download)(FileObserver.CREATE, made.name)
+        observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
         assertFalse("waiting for its hand-off must not read complete", w.coverage().complete)
         assertFalse(made in observers.keys)
 
@@ -70,12 +70,13 @@ class HandOffWindowTest {
                 {},
                 StorageAccess { true },
                 handOff = { throw IllegalStateException("no thread to hand off to") },
+                looks = quietLooks(),
             )
         w.start()
         assertTrue(w.live.value.complete)
 
         val made = File(download, "new").apply { mkdir() }
-        observers.getValue(download)(FileObserver.CREATE, made.name)
+        observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
         assertFalse(made in observers.keys)
         assertTrue("a hand-off refused is a drop: ${w.live.value}", w.live.value.unlisted)
         assertFalse(w.live.value.complete)

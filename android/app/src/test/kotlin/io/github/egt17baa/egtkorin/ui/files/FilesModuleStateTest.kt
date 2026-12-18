@@ -404,14 +404,35 @@ class FilesModuleStateTest {
         assertEquals(FilesGap.PERIODIC_OVERDUE, behind.copy(periodicStamp = late).gap)
         assertEquals(Shield.Partial(emptySet(), emptySet(), filesGap = FilesGap.WATCH_DELAYED), homeShield(behind))
         assertEquals(R.string.files_gap_watch_delayed, filesGapText(FilesGap.WATCH_DELAYED))
-        // Not delayed, «Tiempo real» still stands in for the 15-minute check.
-        assertTrue(FILES_PROTECTING.copy(periodicStamp = late).protects)
+        // §26.5: not delayed either, «Tiempo real» no longer stands in for the 15-minute check.
+        assertEquals(FilesGap.PERIODIC_OVERDUE, FILES_PROTECTING.copy(periodicStamp = late).gap)
+    }
+
+    /**
+     * Director decisions-7 §26.5 (fact 2): the 15-minute check is the net under the watch for what the watch cannot
+     * see, so its lateness shows whatever the mode, with the existing text: over every mode, overdue (late, never ran,
+     * dated ahead) is the gap and backs no claim; in time, it is not that gap.
+     */
+    @Test
+    fun an_overdue_15_minute_check_shows_in_every_mode() {
+        val late = FILES_CHECKED.copy(elapsedMs = FILES_NOW.elapsedMs - CheckAge.PERIODIC_BOUND_MS - 1)
+        val ahead = FILES_CHECKED.copy(boot = 2, wallMs = FILES_NOW.wallMs + 86_400_000)
+        for (mode in WatchMode.entries) {
+            val base = FILES_PROTECTING.copy(watch = mode)
+            for (stamp in listOf(late, null, ahead)) {
+                val overdue = base.copy(periodicStamp = stamp)
+                assertEquals("$mode $stamp", FilesGap.PERIODIC_OVERDUE, overdue.gap)
+                assertFalse("$mode $stamp", overdue.protects)
+            }
+            assertTrue("$mode in time", base.gap != FilesGap.PERIODIC_OVERDUE)
+        }
+        assertEquals(R.string.files_gap_periodic_overdue, filesGapText(FilesGap.PERIODIC_OVERDUE))
     }
 
     /**
      * Audit C-4 and K-3: «Cada 15 minutos» only while the 15-minute check ran within three periods; overdue (or with
      * its last run in the future), the card and the watch line say it is late, and without real time the module no
-     * longer backs the shield. With real time watching everything, the watch backs it on its own.
+     * longer backs the shield; with real time neither (§26.5).
      */
     @Test
     fun overdue_15_minute_check_is_never_every_15_minutes() {
@@ -431,7 +452,46 @@ class FilesModuleStateTest {
         val future = periodic.copy(periodicStamp = FILES_CHECKED.copy(boot = 2, wallMs = FILES_NOW.wallMs + 86_400_000))
         assertEquals(FilesGap.PERIODIC_OVERDUE, future.gap)
         assertEquals(FilesGap.PERIODIC_OVERDUE, periodic.copy(periodicStamp = null).gap)
-        assertTrue(FILES_PROTECTING.copy(periodicStamp = late).protects)
+        assertFalse("§26.5: real time no longer stands in for it", FILES_PROTECTING.copy(periodicStamp = late).protects)
+    }
+
+    /**
+     * Director decisions-7 §27.2: the 15-minute check is the watch's own net, so wherever a delayed watch makes a
+     * «Tiempo real» text yield, an overdue check does too, and before the delayed line. Over mode × overdue × delayed:
+     * overdue, no line says real time, incomplete watching or «cada 15 minutos», and the card in REALTIME and PARTIAL
+     * says the check is late; in time, the old lines stand.
+     */
+    @Test
+    fun an_overdue_check_makes_every_real_time_line_yield() {
+        val late = FILES_CHECKED.copy(elapsedMs = FILES_NOW.elapsedMs - CheckAge.PERIODIC_BOUND_MS - 1)
+        val claims =
+            setOf(
+                R.string.files_card_realtime,
+                R.string.files_card_partial,
+                R.string.files_card_periodic,
+                R.string.files_card_delayed,
+                R.string.files_watch_realtime,
+                R.string.files_watch_partial,
+                R.string.files_watch_periodic,
+            )
+        for (mode in WatchMode.entries) {
+            for (delayed in listOf(false, true)) {
+                val base = FILES_PROTECTING.copy(watch = mode, watchBehind = delayed)
+                val overdue = base.copy(periodicStamp = late)
+                val label = "$mode delayed=$delayed"
+                assertFalse(label, filesCardText(overdue) in claims)
+                assertFalse(label, watchText(overdue) in claims)
+                assertFalse("$label: no delayed line over an overdue check", delayedLineShown(overdue))
+                if (mode == WatchMode.REALTIME || mode == WatchMode.PARTIAL) {
+                    assertEquals(label, R.string.files_card_periodic_overdue, filesCardText(overdue))
+                    assertEquals(label, R.string.files_watch_periodic_overdue, watchText(overdue))
+                }
+                assertEquals(label, base.watchDelayed, delayedLineShown(base))
+            }
+        }
+        assertEquals(R.string.files_card_realtime, filesCardText(FILES_PROTECTING))
+        assertEquals(R.string.files_watch_realtime, watchText(FILES_PROTECTING))
+        assertEquals(R.string.files_card_delayed, filesCardText(FILES_PROTECTING.copy(watchBehind = true)))
     }
 
     /** Audit C-4 and K-3: a full scan that has not ended in 8 days (or ended «in the future») lowers the shield. */

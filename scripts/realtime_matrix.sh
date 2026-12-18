@@ -13,12 +13,14 @@
 # (4) fila 10: reinicio (svc power reboot), EICAR escrito en cuanto termina el arranque, y la comprobación. Si el
 # emulador no reinicia, la fila 10 queda «owed on device» con el motivo.
 # Uso: scripts/realtime_matrix.sh <directorio-apk-de-gradle> <directorio-e2e-target> <directorio-salida>
+#   [<APK debug no depurable>] (decisiones 7 §26.3: el nombre no UTF-8 también con CheckJNI apagado)
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
-  echo "uso: $0 <android/app/build/outputs/apk> <salida de build_e2e_target.sh> <salida>" >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+  echo "uso: $0 <android/app/build/outputs/apk> <salida de build_e2e_target.sh> <salida> [<apk no depurable>]" >&2
   exit 2
 fi
+not_debuggable="${4:-}"
 apks="$1"
 e2e="$2"
 mkdir -p "$3"
@@ -33,6 +35,22 @@ junit_file="$out/junit-unclean.txt"
 : > "$rows_file"
 : > "$log"
 : > "$junit_file"
+# Director decisions-7 §29.2 (review m-8): the script ends by itself before the job's limit, so the table is written and
+# the artifact step runs. The deadline is the job's start plus its limit, less a margin for the upload and the
+# emulator's teardown (JOB_START_EPOCH and JOB_LIMIT_MIN from android.yml); without them, four hours from now.
+if [ -n "${JOB_START_EPOCH:-}" ] && [ -n "${JOB_LIMIT_MIN:-}" ]; then
+  deadline=$((JOB_START_EPOCH + JOB_LIMIT_MIN * 60 - ${DEADLINE_MARGIN_S:-900}))
+else
+  deadline=$(($(date +%s) + 14400))
+fi
+# left_s CAP: the seconds left before the deadline, at most CAP (a run's own bound); 0 when none is left.
+left_s() {
+  local left=$((deadline - $(date +%s)))
+  if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
+}
+# spent: fewer than two minutes left before the deadline. Every step that takes long (a burst, a reboot, the service
+# killed and awaited) is then not started: it logs `not run` and its row is red (re-review m-D, decisions-7 §31.4).
+spent() { [ "$(left_s 120)" -lt 120 ]; }
 
 sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 release="$(adb shell getprop ro.build.version.release | tr -d '\r')"
@@ -52,11 +70,17 @@ for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1
 
 # run NAME ARGS...: one am instrument; its output to the log, its row lines to rows.txt.
 run() {
-  local name="$1" text
+  local name="$1" text left
   shift
+  left="$(left_s 2700)"
+  if [ "$left" -lt 120 ]; then
+    echo "--- $name: not run (the script's deadline, §29.2)" | tee -a "$log"
+    echo "$name (not run: deadline)" >> "$junit_file"
+    return
+  fi
   adb logcat -c || true
   echo "--- $name"
-  text="$(timeout 2700 adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
+  text="$(timeout "$left" adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
   printf -- '--- %s\n%s\n' "$name" "$text" >> "$log"
   printf '%s\n' "$text" | tail -n 40
   # Review m2: a row logged «pass» whose test then failed (its teardown: the watch did not let go, rows left for the
@@ -67,6 +91,13 @@ run() {
     echo "$name" >> "$junit_file"
   fi
   { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest row=.*' || true; } | tee -a "$rows_file"
+  # §27.1: how long each start waited for the 15-minute check's first run before the claim (the start window).
+  { adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE 'RealtimeMatrixTest start_window_ms=[0-9]+' || true; } \
+    | sed "s|^|$name |" | tee -a "$out/start-window.txt"
+  # §28.1 step 1: how often a name read empty and still open held the watch behind in this row (the gate's changes).
+  echo "$name empty_open_changes=$({ adb logcat -d -s EgtKorinE2E:I || true; } | grep -c 'rt8 gate empty-open n=' \
+    || true) empty_open_max=$({ adb logcat -d -s EgtKorinE2E:I || true; } | grep -oE 'rt8 gate empty-open n=[0-9]+' \
+    | cut -d= -f2 | sort -n | tail -n 1 || true)" | tee -a "$out/empty-open.txt"
   # The watch's detailed debug trace (`rt8 …`, director decisions-7 §18.1: row 8's per-file timeline), kept whole.
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-$(tr -c 'A-Za-z0-9' '-' <<<"$name").txt"
   # Row 8's step 0 (decisions-7 §18.1, §22.2): each stuck file read by EgtKorin, the shell, the writer and
@@ -132,7 +163,7 @@ wait_until_ms() {
 
 # The writer must write as an app with all-files access before any row runs (API 35, run 50189307839: it could not
 # make a folder at the storage root, so rows 6 and 12 failed on the helper, not on the watch).
-if ! writer_ready "before the rows"; then
+if ! spent && ! writer_ready "before the rows"; then
   echo "::warning::e2e-writer could not write at the storage root on API $sdk: the rows that write there fail on the" \
     "helper (lines above)"
 fi
@@ -149,170 +180,458 @@ run "rows 1-7, 3b, 11, 11b (FileObserver alone)" -e e2eMatrixTriggers file-obser
 run "rows 1-7, 3b, 11, 11b (MediaStore alone)" -e e2eMatrixTriggers media-store -e class "$single"
 
 # (3) Row 9: the watch service killed, a file while it is down, the service back.
-run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
-adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
-up=0
-for _ in $(seq 1 60); do
-  if watch_service_up; then up=1; break; fi
-  sleep 1
-done
-main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-if [ "$up" -ne 1 ]; then
-  owed 9 service_killed "FileWatchService_not_in_the_foreground_after_the_app_opened"
-elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
-  owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
+if spent; then
+  echo "row 9 (not run: deadline)" >> "$junit_file"
 else
-  adb shell input keyevent KEYCODE_HOME
-  adb shell log -t EgtKorinE2E \
-    "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'"
-  if ! adb shell su 0 kill -9 "$main_pid"; then
-    owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
+  run "row 9, prepare" -e e2eMatrixPhase kill-prepare -e class "$cls#row09_prepare"
+  adb shell am start -W -n "$pkg/.MainActivity" > /dev/null || true
+  up=0
+  for _ in $(seq 1 60); do
+    if watch_service_up; then up=1; break; fi
+    sleep 1
+  done
+  main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+  if [ "$up" -ne 1 ]; then
+    owed 9 service_killed "FileWatchService_not_in_the_foreground_after_the_app_opened"
+  elif ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
+    owed 9 service_killed "the_main_process_is_not_one_pid:$main_pid"
   else
-    rel="Download/egtkorin-rt-9-$(date +%s%N).com"
+    adb shell input keyevent KEYCODE_HOME || true
+    adb shell log -t EgtKorinE2E \
+      "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'" \
+      || true
+    if ! adb shell su 0 kill -9 "$main_pid"; then
+      owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
+    else
+      rel="Download/egtkorin-rt-9-$(date +%s%N).com"
+      written="$(device_ms)"
+      if ! write_eicar "$rel"; then
+        owed 9 service_killed "the_writer_could_not_write_while_the_app_was_dead"
+      else
+        service=absent
+        seconds=none
+        for i in $(seq 1 180); do
+          now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+          if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+            service=running
+            seconds="$i"
+            break
+          fi
+          sleep 1
+        done
+        echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
+        # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
+        wait_until_ms $((written + 62000))
+        run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
+          -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
+          -e e2eMatrixServiceSeconds "$seconds"
+      fi
+    fi
+  fi
+fi
+
+# (4) Row 10: a reboot, a file as soon as the boot completes, the service started by the boot receiver.
+if spent; then
+  echo "row 10 (not run: deadline)" >> "$junit_file"
+else
+  run "row 10, prepare" -e e2eMatrixPhase boot-prepare -e class "$cls#row10_prepare"
+  old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+  adb shell svc power reboot e2e || true
+  booted=0
+  for _ in $(seq 1 150); do
+    sleep 2
+    if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+      && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
+      && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
+      booted=1
+      break
+    fi
+  done
+  if [ "$booted" -ne 1 ]; then
+    owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
+  else
+    for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+    rel="Download/egtkorin-rt-10-$(date +%s%N).com"
+    # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
+    # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
+    writer_ready "after the boot" || true
     written="$(device_ms)"
     if ! write_eicar "$rel"; then
-      owed 9 service_killed "the_writer_could_not_write_while_the_app_was_dead"
+      owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
     else
       service=absent
       seconds=none
       for i in $(seq 1 180); do
-        now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-        if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
-          service=running
+        if watch_service_up; then
+          if [ "$i" -le 60 ]; then service=running; else service=late; fi
           seconds="$i"
           break
         fi
         sleep 1
       done
-      echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
-      # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
-      wait_until_ms $((written + 62000))
-      run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
+      echo "row 10 on API $sdk: FileWatchService $service (${seconds}s after the write at boot_completed)"
+      wait_until_ms $((written + 122000))
+      run "row 10, check" -e e2eMatrixPhase boot-check -e class "$cls#row10_after_reboot" \
         -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
         -e e2eMatrixServiceSeconds "$seconds"
     fi
   fi
 fi
 
-# (4) Row 10: a reboot, a file as soon as the boot completes, the service started by the boot receiver.
-run "row 10, prepare" -e e2eMatrixPhase boot-prepare -e class "$cls#row10_prepare"
-old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
-adb shell svc power reboot e2e || true
-booted=0
-for _ in $(seq 1 150); do
-  sleep 2
-  if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
-    && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
-    && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
-    booted=1
-    break
-  fi
-done
-if [ "$booted" -ne 1 ]; then
-  owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
-else
-  for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
-  rel="Download/egtkorin-rt-10-$(date +%s%N).com"
-  # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
-  # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
-  writer_ready "after the boot" || true
-  written="$(device_ms)"
-  if ! write_eicar "$rel"; then
-    owed 10 after_reboot "the_writer_could_not_write_after_the_boot"
+# Decisions-7 §24.3 (measurement only, never fails): does shared storage accept a file name that is not UTF-8? The
+# shell writes one in Download (bytes 0xFF 0xFE in the name), lists it back and removes it at once. It runs once,
+# after row 10, while the watch of row 10's app is still running (rereview m-1); `left=` counts what the `rm` left.
+# §26.3's probe, with the watch looking at such a name on purpose, is in the look phase below.
+# shellcheck disable=SC2016 # The $(printf) is the device shell's, on purpose.
+nonutf8="$(adb shell 'n="/sdcard/Download/egtkorin-nonutf8-$(printf "\377\376").txt"
+  if (echo x > "$n") 2> /dev/null; then
+    echo "accepted, listed=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"
   else
-    service=absent
-    seconds=none
-    for i in $(seq 1 180); do
-      if watch_service_up; then
-        if [ "$i" -le 60 ]; then service=running; else service=late; fi
-        seconds="$i"
-        break
-      fi
-      sleep 1
-    done
-    echo "row 10 on API $sdk: FileWatchService $service (${seconds}s after the write at boot_completed)"
-    wait_until_ms $((written + 122000))
-    run "row 10, check" -e e2eMatrixPhase boot-check -e class "$cls#row10_after_reboot" \
-      -e e2eMatrixFile "$rel" -e e2eMatrixWrittenMs "$written" -e e2eMatrixService "$service" \
-      -e e2eMatrixServiceSeconds "$seconds"
+    echo "refused: $( (echo x > "$n") 2>&1 | head -n 1)"
   fi
-fi
+  rm -f /sdcard/Download/egtkorin-nonutf8-* 2> /dev/null
+  echo "left=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"' 2>&1 | tr -d '\r' | paste -sd ' ' || true)"
+echo "non-UTF-8 file name in Download on API $sdk: ${nonutf8:-no answer}" | tee -a "$log"
 
 # Row 8's step 0 (director decisions-7 §22.2): a diagnostic, not a row. It decides nothing and its outcome does not
 # change the verdict; its lines go to row8-probe.txt (row8-report.md «Step 0 diagnostic» says how to read them).
 # §22.2.5, the control: a burst written while EgtKorin is not running, counted by the shell.
 probe_file="$out/row8-probe.txt"
-adb shell am force-stop "$pkg" || true
-sleep 2
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_running=yes; else app_running=no; fi
-ctl="Download/egtkorin-s0-control-$(date +%s%N)"
-ctl_said="$(adb shell content call --uri "content://$writer" --method burst --arg "$ctl" \
-  --extra count:i:5000 --extra eicarLast:b:false 2>&1 | tr -d '\r' | tr '\n' ' ' || true)"
-ctl_files="$(adb shell "find /sdcard/$ctl -type f | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-ctl_empty="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-sleep 30
-ctl_empty_later="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
-if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=yes; else app_after=no; fi
-echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
-  "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
-adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
-# §22.2.1-.4 and .6 in EgtKorin's process (Row8Step0Test): the census, the two-part writes, the looked bursts and
-# what refreshes the view. Over an hour (its 30 and 60 minute looks): its own bound, and no junit line.
-adb logcat -c || true
-echo "--- row 8, step 0"
-# Streamed while it runs: an hour of the watch's trace could push its first lines out of the logcat buffer.
-adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-row-8--step-0.txt" 2>/dev/null &
-s0_logcat=$!
-s0_text="$(timeout 6000 adb shell am instrument -w -e e2eStep0 run -e class "$pkg.files.Row8Step0Test" "$runner" 2>&1 \
-  || true)"
-printf -- '--- row 8, step 0\n%s\n' "$s0_text" >> "$log"
-printf '%s\n' "$s0_text" | tail -n 10
-sleep 2
-kill "$s0_logcat" 2>/dev/null || true
-wait "$s0_logcat" 2>/dev/null || true
-{ grep -E 'rt8 (probe|s0)' "$out/trace-row-8--step-0.txt" || true; } >> "$probe_file"
-if ! grep -q 'rt8 s0 end' "$probe_file"; then
-  echo "rt8 s0 incomplete: the step-0 phase logged no end (its instrument output is in instrument.txt)" \
-    | tee -a "$probe_file"
+if spent; then
+  echo "rt8 s0 control_burst not_run reason=deadline" | tee -a "$probe_file"
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_running=yes; else app_running=no; fi
+  ctl="Download/egtkorin-s0-control-$(date +%s%N)"
+  ctl_said="$(adb shell content call --uri "content://$writer" --method burst --arg "$ctl" \
+    --extra count:i:5000 --extra eicarLast:b:false 2>&1 | tr -d '\r' | tr '\n' ' ' || true)"
+  ctl_files="$(adb shell "find /sdcard/$ctl -type f | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  ctl_empty="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  sleep 30
+  ctl_empty_later="$(adb shell "find /sdcard/$ctl -type f -size 0 | wc -l" 2>/dev/null | tr -d '\r ' || true)"
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=yes; else app_after=no; fi
+  echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
+    "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
 fi
+# §22.2.1-.4 and .6 (Row8Step0Test) are gone: its looked bursts `stat` each file at its CREATE, which director
+# decisions-7 §25.3.6 forbids in EgtKorin's process (the build measured must be the build shipped). §25.4 replaces it.
+
+# Director decisions-7 §25.4 (R16) and §25.5: the oracle. The host reads each case's files on the lower file system
+# (`adb root`, /data/media/0) and through FUSE (the shell, /sdcard), and scripts/look_oracle.py compares them with
+# each other and with the rows LookOracleTest dumped (`run-as … files/look/rows.txt`). Its lines go to look.txt; the
+# burst with both triggers is row 8 by the oracle (8o). A red here comes to the director; it is never re-run (§25.4).
+# Review I-2: scripts/look_rows.py turns every case of this phase into a row of the table (T0, 8c, isdir, T1 in its
+# four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
+# logs `verdict=not_run` and its row fails.
+look_file="$out/look.txt"
+# Director decisions-7 §29.2 (review m-8): each case has its own wall-clock budget (case_s, seconds; the instrumented
+# run is cut there, and the script's deadline cuts it shorter). A case cut by it fails its JUnit check, and a case that
+# would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
+# whatever came before it.
+declare -A case_s=(
+  [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
+  [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
+  [observers]=300
+)
+: > "$look_file"
+here="$(cd "$(dirname "$0")" && pwd)"
+# listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
+listing() {
+  adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
+  adb shell "cd $1 && find '$2' -type f -exec sha256sum {} +" 2>/dev/null | tr -d '\r' > "$3.shas" || true
+}
+# oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared; ROWS=positive:
+# the positive control, green only when some file's size through the mount differs from the lower file system's).
+oracle() {
+  local tag="$out/look-$1-$2" rooted=no rows_arg=()
+  listing /sdcard "$3" "$tag.fuse"
+  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+    rooted=yes
+    listing /data/media/0 "$3" "$tag.lower"
+  fi
+  adb unroot > /dev/null 2>&1 || true
+  adb wait-for-device || true
+  if [ "$rooted" != yes ]; then
+    echo "look case=$1 config=$2 verdict=not_run reason=no_adb_root" | tee -a "$look_file"
+    return
+  fi
+  if [ "$4" = positive ]; then
+    rows_arg=(--expect-stuck)
+  elif [ "$4" != no ]; then
+    adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
+    adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
+    rows_arg=(--rows "$tag.rows" --events "$tag.events")
+  fi
+  # The oracle exits 1 on a red verdict (review I-2); the verdict is in its line, which look_rows.py judges.
+  if ! python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
+    --lower-shas "$tag.lower.shas" --fuse-sizes "$tag.fuse.sizes" --fuse-shas "$tag.fuse.shas" "${rows_arg[@]}" \
+    | tee -a "$look_file"; then
+    echo "rt8 look oracle_exit case=$1 config=$2 status=1"
+  fi
+}
+# clean TEXT: the instrumentation ended «OK (n tests)» with no failure marker (as run() asks of the matrix rows).
+clean() {
+  grep -Eq '^OK \([0-9]+ tests?\)' <<<"$1" \
+    && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
+}
+# look_case CASE CONFIG: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it names.
+look_case() {
+  local text trace dir left
+  left="$(left_s "${case_s[$1]:-1200}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb logcat -c || true
+  echo "--- look $1 $2"
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" \
+    -e class "$pkg.files.LookOracleTest#$1" "$runner" 2>&1 || true)"
+  printf -- '--- look %s %s\n%s\n' "$1" "$2" "$text" >> "$log"
+  trace="$out/trace-look-$1-$2.txt"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
+  { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
+  if ! clean "$text"; then
+    echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
+  fi
+  dir="$({ grep -oE "rt8 look case=$1 config=$2 dir=[^ ]+" "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
+  if [ -z "$dir" ]; then
+    [ "$1" = isdir ] || echo "look case=$1 config=$2 verdict=not_run reason=no_dir" | tee -a "$look_file"
+    return
+  fi
+  oracle "$1" "$2" "$dir" yes
+  # §25.5.2 (self_look): MediaStore's descriptor read by the shell, another process.
+  if [ "$1" = self_look ]; then
+    uri="$({ grep -oE 'media_uri=[^ ]+' "$trace" || true; } | tail -n 1 | cut -d= -f2-)"
+    if [ -n "$uri" ] && [ "$uri" != null ]; then
+      sum="$(adb shell content read --uri "$uri" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
+      want="$({ grep -oE 'eicar_sha=[0-9a-f]+' "$trace" || true; } | tail -n 1 | cut -d= -f2)"
+      echo "rt8 look self_look shell_read_sha=$sum shell_read_eicar=$([ -n "$want" ] && [ "$sum" = "$want" ] && echo yes \
+        || echo no)" | tee -a "$look_file"
+    fi
+  fi
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$dir" > /dev/null 2>&1 || true
+}
+# T0 (§25.4): the control, EgtKorin force-stopped: the other app's burst, the oracle without rows.
+if spent; then
+  echo "look case=t0 config=control verdict=not_run reason=budget" | tee -a "$look_file"
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  t0="Download/egtkorin-look-t0-$(date +%s%N)"
+  adb shell content call --uri "content://$writer" --method burst --arg "$t0" --extra count:i:5000 \
+    --extra eicarLast:b:false > /dev/null 2>&1 || true
+  sleep 30
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes; else t0_app=no; fi
+  echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
+  oracle t0 control "$t0" no
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+fi
+# The positive control (§27.3), EgtKorin force-stopped: the other app's burst of 5 000 while a looker in that app (not in
+# EgtKorin's process) reads each new name once at its CREATE. Judged by the same oracle, it must see stuck files on
+# this version; if it sees none the oracle is unproven here and T1 (the bursts below, row 8o) cannot count as green.
+if spent; then
+  echo "look case=pc config=control verdict=not_run reason=budget" | tee -a "$look_file"
+  pc_app=unknown
+else
+  adb shell am force-stop "$pkg" || true
+  sleep 2
+  pc="Download/egtkorin-look-pc-$(date +%s%N)"
+  pc_looked="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
+    --extra count:i:5000 2>&1 | tr -d '\r' | grep -oE 'looked=[0-9]+' || true)"
+  sleep 30
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
+  echo "rt8 look pc app_running=$pc_app ${pc_looked:-looked=unknown}" | tee -a "$look_file"
+  oracle pc control "$pc" positive
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$pc" > /dev/null 2>&1 || true
+fi
+if grep -Eq '^look case=pc config=control .*oracle=proven' "$look_file" && [ "$pc_app" = no ]; then
+  pc_proven=yes
+else
+  pc_proven=no
+  echo "::warning::look on API $sdk: the positive control saw no stuck file (or EgtKorin ran); the oracle is unproven" \
+    "here and T1 is NOT green on this version (to the director, §27.3)"
+fi
+echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
+look_case isdir none
+# §26.4 (R-105): the kernel's inotify queue size, read by the shell; the app's own reading is the isdir case's line.
+echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inotify/max_queued_events 2>&1 \
+  | tr -d '\r')" | tee -a "$look_file"
+for config in both file-observer media-store walks; do look_case burst "$config"; done
+look_case writers both
+# Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager; whether the folder's mtime read through the mount
+# moves for those writes (fuse_mtime); §28.1.2's MODIFY measurement (modify).
+for c in burst_media burst_pending burst_download writers_media writers_download fuse_mtime modify; do look_case "$c" both; done
+if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file"; then
+  echo "rt8 look fuse_mtime bypass_unmoved=yes" | tee -a "$look_file"
+  echo "::warning::look on API $sdk: a folder's mtime read through the mount did not move for a file made by MediaStore" \
+    "or DownloadManager (fuse_mtime lines in look.txt); the walks' folder check does not see such a write (review I-4)"
+fi
+look_case never_closed both
+look_case self_look both
+# Director decisions-7 §30.2.1, a fact (tests only): SharedObserverFactTest, in EgtKorin's process, starts two
+# FileObservers on one folder (one path, then the same folder under two paths), stops the second, writes a file and logs
+# whether the first still hears it (`rt8 look observers …`). look_rows.py makes rows `observers` and `observers-paths`.
+observers_fact() {
+  local text trace left
+  left="$(left_s "${case_s[observers]}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look observers verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb logcat -c || true
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook observers \
+    -e class "$pkg.files.SharedObserverFactTest" "$runner" 2>&1 || true)"
+  printf -- '--- look observers\n%s\n' "$text" >> "$log"
+  trace="$out/trace-look-observers.txt"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
+  { grep -oE 'rt8 look observers .*' "$trace" || true; } | tee -a "$look_file"
+  if ! clean "$text"; then
+    echo "look observers junit=failed" | tee -a "$look_file"
+  fi
+}
+observers_fact
+# nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
+# `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
+nonutf8_probe() {
+  local text trace dir pid_before pid_after jni left
+  left="$(left_s "${case_s[nonutf8]}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb logcat -c || true
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both \
+    -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
+  printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
+  trace="$out/trace-look-nonutf8-$1.txt"
+  { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
+  pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
+  pid_after="$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)"
+  jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
+  dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
+  echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
+    "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
+    "junit=$(clean "$text" && echo ok || echo failed)" \
+    "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
+    | tr -d '\r')" | tee -a "$look_file"
+  { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+  if [ -n "$dir" ]; then
+    { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|deb gone|host recovery|rs unread|watch offer).*' || true; } \
+      | sed "s/^/build=$1 /" >> "$look_file"
+    { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+    adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
+  fi
+}
+nonutf8_probe debug
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
+# §26.5 (fact 2), the `overdue` observation: its own job on API 34 and 37.2 (director decisions-7 §29.2,
+# scripts/look_overdue.sh).
+
+# §26.3: the same build made not debuggable (CheckJNI off, as in what ships), installed over the debug one with the
+# test APK kept. Last, after every `run-as` (which a build that is not debuggable refuses).
+if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
+  adb uninstall "$pkg" > /dev/null 2>&1 || true
+  if adb install -r "$not_debuggable"; then
+    adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+    adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
+    nonutf8_probe not-debuggable
+  else
+    echo "look nonutf8 build=not-debuggable verdict=not_run reason=install_failed" | tee -a "$look_file"
+  fi
+else
+  echo "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk" | tee -a "$look_file"
+fi
+# Review I-2: every look case as a row (scripts/look_rows.py reads look.txt as data).
+python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
+
 # The table: one line per row; the verdict from the run with both triggers. «Trigger (trace)» is which trigger offered
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 9 10 11 11b 12)
+rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
+  mtime-writes modify nonutf8-debug nonutf8-nd observers observers-paths 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
   [3b]="slow download: half, 10 s pause, the rest (DownloadManager and another app's stream; §18.2)"
   [4]="MediaStore insert by another app"
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
-  [8]="burst of 5 000 files" [9]="watch service killed and restarted" [10]="after a reboot"
+  [8]="burst of 5 000 files"
+  [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
+  [8o]="T1: burst of 5 000 files, both triggers, by the oracle (lower file system, FUSE, rows; §25.4)"
+  [t0]="T0: the other app's burst with EgtKorin stopped; no difference by the oracle (§25.4)"
+  [isdir]="a folder's CREATE carries IN_ISDIR, a file's does not (§25.3.1)"
+  [8o-fo]="T1 with FileObserver alone, by the oracle (§25.4)" [8o-ms]="T1 with MediaStore alone, by the oracle (§25.4)"
+  [8o-walks]="T1 with the walks alone (two periodic checks 2X apart), by the oracle (§25.4)"
+  [t2]="T2: writes with pauses (X and X+100 ms included) and two-part writes, by the oracle (§25.4, §27.3)"
+  [8o-media]="T1 by MediaStore: 1 000 items inserted and written by its stream, by the oracle (review I-4)"
+  [8o-pending]="T1 by MediaStore with IS_PENDING: 1 000 items inserted pending, written, then published (m-C, §31.4)"
+  [8o-download]="T1 by DownloadManager: 50 downloads at once from a loopback server, by the oracle (review I-4)"
+  [t2-media]="T2 by MediaStore: pauses before or after its stream is opened, by the oracle (review I-4)"
+  [t2-download]="T2 by DownloadManager: the server pauses mid-body (up to X+100 ms), by the oracle (review I-4)"
+  [mtime-writes]="the files of the folder-mtime measurement (direct, MediaStore, DownloadManager), by the oracle (I-4)"
+  [modify]="64 MiB in 8 KiB writes, one file then two in turn (§28.1.2 measurement), by the oracle"
+  [t3]="T3: EICAR written at once and held open, analysed or held within its bound (§25.3.2)"
+  [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
+  [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"
+  [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
+  [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
+  [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
+  [9]="watch service killed and restarted" [10]="after a reboot"
   [11]="messaging folders (made before the watch starts)"
   [11b]="messaging folder made while «Tiempo real» is shown (§15.3)" [12]="InotifyProbe with negative control"
 )
 declare -A pending=(
   [3b]="until the fix of §18.1 (a file read before its content is whole)"
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
+  [8c]="a red: the oracle is unproven on this version and 8o does not count (§27.3); to the director"
+  [8o]="a red goes to the director (§25.4); never re-run"
+  [t2]="expected red at the X and X+100 ms pauses (review m-1); to the director, never re-run"
+  [t2-media]="as T2 (review m-1); to the director, never re-run"
+  [t2-download]="as T2 (review m-1); to the director, never re-run"
+  [self-look]="until the director rules §25.5 (b); a red goes to the director"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )
-field() { grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2-; }
+# A missing field is empty, never a failed pipeline: under `set -e -o pipefail` that would end the script before the
+# table (a row with no line at all, «not run», must still be written; decisions-7 §29.1).
+field() { { grep -oE "(^| )$1=[^ ]*" <<<"$2" || true; } | head -n 1 | cut -d= -f2-; }
 table="$out/realtime-matrix.md"
 green=1
+# Director decisions-7 §29.1: every red is marked predicted (only t2, t2-media and t2-download at X and X + 100 ms, and
+# self-look: look_rows.py's `red=predicted`) or not predicted; the ones not predicted are named below and go to the
+# director by name. A predicted red is still a red: the job fails on any.
+unpredicted=()
+# Director decisions-7 §30.2.1: a row `result=fact` (the first observer does not hear) is a fact for the director, marked
+# as such and named below; it does not turn the column red. Its controls failing, or the case not running, is a red.
+facts=()
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
-  echo "| Row | Arrival | Result | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
-  echo "|---|---|---|---|---|---|---|---|---|"
+  echo "| Row | Arrival | Result | Red | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
+  echo "|---|---|---|---|---|---|---|---|---|---|"
   for n in "${rows[@]}"; do
-    line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
+    line="$({ grep -E "row=$n result=(pass|fail|owed|fact) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
     result="$(field result "$line")"
     [ -n "$result" ] || result="not run"
-    [ "$result" = "pass" ] || green=0
+    red=""
+    if [ "$result" = "fact" ]; then
+      red="fact (decisions-7 §30.2)"
+      facts+=("$n")
+    elif [ "$result" != "pass" ]; then
+      green=0
+      if [ "$(field red "$line")" = predicted ]; then
+        red="predicted (decisions-7 §29.1)"
+      else
+        red="not predicted"
+        unpredicted+=("$n")
+      fi
+    fi
     fo="$({ grep -E "row=$n result=[a-z]+ .*triggers=file-observer" "$rows_file" || true; } | tail -n 1)"
     ms_="$({ grep -E "row=$n result=[a-z]+ .*triggers=media-store" "$rows_file" || true; } | tail -n 1)"
     seen=()
@@ -324,13 +643,21 @@ green=1
     reason="$(sed -n 's/.* reason=//p' <<<"$line")"
     shown="$result"
     [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
-    echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
+    echo "| $n | ${names[$n]} | $shown | $red | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
       "$(field claims "$line") | ${pending[$n]:-} |"
   done
   echo
   if [ -s "$junit_file" ]; then
     green=0
     echo "JUnit did not end clean in: $(paste -sd ';' "$junit_file") (instrument.txt)."
+    echo
+  fi
+  if [ "${#unpredicted[@]}" -gt 0 ]; then
+    echo "Reds not predicted (to the director by name, decisions-7 §29.1): ${unpredicted[*]}."
+    echo
+  fi
+  if [ "${#facts[@]}" -gt 0 ]; then
+    echo "Facts for the director (decisions-7 §30.2): ${facts[*]}."
     echo
   fi
   if [ "$green" -eq 1 ]; then
@@ -341,6 +668,12 @@ green=1
 } > "$table"
 cat "$table"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+if [ "${#unpredicted[@]}" -gt 0 ]; then
+  echo "::error::real-time matrix on API $sdk: reds not predicted (decisions-7 §29.1): ${unpredicted[*]}"
+fi
+if [ "${#facts[@]}" -gt 0 ]; then
+  echo "::warning::real-time matrix on API $sdk: facts for the director (decisions-7 §30.2): ${facts[*]}"
+fi
 if [ "$green" -ne 1 ]; then
   echo "::error::real-time matrix on API $sdk: not every row passed (table above; rows.txt and instrument.txt)"
   exit 1

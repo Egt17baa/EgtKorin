@@ -59,6 +59,9 @@ class FileScanWorkerTest {
         work.pruneWork().result.get()
     }
 
+    /** Roots the next checks list besides `Download`. */
+    private var extraRoots = emptyList<WatchedRoot>()
+
     private fun check(
         download: File,
         granted: Boolean = true,
@@ -71,12 +74,13 @@ class FileScanWorkerTest {
             checkAccess = { granted },
             recovery = { offers ->
                 RecoveryScan(
-                    roots = { listOf(WatchedRoot(download, 2)) },
+                    roots = { listOf(WatchedRoot(download, 2)) + extraRoots },
                     results = FakeFileScanDao(Cutter()),
                     restored = FakeRestoredFileDao(Cutter()),
                     queue = offers,
                     access = access,
                     stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+                    looks = quietLooks(),
                 )
             },
             ran = ran,
@@ -96,6 +100,20 @@ class FileScanWorkerTest {
         assertTrue(runBlocking { check(download, granted = false, ran = { runs++ }).run() })
         assertFalse(runBlocking { check(download, crashed = true, ran = { runs++ }).run() })
         assertEquals(1, runs)
+    }
+
+    /**
+     * Review I-3 (Invariant 1, «done»): a check whose recovery could not list a folder (`unread`) read less than the
+     * watched folders, so it is not recorded as run (no «cada 15 minutos» on it) and is retried.
+     */
+    @Test
+    fun periodic_check_that_could_not_list_a_folder_is_not_recorded() {
+        val download = tmp.newFolder("Download")
+        val unlistable = File(tmp.root, "not-a-folder").apply { writeText("x") }
+        var runs = 0
+        extraRoots = listOf(WatchedRoot(unlistable, 0))
+        assertFalse(runBlocking { check(download, ran = { runs++ }).run() })
+        assertEquals(0, runs)
     }
 
     @Test

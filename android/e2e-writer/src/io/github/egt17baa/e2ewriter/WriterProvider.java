@@ -5,11 +5,13 @@ package io.github.egt17baa.e2ewriter;
 import android.app.DownloadManager;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.FileObserver;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -22,8 +24,12 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * «The other app» of RealtimeMatrixTest (director decisions 7 §12.2): each {@link #call} method makes a file arrive
@@ -41,10 +47,22 @@ import java.util.List;
  * {@code relative}, {@code eicar}; answers {@code path}), {@code download} (arg: URL; extra {@code name}; answers
  * {@code id}), {@code download_status} (arg: id; answers {@code status}, {@code reason}, {@code uri}) and
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
- * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}).
+ * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
+ * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg: path)
+ * and {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
+ * extra {@code count}; answers {@code looked}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
+    /** How long the positive control's looker may still read the burst's last names after it ends. */
+    private static final long LOOKER_DRAIN_MS = 2_000L;
+    private static final long SELF_LOOK_PAUSE_MS = 50L;
+    /** §28.1.2: the size of each write of {@code big_writes}, and the largest file it writes. */
+    private static final int BIG_CHUNK = 8 * 1024;
+    private static final long BIG_MAX = 64L * 1024 * 1024;
+    private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
+    private static final Map<String, Looker> LOOKERS = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
     @Override
@@ -96,6 +114,9 @@ public final class WriterProvider extends ContentProvider {
             case "burst":
                 out.putLong("ms", burst(file(arg), in.getInt("count"), in.getBoolean("eicarLast")));
                 break;
+            case "looked_burst":
+                out.putInt("looked", lookedBurst(file(arg), in.getInt("count")));
+                break;
             case "media_store":
                 out.putString("path", mediaStore(arg, in.getString("relative"), in.getBoolean("eicar")));
                 break;
@@ -110,6 +131,43 @@ public final class WriterProvider extends ContentProvider {
                 break;
             case "download_status":
                 downloadStatus(Long.parseLong(arg), out);
+                break;
+            case "writes":
+                out.putInt("count", writes(file(arg), in.getLongArray("pausesMs"), in.getInt("each", 1),
+                        in.getBoolean("emptyFirst")));
+                break;
+            case "hold":
+                hold(file(arg));
+                break;
+            case "release":
+                release(file(arg));
+                break;
+            case "self_look":
+                selfLook(file(arg));
+                break;
+            case "media_row":
+                mediaRow(file(arg), out);
+                break;
+            case "media_burst":
+                out.putLong("ms", mediaBurst(arg, in.getInt("count"), in.getString("prefix", "m"),
+                        in.getBoolean("pending")));
+                break;
+            case "media_writes":
+                out.putInt("count", mediaWrites(arg, in.getLongArray("pausesMs"), in.getInt("each", 1),
+                        in.getBoolean("openFirst")));
+                break;
+            case "looker_start":
+                lookerStart(arg);
+                break;
+            case "looker_state":
+                lookerState(arg, false, out);
+                break;
+            case "looker_stop":
+                lookerState(arg, true, out);
+                break;
+            case "big_writes":
+                out.putLong("ms", bigWrites(file(arg), in.getInt("files", 1), in.getLong("bytes"),
+                        in.getInt("chunk", BIG_CHUNK)));
                 break;
             default:
                 throw new IllegalArgumentException("unknown method " + method);
@@ -237,6 +295,37 @@ public final class WriterProvider extends ContentProvider {
         return SystemClock.elapsedRealtime() - start;
     }
 
+    /**
+     * Director decisions-7 §27.3, the positive control of the device oracle: [count] files written back to back into
+     * [dir] (made first) as {@link #burst} does, while a {@link FileObserver} in this app (a process other than
+     * EgtKorin's) reads each new name's attributes once at its CREATE. Measured afterwards by the host: files whose
+     * size through the mount differs from their size on the lower file system. Answers how many names were read.
+     */
+    private static int lookedBurst(File dir, int count) throws IOException {
+        mkdirs(dir);
+        java.util.concurrent.atomic.AtomicInteger looked = new java.util.concurrent.atomic.AtomicInteger();
+        FileObserver observer = new FileObserver(dir, FileObserver.CREATE) {
+            @Override
+            public void onEvent(int event, String name) {
+                if (name == null) return;
+                try {
+                    Os.stat(new File(dir, name).getPath());
+                    looked.incrementAndGet();
+                } catch (ErrnoException e) {
+                    // Gone already: nothing was read.
+                }
+            }
+        };
+        observer.startWatching();
+        try {
+            burst(dir, count, false);
+            SystemClock.sleep(LOOKER_DRAIN_MS);
+        } finally {
+            observer.stopWatching();
+        }
+        return looked.get();
+    }
+
     /** A file inserted through MediaStore's Downloads and written by its stream, as a pending item then published. */
     private String mediaStore(String name, String relative, boolean eicar) throws IOException {
         ContentResolver resolver = getContext().getContentResolver();
@@ -312,6 +401,335 @@ public final class WriterProvider extends ContentProvider {
             out.putInt("status", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)));
             out.putInt("reason", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)));
             out.putString("uri", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)));
+        }
+    }
+
+    /**
+     * Director decisions-7 §25.4 T2: for each pause of [pausesMs] (each at most a minute), [each] writers into [dir]
+     * (made first), all at once, one thread each: a file created, the pause, its line of text written, closed
+     * ({@code p<pause>-<i>.txt}); with [emptyFirst], created and closed empty, the pause, then opened again, written and
+     * closed ({@code e<pause>-<i>.txt}). Answers how many were written.
+     */
+    private static int writes(File dir, long[] pausesMs, int each, boolean emptyFirst) throws IOException {
+        if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
+        for (long p : pausesMs) {
+            if (p < 0 || p > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + p);
+        }
+        mkdirs(dir);
+        List<Thread> threads = new ArrayList<>();
+        List<IOException> failed = Collections.synchronizedList(new ArrayList<>());
+        for (long pause : pausesMs) {
+            for (int i = 0; i < each; i++) {
+                File file = new File(dir, (emptyFirst ? "e" : "p") + pause + "-" + i + ".txt");
+                Thread t = new Thread(() -> {
+                    try {
+                        if (emptyFirst) {
+                            new FileOutputStream(file).close();
+                            SystemClock.sleep(pause);
+                            writeBytes(file, content(file, false), false);
+                        } else {
+                            try (FileOutputStream stream = new FileOutputStream(file)) {
+                                SystemClock.sleep(pause);
+                                stream.write(content(file, false));
+                            }
+                        }
+                    } catch (IOException e) {
+                        failed.add(e);
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+        }
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
+        }
+        if (!failed.isEmpty()) throw failed.get(0);
+        return threads.size();
+    }
+
+    /** §25.4 T3: EICAR written into [file] and synced, its descriptor kept open until {@code release}. */
+    private static void hold(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        stream.write(eicar());
+        stream.getFD().sync();
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+    }
+
+    private static void release(File file) throws IOException {
+        FileOutputStream stream = HELD.remove(file.getPath());
+        if (stream == null) throw new IOException("not held: " + file);
+        stream.close();
+    }
+
+    /**
+     * §25.5.2: EICAR into [file], this app reading its own file's attributes once between creating it and writing it.
+     * Measured by the host and EgtKorin: the row, MediaStore's row, and the size through the mount against the lower
+     * file system's.
+     */
+    private static void selfLook(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        try (FileOutputStream stream = new FileOutputStream(file)) {
+            try {
+                Os.stat(file.getPath());
+            } catch (ErrnoException e) {
+                throw new IOException("stat: " + e.errno);
+            }
+            SystemClock.sleep(SELF_LOOK_PAUSE_MS);
+            stream.write(eicar());
+            stream.getFD().sync();
+        }
+    }
+
+    /**
+     * Review I-4 of the look round: [count] text files inserted one after another through MediaStore's Downloads into
+     * [relative] (a folder under Download, made first) as {@code <prefix>-<i>.txt}, each published at once (no
+     * IS_PENDING) and written by the stream MediaStore opens; the time taken. The files are created and written by
+     * MediaStore, not through this app's own view of the mount. With [pending] (director decisions-7 §31.4, re-review
+     * m-C), as apps normally write through MediaStore: each item inserted with IS_PENDING (its file a hidden
+     * {@code .pending-…} name), written, then published (IS_PENDING 0, which gives the file its name).
+     */
+    private long mediaBurst(String relative, int count, String prefix, boolean pending) throws IOException {
+        if (count < 1) throw new IllegalArgumentException("count: " + count);
+        if (!prefix.matches("[A-Za-z0-9]+")) throw new IllegalArgumentException("prefix: " + prefix);
+        mkdirs(file(relative));
+        long start = SystemClock.elapsedRealtime();
+        for (int i = 0; i < count; i++) {
+            String name = String.format(java.util.Locale.ROOT, "%s-%05d.txt", prefix, i);
+            Uri item = pending ? mediaInsertPending(relative, name) : mediaInsert(relative, name);
+            mediaWrite(item, content(new File(name), false));
+            if (pending) {
+                ContentValues published = new ContentValues();
+                published.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (getContext().getContentResolver().update(item, published, null, null) != 1) {
+                    throw new IOException("MediaStore publish refused: " + name);
+                }
+            }
+        }
+        return SystemClock.elapsedRealtime() - start;
+    }
+
+    /**
+     * Review I-4, §25.4 T2 by MediaStore: for each pause of [pausesMs], [each] writers into [relative] at once, one
+     * thread each: an item inserted (published, so its file exists), then with [openFirst] its stream opened, the
+     * pause, the line written ({@code mo<pause>-<i>.txt}); else the pause, then the stream opened and the line written
+     * ({@code me<pause>-<i>.txt}). Answers how many were written.
+     */
+    private int mediaWrites(String relative, long[] pausesMs, int each, boolean openFirst) throws IOException {
+        if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
+        for (long p : pausesMs) {
+            if (p < 0 || p > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + p);
+        }
+        mkdirs(file(relative));
+        List<Thread> threads = new ArrayList<>();
+        List<IOException> failed = Collections.synchronizedList(new ArrayList<>());
+        for (long pause : pausesMs) {
+            for (int i = 0; i < each; i++) {
+                String name = (openFirst ? "mo" : "me") + pause + "-" + i + ".txt";
+                Thread t = new Thread(() -> {
+                    try {
+                        Uri item = mediaInsert(relative, name);
+                        byte[] bytes = content(new File(name), false);
+                        if (openFirst) {
+                            try (OutputStream stream = openStream(item)) {
+                                SystemClock.sleep(pause);
+                                stream.write(bytes);
+                            }
+                        } else {
+                            SystemClock.sleep(pause);
+                            mediaWrite(item, bytes);
+                        }
+                    } catch (IOException e) {
+                        failed.add(e);
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+        }
+        join(threads);
+        if (!failed.isEmpty()) throw failed.get(0);
+        return threads.size();
+    }
+
+    /** A pending Downloads item named [name] under [relative] (re-review m-C): MediaStore creates its hidden file. */
+    private Uri mediaInsertPending(String relative, String name) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative + "/");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri item = getContext().getContentResolver().insert(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+        if (item == null) throw new IOException("MediaStore insert refused: " + name);
+        return item;
+    }
+
+    /** A published Downloads item named [name] under [relative]: MediaStore creates its file, empty. */
+    private Uri mediaInsert(String relative, String name) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative + "/");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        Uri item = getContext().getContentResolver().insert(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+        if (item == null) throw new IOException("MediaStore insert refused: " + name);
+        return item;
+    }
+
+    private OutputStream openStream(Uri item) throws IOException {
+        OutputStream stream = getContext().getContentResolver().openOutputStream(item, "w");
+        if (stream == null) throw new IOException("MediaStore stream not opened: " + item);
+        return stream;
+    }
+
+    private void mediaWrite(Uri item, byte[] bytes) throws IOException {
+        try (OutputStream stream = openStream(item)) {
+            stream.write(bytes);
+        }
+    }
+
+    /**
+     * Director decisions-7 §28.1.2 (a measurement): [files] files of [bytes] each written into [dir] (made first) in
+     * writes of [chunk] bytes; with two, one write to each in turn. Answers the time taken.
+     */
+    private static long bigWrites(File dir, int files, long bytes, int chunk) throws IOException {
+        if (files < 1 || files > 2 || bytes < 1 || bytes > BIG_MAX || chunk < 1 || chunk > bytes) {
+            throw new IllegalArgumentException("files, bytes or chunk");
+        }
+        mkdirs(dir);
+        byte[] block = new byte[chunk];
+        Arrays.fill(block, (byte) 'k');
+        FileOutputStream[] streams = new FileOutputStream[files];
+        long start = SystemClock.elapsedRealtime();
+        try {
+            for (int f = 0; f < files; f++) {
+                streams[f] = new FileOutputStream(new File(dir, "big-" + files + "-" + f + ".bin"));
+            }
+            for (long done = 0; done < bytes; done += chunk) {
+                int n = (int) Math.min(chunk, bytes - done);
+                for (FileOutputStream stream : streams) stream.write(block, 0, n);
+            }
+        } finally {
+            for (FileOutputStream stream : streams) {
+                if (stream != null) stream.close();
+            }
+        }
+        return SystemClock.elapsedRealtime() - start;
+    }
+
+    private static void join(List<Thread> threads) throws IOException {
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
+        }
+    }
+
+    /**
+     * The look oracle's test looker (director decisions-7 §25.5.1, §28.1.2), in this app's process: Android's
+     * FileObserver shares one inotify descriptor per process and adds each watch without IN_MASK_ADD, so a second
+     * observer of a folder in EgtKorin's process would replace EgtKorin's own watch of it (its mask and its observer),
+     * and stopping it would end EgtKorin's watch. Here it has its own descriptor. It records CREATE, MODIFY and
+     * CLOSE_WRITE by name, never looks a file up, and counts every event, the MODIFY events by name and when the last
+     * came ({@link SystemClock#elapsedRealtime}, the same clock in every process).
+     */
+    private static final class Looker extends FileObserver {
+        private final String relative;
+        private final Map<String, StringBuilder> kinds = new java.util.LinkedHashMap<>();
+        private final Map<String, Integer> modifies = new java.util.TreeMap<>();
+        private int events;
+        private long lastAtMs;
+
+        Looker(File dir, String relative) {
+            super(dir, CREATE | MODIFY | CLOSE_WRITE);
+            this.relative = relative;
+        }
+
+        @Override
+        public synchronized void onEvent(int event, String path) {
+            if (path == null) return;
+            events++;
+            lastAtMs = SystemClock.elapsedRealtime();
+            int kind = event & ALL_EVENTS;
+            char k;
+            if (kind == CREATE) {
+                k = 'C';
+            } else if (kind == MODIFY) {
+                k = 'M';
+                modifies.merge(path, 1, Integer::sum);
+            } else if (kind == CLOSE_WRITE) {
+                k = 'W';
+            } else {
+                return;
+            }
+            StringBuilder seen = kinds.computeIfAbsent(path, x -> new StringBuilder());
+            if (seen.length() == 0 || seen.charAt(seen.length() - 1) != k) {
+                if (seen.length() > 0) seen.append(',');
+                seen.append(k);
+            }
+        }
+
+        synchronized void state(Bundle out) {
+            int total = 0;
+            StringBuilder byName = new StringBuilder();
+            for (Map.Entry<String, Integer> e : modifies.entrySet()) {
+                total += e.getValue();
+                if (byName.length() > 0) byName.append(',');
+                byName.append(e.getKey()).append(':').append(e.getValue());
+            }
+            String[] lines = new String[kinds.size()];
+            int i = 0;
+            for (Map.Entry<String, StringBuilder> e : kinds.entrySet()) {
+                lines[i++] = "ev " + relative + "/" + e.getKey() + " " + e.getValue();
+            }
+            out.putInt("events", events);
+            out.putInt("modify", total);
+            out.putString("modifyByName", byName.toString());
+            out.putLong("lastAtMs", lastAtMs);
+            out.putInt("names", kinds.size());
+            out.putStringArray("lines", lines);
+        }
+    }
+
+    /** Starts the looker on [relative] (made first: inotify cannot watch a folder that is not there yet). */
+    private static void lookerStart(String relative) throws IOException {
+        File dir = file(relative);
+        mkdirs(dir);
+        Looker looker = new Looker(dir, relative);
+        Looker before = LOOKERS.put(relative, looker);
+        if (before != null) before.stopWatching();
+        looker.startWatching();
+    }
+
+    /** The looker's state on [relative]; with [stop], it stops and is forgotten. */
+    private static void lookerState(String relative, boolean stop, Bundle out) throws IOException {
+        Looker looker = stop ? LOOKERS.remove(relative) : LOOKERS.get(relative);
+        if (looker == null) throw new IOException("no looker on " + relative);
+        if (stop) looker.stopWatching();
+        looker.state(out);
+    }
+
+    /** MediaStore's row for [file] (by its path): {@code uri} and {@code size}, or {@code uri} null when it has none. */
+    private void mediaRow(File file, Bundle out) {
+        Uri files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String[] columns = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE};
+        try (Cursor c = getContext().getContentResolver().query(
+                files, columns, MediaStore.MediaColumns.DATA + "=?", new String[] {file.getPath()}, null)) {
+            if (c != null && c.moveToFirst()) {
+                out.putString("uri", ContentUris.withAppendedId(files, c.getLong(0)).toString());
+                out.putLong("size", c.isNull(1) ? -1 : c.getLong(1));
+            }
         }
     }
 

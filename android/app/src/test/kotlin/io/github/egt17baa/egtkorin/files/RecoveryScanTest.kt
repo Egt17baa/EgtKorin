@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -33,6 +34,17 @@ class RecoveryScanTest {
     private var grants = ArrayDeque<Boolean>()
     private var granted = true
     private val unreadable = mutableSetOf<File>()
+    private val unstampable = mutableSetOf<File>()
+    private val entries = mutableMapOf<File, EntryType>()
+
+    /** Names a folder's listing returns besides its real entries. */
+    private val extraNames = mutableMapOf<File, List<String>>()
+
+    /** Names a folder's next listing only returns besides its real entries. */
+    private val extraOnce = mutableMapOf<File, List<String>>()
+
+    /** Folders listed once, then never again (EIO under load at the second listing), with how often listed so far. */
+    private val secondFails = mutableMapOf<File, Int>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
@@ -51,10 +63,18 @@ class RecoveryScanTest {
             restored = restored,
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
-            stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
-            listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
+            stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
+            listDir = { d ->
+                if (d in unreadable || (d in secondFails && secondFails.merge(d, 1, Int::plus)!! > 1)) {
+                    null
+                } else {
+                    d.list()?.toList()?.plus(extraNames[d].orEmpty())?.plus(extraOnce.remove(d).orEmpty())
+                }
+            },
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
+            entry = { f -> entries[f] ?: FileStamps.entry(f) },
+            looks = quietLooks(),
         )
 
     private fun file(
@@ -259,8 +279,122 @@ class RecoveryScanTest {
         // And with no access at all nothing is read, queued or forgotten.
         file("new.pdf")
         val none = run()
-        assertEquals(RecoveryResult(0, 0), none)
+        assertEquals(RecoveryResult(0, 0, unread = 1), none)
         assertNotNull(row(gone))
+    }
+
+    /**
+     * Director decisions-7 §22.1: a pass that could not read everything is not a complete pass, so it cannot end a
+     * loss. A folder (or a root) that cannot be listed, or access lost by the end, counts as unread.
+     */
+    @Test
+    fun a_pass_that_could_not_list_a_folder_or_lost_access_is_unread() {
+        file("a.pdf")
+        assertEquals(0, run().unread)
+
+        unreadable += file("locked/b.pdf").parentFile!!
+        assertEquals(1, run().unread)
+
+        unreadable.clear()
+        unreadable += download
+        assertEquals(1, run().unread)
+
+        unreadable.clear()
+        grants = ArrayDeque(listOf(true))
+        granted = false
+        assertTrue(run().unread > 0)
+    }
+
+    /**
+     * Review C-1 (§22.1, Invariant 1): an entry the pass could not stamp is read without following a link. A regular
+     * file there, a folder, or an entry whose type cannot be read was not compared: unread, so the pass is not clean.
+     * A dangling link or a name gone since the listing is silent.
+     */
+    @Test
+    fun an_entry_that_does_not_stamp_is_unread_unless_gone_or_a_link() {
+        val there = file("there.apk")
+        assertEquals(0, run().unread)
+
+        unstampable += there
+        offered.clear()
+        assertEquals("a regular file that does not stamp", 1, run().unread)
+        assertTrue(there.path !in offered)
+
+        unstampable.clear()
+        java.nio.file.Files.createSymbolicLink(File(download, "dangling").toPath(), File(download, "nowhere").toPath())
+        assertEquals("a dangling link", 0, run().unread)
+        there.delete()
+        entries[there] = EntryType.GONE
+        assertEquals("gone", 0, run().unread)
+
+        // A folder whose type cannot be read hides its whole subtree: unread, never «a file with no stamp».
+        val sub = file("sub/inner.apk").parentFile!!
+        entries[sub] = EntryType.UNKNOWN
+        assertEquals("a folder of unknown type", 1, run().unread)
+    }
+
+    /**
+     * Rereview I-1, decisions-7 §24.1: an entry whose type read fails for real (not through the injected type): its
+     * `lstat` fails with ENOTDIR (a child of a regular file), so it is unknown, never gone: unread.
+     */
+    @Test
+    fun an_entry_whose_lstat_really_fails_is_unread() {
+        val regular = file("plain.apk")
+        assertEquals(0, run().unread)
+
+        extraNames[download] = listOf("plain.apk/child")
+        val result = run()
+
+        assertEquals("an entry whose lstat fails is unread", 1, result.unread)
+        assertEquals(EntryType.UNKNOWN, FileStamps.entry(File(regular, "child")))
+    }
+
+    /**
+     * Decisions-7 §24.3 (rereview m-3): a name the listing returns but `lstat` calls gone is a contradiction, not an
+     * absence (a name this process cannot address, such as bytes that are not UTF-8, would be skipped for good). The
+     * folder is listed once more: still listed ⇒ unknown, so unread; gone between the two looks ⇒ gone.
+     */
+    @Test
+    fun a_listed_name_lstat_calls_gone_is_listed_again() {
+        file("real.apk")
+        extraNames[download] = listOf("unaddressable.apk")
+        assertEquals("still listed: unknown, never gone", 1, run().unread)
+
+        extraNames.clear()
+        extraOnce[download] = listOf("vanished.apk")
+        assertEquals("gone between the two looks", 0, run().unread)
+    }
+
+    /**
+     * Rereview I-1 (decisions-7 §26.1): a name the listing returns but `lstat` calls gone, whose folder then fails to
+     * list again, is unknown, never gone: unread.
+     */
+    @Test
+    fun a_listed_name_gone_whose_folder_fails_to_list_again_is_unread() {
+        file("real.apk")
+        extraOnce[download] = listOf("unaddressable.apk")
+        secondFails[download] = 0
+
+        assertEquals("the second listing failed: unknown, never gone", 1, run().unread)
+        assertEquals("listed twice", 2, secondFails[download])
+    }
+
+    /**
+     * Decisions-7 §24.4 (rereview m-2): an entry a pass could not read is named, at each such pass, in the debug trace
+     * (its path, never in a release log), so a file that never stamps can be found.
+     */
+    @Test
+    fun an_unread_entry_is_traced_with_its_path_at_each_pass() {
+        val there = file("never-stamps.apk")
+        unstampable += there
+        val sub = file("sub/inner.apk").parentFile!!
+        entries[sub] = EntryType.UNKNOWN
+
+        repeat(2) { pass ->
+            run()
+            assertTrue("pass $pass", TestHooks.traced("rt8 rs unread type=REGULAR path=${there.path}"))
+            assertTrue("pass $pass", TestHooks.traced("rt8 rs unread type=UNKNOWN path=${sub.path}"))
+        }
     }
 
     @Test

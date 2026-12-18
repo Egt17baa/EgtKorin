@@ -28,11 +28,14 @@ import java.nio.file.attribute.BasicFileAttributes
  * walked (it is never read whole, nor sorted). Each is said by [truncated], read once the sequence is consumed. The
  * walk asks [walk]'s `active` before each entry and each folder, so a stopped run stops listing at once.
  *
+ * Names are looked up only when [looks] allows it (director decisions-7 §25.3.4): the names of a folder that changed
+ * within X are read X after its listing ([sleep] waits on the walk's own thread, which the runner runs on I/O).
+ *
  * A folder that cannot be listed, or an entry whose attributes cannot be read (an I/O or permission error, a name that
  * does not decode back to its file), is passed over and said by [unlisted]; only an entry that really vanished since
  * its folder was listed (its name is no longer listed) is passed over silently.
  */
-@Suppress("LongParameterList") // The plan's roots and caps, and the file system's two reads for the tests.
+@Suppress("LongParameterList") // The plan's roots and caps; the reads and the look gate's wait, for the tests.
 class FullScanWalker(
     private val roots: () -> List<File>,
     private val excluded: () -> List<File>,
@@ -49,6 +52,10 @@ class FullScanWalker(
     private val readAttributes: (File) -> BasicFileAttributes = {
         Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
     },
+    /** When a listed name may be looked up (§25.3.4): a folder changed within X has its names read X after listing. */
+    private val looks: LookGate = LookGate.process,
+    /** Waits that long, in ms, on the walk's own thread (tests advance a clock). */
+    private val sleep: (Long) -> Unit = Thread::sleep,
 ) {
     /** Whether the last walk met a cap (set while its sequence is consumed). */
     @Volatile
@@ -120,6 +127,7 @@ class FullScanWalker(
         after: List<String>?,
     ) {
         if (stopped(walk)) return
+        val listedAt = looks.now()
         val names = list(dir)
         if (names == null) {
             unlisted = true
@@ -130,6 +138,10 @@ class FullScanWalker(
             truncated = true
             return
         }
+        // §25.3.4: the names of a folder that changed within X are looked up X after its listing, not before.
+        val wait = looks.namesSafeAt(dir, listedAt) - looks.now()
+        if (wait > 0) sleep(wait)
+        if (stopped(walk)) return
         val next = after?.getOrNull(dirParts.size)
         for (name in names.sortedWith(CODE_POINTS)) {
             if (walk.full) return
@@ -181,6 +193,9 @@ class FullScanWalker(
             return
         }
         val child = File(dir, name)
+        // §25.3.3 (review m-5 of the look round): a name read empty and open, no event since, is looked up again only
+        // by the 15-minute check; it is behind meanwhile (decisions-7 §28.1), so passing it over claims nothing.
+        if (!looks.mayLookAgain(child.path, periodic = false)) return
         val attributes = attributes(dir, name, child) ?: return
         when {
             // A link is never followed, to a file or to a folder (no cycle can be walked).

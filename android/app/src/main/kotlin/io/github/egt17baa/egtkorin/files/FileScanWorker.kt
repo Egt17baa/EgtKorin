@@ -215,7 +215,8 @@ class FileScanWorker internal constructor(
  * The 15-minute check [S12] (spec Plan 5b §5.4): «Acceso a todos los archivos» is read first ([checkAccess]); then a
  * recovery scan ([recovery]) lists the watched folders, and what it finds new or changed is scanned at once as one pass
  * ([scan], cause [ScanCause.PERIODIC]), inside the worker, so the run ends when its files are done. Without access
- * nothing is read. True when the pass ran to its end (a pass stopped for the analyzer's deaths is not: retried).
+ * nothing is read. True when the pass ran to its end (a pass stopped for the analyzer's deaths is not, nor one whose
+ * recovery could not list a folder: retried).
  */
 class PeriodicFileCheck(
     private val checkAccess: () -> Boolean,
@@ -227,8 +228,10 @@ class PeriodicFileCheck(
     suspend fun run(): Boolean {
         if (!checkAccess()) return true
         val paths = LinkedHashSet<String>()
-        recovery { path -> paths.add(path) || true }.run()
-        val done = !scan(paths, ScanCause.PERIODIC).stoppedForCrashes
+        val listed = recovery { path -> paths.add(path) || true }.run()
+        // A recovery that could not list a folder read less than the watched folders (review I-3): what it found is
+        // scanned, but the check did not run to its end, so it is not recorded and is retried.
+        val done = !scan(paths, ScanCause.PERIODIC).stoppedForCrashes && listed.unread == 0
         if (done) ran()
         return done
     }

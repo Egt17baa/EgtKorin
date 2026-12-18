@@ -414,6 +414,14 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+      # Director decisions-7 §29.2: the instrumented test APK too, for the `overdue` job (its own emulator).
+      - name: upload debug test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-debug-androidtest
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 7
 
   # Two release builds from clean copies at different paths must give the same
   # unsigned APK. Both use one snapshot of the lists (downloaded and verified
@@ -547,7 +555,10 @@ jobs:
     runs-on: ubuntu-latest
     # The manual foreground stress (Task 6d) runs the worker class 50 times: about an hour on API 37. The real-time
     # matrix (R15, its own emulator boot after the smoke test) adds up to about 45 minutes: 90 became 150.
-    # Row 8's step 0 (director decisions-7 §22.2, a diagnostic at the matrix's end) adds about 75 minutes: 150 became 240.
+    # Row 8's step 0 (director decisions-7 §22.2) added about 75 minutes: 150 became 240. It is gone; §25.4's look
+    # phase (bursts judged by the lower file system, about 40 minutes), §26.3's probe on two builds and §26.5's card
+    # observation (46 minutes of forced idle, about 70 minutes) take its place.
+    # §26.5's overdue observation moved to its own job (overdue, below; decisions-7 §29.2).
     timeout-minutes: ${{ inputs.foreground_stress && 300 || 240 }}
     strategy:
       fail-fast: false
@@ -576,6 +587,10 @@ jobs:
             target: google_apis
             page-size: "4096"
     steps:
+      # Director decisions-7 §29.2: when the job started, so scripts/realtime_matrix.sh can end before the job's limit
+      # and the artifact step still runs.
+      - name: job clock
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
       - name: checkout (sha256 repository)
@@ -631,9 +646,17 @@ jobs:
             --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # Director decisions-7 §26.3 (R-108): first the debug APK made not debuggable (CheckJNI off, as in what ships),
+      # kept aside for the real-time matrix's non-UTF-8 name probe; then the debug APK and its test APK as always.
       - name: build debug APK and instrumented test APK
         id: apks
-        run: cd android && ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew --no-daemon --offline :app:assembleDebug -Pegtkorin.e2eNotDebuggable=true
+          mkdir -p "$RUNNER_TEMP/not-debuggable"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/not-debuggable/app-debug.apk"
+          ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
       # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
       # on the emulator only; it never enters the app's APK.
       - name: build e2e target APK
@@ -1718,6 +1741,10 @@ jobs:
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
         if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}
+        # Director decisions-7 §29.2: the script ends by itself before the job's limit (its start, JOB_START_EPOCH, plus
+        # this limit, less a margin), so the table is written and uploaded whatever happened before.
+        env:
+          JOB_LIMIT_MIN: ${{ inputs.foreground_stress && 300 || 240 }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
@@ -1726,13 +1753,85 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
-          script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix
+          script: bash scripts/realtime_matrix.sh android/app/build/outputs/apk ${{ runner.temp }}/e2e-target ${{ runner.temp }}/realtime-matrix ${{ runner.temp }}/not-debuggable/app-debug.apk
       - name: upload real-time matrix table
-        if: ${{ !cancelled() && steps.realtime_matrix.outcome != 'skipped' }}
+        # Whatever the outcome (§29.2): a red or cut matrix is the evidence.
+        if: ${{ always() && steps.realtime_matrix.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: realtime-matrix-${{ matrix.api-level }}-${{ matrix.target }}
           path: ${{ runner.temp }}/realtime-matrix
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation (about 70 minutes: the Files card under
+  # «Tiempo real», after 46 minutes of forced idle, and how long its gap takes to clear) in its own job, on API 34 and
+  # 37.2 only, with the debug APK and its test APK from the build job. scripts/look_overdue.sh ends before the job's
+  # limit and fails only when the observation did not run; the artifact is uploaded whatever the outcome.
+  overdue:
+    name: overdue observation (${{ matrix.api-level }}, ${{ matrix.target }})
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api-level: "34"
+            target: google_apis
+          - api-level: "37.2"
+            target: google_apis_ps16k
+    steps:
+      - name: job clock
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: download debug APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-debug
+          path: android/app/build/outputs/apk/debug
+      - name: download debug test APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-debug-androidtest
+          path: android/app/build/outputs/apk/androidTest/debug
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: overdue observation (API ${{ matrix.api-level }}, ${{ matrix.target }}, §26.5)
+        id: overdue
+        env:
+          JOB_LIMIT_MIN: "120"
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue
+      - name: upload overdue observation
+        if: ${{ always() && steps.overdue.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: overdue-${{ matrix.api-level }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/overdue
           if-no-files-found: warn
           retention-days: 30
 

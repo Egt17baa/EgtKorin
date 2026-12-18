@@ -173,7 +173,10 @@ data class FilesModuleState(
     val hashListRead: Boolean = true,
     /** Offered files waiting for the queue (`FileScanQueue.waiting`). */
     val queued: Int = 0,
-    /** The queue refused an offer, and no recovery scan has offered everything again since. */
+    /**
+     * A possible loss (the queue refused an offer, the debouncer's cap, an inotify burst, an unreadable stamp), and no
+     * recovery scan that started after it has offered everything since (director decisions-7 §22.1).
+     */
     val watchBehind: Boolean = false,
     /** When the 15-minute check last ran to its end (null: no record). */
     val periodicStamp: CheckStamp? = null,
@@ -231,16 +234,16 @@ data class FilesModuleState(
             }
 
     /**
-     * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, always; the 15-minute
-     * check in 45 minutes, unless a watcher covers everything now ([WatchMode.REALTIME]) and is not behind (review
-     * I-1: a delayed watch is a gap of its own, [watchDelayed]); and a file alert can be
-     * shown (C-6: a risk found while they are off reaches no one).
+     * The checks that back the claim have not run in time (audit C-4): the full scan in 8 days, and the 15-minute check
+     * in 45 minutes, both whatever the mode (director decisions-7 §26.5: the check is the net for what the watch cannot
+     * see); a delayed watch is a gap of its own ([watchDelayed], review I-1); and a file alert can be shown (C-6: a
+     * risk found while they are off reaches no one).
      */
     private val checksGap: FilesGap?
         get() =
             when {
                 weeklyOverdue -> FilesGap.WEEKLY_OVERDUE
-                (watch != WatchMode.REALTIME || watchDelayed) && periodicOverdue -> FilesGap.PERIODIC_OVERDUE
+                periodicOverdue -> FilesGap.PERIODIC_OVERDUE
                 watchDelayed -> FilesGap.WATCH_DELAYED
                 !notificationsAllowed -> FilesGap.NOTIFICATIONS_OFF
                 else -> null
@@ -296,7 +299,8 @@ data class FilesModuleState(
  * The module card's line (`files_card_*`): an unreadable state first (nothing claimed), then the settings and the
  * access, then the first full scan, then the watch (Task 19 concern 1, Task 22 [S14]). Never «Tiempo real» without
  * [WatchMode.REALTIME], nor «cada 15 minutos» without [WatchMode.PERIODIC] or [WatchMode.STOPPED] (CRY-025: an
- * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop).
+ * [WatchMode.UNSCHEDULED] watch claims nothing more than the stop). A running watch whose 15-minute check is overdue
+ * says so, before the delayed line: that check is the watch's own net (director decisions-7 §27.2).
  */
 fun filesCardText(files: FilesModuleState): Int =
     when {
@@ -305,11 +309,15 @@ fun filesCardText(files: FilesModuleState): Int =
         files.accessUnknown -> R.string.files_access_unknown
         !files.access -> R.string.files_card_no_access
         !files.initialFullDone -> R.string.files_card_first_full_pending
+        files.periodicOverdue && files.watch in WATCH_RUNS -> R.string.files_card_periodic_overdue
         files.watchDelayed -> R.string.files_card_delayed
         files.watch == WatchMode.REALTIME -> R.string.files_card_realtime
         files.watch == WatchMode.PARTIAL -> R.string.files_card_partial
         else -> withoutWatcherCardText(files)
     }
+
+/** The modes in which a watcher runs (a «Tiempo real» or incomplete-watching line can be shown). */
+private val WATCH_RUNS = setOf(WatchMode.REALTIME, WatchMode.PARTIAL)
 
 /**
  * No watcher covers it now: «cada 15 minutos» only while the check is known to be enqueued and to run (CRY-025, audit

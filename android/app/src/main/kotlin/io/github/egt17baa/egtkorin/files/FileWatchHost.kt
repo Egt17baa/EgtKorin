@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.content.ContentResolver
 import android.os.Handler
 import android.os.SystemClock
+import androidx.annotation.VisibleForTesting
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.file.Files
 
 /**
  * One owner's real-time watch (spec Plan 5b §5.4), started by the [WatchCoordinator] inside the service that owns it
@@ -42,9 +44,17 @@ class FileWatchHost(
     private val prepare: suspend () -> Unit = {},
     private val recoveryQuietMs: Long = RECOVERY_QUIET_MS,
     private val rewalkMs: Long = FileWatcher.REWALK_PERIOD_MS,
+    /** Its names read empty and still open are behind (director decisions-7 §28.1 step 1). */
+    private val looks: LookGate = LookGate.process,
 ) : WatchRun {
     private val lock = Any()
-    private var recovering: Job? = null
+
+    /**
+     * Under [lock]: a recovery loop is running or about to ([recoverWhileAsked]), and a request came for another pass
+     * ([again]). The loop's end and [requestRecovery]'s test are decided under the same lock (review I-1): a request
+     * that comes after the loop's last test starts a new loop, never sets a flag nobody reads.
+     */
+    private var looping = false
     private var again = false
 
     /** Under [lock]: what asked for the next recovery scan; [runCauses]: what asked for the one running (F-3 trace). */
@@ -54,15 +64,19 @@ class FileWatchHost(
     private var runCauses = ""
 
     override fun start(): WatchCoverage {
-        synchronized(lock) { asked += CAUSE_START }
-        val coverage = watcher.start()
-        contained("downloads observer") { observer.register() }
+        // Nothing watched before now (a handover, a service the system killed): a loss until the start's recovery ends.
+        // The start's loop is owned from here: a loss raised while the watch starts joins it, not a second loop (m-5).
         synchronized(lock) {
-            recovering =
-                scope.launch {
-                    contained("prepare") { prepare() }
-                    recoverWhileAsked()
-                }
+            asked += CAUSE_START
+            losses++
+            behindState.value = true
+            looping = true
+        }
+        val coverage = watcher.start().copy(behind = true)
+        contained("downloads observer") { observer.register() }
+        scope.launch {
+            contained("prepare") { prepare() }
+            recoverWhileAsked()
         }
         // The watcher's own backstop (director decisions-7 §11, §15.5): a tick every minute of awake time re-walks the
         // folders once a period passed since the last walk (by the monotonic clock, which counts deep sleep: the first
@@ -87,13 +101,21 @@ class FileWatchHost(
     private var backoffMs = 0L
 
     /**
-     * Under [lock]: the debouncer's overflows so far (review NR3-2). A recovery pass clears «behind» only if none came
-     * after it started: one that came later dropped files this pass may have listed before they were there.
+     * Under [lock]: every possible loss so far, counted here only (director decisions-7 §22.1; review NR3-2): the
+     * debouncer's cap, an unreadable stamp, a refused offer, and whatever the watcher reports (an inotify burst, files
+     * of a folder it did not hand on, a folder it watches only now). A recovery pass clears «behind» only if none came
+     * after it started: one that came later may have lost files this pass listed before they were there. A folder walk
+     * ([FileWatcher.refresh]) never clears it.
      */
-    private var overflows = 0L
+    private var losses = 0L
 
-    /** The watchers' coverage, and whether an offer the queue refused waits for a recovery scan (audit D-1). */
-    override val changes: Flow<WatchCoverage> get() = combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
+    /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
+    override val changes: Flow<WatchCoverage>
+        get() =
+            combine(watcher.live, behindState, looks.emptyOpenNow) { c, b, emptyOpen ->
+                // §28.1 step 1: a name read empty and still open is a file not read yet: behind, with no lookup added.
+                c.copy(behind = b || emptyOpen > 0)
+            }
 
     override fun refresh() {
         contained("watch refresh") { watcher.refresh() }
@@ -114,8 +136,7 @@ class FileWatchHost(
         if (taken) return
         // Not taken: the watch is behind (shown, never «Tiempo real») until a recovery offers it again (audit D-1).
         synchronized(lock) { refusals++ }
-        behindState.value = true
-        requestRecovery(CAUSE_REFUSED)
+        loss(CAUSE_REFUSED)
     }
 
     /** A path a recovery scan offers to the queue, traced in debug builds with what asked for that scan (F-3). */
@@ -126,33 +147,41 @@ class FileWatchHost(
     }
 
     /**
-     * Matrix F-1: the [debouncer] kept no more files. The watch is not complete until a clean re-walk
-     * ([FileWatcher.dropped]) and is behind until a recovery scan offered everything ([recoverWhileAsked]).
+     * Matrix F-1: the [debouncer] kept no more files: a loss ([loss]), so the watch is behind, and not complete, until
+     * a recovery scan that started after it offered everything ([recoverWhileAsked]).
      */
     fun debounceOverflow() {
         if (TestHooks.TRACING) TestHooks.trace("rt8 host debounce-overflow")
         contained("watch drop") { watcher.dropped() }
+        loss(CAUSE_DEBOUNCE)
+    }
+
+    /**
+     * A possible loss ([cause]): the watch is behind, so never complete, until a recovery scan that started after it
+     * has ended with nothing refused ([recoverWhileAsked], director decisions-7 §22.1).
+     */
+    fun loss(cause: String) {
         synchronized(lock) {
-            overflows++
+            losses++
             behindState.value = true
         }
-        requestRecovery(CAUSE_DEBOUNCE)
+        requestRecovery(cause)
     }
 
     /** A recovery scan soon, asked for by [cause]; one already waiting or running takes this request too. */
     fun requestRecovery(cause: String = CAUSE_OTHER) {
         synchronized(lock) {
             asked += cause
-            if (recovering?.isActive == true) {
+            if (looping) {
                 again = true
                 return
             }
+            looping = true
             val wait = maxOf(recoveryQuietMs, backoffMs)
-            recovering =
-                scope.launch {
-                    delay(wait)
-                    recoverWhileAsked()
-                }
+            scope.launch {
+                delay(wait)
+                recoverWhileAsked()
+            }
         }
     }
 
@@ -162,42 +191,52 @@ class FileWatchHost(
      */
     private suspend fun recoverWhileAsked() {
         do {
-            val overflowsBefore =
+            val lossesAsked =
                 synchronized(lock) {
                     again = false
                     runCauses = asked.ifEmpty { setOf(CAUSE_BACKOFF) }.joinToString("+")
                     asked.clear()
-                    overflows
+                    losses
                 }
             if (TestHooks.TRACING) {
-                TestHooks.trace("rt8 host recovery start causes=$runCauses overflows=$overflowsBefore")
+                TestHooks.trace("rt8 host recovery start causes=$runCauses overflows=$lossesAsked")
             }
             // A root back, or a folder whose watch ended, is watched again before the folders are listed (C-1).
             contained("watch refresh") { watcher.refresh() }
-            val before = synchronized(lock) { refusals }
+            // Taken right before the scan starts (§22.1): a loss counted up to here, the walk's included, is covered.
+            val (before, lossesBefore) = synchronized(lock) { refusals to losses }
             val result = contained("recovery") { recovery.run() }
             val wait =
                 synchronized(lock) {
-                    val refused = (result?.refused ?: 0) > 0 || refusals != before
+                    // A pass that failed (null) or could not list a folder (unread) did not compare everything: tried
+                    // again like a refusal, never caught up (director decisions-7 §22.1).
+                    val refused = result == null || result.refused > 0 || result.unread > 0 || refusals != before
                     if (refused) {
                         backoffMs = (backoffMs * 2).coerceIn(recoveryQuietMs, MAX_BACKOFF_MS)
                         again = true
-                    } else if (result != null) {
+                    } else {
                         backoffMs = 0
                     }
-                    // Caught up only when this pass offered everything, nothing was refused meanwhile, and the
-                    // debouncer did not overflow after this pass started (review NR3-2: it may have listed too early).
-                    if (result != null && !refused && overflows == overflowsBefore) behindState.value = false
+                    // Caught up only when this pass offered everything, nothing was refused meanwhile, and no loss
+                    // came after this pass started (review NR3-2, §22.1: it may have listed too early).
+                    if (!refused && losses == lossesBefore) behindState.value = false
                     if (TestHooks.TRACING) {
                         TestHooks.trace(
-                            "rt8 host recovery end result=$result overflows=$overflows behind=${behindState.value}",
+                            "rt8 host recovery end result=$result overflows=$losses behind=${behindState.value}",
                         )
                     }
-                    if (again) backoffMs else 0
+                    // Another pass is owed: never back to back, even when a new loss (not a refusal) asked for it
+                    // (review m-2: a source of losses that never stops would keep a walk running without pause).
+                    if (again) maxOf(backoffMs, recoveryQuietMs) else 0
                 }
             if (wait > 0) delay(wait)
-        } while (synchronized(lock) { again })
+        } while (synchronized(lock) { again.also { if (!it) looping = false } })
+        afterLoop()
     }
+
+    /** Tests only (review I-1): runs once a recovery loop has decided to end, outside [lock]. */
+    @VisibleForTesting
+    internal var afterLoop: () -> Unit = {}
 
     @Suppress("TooGenericExceptionCaught") // One failing part never stops the watch (global constraints).
     private inline fun <T> contained(
@@ -220,6 +259,7 @@ class FileWatchHost(
         const val CAUSE_WATCHER = "watcher"
         const val CAUSE_REFUSED = "refused"
         const val CAUSE_DEBOUNCE = "debounce-overflow"
+        const val CAUSE_STAMP = "stamp-unreadable"
         const val CAUSE_BACKOFF = "backoff"
         const val CAUSE_OTHER = "other"
 
@@ -237,8 +277,9 @@ class FileWatchHost(
          * [FileWatcher] ([observerFactory]: `FileObserver` on the device) hands written files to a [Debouncer]
          * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
-         * [queue]. Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and [mediaStore] are
-         * true in the app; the emulator tests turn one off to measure the other alone.
+         * [queue]. A file's `CREATE` is first looked up [looks]' X later unless its close comes first (director
+         * decisions-7 §25.3.2). Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and
+         * [mediaStore] are true in the app; the emulator tests turn one off to measure the other alone.
          */
         @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
         fun create(
@@ -257,12 +298,26 @@ class FileWatchHost(
             mediaStore: Boolean = true,
             elapsedMs: () -> Long = SystemClock::elapsedRealtime,
             optionalRoots: () -> List<WatchedRoot> = { emptyList() },
+            looks: LookGate = LookGate.process,
+            /** Whether an entry is a folder (a lookup); the tests' model of shared storage records each one. */
+            isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
+            /** A listed entry's type by one `lstat` (§26.6); the tests' model records each one too. */
+            typeOf: (File) -> EntryType = FileStamps::entry,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
             // Past its cap the debouncer keeps no more files: a recovery scan finds them (audit D-2, C-5).
             val debouncer =
-                Debouncer(scope, quietMs, stamp, emit = { host.offer(it) }, onOverflow = { host.debounceOverflow() })
+                Debouncer(
+                    scope,
+                    quietMs,
+                    stamp,
+                    emit = { host.offer(it) },
+                    onOverflow = { host.debounceOverflow() },
+                    onLoss = { host.loss(CAUSE_STAMP) },
+                    looks = looks,
+                    firstLookMs = looks.xMs,
+                )
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
             val watcher =
@@ -272,15 +327,30 @@ class FileWatchHost(
                     debouncer::touch,
                     access,
                     handOff = { block -> scope.launch { block() } },
-                    onOverflow = { host.requestRecovery(CAUSE_WATCHER) },
+                    onOverflow = { host.loss(CAUSE_WATCHER) },
                     elapsedMs = elapsedMs,
                     optionalRoots = optionalRoots,
+                    looks = looks,
+                    onCreated = debouncer::created,
+                    onDeleted = debouncer::deleted,
+                    isFolder = isFolder,
+                    typeOf = typeOf,
+                    later = { ms, block ->
+                        scope.launch {
+                            delay(ms)
+                            block()
+                        }
+                    },
                 )
             val observer =
-                DownloadsObserver(resolver, handler) { if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE) }
+                DownloadsObserver(resolver, handler) {
+                    // §29.3: a MediaStore change names no folder: every folder waits X before a walk looks into it.
+                    looks.anyEvent()
+                    if (mediaStore) host.requestRecovery(CAUSE_MEDIA_STORE)
+                }
             // The recovery's offers go through the host, which traces them in debug builds (matrix F-3).
             val scan = recovery { host.recoveryOffer(it) }
-            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs)
+            host = FileWatchHost(watcher, observer, debouncer, scan, queue, scope, prepare, quietMs, looks = looks)
             return host
         }
     }

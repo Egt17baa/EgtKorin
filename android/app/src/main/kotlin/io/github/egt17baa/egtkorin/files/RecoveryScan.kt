@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.io.File
 
 /** What a recovery pass did: paths the queue took, and rows of files whose absence was established. */
@@ -16,6 +17,8 @@ data class RecoveryResult(
     val forgotten: Int,
     /** Paths to scan the queue could not take now (too many waiting): a later recovery offers them again. */
     val refused: Int = 0,
+    /** Folders this pass could not list, or 1 when it read nothing for want of access: not a complete pass. */
+    val unread: Int = 0,
 )
 
 /** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
@@ -39,7 +42,7 @@ fun interface FileOffers {
  * folder that cannot be listed (not mounted, permission denied, an I/O error) says nothing about its files. Without
  * access nothing is read, offered or forgotten.
  */
-@Suppress("LongParameterList") // The file system's reads are parameters so that tests can make them fail.
+@Suppress("LongParameterList", "TooManyFunctions") // Reads as parameters (tests make them fail); one function a step.
 class RecoveryScan(
     private val roots: () -> List<WatchedRoot>,
     private val results: FileScanDao,
@@ -47,14 +50,40 @@ class RecoveryScan(
     private val restored: RestoredFileDao,
     private val queue: FileOffers,
     private val access: StorageAccess,
-    private val stamp: (File) -> FileIdentity? = FileStamps::read,
+    /** Tests only: a file's stamp (`stat`, through a link); with [entry], it stands in for [look]. */
+    private val stamp: ((File) -> FileIdentity?)? = null,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val hashesListAt: () -> Long? = { null },
     /** The clock the queue stamps `scannedAtMs` with: a row scanned since this run started is never forgotten. */
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether a file is on an emulated volume ([FileIdentities.emulated]); not known ⇒ not emulated. */
     private val emulated: (File) -> Boolean = { false },
+    /** Tests only: what a listed entry is without following a link; with [stamp], it stands in for [look]. */
+    private val entry: ((File) -> EntryType)? = null,
+    /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
+    private val looks: LookGate = LookGate.process,
+    /** The 15-minute check (§25.3.3): it alone looks up again a file whose first look read it empty and open. */
+    private val periodic: Boolean = false,
+    /**
+     * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
+     * is a regular file ([FileStamps.look], one `lstat`). Null: [FileStamps.look], or the tests' [stamp] and [entry].
+     */
+    look: ((File) -> Looked)? = null,
 ) {
+    private val lookOnce: (File) -> Looked =
+        look ?: if (stamp == null && entry == null) {
+            FileStamps::look
+        } else {
+            { f ->
+                val type = (entry ?: FileStamps::entry)(f)
+                val linked = type == EntryType.REGULAR || type == EntryType.LINK
+                Looked(type, if (linked) (stamp ?: FileStamps::read)(f) else null)
+            }
+        }
+
+    /** A link's stamp, through the link (`stat`): the only second lookup of an entry, for a link only. */
+    private val followStamp: (File) -> FileIdentity? = stamp ?: FileStamps::read
+
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
 
@@ -62,7 +91,7 @@ class RecoveryScan(
     private var lastRoots: List<WatchedRoot> = emptyList()
 
     suspend fun run(): RecoveryResult {
-        if (!Absence.granted(access)) return RecoveryResult(0, 0)
+        if (!Absence.granted(access)) return RecoveryResult(0, 0, unread = 1)
         val startedAt = clock()
         val run = ++runs
         if (TestHooks.TRACING) TestHooks.trace("rt8 rs start run=$run at=$startedAt")
@@ -70,70 +99,193 @@ class RecoveryScan(
         var queued = 0
         var refused = 0
         var forgotten = 0
+        var unread = 0
         val walked = roots()
         if (TestHooks.TRACING) lastRoots = walked
         for (root in walked) {
             val listings = HashMap<File, List<String>?>()
             val listed: (File) -> List<String>? = { d -> listings.getOrPut(d) { contained("list") { listDir(d) } } }
-            if (listed(root.dir) == null) continue
+            if (listed(root.dir) == null) {
+                unread++
+                continue
+            }
             val seen = HashSet<String>()
-            for (file in files(root, listed)) {
+            val (found, untyped) = files(root, listed)
+            unread += untyped
+            for ((file, looked) in found) {
                 seen += file.path
-                when {
-                    !needsScan(file, listAt, run) -> Unit
-                    queue.offer(file.path) -> queued++
-                    else -> refused++
+                when (offered(file, looked, listAt, run)) {
+                    Offered.UNREAD -> unread++
+                    Offered.QUEUED -> queued++
+                    Offered.REFUSED -> refused++
+                    Offered.NONE -> Unit
                 }
             }
+            // A folder that could not be listed hid its files from this pass (director decisions-7 §22.1).
+            unread += listings.values.count { it == null }
             forgotten += forget(root, seen, startedAt)
         }
-        if (TestHooks.TRACING) {
-            TestHooks.trace("rt8 rs end run=$run queued=$queued refused=$refused forgotten=$forgotten")
-        }
-        return RecoveryResult(queued, forgotten, refused)
+        // Access lost on the way: a listing without it may read as empty.
+        if (!Absence.granted(access)) unread++
+        return ended(run, RecoveryResult(queued, forgotten, refused, unread))
     }
 
-    /** The regular files under [root] down to its depth: names a listing gives that are not folders and stat. */
-    private fun files(
+    /** Logs how [run] ended and returns its [result]. */
+    private fun ended(
+        run: Int,
+        result: RecoveryResult,
+    ): RecoveryResult {
+        // Every build: how many could not be read, never which (the paths are in the debug trace only, §24.4).
+        if (result.unread > 0) {
+            safeLog("file recovery: ${result.unread} entries or folders could not be read; the watch stays delayed")
+        }
+        if (TestHooks.TRACING) {
+            TestHooks.trace(
+                "rt8 rs end run=$run queued=${result.queued} refused=${result.refused} forgotten=${result.forgotten}",
+            )
+        }
+        return result
+    }
+
+    /**
+     * The entries under [root] down to its depth that are not folders (their stamp decides), and how many entries
+     * were of a type that could not be read (review C-1: unread, never «a file with no stamp»).
+     */
+    private suspend fun files(
         root: WatchedRoot,
         listed: (File) -> List<String>?,
-    ): List<File> {
-        val found = ArrayList<File>()
+    ): Pair<List<Pair<File, Looked>>, Int> {
+        val found = ArrayList<Pair<File, Looked>>()
+        var untyped = 0
         var level = listOf(root.dir)
         for (depth in 0..root.maxDepth) {
             val next = ArrayList<File>()
             for (dir in level) {
-                val (dirs, regular) = children(dir, listed)
-                found += regular
+                val (dirs, others, unknown) = children(dir, listed)
+                found += others
+                untyped += unknown
                 if (depth < root.maxDepth) next += dirs
             }
             level = next
         }
-        return found
+        return found to untyped
     }
 
-    /** [dir]'s folders and other entries (a stat that fails counts as «not a folder»: its stamp decides). */
-    private fun children(
+    /**
+     * [dir]'s folders, its other entries, and how many entries are of a type that could not be read. The type is read
+     * once, without following a link ([lookOnce], with the stamp of a regular file); a link counts as a folder only if
+     * it leads to one (as before).
+     */
+    private suspend fun children(
         dir: File,
         listed: (File) -> List<String>?,
-    ): Pair<List<File>, List<File>> =
-        listed(dir)
-            .orEmpty()
-            .sorted()
-            .map { File(dir, it) }
-            .partition { contained("stat") { it.isDirectory } == true }
+    ): Triple<List<File>, List<Pair<File, Looked>>, Int> {
+        val dirs = ArrayList<File>()
+        val others = ArrayList<Pair<File, Looked>>()
+        var unknown = 0
+        // The folder listed once more, only if some entry needs it (null inside: that listing failed).
+        val again by lazy { contained("list") { listDir(dir) } }
+        val listing = listed(dir)
+        val names = listing.orEmpty()
+        noteListed(dir, listing)
+        awaitLook(dir)
+        for (f in names.sorted().map { File(dir, it) }) {
+            // Read empty and open at its first look, no event since: the periodic check takes it (§25.3.3).
+            if (!looks.mayLookAgain(f.path, periodic)) continue
+            // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
+            // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
+            // looks is gone.
+            // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
+            val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
+            noteRead(f.path, looked)
+            when (looked.type) {
+                EntryType.FOLDER -> dirs += f
+                EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
+                EntryType.UNKNOWN -> unknown += unread(f, EntryType.UNKNOWN)
+                EntryType.GONE -> if (again?.contains(f.name) != false) unknown += unread(f, EntryType.GONE)
+                EntryType.OTHER, EntryType.REGULAR -> others += f to looked
+            }
+        }
+        return Triple(dirs, others, unknown)
+    }
 
+    /** §28.1 step 1: the periodic check ends «behind» for an empty-open name its listing of [dir] no longer has. */
+    private fun noteListed(
+        dir: File,
+        listing: List<String>?,
+    ) {
+        if (periodic && listing != null) looks.listed(dir, listing)
+    }
+
+    /** §28.1 step 1: read with bytes (or as no regular file at all), [path] is no longer empty-open. */
+    private fun noteRead(
+        path: String,
+        looked: Looked,
+    ) {
+        val known = looked.type != EntryType.UNKNOWN && looked.type != EntryType.GONE
+        if (known && (looked.type != EntryType.REGULAR || (looked.stamp?.size ?: 0L) > 0L)) looks.readWithBytes(path)
+    }
+
+    /**
+     * Director decisions-7 §25.3.4: [dir] was just listed; its names are looked up only once they may be, at once when
+     * it had not changed for X, else X after the listing.
+     */
+    private suspend fun awaitLook(dir: File) {
+        val listedAt = looks.now()
+        val wait = looks.namesSafeAt(dir, listedAt) - listedAt
+        if (wait <= 0) return
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs defer ms=$wait dir=${dir.path}")
+        delay(wait)
+    }
+
+    /**
+     * An entry this pass could not read (decisions-7 §24.4): named with its [type] in the debug trace only (a path is
+     * never written to a release log); counted once, as 1.
+     */
+    private fun unread(
+        file: File,
+        type: EntryType,
+    ): Int {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs unread type=$type path=${file.path}")
+        return 1
+    }
+
+    /** What became of [file] in this pass: not to be offered, taken, refused, or not compared ([needsScan] null). */
+    private enum class Offered { NONE, QUEUED, REFUSED, UNREAD }
+
+    private suspend fun offered(
+        file: File,
+        looked: Looked,
+        listAt: Long?,
+        run: Int,
+    ): Offered =
+        when (needsScan(file, looked, listAt, run)) {
+            null -> Offered.UNREAD
+            false -> Offered.NONE
+            true -> if (queue.offer(file.path)) Offered.QUEUED else Offered.REFUSED
+        }
+
+    /**
+     * Whether [file] is to be offered; null when it could not be compared (review C-1): its stamp cannot be read and,
+     * read without following a link, it is a regular file, a folder or of unknown type. Gone, a link or another kind
+     * (a FIFO, a socket) with no stamp is nothing to read.
+     */
     @Suppress("ReturnCount") // Unreadable, no row, or compared.
     private suspend fun needsScan(
         file: File,
+        looked: Looked,
         listAt: Long?,
         run: Int,
-    ): Boolean {
-        val now = contained("stamp") { stamp(file) }
+    ): Boolean? {
+        // The stamp of the walk's one lookup (§26.6); a link's, through the link.
+        val now = looked.stamp ?: if (looked.type == EntryType.LINK) contained("stamp") { followStamp(file) } else null
         if (now == null) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
-            return false
+            if (!looked.type.mustBeRead) return false
+            unread(file, looked.type)
+            return null
         }
+        if (leftToThePeriodicCheck(file, looked, now, run)) return false
         val row = results.get(file.path)
         if (row == null) {
             if (TestHooks.TRACING && now.size == 0L) {
@@ -143,13 +295,40 @@ class RecoveryScan(
         }
         // The queue's own decision (audit R-1/I1): only on an emulated volume, with all five values the stored ones.
         val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
-        if (TestHooks.TRACING && (0L in listOf(now.size, row.size) || row.size != now.size)) {
-            TestHooks.trace(
-                "rt8 rs row run=$run same=$same stat=${now.traced()} row=s=${row.size} m=${row.mtimeNs} " +
-                    "c=${row.ctimeNs} i=${row.ino} skippable=${row.skippable} status=${row.status} path=${file.path}",
-            )
-        }
+        traceRow(file, row, now, same, run)
         return !same || stale(row, listAt)
+    }
+
+    /**
+     * §25.3.3 (review I-1 of the look round): an empty read is recorded as the debouncer's is, so no later pass but
+     * the periodic check looks it up again; only that check offers it (the queue would open it twice). True when
+     * [file] is left to it.
+     */
+    private fun leftToThePeriodicCheck(
+        file: File,
+        looked: Looked,
+        now: FileIdentity,
+        run: Int,
+    ): Boolean {
+        // §31.1 (NI-1): only a name whose CREATE was heard, with no close since, is empty-open; any other is a row.
+        if (now.size != 0L || looked.type != EntryType.REGULAR || !looks.readEmptyOpen(file.path)) return false
+        if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
+        return !periodic
+    }
+
+    private fun traceRow(
+        file: File,
+        row: FileScanResultEntity,
+        now: FileIdentity,
+        same: Boolean,
+        run: Int,
+    ) {
+        val notable = 0L in listOf(now.size, row.size) || row.size != now.size
+        if (!TestHooks.TRACING || !notable) return
+        TestHooks.trace(
+            "rt8 rs row run=$run same=$same stat=${now.traced()} row=s=${row.size} m=${row.mtimeNs} " +
+                "c=${row.ctimeNs} i=${row.ino} skippable=${row.skippable} status=${row.status} path=${file.path}",
+        )
     }
 
     /**
@@ -160,9 +339,11 @@ class RecoveryScan(
     suspend fun traceZeroRows() {
         if (!TestHooks.TRACING) return
         for (root in lastRoots) {
-            for (row in results.under(root.dir.path).filter { it.size == 0L }) {
+            // §25.3.6: the trace looks up no name of a folder that changed within X (it is skipped, not awaited).
+            val zero = results.under(root.dir.path).filter { it.size == 0L && mayTrace(File(it.path)) }
+            for (row in zero) {
                 val file = File(row.path)
-                val stat = contained("stamp") { stamp(file) }
+                val stat = contained("stamp") { followStamp(file) }
                 val read =
                     contained("read") {
                         java.io.FileInputStream(file).use { input ->
@@ -178,6 +359,13 @@ class RecoveryScan(
                 )
             }
         }
+    }
+
+    /** Whether the debug trace may look up [file]: not empty-open, and its folder quiet for X (§25.3.6). */
+    private fun mayTrace(file: File): Boolean {
+        val folder = file.parentFile ?: return false
+        val now = looks.now()
+        return looks.mayLookAgain(file.path, false) && looks.namesSafeAt(folder, now) <= now
     }
 
     private fun stale(

@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests for look_rows.py (review I-2): every case of the look phase becomes a matrix row that can fail the job; a case
+that did not run, a red oracle, a JUnit failure or a dead process is a failed row, never a pass."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import look_rows as lr  # noqa: E402
+
+GREEN = "files=5000 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=green"
+RED = "files=5000 stuck=3 row_diff=3 missing=0 stuck_modify=0 stuck_no_modify=3 stuck_no_events=0 verdict=red"
+PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven"
+UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
+OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
+             "after_stop_first={h} fresh=yes")
+NONUTF8 = "look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} crashed=no junit=ok checkjni=1/1"
+
+
+def all_green():
+    """A look.txt where every case passed."""
+    lines = [
+        "rt8 look t0 app_running=no",
+        f"look case=t0 config=control {GREEN.replace('row_diff=0 ', 'row_diff=0 ')}",
+        "rt8 look pc app_running=no looked=5000",
+        f"look case=pc config=control {PROVEN}",
+        "rt8 look isdir sdk=37 create=true",
+        "rt8 look case=isdir config=none dir=-",
+    ]
+    for case, config in lr.ORACLE_CASES.values():
+        lines.append(f"rt8 look case={case} config={config} dir=Download/x")
+        lines.append(f"look case={case} config={config} {GREEN}")
+    lines.append("rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true")
+    lines.append(NONUTF8.format(b="debug", a="411", j="0"))
+    lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
+    lines.append(OBSERVERS.format(p="one", h="yes"))
+    lines.append(OBSERVERS.format(p="two", h="yes"))
+    return "\n".join(lines) + "\n"
+
+
+def verdicts(text):
+    return {r.id: r for r in lr.judge(text)}
+
+
+class EveryRowTest(unittest.TestCase):
+    def test_every_case_has_a_row_and_all_pass(self):
+        rows = verdicts(all_green())
+        self.assertEqual(set(lr.ROW_IDS), set(rows))
+        failed = {k: v.reason for k, v in rows.items() if v.result != "pass"}
+        self.assertEqual({}, failed)
+
+    def test_the_row_lines_are_what_the_table_reads(self):
+        line = lr.judge(all_green())[0].line()
+        self.assertRegex(line, r"^LookOracleTest row=\S+ result=pass ms=- bound=- triggers=both red=- reason=$")
+
+    def test_an_empty_look_file_fails_every_row_as_not_run(self):
+        rows = verdicts("")
+        self.assertEqual(set(lr.ROW_IDS), set(rows))
+        for r in rows.values():
+            self.assertEqual("fail", r.result, r.id)
+            self.assertIn("not run", r.reason, r.id)
+
+
+class OracleCaseTest(unittest.TestCase):
+    def test_a_red_oracle_line_fails_its_row(self):
+        for rid, (case, config) in lr.ORACLE_CASES.items():
+            text = all_green().replace(f"look case={case} config={config} {GREEN}",
+                                       f"look case={case} config={config} {RED}")
+            r = verdicts(text)[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertIn("stuck=3", r.reason, rid)
+
+    def test_a_junit_failure_fails_the_row_even_with_a_green_oracle(self):
+        text = all_green() + "look case=never_closed config=both junit=failed\n"
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_t3_needs_the_held_file_seen_within_its_bound(self):
+        text = all_green().replace("seen_ms=3400", "seen_ms=-1")
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_a_case_that_could_not_run_fails_as_not_run(self):
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   "look case=writers config=both verdict=not_run reason=no_adb_root")
+        r = verdicts(text)["t2"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+        self.assertIn("no_adb_root", r.reason)
+
+    def test_t1_rows_fail_when_the_positive_control_is_unproven(self):
+        text = all_green().replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
+        rows = verdicts(text)
+        self.assertEqual("fail", rows["8c"].result)
+        for rid in lr.T1_ROWS:
+            self.assertEqual("fail", rows[rid].result, rid)
+            self.assertIn("unproven", rows[rid].reason, rid)
+
+    def test_the_positive_control_needs_egtkorin_stopped(self):
+        text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
+        self.assertEqual("fail", verdicts(text)["8c"].result)
+
+    def test_t0_needs_egtkorin_stopped_and_no_difference(self):
+        self.assertEqual("fail", verdicts(all_green().replace("t0 app_running=no", "t0 app_running=yes"))["t0"].result)
+        red = all_green().replace(f"look case=t0 config=control {GREEN}", f"look case=t0 config=control {RED}")
+        self.assertEqual("fail", verdicts(red)["t0"].result)
+
+    def test_isdir_fails_on_a_junit_failure_or_no_line(self):
+        self.assertEqual("fail", verdicts(all_green() + "look case=isdir config=none junit=failed\n")["isdir"].result)
+        self.assertEqual("fail", verdicts(all_green().replace("rt8 look isdir sdk", "x"))["isdir"].result)
+
+
+class MovedFileTest(unittest.TestCase):
+    """T3 and T-evade write EICAR: EgtKorin moves it into the quarantine, so the oracle finds no file. That passes only
+    when the case's own line says the file is held (`held=yes`); a folder found empty otherwise is a fail."""
+
+    GONE = "files=0 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=red"
+
+    def gone(self, case, extra):
+        return all_green().replace(f"look case={case} config=both {GREEN}", f"look case={case} config=both {self.GONE}") \
+            + extra
+
+    def test_t3_moved_and_held_passes(self):
+        text = self.gone("never_closed", "").replace("row=COMPLETE/68/true", "row=null/null/false held=yes")
+        self.assertEqual("pass", verdicts(text)["t3"].result)
+
+    def test_t3_gone_but_not_held_fails(self):
+        text = self.gone("never_closed", "").replace("row=COMPLETE/68/true", "row=null/null/false held=no")
+        self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_self_look_moved_and_held_passes(self):
+        text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=yes media_uri=null\n")
+        self.assertEqual("pass", verdicts(text)["self-look"].result)
+
+    def test_self_look_gone_but_not_held_fails(self):
+        text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=no media_uri=null\n")
+        self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+    def test_a_burst_folder_found_empty_never_passes(self):
+        text = self.gone("burst", "rt8 look self_look held=yes\nrt8 look t3 held=yes\n")
+        self.assertEqual("fail", verdicts(text)["8o"].result)
+
+    def test_self_look_fails_when_another_process_reads_eicar_that_egtkorin_did_not_hold(self):
+        text = all_green() + "rt8 look self_look shell_read_sha=x shell_read_eicar=yes\n" \
+            + "rt8 look self_look row=COMPLETE/0/false/- held=no media_uri=content://m/1\n"
+        self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+
+class WritersTest(unittest.TestCase):
+    """Review I-4: T1 and T2 by MediaStore's stream and by DownloadManager, judged by the oracle like the direct
+    writer; the bursts by those writers are T1 too (they count only with the positive control proven)."""
+
+    def test_the_media_store_and_download_manager_cases_are_rows(self):
+        self.assertEqual(("burst_media", "both"), lr.ORACLE_CASES["8o-media"])
+        self.assertEqual(("burst_download", "both"), lr.ORACLE_CASES["8o-download"])
+        self.assertEqual(("writers_media", "both"), lr.ORACLE_CASES["t2-media"])
+        self.assertEqual(("writers_download", "both"), lr.ORACLE_CASES["t2-download"])
+        self.assertIn("8o-media", lr.T1_ROWS)
+        self.assertIn("8o-download", lr.T1_ROWS)
+
+    def test_the_measurement_cases_are_judged_too(self):
+        self.assertEqual(("fuse_mtime", "both"), lr.ORACLE_CASES["mtime-writes"])
+        self.assertEqual(("modify", "both"), lr.ORACLE_CASES["modify"])
+
+
+class PendingTest(unittest.TestCase):
+    """Re-review m-C (decisions-7 §31.4): a MediaStore writer that uses IS_PENDING, as apps normally write through
+    MediaStore (the file is `.pending-…` until published, then renamed), judged by the oracle like the others: a T1
+    row of its own."""
+
+    def test_the_is_pending_burst_is_an_oracle_row_of_t1(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(("burst_pending", "both"), lr.ORACLE_CASES["8o-pending"])
+        self.assertIn("8o-pending", lr.T1_ROWS)
+        script = (root / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("[burst_pending]=", script)
+        self.assertRegex(script, r"for c in [^;]*\bburst_pending\b[^;]*; do look_case \"\$c\" both; done")
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+        self.assertIn("fun burst_pending()", test)
+        self.assertIn('putBoolean("pending", true)', test)
+        writer = (root / "android/e2e-writer/src/io/github/egt17baa/e2ewriter/WriterProvider.java").read_text(
+            encoding="utf-8")
+        self.assertIn('in.getBoolean("pending")', writer)
+
+    def test_a_red_pending_burst_fails_its_row(self):
+        text = all_green().replace(f"look case=burst_pending config=both {GREEN}",
+                                   f"look case=burst_pending config=both {RED}")
+        self.assertEqual("fail", verdicts(text)["8o-pending"].result)
+
+
+class PredictedTest(unittest.TestCase):
+    """Director decisions-7 §29.1: each red is marked predicted or not; predicted are t2, t2-media and t2-download at X
+    and X+100 ms (every differing file one of those pauses), and self-look. Nothing is demoted: a predicted red is
+    still a fail."""
+
+    def red(self, case, diffs):
+        line = f"look case={case} config=both {RED} diff_all={','.join(diffs)}"
+        return all_green().replace(f"look case={case} config=both {GREEN}", line)
+
+    def test_t2_red_only_at_x_and_x_plus_100_is_predicted_and_still_fails(self):
+        for rid, case, names in (
+            ("t2", "writers", ["d/p3000-0.txt", "d/p3100-4.txt", "d/e3100-1.txt", "d/two-3000.txt", "d/two-3100.txt"]),
+            ("t2-media", "writers_media", ["d/mo3000-0.txt", "d/me3100-2.txt"]),
+            ("t2-download", "writers_download", ["d/p3100-1.txt"]),
+        ):
+            r = verdicts(self.red(case, names))[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertEqual("predicted", r.red, rid)
+            self.assertIn("red=predicted", r.line())
+
+    def test_t2_red_at_another_pause_is_not_predicted(self):
+        for names in (["d/p3000-0.txt", "d/p2900-0.txt"], ["d/e100-0.txt"], ["d/two-2900.txt"], ["d/p0-1.txt"]):
+            r = verdicts(self.red("writers", names))["t2"]
+            self.assertEqual("not_predicted", r.red, names)
+
+    def test_t2_red_with_its_list_too_long_or_absent_is_not_predicted(self):
+        self.assertEqual("not_predicted", verdicts(self.red("writers", ["over"]))["t2"].red)
+        text = all_green().replace(f"look case=writers config=both {GREEN}", f"look case=writers config=both {RED}")
+        self.assertEqual("not_predicted", verdicts(text)["t2"].red)
+
+    def test_a_junit_failure_or_a_case_not_run_is_not_predicted(self):
+        text = self.red("writers", ["d/p3000-0.txt"]) + "look case=writers config=both junit=failed\n"
+        self.assertEqual("not_predicted", verdicts(text)["t2"].red)
+        text = all_green().replace(f"look case=self_look config=both {GREEN}",
+                                   "look case=self_look config=both verdict=not_run reason=budget")
+        self.assertEqual("not_predicted", verdicts(text)["self-look"].red)
+
+    def test_a_self_look_red_is_predicted(self):
+        r = verdicts(self.red("self_look", ["d/self-look.com"]))["self-look"]
+        self.assertEqual(("fail", "predicted"), (r.result, r.red))
+
+    def test_any_other_red_is_not_predicted_and_a_pass_has_no_mark(self):
+        rows = verdicts(self.red("burst", ["d/f-00001.txt"]))
+        self.assertEqual("not_predicted", rows["8o"].red)
+        self.assertEqual("", rows["t0"].red)
+        self.assertIn("red=- ", rows["t0"].line())
+
+    def test_the_predicted_pauses_are_x_and_x_plus_100_of_lookgate(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        gate = (root / "android/app/src/main/kotlin/io/github/egt17baa/egtkorin/files/LookGate.kt").read_text("utf-8")
+        x = int(re.search(r"const val X_MS = ([0-9_]+)L", gate).group(1).replace("_", ""))
+        self.assertEqual((x, x + 100), lr.PREDICTED_PAUSES_MS)
+
+    def test_the_table_marks_each_red_and_names_the_unpredicted(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("predicted (decisions-7 §29.1)", script)
+        self.assertIn("not predicted", script)
+        self.assertIn("unpredicted", script)
+
+
+class TableRunTest(unittest.TestCase):
+    """The table part of realtime_matrix.sh, run by bash on made-up rows: a row with no line at all is written «not
+    run», every red is marked, and the ones not predicted are named (§29.1). Before, a row with no line ended the script
+    under `set -e -o pipefail` before any table was written."""
+
+    def test_the_table_is_written_with_every_red_marked(self):
+        import subprocess
+        import tempfile
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        table_part = script[script.index("\nrows=(1 2 3") + 1:]
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   f"look case=writers config=both {RED} diff_all=d/p3000-1.txt")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "rows.txt").write_text("\n".join(r.line() for r in lr.judge(text)) + "\n", encoding="utf-8")
+            head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
+            (Path(d) / "j.txt").write_text("", encoding="utf-8")
+            done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
+        self.assertEqual(1, done.returncode, done.stderr)
+        rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
+        self.assertIn("| not run | not predicted |", rows["1"])
+        self.assertIn("predicted (decisions-7 §29.1)", rows["t2"])
+        self.assertIn("| pass |  |", rows["t0"])
+        self.assertIn("Reds not predicted (to the director by name, decisions-7 §29.1): 1 ", done.stdout)
+
+
+class ObserverFactTest(unittest.TestCase):
+    """Director decisions-7 §30.2.1, a fact: two FileObservers on one folder in EgtKorin's process, the second stopped;
+    does the first still hear a write? Same folder by one path, then by two. «Does not hear» is a fact for the director
+    (`result=fact`, `red=fact`), not a red; a case not run, a JUnit failure or a control that heard nothing is."""
+
+    def test_the_first_still_hearing_passes(self):
+        rows = verdicts(all_green())
+        self.assertEqual("pass", rows["observers"].result)
+        self.assertEqual("pass", rows["observers-paths"].result)
+
+    def test_the_first_not_hearing_is_a_fact_not_a_red(self):
+        text = all_green().replace(OBSERVERS.format(p="two", h="yes"), OBSERVERS.format(p="two", h="no"))
+        r = verdicts(text)["observers-paths"]
+        self.assertEqual("fact", r.result)
+        self.assertEqual("fact", r.red)
+        self.assertIn("does not hear", r.reason)
+        self.assertRegex(r.line(), r"row=observers-paths result=fact .*triggers=both red=fact reason=")
+        self.assertEqual("pass", verdicts(text)["observers"].result)
+
+    def test_a_control_that_heard_nothing_fails_unpredicted(self):
+        for broken in ("alone=yes", "fresh=yes"):
+            line = OBSERVERS.format(p="one", h="no").replace(broken, broken.replace("yes", "no"))
+            r = verdicts(all_green().replace(OBSERVERS.format(p="one", h="yes"), line))["observers"]
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
+            self.assertIn("control", r.reason)
+
+    def test_not_run_or_junit_failed_fails_unpredicted(self):
+        gone = all_green().replace(OBSERVERS.format(p="one", h="yes") + "\n", "")
+        self.assertEqual(("fail", "not_predicted"), (verdicts(gone)["observers"].result, verdicts(gone)["observers"].red))
+        self.assertIn("not run", verdicts(gone)["observers"].reason)
+        budget = gone + "look observers verdict=not_run reason=budget\n"
+        self.assertIn("budget", verdicts(budget)["observers"].reason)
+        junit = all_green() + "look observers junit=failed\n"
+        self.assertEqual("fail", verdicts(junit)["observers"].result)
+        self.assertEqual("fail", verdicts(junit)["observers-paths"].result)
+
+    def test_the_table_marks_a_fact_and_it_does_not_turn_the_column_red(self):
+        import subprocess
+        import tempfile
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        table_part = script[script.index("\nrows=(1 2 3") + 1:]
+        listed = __import__("re").search(r"^rows=\(([^)]*)\)", script, __import__("re").M).group(1).split()
+        text = all_green().replace(OBSERVERS.format(p="two", h="yes"), OBSERVERS.format(p="two", h="no"))
+        lines = [r.line() for r in lr.judge(text)]
+        # Every other row passes (the matrix's own rows too), so only the fact is left to judge.
+        lines += [f"RealtimeMatrixTest row={n} result=pass ms=1 bound=2 triggers=both" for n in listed
+                  if n not in lr.ROW_IDS]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "rows.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
+            (Path(d) / "j.txt").write_text("", encoding="utf-8")
+            done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
+        rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
+        self.assertIn("| fact (decisions-7 §30.2) |", rows["observers-paths"])
+        self.assertIn("Facts for the director (decisions-7 §30.2): observers-paths", done.stdout)
+        self.assertNotIn("Reds not predicted", done.stdout)
+        self.assertIn("Column green", done.stdout)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
+    def test_the_script_runs_the_fact_case_with_its_budget(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("[observers]=", script)
+        self.assertIn("SharedObserverFactTest", script)
+        self.assertIn('left_s "${case_s[observers]}"', script)
+
+
+class NonUtf8Test(unittest.TestCase):
+    def test_a_new_pid_or_a_jni_error_fails_the_probe(self):
+        moved = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="977", j="0"))
+        self.assertEqual("fail", verdicts(moved)["nonutf8-debug"].result)
+        jni = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="411", j="2"))
+        self.assertEqual("fail", verdicts(jni)["nonutf8-debug"].result)
+        dead = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="none", j="0"))
+        self.assertEqual("fail", verdicts(dead)["nonutf8-debug"].result)
+
+    def test_a_missing_build_fails_as_not_run(self):
+        text = all_green().replace(NONUTF8.format(b="not-debuggable", a="411", j="0"),
+                                   "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk")
+        r = verdicts(text)["nonutf8-nd"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
+
+    def test_a_junit_failure_fails_the_probe(self):
+        text = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"),
+                                   NONUTF8.format(b="debug", a="411", j="0").replace("junit=ok", "junit=failed"))
+        self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
+
+
+class TableTest(unittest.TestCase):
+    """The matrix's table lists every look row, so a failed one turns the column (and the job) red."""
+
+    def test_every_look_row_is_in_the_tables_rows_and_names(self):
+        import re
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        listed = re.search(r"^rows=\(([^)]*)\)", script, re.M).group(1).split()
+        for rid in lr.ROW_IDS:
+            self.assertIn(rid, listed)
+            self.assertIn(f"[{rid}]=", script)
+        self.assertIn('look_rows.py" "$look_file"', script)
+
+
+class BudgetTest(unittest.TestCase):
+    """Review m-8: the look phase has a wall-clock budget; a case past it logs `verdict=not_run reason=budget` (its row
+    fails) instead of the job being killed by its timeout, which would upload no artifact."""
+
+    def test_a_case_past_the_budget_fails_as_not_run(self):
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   "look case=writers config=both verdict=not_run reason=budget")
+        r = verdicts(text)["t2"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("budget", r.reason)
+
+    def test_the_script_guards_every_look_run_with_the_budget(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        # §29.2: each case its own budget, and one deadline from the job's start and limit.
+        self.assertIn("declare -A case_s=(", script)
+        self.assertIn('left_s "${case_s[$1]', script)
+        self.assertIn("JOB_START_EPOCH", script)
+        self.assertNotIn("LOOK_OVERDUE", script)
+        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
+
+
+class BudgetGuardRunTest(unittest.TestCase):
+    """Re-review m-D (decisions-7 §31.4): the budget guard run for real. realtime_matrix.sh runs whole with a stand-in
+    adb (it answers only the version), `timeout` and `sleep`: with the job's time spent, it starts nothing long (no
+    instrumentation, no burst, no reboot), logs every look case `not_run reason=budget`, writes a table where every
+    row is red, and ends by itself with 1; with time left, each case runs under its own budget."""
+
+    def _run(self, started_s_ago, limit_min=240):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       JOB_LIMIT_MIN=str(limit_min), JOB_START_EPOCH=str(int(time.time()) - started_s_ago))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            done = subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=120, check=False)
+            out = {n: (Path(d) / "out" / n).read_text(encoding="utf-8")
+                   for n in ("look.txt", "realtime-matrix.md", "junit-unclean.txt")}
+            return done, calls.read_text(encoding="utf-8"), out
+
+    def test_time_spent_starts_nothing_long_logs_not_run_and_ends_red(self):
+        done, calls, out = self._run(started_s_ago=240 * 60)
+        self.assertEqual(1, done.returncode, done.stderr[-2000:])
+        for long_step in ("am instrument", "svc power reboot", "--method burst", "--method looked_burst",
+                          "su 0 kill"):
+            self.assertNotIn(long_step, calls)
+        cases = ("t0 config=control", "pc config=control", "isdir config=none", "burst config=both",
+                 "burst config=walks", "writers config=both", "self_look config=both", "modify config=both")
+        for case in cases:
+            self.assertIn(f"look case={case} verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("look observers verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("look nonutf8 build=debug verdict=not_run reason=budget", out["look.txt"])
+        self.assertIn("(not run: deadline)", out["junit-unclean.txt"])
+        rows = [ln for ln in out["realtime-matrix.md"].splitlines() if ln.startswith("| ") and "---" not in ln][1:]
+        self.assertTrue(rows)
+        self.assertTrue(all("| pass |" not in ln for ln in rows), rows)
+        self.assertIn("Column NOT green", out["realtime-matrix.md"])
+
+    def test_with_time_left_each_case_runs_under_its_own_budget(self):
+        done, calls, out = self._run(started_s_ago=0)
+        self.assertEqual(1, done.returncode)
+        budgets = {}
+        for ln in calls.splitlines():
+            if ln.startswith("timeout ") and "am instrument" in ln:
+                cls = ln.rsplit("-e class ", 1)[1].split()[0]
+                budgets.setdefault(cls.rsplit(".", 1)[1], int(ln.split()[1]))
+        self.assertEqual(300, budgets["LookOracleTest#isdir"])
+        self.assertEqual(2100, budgets["LookOracleTest#burst"])
+        self.assertEqual(1200, budgets["LookOracleTest#writers"])
+        self.assertEqual(1800, budgets["LookOracleTest#burst_pending"])
+        self.assertEqual(300, budgets["SharedObserverFactTest"])
+        self.assertEqual(600, budgets["LookOracleTest#nonutf8"])
+        self.assertNotIn("reason=budget", out["look.txt"])
+
+
+class OverdueJobTest(unittest.TestCase):
+    """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
+    outcome; both jobs give their scripts the job's start and limit."""
+
+    def test_overdue_has_its_own_job_and_the_uploads_always_run(self):
+        root = Path(__file__).resolve().parent.parent
+        wf = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/look_overdue.sh", wf)
+        self.assertTrue((root / "scripts" / "look_overdue.sh").exists())
+        self.assertIn("if: ${{ always() && steps.realtime_matrix.outcome != 'skipped' }}", wf)
+        self.assertIn("if: ${{ always() && steps.overdue.outcome != 'skipped' }}", wf)
+        self.assertEqual(2, wf.count('echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"'))
+
+    def _overdue_job(self, wf):
+        start = wf.index("\n  overdue:\n")
+        end = wf.index("\n  prueba:\n", start)
+        return wf[start:end]
+
+    def test_overdue_really_runs_on_34_and_37_2_in_its_own_job_and_budget(self):
+        """Re-review m-E (decisions-7 §31.4): the observation is not left to what the matrix's budget leaves over. Its
+        job needs only the build, runs on exactly 34 and 37.2, and its own limit and the script's cap hold the whole
+        observation (LookOracleTest's three phases) with the emulator's boot."""
+        import re
+        root = Path(__file__).resolve().parent.parent
+        wf = (root / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8")
+        job = self._overdue_job(wf)
+        self.assertIn("    needs: build\n", job)
+        self.assertEqual(["34", "37.2"], re.findall(r'- api-level: "([^"]+)"', job))
+        self.assertIn("scripts/look_overdue.sh", job)
+        limit_min = int(re.search(r"timeout-minutes: (\d+)", job).group(1))
+        self.assertIn(f'JOB_LIMIT_MIN: "{limit_min}"', job)
+        # Nowhere else: the matrix no longer runs it, so nothing there can skip it.
+        self.assertNotIn("LookOracleTest#overdue", (root / "scripts" / "realtime_matrix.sh").read_text(encoding="utf-8"))
+        self.assertEqual(1, wf.count("bash scripts/look_overdue.sh"))
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+
+        def ms(name):
+            expr = re.search(rf"const val {name} = ([0-9_ *]+)L", test).group(1).replace("_", "")
+            total = 1
+            for factor in expr.split("*"):
+                total *= int(factor)
+            return total
+
+        observation_s = (ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS") + ms("OVERDUE_CLEAR_MS")) // 1000
+        script = (root / "scripts" / "look_overdue.sh").read_text(encoding="utf-8")
+        cap = int(re.search(r'\[ "\$left" -gt (\d+) \] && left=', script).group(1))
+        margin = int(re.search(r"DEADLINE_MARGIN_S:-(\d+)", script).group(1))
+        boot_s, install_s = 900, 300
+        self.assertGreaterEqual(cap, observation_s + install_s, "the script's cap cuts the observation")
+        self.assertGreaterEqual(limit_min * 60 - margin - boot_s, observation_s + install_s,
+                                "the job's limit cuts the observation after a slow boot")
+
+    def test_the_overdue_script_runs_the_observation_under_its_own_budget(self):
+        """The script itself, with a stand-in adb: it installs both APKs, runs LookOracleTest#overdue named by
+        `-e e2eLook overdue` under a timeout that holds the observation, and fails when no line came back."""
+        import os
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       JOB_LIMIT_MIN="120", JOB_START_EPOCH=str(int(__import__("time").time())))
+            done = subprocess.run(["bash", str(root / "scripts" / "look_overdue.sh"), "/apks", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=60, check=False)
+            log = calls.read_text(encoding="utf-8")
+        self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+        self.assertIn("did not run to its end", done.stdout)
+        self.assertIn("adb install -r /apks/debug/app-debug.apk", log)
+        self.assertIn("adb install -r /apks/androidTest/debug/app-debug-androidTest.apk", log)
+        line = next(ln for ln in log.splitlines() if "am instrument" in ln)
+        self.assertIn("-e e2eLook overdue", line)
+        self.assertIn("LookOracleTest#overdue", line)
+        budget = int(next(ln for ln in log.splitlines() if ln.startswith("timeout ")).split()[1])
+        self.assertGreaterEqual(budget, 4560)
+
+
+def _stand_ins(d):
+    """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""
+    calls = d / "calls.txt"
+    calls.write_text("", encoding="utf-8")
+    (d / "bin").mkdir()
+    (d / "bin" / "adb").write_text(
+        '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
+        'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
+        'echo 14 ;; "shell date +%s") date +%s ;; esac\nexit 0\n', encoding="utf-8")
+    (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',
+                                       encoding="utf-8")
+    (d / "bin" / "sleep").write_text('#!/bin/sh\necho "sleep $*" >> "$FAKE_LOG"\n', encoding="utf-8")
+    for f in (d / "bin").iterdir():
+        f.chmod(0o755)
+    return calls
+
+
+class MainTest(unittest.TestCase):
+    def test_main_prints_one_line_per_row(self):
+        import io
+        import tempfile
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "look.txt"
+            p.write_text(all_green(), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = lr.main([str(p)])
+        self.assertEqual(0, rc)
+        self.assertEqual(len(lr.ROW_IDS), len(buf.getvalue().splitlines()))
+
+
+if __name__ == "__main__":
+    unittest.main()

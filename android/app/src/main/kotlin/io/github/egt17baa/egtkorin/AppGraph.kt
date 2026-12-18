@@ -512,7 +512,8 @@ class AppGraph(
         fileWatch.refresh()
         return PeriodicFileCheck(
             checkAccess = storageAccess::check,
-            recovery = ::recoveryScan,
+            // The periodic check alone looks up again a file read empty and open (director decisions-7 §25.3.3).
+            recovery = { recoveryScan(it, periodic = true) },
             ran = { periodicChecks.write(clockNow().let { CheckStamp(it.wallMs, it.elapsedMs, it.boot) }) },
             scan = { paths, cause -> fileQueue.scanPaths(paths, cause) },
         ).run().also { catchUp.afterPeriodicCheck() }
@@ -674,8 +675,14 @@ class AppGraph(
     private fun messagingWatchRoots(): List<WatchedRoot> =
         WatchedFolders.messaging(Environment.getExternalStorageDirectory()) { it.isDirectory && it.canRead() }
 
-    /** A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock. */
-    private fun recoveryScan(offers: FileOffers): RecoveryScan =
+    /**
+     * A recovery scan of the watched folders that hands its paths to [offers], on the queue's clock; [periodic] for
+     * the 15-minute check.
+     */
+    private fun recoveryScan(
+        offers: FileOffers,
+        periodic: Boolean = false,
+    ): RecoveryScan =
         RecoveryScan(
             roots = ::watchRoots,
             results = db.fileScans(),
@@ -685,6 +692,7 @@ class AppGraph(
             hashesListAt = ::hashesListAt,
             clock = fileClock,
             emulated = { onEmulatedVolume(it.path) },
+            periodic = periodic,
         )
 
     /** One owner's watch (a new one per owner): watchers over [watchRoots], into [fileQueue]. */

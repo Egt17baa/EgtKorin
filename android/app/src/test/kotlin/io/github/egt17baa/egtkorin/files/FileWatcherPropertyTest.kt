@@ -47,6 +47,7 @@ class FileWatcherPropertyTest {
                 handOff = { later += it },
                 maxDirs = MAX_DIRS,
                 maxOverflow = MAX_OVERFLOW,
+                looks = quietLooks(),
             )
 
         private fun observe(
@@ -91,7 +92,7 @@ class FileWatcherPropertyTest {
             val name = "d${names++}"
             File(parent, name).mkdir()
             log += "create $parent/$name"
-            fire(parent, FileObserver.CREATE, name)
+            fire(parent, FileObserver.CREATE or FileWatcher.IN_ISDIR, name)
         }
 
         private fun delete() {
@@ -113,7 +114,7 @@ class FileWatcherPropertyTest {
             log += "move $dir -> $to"
             fire(dir, FileObserver.MOVE_SELF, null)
             fire(dir.parentFile!!, FileObserver.MOVED_FROM, dir.name)
-            fire(parent, FileObserver.MOVED_TO, to.name)
+            fire(parent, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, to.name)
         }
 
         private fun moveWithin() {

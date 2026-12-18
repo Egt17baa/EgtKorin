@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""The look phase's cases as rows of the real-time matrix (review I-2, director decisions-7 §25.4, §26.3, §27.3).
+
+Reads look.txt (the lines scripts/realtime_matrix.sh and LookOracleTest wrote; data, never run) and prints one line
+per row, `LookOracleTest row=<id> result=pass|fail ms=- bound=- triggers=both reason=…`, which the table reads like
+RealtimeMatrixTest's rows. Every row must pass for the column to be green, so every case can fail the job:
+- a case with no verdict line did not run: its row fails «not run» (with the reason it logged, e.g. no_adb_root);
+- a red oracle line, a JUnit failure (`junit=failed`) or a case-specific condition fails it;
+- T1's rows (the bursts) also fail while the positive control (8c) is unproven on this version.
+
+Director decisions-7 §29.1: each failed row is marked `red=predicted` or `red=not_predicted` (a pass: `red=-`).
+Predicted: t2, t2-media and t2-download when every differing file is one of the X or X + 100 ms pauses, and
+self-look; any other red, a JUnit failure or a case not run is not predicted. A predicted red is still a fail.
+
+Director decisions-7 §30.2.1, a fact (SharedObserverFactTest): two FileObservers on one folder in EgtKorin's process,
+the second stopped, a file written; does the first still hear it (`observers`: one path; `observers-paths`: the same
+folder under two paths)? «Does not hear» is `result=fact red=fact`, a fact for the director that does not turn the
+column red; a case not run, a JUnit failure or a control that heard nothing fails, not predicted.
+"""
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REASON_MAX = 300
+
+# Rows judged by an oracle line `look case=<case> config=<config> … verdict=…`.
+ORACLE_CASES = {
+    "8o": ("burst", "both"),
+    "8o-fo": ("burst", "file-observer"),
+    "8o-ms": ("burst", "media-store"),
+    "8o-walks": ("burst", "walks"),
+    "8o-media": ("burst_media", "both"),
+    "8o-pending": ("burst_pending", "both"),
+    "8o-download": ("burst_download", "both"),
+    "t2": ("writers", "both"),
+    "t2-media": ("writers_media", "both"),
+    "t2-download": ("writers_download", "both"),
+    "t3": ("never_closed", "both"),
+    "self-look": ("self_look", "both"),
+    "mtime-writes": ("fuse_mtime", "both"),
+    "modify": ("modify", "both"),
+}
+# T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
+# counts only when the case's own line says the file is held (`held=yes`).
+MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
+# T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
+T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
+# §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
+# where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
+# `me<ms>-i`; downloads `p<ms>-i`.
+PREDICTED_PAUSES_MS = (3000, 3100)
+PREDICTED_AT_PAUSES = ("t2", "t2-media", "t2-download")
+PREDICTED_WHOLE = ("self-look",)
+_PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
+NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
+OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
+ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS)
+
+
+@dataclass
+class Row:
+    id: str
+    result: str
+    reason: str = ""
+    red: str = ""
+
+    def line(self):
+        reason = re.sub(r"\s+", " ", self.reason).strip()[:REASON_MAX]
+        return (f"LookOracleTest row={self.id} result={self.result} ms=- bound=- triggers=both red={self.red or '-'} "
+                f"reason={reason}")
+
+
+def _field(name, text):
+    m = re.search(rf"(?:^| ){re.escape(name)}=(\S*)", text)
+    return m.group(1) if m else None
+
+
+def _lines(text, prefix):
+    return [ln for ln in text.splitlines() if ln.startswith(prefix)]
+
+
+def _oracle(text, case, config):
+    """(passed, reason) for the case's oracle lines: a JUnit failure, no verdict (not run), or the last verdict."""
+    lines = _lines(text, f"look case={case} config={config} ")
+    if any(_field("junit", ln) == "failed" for ln in lines):
+        return False, "junit failed (instrument.txt)"
+    judged = [ln for ln in lines if _field("verdict", ln)]
+    if not judged:
+        return False, "not run: no oracle line"
+    last = judged[-1]
+    verdict = _field("verdict", last)
+    rest = last[len(f"look case={case} config={config} "):]
+    if verdict == "not_run":
+        return False, f"not run: {_field('reason', last) or rest}"
+    if verdict != "green":
+        return False, rest
+    return True, ""
+
+
+def _running(text, key):
+    """The `rt8 look <key> app_running=` value, or None."""
+    lines = _lines(text, f"rt8 look {key} app_running=")
+    return _field("app_running", lines[-1]) if lines else None
+
+
+def _control(text, key, case):
+    ok, why = _oracle(text, case, "control")
+    running = _running(text, key)
+    if ok and running != "no":
+        return False, f"EgtKorin was running (app_running={running or 'unknown'})"
+    return ok, why
+
+
+def _isdir(text):
+    if any(_field("junit", ln) == "failed" for ln in _lines(text, "look case=isdir config=none ")):
+        return False, "junit failed (instrument.txt)"
+    if not _lines(text, "rt8 look isdir "):
+        return False, "not run: no isdir line"
+    return True, ""
+
+
+def _gone(text, case):
+    """True when the case's last oracle line found no file and nothing missing: the folder is empty."""
+    judged = [ln for ln in _lines(text, f"look case={case} config=both ") if _field("verdict", ln)]
+    return bool(judged) and (_field("files", judged[-1]), _field("stuck", judged[-1]), _field("missing", judged[-1])) \
+        == ("0", "0", "0")
+
+
+def _moved(text, rid, case, judged):
+    """An EICAR case: green, or its folder empty with the file held in the quarantine (`held=yes`)."""
+    if any(_field("junit", ln) == "failed" for ln in _lines(text, f"look case={case} config=both ")):
+        return judged
+    if not judged[0] and _gone(text, case):
+        held = [_field("held", ln) for ln in _lines(text, f"rt8 look {MOVED_CASES[rid]} ") if _field("held", ln)]
+        if held and held[-1] == "yes":
+            return True, ""
+        return False, f"the file is gone and not in the quarantine (held={held[-1] if held else 'unknown'})"
+    return judged
+
+
+def _self_look(text):
+    reads = [_field("shell_read_eicar", ln) for ln in _lines(text, "rt8 look self_look shell_read_")]
+    held = [_field("held", ln) for ln in _lines(text, "rt8 look self_look ") if _field("held", ln)]
+    if reads and reads[-1] == "yes" and not (held and held[-1] == "yes"):
+        return False, "another process read EICAR from MediaStore's descriptor while EgtKorin did not hold it (§25.5)"
+    return True, ""
+
+
+def _t3(text):
+    seen = [_field("seen_ms", ln) for ln in _lines(text, "rt8 look t3 ")]
+    if not seen or seen[-1] is None or not re.fullmatch(r"\d+", seen[-1]):
+        return False, f"EICAR held open not analysed whole within the bound (seen_ms={seen[-1] if seen else 'none'})"
+    return True, ""
+
+
+def _nonutf8(text, build):
+    lines = _lines(text, f"look nonutf8 build={build} ")
+    if not lines:
+        return False, "not run: no probe line"
+    last = lines[-1]
+    if _field("verdict", last) == "not_run":
+        return False, f"not run: {_field('reason', last)}"
+    before, after = _field("pid_before", last), _field("pid_after", last)
+    problems = []
+    if before in (None, "none") or before != after:
+        problems.append(f"pid {before} -> {after}")
+    if _field("jni_errors", last) != "0":
+        problems.append(f"jni_errors={_field('jni_errors', last)}")
+    if _field("crashed", last) != "no":
+        problems.append("crashed")
+    if _field("junit", last) != "ok":
+        problems.append(f"junit={_field('junit', last)}")
+    return not problems, " ".join(problems)
+
+
+def _observers(text, paths):
+    """(result, reason) for §30.2.1's fact: pass, fact (the first does not hear after the second is stopped) or fail."""
+    if any(_field("junit", ln) == "failed" for ln in _lines(text, "look observers ")):
+        return "fail", "junit failed (instrument.txt)"
+    skipped = [ln for ln in _lines(text, "look observers ") if _field("verdict", ln) == "not_run"]
+    lines = _lines(text, f"rt8 look observers paths={paths} ")
+    if not lines:
+        return "fail", f"not run: {_field('reason', skipped[-1]) if skipped else 'no observers line'}"
+    last = lines[-1]
+    controls = {k: _field(k, last) for k in ("alone", "fresh")}
+    if any(v != "yes" for v in controls.values()):
+        return "fail", "control heard nothing, the fact is unproven: " + " ".join(f"{k}={v}" for k, v in controls.items())
+    seen = " ".join(f"{k}={_field(k, last)}" for k in ("same_inode", "both_first", "both_second"))
+    if _field("after_stop_first", last) == "yes":
+        return "pass", ""
+    return "fact", (f"the first observer does not hear a write once the second is stopped "
+                    f"(after_stop_first={_field('after_stop_first', last)} {seen})")
+
+
+def _diff_all(text, case, config):
+    """The last oracle line's differing files, or None (no list, or `over`)."""
+    judged = [ln for ln in _lines(text, f"look case={case} config={config} ") if _field("verdict", ln)]
+    listed = _field("diff_all", judged[-1]) if judged else None
+    return None if listed in (None, "", "over") else listed.split(",")
+
+
+def _at_predicted_pause(path):
+    m = _PAUSE_NAME.match(path.rsplit("/", 1)[-1])
+    return bool(m) and int(m.group(1)) in PREDICTED_PAUSES_MS
+
+
+def _red(text, rid, reason):
+    """§29.1: `predicted` or `not_predicted` for a failed row."""
+    if reason.startswith(("not run", "junit failed")):
+        return "not_predicted"
+    if rid in PREDICTED_WHOLE:
+        return "predicted"
+    if rid in PREDICTED_AT_PAUSES:
+        case, config = ORACLE_CASES[rid]
+        diffs = _diff_all(text, case, config)
+        if diffs and all(_at_predicted_pause(p) for p in diffs):
+            return "predicted"
+    return "not_predicted"
+
+
+def judge(text):
+    """Every look row, in ROW_IDS order."""
+    out = {}
+    out["t0"] = _control(text, "t0", "t0")
+    out["8c"] = _control(text, "pc", "pc")
+    out["isdir"] = _isdir(text)
+    for rid, (case, config) in ORACLE_CASES.items():
+        out[rid] = _oracle(text, case, config)
+    for rid, case in (("t3", "never_closed"), ("self-look", "self_look")):
+        out[rid] = _moved(text, rid, case, out[rid])
+    if out["t3"][0]:
+        out["t3"] = _t3(text)
+    if out["self-look"][0]:
+        out["self-look"] = _self_look(text)
+    proven = out["8c"][0]
+    for rid in T1_ROWS:
+        if out[rid][0] and not proven:
+            out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
+    for rid, build in NONUTF8_ROWS.items():
+        out[rid] = _nonutf8(text, build)
+    rows = [
+        Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
+        for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS if r not in OBSERVER_ROWS)
+    ]
+    for rid, paths in OBSERVER_ROWS.items():
+        result, why = _observers(text, paths)
+        rows.append(Row(rid, result, why, {"pass": "", "fact": "fact"}.get(result, "not_predicted")))
+    return rows
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 1:
+        print("usage: look_rows.py <look.txt>", file=sys.stderr)
+        return 2
+    text = Path(args[0]).read_text(encoding="utf-8", errors="replace") if Path(args[0]).exists() else ""
+    for row in judge(text):
+        print(row.line())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

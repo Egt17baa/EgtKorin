@@ -162,10 +162,10 @@ private fun AccessAndWatch(
         SwitchRow(stringResource(R.string.files_watch_realtime), files.realtimeSetting, !tab.busy, actions.onRealtime)
     }
     val now =
-        if (files.watchDelayed && files.watchBehind) {
+        if (delayedLineShown(files) && files.watchBehind) {
             // A refused offer is not counted among the files waiting (review m7): no number is shown.
             stringResource(R.string.files_watch_behind)
-        } else if (files.watchDelayed) {
+        } else if (delayedLineShown(files)) {
             pluralStringResource(R.plurals.files_watch_delayed, files.queued, files.queued)
         } else {
             stringResource(watchText(files))
@@ -186,17 +186,24 @@ private fun AccessAndWatch(
 }
 
 /**
+ * The watch line says it is delayed, with the files waiting, instead of [watchText]; never over an overdue 15-minute
+ * check, which comes first (director decisions-7 §27.2).
+ */
+fun delayedLineShown(files: FilesModuleState): Boolean = files.watchDelayed && !files.periodicOverdue
+
+/**
  * What the watch does now; a stopped one names what still works [S14] and, only if it is Android, the cause. With no
  * watcher and the 15-minute check not known to be enqueued ([WatchMode.UNSCHEDULED], CRY-025) nothing more is claimed.
  */
 fun watchText(files: FilesModuleState): Int =
     when (files.watch) {
+        // §27.2: the 15-minute check is the watch's own net; while it is overdue no line says real time.
         WatchMode.REALTIME -> {
-            R.string.files_watch_realtime
+            if (files.periodicOverdue) R.string.files_watch_periodic_overdue else R.string.files_watch_realtime
         }
 
         WatchMode.PARTIAL -> {
-            R.string.files_watch_partial
+            if (files.periodicOverdue) R.string.files_watch_periodic_overdue else R.string.files_watch_partial
         }
 
         WatchMode.PERIODIC -> {
