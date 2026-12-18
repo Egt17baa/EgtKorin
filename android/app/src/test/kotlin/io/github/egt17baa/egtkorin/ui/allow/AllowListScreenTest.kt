@@ -96,7 +96,11 @@ class AllowListScreenTest {
         val state = AllowListState(domains = listOf("bad.example"), loading = false, covers = covers)
         rule.setContent { AuroraTheme { AllowListScreen(state) } }
 
-        rule.onNodeWithText("Deja pasar lo bloqueado como: Anuncios, Rastreadores, Malware").assertExists()
+        rule
+            .onNodeWithText(
+                "Deja pasar lo bloqueado como: Anuncios, Rastreadores, Malware. " +
+                    "Sus subdominios pueden seguir bloqueados como phishing o malware.",
+            ).assertExists()
         rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(0)
     }
 }

@@ -236,4 +236,29 @@ class LogViewModelTest {
             assertTrue(log.entries.isNotEmpty())
             vm.close()
         }
+
+    /**
+     * Review m4a: the engine blocks a domain by its worst list (malware, then phishing, then trackers, then ads), so a
+     * row is «Permitido» only when the exception also covers every dangerous category the log shows for that domain.
+     */
+    @Test
+    fun a_row_is_allowed_only_when_every_danger_seen_for_its_domain_is_covered() =
+        runTest {
+            events.value =
+                listOf(
+                    event(3, "both.example", FilterCategory.MALWARE, null),
+                    event(2, "both.example", FilterCategory.PHISHING, null),
+                    event(1, "both.example", FilterCategory.ADS, null),
+                )
+            val vm = viewModel()
+            val malware = setOf(FilterCategory.MALWARE)
+            controls.allowed.value = listOf(AllowedDomainEntity("both.example", 1, malware))
+            testScheduler.advanceUntilIdle()
+            assertEquals("still blocked as phishing", listOf(false, false, false), allowedNow(vm))
+
+            controls.allowed.value = listOf(AllowedDomainEntity("both.example", 1, FilterCategory.entries.toSet()))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(true, true, true), allowedNow(vm))
+            vm.close()
+        }
 }

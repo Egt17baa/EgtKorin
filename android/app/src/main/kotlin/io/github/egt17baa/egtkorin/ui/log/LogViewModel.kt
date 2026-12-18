@@ -42,7 +42,9 @@ data class LogItem(
     /**
      * An exception lets this block through: for ads or trackers, one of the domain or a parent that names the
      * category; for phishing or malware, only one of this very domain that names it (against those an exception wins
-     * only when at least as specific as the listed entry, docs/formats.md, which a parent may not be).
+     * only when at least as specific as the listed entry, docs/formats.md, which a parent may not be). And every
+     * phishing or malware block the log shows for the domain is let through too: the engine blocks by the worst list
+     * a domain is on (review m4a).
      */
     val allowed: Boolean,
 )
@@ -82,7 +84,12 @@ class LogViewModel(
             combine(events, allowed) { e, a ->
                 exceptions = a.map { it.domain }
                 val byDomain = a.associate { it.domain to it.categories }
-                e.map { item(it, covered(it.domain, it.category, byDomain)) }
+                // The engine blocks by the worst list a domain is on (review m4a): every danger seen for it must pass.
+                val dangers = e.filter { it.category in DANGER }.groupBy({ it.domain }, { it.category })
+                e.map { event ->
+                    val worse = dangers[event.domain].orEmpty().all { covered(event.domain, it, byDomain) }
+                    item(event, worse && covered(event.domain, event.category, byDomain))
+                }
             }.catch { e ->
                 log("block log unreadable", e)
                 mutableState.update { it.copy(loading = false, failed = true) }
