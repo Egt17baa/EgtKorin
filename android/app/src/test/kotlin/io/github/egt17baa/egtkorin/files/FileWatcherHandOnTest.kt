@@ -334,6 +334,41 @@ class FileWatcherHandOnTest {
     }
 
     /**
+     * Director decisions-7 §40.3 m-1 (the review's mutant P4): the walk step deferred by X (§25.3.4: the folder changed
+     * within X, so its names are typed later) drops the coverage too when one of those names does not open and is
+     * still listed, or is listed twice. With neither, the watch is complete once the step has run.
+     */
+    @Test
+    fun a_deferred_walk_step_with_a_name_that_does_not_open_leaves_the_watch_not_complete() {
+        val cases = listOf("clean" to emptyList(), "unread" to listOf("unaddressable"), "twice" to listOf("plain.txt"))
+        for ((case, extra) in cases) {
+            val dir = tmp.newFolder("deferred-$case", "Download")
+            File(dir, "plain.txt").writeText("x")
+            val steps = ArrayDeque<() -> Unit>()
+            // The folder changed just now by its own date: its names wait X.
+            val gate =
+                LookGate(elapsedMs = { 0L }, wallMs = { WALL_MS }, folderMtimeMs = { WALL_MS }, eventsWait = false)
+            val w =
+                FileWatcher(
+                    listOf(WatchedRoot(dir, 2)),
+                    factory,
+                    {},
+                    StorageAccess { granted },
+                    listDir = { d -> d.listFiles()?.toList()?.plus(extra.map { File(d, it) }) },
+                    elapsedMs = { 0L },
+                    later = { _, step -> steps += step },
+                    looks = gate,
+                )
+            w.start()
+            assertEquals("$case: the names of a folder changed within X are typed later", 1, steps.size)
+            assertTrue("$case: not complete while the step waits", !w.live.value.complete)
+
+            steps.removeFirst()()
+            assertEquals("$case: after the deferred step", case == "clean", w.live.value.complete)
+        }
+    }
+
+    /**
      * Rereview I-1 (decisions-7 §26.1): a name a moved-in folder's listing returns but `lstat` calls gone, whose folder
      * then fails to list again, is not handed on and is a loss, never silence.
      */
@@ -399,5 +434,10 @@ class FileWatcherHandOnTest {
 
         assertTrue("$offered", offered.isEmpty())
         assertEquals("a loss is recorded", 1, overflows)
+    }
+
+    private companion object {
+        /** A wall time far from 0: the gate's «now» in the deferred-step case. */
+        const val WALL_MS = 1_800_000_000_000L
     }
 }
