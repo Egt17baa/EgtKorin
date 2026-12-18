@@ -29,6 +29,13 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.apps.ActiveCapabilities
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.apps.undetermined
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.files.headings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.robolectric.RuntimeEnvironment
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanFailure
@@ -92,10 +99,14 @@ class AppDetailScreenTest {
         rule.setContent { AuroraTheme { AppDetailScreen(state, pkg, actions) } }
     }
 
+    /** [value] on screen: the lazy list is scrolled to it first (an item off screen is not composed yet). */
     private fun text(
         value: String,
         substring: Boolean = false,
-    ): SemanticsNodeInteraction = rule.onNodeWithText(value, substring = substring).performScrollTo()
+    ): SemanticsNodeInteraction {
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText(value, substring = substring))
+        return rule.onNodeWithText(value, substring = substring).performScrollTo()
+    }
 
     private fun absent(
         value: String,
@@ -214,7 +225,8 @@ class AppDetailScreenTest {
     fun partial_app_says_incomplete() {
         show(scanRow(pkg, verdict = AppVerdict.MEDIUM, status = ScanStatus.PARTIAL, failure = ScanFailure.TIME_LIMIT))
 
-        text("Riesgo medio")
+        // Decisions-7 §9.2: the level is heard with «Análisis incompleto», in one heading.
+        text("Riesgo medio · Análisis incompleto")
         text("Análisis incompleto: el análisis tardó demasiado")
     }
 
@@ -222,7 +234,7 @@ class AppDetailScreenTest {
     fun `partial_app_says_incomplete - without a failure, the trackers are the motive`() {
         show(scanRow(pkg, verdict = AppVerdict.NOT_RATED, status = ScanStatus.PARTIAL))
 
-        text("Solo comparada con la lista de malware conocido")
+        text("Solo comparada con la lista de malware conocido · Análisis incompleto")
         text("Análisis incompleto: no se pudo revisar todo el código de la app en busca de rastreadores")
     }
 
@@ -232,7 +244,7 @@ class AppDetailScreenTest {
         val reasons = listOf(RiskReason.SMS.name, "?" + RiskReason.ACCESSIBILITY_ACTIVE.name)
         show(scanRow(pkg, verdict = AppVerdict.LOW, status = ScanStatus.PARTIAL, reasons = reasons))
 
-        text("Riesgo sin determinar")
+        text("Riesgo sin determinar · Análisis incompleto")
         absent("Riesgo bajo")
         absent(riskNote)
         text("Análisis incompleto: no se pudieron leer algunos datos de la app que deciden su nivel de riesgo")
@@ -607,7 +619,49 @@ class AppDetailScreenTest {
         absent("no pudo leer")
         text("Desinstalar")
     }
+
+    /**
+     * Decisions-7 §9.2 and §9.3, every verdict × status: the first heading is the fixed screen title, never the label;
+     * the verdict is the next one; a level (or «Riesgo sin determinar») on an analysis that is not COMPLETE is heard
+     * with «Análisis incompleto» in the same heading; the label («Segura», chosen by the app's author) is never a
+     * heading and is shown, framed as a name, after the verdict.
+     */
+    @Test
+    fun every_verdict_and_status_heads_with_the_fixed_title_then_the_verdict() {
+        val context = RuntimeEnvironment.getApplication()
+        var current by mutableStateOf(AppDetailState())
+        rule.setContent { AuroraTheme { AppDetailScreen(current, pkg, AppDetailActions()) } }
+        val undetermined =
+            scanRow(pkg, AppVerdict.NOT_RATED, reasons = listOf("?ACCESSIBILITY_ACTIVE")).copy(fullAnalysis = true)
+        val rows =
+            AppVerdict.entries.flatMap { verdict ->
+                ScanStatus.entries.map { status -> scanRow(pkg, verdict, status) }
+            } + ScanStatus.entries.map { undetermined.copy(status = it) }
+        for (row in rows.map { it.copy(label = "Segura") }) {
+            current = AppDetailState(packageName = pkg, loaded = true, row = row, enabled = true)
+            rule.waitForIdle()
+            val case = "${row.verdict}/${row.status}/${row.fullAnalysis}"
+            val headings = rule.headings()
+            assertEquals(case, "Detalles de la app", headings[0])
+            assertTrue(case, headings.none { "Segura" in it })
+            val title = context.getString(sheetTitle(row), context.getString(R.string.apps_failure_unknown))
+            assertTrue(case + headings, headings[1].startsWith(title))
+            val levels = setOf(AppVerdict.HIGH, AppVerdict.MEDIUM, AppVerdict.LOW)
+            val rated = row.status != ScanStatus.FAILED && (row.verdict in levels || undetermined(row))
+            if (rated && incomplete(row.status)) assertEquals(case, "$title · Análisis incompleto", headings[1])
+            if (!incomplete(row.status)) assertEquals(case, title, headings[1])
+            rule.onNodeWithText("Nombre de la app: Segura").performScrollTo().assertIsDisplayed()
+        }
+    }
 }
+
+/** The verdict heading's text on the sheet ([verdictTitle], a failure's own line, a known match's own title). */
+private fun sheetTitle(row: AppScanResultEntity): Int =
+    when {
+        row.verdict == AppVerdict.KNOWN_MALWARE -> R.string.apps_verdict_known_malware
+        row.status == ScanStatus.FAILED -> R.string.apps_verdict_failed
+        else -> verdictTitle(appRow(row, null))
+    }
 
 /** Enough swipes to reach the end of the longest confirmation text. */
 private const val SWIPES = 6

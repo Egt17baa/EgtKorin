@@ -390,4 +390,114 @@ class RiskScorerTest {
         assertEquals(listOf(ACCESSIBILITY_ACTIVE), unknownFacts(stored))
         assertEquals(listOf(SMS, UNKNOWN_SOURCE), AlertPolicy.highReasons(stored))
     }
+
+    /**
+     * Decisions-7 §9.2 ruling 1: the scorer scores twice, each unknown fact absent and present. For each of the six
+     * facts, a case where its presence raises the level is undetermined (no level), and a case where it does not keeps
+     * the level, complete. The overlay is not one of them: unread, asking for it counts (review C1, see below).
+     */
+    @Test
+    fun installed_two_scores_differ_for_each_unknown_fact_is_undetermined() {
+        val raising =
+            mapOf(
+                "accessibility" to
+                    facts(
+                        accessibilityEnabled = null,
+                        declaresAccessibilityService = true,
+                        overlayAllowed = true,
+                        granted = setOf(SEND_SMS),
+                    ),
+                "admin" to facts(deviceAdminActive = null, declaresDeviceAdmin = true),
+                "listener" to
+                    facts(
+                        notificationListenerEnabled = null,
+                        declaresNotificationListener = true,
+                        granted = setOf(READ_SMS),
+                    ),
+                "launcher" to
+                    facts(hiddenFromLauncher = null, origin = sideloaded, requested = setOf(REQUEST_INSTALL_PACKAGES)),
+                "source" to
+                    facts(deviceAdminActive = true, declaresDeviceAdmin = true, origin = InstallOrigin.UNREADABLE),
+            )
+        raising.forEach { (name, f) ->
+            val risk = RiskScorer.scoreInstalled(f)
+            assertTrue(name, risk.undetermined)
+            assertTrue(name, risk.unknown.isNotEmpty())
+            risk.unknown.forEach { assertFalse(name, it in risk.reasons) }
+        }
+        val standing =
+            mapOf(
+                "accessibility" to facts(accessibilityEnabled = null, declaresAccessibilityService = true),
+                "admin" to
+                    facts(
+                        deviceAdminActive = null,
+                        declaresDeviceAdmin = true,
+                        accessibilityEnabled = true,
+                        overlayAllowed = true,
+                        granted = setOf(SEND_SMS),
+                    ),
+                "listener" to facts(notificationListenerEnabled = null, declaresNotificationListener = true),
+                "launcher" to facts(hiddenFromLauncher = null),
+                "source" to facts(origin = InstallOrigin.UNREADABLE),
+            )
+        standing.forEach { (name, f) ->
+            val risk = RiskScorer.scoreInstalled(f)
+            assertFalse(name, risk.undetermined)
+            assertTrue(name, risk.unknown.isEmpty())
+            assertEquals(name, RiskScorer.score(f), risk)
+        }
+    }
+
+    /**
+     * Review C1: AppOps will not tell about another app on a real device (`overlayAllowed == null` for every app that
+     * asks for the overlay), so an overlay asked for and unread counts as present, as before §9: never an unknown fact.
+     * The H1 profile is HIGH and complete; a sideloaded app that only asks for the overlay is MEDIUM (M3).
+     */
+    @Test
+    fun installed_overlay_asked_for_and_unread_counts_as_present() {
+        val h1 =
+            facts(
+                accessibilityEnabled = true,
+                declaresAccessibilityService = true,
+                overlayAllowed = null,
+                requested = setOf(SYSTEM_ALERT_WINDOW, SEND_SMS),
+                granted = setOf(SEND_SMS),
+            )
+        val high = RiskScorer.scoreInstalled(h1)
+        assertEquals(RiskLevel.HIGH, high.level)
+        assertEquals("H1", high.rule)
+        assertFalse(high.undetermined)
+        assertEquals(emptyList<RiskReason>(), high.unknown)
+
+        val overlayOnly = setOf(SYSTEM_ALERT_WINDOW)
+        val sideloadedOverlay = facts(overlayAllowed = null, requested = overlayOnly, origin = sideloaded)
+        val m3 = RiskScorer.scoreInstalled(sideloadedOverlay)
+        assertEquals(RiskLevel.MEDIUM, m3.level)
+        assertFalse(m3.undetermined)
+        assertEquals(emptyList<RiskReason>(), m3.unknown)
+    }
+
+    /**
+     * Decisions-7 §9.2 [lead]: a store's package name that cannot be checked (its flags unreadable, no pinned signer)
+     * is UNREADABLE, and no longer silences the rules that need an unknown source: H3's app is undetermined, never LOW.
+     * One that names a store which is not installed (a dropper that removed itself) is no system app: UNKNOWN, accused.
+     */
+    @Test
+    fun installed_store_name_that_cannot_be_checked_leaves_the_level_undetermined() {
+        val unchecked = InstallSource("com.android.vending", "com.android.vending", null, installerIsSystem = null)
+        assertEquals(InstallOrigin.UNREADABLE, KnownStores.originOf(unchecked))
+        val dropper =
+            facts(
+                origin = KnownStores.originOf(unchecked),
+                hiddenFromLauncher = true,
+                requested = setOf(REQUEST_INSTALL_PACKAGES),
+            )
+        val risk = RiskScorer.scoreInstalled(dropper)
+        assertTrue(risk.undetermined)
+        assertEquals(listOf(UNKNOWN_SOURCE), risk.unknown)
+
+        val gone = unchecked.copy(installerIsSystem = false)
+        assertEquals(InstallOrigin.UNKNOWN, KnownStores.originOf(gone))
+        assertEquals(RiskLevel.HIGH, RiskScorer.scoreInstalled(dropper.copy(origin = KnownStores.originOf(gone))).level)
+    }
 }

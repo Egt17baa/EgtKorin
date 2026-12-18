@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.data.DomainNames
 import io.github.egt17baa.egtkorin.filter.AllowResult
 import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -46,7 +47,10 @@ internal class FakeFilterControls : FilterControls {
         calls += "category:$c:$enabled"
     }
 
-    override suspend fun allow(domain: String): AllowResult {
+    override suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory>,
+    ): AllowResult {
         check(!allowThrows) { "database closed" }
         val name = DomainNames.normalize(domain)
         val result =
@@ -57,8 +61,10 @@ internal class FakeFilterControls : FilterControls {
             }
         if (name != null && result == AllowResult.ADDED) {
             val others = allowed.value.filter { it.domain != name }
-            allowed.value = (others + AllowedDomainEntity(name, 1)).sortedBy { it.domain }
-            calls += "allow:$name"
+            // As the write path: a union with what the domain had.
+            val had = allowed.value.firstOrNull { it.domain == name }?.categories.orEmpty()
+            allowed.value = (others + AllowedDomainEntity(name, 1, had + categories)).sortedBy { it.domain }
+            calls += if (categories == UserException.DEFAULT) "allow:$name" else "allow:$name:${categories.sorted()}"
         }
         return result
     }

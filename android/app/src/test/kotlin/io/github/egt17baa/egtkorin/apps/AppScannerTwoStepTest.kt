@@ -366,7 +366,7 @@ class AppScannerTwoStepTest : AppScannerFixture() {
     /**
      * General audit A-I3 (invariant #1): accessibility unreadable for an app that declares a service, with overlay and
      * SMS (H1 if it were on). The tracker step ends whole, and the row is still PARTIAL with the unknown fact marked:
-     * never «Riesgo bajo» complete, and no alert rests on it.
+     * no level at all (decisions-7 §9.2), and no alert rests on it.
      */
     @Test
     fun unreadable_risk_fact_leaves_the_row_partial_after_the_tracker_step() =
@@ -377,7 +377,7 @@ class AppScannerTwoStepTest : AppScannerFixture() {
             scanner(this).scanPackages(listOf("a"))
 
             val r = results.rows.getValue("a")
-            assertEquals(ScanStatus.PARTIAL to AppVerdict.LOW, r.status to r.verdict)
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.NOT_RATED, r.status to r.verdict)
             assertTrue("?ACCESSIBILITY_ACTIVE" in r.reasons)
             assertEquals(listOf(RiskReason.ACCESSIBILITY_ACTIVE), unknownFacts(r.reasons))
             assertNull(r.alertedKind)
@@ -415,7 +415,7 @@ class AppScannerTwoStepTest : AppScannerFixture() {
 
             val r = results.rows.getValue("a")
             assertEquals(2L, r.versionCode)
-            assertEquals(ScanStatus.PARTIAL to AppVerdict.LOW, r.status to r.verdict)
+            assertEquals(ScanStatus.PARTIAL to AppVerdict.NOT_RATED, r.status to r.verdict)
             assertEquals(listOf(RiskReason.ACCESSIBILITY_ACTIVE), unknownFacts(r.reasons))
         }
 }

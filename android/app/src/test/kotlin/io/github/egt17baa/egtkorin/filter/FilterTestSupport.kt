@@ -5,7 +5,6 @@ package io.github.egt17baa.egtkorin.filter
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
-import io.github.egt17baa.egtkorin.data.AllowListUsage
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventDao
@@ -294,12 +293,12 @@ internal class FakeAllowedDao : AllowedDomainDao() {
         rows.value = rows.value.filter { it.domain != domain }
     }
 
-    override suspend fun usage(): AllowListUsage =
-        AllowListUsage(rows.value.size, rows.value.sumOf { AllowListPolicy.cost(it.domain).toLong() })
+    override suspend fun rows(): List<AllowedDomainEntity> = rows.value
 
-    override suspend fun exists(domain: String): Boolean = rows.value.any { it.domain == domain }
+    override suspend fun find(domain: String): AllowedDomainEntity? = rows.value.firstOrNull { it.domain == domain }
 
-    fun domains(): Flow<List<String>> = rows.map { list -> list.map { it.domain } }
+    fun exceptions(): Flow<List<UserException>> =
+        rows.map { list -> list.map { UserException(it.domain, it.categories) } }
 }
 
 internal class FakeBlockEventDao : BlockEventDao {
@@ -333,13 +332,15 @@ internal class FakeBlockEventDao : BlockEventDao {
 internal fun testLists(vararg kinds: String): ActiveLists =
     ActiveLists(1_796_000_000L, kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") })
 
+@Suppress("LongParameterList") // A default for every input.
 internal fun inputs(
     settings: Settings = Settings(filterEnabled = true),
     allowed: List<String> = emptyList(),
     lists: ActiveLists? = testLists("ads", "trackers", "phishing", "malware"),
     network: DefaultNetwork = DefaultNetwork(),
     neverBlock: List<String> = listOf("github.com"),
-) = FilterInputs(settings, allowed, lists, network, neverBlock)
+    exceptions: List<UserException> = allowed.map { UserException(it) },
+) = FilterInputs(settings, exceptions, lists, network, neverBlock)
 
 /** One engine event as `nativeFilterPollEvents` returns it. */
 internal fun eventJson(

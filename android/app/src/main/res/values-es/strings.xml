@@ -101,9 +101,14 @@
     <string name="log_allowed">Permitido</string>
     <string name="allow_domain_description">Permitir este dominio: %1$s</string>
     <string name="load_failed">No se pudieron leer los datos.</string>
-    <string name="allow_hint">Dominios que no se bloquean como anuncios ni rastreadores (ni sus subdominios). Una excepción no deja pasar un dominio de phishing o malware.</string>
+    <string name="allow_hint">Dominios que no se bloquean como anuncios ni rastreadores (ni sus subdominios). Una excepción añadida aquí no deja pasar un dominio de phishing o malware; eso solo se puede permitir desde su bloqueo en el registro, confirmándolo.</string>
     <string name="allow_not_applying">No se aplica: el dominio está en una lista de malware o phishing.</string>
     <string name="allow_may_not_apply">Puede no aplicarse: solo cubre anuncios y rastreadores.</string>
+    <string name="allow_covers">Deja pasar lo bloqueado como: %1$s. Sus subdominios pueden seguir bloqueados como phishing o malware.</string>
+    <string name="allow_danger_title">¿Permitir un dominio peligroso?</string>
+    <string name="allow_danger_text_phishing">%1$s está en una lista de phishing: puede ser una página falsa hecha para robarte contraseñas, datos o dinero. Si lo permites, EgtKorin dejará de bloquearlo como phishing en todas tus apps; sus subdominios pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
+    <string name="allow_danger_text_malware">%1$s está en una lista de malware conocido: puede servir programas o archivos dañinos. Si lo permites, EgtKorin dejará de bloquearlo como malware en todas tus apps; sus subdominios pueden seguir bloqueados. Puedes quitar el permiso en Excepciones.</string>
+    <string name="allow_danger_confirm">Permitir de todos modos</string>
     <string name="allow_input">Dominio</string>
     <string name="action_add">Añadir</string>
     <string name="action_remove">Quitar</string>
@@ -210,6 +215,8 @@
     <string name="apps_shield_some_unscanned">Hay apps que EgtKorin no ha podido analizar</string>
     <string name="apps_shield_no_hash_list">No hay instalada una lista verificada de malware conocido con la que comparar las apps</string>
     <string name="apps_shield_not_rematched">Hay apps que aún no se han comparado con la lista de malware conocido instalada</string>
+    <string name="apps_shield_notifications_off">Los avisos de apps están desactivados: no se avisaría de un riesgo encontrado en una app</string>
+    <string name="apps_shield_notifications_unread">Aún no se ha podido comprobar si los avisos de apps están activados</string>
     <string name="apps_shield_open_list">Ver las apps</string>
     <string name="apps_root_suspected">Tu móvil parece estar rooteado (%1$s)</string>
     <string name="apps_root_signal_su_binary">hay un archivo su</string>
@@ -248,6 +255,8 @@
     <string name="apps_detail_version_code">Código de versión %1$d</string>
     <string name="apps_detail_risk_note">El nivel de riesgo es una estimación de EgtKorin según los permisos, el estado y el origen de la app. No indica que la app haga un mal uso de ellos.</string>
     <string name="apps_detail_scanned_at">Analizada el %1$s</string>
+    <string name="apps_detail_title">Detalles de la app</string>
+    <string name="apps_label_named">Nombre de la app: %1$s</string>
     <string name="apps_detail_package">Paquete: %1$s</string>
     <string name="apps_detail_signer_changed">Esta app está firmada ahora con otro certificado: la confianza que le diste ya no cuenta.</string>
     <string name="apps_detail_no_signer">No se pudo leer el certificado de la app, así que no se puede marcar como de confianza.</string>

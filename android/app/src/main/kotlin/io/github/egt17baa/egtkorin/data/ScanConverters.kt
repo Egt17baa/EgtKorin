@@ -4,13 +4,14 @@ package io.github.egt17baa.egtkorin.data
 
 import androidx.room.TypeConverter
 import io.github.egt17baa.egtkorin.safeLog
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * Room converters: the lists of an [AppScanResultEntity], a [FileScanResultEntity] and a [QuarantineEntity] are stored
- * as JSON text (`org.json`, part of Android). Reading
+ * Room converters: the lists of an [AppScanResultEntity], a [FileScanResultEntity] and a [QuarantineEntity], and the
+ * categories of an [AllowedDomainEntity], are stored as JSON text (`org.json`, part of Android). Reading
  * never throws: a cell that does not decode is an empty list, so one corrupt row cannot break every query. The app
  * scanner treats a valid row with no files as never scanned and scans it again.
  */
@@ -73,6 +74,22 @@ class ScanConverters {
             val array = JSONArray(json)
             List(array.length()) { array.getString(it) }
         }
+
+    /** An exception's categories (version 6) as a JSON array of their names, in declaration order. */
+    @TypeConverter
+    fun categoriesToJson(categories: Set<FilterCategory>): String =
+        JSONArray(FilterCategory.entries.filter { it in categories }.map { it.name }).toString()
+
+    /**
+     * Never widens what an exception lets through: a cell that does not decode is no category, and a name this version
+     * does not know (a newer version's) is dropped.
+     */
+    @TypeConverter
+    fun jsonToCategories(json: String): Set<FilterCategory> =
+        decoded {
+            val array = JSONArray(json)
+            List(array.length()) { array.getString(it) }
+        }.mapNotNullTo(mutableSetOf()) { name -> FilterCategory.entries.firstOrNull { it.name == name } }
 
     private fun JSONObject.optNullable(key: String): String? = if (isNull(key)) null else getString(key)
 

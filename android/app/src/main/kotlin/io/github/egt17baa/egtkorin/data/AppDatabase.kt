@@ -10,11 +10,13 @@ import androidx.room.TypeConverters
 
 /**
  * Block log and user exceptions, in the app's internal storage (never in backups: see
- * `res/xml/data_extraction_rules.xml`). No exported schema: each version step is a hand-written, tested migration
- * ([MIGRATION_1_2], [MIGRATION_2_3], [MIGRATION_3_4], [MIGRATION_4_5]), never a destructive fallback. Version 2 adds
+ * `res/xml/data_extraction_rules.xml`). Each version step is a hand-written, tested migration ([MIGRATION_1_2],
+ * [MIGRATION_2_3], [MIGRATION_3_4], [MIGRATION_4_5], [MIGRATION_5_6]), never a destructive fallback; the schema is
+ * exported to `app/schemas` from version 6 on (versions 1 to 5 never were: the tests write them out). Version 2 adds
  * the app scan results and the trusted apps; version 3 the alert marks, the file results, the quarantine and the
  * restored files; version 4 the short-read count of the file results; version 5 their identity (dev, inode, mtime and
- * ctime) and the app results' `firstInstallTime`.
+ * ctime) and the app results' `firstInstallTime`; version 6 the containers' entry hashes and each exception's
+ * categories.
  */
 @Database(
     entities =
@@ -26,9 +28,10 @@ import androidx.room.TypeConverters
             FileScanResultEntity::class,
             QuarantineEntity::class,
             RestoredFileEntity::class,
+            FileEntryHashesEntity::class,
         ],
-    version = 5,
-    exportSchema = false,
+    version = 6,
+    exportSchema = true,
 )
 @TypeConverters(ScanConverters::class, EnumConverters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -46,12 +49,16 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun restoredFiles(): RestoredFileDao
 
+    abstract fun fileEntryHashes(): FileEntryHashesDao
+
     companion object {
         const val NAME = "egtkorin.db"
 
         fun build(context: Context): AppDatabase {
             val builder = Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)
-            return builder.addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+            return builder
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .build()
         }
     }
 }

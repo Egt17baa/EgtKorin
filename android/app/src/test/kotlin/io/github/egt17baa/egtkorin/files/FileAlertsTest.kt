@@ -179,6 +179,17 @@ class FileAlertsTest {
 
     private fun Notification.isSummary(): Boolean = flags and Notification.FLAG_GROUP_SUMMARY != 0
 
+    /** Rereview n3: a missing channel (never created, or its creation failed) is «cannot post», never «can». */
+    @Test
+    fun a_missing_channel_cannot_post() {
+        manager.deleteNotificationChannel(FileAlerts.CHANNEL)
+        assertNull(manager.getNotificationChannel(FileAlerts.CHANNEL))
+        assertFalse(alerts.canPost())
+
+        alerts.createChannel()
+        assertTrue(alerts.canPost())
+    }
+
     // --- What each alert says and offers (spec §5.7) ---
 
     @Test

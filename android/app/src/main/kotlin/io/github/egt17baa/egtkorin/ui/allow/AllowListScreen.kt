@@ -32,6 +32,7 @@ import io.github.egt17baa.egtkorin.ui.MessageCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.SubScreen
+import io.github.egt17baa.egtkorin.ui.categoryText
 import io.github.egt17baa.egtkorin.ui.rememberObscuredGuard
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
 import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
@@ -51,7 +52,7 @@ fun AllowListScreen(
         when {
             state.failed -> item { NoticeCard(stringResource(R.string.load_failed)) }
             !state.loading && state.domains.isEmpty() -> item { NoticeCard(stringResource(R.string.allow_empty)) }
-            else -> items(state.domains, key = { it }) { DomainRow(it, it in state.notApplying, actions.onRemove) }
+            else -> items(state.domains, key = { it }) { DomainRow(it, state, actions.onRemove) }
         }
     }
 }
@@ -92,9 +93,11 @@ private fun AddDomain(onAdd: (String) -> Unit) {
 @Composable
 private fun DomainRow(
     domain: String,
-    notApplying: Boolean,
+    state: AllowListState,
     onRemove: (String) -> Unit,
 ) {
+    val notApplying = domain in state.notApplying
+    val covers = state.covers[domain]
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     val description = stringResource(R.string.remove_description, domain)
     GlassCard {
@@ -107,9 +110,20 @@ private fun DomainRow(
                 Text(stringResource(R.string.action_remove), color = text)
             }
         }
-        // Never «allowed» (engine review I5): an exception covers ads and trackers only.
-        val applies = if (notApplying) R.string.allow_not_applying else R.string.allow_may_not_apply
-        Text(stringResource(applies), color = text, style = MaterialTheme.typography.bodyMedium)
+        if (covers != null) {
+            // Granted phishing or malware from its block (confirmed): what it lets through, by name, never «ads only».
+            val names = covers.sorted().map { stringResource(categoryText(it)) }.joinToString(", ")
+            val covered = stringResource(R.string.allow_covers, names)
+            Text(covered, color = text, style = MaterialTheme.typography.bodyMedium)
+        }
+        // Never «allowed» (engine review I5): a plain exception covers ads and trackers only.
+        val applies =
+            when {
+                notApplying -> R.string.allow_not_applying
+                covers == null -> R.string.allow_may_not_apply
+                else -> null
+            }
+        applies?.let { Text(stringResource(it), color = text, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

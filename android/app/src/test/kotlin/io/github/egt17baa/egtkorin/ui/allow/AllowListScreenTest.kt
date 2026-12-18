@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -83,5 +84,23 @@ class AllowListScreenTest {
         rule.onAllNodesWithText("No se aplica", substring = true).assertCountEquals(1)
         list.performScrollToNode(hasText("Puede no aplicarse", substring = true))
         rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(1)
+    }
+
+    /**
+     * Allow-categories: an exception granted for phishing or malware (from its block, confirmed) says what it lets
+     * through, by name; it never says it covers ads and trackers only.
+     */
+    @Test
+    fun `an exception granted for malware says what it lets through`() {
+        val covers = mapOf("bad.example" to setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE))
+        val state = AllowListState(domains = listOf("bad.example"), loading = false, covers = covers)
+        rule.setContent { AuroraTheme { AllowListScreen(state) } }
+
+        rule
+            .onNodeWithText(
+                "Deja pasar lo bloqueado como: Anuncios, Rastreadores, Malware. " +
+                    "Sus subdominios pueden seguir bloqueados como phishing o malware.",
+            ).assertExists()
+        rule.onAllNodesWithText("Puede no aplicarse", substring = true).assertCountEquals(0)
     }
 }

@@ -247,4 +247,35 @@ class EngineConfigTest {
         assertTrue("metered false" in calls)
         assertTrue(calls.containsAll(listOf("family 4", "family 6")))
     }
+
+    /**
+     * Allow-categories (progress line 564; lane D0 concern 4): each exception sends the categories it was granted, not
+     * ads and trackers for all; one with none (a cell that did not decode) is not sent, since it lets nothing through.
+     * Never-block keeps all four. The policy's price of an exception is its object JSON and comma, for every subset.
+     */
+    @Test
+    fun `each exception sends its own categories, and is priced as sent`() {
+        val malware = setOf(FilterCategory.MALWARE)
+        val exceptions =
+            listOf(
+                UserException("ads.example"),
+                UserException("bad.example", malware),
+                UserException("all.example", FilterCategory.entries.toSet()),
+                UserException("none.example", emptySet()),
+            )
+        val config = parse(inputs(exceptions = exceptions, neverBlock = listOf("github.com")))
+
+        val allow = (config["allow"] as List<*>).associate { (it as Map<*, *>)["domain"] to it["categories"] }
+        assertEquals(listOf("ads", "trackers"), allow["ads.example"])
+        assertEquals(listOf("malware"), allow["bad.example"])
+        assertEquals(listOf("ads", "trackers", "phishing", "malware"), allow["all.example"])
+        assertEquals(listOf("ads", "trackers", "phishing", "malware"), allow["github.com"])
+        assertFalse("none.example" in allow)
+        for (mask in 1 until 16) {
+            val categories = FilterCategory.entries.filterIndexed { i, _ -> mask and (1 shl i) != 0 }.toSet()
+            val entry = AllowEntry.user("x.example", categories)
+            assertEquals(categories.toString(), entry.json().length + 1, AllowListPolicy.cost("x.example", categories))
+        }
+        assertEquals(AllowEntry.user("x.example").json().length + 1, AllowListPolicy.cost("x.example"))
+    }
 }

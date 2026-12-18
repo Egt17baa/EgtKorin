@@ -73,6 +73,19 @@ class AppsModuleStateTest {
             assertEquals(ScanProgress(running = true, done = 1, total = 3, current = "x"), seen.last().progress)
         }
 
+    /**
+     * Decisions-7 §8 (R-90): before the notification state is read it is not «allowed»; with alerts off an app that
+     * matches known malware reaches no one, so the module backs no claim (as for files, review m1).
+     */
+    @Test
+    fun unread_notification_state_is_a_gap() {
+        val unread = PROTECTING.copy(notificationsAllowed = AppsModuleState().notificationsAllowed)
+        assertEquals(null, AppsModuleState().notificationsAllowed)
+        assertFalse(unread.protects)
+        assertFalse(PROTECTING.copy(notificationsAllowed = false).protects)
+        assertTrue(PROTECTING.protects)
+    }
+
     @Test
     fun protects_only_when_on_first_scan_done_and_readable() {
         assertTrue(PROTECTING.protects)
@@ -195,6 +208,61 @@ class AppsModuleStateTest {
         }
 
     /**
+     * Decisions-7 §9.2 ruling 2: an app whose level is undetermined counts exactly as an app that could not be
+     * analysed: not among the scanned, among the failed, and the module does not back «Estás protegido». The rows
+     * stored before this rule as a LOW with an unknown mark count the same way.
+     */
+    @Test
+    fun undetermined_rows_count_as_not_analysed() =
+        runTest {
+            val marks = listOf("?ACCESSIBILITY_ACTIVE")
+            fake.rows.value =
+                listOf(
+                    scanRow("com.a", AppVerdict.NOT_RATED, ScanStatus.PARTIAL, reasons = marks)
+                        .copy(fullAnalysis = true),
+                    scanRow("com.b", AppVerdict.LOW, ScanStatus.PARTIAL, reasons = marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                    scanRow("com.d", AppVerdict.HIGH, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                )
+            val seen = follow()
+
+            assertEquals(2, seen.last().failed)
+            assertEquals(2, seen.last().scanned)
+            assertFalse(seen.last().protects)
+        }
+
+    /**
+     * Review I1: a rated row below HIGH that keeps an unknown mark (a MEDIUM held over an undetermined result) counts
+     * as not analysed and never backs «Estás protegido»; a held HIGH is the most a fact could make it, so it counts as
+     * analysed, and as high.
+     */
+    @Test
+    fun a_held_medium_with_unknown_marks_counts_as_not_analysed() =
+        runTest {
+            val marks = listOf("?ACCESSIBILITY_ACTIVE", "?NOTIFICATION_ACCESS_ACTIVE")
+            fake.rows.value =
+                listOf(
+                    scanRow("com.m", AppVerdict.MEDIUM, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                )
+            val seen = follow()
+
+            assertEquals(1, seen.last().failed)
+            assertEquals(1, seen.last().scanned)
+            assertFalse(seen.last().protects)
+
+            fake.rows.value =
+                listOf(
+                    scanRow("com.h", AppVerdict.HIGH, ScanStatus.PARTIAL, reasons = listOf("SMS") + marks),
+                    scanRow("com.c", AppVerdict.LOW),
+                )
+            runCurrent()
+            assertEquals(0, seen.last().failed)
+            assertEquals(2, seen.last().scanned)
+            assertEquals(1, seen.last().high)
+        }
+
+    /**
      * Review S-m2: until the hash list is read, nothing is claimed and no «no hash list» is said: the list is pending.
      * A failed read is read as no list (fail-safe), not as pending.
      */
@@ -238,13 +306,23 @@ class AppsModuleStateTest {
         runTest {
             fake.canPost = false
             val seen = follow()
-            assertFalse(seen.last().notificationsAllowed)
+            assertEquals(false, seen.last().notificationsAllowed)
 
             fake.canPost = true
             refresh.tryEmit(Unit)
             runCurrent()
-            assertTrue(seen.last().notificationsAllowed)
+            assertEquals(true, seen.last().notificationsAllowed)
             assertEquals(2, fake.canPostCalls)
+        }
+
+    /** Review m1: a notification state whose read failed is not known (null), never «off». */
+    @Test
+    fun a_failed_notification_read_is_not_known() =
+        runTest {
+            fake.canPostError = IllegalStateException("binder")
+            val seen = follow()
+            assertEquals(null, seen.last().notificationsAllowed)
+            assertFalse(seen.last().protects)
         }
 
     @Test

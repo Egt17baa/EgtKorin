@@ -49,7 +49,7 @@ fun stubInputs(
 ): FilterInputs =
     FilterInputs(
         settings = Settings(filterEnabled = true, upstream = Upstream.OPERATOR),
-        allowed = allowed,
+        allowed = allowed.map { UserException(it) },
         lists = lists,
         network = DefaultNetwork(operatorDns = listOf("$stubIp:${DnsWire.DNS_PORT}")),
         neverBlock = emptyList(),

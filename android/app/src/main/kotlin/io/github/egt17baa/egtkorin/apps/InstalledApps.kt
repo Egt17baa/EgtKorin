@@ -177,8 +177,10 @@ class AndroidInstalledApps internal constructor(
     }
 
     /**
-     * Overlay granted now. Not requested: false, and AppOps is not asked. `MODE_DEFAULT` defers to the permission.
-     * AppOps usually refuses to answer about another app: then null, and the scorer falls back to "requested".
+     * Overlay granted now. Not requested: false, and AppOps is not asked. Only a real denial is false (rereview n4):
+     * `MODE_IGNORED`, `MODE_ERRORED` (what Settings sets), or `MODE_DEFAULT`, which for this appop permission defers to
+     * the permission's grant (not granted: denied). `MODE_FOREGROUND` or a mode this version does not know is null, as
+     * a refused answer is (AppOps usually refuses to answer about another app): the scorer counts "requested".
      */
     private fun overlayAllowed(
         uid: Int,
@@ -192,8 +194,9 @@ class AndroidInstalledApps internal constructor(
             read("overlay") {
                 when (overlayMode(uid, packageName)) {
                     AppOpsManager.MODE_ALLOWED -> true
+                    AppOpsManager.MODE_IGNORED, AppOpsManager.MODE_ERRORED -> false
                     AppOpsManager.MODE_DEFAULT -> SensitivePermission.SYSTEM_ALERT_WINDOW in granted
-                    else -> false
+                    else -> null
                 }
             }
         }

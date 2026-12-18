@@ -118,11 +118,23 @@ class FileAlerts internal constructor(
             val manager = ctx.getSystemService(NotificationManager::class.java)
             manager != null &&
                 manager.areNotificationsEnabled() &&
-                manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+                channelOn(manager)
         } catch (e: RuntimeException) {
             safeLog("file alert: notification state unreadable", e)
             false
         }
+
+    /**
+     * The channel is there and not turned off (rereview n3). One this object has not created yet is created first, as
+     * [post] would; a channel still missing (its creation failed, or it was deleted) drops what is posted: false.
+     */
+    private fun channelOn(manager: NotificationManager): Boolean {
+        if (manager.getNotificationChannel(CHANNEL) == null && !channelReady.get()) {
+            contained("channel") { createChannel() }
+        }
+        val channel = manager.getNotificationChannel(CHANNEL)
+        return channel != null && channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     /** One pass of the queue: inside it only the first risk alert sounds. Nested calls are one pass. */
     override suspend fun <T> batch(block: suspend () -> T): T {

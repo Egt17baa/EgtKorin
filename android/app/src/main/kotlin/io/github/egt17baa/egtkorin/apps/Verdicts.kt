@@ -15,7 +15,8 @@ object Verdicts {
     /**
      * The verdict, in this order: a known hash in any file (base or split) ⇒ KNOWN_MALWARE, even if another file
      * failed; a [failure], no [scan], no hash list, no file, or a file without a hash or with an issue ⇒ UNSCANNED;
-     * not [fullAnalysis] ⇒ NOT_RATED; no [risk] ⇒ UNSCANNED; otherwise the level of [risk].
+     * not [fullAnalysis] ⇒ NOT_RATED; no [risk] ⇒ UNSCANNED; an undetermined [risk] ([Risk.undetermined]) ⇒ NOT_RATED
+     * (no level: decisions-7 §9.2); otherwise the level of [risk].
      *
      * The status: FAILED with UNSCANNED; otherwise [completeness]: PARTIAL when the tracker phase stopped short, when
      * [risk] has an unknown fact (not for KNOWN_MALWARE) or, for KNOWN_MALWARE, when a file lacks its hash or has an
@@ -32,8 +33,14 @@ object Verdicts {
         val verdict =
             when {
                 scan != null && scan.files.any { it.known } -> AppVerdict.KNOWN_MALWARE
+
                 !whole -> AppVerdict.UNSCANNED
+
                 !fullAnalysis -> AppVerdict.NOT_RATED
+
+                // Decisions-7 §9.2: an undetermined risk has no level.
+                risk?.undetermined == true -> AppVerdict.NOT_RATED
+
                 else -> risk?.level?.let(::verdictOf) ?: AppVerdict.UNSCANNED
             }
         // A hash match does not rest on the score: an unknown risk fact leaves it whole.
@@ -73,6 +80,27 @@ object Verdicts {
             RiskLevel.LOW -> AppVerdict.LOW
         }
 }
+
+/**
+ * A fully analysed row with no level because a fact it needed could not be read (decisions-7 §9.2): stored as
+ * NOT_RATED on a full analysis, or, before that rule, as a LOW with an unknown mark. Shown «Riesgo sin determinar»,
+ * counted as an app that could not be analysed, never rated, its facts read again at the next pass. Never FAILED.
+ */
+fun undetermined(row: AppScanResultEntity): Boolean {
+    val marked = unknownFacts(row.reasons).isNotEmpty()
+    val notRated = row.verdict == AppVerdict.NOT_RATED && row.fullAnalysis
+    return row.status != ScanStatus.FAILED && (notRated || (row.verdict == AppVerdict.LOW && marked))
+}
+
+/**
+ * Counts as an app that could not be analysed (decisions-7 §9.2 ruling 2; review I1): FAILED, [undetermined], or a
+ * rated row below HIGH that keeps an unknown mark (a MEDIUM held over an undetermined result: its level stands, ruling
+ * 3, but a fact could still make it HIGH). A held HIGH is the most any fact could make it: analysed.
+ */
+fun notAnalysed(row: AppScanResultEntity): Boolean =
+    row.status == ScanStatus.FAILED ||
+        undetermined(row) ||
+        (row.verdict == AppVerdict.MEDIUM && unknownFacts(row.reasons).isNotEmpty())
 
 /**
  * A row whose verdict was not read while its status says it was analysed (spec Plan 5b §5.6, §5.12): an unknown stored

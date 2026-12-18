@@ -67,12 +67,16 @@ enum class RiskReason {
  * signal found, those of the rule first, then the rest in [RiskReason] order. [unknown]: signals whose fact is unknown
  * ([RiskScorer.scoreApkFile], and [RiskScorer.scoreInstalled] when one could raise the level); they never count in
  * the score and are never in [reasons], so nothing claims them, and the result is never shown as complete.
+ * [undetermined] ([RiskScorer.scoreInstalled] only, decisions-7 §9.2): the level differs with the unknown facts
+ * counted absent and present, so there is no level; [level] and [rule] are then those of the known facts alone, never
+ * stored or shown ([Verdicts.decide] gives NOT_RATED).
  */
 data class Risk(
     val level: RiskLevel,
     val rule: String?,
     val reasons: List<RiskReason>,
     val unknown: List<RiskReason> = emptyList(),
+    val undetermined: Boolean = false,
 )
 
 /**
@@ -120,31 +124,37 @@ object RiskScorer {
     private val CALL_PERMISSIONS =
         setOf(READ_CALL_LOG, WRITE_CALL_LOG, CALL_PHONE, ANSWER_PHONE_CALLS, PROCESS_OUTGOING_CALLS)
 
-    fun score(f: AppFacts): Risk {
-        val signals = signalsOf(f)
+    fun score(f: AppFacts): Risk = riskOf(signalsOf(f))
+
+    private fun riskOf(signals: Set<RiskReason>): Risk {
         val rule = RULES.firstOrNull { it.matches(signals) } ?: return Risk(RiskLevel.LOW, null, signals.sorted())
         val first = rule.reasons(signals)
         return Risk(rule.level, rule.id, first + signals.sorted().filter { it !in first })
     }
 
+    private fun levelOf(signals: Set<RiskReason>): RiskLevel {
+        val rule = RULES.firstOrNull { it.matches(signals) }
+        return rule?.level ?: RiskLevel.LOW
+    }
+
     /**
-     * The risk of an installed app (general audit A-I3, invariant #1): [score], with [Risk.unknown] listing each
-     * signal whose fact could not be read and that, if present, would raise the level ([unknownSignalsOf]). The level
-     * is the one of the known facts alone: a HIGH from them stands (and alerts), and a LOW that an unknown fact could
-     * raise is never a complete rating ([Verdicts.decide] makes it PARTIAL; the app shows «Riesgo sin determinar»).
+     * The risk of an installed app (general audit A-I3; decisions-7 §9.2, the two-score rule): scored with every
+     * unknown fact absent and with every one present ([unknownSignalsOf]). The same level both ways: the unknown does
+     * not matter, and [score] stands, complete. Different levels: [Risk.undetermined], with [Risk.unknown] listing
+     * those signals and [Risk.reasons] the known ones only; not knowing never gives a level, a lower one or an alert.
      */
     fun scoreInstalled(f: AppFacts): Risk {
-        val risk = score(f)
         val unknown = unknownSignalsOf(f)
-        if (unknown.isEmpty()) return risk
-        val worst = RULES.firstOrNull { it.matches(signalsOf(f) + unknown) }?.level ?: RiskLevel.LOW
-        return if (worst > risk.level) risk.copy(unknown = unknown.sorted()) else risk
+        // An overlay AppOps would not tell about counts as asked for ([signalsOf]): known, never one of the unknown.
+        val known = signalsOf(f)
+        val same = levelOf(known) == levelOf(known + unknown)
+        return if (same) score(f) else riskOf(known).copy(unknown = unknown.sorted(), undetermined = true)
     }
 
     /**
      * The signals whose fact is unknown: a capability the app declares whose state could not be read (one it does not
-     * declare cannot be on), an unreadable installer, a launcher that could not be read. The overlay is not here: an
-     * unreadable one already counts as asked for.
+     * declare cannot be on), an unreadable installer, a launcher that could not be read. Not the overlay (review C1):
+     * AppOps does not tell about another app on a real device, so asking for it counts as present, as it always did.
      */
     private fun unknownSignalsOf(f: AppFacts): Set<RiskReason> =
         buildSet {

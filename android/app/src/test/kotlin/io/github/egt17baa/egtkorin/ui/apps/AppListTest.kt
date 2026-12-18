@@ -212,4 +212,30 @@ class AppListTest {
             incompleteOnes.toSet(),
         )
     }
+
+    /**
+     * Decisions-7 §9.2: an undetermined app (stored NOT_RATED after a full analysis, with its unknown marks) is titled
+     * «Riesgo sin determinar», sorts with the unscanned rows, and is not the hash-only line of a system app.
+     */
+    @Test
+    fun undetermined_not_rated_is_titled_undetermined_and_sorts_with_the_unscanned() {
+        val stored =
+            scanRow("c.u", AppVerdict.NOT_RATED, ScanStatus.PARTIAL, label = "c", reasons = listOf("?UNKNOWN_SOURCE"))
+                .copy(fullAnalysis = true)
+        val undetermined = appRow(stored, null)
+
+        assertTrue(undetermined.undetermined)
+        assertEquals(R.string.apps_risk_undetermined, verdictTitle(undetermined))
+        val system = appRow(scanRow("s.x", AppVerdict.NOT_RATED, system = true), null)
+        assertFalse(system.undetermined)
+        assertEquals(R.string.apps_verdict_not_rated, verdictTitle(system))
+        val rows =
+            listOf(
+                row("b.medium", AppVerdict.MEDIUM),
+                undetermined,
+                row("d.unscanned", AppVerdict.UNSCANNED),
+                row("e.high", AppVerdict.HIGH),
+            )
+        assertEquals(listOf("e.high", "c.u", "d.unscanned", "b.medium"), sortRows(rows).map { it.packageName })
+    }
 }

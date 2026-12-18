@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.text.DisplayText
+import io.github.egt17baa.egtkorin.ui.ConfirmedButton
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
@@ -106,7 +107,7 @@ private fun Chip(
 @Composable
 private fun LogRow(
     item: LogItem,
-    onAllow: (String) -> Unit,
+    onAllow: (String, FilterCategory) -> Unit,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Subtle)
     // Rows stored before the labels were cleaned may hold raw text: both are cleaned for showing (general audit A-I4).
@@ -117,12 +118,20 @@ private fun LogRow(
     GlassCard {
         Text(domain, color = text, style = MaterialTheme.typography.titleMedium)
         Text(meta, color = text, style = MaterialTheme.typography.bodyMedium)
-        if (item.category in NOT_ALLOWABLE) {
-            // An exception covers ads and trackers only (engine review I5): no button, and never «Permitido».
-            val why = stringResource(R.string.danger_not_allowable)
-            Text(why, color = text, style = MaterialTheme.typography.bodyMedium)
-        } else if (item.allowed) {
+        if (item.allowed) {
             Text(stringResource(R.string.log_allowed), color = text, style = MaterialTheme.typography.labelLarge)
+        } else if (item.category in LogViewModel.DANGER && dangerRisk(item.category) == null) {
+            // A dangerous category with no risk text of its own is never offered (review m3).
+            Text(stringResource(R.string.danger_not_allowable), color = text)
+        } else if (item.category in LogViewModel.DANGER) {
+            // Allow-categories: only after a confirmation that names the risk, and for this block's category only.
+            val risk = checkNotNull(dangerRisk(item.category))
+            ConfirmedButton(
+                label = stringResource(R.string.action_allow_domain),
+                title = stringResource(R.string.allow_danger_title),
+                text = stringResource(risk, domain),
+                confirmLabel = stringResource(R.string.allow_danger_confirm),
+            ) { onAllow(item.domain, item.category) }
         } else {
             val description = stringResource(R.string.allow_domain_description, domain)
             // Allowing a blocked domain under another app's window is refused (general audit A-I9).
@@ -130,7 +139,7 @@ private fun LogRow(
             OutlinedButton(
                 onClick = {
                     guard.clear()
-                    onAllow(item.domain)
+                    onAllow(item.domain, item.category)
                 },
                 modifier =
                     guard.modifier
@@ -145,5 +154,10 @@ private fun LogRow(
     }
 }
 
-/** Blocks an exception cannot let through: an exception covers ads and trackers only (engine review I5). */
-private val NOT_ALLOWABLE = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
+/** The risk a confirmation names for a block of [category]; none for a category that is not dangerous. */
+private fun dangerRisk(category: FilterCategory): Int? =
+    when (category) {
+        FilterCategory.PHISHING -> R.string.allow_danger_text_phishing
+        FilterCategory.MALWARE -> R.string.allow_danger_text_malware
+        FilterCategory.ADS, FilterCategory.TRACKERS -> null
+    }

@@ -12,8 +12,8 @@ import java.util.Locale
 /** Everything the engine configuration is built from. */
 data class FilterInputs(
     val settings: Settings,
-    /** User exceptions (already normalized by the database layer). */
-    val allowed: List<String>,
+    /** User exceptions (already normalized by the database layer), each with the categories it was granted. */
+    val allowed: List<UserException>,
     /** Installed lists, or null before the first generation is installed. */
     val lists: ActiveLists?,
     val network: DefaultNetwork,
@@ -25,6 +25,19 @@ data class FilterInputs(
 
     /** «Operador» is chosen but the network has no usable DNS server: the filter forwards to Quad9 instead. */
     val usesOperatorStandIn: Boolean get() = settings.upstream == Upstream.OPERATOR && network.operatorDns.isEmpty()
+}
+
+/**
+ * A user exception as the filter sends it: [domain] and its subdomains are let through for [categories] only, those
+ * stored with it (`allowed_domains.categories`, version 6). [DEFAULT] is what every exception was before.
+ */
+data class UserException(
+    val domain: String,
+    val categories: Set<FilterCategory> = DEFAULT,
+) {
+    companion object {
+        val DEFAULT: Set<FilterCategory> = setOf(FilterCategory.ADS, FilterCategory.TRACKERS)
+    }
 }
 
 /**
@@ -40,11 +53,13 @@ data class AllowEntry(
 
     companion object {
         /**
-         * A user exception: ads and trackers only (engine stale-trust M5). Until each exception stores the
-         * categories it was granted for (a later migration), an exception never lets a domain listed as phishing or
-         * malware through.
+         * A user exception: exactly the [categories] it was granted (engine stale-trust M5; allow-categories), in
+         * declaration order; ads and trackers unless the user allowed more.
          */
-        fun user(domain: String) = AllowEntry(domain, listOf(FilterCategory.ADS, FilterCategory.TRACKERS).map(::kind))
+        fun user(
+            domain: String,
+            categories: Set<FilterCategory> = UserException.DEFAULT,
+        ) = AllowEntry(domain, FilterCategory.entries.filter { it in categories }.map(::kind))
 
         /** Never-block (connectivity checks, resolvers): every category. */
         fun neverBlock(domain: String) = AllowEntry(domain, FilterCategory.entries.map(::kind))
@@ -100,13 +115,18 @@ object EngineConfig {
         }
 
     /**
-     * The `allow` array: never-block first ([AllowEntry.neverBlock]), then the user's exceptions ([AllowEntry.user]),
-     * one entry per domain (a domain in both keeps never-block's), capped at [MAX_ALLOW] entries and
-     * [MAX_ALLOW_BYTES] bytes of the object JSON, commas included.
+     * The `allow` array: never-block first ([AllowEntry.neverBlock]), then the user's exceptions ([AllowEntry.user],
+     * each with its own categories; one with none lets nothing through and is not sent), one entry per domain (a
+     * domain in both keeps never-block's), capped at [MAX_ALLOW] entries and [MAX_ALLOW_BYTES] bytes of the object
+     * JSON, commas included.
      */
     fun allow(inputs: FilterInputs): List<AllowEntry> {
         var bytes = 0
-        val entries = reserved(inputs.neverBlock).map(AllowEntry::neverBlock) + inputs.allowed.map(AllowEntry::user)
+        val users =
+            inputs.allowed
+                .filter { it.categories.isNotEmpty() }
+                .map { AllowEntry.user(it.domain, it.categories) }
+        val entries = reserved(inputs.neverBlock).map(AllowEntry::neverBlock) + users
         return entries
             .distinctBy { it.domain }
             .take(MAX_ALLOW)

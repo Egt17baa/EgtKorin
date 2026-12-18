@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
 import io.github.egt17baa.egtkorin.filter.AllowResult
+import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.ui.allow.AllowMessage
@@ -38,7 +39,13 @@ data class LogItem(
     /** Null when Android could not tell which app asked: shown as «App desconocida». */
     val appLabel: String?,
     val timeMs: Long,
-    /** The domain (or a parent of it) is already an exception. */
+    /**
+     * An exception lets this block through: for ads or trackers, one of the domain or a parent that names the
+     * category; for phishing or malware, only one of this very domain that names it (against those an exception wins
+     * only when at least as specific as the listed entry, docs/formats.md, which a parent may not be). And every
+     * phishing or malware block the log shows for the domain is let through too: the engine blocks by the worst list
+     * a domain is on (review m4a).
+     */
     val allowed: Boolean,
 )
 
@@ -60,7 +67,7 @@ data class LogState(
 class LogViewModel(
     events: Flow<List<BlockEventEntity>>,
     allowed: Flow<List<AllowedDomainEntity>>,
-    private val allow: suspend (String) -> AllowResult,
+    private val allow: suspend (String, Set<FilterCategory>) -> AllowResult,
     private val clearLog: suspend () -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
@@ -75,10 +82,14 @@ class LogViewModel(
     init {
         scope.launch {
             combine(events, allowed) { e, a ->
-                val names = a.map { it.domain }
-                exceptions = names
-                val set = names.toHashSet()
-                e.map { item(it, covered(it.domain, set)) }
+                exceptions = a.map { it.domain }
+                val byDomain = a.associate { it.domain to it.categories }
+                // The engine blocks by the worst list a domain is on (review m4a): every danger seen for it must pass.
+                val dangers = e.filter { it.category in DANGER }.groupBy({ it.domain }, { it.category })
+                e.map { event ->
+                    val worse = dangers[event.domain].orEmpty().all { covered(event.domain, it, byDomain) }
+                    item(event, worse && covered(event.domain, event.category, byDomain))
+                }
             }.catch { e ->
                 log("block log unreadable", e)
                 mutableState.update { it.copy(loading = false, failed = true) }
@@ -90,21 +101,32 @@ class LogViewModel(
 
     fun setFilter(category: FilterCategory?) = mutableState.update { it.copy(filter = category) }
 
-    fun allow(domain: String) {
+    /**
+     * «Permitir» on a block of [category]: an ads or trackers block grants ads and trackers (as every exception did); a
+     * phishing or malware one grants that category only, and the screen asks first, naming the risk.
+     */
+    fun allow(
+        domain: String,
+        category: FilterCategory,
+    ) {
+        val categories = if (category in DANGER) setOf(category) else UserException.DEFAULT
         if (!AllowListPolicy.canAdd(exceptions, domain)) {
             mutableState.update { it.copy(message = AllowMessage.Full) }
             return
         }
         scope.launch {
-            val message = tryAllow(domain)
+            val message = tryAllow(domain, categories)
             mutableState.update { it.copy(message = message) }
         }
     }
 
     @Suppress("TooGenericExceptionCaught") // Database work: any failure is a message, never a crash.
-    private suspend fun tryAllow(domain: String): AllowMessage =
+    private suspend fun tryAllow(
+        domain: String,
+        categories: Set<FilterCategory>,
+    ): AllowMessage =
         try {
-            allow.invoke(domain).message(domain)
+            allow.invoke(domain, categories).message(domain)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -147,24 +169,25 @@ class LogViewModel(
             allowed: Boolean,
         ) = LogItem(e.id, e.domain, e.category, e.appLabel, e.timeMs, allowed)
 
-        /** An exception covers its subdomains too: true if [domain] or one of its parents is in [exceptions]. */
+        /** Categories a block can be allowed for only by an exception of its very domain, after a confirmation. */
+        val DANGER = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
+
+        /** See [LogItem.allowed]: an exception covers its subdomains for ads and trackers, not for [DANGER]. */
         private fun covered(
             domain: String,
-            exceptions: Set<String>,
+            category: FilterCategory,
+            exceptions: Map<String, Set<FilterCategory>>,
         ): Boolean {
-            var name = domain
-            while (true) {
-                if (name in exceptions) return true
-                val dot = name.indexOf('.')
-                if (dot < 0) return false
-                name = name.substring(dot + 1)
-            }
+            val names = if (category in DANGER) sequenceOf(domain) else generateSequence(domain) { parent(it) }
+            return names.any { category in exceptions[it].orEmpty() }
         }
+
+        private fun parent(name: String): String? = name.indexOf('.').takeIf { it >= 0 }?.let { name.substring(it + 1) }
 
         fun factory(
             events: () -> Flow<List<BlockEventEntity>>,
             allowed: () -> Flow<List<AllowedDomainEntity>>,
-            allow: suspend (String) -> AllowResult,
+            allow: suspend (String, Set<FilterCategory>) -> AllowResult,
             clear: suspend () -> Unit,
         ): ViewModelProvider.Factory =
             viewModelFactory {
@@ -176,7 +199,7 @@ class LogViewModel(
 /** What the log screen can ask for. */
 class LogActions(
     val onFilter: (FilterCategory?) -> Unit = {},
-    val onAllow: (String) -> Unit = {},
+    val onAllow: (String, FilterCategory) -> Unit = { _, _ -> },
     val onDismissMessage: () -> Unit = {},
     val onBack: () -> Unit = {},
     val onClear: () -> Unit = {},

@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.data
 import androidx.room.Room
 import io.github.egt17baa.egtkorin.filter.AllowEntry
 import io.github.egt17baa.egtkorin.filter.AllowListPolicy
+import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -176,20 +177,37 @@ class AppDatabaseTest {
             assertEquals(AllowEntry.user("a.example").json().length + 1, AllowListPolicy.cost("a.example"))
 
             val seen = mutableListOf<Pair<AllowListUsage, String>>()
-            val refuse = { u: AllowListUsage, name: String ->
+            val refuse = { u: AllowListUsage, name: String, _: Set<FilterCategory> ->
                 seen += u to name
                 false
             }
             assertFalse(dao.addIfFits(AllowedDomainEntity("New.Example.", addedMs = 2), refuse))
             assertEquals(listOf(dao.usage() to "new.example"), seen)
             assertTrue(dao.addIfFits(AllowedDomainEntity("A.EXAMPLE", addedMs = 3), refuse)) // already there
-            assertTrue(dao.addIfFits(AllowedDomainEntity("c.example", addedMs = 4)) { _, _ -> true })
+            assertTrue(dao.addIfFits(AllowedDomainEntity("c.example", addedMs = 4)) { _, _, _ -> true })
 
             assertEquals(
                 listOf(
                     AllowedDomainEntity("a.example", 3),
                     AllowedDomainEntity("bb.example", 1),
                     AllowedDomainEntity("c.example", 4),
+                ),
+                dao.all().first(),
+            )
+        }
+
+    /** Lane D step 0: each exception keeps the categories it was granted; a new one is ads and trackers by default. */
+    @Test
+    fun `allowed_domain_categories - stored per exception, ads and trackers by default`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            dao.add(AllowedDomainEntity("ads.example", addedMs = 1))
+            dao.add(AllowedDomainEntity("bad.example", addedMs = 2, categories = setOf(FilterCategory.MALWARE)))
+
+            assertEquals(
+                listOf(
+                    AllowedDomainEntity("ads.example", 1, setOf(FilterCategory.ADS, FilterCategory.TRACKERS)),
+                    AllowedDomainEntity("bad.example", 2, setOf(FilterCategory.MALWARE)),
                 ),
                 dao.all().first(),
             )
@@ -205,4 +223,62 @@ class AppDatabaseTest {
         }
         runBlocking { assertEquals(emptyList<AllowedDomainEntity>(), dao.all().first()) }
     }
+
+    /**
+     * Lane D0 concern 4: the SQL price of each exception is its real categories' JSON (as [AllowListPolicy.cost] and
+     * the engine's object), and a re-add never narrows what is stored: the categories are the union of the stored ones
+     * and the new grant. Only a grant that adds a category is priced and may be refused; a refused one leaves the row.
+     */
+    @Test
+    fun `allowed_domain_real_categories - priced as sent, merged as a union, never narrowed`() =
+        runBlocking {
+            val dao = db.allowedDomains()
+            val malware = setOf(FilterCategory.MALWARE)
+            val all = FilterCategory.entries.toSet()
+            dao.add(AllowedDomainEntity("ads.example", addedMs = 1))
+            dao.add(AllowedDomainEntity("bad.example", addedMs = 1, categories = malware))
+            dao.add(AllowedDomainEntity("all.example", addedMs = 1, categories = all))
+            val bytes =
+                AllowListPolicy.cost("ads.example") + AllowListPolicy.cost("bad.example", malware) +
+                    AllowListPolicy.cost("all.example", all)
+            assertEquals(AllowListUsage(3, bytes.toLong()), dao.usage())
+
+            val ok = { _: AllowListUsage, _: String, _: Set<FilterCategory> -> true }
+            // A plain re-add (ads and trackers) keeps the malware grant: never narrowed.
+            assertTrue(dao.addIfFits(AllowedDomainEntity("bad.example", addedMs = 2), ok))
+            val merged = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
+            assertEquals(merged, dao.all().first().single { it.domain == "bad.example" }.categories)
+            // The same grant again adds nothing: not even asked to fit.
+            val never = { _: AllowListUsage, _: String, _: Set<FilterCategory> -> error("not asked") }
+            assertTrue(dao.addIfFits(AllowedDomainEntity("ads.example", addedMs = 3), never))
+            // A grant that adds a category is asked to fit with the row's new price, the row itself left out.
+            val asked = mutableListOf<Triple<AllowListUsage, String, Set<FilterCategory>>>()
+            val refuse = { u: AllowListUsage, d: String, c: Set<FilterCategory> ->
+                asked += Triple(u, d, c)
+                false
+            }
+            val phishing = AllowedDomainEntity("ads.example", addedMs = 4, categories = setOf(FilterCategory.PHISHING))
+            assertFalse(dao.addIfFits(phishing, refuse))
+            val others = AllowListPolicy.cost("bad.example", merged) + AllowListPolicy.cost("all.example", all)
+            val wanted = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.PHISHING)
+            assertEquals(listOf(Triple(AllowListUsage(2, others.toLong()), "ads.example", wanted)), asked)
+            assertEquals(UserException.DEFAULT, dao.all().first().single { it.domain == "ads.example" }.categories)
+        }
+
+    /**
+     * Review m5: a cell the lenient JSON reader still decodes (unquoted `[MALWARE]`, 9 bytes) is sent as `["malware"]`
+     * (11): the usage prices what is sent, from the decoded categories, never the raw cell.
+     */
+    @Test
+    fun allowed_domain_usage_prices_the_decoded_categories() =
+        runBlocking {
+            db.openHelper.writableDatabase.execSQL(
+                "INSERT INTO allowed_domains (domain, addedMs, categories) VALUES ('bad.example', 1, '[MALWARE]')",
+            )
+            val dao = db.allowedDomains()
+            val malware = setOf(FilterCategory.MALWARE)
+            assertEquals(malware, dao.all().first().single().categories)
+            val sent = AllowListPolicy.cost("bad.example", malware)
+            assertEquals(AllowListUsage(1, sent.toLong()), dao.usage())
+        }
 }

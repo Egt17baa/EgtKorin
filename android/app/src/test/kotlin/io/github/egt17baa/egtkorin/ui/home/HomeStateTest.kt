@@ -282,6 +282,10 @@ class HomeStateTest {
                 AppsModuleState() to AppsGap.OFF,
                 PROTECTING.copy(initialDone = false) to AppsGap.FIRST_SCAN_PENDING,
                 PROTECTING.copy(initialDone = false, paused = true) to AppsGap.FIRST_SCAN_PAUSED,
+                // Decisions-7 §8 (R-90): alerts off, or not read yet, is a gap of its own.
+                PROTECTING.copy(notificationsAllowed = false) to AppsGap.NOTIFICATIONS_OFF,
+                // Review m1: not read yet, or its read failed, is said as not known, never as «off».
+                PROTECTING.copy(notificationsAllowed = null) to AppsGap.NOTIFICATIONS_UNREAD,
             )
         for ((apps, gap) in gaps) {
             val expected = Shield.Partial(emptySet(), emptySet(), gap)

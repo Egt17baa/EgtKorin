@@ -7,11 +7,13 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import kotlinx.coroutines.flow.Flow
 
 /**
  * User exceptions. Every domain goes through [DomainNames.normalize] before it touches the table, so
- * the stored names are exactly what the engine compares against. An abstract class (not an
+ * the stored names are exactly what the engine compares against. [add] replaces a row (tests and imports); every
+ * grant from the app goes through [addIfFits], which never narrows a row's categories. An abstract class (not an
  * interface) so the normalizing [add] and [remove] are final and the raw queries stay protected.
  */
 @Dao
@@ -36,31 +38,46 @@ abstract class AllowedDomainDao {
     }
 
     /**
-     * Adds the exception (normalized) if it is already there or [fits] allows one more, in one transaction, so two
-     * adds can never both squeeze past the cap. [fits] gets the current [AllowListUsage] and the normalized name.
-     * True if stored. Throws [IllegalArgumentException] for an invalid domain, like [add].
+     * Grants the exception (normalized) [AllowedDomainEntity.categories], in one transaction, so two grants can never
+     * both squeeze past the cap. A domain already there keeps its categories and gains [d]'s (a union: a re-add never
+     * narrows what is stored, and widens only by what this grant names). A grant that adds nothing is stored (its
+     * date) without asking; one that adds a domain or a category is stored only if [fits] allows it, given the usage
+     * of the other exceptions, the normalized name and the categories it would then have. True if stored. Throws
+     * [IllegalArgumentException] for an invalid domain, like [add].
      */
     @Transaction
     open suspend fun addIfFits(
         d: AllowedDomainEntity,
-        fits: (AllowListUsage, String) -> Boolean,
+        fits: (AllowListUsage, String, Set<FilterCategory>) -> Boolean,
     ): Boolean {
         val domain = requireNotNull(DomainNames.normalize(d.domain)) { "invalid domain" }
-        if (!exists(domain) && !fits(usage(), domain)) return false
-        insert(d.copy(domain = domain))
+        val stored = find(domain)
+        val categories = stored?.categories.orEmpty() + d.categories
+        val grows = stored == null || categories != stored.categories
+        if (grows && !fits(usageExcept(domain), domain, categories)) return false
+        insert(d.copy(domain = domain, categories = categories))
         return true
     }
 
     /**
-     * How many exceptions there are, and the bytes they take in the engine's JSON `allow` array: each name plus 46
-     * (its object `{"domain":…,"categories":["ads","trackers"]}` and a comma; names are ASCII), as
-     * `AllowListPolicy.cost` (`JSON_OVERHEAD`).
+     * How many exceptions there are, and the bytes they take in the engine's JSON `allow` array: each name, its
+     * categories as decoded (what is sent, review m5: never the raw cell; `["ADS","TRACKERS"]` is exactly as long as
+     * the `["ads","trackers"]` sent) and 28 for the rest of its object and a comma (names are ASCII), as
+     * `AllowListPolicy.cost` (`OBJECT_OVERHEAD`). A row whose categories decode to none is not sent, and still priced.
      */
-    @Query("SELECT COUNT(*) AS entries, COALESCE(SUM(LENGTH(domain) + 46), 0) AS bytes FROM allowed_domains")
-    abstract suspend fun usage(): AllowListUsage
+    open suspend fun usage(): AllowListUsage = usageOf(rows())
 
-    @Query("SELECT EXISTS(SELECT 1 FROM allowed_domains WHERE domain = :domain)")
-    protected abstract suspend fun exists(domain: String): Boolean
+    /** [usage] of every exception but [domain]'s. */
+    protected open suspend fun usageExcept(domain: String): AllowListUsage {
+        val others = rows().filter { it.domain != domain }
+        return usageOf(others)
+    }
+
+    @Query("SELECT * FROM allowed_domains")
+    protected abstract suspend fun rows(): List<AllowedDomainEntity>
+
+    @Query("SELECT * FROM allowed_domains WHERE domain = :domain")
+    protected abstract suspend fun find(domain: String): AllowedDomainEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insert(d: AllowedDomainEntity)
@@ -68,6 +85,19 @@ abstract class AllowedDomainDao {
     @Query("DELETE FROM allowed_domains WHERE domain = :domain")
     protected abstract suspend fun delete(domain: String)
 }
+
+/** The bytes of [AllowedDomainDao.usage] (`AllowListPolicy.OBJECT_OVERHEAD` is the 28). */
+private fun usageOf(rows: List<AllowedDomainEntity>): AllowListUsage =
+    AllowListUsage(
+        rows.size,
+        rows.sumOf { it.domain.length + OBJECT_OVERHEAD + jsonBytes(it.categories).toLong() },
+    )
+
+private const val OBJECT_OVERHEAD = 28
+
+/** `["ADS","TRACKERS"]` as stored, as long as the `["ads","trackers"]` sent: each name quoted, commas, brackets. */
+private fun jsonBytes(categories: Set<FilterCategory>): Int =
+    2 + categories.sumOf { it.name.length + 2 } + (categories.size - 1).coerceAtLeast(0)
 
 /** Size of the allow list: rows and the bytes of their names in the engine's JSON (see [AllowedDomainDao.usage]). */
 data class AllowListUsage(

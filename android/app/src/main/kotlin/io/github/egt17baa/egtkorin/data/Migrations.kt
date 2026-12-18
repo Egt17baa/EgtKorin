@@ -126,3 +126,31 @@ val MIGRATION_4_5: Migration =
             )
         }
     }
+
+/**
+ * Version 5 to 6 (lane D step 0), both schema changes of Plan 5b's last lane in one step:
+ * - `file_entry_hashes` (decisions-7 §6.3, route S): the entry hashes of a container whose analysis was complete, so a
+ *   new list can be matched without reading the file. Created empty: no version-5 container has its entries stored, so
+ *   each one waits for a read as in version 5 (nothing is rematched on hashes that were never kept).
+ * - `allowed_domains.categories` (progress ruling «DNS exception categories»): the categories each exception lets
+ *   through. Every version-5 exception gets ads and trackers, exactly what it let through then (`AllowEntry.user`):
+ *   none becomes an exception for phishing or malware.
+ * Every other column of every row is kept as it was. The DDL is what Room 2.8.5 generates for the entities (exported
+ * from this version on in `app/schemas`), and Room validates it on open.
+ */
+val MIGRATION_5_6: Migration =
+    object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `file_entry_hashes` (" +
+                    "`path` TEXT NOT NULL, `sha256` TEXT NOT NULL, `entryCount` INTEGER NOT NULL, " +
+                    "`hashes` BLOB NOT NULL, PRIMARY KEY(`path`), " +
+                    "FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "ALTER TABLE `allowed_domains` ADD COLUMN `categories` TEXT NOT NULL " +
+                    "DEFAULT $ALLOWED_DEFAULT_CATEGORIES_SQL",
+            )
+        }
+    }

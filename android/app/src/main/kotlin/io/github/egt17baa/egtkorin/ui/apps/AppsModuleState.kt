@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanCursor
 import io.github.egt17baa.egtkorin.apps.ScanProgress
 import io.github.egt17baa.egtkorin.apps.isTrusted
+import io.github.egt17baa.egtkorin.apps.notAnalysed
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
@@ -39,11 +40,12 @@ data class AppsModuleState(
     /** The `FULL` work is RUNNING (not merely enqueued for a retry). */
     val fullRunning: Boolean = false,
     val progress: ScanProgress = ScanProgress.IDLE,
-    /** Rows not FAILED. */
+    /** Rows that count as analysed: the others. */
     val scanned: Int = 0,
     val knownMalware: Int = 0,
     /** High-risk rows the user does not trust. */
     val high: Int = 0,
+    /** Rows that count as not analysed ([io.github.egt17baa.egtkorin.apps.notAnalysed], decisions-7 §9.2). */
     val failed: Int = 0,
     val root: Set<RootSignal> = emptySet(),
     /**
@@ -51,8 +53,12 @@ data class AppsModuleState(
      * since. Read as it is, never compared with another time (decisions D5-M8, D6).
      */
     val trackerStepStopped: Boolean = false,
-    /** An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). */
-    val notificationsAllowed: Boolean = true,
+    /**
+     * An alert would be shown now (`AppAlerts.canPost`: the permission and the «Avisos de apps» channel). Null until
+     * it is read, or when its read failed (decisions-7 §8, R-90): an unread state is not «allowed», and it is a gap
+     * ([protects]), said as not known (review m1), never as «off».
+     */
+    val notificationsAllowed: Boolean? = null,
     /** The cursor, the rows or the trust list could not be read (logged, retried): nothing is claimed. */
     val unreadable: Boolean = false,
     /**
@@ -84,11 +90,13 @@ data class AppsModuleState(
 
     /**
      * The app scanner backs «Estás protegido»: on, its first scan done, no app it could not analyse (a FAILED row was
-     * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), and its
-     * state readable.
+     * never compared with the list, general audit A-I2: `NO_HASH_LIST` and `ENGINE_UNAVAILABLE` included), its
+     * state readable, and an app alert can be shown (R-90: with alerts off, or not read yet, a match reaches no one).
      */
     val protects: Boolean
-        get() = enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null
+        get() =
+            enabled && initialDone && failed == 0 && !unreadable && hashListRead && listGap == null &&
+                notificationsAllowed == true
 
     /**
      * Review S-I2: no verified hash list ([AppsListGap.NO_HASH_LIST]), or a row not yet matched with the list installed
@@ -187,7 +195,8 @@ private fun stored(
 ): (AppsModuleState) -> AppsModuleState {
     val trustBy = trust.associateBy { it.packageName }
     val standing = rows.map { AlertPolicy.standing(it, isTrusted(it, trustBy[it.packageName])) }
-    val failed = rows.count { it.status == ScanStatus.FAILED }
+    // Decisions-7 §9.2: an app with no level, or a level below HIGH, because a fact could not be read: not analysed.
+    val failed = rows.count { notAnalysed(it) }
     return {
         it.copy(
             enabled = settings.appScanEnabled,
@@ -204,17 +213,17 @@ private fun stored(
     }
 }
 
-/** False when the notification state cannot be read: the hint then shows, which only invites a check. */
+/** Null when the notification state cannot be read: the hint then shows, which only invites a check. */
 @Suppress("TooGenericExceptionCaught") // A binder call: whatever it throws is logged, never a crash.
 private fun readCanPost(
     canPost: () -> Boolean,
     log: (String, Throwable?) -> Unit,
-): Boolean =
+): Boolean? =
     try {
         canPost()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         log("apps module: notification state unreadable", e)
-        false
+        null
     }

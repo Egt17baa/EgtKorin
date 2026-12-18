@@ -290,6 +290,26 @@ class InstalledAppsTest {
         assertFalse(RiskReason.OVERLAY in RiskScorer.score(checkNotNull(refused)).reasons)
     }
 
+    /**
+     * Rereview n4: only a real denial is «not allowed»: MODE_IGNORED, MODE_ERRORED (what Settings' «Mostrar sobre otras
+     * apps» sets), and MODE_DEFAULT with the permission not granted. MODE_FOREGROUND, or a mode this version does not
+     * know (an OEM's or a newer one), is unknown (null): asking for the overlay then counts, never a known absence.
+     */
+    @Test
+    fun overlay_mode_only_a_real_denial_is_not_allowed() {
+        install("com.example.overlay", permissions = mapOf("android.permission.SYSTEM_ALERT_WINDOW" to false))
+        fun overlay(mode: Int) =
+            checkNotNull(apps(overlayMode = { _, _ -> mode }).facts("com.example.overlay", noCaps)).overlayAllowed
+
+        assertEquals(false, overlay(AppOpsManager.MODE_IGNORED))
+        assertEquals(false, overlay(AppOpsManager.MODE_ERRORED))
+        assertEquals(false, overlay(AppOpsManager.MODE_DEFAULT))
+        assertNull(overlay(AppOpsManager.MODE_FOREGROUND))
+        assertNull(overlay(UNKNOWN_MODE))
+        val facts = checkNotNull(apps(overlayMode = { _, _ -> UNKNOWN_MODE }).facts("com.example.overlay", noCaps))
+        assertTrue(RiskReason.OVERLAY in RiskScorer.score(facts).reasons)
+    }
+
     @Test
     fun notification_listeners_unreadable_is_unknown() {
         val unreadable = apps(secureSetting = { throw SecurityException("not readable") })
@@ -641,3 +661,6 @@ class FailingInstallerFlags : ShadowApplicationPackageManager() {
         if (packageName == "com.android.vending") throw SecurityException("no access")
     }
 }
+
+/** A mode AppOps does not define (an OEM's, or a newer version's). */
+private const val UNKNOWN_MODE = 99

@@ -39,9 +39,12 @@ data class AllowListState(
     val message: AllowMessage? = null,
     /**
      * Exceptions that do not apply (engine review I5): the log shows the domain, or a subdomain of it, blocked as
-     * phishing or malware, which an exception (ads and trackers only) never lets through. The others may not apply.
+     * phishing or malware, a category the exception was not granted (only «Permitir» on such a block, confirmed,
+     * grants one). The others may not apply.
      */
     val notApplying: Set<String> = emptySet(),
+    /** Exceptions granted phishing or malware, with every category each lets through (shown by name). */
+    val covers: Map<String, Set<FilterCategory>> = emptyMap(),
 )
 
 /**
@@ -54,8 +57,8 @@ class AllowListViewModel(
     private val removeDomain: suspend (String) -> Unit,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
-    /** Domains the log shows blocked as phishing or malware ([dangerDomains]); unreadable, none is known. */
-    dangerBlocked: Flow<Set<String>> = flowOf(emptySet()),
+    /** Domains the log shows blocked as phishing or malware, with those categories ([dangerDomains]). */
+    dangerBlocked: Flow<Map<String, Set<FilterCategory>>> = flowOf(emptyMap()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("allow list failed", e) })
@@ -68,7 +71,7 @@ class AllowListViewModel(
                 dangerBlocked.catch { e ->
                     // Without the log nothing is marked as not applying; every exception still says it may not.
                     log("allow list: block log unreadable", e)
-                    emit(emptySet())
+                    emit(emptyMap())
                 }
             combine(allowed, blocked) { list, danger -> list to danger }
                 .catch { e ->
@@ -76,9 +79,16 @@ class AllowListViewModel(
                     mutableState.update { it.copy(loading = false, failed = true) }
                 }.collect { (list, danger) ->
                     val domains = list.map { it.domain }
-                    val notApplying = domains.filter { d -> danger.any { it == d || it.endsWith(".$d") } }.toSet()
+                    val notApplying = list.filter { notApplying(it, danger) }.map { it.domain }.toSet()
+                    val covers = list.filter { e -> e.categories.any { it in DANGERS } }
                     mutableState.update {
-                        it.copy(domains = domains, loading = false, failed = false, notApplying = notApplying)
+                        it.copy(
+                            domains = domains,
+                            loading = false,
+                            failed = false,
+                            notApplying = notApplying,
+                            covers = covers.associate { e -> e.domain to e.categories },
+                        )
                     }
                 }
         }
@@ -144,9 +154,23 @@ class AllowListViewModel(
                 initializer { AllowListViewModel(allowed(), add, remove, dangerBlocked = dangerDomains(blockLog())) }
             }
 
-        /** The domains [events] shows blocked as phishing or malware: what an exception cannot let through. */
-        fun dangerDomains(events: Flow<List<BlockEventEntity>>): Flow<Set<String>> =
-            events.map { list -> list.filter { it.category in DANGERS }.map { it.domain }.toSet() }
+        /** The domains [events] shows blocked as phishing or malware, each with those categories. */
+        fun dangerDomains(events: Flow<List<BlockEventEntity>>): Flow<Map<String, Set<FilterCategory>>> =
+            events.map { list ->
+                list
+                    .filter { it.category in DANGERS }
+                    .groupBy({ it.domain }, { it.category })
+                    .mapValues { (_, categories) -> categories.toSet() }
+            }
+
+        /** [e] or a subdomain of it is shown blocked for a dangerous category [e] was not granted. */
+        private fun notApplying(
+            e: AllowedDomainEntity,
+            danger: Map<String, Set<FilterCategory>>,
+        ): Boolean =
+            danger.any { (domain, categories) ->
+                (domain == e.domain || domain.endsWith(".${e.domain}")) && !e.categories.containsAll(categories)
+            }
 
         private val DANGERS = setOf(FilterCategory.PHISHING, FilterCategory.MALWARE)
     }

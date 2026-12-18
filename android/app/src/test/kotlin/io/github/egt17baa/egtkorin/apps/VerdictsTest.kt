@@ -160,4 +160,21 @@ class VerdictsTest {
         assertEquals(ScanStatus.PARTIAL, Verdicts.completeness(scan(ok()), null, factsUnknown = true))
         assertEquals(ScanStatus.COMPLETE, Verdicts.completeness(scan(ok()), null, factsUnknown = false))
     }
+
+    /**
+     * Decisions-7 §9.2 ruling 2: an undetermined risk (the two scores differ) gives no level: NOT_RATED on a full
+     * analysis, never complete. A known match does not rest on the score and stands whole.
+     */
+    @Test
+    fun undetermined_risk_gives_no_level() {
+        val admin = listOf(RiskReason.DEVICE_ADMIN_ACTIVE)
+        val undetermined = Risk(RiskLevel.MEDIUM, "M4", admin, listOf(RiskReason.UNKNOWN_SOURCE), undetermined = true)
+        assertEquals(ScanStatus.PARTIAL to AppVerdict.NOT_RATED, Verdicts.decide(scan(ok()), undetermined, null, true))
+        assertEquals(
+            ScanStatus.COMPLETE to AppVerdict.KNOWN_MALWARE,
+            Verdicts.decide(scan(ok(known = true)), undetermined, null, true),
+        )
+        val failedScan = scan(failed("x"))
+        assertEquals(ScanStatus.FAILED to AppVerdict.UNSCANNED, Verdicts.decide(failedScan, undetermined, null, true))
+    }
 }

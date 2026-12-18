@@ -443,6 +443,17 @@ class AppAlertsTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, channel.lockscreenVisibility)
     }
 
+    /** Rereview n3: a missing channel (never created, or its creation failed) is «cannot post», never «can». */
+    @Test
+    fun a_missing_channel_cannot_post() {
+        manager.deleteNotificationChannel(AppAlerts.CHANNEL)
+        assertNull(manager.getNotificationChannel(AppAlerts.CHANNEL))
+        assertFalse(alerts.canPost())
+
+        alerts.createChannel()
+        assertTrue(alerts.canPost())
+    }
+
     @Test
     fun post_creates_the_channel_if_missing() {
         manager.deleteNotificationChannel(AppAlerts.CHANNEL)

@@ -133,6 +133,8 @@ private fun appsGapText(gap: AppsGap): Int =
         AppsGap.SOME_UNSCANNED -> R.string.apps_shield_some_unscanned
         AppsGap.NO_HASH_LIST -> R.string.apps_shield_no_hash_list
         AppsGap.NOT_REMATCHED -> R.string.apps_shield_not_rematched
+        AppsGap.NOTIFICATIONS_OFF -> R.string.apps_shield_notifications_off
+        AppsGap.NOTIFICATIONS_UNREAD -> R.string.apps_shield_notifications_unread
     }
 
 @Composable

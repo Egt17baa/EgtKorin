@@ -75,14 +75,19 @@ class FilterCommands(
     ) = settings.update { it.copy(categories = if (enabled) it.categories + c else it.categories - c) }
 
     /**
-     * Adds [domain] to the exceptions: the only write path (screens and the notification action), so the cap
-     * ([AllowListPolicy]) holds however the exception arrives.
+     * Grants [domain] an exception for [categories]: the only write path (screens and the notification action), so
+     * the cap ([AllowListPolicy]) holds however the exception arrives. A domain already there keeps what it had and
+     * gains [categories] (a union, [AllowedDomainDao.addIfFits]): a grant never narrows one. Phishing or malware is
+     * named only by «Permitir» on such a block, after a confirmation that names the risk.
      */
-    suspend fun allow(domain: String): AllowResult {
+    suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory> = UserException.DEFAULT,
+    ): AllowResult {
         val normalized = DomainNames.normalize(domain) ?: return AllowResult.INVALID
         val stored =
-            allowed.addIfFits(AllowedDomainEntity(normalized, clock())) { usage, name ->
-                AllowListPolicy.fits(usage.entries, usage.bytes, name)
+            allowed.addIfFits(AllowedDomainEntity(normalized, clock(), categories)) { usage, name, granted ->
+                AllowListPolicy.fits(usage.entries, usage.bytes, name, granted)
             }
         return if (stored) AllowResult.ADDED else AllowResult.FULL
     }
@@ -111,8 +116,14 @@ interface FilterControls {
         enabled: Boolean,
     )
 
-    /** Adds an exception within the cap; nothing is stored unless [AllowResult.ADDED]. May throw (database). */
-    suspend fun allow(domain: String): AllowResult
+    /**
+     * Adds an exception within the cap for [categories] (a union with what the domain had); nothing is stored unless
+     * [AllowResult.ADDED]. May throw (database).
+     */
+    suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory> = UserException.DEFAULT,
+    ): AllowResult
 }
 
 /**
@@ -183,7 +194,10 @@ class FilterController(
     }
 
     /** Adds an exception within the cap; the running filter reloads it in place. */
-    override suspend fun allow(domain: String): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain) }
+    override suspend fun allow(
+        domain: String,
+        categories: Set<FilterCategory>,
+    ): AllowResult = withContext(Dispatchers.IO) { commands.allow(domain, categories) }
 
     /**
      * Runs [block] with the commands in the background, after every command asked for before it

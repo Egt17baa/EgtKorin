@@ -16,8 +16,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * The 1 to 2, 2 to 3, 3 to 4 and 4 to 5 migrations, on a real SQLite file created with the DDL Room 2.8.5 generated for
- * version 1 and the DDL of the later migrations (the schema is not exported, so [OldDatabases] writes it out).
+ * The 1 to 2, 2 to 3, 3 to 4, 4 to 5 and 5 to 6 migrations, on a real SQLite file created with the DDL Room 2.8.5
+ * generated for version 1 and the DDL of the later migrations (versions 1 to 5 were never exported, so [OldDatabases]
+ * writes them out; version 6 on is in `app/schemas`).
  * Opening it through [AppDatabase.build] makes Room validate the migrated schema against the entities.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -176,7 +177,7 @@ class MigrationTest {
             database.fileScans().setAlerted("/s/b", "KNOWN_MALWARE")
             assertEquals("KNOWN_MALWARE", database.fileScans().get("/s/b")?.alertedKind)
             assertEquals(0, database.fileScans().get("/s/b")?.shortReads)
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -200,7 +201,7 @@ class MigrationTest {
             database.fileScans().upsert(expected.copy(shortReads = 3))
             assertEquals(3, database.fileScans().get("/s/short")?.shortReads)
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -221,7 +222,7 @@ class MigrationTest {
             database.fileScans().upsert(identified)
             assertEquals(identified, database.fileScans().get("/s/risk"))
             assertEquals(listOf(AllowedDomainEntity("keep.example", 7)), database.allowedDomains().all().first())
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -238,7 +239,7 @@ class MigrationTest {
             assertNull(migrated?.firstInstallTime)
             database.appScans().upsert(migrated!!.copy(firstInstallTime = 7))
             assertEquals(7L, database.appScans().get("com.x")?.firstInstallTime)
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 
     @Test
@@ -254,7 +255,7 @@ class MigrationTest {
             val risk = database.restoredFiles().get("/s/risk")
             assertEquals(RestoredFileEntity("/s/risk", "AB".repeat(32), 3, QuarantineReason.RISK_BY_USER), risk)
             assertNull(database.restoredFiles().get("/s/other")?.reason)
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 
     /**
@@ -293,6 +294,101 @@ class MigrationTest {
             assertNull(migrated?.ino)
             assertNull(migrated?.mtimeNs)
             assertNull(migrated?.ctimeNs)
-            assertEquals(5, database.openHelper.readableDatabase.version)
+            assertEquals(6, database.openHelper.readableDatabase.version)
+        }
+
+    /**
+     * Lane D step 0: version 5 to 6. A version-5 database with real rows (a whole container with its identity and
+     * alert mark, a risky app, a restore, three exceptions) keeps every row and every column; each exception gets
+     * exactly ads and trackers (what a version-5 exception let through, AllowEntry.user), never phishing or malware;
+     * the new table of container entry hashes is there and empty, so no container is rematched without a read.
+     */
+    @Test
+    fun `migration_5_6_keeps_every_row - exceptions get ads and trackers, the entry hashes table is empty`() =
+        runBlocking {
+            createVersion(5)
+            OldDatabases.insertVersion5Container(context, "/s/c.zip")
+            OldDatabases.insertVersion4Risk(context, "/s/risk")
+            OldDatabases.insertVersion2App(context, "com.x", "KNOWN_MALWARE")
+            OldDatabases.markApp(context, "com.x", "KNOWN_MALWARE")
+            OldDatabases.insertRestored(context, "/s/r", "ef".repeat(32))
+            OldDatabases.insertAllowed(context, "a.example", 1)
+            OldDatabases.insertAllowed(context, "z.example", 2)
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val container =
+                fileRow("/s/c.zip").copy(
+                    size = 2_048,
+                    sha256 = "cd".repeat(32),
+                    verdict = FileVerdict.RISK,
+                    findings = listOf(FileFinding("embedded_apk", "a/b.apk")),
+                    entries = 3,
+                    alertedKind = "RISK",
+                    dev = 1,
+                    ino = 2,
+                    mtimeNs = 3,
+                    ctimeNs = 4,
+                    skippable = true,
+                )
+            assertEquals(container, database.fileScans().get("/s/c.zip"))
+            assertEquals(
+                fileRow("/s/risk").copy(verdict = FileVerdict.RISK, alertedKind = "RISK"),
+                database.fileScans().get("/s/risk"),
+            )
+            assertEquals("KNOWN_MALWARE", database.appScans().get("com.x")?.alertedKind)
+            assertEquals(RestoredFileEntity("/s/r", "ef".repeat(32), 3), database.restoredFiles().get("/s/r"))
+            assertEquals(1, database.blockEvents().recent(10).first().size)
+            val adsAndTrackers = setOf(FilterCategory.ADS, FilterCategory.TRACKERS)
+            assertEquals(
+                listOf(
+                    AllowedDomainEntity("a.example", 1, adsAndTrackers),
+                    AllowedDomainEntity("keep.example", 7, adsAndTrackers),
+                    AllowedDomainEntity("z.example", 2, adsAndTrackers),
+                ),
+                database.allowedDomains().all().first(),
+            )
+            assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
+            assertNull(database.fileEntryHashes().hashesOf("/s/c.zip", "cd".repeat(32)))
+            assertEquals(6, database.openHelper.readableDatabase.version)
+        }
+
+    /** The migrated table and column work as on a fresh install (the DAO tests): stored, read back, cascaded. */
+    @Test
+    fun `migration_5_6_new_table_and_column_work - entries stored for a migrated row, categories widened`() =
+        runBlocking {
+            createVersion(5)
+            OldDatabases.insertVersion5Container(context, "/s/c.zip")
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            val entries = database.fileEntryHashes()
+            assertTrue(entries.storeComplete("/s/c.zip", "cd".repeat(32), listOf("01".repeat(32), "02".repeat(32))))
+            assertEquals(2, entries.hashesOf("/s/c.zip", "cd".repeat(32))?.size)
+            database.fileScans().delete(listOf("/s/c.zip"))
+            assertEquals(EntryHashesUsage(0, 0), entries.usage())
+            val all = FilterCategory.entries.toSet()
+            database.allowedDomains().add(AllowedDomainEntity("keep.example", 8, all))
+            assertEquals(listOf(AllowedDomainEntity("keep.example", 8, all)), database.allowedDomains().all().first())
+        }
+
+    @Test
+    fun `migration_1_6_runs_all - a version 1 exception reaches version 6 with ads and trackers only`() =
+        runBlocking {
+            createVersion1()
+
+            val database = AppDatabase.build(context).also { db = it }
+
+            assertEquals(
+                setOf(FilterCategory.ADS, FilterCategory.TRACKERS),
+                database
+                    .allowedDomains()
+                    .all()
+                    .first()
+                    .single()
+                    .categories,
+            )
+            assertEquals(EntryHashesUsage(0, 0), database.fileEntryHashes().usage())
+            assertEquals(6, database.openHelper.readableDatabase.version)
         }
 }

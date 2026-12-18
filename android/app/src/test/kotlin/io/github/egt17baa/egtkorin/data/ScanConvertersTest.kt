@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.data
 
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +22,22 @@ class ScanConvertersTest {
         for (json in listOf("", "[", "{}", "nope")) {
             assertEquals(json, emptyList<String>(), converters.jsonToStrings(json))
         }
+    }
+
+    /**
+     * Lane D step 0: an exception's categories. Read never throws and never widens: a corrupt cell lets nothing
+     * through, a name this version does not know is dropped (a newer version's category is not granted here).
+     */
+    @Test
+    fun `categories_roundtrip_and_never_widen - corrupt reads as none, unknown names are dropped`() {
+        val all = FilterCategory.entries.toSet()
+        assertEquals(all, converters.jsonToCategories(converters.categoriesToJson(all)))
+        val adsAndTrackers = setOf(FilterCategory.TRACKERS, FilterCategory.ADS)
+        assertEquals("[\"ADS\",\"TRACKERS\"]", converters.categoriesToJson(adsAndTrackers))
+        for (json in listOf("", "[", "{}", "nope", "[1]", "[\"ads\"]")) {
+            assertEquals(json, emptySet<FilterCategory>(), converters.jsonToCategories(json))
+        }
+        assertEquals(setOf(FilterCategory.MALWARE), converters.jsonToCategories("[\"MALWARE\",\"FUTURE\"]"))
     }
 
     @Test
