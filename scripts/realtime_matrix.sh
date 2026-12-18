@@ -234,6 +234,18 @@ else
   fi
 fi
 
+# Decisions-7 §24.3 (measurement only, never fails): does shared storage accept a file name that is not UTF-8? The
+# shell writes one in Download (bytes 0xFF 0xFE in the name), lists it back and removes it at once, after every row,
+# so that no row's watch meets it. The answer goes in the risk register.
+nonutf8="$(adb shell 'n="/sdcard/Download/egtkorin-nonutf8-$(printf "\377\376").txt"
+  if (echo x > "$n") 2> /dev/null; then
+    echo "accepted, listed=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"
+  else
+    echo "refused: $( (echo x > "$n") 2>&1 | head -n 1)"
+  fi
+  rm -f /sdcard/Download/egtkorin-nonutf8-* 2> /dev/null' 2>&1 | tr -d '\r' || true)"
+echo "non-UTF-8 file name in Download on API $sdk: ${nonutf8:-no answer}" | tee -a "$log"
+
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
   | grep -oE 'RealtimeMatrixTest row=.*' || true; } >> "$rows_file"
