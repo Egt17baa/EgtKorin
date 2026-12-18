@@ -54,8 +54,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   create, when the watch first looks at an open file.
  * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS], then
  *   quarantined, or detected and alerted (§33.5); it fails here otherwise.
- * - `self_look` (§25.5.2): the other app reads its own EICAR file's attributes once before writing it; logs EgtKorin's
- *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
+ * - `self_look` (§25.5.2, §33.2): the other app reads its own EICAR file's attributes once before writing it, again
+ *   until one file reads size 0 after its close; logs EgtKorin's row, MediaStore's row and whether a MediaStore
+ *   descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
  * - Review I-4, other ways of writing, judged by the same oracle: `burst_media` and `burst_download` (T1 by
  *   MediaStore's stream and by DownloadManager; `burst_pending` by MediaStore with IS_PENDING, re-review m-C),
@@ -384,11 +385,21 @@ class LookOracleTest {
             .activeNotifications
             .any { it.notification.channelId == FileAlerts.CHANNEL }
 
+    /**
+     * §25.5.2 as director decisions-7 §33.2 rules it: the other app writes EICAR files, each read by itself once
+     * between its create and its write, until one reads size 0 through the mount after its close (at most
+     * [SELF_LOOK_TRIES]); then EgtKorin's row of that file, MediaStore's row, and what MediaStore's descriptor gives
+     * here (the script adds what the shell, another process, reads).
+     */
     @Test
     fun self_look() =
         case("self_look") { relative ->
-            val file = "$relative/self-look.com"
-            call("self_look", file)
+            val tried = call("self_look", relative) { putInt("tries", SELF_LOOK_TRIES) }
+            val file = "$relative/${tried.getString("name")}"
+            log(
+                "rt8 look self_look tries=${tried.getInt("tries")} stuck=${yesNo(tried.getBoolean("stuck"))} " +
+                    "stat_size=${tried.getLong("statSize")} file=$file",
+            )
             SystemClock.sleep(SELF_LOOK_WAIT_MS)
             val path = File(storage, file).path
             val row = runBlocking { graph.db.fileScans().get(path) }
@@ -774,6 +785,9 @@ class LookOracleTest {
         const val T3_OUTCOME_MS = 120_000L
 
         const val SELF_LOOK_WAIT_MS = 60_000L
+
+        /** §33.2: at most this many files until one is stuck by its own writer's look. */
+        const val SELF_LOOK_TRIES = 2_000
         const val ISDIR_WAIT_MS = 1_000L
         const val OVERDUE_START_MS = 300_000L
         const val OVERDUE_IDLE_MS = 46 * 60_000L

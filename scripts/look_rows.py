@@ -142,6 +142,11 @@ def _moved(text, rid, case, judged):
 
 
 def _self_look(text):
+    # Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck.
+    tried = _lines(text, "rt8 look self_look tries=")
+    if not tried or _field("stuck", tried[-1]) != "yes":
+        return False, (f"R-107 untested: no file stuck by its own writer's look (tries="
+                       f"{_field('tries', tried[-1]) if tried else 'none'})")
     reads = [_field("shell_read_eicar", ln) for ln in _lines(text, "rt8 look self_look shell_read_")]
     held = [_field("held", ln) for ln in _lines(text, "rt8 look self_look ") if _field("held", ln)]
     if reads and reads[-1] == "yes" and not (held and held[-1] == "yes"):

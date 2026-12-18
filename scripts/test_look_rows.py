@@ -34,6 +34,7 @@ def all_green():
         lines.append(f"look case={case} config={config} {GREEN}")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
+    lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
     lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -153,6 +154,18 @@ class MovedFileTest(unittest.TestCase):
     def test_self_look_gone_but_not_held_fails(self):
         text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=no media_uri=null\n")
         self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+    def test_self_look_untested_until_a_file_is_stuck_by_its_own_look(self):
+        """Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck (its stat after
+        the close reads 0); none in the tries, or no tries line, is no test of it."""
+        tried = "rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com"
+        none = "rt8 look self_look tries=2000 stuck=no stat_size=68 file=Download/x/self-look-1999.com"
+        r = verdicts(all_green().replace(tried, none))["self-look"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("R-107 untested", r.reason)
+        self.assertIn("tries=2000", r.reason)
+        self.assertEqual("fail", verdicts(all_green().replace(tried + "\n", ""))["self-look"].result)
+        self.assertEqual("pass", verdicts(all_green())["self-look"].result)
 
     def test_a_burst_folder_found_empty_never_passes(self):
         text = self.gone("burst", "rt8 look self_look held=yes\nrt8 look t3 held=yes\n")

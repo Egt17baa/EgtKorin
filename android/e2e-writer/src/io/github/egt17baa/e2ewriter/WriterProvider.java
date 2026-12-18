@@ -49,15 +49,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg: path)
- * and {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
- * extra {@code count}; answers {@code looked}).
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg:
+ * folder; extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
+ * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
+ * {@code looked}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
     /** How long the positive control's looker may still read the burst's last names after it ends. */
     private static final long LOOKER_DRAIN_MS = 2_000L;
     private static final long SELF_LOOK_PAUSE_MS = 50L;
+    /** Director decisions-7 §33.2: the most files {@code self_look} writes until one is stuck by its own look. */
+    private static final int MAX_SELF_LOOK_TRIES = 2_000;
     /**
      * Director decisions-7 §33.2: the positive control's looker writes each name's events here (this app's files),
      * read by the host as root, so the oracle tells a stuck file that showed MODIFY from one that did not.
@@ -148,7 +151,7 @@ public final class WriterProvider extends ContentProvider {
                 release(file(arg));
                 break;
             case "self_look":
-                selfLook(file(arg));
+                selfLook(file(arg), in.getInt("tries", 1), out);
                 break;
             case "media_row":
                 mediaRow(file(arg), out);
@@ -471,21 +474,41 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §25.5.2: EICAR into [file], this app reading its own file's attributes once between creating it and writing it.
-     * Measured by the host and EgtKorin: the row, MediaStore's row, and the size through the mount against the lower
-     * file system's.
+     * §25.5.2, as director decisions-7 §33.2 rules it: EICAR into {@code self-look-<i>.com} in [dir], this app reading
+     * its own file's attributes once between creating it and writing it, then, closed, its size once more through the
+     * mount. Repeated, at most [tries] times, until that size reads 0 (the file stuck by its own writer's look): that
+     * file is kept; every other one is deleted at once. Answers {@code name}, {@code tries} and {@code stuck}. Measured
+     * by the host and EgtKorin: the row, MediaStore's row, what another process reads.
      */
-    private static void selfLook(File file) throws IOException {
-        mkdirs(file.getParentFile());
-        try (FileOutputStream stream = new FileOutputStream(file)) {
-            try {
-                Os.stat(file.getPath());
-            } catch (ErrnoException e) {
-                throw new IOException("stat: " + e.errno);
+    private static void selfLook(File dir, int tries, Bundle out) throws IOException {
+        if (tries < 1 || tries > MAX_SELF_LOOK_TRIES) throw new IllegalArgumentException("tries: " + tries);
+        mkdirs(dir);
+        for (int i = 0; i < tries; i++) {
+            File file = new File(dir, "self-look-" + i + ".com");
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                stat(file);
+                SystemClock.sleep(SELF_LOOK_PAUSE_MS);
+                stream.write(eicar());
+                stream.getFD().sync();
             }
-            SystemClock.sleep(SELF_LOOK_PAUSE_MS);
-            stream.write(eicar());
-            stream.getFD().sync();
+            long size = stat(file).st_size;
+            boolean stuck = size == 0;
+            if (stuck || i == tries - 1) {
+                out.putString("name", file.getName());
+                out.putInt("tries", i + 1);
+                out.putBoolean("stuck", stuck);
+                out.putLong("statSize", size);
+                return;
+            }
+            if (!file.delete()) throw new IOException("not deleted: " + file);
+        }
+    }
+
+    private static android.system.StructStat stat(File file) throws IOException {
+        try {
+            return Os.stat(file.getPath());
+        } catch (ErrnoException e) {
+            throw new IOException("stat: " + e.errno);
         }
     }
 
