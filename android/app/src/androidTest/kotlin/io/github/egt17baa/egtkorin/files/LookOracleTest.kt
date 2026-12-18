@@ -588,16 +588,20 @@ class LookOracleTest {
         val start = SystemClock.elapsedRealtime()
         var last = ""
         var lastStamp: CheckStamp? = null
+        var seenStart = false
 
         fun observe(phase: String) {
             val files = state.value.files
-            // R-115 (decisions-7 §38.1): each 15-minute check that ran, on the device's monotonic clock, so the script
-            // can judge the card's overdue line against it.
+            // R-115 (decisions-7 §38.1): each 15-minute check, on the device's monotonic clock, so the script can judge
+            // the card against it. The stamp held when the observation starts ran before it (`check_before`, review
+            // m-1): only a stamp that changed during the observation is a check that ran in it (`check_ran`).
             val stamp = files.periodicStamp
             if (stamp != null && stamp != lastStamp) {
-                log("rt8 look overdue check_ran stamp_el_ms=${stamp.elapsedMs} boot=${stamp.boot}")
+                val at = "stamp_el_ms=${stamp.elapsedMs} boot=${stamp.boot}"
+                log(if (seenStart) "rt8 look overdue check_ran $at" else "rt8 look overdue check_before $at")
             }
             lastStamp = stamp
+            seenStart = true
             val notes =
                 context
                     .getSystemService(android.app.NotificationManager::class.java)

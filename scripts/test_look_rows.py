@@ -781,6 +781,27 @@ class OverdueJobTest(unittest.TestCase):
         self.assertEqual(1, untimed.returncode, untimed.stdout)
         self.assertIn("unjudged: ", untimed.stdout)
 
+    def test_only_a_check_from_before_the_observation_is_unjudged_and_fails(self):
+        """Review m-1 of R-115: the stamp the card already holds when the observation starts is a check from before it
+        (`check_before`), not one that ran during it; with only that, nothing was judged, and the job fails."""
+        head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+        tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        before = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_before stamp_el_ms=956000 boot=3\n" + tail)
+        self.assertEqual(1, before.returncode, before.stdout)
+        self.assertIn("no 15-minute check was seen", before.stdout)
+
+    def test_the_device_test_logs_the_stamp_held_at_the_start_as_a_check_before(self):
+        """Review m-1 of R-115: LookOracleTest#overdue logs the stamp held when the observation starts as
+        `check_before`, and `check_ran` only for a stamp that changed during the observation."""
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
+                / "egtkorin" / "files" / "LookOracleTest.kt").read_text(encoding="utf-8")
+        body = test[test.index("fun overdue()"):test.index("private fun firstPass(")]
+        self.assertIn('"rt8 look overdue check_before $at"', body)
+        self.assertIn('"rt8 look overdue check_ran $at"', body)
+        self.assertIn('val at = "stamp_el_ms=${stamp.elapsedMs}', body)
+        self.assertIn("var seenStart = false", body)
+
     def test_the_card_overdue_within_a_minute_after_a_check_that_ran_fails_the_job(self):
         """Director decisions-7 §38.1 (R-115): in 1ea358e the card read «atrasada» 6 s after every 15-minute check
         and the job passed. The observation stays, and the job fails when the card reads overdue within a minute
