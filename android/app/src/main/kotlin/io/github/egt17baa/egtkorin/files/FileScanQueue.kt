@@ -138,6 +138,11 @@ class FileScanQueue(
      * is under, as the full scan's forgetting does (re-review-3 m-1). Under none: its own folder only.
      */
     private val roots: () -> List<File> = { emptyList() },
+    /**
+     * Director decisions-7 §33.2 (detection (b) step 1): whether a `MODIFY` was heard on a path ([LookGate.written]);
+     * one whose read finds 0 bytes is a contradiction, never «complete». The process's gate, which the watch tells.
+     */
+    private val written: (String) -> Boolean = LookGate.process::written,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -673,6 +678,35 @@ class FileScanQueue(
     private suspend fun kept(row: FileScanResultEntity): List<String>? =
         row.sha256?.let { rows.entriesOf(row.path, it) }?.map(EntryHashes::hex)
 
+    /** [written], contained: a failing read of the gate is «not heard», the normal read. */
+    @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
+    private fun heardWritten(path: String): Boolean =
+        try {
+            written(path)
+        } catch (e: RuntimeException) {
+            safeLog("file scan: the look gate could not be read", e)
+            false
+        }
+
+    /**
+     * Director decisions-7 §33.2 (detection (b) step 1): a `MODIFY` was heard on [path] and this read found 0 bytes. A
+     * contradiction (a writer that wrote, a read that saw nothing): never «complete». It ends as §19.1's failure row
+     * ([storeNotRead]: no hash, `unreadable`, retried within the short-read bounds), and a later read with bytes
+     * settles it; a file truncated to empty gets the same row (bad news that may be wrong, which is allowed). An older
+     * row with bad news is kept as it is, as in [notOpened].
+     */
+    private suspend fun readEmptyAfterModify(
+        pass: Pass,
+        path: String,
+        previous: FileScanResultEntity?,
+    ): Outcome {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 scan modify-read-empty path=$path")
+        val stored = results.get(path)
+        if (listOfNotNull(previous, stored).any { it.verdict.badNews() }) return Outcome.UNOPENED
+        storeNotRead(pass, path, stored)
+        return Outcome.WRITTEN
+    }
+
     /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
     private suspend fun storeNotRead(
         pass: Pass,
@@ -731,6 +765,9 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        // §33.2: a MODIFY heard and 0 bytes read: never «complete».
+        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
+        if (contradiction) return readEmptyAfterModify(pass, path, previous)
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
         val another = FileIdentities.anotherFile(previous, file.identity)
