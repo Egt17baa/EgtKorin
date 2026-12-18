@@ -348,6 +348,27 @@ class WatchLossTest {
     private val listedAt = mutableListOf<Long>()
     private var now: () -> Long = { 0L }
 
+    /**
+     * Rereview m-1 (review m-5): a loss raised while the watch starts (here from the observer factory, inside
+     * `watcher.start()`) joins the start's own recovery loop: one pass, never a second loop.
+     */
+    @Test
+    fun a_loss_during_start_joins_the_start_loop() =
+        runTest {
+            lossWhileWatching = true
+            host = started()
+            advanceTimeBy(60_000)
+            runCurrent()
+
+            assertFalse("the loss was raised", lossWhileWatching)
+            assertEquals("passes", 1, pass)
+            assertTrue("«Tiempo real» after it: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
+
+    /** The next watch the factory makes raises a loss first (once). */
+    private var lossWhileWatching = false
+
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()
 
@@ -421,6 +442,10 @@ class WatchLossTest {
             parent = scope,
             observerFactory = { dir, onEvent ->
                 observers[dir] = onEvent
+                if (lossWhileWatching) {
+                    lossWhileWatching = false
+                    host.loss(FileWatchHost.CAUSE_WATCHER)
+                }
                 Stoppable {}
             },
             stamp = { f -> if (unreadableOnce.remove(f)) null else stamp(f) },
