@@ -605,7 +605,10 @@ class RealtimeMatrixTest {
          */
         fun arrive(action: () -> List<File>): List<File> {
             val before = claimNow()
-            assertTrue("«Tiempo real» shown before the arrival: $before", before.shown)
+            // Director decisions-7 §33.7 (rows 1 and 3b on 34 in ff1f9fd): every input of the claim, logged.
+            val inputs = claimInputs()
+            E2e.log("rt8 claim before_arrival shown=${before.shown} $inputs")
+            assertTrue("«Tiempo real» shown before the arrival: $before ($inputs)", before.shown)
             val log = recordClaims()
             val start = System.currentTimeMillis()
             val files = action()
@@ -732,6 +735,19 @@ class RealtimeMatrixTest {
     }
 
     private fun claimNow(): Claim = Claim.of(home().value.files)
+
+    /** Every input of [Claim.of] as the Files tab's state has it now, and the coverage (director decisions-7 §33.7). */
+    private fun claimInputs(): String {
+        val f = home().value.files
+        val text = runCatching { context.resources.getResourceEntryName(watchText(f)) }.getOrElse { "?" }
+        return "enabled=${f.enabled} unreadable=${f.unreadable} access_unknown=${f.accessUnknown} " +
+            "access=${f.access} delayed=${f.watchDelayed} watch_text=$text mode=${f.watch} queued=${f.queued} " +
+            "overdue=${f.periodicOverdue} gap=${f.gap} " +
+            graph.fileWatch.coverage.value.let { c ->
+                "cov_complete=${c.complete} behind=${c.behind} unlisted=${c.unlisted} stale=${c.stale} " +
+                    "watched=${c.watched.size} over=${c.overflow.size} missing=${c.missing.size}"
+            }
+    }
 
     private fun awaitClaim(
         shown: Boolean,
