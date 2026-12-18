@@ -415,7 +415,10 @@ class FilesSources(
     val canPost: () -> Boolean = { false },
     /** When the 15-minute check last ran to its end (audit C-4). */
     val periodicLast: Flow<CheckStamp?> = flowOf(null),
-    /** The clocks, read again every minute, so that ages grow while nothing else changes. */
+    /**
+     * The clocks, read again every minute, so that ages grow while nothing else changes. Cold: each collection reads
+     * the clocks at once (R-115: a new stamp collects it again, so it is never judged against an older read).
+     */
     val clock: Flow<ClockNow?> = flowOf(null),
     /** The analyzer's version now (a native call, never on the main thread); null or a failure: unknown. */
     val analyzerVersion: Flow<Int?> = flowOf(null),
@@ -481,12 +484,7 @@ fun filesModule(
                     state.update { it.copy(fullRunning = false) }
                 }.collect { running -> state.update { it.copy(fullRunning = running) } }
         }
-        launch {
-            // An unreadable record or clock is unknown: every age is overdue (audit K-3).
-            combine(sources.periodicLast, sources.clock, ::Pair)
-                .catch { emit(null to null) }
-                .collect { (stamp, now) -> state.update { it.copy(periodicStamp = stamp, clock = now) } }
-        }
+        launch { followAges(sources, state) }
         launch {
             sources.analyzerUnstable
                 .catch { emit(false) }
