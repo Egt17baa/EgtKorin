@@ -147,18 +147,23 @@ class LookRecoveryTest {
             assertTrue(offered.isEmpty())
         }
 
-    /** §31.1, §33.1: moved in since its CREATE, a zero-byte file read by a recovery is a normal row, offered. */
+    /**
+     * §31.1, §36.2: moved in since its CREATE (a MOVED_TO reaches the gate), the file is offered by a recovery and is
+     * «may have been written»: its zero-byte read is §19.1's failure row (ModifyReadsEmptyTest), no longer a normal
+     * row.
+     */
     @Test
-    fun a_move_in_then_a_recovery_reads_zero_is_a_normal_row() =
+    fun a_move_in_is_offered_by_a_recovery_and_may_have_been_written() =
         runTest {
             val f = File(download, "done.pdf").apply { createNewFile() }
             val looks = gate()
             looks.event(f.path, LookGate.Seen.CREATED)
-            looks.event(f.path, LookGate.Seen.ENDED)
+            looks.event(f.path, LookGate.Seen.MOVED_IN)
 
             recovery(looks).run()
 
             assertEquals(listOf(f.path), offered)
+            assertTrue(looks.mayHaveBeenWritten(f.path, null))
         }
 
     @Test

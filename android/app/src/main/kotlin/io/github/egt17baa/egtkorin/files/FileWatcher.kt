@@ -741,13 +741,17 @@ class FileWatcher(
             }
         }
 
-    /** What [mask] tells the gate of a file (director decisions-7 §31.1, §33.1). */
+    /**
+     * What [mask] tells the gate of a file (director decisions-7 §31.1, §33.1). §36.2: a file moved in may have been
+     * written, whatever came before; a DELETE or MOVED_FROM ends a name.
+     */
     private fun seen(
         mask: Int,
         isDir: Boolean,
     ): LookGate.Seen =
         when {
             isDir -> LookGate.Seen.OTHER
+            mask and FileObserver.MOVED_TO != 0 -> LookGate.Seen.MOVED_IN
             mask and ENDS_OPEN != 0 -> LookGate.Seen.ENDED
             mask and FileObserver.CREATE != 0 -> LookGate.Seen.CREATED
             mask and FileObserver.MODIFY != 0 -> LookGate.Seen.MODIFIED

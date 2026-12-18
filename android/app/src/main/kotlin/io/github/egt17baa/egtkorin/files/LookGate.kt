@@ -32,10 +32,11 @@ import java.io.File
  *   [gapUnder]): no walk or recovery that is not periodic looks it up, the watch reads behind while one exists
  *   ([anyUnvouched]), and it is settled by an event on it or by one look of the 15-minute check ([settle]); a name a
  *   listing finds gone is forgotten ([listed]);
- * - a `MODIFY` heard is never forgotten by a gap (§35.3: a gap cannot un-write a file): only a heard `DELETE`,
- *   `MOVED_FROM` or `MOVED_TO` on the name, or a listing that finds it gone, clears it; a name pushed out past the
- *   bound leaves the span its file last changed in, so a look that reads it empty is never «complete»
- *   ([mayHaveBeenWritten]);
+ * - a `MODIFY` heard is never forgotten by a gap (§35.3: a gap cannot un-write a file): only a heard `DELETE` or
+ *   `MOVED_FROM` on the name, or a listing that finds it gone, clears it; a heard `MOVED_TO` makes its name «may
+ *   have been written» whatever came before (§36.2: a rename moves the fact, it does not end it; no pairing); a name
+ *   pushed out past the bound leaves the span its file last changed in, so a look that reads it empty is never
+ *   «complete» ([mayHaveBeenWritten]);
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
  *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
@@ -96,6 +97,16 @@ class LookGate(
 
     /** How many names were pushed out of [written] (each traced). Guarded by [opened]. */
     private var writtenOut = 0
+
+    /**
+     * §36.2: the names a heard `MOVED_TO` brought a file to, with when, oldest first, at most [MAX_NAMES]: «may have
+     * been written», whatever came before. Ended by a heard `DELETE` or `MOVED_FROM` of that name, or a listing that
+     * finds it gone. Guarded by [opened].
+     */
+    private val moved = LinkedHashMap<String, Heard>()
+
+    /** How many names were pushed out of [moved] (each traced). Guarded by [opened]. */
+    private var movedOut = 0
 
     /**
      * §35.3: the spans of wall time (ms, from and to, sorted and apart, at most [MAX_SPANS]) in which the names pushed
@@ -170,6 +181,7 @@ class LookGate(
                 Seen.CREATED -> created(path)
                 Seen.MODIFIED -> modified(path)
                 Seen.ENDED -> ended(path)
+                Seen.MOVED_IN -> movedIn(path)
                 Seen.CLOSED -> closed(path)
                 Seen.OTHER -> Unit
             }
@@ -246,8 +258,28 @@ class LookGate(
     private fun ended(path: String) {
         opened.remove(path)
         written.remove(path)
+        moved.remove(path)
         bare.remove(path)
         unvouched.remove(path)
+    }
+
+    // Under the lock of [opened]: a MOVED_TO (§36.2). The name now holds a file that may have been written: marked,
+    // whatever came before; it ends «unwritten», and no quiet wait or other `written` behaviour comes of it.
+    private fun movedIn(path: String) {
+        opened.remove(path)
+        bare.remove(path)
+        unvouched.remove(path)
+        written.remove(path)
+        moved.remove(path)
+        moved[path] = Heard(elapsedMs(), wallMs())
+        while (moved.size > MAX_NAMES) {
+            val oldest = moved.keys.first()
+            val gone = moved.remove(oldest)
+            movedOut++
+            // Pushed out by the cap: kept as an evicted written name (§36.2, §36.3).
+            if (gone != null) evict(gone.wallMs - xMs, gone.wallMs)
+            if (TestHooks.TRACING) TestHooks.trace("rt8 gate moved evicted total=$movedOut path=$oldest")
+        }
     }
 
     // Under the lock of [opened]: a close (§35.1) ends «unwritten»; one with no MODIFY is remembered until its read.
@@ -306,7 +338,7 @@ class LookGate(
     ): Boolean =
         synchronized(opened) {
             when {
-                path in written -> true
+                path in written || path in moved -> true
                 evicted.isEmpty() || path in opened -> false
                 mtimeMs == null -> true
                 else -> evicted.any { mtimeMs in it[0]..it[1] }
@@ -402,6 +434,7 @@ class LookGate(
         synchronized(opened) {
             opened.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             written.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
+            moved.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             bare.entries.removeAll { gone(it.key) && it.value < sinceMs }
             unvouched.entries.removeAll { gone(it.key) && it.value < sinceMs }
         }
@@ -439,8 +472,14 @@ class LookGate(
         /** A file's `CLOSE_WRITE`: it is looked at after the debounce, and is no longer «unwritten» (§35.1). */
         CLOSED,
 
-        /** `MOVED_TO`, `DELETE` or `MOVED_FROM`: the name no longer names the file the gate knew of. */
+        /** `DELETE` or `MOVED_FROM`: the name no longer names the file the gate knew of. */
         ENDED,
+
+        /**
+         * `MOVED_TO` (§36.2): another file now has the name; it may have been written, whatever came before (a rename
+         * moves the fact). Looked at after the debounce as any close (§35.1).
+         */
+        MOVED_IN,
 
         /** A folder's event, or one that says nothing of it. */
         OTHER,

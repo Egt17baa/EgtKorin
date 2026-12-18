@@ -327,6 +327,77 @@ class ModifyReadsEmptyTest {
         assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
     }
 
+    // ---- §36.2 (re-review I-2): a file that arrives by a move «may have been written»; no pairing ----
+
+    /** A watcher of `Download` on a gate of the test's own; the folder's observer and the gate. */
+    private fun watched(): Triple<File, (Int, String?) -> Unit, LookGate> {
+        val download = File(root, "Download").apply { mkdirs() }
+        val g = gate()
+        val observers = mutableMapOf<File, (Int, String?) -> Unit>()
+        watcher(download, g, observers).start()
+        return Triple(download, observers.getValue(download), g)
+    }
+
+    @Test
+    fun a_modify_then_a_rename_then_a_zero_byte_read_of_the_new_name_is_a_failure_row() {
+        val (download, on, g) = watched()
+        val b = File(download, "a.apk").apply { createNewFile() }
+        on(FileObserver.CREATE, "a.part")
+        on(FileObserver.MODIFY, "a.part")
+        on(FileObserver.MOVED_FROM, "a.part")
+        on(FileObserver.MOVED_TO, b.name)
+
+        scanWith(g, b)
+
+        assertFailedRow(b)
+    }
+
+    /** The IS_PENDING shape (facts run 50299719437): CREATE, CLOSE_WRITE, MOVED_FROM on `.pending-…`, MOVED_TO. */
+    @Test
+    fun a_pending_item_published_then_read_empty_is_a_failure_row() {
+        val (download, on, g) = watched()
+        val published = File(download, "pm-00001.txt").apply { createNewFile() }
+        val pending = ".pending-1734567890-pm-00001.txt"
+        on(FileObserver.CREATE, pending)
+        on(FileObserver.CLOSE_WRITE, pending)
+        on(FileObserver.MOVED_FROM, pending)
+        on(FileObserver.MOVED_TO, published.name)
+
+        scanWith(g, published)
+
+        assertFailedRow(published)
+    }
+
+    @Test
+    fun a_move_in_with_no_move_out_heard_read_empty_is_a_failure_row() {
+        val (download, on, g) = watched()
+        val f = File(download, "from-elsewhere.bin").apply { createNewFile() }
+        on(FileObserver.MOVED_TO, f.name)
+
+        scanWith(g, f)
+
+        assertFailedRow(f)
+    }
+
+    @Test
+    fun a_moved_in_file_read_with_bytes_is_normal_and_a_delete_then_an_empty_new_file_is_complete() {
+        val (download, on, g) = watched()
+        val f = File(download, "doc.pdf").apply { writeText("payload") }
+        on(FileObserver.MOVED_TO, f.name)
+        scanWith(g, f)
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+
+        f.delete()
+        on(FileObserver.DELETE, f.name)
+        f.createNewFile()
+        on(FileObserver.CREATE, f.name)
+        on(FileObserver.CLOSE_WRITE, f.name)
+        scanWith(g, f)
+
+        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertEquals(0L, results.rows.value.getValue(f.path).size)
+    }
+
     /** Review I-2 (Q0): a gate that cannot be read is «may have been written»: a zero-byte read is never complete. */
     @Test
     fun a_gate_that_cannot_be_read_never_lets_a_zero_byte_read_end_complete() {

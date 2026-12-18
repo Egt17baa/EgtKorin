@@ -264,7 +264,15 @@ las recuperaciones, ni la comprobación de cada 15 minutos. La pasada completa s
 pasada; esa mirada puede dejarlo atascado a 0 bytes si la app que lo escribe lo hace después (R-106). Va con los
 demás límites al titular en el cierre.
 
+**Límite declarado (RT-L3, archivos vacíos que llegan por un movimiento):** un `MOVED_TO` oído marca el nombre de
+destino como «puede estar escrito», venga de donde venga (decisiones-7 §36.2: un renombrado mueve el hecho, no lo
+acaba; no se emparejan origen y destino por orden de entrega). Un archivo vacío que llegó por un renombrado o un
+movimiento (una descarga de 0 bytes, por ejemplo) recibe la fila de fallo de §19.1 cuando se lee vacío, hasta que
+una lectura encuentre bytes, o se oiga un `DELETE` o un `MOVED_FROM` de ese nombre. Es la misma clase que «truncado
+a vacío» (§33.2): una mala noticia que puede ser falsa. Va con los demás límites al titular en el cierre.
+
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos, o solo la pasada completa si el archivo nunca se cerró | decisiones-7 §33.1.5, §35.1 | titular: en el cierre del 5b, con los demás límites |
 | RT-L2 | Límite declarado — `files/LookGate.kt` (`mayLookAgain`) y `files/FullScanWalker.kt`: un nombre «sin escribir» solo lo mira la pasada completa semanal o manual, una vez por pasada | decisiones-7 §35.1 (m-4) | titular: en el cierre del 5b, con los demás límites |
+| RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |

@@ -63,7 +63,7 @@ class LookGateTest {
         assertFalse(g.mayLookAgain(f, periodic = true))
         // §35.1: a close ends «unwritten», MODIFY heard or not; so does a move onto the name.
         g.event(f, LookGate.Seen.CLOSED)
-        g.event(moved, LookGate.Seen.ENDED)
+        g.event(moved, LookGate.Seen.MOVED_IN)
         assertFalse(g.unwritten(f))
         assertTrue(g.mayLookAgain(f, periodic = false))
         assertTrue(g.mayLookAgain(moved, periodic = false))
