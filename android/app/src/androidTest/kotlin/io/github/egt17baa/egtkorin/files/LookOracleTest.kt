@@ -81,8 +81,7 @@ class LookOracleTest {
     @Test
     fun burst() =
         case("burst") { relative ->
-            val dir = File(storage, relative)
-            val looker = Looker(dir).also { it.startWatching() }
+            val looker = looker(relative)
             try {
                 val ms = call("burst", relative) { putInt("count", BURST) }.getLong("ms")
                 log("rt8 look burst_written ms=$ms")
@@ -96,8 +95,7 @@ class LookOracleTest {
     @Test
     fun writers() =
         case("writers") { relative ->
-            val dir = File(storage, relative)
-            val looker = Looker(dir).also { it.startWatching() }
+            val looker = looker(relative)
             try {
                 call("writes", relative) {
                     putLongArray("pausesMs", PAUSES)
@@ -374,6 +372,16 @@ class LookOracleTest {
             },
         )
         log("rt8 look dumped rows=${rows.size} events=${looker.kinds.size}")
+    }
+
+    /**
+     * The test looker on [relative], made first: inotify cannot watch a folder that does not exist yet, so a looker
+     * started before the writer made the folder heard nothing (its events.txt was empty). The writer's own `mkdirs`
+     * then finds it made; the burst follows at once, as before.
+     */
+    private fun looker(relative: String): Looker {
+        call("mkdirs", relative)
+        return Looker(File(storage, relative)).also { it.startWatching() }
     }
 
     /** CREATE, MODIFY and CLOSE_WRITE of a folder's files, in order, by name; it never looks a file up (§25.5.1). */
