@@ -429,7 +429,9 @@ class PublishTests(unittest.TestCase):
         self.assertIn(("download", aid), api.calls)
         self.assertNotIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
 
-    def test_unreadable_existing_asset_is_replaced(self):
+    def test_unreadable_existing_asset_fails_the_run_and_is_never_deleted(self):
+        # rereview-trk-2 m-2: with stable names the live manifest may name this very file; a transient download
+        # error must not delete it (and then leave the live manifest naming a missing file if the upload fails).
         class A(FakeApi):
             def download_asset(self, aid):
                 if any(a["id"] == aid and a["name"].endswith(".kfl") for a in self.assets):
@@ -437,8 +439,12 @@ class PublishTests(unittest.TestCase):
                 return super().download_asset(aid)
 
         api = A({"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
-        self.assertEqual(self.go(api)[0], 0)
-        self.assertIn(("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), api.calls)
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot check", err)
+        self.assertNotIn(("delete", "ads-aaaaaaaaaaaaaaaa.kfl"), api.ops())
+        self.assertEqual(api.store["ads-aaaaaaaaaaaaaaaa.kfl"], b"AAA")
+        self.assertNotIn(("upload", "manifest.json"), api.ops())
 
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")

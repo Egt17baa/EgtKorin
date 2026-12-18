@@ -385,13 +385,14 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
 
     def intact(a, data):
         """An uploaded asset of the right size whose bytes hash to `data`'s sha256 (audit M2: never name and size
-        alone). An asset that cannot be downloaded is not intact (it is replaced)."""
+        alone). An uploaded asset of the right size that cannot be downloaded fails the run (rereview-trk-2 m-2):
+        the live manifest may name it, so it is never deleted on a transient error."""
         if a.get("state") != "uploaded" or a.get("size") != len(data):
             return False
         try:
             return hashlib.sha256(api.download_asset(a["id"])).digest() == hashlib.sha256(data).digest()
         except PublishError:
-            return False
+            raise PublishError("%s: cannot check the published asset; nothing of it deleted" % a.get("name"))
 
     def upload(name, data):
         out("%supload %s" % (verb, name))
