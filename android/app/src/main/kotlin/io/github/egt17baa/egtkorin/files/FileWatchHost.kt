@@ -303,6 +303,11 @@ class FileWatchHost(
             isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
             /** A listed entry's type by one `lstat` (§26.6); the tests' model records each one too. */
             typeOf: (File) -> EntryType = FileStamps::entry,
+            /**
+             * R-111 (§30.2.2): the inodes the process's inotify descriptors watch ([InotifyProbe.processInodes]), the
+             * walks' cross-check; used only with [fileObserver] (no observer, nothing to check).
+             */
+            kernelWatches: (() -> Set<Long>?)? = null,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -335,6 +340,7 @@ class FileWatchHost(
                     onDeleted = debouncer::deleted,
                     isFolder = isFolder,
                     typeOf = typeOf,
+                    kernelWatches = kernelWatches.takeIf { fileObserver },
                     later = { ms, block ->
                         scope.launch {
                             delay(ms)

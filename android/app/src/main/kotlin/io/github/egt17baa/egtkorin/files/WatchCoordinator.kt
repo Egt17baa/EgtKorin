@@ -321,6 +321,8 @@ class WatchCoordinator(
             if (!coverageState.value.complete) run?.let { contained("watch refresh") { it.refresh() } }
             return
         }
+        // R-111 (director decisions-7 §33.3): the old run's observers are stopped before the new run creates any. The
+        // platform shares one inotify descriptor per process; in the other order every folder would go deaf at once.
         stopRun()
         val next = holder?.let { contained("watch start") { newRun() } }
         val covered = next?.let { contained("watch start") { it.start() } }

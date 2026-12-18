@@ -19,6 +19,11 @@ import kotlin.random.Random
  * with refreshes, watches that fail to start, folders made before a watch is registered (no event, review NR-1), and
  * changes made while a watch is starting: whenever the watch reads
  * complete, no folder within the watched depth is unwatched.
+ *
+ * R-111 (director decisions-7 §30.2.2, §33.3): the fake inotify behaves as the platform's `FileObserver` measured in
+ * facts run ff1f9fd ([PlatformObservers]: the newest observer of a folder takes delivery; a stop of any ends the
+ * folder's kernel watch), a walk may run while a watch starts (two adds of one folder close together), and at every
+ * step every folder the watch holds has a live kernel watch whose owner is the observer it holds.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -33,7 +38,9 @@ class FileWatcherPropertyTest {
         val rnd = Random(seed)
         val root: File = tmp.newFolder("s$seed", "Download")
         val outside: File = tmp.newFolder("s$seed", "elsewhere")
-        val observers = HashMap<File, (Int, String?) -> Unit>()
+        /** Each folder's inode as the fake kernel last knew it (a folder gone or moved is still told by it). */
+        val lastKey = HashMap<File, Long>()
+        val platform = PlatformObservers { d -> PlatformObservers.inodeOf(d) ?: lastKey[d] }
         val later = ArrayDeque<() -> Unit>()
         var names = 0
         var nested = false
@@ -48,6 +55,8 @@ class FileWatcherPropertyTest {
                 maxDirs = MAX_DIRS,
                 maxOverflow = MAX_OVERFLOW,
                 looks = quietLooks(),
+                claims = WatchClaims(),
+                kernelWatches = platform::kernelInodes,
             )
 
         private fun observe(
@@ -60,18 +69,17 @@ class FileWatcherPropertyTest {
                 File(dir, name).mkdir()
                 log += "silent $dir/$name"
             }
-            observers[dir] = callback
-            // Something changes while this watch starts (its check runs after the system call).
+            // A start the system refuses leaves the kernel's watches as they were.
+            if (rnd.nextInt(20) == 0) error("not watching")
+            PlatformObservers.inodeOf(dir)?.let { lastKey[dir] = it }
+            val watch = platform.factory(dir, callback)
+            // Something changes while this watch starts (its check runs after the system call); a walk too (R-111).
             if (!nested && rnd.nextInt(8) == 0) {
                 nested = true
-                step(allowRefresh = false)
+                step(allowRefresh = rnd.nextInt(3) == 0)
                 nested = false
             }
-            if (rnd.nextInt(20) == 0) {
-                if (observers[dir] === callback) observers.remove(dir)
-                error("not watching")
-            }
-            return Stoppable { if (observers[dir] === callback) observers.remove(dir) }
+            return watch
         }
 
         private fun fire(
@@ -79,7 +87,7 @@ class FileWatcherPropertyTest {
             mask: Int,
             name: String?,
         ) {
-            observers[dir]?.invoke(mask, name)
+            platform.fire(dir, mask, name)
         }
 
         /** Every folder in the tree (the root included), with its depth. */
@@ -147,6 +155,12 @@ class FileWatcherPropertyTest {
             while (later.isNotEmpty()) later.removeFirst()()
         }
 
+        /** R-111: every folder the watch holds has a live kernel watch whose owner is the observer it holds. */
+        fun checkOwners(seed: Long) {
+            val deaf = watcher.observersNow().filter { (dir, held) -> platform.owner(dir) !== held }.keys
+            assertTrue("seed $seed: held but not heard $deaf after ${log.takeLast(LOG_TAIL)}", deaf.isEmpty())
+        }
+
         /** Complete ⇒ every folder within the watched depth is watched. */
         fun check(seed: Long) {
             val coverage = watcher.live.value
@@ -166,10 +180,12 @@ class FileWatcherPropertyTest {
             world.watcher.start()
             world.settle()
             world.check(seed)
+            world.checkOwners(seed)
             repeat(STEPS) {
                 world.step()
                 world.settle()
                 world.check(seed)
+                world.checkOwners(seed)
             }
         }
     }

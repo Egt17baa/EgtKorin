@@ -66,7 +66,11 @@ internal fun WatchCoverage.traced(): String =
  * walk and watched while they exist (review NR3-1). [live] follows every change; [onOverflow] asks for a
  * recovery scan whenever something may have been missed.
  */
-@Suppress("TooManyFunctions", "LongParameterList") // One function per step; every seam injected for tests.
+@Suppress(
+    "TooManyFunctions",
+    "LongParameterList",
+    "LargeClass", // The watch, its losses and its claims (R-111) share one lock; split, a step would hold two.
+) // One function per step; every seam injected for tests.
 class FileWatcher(
     private val roots: List<WatchedRoot>,
     private val observerFactory: (File, (Int, String?) -> Unit) -> Stoppable,
@@ -95,6 +99,17 @@ class FileWatcher(
      * looks each entry up once; the seam the tests count.
      */
     private val typeOf: (File) -> EntryType = FileStamps::entry,
+    /**
+     * R-111 (director decisions-7 §30.2.2, §33.3): the process's claims on folders, by identity ([folderKey]); a folder
+     * is claimed before its observer is created, so no second observer of it is ever made.
+     */
+    private val claims: WatchClaims = WatchClaims.process,
+    private val folderKey: (File) -> WatchClaims.Key? = WatchClaims::keyOf,
+    /**
+     * The inodes this process's inotify descriptors watch now ([InotifyProbe.processInodes], one read): each walk
+     * cross-checks the folders it believes watched against it (§30.2.2). Null: no cross-check (the tests' fakes).
+     */
+    private val kernelWatches: (() -> Set<Long>?)? = null,
 ) {
     private val lock = Any()
 
@@ -105,6 +120,23 @@ class FileWatcher(
     @Volatile
     private var rootsNow: List<WatchedRoot> = roots
     private val watched = LinkedHashMap<File, Stoppable>()
+
+    /** Under [lock]: each watched folder's claim ([claims]): its identity and the run that holds it. */
+    private val claimed = HashMap<File, Pair<WatchClaims.Key, Run>>()
+
+    /**
+     * Under [lock]: whether this watcher runs (between [start] and [stop]), and which run: a stopped run creates no
+     * observer, and an observer its add made after the stop is stopped at once (R-111, §33.3).
+     */
+    private var running = false
+    private var generation = 0L
+
+    /** The claim owner: this watcher's run [gen]. */
+    private data class Run(
+        val watcher: FileWatcher,
+        val gen: Long,
+    )
+
     private val overflow = LinkedHashSet<File>()
     private val missing = LinkedHashSet<File>()
     private val liveState = MutableStateFlow(WatchCoverage(emptyList(), emptyList()))
@@ -139,6 +171,7 @@ class FileWatcher(
     /** Starts the watch (a running one is stopped first) and says what it covers. */
     fun start(): WatchCoverage {
         stop()
+        synchronized(lock) { running = true }
         // The host's recovery scan at start reads every folder's files: the first walk asks for none.
         if (granted()) refresh(askRecovery = false)
         return coverage()
@@ -167,6 +200,8 @@ class FileWatcher(
             }
         var walked = false
         val added: Boolean
+        // §30.2.2: every folder believed watched is checked against the kernel, once per walk.
+        val deaf = crossCheck()
         try {
             walkAll()
             walked = true
@@ -186,7 +221,38 @@ class FileWatcher(
             TestHooks.trace("rt8 watch walk at=$startedMs walked=$walked added=$added cov=${coverage().traced()}")
         }
         publish()
-        if (askRecovery && added) contained("overflow") { onOverflow() }
+        if ((askRecovery && added) || deaf) contained("overflow") { onOverflow() }
+    }
+
+    /**
+     * R-111 (§30.2.2): the folders this watcher believes watched whose inode no inotify descriptor of the process
+     * watches now ([kernelWatches], one read) went deaf with no event (another observer of the folder stopped, or any
+     * other silent end): each is a loss, its observer stopped and its claim released, and the walk that follows
+     * watches it again. Returns whether there was one. A kernel table that cannot be read changes nothing.
+     */
+    @Suppress("ReturnCount") // No cross-check, an unreadable table, or no deaf folder: each ends it before the next.
+    private fun crossCheck(): Boolean {
+        val read = kernelWatches ?: return false
+        val kernel = readOr<Set<Long>?>(null) { read() } ?: return false
+        val ended =
+            synchronized(lock) {
+                watched.keys
+                    .filter { d -> claimed[d]?.first?.let { it.path == null && it.ino !in kernel } == true }
+                    .map { d -> watched.getValue(d) to claimed.remove(d).also { watched.remove(d) } }
+            }
+        if (ended.isEmpty()) return false
+        if (TestHooks.TRACING) TestHooks.trace("rt8 watch deaf n=${ended.size}")
+        safeLog("file watch: ${ended.size} watched folders no longer watched by the system; watched again")
+        release(ended)
+        return true
+    }
+
+    /** Stops each observer, then releases its claim (never before: a new observer would be ended by that stop). */
+    private fun release(ended: List<Pair<Stoppable, Pair<WatchClaims.Key, Run>?>>) {
+        ended.forEach { (observer, claim) ->
+            contained("stop") { observer.stop() }
+            claim?.let { (key, owner) -> claims.release(key, owner) }
+        }
     }
 
     private fun walkAll() {
@@ -454,6 +520,9 @@ class FileWatcher(
 
     fun coverage(): WatchCoverage = synchronized(lock) { coverageLocked() }
 
+    /** Each watched folder's observer as this watcher holds it (the tests' R-111 property). */
+    internal fun observersNow(): Map<File, Stoppable> = synchronized(lock) { LinkedHashMap(watched) }
+
     /** Under [lock]: the coverage as it reads now. */
     private fun coverageLocked(): WatchCoverage =
         WatchCoverage(
@@ -486,16 +555,20 @@ class FileWatcher(
     fun stop() {
         val all =
             synchronized(lock) {
-                watched.values.toList().also {
+                watched.map { (d, o) -> o to claimed[d] }.also {
                     watched.clear()
+                    claimed.clear()
                     overflow.clear()
                     missing.clear()
                     cleanAtMs = null
                     walkedAtMs = null
                     rewalkAsked = false
+                    // R-111 (§33.3): an add of this run still under way creates nothing, or stops what it made.
+                    running = false
+                    generation++
                 }
             }
-        all.forEach { contained("stop") { it.stop() } }
+        release(all)
         publish()
     }
 
@@ -506,6 +579,12 @@ class FileWatcher(
     // scans and the 15-minute check. The factory (the system call and its check) and the ranks (a listing each) run
     // outside [lock], so the events of the folders already watched are never held by them (review m4).
     // Returns whether this call committed a watch on [dir].
+    //
+    // R-111 (director decisions-7 §30.2.2, §33.3): the folder is claimed by its identity ([claims]) before its observer
+    // is created; the loser of a race creates nothing (the same run: the folder is or will be watched; another run:
+    // the folder goes to the overflow and a recovery, whose walk tries it again). A stopped run creates nothing, and
+    // an observer made by an add the stop overtook is stopped at once. Every observer is stopped before its claim is
+    // released ([release]).
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun add(
         root: WatchedRoot,
@@ -514,19 +593,21 @@ class FileWatcher(
         replace: Boolean,
         rank: Int = rank(dir),
     ): Boolean {
-        val old = synchronized(lock) { if (replace) watched.remove(dir) else null }
-        old?.let { contained("stop") { it.stop() } }
-        val full =
+        val old = synchronized(lock) { if (replace) watched.remove(dir)?.let { it to claimed.remove(dir) } else null }
+        old?.let { release(listOf(it)) }
+        val (full, owner) =
             synchronized(lock) {
-                if (dir in watched) return false
+                if (!running || dir in watched) return false
                 // Review N2: an overflow folder stays listed until its watch is committed ([commit]).
-                watched.size >= maxDirs
+                (watched.size >= maxDirs) to Run(this, generation)
             }
         val victim = if (full) victimFor(rank) else null
         if (full && victim == null) {
             synchronized(lock) { overflowed(dir) }
             return false
         }
+        val key = readOr<WatchClaims.Key?>(null) { folderKey(dir) } ?: WatchClaims.Key(-1, -1, dir.path)
+        if (!claim(dir, key, owner)) return false
         val observer =
             try {
                 observerFactory(dir) { event, name ->
@@ -534,42 +615,73 @@ class FileWatcher(
                 }
             } catch (e: RuntimeException) {
                 safeLog("file watch: a folder could not be watched", e)
+                claims.release(key, owner)
                 val there = isFolder(dir)
                 synchronized(lock) { if (there) overflowed(dir) else overflow.remove(dir) }
                 return false
             }
-        val unused = synchronized(lock) { commit(dir, observer, victim) }
-        unused.forEach { contained("stop") { it.stop() } }
-        return unused.none { it === observer }
+        val unused = synchronized(lock) { commit(dir, observer, victim, key to owner) }
+        release(unused)
+        return unused.none { it.first === observer }
     }
 
     /**
-     * Under [lock]: [observer] watches [dir], in [victim]'s slot when the watch is full. Returns the observers to stop:
-     * [victim]'s, or [observer] itself when another add won the folder or the slot meanwhile.
+     * Claims [dir] ([key]) for [owner] before its observer is created. Returns whether this add may create it: the same
+     * run's claim means the folder is or will be watched; another run's claim sends the folder to the overflow and a
+     * recovery, whose walk tries it again.
+     */
+    private fun claim(
+        dir: File,
+        key: WatchClaims.Key,
+        owner: Run,
+    ): Boolean =
+        when (claims.claim(key, owner, dir) { readOr(null) { folderKey(it) } }) {
+            WatchClaims.Claim.WON -> {
+                true
+            }
+
+            WatchClaims.Claim.MINE -> {
+                false
+            }
+
+            WatchClaims.Claim.TAKEN -> {
+                if (TestHooks.TRACING) TestHooks.trace("rt8 watch claim taken dir=${dir.path}")
+                synchronized(lock) { overflowed(dir) }
+                contained("overflow") { onOverflow() }
+                false
+            }
+        }
+
+    /**
+     * Under [lock]: [observer] watches [dir], in [victim]'s slot when the watch is full. Returns the observers to stop,
+     * each with its claim: [victim]'s, or [observer] itself when the run was stopped meanwhile, or another add won the
+     * folder or the slot.
      */
     private fun commit(
         dir: File,
         observer: Stoppable,
         victim: File?,
-    ): List<Stoppable> {
-        val unused = mutableListOf<Stoppable>()
+        claim: Pair<WatchClaims.Key, Run>,
+    ): List<Pair<Stoppable, Pair<WatchClaims.Key, Run>?>> {
+        val unused = mutableListOf<Pair<Stoppable, Pair<WatchClaims.Key, Run>?>>()
         val slot = watched.size < maxDirs || (victim != null && victim in watched)
         when {
-            dir in watched -> {
-                unused += observer
+            !running || claim.second.gen != generation || dir in watched -> {
+                unused += observer to claim
             }
 
             !slot -> {
                 overflowed(dir)
-                unused += observer
+                unused += observer to claim
             }
 
             else -> {
                 if (watched.size >= maxDirs && victim != null) {
-                    watched.remove(victim)?.let(unused::add)
+                    watched.remove(victim)?.let { unused += it to claimed.remove(victim) }
                     overflowed(victim)
                 }
                 watched[dir] = observer
+                claimed[dir] = claim
                 overflow.remove(dir)
                 commits++
             }
@@ -715,9 +827,9 @@ class FileWatcher(
                 overflow.removeAll(under)
                 // Only a required root is missing when gone; a messaging root gone is no gap (review NR3-1).
                 if (roots.any { it.dir == dir }) missing += dir
-                gone.mapNotNull { watched.remove(it) }
+                gone.mapNotNull { d -> watched.remove(d)?.let { it to claimed.remove(d) } }
             }
-        ended.forEach { contained("stop") { it.stop() } }
+        release(ended)
         if (publish) {
             publish()
             contained("overflow") { onOverflow() }
@@ -901,7 +1013,9 @@ class FileWatcher(
                     ) = callback(event, path)
                 }
             observer.startWatching()
-            // `startWatching` does not throw when the system refuses the watch (audit C-3): checked by its effect.
+            // `startWatching` does not throw when the system refuses the watch (audit C-3): checked by its effect. The
+            // stop of a refused start ends only a watch this observer alone made: the folder was claimed before it
+            // was created ([WatchClaims], R-111), so no other observer of this process watches it.
             val started = InotifyProbe.watching(dir)
             if (!started) observer.stopWatching()
             check(started) { "file watch: the system did not start the watch" }

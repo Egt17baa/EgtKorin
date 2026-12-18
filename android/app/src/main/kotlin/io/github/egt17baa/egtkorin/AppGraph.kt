@@ -73,6 +73,7 @@ import io.github.egt17baa.egtkorin.files.FullScanKind
 import io.github.egt17baa.egtkorin.files.FullScanRoots
 import io.github.egt17baa.egtkorin.files.FullScanRunner
 import io.github.egt17baa.egtkorin.files.FullScanWalker
+import io.github.egt17baa.egtkorin.files.InotifyProbe
 import io.github.egt17baa.egtkorin.files.NativeFileScanEngine
 import io.github.egt17baa.egtkorin.files.PeriodicCheck
 import io.github.egt17baa.egtkorin.files.PeriodicFileCheck
@@ -712,6 +713,8 @@ class AppGraph(
             // Debug-only flags: the emulator tests measure each trigger alone (Task 28); never armed otherwise.
             fileObserver = !TestHooks.flag("watch-only-media-store"),
             mediaStore = !TestHooks.flag("watch-only-file-observer"),
+            // R-111 (§30.2.2): each walk checks the folders it believes watched against the kernel's own list.
+            kernelWatches = InotifyProbe::processInodes,
         )
 
     /** The screen the last file alert asked for (`MainActivity` sets it; the Files tab, Task 23, navigates). */
