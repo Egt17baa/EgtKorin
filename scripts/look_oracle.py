@@ -22,6 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SHOWN = 5
+# Director decisions-7 §29.1: up to this many differing files are all listed (`diff_all=`), so look_rows.py can tell a
+# predicted red from one that is not; past it, `diff_all=over`.
+DIFF_ALL_MAX = 300
 _LISTING = re.compile(r"^(\d+) ([0-9a-f]{64}) (.+)$")
 _ROW = re.compile(r"^row (\S+) (-?\d+) ([0-9a-f]{64}|-) (.+)$")
 _EVENT = re.compile(r"^ev (.+) ([A-Z](?:,[A-Z])*)$")
@@ -147,6 +150,9 @@ def line(case, config, r, expect_stuck=False):
         parts.append("row_diff_first=" + ",".join(r.row_diff[:SHOWN]))
     if r.missing:
         parts.append("missing_first=" + ",".join(r.missing[:SHOWN]))
+    differing = sorted(set(r.stuck) | set(r.row_diff) | set(r.missing))
+    if differing:
+        parts.append("diff_all=" + (",".join(differing) if len(differing) <= DIFF_ALL_MAX else "over"))
     return " ".join(parts)
 
 

@@ -49,7 +49,7 @@ class EveryRowTest(unittest.TestCase):
 
     def test_the_row_lines_are_what_the_table_reads(self):
         line = lr.judge(all_green())[0].line()
-        self.assertRegex(line, r"^LookOracleTest row=\S+ result=pass ms=- bound=- triggers=both reason=$")
+        self.assertRegex(line, r"^LookOracleTest row=\S+ result=pass ms=- bound=- triggers=both red=- reason=$")
 
     def test_an_empty_look_file_fails_every_row_as_not_run(self):
         rows = verdicts("")
@@ -157,6 +157,92 @@ class WritersTest(unittest.TestCase):
     def test_the_measurement_cases_are_judged_too(self):
         self.assertEqual(("fuse_mtime", "both"), lr.ORACLE_CASES["mtime-writes"])
         self.assertEqual(("modify", "both"), lr.ORACLE_CASES["modify"])
+
+
+class PredictedTest(unittest.TestCase):
+    """Director decisions-7 §29.1: each red is marked predicted or not; predicted are t2, t2-media and t2-download at X
+    and X+100 ms (every differing file one of those pauses), and self-look. Nothing is demoted: a predicted red is
+    still a fail."""
+
+    def red(self, case, diffs):
+        line = f"look case={case} config=both {RED} diff_all={','.join(diffs)}"
+        return all_green().replace(f"look case={case} config=both {GREEN}", line)
+
+    def test_t2_red_only_at_x_and_x_plus_100_is_predicted_and_still_fails(self):
+        for rid, case, names in (
+            ("t2", "writers", ["d/p3000-0.txt", "d/p3100-4.txt", "d/e3100-1.txt", "d/two-3000.txt", "d/two-3100.txt"]),
+            ("t2-media", "writers_media", ["d/mo3000-0.txt", "d/me3100-2.txt"]),
+            ("t2-download", "writers_download", ["d/p3100-1.txt"]),
+        ):
+            r = verdicts(self.red(case, names))[rid]
+            self.assertEqual("fail", r.result, rid)
+            self.assertEqual("predicted", r.red, rid)
+            self.assertIn("red=predicted", r.line())
+
+    def test_t2_red_at_another_pause_is_not_predicted(self):
+        for names in (["d/p3000-0.txt", "d/p2900-0.txt"], ["d/e100-0.txt"], ["d/two-2900.txt"], ["d/p0-1.txt"]):
+            r = verdicts(self.red("writers", names))["t2"]
+            self.assertEqual("not_predicted", r.red, names)
+
+    def test_t2_red_with_its_list_too_long_or_absent_is_not_predicted(self):
+        self.assertEqual("not_predicted", verdicts(self.red("writers", ["over"]))["t2"].red)
+        text = all_green().replace(f"look case=writers config=both {GREEN}", f"look case=writers config=both {RED}")
+        self.assertEqual("not_predicted", verdicts(text)["t2"].red)
+
+    def test_a_junit_failure_or_a_case_not_run_is_not_predicted(self):
+        text = self.red("writers", ["d/p3000-0.txt"]) + "look case=writers config=both junit=failed\n"
+        self.assertEqual("not_predicted", verdicts(text)["t2"].red)
+        text = all_green().replace(f"look case=self_look config=both {GREEN}",
+                                   "look case=self_look config=both verdict=not_run reason=budget")
+        self.assertEqual("not_predicted", verdicts(text)["self-look"].red)
+
+    def test_a_self_look_red_is_predicted(self):
+        r = verdicts(self.red("self_look", ["d/self-look.com"]))["self-look"]
+        self.assertEqual(("fail", "predicted"), (r.result, r.red))
+
+    def test_any_other_red_is_not_predicted_and_a_pass_has_no_mark(self):
+        rows = verdicts(self.red("burst", ["d/f-00001.txt"]))
+        self.assertEqual("not_predicted", rows["8o"].red)
+        self.assertEqual("", rows["t0"].red)
+        self.assertIn("red=- ", rows["t0"].line())
+
+    def test_the_predicted_pauses_are_x_and_x_plus_100_of_lookgate(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        gate = (root / "android/app/src/main/kotlin/io/github/egt17baa/egtkorin/files/LookGate.kt").read_text("utf-8")
+        x = int(re.search(r"const val X_MS = ([0-9_]+)L", gate).group(1).replace("_", ""))
+        self.assertEqual((x, x + 100), lr.PREDICTED_PAUSES_MS)
+
+    def test_the_table_marks_each_red_and_names_the_unpredicted(self):
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        self.assertIn("predicted (decisions-7 §29.1)", script)
+        self.assertIn("not predicted", script)
+        self.assertIn("unpredicted", script)
+
+
+class TableRunTest(unittest.TestCase):
+    """The table part of realtime_matrix.sh, run by bash on made-up rows: a row with no line at all is written «not
+    run», every red is marked, and the ones not predicted are named (§29.1). Before, a row with no line ended the script
+    under `set -e -o pipefail` before any table was written."""
+
+    def test_the_table_is_written_with_every_red_marked(self):
+        import subprocess
+        import tempfile
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        table_part = script[script.index("\nrows=(1 2 3") + 1:]
+        text = all_green().replace(f"look case=writers config=both {GREEN}",
+                                   f"look case=writers config=both {RED} diff_all=d/p3000-1.txt")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "rows.txt").write_text("\n".join(r.line() for r in lr.judge(text)) + "\n", encoding="utf-8")
+            head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
+            (Path(d) / "j.txt").write_text("", encoding="utf-8")
+            done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
+        self.assertEqual(1, done.returncode, done.stderr)
+        rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
+        self.assertIn("| not run | not predicted |", rows["1"])
+        self.assertIn("predicted (decisions-7 §29.1)", rows["t2"])
+        self.assertIn("| pass |  |", rows["t0"])
+        self.assertIn("Reds not predicted (to the director by name, decisions-7 §29.1): 1 ", done.stdout)
 
 
 class NonUtf8Test(unittest.TestCase):

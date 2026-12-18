@@ -548,19 +548,34 @@ declare -A pending=(
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )
-field() { grep -oE "(^| )$1=[^ ]*" <<<"$2" | head -n 1 | cut -d= -f2-; }
+# A missing field is empty, never a failed pipeline: under `set -e -o pipefail` that would end the script before the
+# table (a row with no line at all, «not run», must still be written; decisions-7 §29.1).
+field() { { grep -oE "(^| )$1=[^ ]*" <<<"$2" || true; } | head -n 1 | cut -d= -f2-; }
 table="$out/realtime-matrix.md"
 green=1
+# Director decisions-7 §29.1: every red is marked predicted (only t2, t2-media and t2-download at X and X + 100 ms, and
+# self-look: look_rows.py's `red=predicted`) or not predicted; the ones not predicted are named below and go to the
+# director by name. A predicted red is still a red: the job fails on any.
+unpredicted=()
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
-  echo "| Row | Arrival | Result | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
-  echo "|---|---|---|---|---|---|---|---|---|"
+  echo "| Row | Arrival | Result | Red | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
+  echo "|---|---|---|---|---|---|---|---|---|---|"
   for n in "${rows[@]}"; do
     line="$({ grep -E "row=$n result=(pass|fail|owed) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
     result="$(field result "$line")"
     [ -n "$result" ] || result="not run"
-    [ "$result" = "pass" ] || green=0
+    red=""
+    if [ "$result" != "pass" ]; then
+      green=0
+      if [ "$(field red "$line")" = predicted ]; then
+        red="predicted (decisions-7 §29.1)"
+      else
+        red="not predicted"
+        unpredicted+=("$n")
+      fi
+    fi
     fo="$({ grep -E "row=$n result=[a-z]+ .*triggers=file-observer" "$rows_file" || true; } | tail -n 1)"
     ms_="$({ grep -E "row=$n result=[a-z]+ .*triggers=media-store" "$rows_file" || true; } | tail -n 1)"
     seen=()
@@ -572,13 +587,17 @@ green=1
     reason="$(sed -n 's/.* reason=//p' <<<"$line")"
     shown="$result"
     [ -n "$reason" ] && shown="$result: ${reason//|/\\|}"
-    echo "| $n | ${names[$n]} | $shown | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
+    echo "| $n | ${names[$n]} | $shown | $red | $(field ms "$line") | $(field bound "$line") | $(field trace "$line") | $trig |" \
       "$(field claims "$line") | ${pending[$n]:-} |"
   done
   echo
   if [ -s "$junit_file" ]; then
     green=0
     echo "JUnit did not end clean in: $(paste -sd ';' "$junit_file") (instrument.txt)."
+    echo
+  fi
+  if [ "${#unpredicted[@]}" -gt 0 ]; then
+    echo "Reds not predicted (to the director by name, decisions-7 §29.1): ${unpredicted[*]}."
     echo
   fi
   if [ "$green" -eq 1 ]; then
@@ -589,6 +608,9 @@ green=1
 } > "$table"
 cat "$table"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY"; fi
+if [ "${#unpredicted[@]}" -gt 0 ]; then
+  echo "::error::real-time matrix on API $sdk: reds not predicted (decisions-7 §29.1): ${unpredicted[*]}"
+fi
 if [ "$green" -ne 1 ]; then
   echo "::error::real-time matrix on API $sdk: not every row passed (table above; rows.txt and instrument.txt)"
   exit 1

@@ -162,6 +162,26 @@ class MainExitTest(unittest.TestCase):
         self.assertEqual(0, self.run_main("32 d/f1\n", "0 d/f1\n", "--expect-stuck"))
 
 
+class DiffListTest(unittest.TestCase):
+    """§29.1: the line lists every differing file (stuck, row differs or missing) when there are few, so a red can be
+    told predicted or not; past DIFF_ALL_MAX it says `diff_all=over`."""
+
+    def test_every_differing_file_is_listed(self):
+        lower = {"d/a": (32, A), "d/b": (32, A), "d/c": (32, A)}
+        r = lo.compare(lower, {"d/a": (0, EMPTY), "d/b": (32, A)}, {"d/a": ("COMPLETE", 0, EMPTY)}, {}, want_rows=True)
+        self.assertIn("diff_all=d/a,d/b,d/c", lo.line("t2", "both", r))
+
+    def test_a_long_list_is_over(self):
+        lower = {f"d/f{i}": (32, A) for i in range(lo.DIFF_ALL_MAX + 1)}
+        r = lo.compare(lower, {}, {}, {}, want_rows=False)
+        self.assertIn("diff_all=over", lo.line("b", "both", r))
+
+    def test_a_green_line_lists_nothing(self):
+        lower = {"d/a": (32, A)}
+        r = lo.compare(lower, dict(lower), {}, {}, want_rows=False)
+        self.assertNotIn("diff_all=", lo.line("b", "both", r))
+
+
 SHOWN_PLUS = lo.SHOWN + 3
 
 if __name__ == "__main__":

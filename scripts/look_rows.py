@@ -9,6 +9,10 @@ RealtimeMatrixTest's rows. Every row must pass for the column to be green, so ev
 - a case with no verdict line did not run: its row fails «not run» (with the reason it logged, e.g. no_adb_root);
 - a red oracle line, a JUnit failure (`junit=failed`) or a case-specific condition fails it;
 - T1's rows (the bursts) also fail while the positive control (8c) is unproven on this version.
+
+Director decisions-7 §29.1: each failed row is marked `red=predicted` or `red=not_predicted` (a pass: `red=-`).
+Predicted: t2, t2-media and t2-download when every differing file is one of the X or X + 100 ms pauses, and
+self-look; any other red, a JUnit failure or a case not run is not predicted. A predicted red is still a fail.
 """
 import re
 import sys
@@ -38,6 +42,13 @@ ORACLE_CASES = {
 MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-download")
+# §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
+# where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
+# `me<ms>-i`; downloads `p<ms>-i`.
+PREDICTED_PAUSES_MS = (3000, 3100)
+PREDICTED_AT_PAUSES = ("t2", "t2-media", "t2-download")
+PREDICTED_WHOLE = ("self-look",)
+_PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
 NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
 ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS)
 
@@ -47,10 +58,12 @@ class Row:
     id: str
     result: str
     reason: str = ""
+    red: str = ""
 
     def line(self):
         reason = re.sub(r"\s+", " ", self.reason).strip()[:REASON_MAX]
-        return f"LookOracleTest row={self.id} result={self.result} ms=- bound=- triggers=both reason={reason}"
+        return (f"LookOracleTest row={self.id} result={self.result} ms=- bound=- triggers=both red={self.red or '-'} "
+                f"reason={reason}")
 
 
 def _field(name, text):
@@ -156,6 +169,32 @@ def _nonutf8(text, build):
     return not problems, " ".join(problems)
 
 
+def _diff_all(text, case, config):
+    """The last oracle line's differing files, or None (no list, or `over`)."""
+    judged = [ln for ln in _lines(text, f"look case={case} config={config} ") if _field("verdict", ln)]
+    listed = _field("diff_all", judged[-1]) if judged else None
+    return None if listed in (None, "", "over") else listed.split(",")
+
+
+def _at_predicted_pause(path):
+    m = _PAUSE_NAME.match(path.rsplit("/", 1)[-1])
+    return bool(m) and int(m.group(1)) in PREDICTED_PAUSES_MS
+
+
+def _red(text, rid, reason):
+    """§29.1: `predicted` or `not_predicted` for a failed row."""
+    if reason.startswith(("not run", "junit failed")):
+        return "not_predicted"
+    if rid in PREDICTED_WHOLE:
+        return "predicted"
+    if rid in PREDICTED_AT_PAUSES:
+        case, config = ORACLE_CASES[rid]
+        diffs = _diff_all(text, case, config)
+        if diffs and all(_at_predicted_pause(p) for p in diffs):
+            return "predicted"
+    return "not_predicted"
+
+
 def judge(text):
     """Every look row, in ROW_IDS order."""
     out = {}
@@ -176,7 +215,10 @@ def judge(text):
             out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
     for rid, build in NONUTF8_ROWS.items():
         out[rid] = _nonutf8(text, build)
-    return [Row(rid, "pass" if out[rid][0] else "fail", out[rid][1]) for rid in ROW_IDS]
+    return [
+        Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
+        for rid, (ok, why) in ((r, out[r]) for r in ROW_IDS)
+    ]
 
 
 def main(argv=None):
