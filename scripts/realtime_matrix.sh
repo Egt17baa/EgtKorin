@@ -406,9 +406,10 @@ oracle() {
 }
 # media_reads TAG (director decisions-7 §36.2, a fact, not judged): each file stuck_watched's oracle proved stuck (at
 # most 100), read through MediaStore's descriptor by the shell: its id by `_data`, then `content read`, whose SHA-256 is
-# compared with the lower file system's. One line per file and a total.
+# compared with the lower file system's. One line per file, with the bytes read and the read's exit status (§37.4 m-2),
+# and a total.
 media_reads() {
-  local last entry p status id sum want n=0 match=0
+  local last entry p status id sum want bytes rc n=0 match=0
   last="$({ grep -E '^look case=stuck_watched config=both .*verdict=' "$look_file" || true; } | tail -n 1)"
   for entry in $({ grep -oE '(stuck|apart)_all=[^ ]+' <<<"$last" || true; } | cut -d= -f2- | tr ',' '\n'); do
     case "$entry" in *:*) ;; *) continue ;; esac
@@ -419,12 +420,17 @@ media_reads() {
     id="$({ adb shell "content query --uri content://media/external/file --projection _id --where \"_data='/storage/emulated/0/$p'\"" \
       2>/dev/null || true; } | tr -d '\r' | { grep -oE '_id=[0-9]+' || true; } | head -n 1 | cut -d= -f2)"
     sum=none
+    bytes=none
+    rc=none
     if [ -n "$id" ]; then
-      sum="$({ adb shell content read --uri "content://media/external/file/$id" 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)"
+      rc=0
+      adb shell content read --uri "content://media/external/file/$id" > "$1.media-read" 2>/dev/null || rc=$?
+      bytes="$(wc -c < "$1.media-read" | tr -d ' ')"
+      sum="$(sha256sum < "$1.media-read" | cut -d' ' -f1)"
     fi
     want="$(awk -v p="$p" '$2 == p { print $1; exit }' "$1.lower.shas" 2>/dev/null || true)"
     if [ -n "$want" ] && [ "$sum" = "$want" ]; then match=$((match + 1)); fi
-    echo "rt8 look stuck_watched media_read path=$p row=$status id=${id:-none} sha_match=$([ -n "$want" ] \
+    echo "rt8 look stuck_watched media_read path=$p row=$status id=${id:-none} bytes=$bytes exit=$rc sha_match=$([ -n "$want" ] \
       && [ "$sum" = "$want" ] && echo yes || echo no)" | tee -a "$look_file"
   done
   echo "rt8 look stuck_watched media_reads=$n match=$match" | tee -a "$look_file"

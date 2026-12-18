@@ -159,6 +159,33 @@ class OracleCaseTest(unittest.TestCase):
         self.assertLess(at, script.index("    nonutf8_probe not-debuggable"))
         self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(2 \* case_s\[nonutf8\] \+ \d+\)\)\n")
 
+    def test_media_reads_log_the_bytes_read_and_the_exit_status_next_to_the_sha_match(self):
+        """§37.4 m-2: step 2's fact is the bytes MediaStore's descriptor served and how the read ended."""
+        import hashlib
+        import re as _re
+        import subprocess
+        import tempfile
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        body = _re.search(r"^media_reads\(\) \{.*?^\}$", script, _re.M | _re.S).group(0)
+        want = hashlib.sha256(b"32 bytes of the file, just as is.").hexdigest()
+        with tempfile.TemporaryDirectory() as d:
+            look = Path(d) / "look.txt"
+            look.write_text("look case=stuck_watched config=both files=2 verdict=red proven=yes "
+                            "stuck_all=Download/a/f-1.txt:0/32:FAILED,Download/a/f-2.txt:0/32:COMPLETE\n",
+                            encoding="utf-8")
+            (Path(d) / "tag.lower.shas").write_text(f"{want}  Download/a/f-1.txt\n{'0' * 64}  Download/a/f-2.txt\n",
+                                                    encoding="utf-8")
+            stub = ("adb() { case \"$2\" in content*query*) echo 'Row: 0 _id=7' ;; "
+                    "content) case \"$5\" in */7) printf '32 bytes of the file, just as is.'; return 3 ;; esac ;; "
+                    "esac; }\n")
+            head = f"set -euo pipefail; look_file='{look}'\n"
+            done = subprocess.run(["bash", "-c", head + stub + body + f"\nmedia_reads '{d}/tag'\n"],
+                                  capture_output=True, text=True, check=False)
+        lines = [ln for ln in done.stdout.splitlines() if "media_read path=" in ln]
+        self.assertEqual(2, len(lines), done.stdout + done.stderr)
+        self.assertIn("path=Download/a/f-1.txt row=FAILED id=7 bytes=33 exit=3 sha_match=yes", lines[0])
+        self.assertIn("bytes=33 exit=3 sha_match=no", lines[1])
+
     def test_the_positive_control_needs_egtkorin_stopped(self):
         text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
         self.assertEqual("fail", verdicts(text)["8c"].result)
