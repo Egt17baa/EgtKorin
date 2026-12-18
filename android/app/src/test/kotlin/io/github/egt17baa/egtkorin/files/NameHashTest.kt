@@ -38,6 +38,16 @@ class NameHashTest {
         g.event(b, LookGate.Seen.ENDED)
     }
 
+    /** §39 m-1: while nothing has been pushed out, no event computes a name's hash (no HMAC on the hot path). */
+    @Test
+    fun no_hash_is_computed_while_nothing_was_pushed_out() {
+        var calls = 0
+        val g = gate { p -> calls++.let { forced(p) } }
+        for (seen in LookGate.Seen.entries) repeat(HASH_FREE_EVENTS) { g.event("/s/Download/n/$it", seen) }
+        g.mayHaveBeenWritten("/s/Download/n/0", null)
+        assertEquals(0, calls)
+    }
+
     @Test
     fun two_names_forced_equal_through_the_seam_do_not_collide_in_a_production_gate() {
         // The seam reproduces the attack: with the two names equal, ending one ends the other's mark.
@@ -84,6 +94,7 @@ class NameHashTest {
 
     private companion object {
         const val FORCED = 0x5eedL
+        const val HASH_FREE_EVENTS = 100
         const val CALLS = 5_000
         const val WARM = 3
         const val NS_PER_MS = 1_000_000L

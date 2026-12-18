@@ -276,9 +276,10 @@ class LookGate(
         if (spansOut and (spansOut - 1) == 0) safeLog("file watch: $spansOut written names past the by-name bound")
     }
 
-    // Under the lock of [opened]: the name no longer names the file the gate knew of.
+    // Under the lock of [opened]: the name no longer names the file the gate knew of. §39 m-1: no hash is computed
+    // while nothing has been pushed out.
     private fun ended(path: String) {
-        pushedOut.remove(hashName(path))
+        if (pushedOut.size > 0) pushedOut.remove(hashName(path))
         opened.remove(path)
         written.remove(path)
         moved.remove(path)
