@@ -9,6 +9,8 @@ import io.github.egt17baa.egtkorin.data.RestoredFileDao
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.io.File
 
 /** What a recovery pass did: paths the queue took, and rows of files whose absence was established. */
@@ -24,6 +26,9 @@ data class RecoveryResult(
 /** Where the watch hands a path: true when it was taken (see [FileScanQueue.offer]). */
 fun interface FileOffers {
     fun offer(path: String): Boolean
+
+    /** Paths taken by [offer] and then thrown away unscanned (decisions-7 §31.2, R-112): each is a loss. */
+    val losses: Flow<Unit> get() = emptyFlow()
 }
 
 /**
@@ -62,7 +67,7 @@ class RecoveryScan(
     private val entry: ((File) -> EntryType)? = null,
     /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
     private val looks: LookGate = LookGate.process,
-    /** The 15-minute check (§25.3.3): it alone looks up again a file whose first look read it empty and open. */
+    /** The 15-minute check (§29.4): a pass not timed by the writer, which looks up a name created and never written. */
     private val periodic: Boolean = false,
     /**
      * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
@@ -190,14 +195,14 @@ class RecoveryScan(
         noteListed(dir, listing)
         awaitLook(dir)
         for (f in names.sorted().map { File(dir, it) }) {
-            // Read empty and open at its first look, no event since: the periodic check takes it (§25.3.3).
+            // §33.1: a name with a MODIFY inside the quiet time (the watch reads it after), or created and never
+            // written (empty by the kernel's word; only a periodic pass looks), is not looked up.
             if (!looks.mayLookAgain(f.path, periodic)) continue
             // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
             // looks is gone.
             // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
             val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
-            noteRead(f.path, looked)
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
                 EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
@@ -209,21 +214,12 @@ class RecoveryScan(
         return Triple(dirs, others, unknown)
     }
 
-    /** §28.1 step 1: the periodic check ends «behind» for an empty-open name its listing of [dir] no longer has. */
+    /** §32.1: what the gate knew of a name its listing of [dir] no longer has goes. */
     private fun noteListed(
         dir: File,
         listing: List<String>?,
     ) {
-        if (periodic && listing != null) looks.listed(dir, listing)
-    }
-
-    /** §28.1 step 1: read with bytes (or as no regular file at all), [path] is no longer empty-open. */
-    private fun noteRead(
-        path: String,
-        looked: Looked,
-    ) {
-        val known = looked.type != EntryType.UNKNOWN && looked.type != EntryType.GONE
-        if (known && (looked.type != EntryType.REGULAR || (looked.stamp?.size ?: 0L) > 0L)) looks.readWithBytes(path)
+        if (listing != null) looks.listed(dir, listing)
     }
 
     /**
@@ -285,7 +281,6 @@ class RecoveryScan(
             unread(file, looked.type)
             return null
         }
-        if (leftToThePeriodicCheck(file, looked, now, run)) return false
         val row = results.get(file.path)
         if (row == null) {
             if (TestHooks.TRACING && now.size == 0L) {
@@ -297,23 +292,6 @@ class RecoveryScan(
         val same = contained("volume") { emulated(file) } == true && FileIdentities.sameFile(row, now)
         traceRow(file, row, now, same, run)
         return !same || stale(row, listAt)
-    }
-
-    /**
-     * §25.3.3 (review I-1 of the look round): an empty read is recorded as the debouncer's is, so no later pass but
-     * the periodic check looks it up again; only that check offers it (the queue would open it twice). True when
-     * [file] is left to it.
-     */
-    private fun leftToThePeriodicCheck(
-        file: File,
-        looked: Looked,
-        now: FileIdentity,
-        run: Int,
-    ): Boolean {
-        // §31.1 (NI-1): only a name whose CREATE was heard, with no close since, is empty-open; any other is a row.
-        if (now.size != 0L || looked.type != EntryType.REGULAR || !looks.readEmptyOpen(file.path)) return false
-        if (TestHooks.TRACING) TestHooks.trace("rt8 rs empty-open run=$run periodic=$periodic path=${file.path}")
-        return !periodic
     }
 
     private fun traceRow(

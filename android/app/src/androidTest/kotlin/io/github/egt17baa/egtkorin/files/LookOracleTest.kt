@@ -17,7 +17,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.ui.files.filesCardText
@@ -50,10 +52,11 @@ import java.util.concurrent.ConcurrentHashMap
  * - `writers` (T2): writers pausing 0, 1 ms, 10 ms, 100 ms, 1 s, X−0.1 s, X and X+0.1 s (§27.3) between create and
  *   first write; files closed empty and written later; two-part writes whose second part comes about X after the
  *   create, when the watch first looks at an open file.
- * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
- *   here.
- * - `self_look` (§25.5.2): the other app reads its own EICAR file's attributes once before writing it; logs EgtKorin's
- *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
+ * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS], then
+ *   quarantined, or detected and alerted (§33.5); it fails here otherwise.
+ * - `self_look` (§25.5.2, §33.2): the other app reads its own EICAR file's attributes once before writing it, again
+ *   until one file reads size 0 after its close; logs EgtKorin's row, MediaStore's row and whether a MediaStore
+ *   descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
  * - Review I-4, other ways of writing, judged by the same oracle: `burst_media` and `burst_download` (T1 by
  *   MediaStore's stream and by DownloadManager; `burst_pending` by MediaStore with IS_PENDING, re-review m-C),
@@ -62,10 +65,13 @@ import java.util.concurrent.ConcurrentHashMap
  *   it (what [LookGate.namesSafeAt] reads), logged per write.
  * - `modify` (director decisions-7 §28.1.2, a measurement): one 64 MiB file in 8 KiB writes, then two written in
  *   turn; the MODIFY events the looker hears and how long after the writes end the last one arrives.
+ * - `dropper_late`, `dropper_append` (director decisions-7 §33.1.4): the two droppers, never closed, each held or
+ *   detected and alerted within [DROPPER_BOUND_MS].
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
  * host after the instrumentation ended.
  */
+@Suppress("LargeClass") // One test per matrix case, each with the scripts' line it logs; split, they share less.
 @RunWith(AndroidJUnit4::class)
 class LookOracleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -323,6 +329,12 @@ class LookOracleTest {
             }
         }
 
+    /**
+     * T3 (director decisions-7 §33.5): EICAR held open by its writer. First, analysed whole within [T3_BOUND_MS]; then,
+     * bounded by [T3_OUTCOME_MS], its outcome: quarantined like any other match, or, if the move was refused, its
+     * detection row and its alert there. Logs the row's verdict, whether the alert is posted and whether it is held;
+     * «complete» and silent fails. The writer keeps it open until the outcome is logged.
+     */
     @Test
     fun never_closed() =
         case("never_closed") { relative ->
@@ -342,22 +354,123 @@ class LookOracleTest {
                         (whole || held(path)).also { if (it) seenMs = SystemClock.elapsedRealtime() - start }
                     }
                 }
+                var outcomeMs = -1L
+                runCatching {
+                    E2e.waitUntil("EICAR held open: quarantined, or its detection and alert", T3_OUTCOME_MS, POLL_MS) {
+                        t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - start }
+                    }
+                }
                 val row = runBlocking { graph.db.fileScans().get(path) }
                 log(
-                    "rt8 look t3 seen_ms=$seenMs bound_ms=$T3_BOUND_MS x_ms=${LookGate.X_MS} " +
-                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} held=${yesNo(held(path))}",
+                    "rt8 look t3 seen_ms=$seenMs outcome_ms=$outcomeMs bound_ms=$T3_BOUND_MS " +
+                        "outcome_bound_ms=$T3_OUTCOME_MS x_ms=${LookGate.X_MS} " +
+                        "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
+                        "move_failure=${row?.moveFailure} alerted=${row?.alertedKind} " +
+                        "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
                 )
+                dumpRows(relative)
                 assertTrue("T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms", seenMs >= 0)
+                assertTrue("T3: EICAR kept open neither quarantined nor detected and alerted", outcomeMs >= 0)
             } finally {
                 call("release", held)
             }
         }
 
+    /**
+     * Director decisions-7 §33.1.4, the first dropper: the other app creates a file, keeps it open and empty for longer
+     * than X, then writes EICAR into it and never closes it. With no close, EgtKorin's look comes a quiet time after
+     * the last MODIFY: quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the write.
+     */
+    @Test
+    fun dropper_late() =
+        case("dropper_late") { relative ->
+            val held = "$relative/late.com"
+            call("mkdirs", relative)
+            call("hold_late", held) { putLong("waitMs", LookGate.X_MS + DROPPER_LATE_EXTRA_MS) }
+            try {
+                dropperOutcome("dropper_late", File(storage, held).path, SystemClock.elapsedRealtime())
+                dumpRows(relative)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    /**
+     * §33.1.4, the second dropper: the other app writes the first bytes of EICAR and keeps the file open; once
+     * EgtKorin has a row of that part, it appends the rest, still open. The append is read again with no close:
+     * quarantined, or its detection and alert, within [DROPPER_BOUND_MS] of the append.
+     */
+    @Test
+    fun dropper_append() =
+        case("dropper_append") { relative ->
+            val held = "$relative/grow.com"
+            call("mkdirs", relative)
+            call("hold_part", held)
+            try {
+                val path = File(storage, held).path
+                val partRead =
+                    runCatching {
+                        E2e.waitUntil("the first part read", DROPPER_BOUND_MS, POLL_MS) {
+                            runBlocking { graph.db.fileScans().get(path) }?.status == FileStatus.COMPLETE
+                        }
+                    }.isSuccess
+                log("rt8 look dropper_append part_read=${yesNo(partRead)}")
+                call("hold_rest", held)
+                dropperOutcome("dropper_append", path, SystemClock.elapsedRealtime())
+                dumpRows(relative)
+            } finally {
+                call("release", held)
+            }
+        }
+
+    /** Waits, bounded, for §33.5's outcome for the dropper at [path] written at [writtenAt]; logs it and asserts. */
+    private fun dropperOutcome(
+        key: String,
+        path: String,
+        writtenAt: Long,
+    ) {
+        var outcomeMs = -1L
+        runCatching {
+            E2e.waitUntil("$key: quarantined, or its detection and alert", DROPPER_BOUND_MS, POLL_MS) {
+                t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - writtenAt }
+            }
+        }
+        val row = runBlocking { graph.db.fileScans().get(path) }
+        log(
+            "rt8 look $key outcome_ms=$outcomeMs bound_ms=$DROPPER_BOUND_MS x_ms=${LookGate.X_MS} " +
+                "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
+                "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
+        )
+        assertTrue("$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms", outcomeMs >= 0)
+    }
+
+    /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with the alert posted. */
+    private fun t3Outcome(path: String): Boolean =
+        held(path) ||
+            (runBlocking { graph.db.fileScans().get(path) }?.verdict == FileVerdict.KNOWN_MALWARE && fileAlertPosted())
+
+    /** Whether EgtKorin has a file alert posted now (its channel, [FileAlerts.CHANNEL]). */
+    private fun fileAlertPosted(): Boolean =
+        context
+            .getSystemService(android.app.NotificationManager::class.java)
+            .activeNotifications
+            .any { it.notification.channelId == FileAlerts.CHANNEL }
+
+    /**
+     * §25.5.2 as director decisions-7 §33.2 rules it: the other app writes EICAR files, each read by itself once
+     * between its create and its write, until one reads size 0 through the mount after its close (at most
+     * [SELF_LOOK_TRIES]); then EgtKorin's row of that file, MediaStore's row, and what MediaStore's descriptor gives
+     * here (the script adds what the shell, another process, reads).
+     */
     @Test
     fun self_look() =
         case("self_look") { relative ->
-            val file = "$relative/self-look.com"
-            call("self_look", file)
+            val tried = call("self_look", relative) { putInt("tries", SELF_LOOK_TRIES) }
+            val file = "$relative/${tried.getString("name")}"
+            log(
+                "rt8 look self_look tries=${tried.getInt("tries")} stuck=${yesNo(tried.getBoolean("stuck"))} " +
+                    "stat_size=${tried.getLong("statSize")} file=$file",
+            )
             SystemClock.sleep(SELF_LOOK_WAIT_MS)
             val path = File(storage, file).path
             val row = runBlocking { graph.db.fileScans().get(path) }
@@ -375,13 +488,14 @@ class LookOracleTest {
                     "media_uri=$uri media_size=${media.getLong("size", -1)} " +
                     "media_read=${read?.size} media_eicar=${read?.let { sha(it) == EICAR_SHA }} eicar_sha=$EICAR_SHA",
             )
+            dumpRows(relative)
         }
 
     /**
      * Director decisions-7 §26.3 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the shell into a
-     * watched folder while the watch runs. Logs this process's pid (the script compares it after the run, and looks for
-     * `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is debuggable (CheckJNI).
-     * The script runs it on the debug build and on the same build made not debuggable.
+     * watched folder while the watch runs. Logs this process's pid at its start and at its end (the script compares
+     * them, and looks for `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is
+     * debuggable (CheckJNI). The script runs it on the debug build and on the same build made not debuggable.
      */
     @Test
     fun nonutf8() =
@@ -398,20 +512,78 @@ class LookOracleTest {
                 dir.list().orEmpty().joinToString(",") { listed ->
                     listed.map { "%04x".format(it.code) }.joinToString("")
                 }
-            log("rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes")
+            // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no evidence).
+            log(
+                "rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes " +
+                    "pid_end=${android.os.Process.myPid()}",
+            )
         }
 
     /**
-     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app: what the Files card and gap say in
-     * the first [OVERDUE_START_MS] after the watch starts under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of
-     * forced idle (`dumpsys deviceidle force-idle`), and how long the gap takes to clear (at most [OVERDUE_CLEAR_MS]);
-     * and whether a notification is posted. Logs `rt8 look overdue …` at each change; it never fails.
+     * Director decisions-7 §33.6 (R-108), the lead shown before it is relied on: a folder neither watched nor walked
+     * (deeper than Download's watched depth) holds `plain.txt` and a file whose name is not UTF-8 (bytes 0xFF 0xFE),
+     * both written by the shell. This process lists it first through the NIO directory stream (the names read as bytes
+     * and decoded in Java, no `NewStringUTF`), logs what it got, and only then through the platform's `File.list`. On
+     * the debug build (CheckJNI) the line of each step logged says how far the process lived; the script adds the pid
+     * at the end and any `JNI DETECTED ERROR`.
+     */
+    @Test
+    fun nio_names() {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "nio_names")
+        val top = "Download/egtkorin-nio-${System.nanoTime()}"
+        val relative = "$top/a/b/c"
+        call("mkdirs", relative)
+        val dir = File(storage, relative)
+        val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        log("rt8 look nio pid=${android.os.Process.myPid()} debuggable=$debuggable top=$top")
+        val name = "${dir.path}/x-$(printf '\\377\\376').txt"
+        val said = shellScript("echo p > \"${dir.path}/plain.txt\"; n=\"$name\"; echo x > \"${'$'}n\" && echo written")
+        val nio =
+            runCatching {
+                java.nio.file.Files
+                    .newDirectoryStream(dir.toPath())
+                    .use { stream -> stream.map { it.fileName.toString() } }
+            }
+        val names = nio.getOrNull().orEmpty()
+        log(
+            "rt8 look nio step=stream shell=${said.trim().ifEmpty { "-" }} ok=${yesNo(nio.isSuccess)} " +
+                "error=${nio.exceptionOrNull()?.javaClass?.simpleName ?: "-"} listed=${names.size} " +
+                "utf16=${names.joinToString(",") { utf16(it) }} replacement=${yesNo(names.any { '\uFFFD' in it })} " +
+                "round_trip=${names.joinToString(",") { yesNo(roundTrips(dir, it)) }} alive=yes",
+        )
+        val listed = dir.list().orEmpty()
+        log(
+            "rt8 look nio step=file_list listed=${listed.size} utf16=${listed.joinToString(",") { utf16(it) }} " +
+                "alive=yes pid_end=${android.os.Process.myPid()}",
+        )
+    }
+
+    /** [s]'s UTF-16 code units in hex. */
+    private fun utf16(s: String): String = s.map { "%04x".format(it.code) }.joinToString("")
+
+    /** Whether the name [name] the stream gave addresses its file again: an `lstat` of it by NIO, no JNI string. */
+    private fun roundTrips(
+        dir: File,
+        name: String,
+    ): Boolean =
+        runCatching {
+            java.nio.file.Files
+                .exists(dir.toPath().resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }.getOrDefault(false)
+
+    /**
+     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app, once its first full pass is done
+     * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
+     * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
+     * long the gap takes to clear (at most [OVERDUE_CLEAR_MS]); and whether a notification is posted. Logs
+     * `rt8 look overdue …` at each change; it never fails.
      */
     @Test
     fun overdue() {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "overdue")
         startWatch(TRIGGERS_BOTH)
         val state = home()
+        firstPass(state)
         val start = SystemClock.elapsedRealtime()
         var last = ""
 
@@ -451,6 +623,26 @@ class LookOracleTest {
         observe("end")
         val cleared = (SystemClock.elapsedRealtime() - woke) / 1_000
         log("rt8 look overdue cleared_after_s=$cleared still=${state.value.files.periodicOverdue}")
+    }
+
+    /**
+     * Director decisions-7 §33.7: the first full pass, run here until it is done (at most [OVERDUE_FIRST_PASS_MS]), so
+     * the card can get to its overdue line; logs `rt8 look overdue first_pass done=yes|no` (the script needs yes).
+     */
+    private fun firstPass(state: StateFlow<HomeState>) {
+        val start = SystemClock.elapsedRealtime()
+        var runs = 0
+        while (!state.value.files.initialFullDone && SystemClock.elapsedRealtime() - start < OVERDUE_FIRST_PASS_MS) {
+            runBlocking { graph.fullFileScan(FullScanKind.MANUAL) }
+            runs++
+            runCatching {
+                E2e.waitUntil("the first pass shown", STEP_TIMEOUT_MS, POLL_MS) { state.value.files.initialFullDone }
+            }
+        }
+        log(
+            "rt8 look overdue first_pass done=${yesNo(state.value.files.initialFullDone)} " +
+                "ms=${SystemClock.elapsedRealtime() - start} runs=$runs",
+        )
     }
 
     private fun home(): StateFlow<HomeState> {
@@ -509,6 +701,9 @@ class LookOracleTest {
         body: (String) -> Unit,
     ) {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == name)
+        // Facts run ff1f9fd: a case that dumped nothing was judged on the case before it's rows (`row_diff=1`).
+        File(File(context.filesDir, OUT_DIR), "rows.txt").delete()
+        File(File(context.filesDir, OUT_DIR), "events.txt").delete()
         val config = args.getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
         startWatch(config)
         val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
@@ -563,6 +758,16 @@ class LookOracleTest {
         relative: String,
         looker: Looker,
     ) {
+        val rows = dumpRows(relative)
+        File(File(context.filesDir, OUT_DIR), "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
+        log(
+            "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
+                "looker_modify=${looker.modifyTotal()}",
+        )
+    }
+
+    /** [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written. */
+    private fun dumpRows(relative: String): List<FileScanResultEntity> {
         val rows = runBlocking { graph.db.fileScans().under(File(storage, relative).path) }
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         File(out, "rows.txt").writeText(
@@ -570,11 +775,8 @@ class LookOracleTest {
                 "row ${r.status} ${r.size} ${r.sha256 ?: "-"} ${r.path.removePrefix(storage.path + "/")}\n"
             },
         )
-        File(out, "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
-        log(
-            "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
-                "looker_modify=${looker.modifyTotal()}",
-        )
+        File(out, "events.txt").writeText("")
+        return rows
     }
 
     /** The test looker on [relative], in the other app's process (it makes the folder first). */
@@ -705,9 +907,15 @@ class LookOracleTest {
         const val OUT_DIR = "look"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
-        const val MEDIA_EACH = 3
+
+        /** §33.4: 8 pauses × 32 × 2 rounds = 512 files by MediaStore (ff1f9fd's 48 judged little). */
+        const val MEDIA_EACH = 32
+
         const val DOWNLOAD_BURST = 50
-        const val DOWNLOAD_EACH = 2
+
+        /** §33.4: 5 pauses × 100 = 500 downloads (ff1f9fd's 10 judged little). */
+        const val DOWNLOAD_EACH = 100
+
         val DOWNLOAD_PAUSES = longArrayOf(0, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val DOWNLOAD_BODY: ByteArray = "EgtKorin e2e download\n".repeat(64).toByteArray()
         const val DOWNLOAD_BOUND_MS = 600_000L
@@ -723,8 +931,25 @@ class LookOracleTest {
 
         /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
         const val T3_BOUND_MS = 60_000L
+
+        /** §33.5: the queue's scan, the move and the alert after the whole read: two minutes is far above them. */
+        const val T3_OUTCOME_MS = 120_000L
+
+        /**
+         * §33.1.4's bound for both droppers, stated: Q (the quiet time after the last MODIFY, 3 s) and the row's scan,
+         * the move and the alert (the design note's 10 s); no close.
+         */
+        const val DROPPER_BOUND_MS = LookGate.X_MS + 10_000L
+
+        /** How much longer than X the first dropper keeps its file empty before it writes. */
+        const val DROPPER_LATE_EXTRA_MS = 1_000L
+
         const val SELF_LOOK_WAIT_MS = 60_000L
+
+        /** §33.2: at most this many files until one is stuck by its own writer's look. */
+        const val SELF_LOOK_TRIES = 2_000
         const val ISDIR_WAIT_MS = 1_000L
+        const val OVERDUE_FIRST_PASS_MS = 10 * 60_000L
         const val OVERDUE_START_MS = 300_000L
         const val OVERDUE_IDLE_MS = 46 * 60_000L
         const val OVERDUE_CLEAR_MS = 20 * 60_000L

@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -44,6 +46,9 @@ class WatchLossTest {
     private lateinit var download: File
     private val observers = mutableMapOf<File, (Int, String?) -> Unit>()
     private val offered = mutableListOf<String>()
+
+    /** What the queue says it threw away after taking it (decisions-7 §31.2, R-112). */
+    private val queueLosses = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     private lateinit var host: FileWatchHost
     private val stamp: (File) -> FileIdentity? = { f ->
         if (f.isFile && f !in neverStamps) FakeQuarantineFs.identityOf(f) else null
@@ -87,7 +92,7 @@ class WatchLossTest {
 
     /** An inotify burst: [FileWatcher.BURST_EVENTS] events in one window, none of them a written file. */
     private fun burst() {
-        repeat(FileWatcher.BURST_EVENTS) { observers.getValue(download)(FileObserver.OPEN, "x") }
+        repeat(FileWatcher.BURST_EVENTS) { observers.getValue(download)(FileObserver.OPEN, "x$it") }
     }
 
     /**
@@ -143,6 +148,31 @@ class WatchLossTest {
             assertTrue(files.all { it.path in offered })
             val end = host.changes.first()
             assertTrue("«Tiempo real» comes back after the recovery: $end", end.claims())
+            host.stop()
+        }
+
+    /**
+     * Decisions-7 §31.2 (R-112): a batch the queue took and then threw away unscanned (the access unreadable at that
+     * moment) is a loss: the watch is behind, never «Tiempo real», until a recovery that started after it ended, and
+     * that recovery offers the thrown-away file again.
+     */
+    @Test
+    fun a_batch_the_queue_threw_away_is_a_loss_and_a_recovery_offers_its_files() =
+        runTest {
+            host = started()
+            assertTrue("steady state: ${host.changes.first()}", host.changes.first().claims())
+            val thrown = File(download, "thrown.pdf").apply { writeText("taken, then thrown away") }
+            offered.clear()
+
+            queueLosses.emit(Unit)
+            runCurrent()
+            val after = host.changes.first()
+            assertFalse("a thrown-away batch left «Tiempo real»: $after", after.claims())
+
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertTrue("the recovery offered the thrown-away file: $offered", thrown.path in offered)
+            assertTrue("«Tiempo real» comes back after the recovery", host.changes.first().claims())
             host.stop()
         }
 
@@ -422,7 +452,12 @@ class WatchLossTest {
         return FileWatchHost.create(
             roots = listOf(WatchedRoot(download, 2)),
             access = access,
-            queue = { path -> true.also { offered += path } },
+            queue =
+                object : FileOffers {
+                    override fun offer(path: String): Boolean = true.also { offered += path }
+
+                    override val losses: Flow<Unit> get() = queueLosses
+                },
             recovery = { offers ->
                 RecoveryScan(
                     roots = {

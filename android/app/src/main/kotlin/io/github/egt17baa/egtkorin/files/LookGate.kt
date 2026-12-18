@@ -6,31 +6,35 @@ import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import io.github.egt17baa.egtkorin.TestHooks
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 /**
- * When EgtKorin may look up a name another app may be writing (director decisions-7 §25.3, register R-106). A lookup is
- * any call by path that reaches the file (`stat`, `lstat`, `exists`, `isFile`, `length`, `open`, NIO attributes);
- * listing a folder is not one. Measured on shared storage (row 8, Step 0): after a lookup between another app's
- * create and its first write, the size read through the mount can differ from the size on the lower file system.
- * So:
+ * When EgtKorin may look up a name another app may be writing (director decisions-7 §25.3, §33.1, registers R-106 and
+ * R-109). A lookup is any call by path that reaches the file (`stat`, `lstat`, `exists`, `isFile`, `length`, `open`,
+ * NIO attributes); listing a folder is not one. Measured on shared storage (row 8, Step 0): after a lookup between
+ * another app's create and its first write, the size read through the mount can differ from the size on the lower
+ * file system. In a folder with a live watch, whether a name may be looked up is decided by the kernel's events
+ * (§33.1):
  * - at an event nothing is looked up: a folder is told by the event's `IN_ISDIR` bit ([FileWatcher]);
- * - a file seen created is first looked up after its `CLOSE_WRITE` or `MOVED_TO` (then the debounce), or [xMs] after
- *   its `CREATE`, whichever comes first ([Debouncer.created]); a file its writer never closes is still offered;
- * - a file whose first look read it empty, with no close since ([readEmptyOpen]), is not looked up again before an
- *   event on it ([event]) or a periodic check ([mayLookAgain]). «Open» is only what the kernel said (director
- *   decisions-7 §31.1, NI-1): a name is empty-open only when this process heard its `CREATE` and no `CLOSE_WRITE`,
- *   `MOVED_TO` or `DELETE` since ([Seen]); any other zero-byte file read is a normal row, not behind;
+ * - a file whose `CREATE` was heard with no `MODIFY` since is empty by the kernel's word ([unwritten]): nobody looks it
+ *   up, not the watch and not a walk, until an event on it, a pass not timed by the writer ([mayLookAgain]'s
+ *   `periodic`, §29.4) or a weekly or manual full pass, which looks it up once (§30.3); this holds after its
+ *   `CLOSE_WRITE` too (a write of 0 bytes raises no `MODIFY`);
+ * - a `MODIFY` heard: the watch first looks a quiet time ([xMs]) after the last one, or at the close
+ *   ([Debouncer.modified]); a walk skips a name with a `MODIFY` inside that quiet time ([mayLookAgain]);
+ * - what the gate knows of a name holds only while a watch has listened to its folder without a gap (§32.1): it is
+ *   forgotten when a run stops ([forgetAll]), under a folder that drops events or whose watch is lost ([forgetUnder]),
+ *   and for a name a listing finds gone ([listed]); a forgotten name is any other file;
  * - a walk looks up the names of a folder it listed only when the folder had not changed for [xMs] (its `mtime`, read
  *   after the listing, so every listed name was created before it), or else [xMs] after the listing, which is at
- *   least [xMs] after each listed name was created ([namesSafeAt]).
+ *   least [xMs] after each listed name was created ([namesSafeAt]): the fallback where no watch listens.
  *
- * [xMs] ([X_MS]) is not below the debounce's quiet time (a closed file is first looked up 3 s after its close) nor
- * below 1 s. The process shares one gate ([process]): the empty-open names are known to every walk.
+ * Residue, declared (§33.1.5): writes through a shared memory map raise no `MODIFY`. A file mapped, kept open and
+ * written after its scan is read again only by the 15-minute check.
+ *
+ * [xMs] ([X_MS]) is the debounce's quiet time (3 s), not below 1 s. The process shares one gate ([process]).
  */
+@Suppress("TooManyFunctions") // One function per question a caller asks; each event's step on its own.
 class LookGate(
     val xMs: Long = X_MS,
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
@@ -43,28 +47,32 @@ class LookGate(
      */
     private val eventsWait: Boolean = true,
 ) {
-    /** Paths whose first look read them empty with no close since, oldest first, at most [MAX_EMPTY_OPEN]. */
-    private val emptyOpen = LinkedHashSet<String>()
-
     /**
-     * §31.1: the files whose `CREATE` this process heard with no `CLOSE_WRITE`, `MOVED_TO`, `DELETE` or `MOVED_FROM`
-     * since, oldest first, at most [MAX_EMPTY_OPEN]. Guarded by [emptyOpen].
+     * §33.1: the files whose `CREATE` this process heard with no `MODIFY`, `MOVED_TO`, `DELETE` or `MOVED_FROM` since,
+     * oldest first, at most [MAX_NAMES]: empty by the kernel's word.
      */
     private val opened = LinkedHashSet<String>()
 
-    /** §31.1: how many empty-open names were pushed out of the bounded set (each traced). Guarded by [emptyOpen]. */
-    private var evicted = 0
-
     /**
-     * How many names are empty-open now (director decisions-7 §28.1 step 1): while any is, the watch is behind (the
-     * host's coverage), until an event on it or a periodic check that reads it with bytes ([readWithBytes]).
+     * §33.1: the files a `MODIFY` was heard on, with the last one's time and count, oldest first, at most [MAX_NAMES].
      */
-    private val emptyOpenState = MutableStateFlow(0)
-    val emptyOpenNow: StateFlow<Int> = emptyOpenState.asStateFlow()
+    private val written = LinkedHashMap<String, Modify>()
+
+    /** Re-review 2 of look, m-1: how many names were pushed out of [opened] (each traced). Guarded by [opened]. */
+    private var openedOut = 0
+
+    /** How many names were pushed out of [written] (each traced). Guarded by [opened]. */
+    private var writtenOut = 0
+
+    /** The last `MODIFY` heard on a name: when (by [elapsedMs]) and how many so far. */
+    data class Modify(
+        val atMs: Long,
+        val seq: Long,
+    )
 
     /**
      * Review m-6 of the look round: when (by [elapsedMs]) EgtKorin last heard an event in each folder, at most
-     * [MAX_EMPTY_OPEN] folders, so a wall clock set forward never makes a folder changed «just now» read as quiet.
+     * [MAX_NAMES] folders, so a wall clock set forward never makes a folder changed «just now» read as quiet.
      */
     private val folderEvents = LinkedHashMap<String, Long>()
 
@@ -100,99 +108,25 @@ class LookGate(
     }
 
     /**
-     * A look read [path] empty (§25.3.3). True when it is empty-open: its `CREATE` was heard and no close since
-     * (§31.1); then it is not looked up again before [event] or a periodic check, and the watch is behind while it
-     * stays. False for any other empty file: the reader takes it as a normal row.
-     */
-    fun readEmptyOpen(path: String): Boolean =
-        synchronized(emptyOpen) {
-            if (path !in opened) {
-                if (emptyOpen.remove(path)) counted()
-                return false
-            }
-            emptyOpen.remove(path)
-            emptyOpen.add(path)
-            while (emptyOpen.size > MAX_EMPTY_OPEN) {
-                val oldest = emptyOpen.first()
-                emptyOpen.remove(oldest)
-                evicted++
-                if (TestHooks.TRACING) TestHooks.trace("rt8 gate empty-open evicted total=$evicted path=$oldest")
-            }
-            counted()
-            true
-        }
-
-    /**
-     * The periodic check read [path] with bytes, or not as a regular file (§28.1 step 1): no longer empty-open. Read
-     * still empty, it stays ([readEmptyOpen]).
-     */
-    fun readWithBytes(path: String) {
-        synchronized(emptyOpen) { if (emptyOpen.remove(path)) counted() }
-    }
-
-    /**
-     * The periodic check listed [folder] and found only [names] (§28.1 step 1): an empty-open name of [folder] not
-     * among them went with no event heard (the watch not running then); it is no longer behind.
-     */
-    fun listed(
-        folder: File,
-        names: Collection<String>,
-    ) {
-        val prefix = folder.path.trimEnd('/') + "/"
-        synchronized(emptyOpen) {
-            val gone =
-                emptyOpen.filter { p ->
-                    p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in names
-                }
-            if (gone.isNotEmpty()) {
-                emptyOpen.removeAll(gone.toSet())
-                counted()
-            }
-        }
-    }
-
-    // Under the lock of [emptyOpen].
-    private fun counted() {
-        val n = emptyOpen.size
-        if (emptyOpenState.value != n && TestHooks.TRACING) TestHooks.trace("rt8 gate empty-open n=$n")
-        emptyOpenState.value = n
-    }
-
-    /**
-     * An event on [path] (`CLOSE_WRITE`, `MOVED_TO`, `CREATE`, `DELETE`, `MOVED_FROM`): it may be looked up again.
-     * [seen] says what it tells of the name's being open (§31.1).
+     * An event on [path], and what it tells of the file ([seen], §33.1). Nothing is looked up.
      */
     fun event(
         path: String,
         seen: Seen = Seen.OTHER,
     ) {
-        synchronized(emptyOpen) {
-            if (emptyOpen.remove(path)) counted()
+        synchronized(opened) {
             when (seen) {
-                Seen.CREATED -> {
-                    opened.remove(path)
-                    opened.add(path)
-                    while (opened.size > MAX_EMPTY_OPEN) {
-                        val oldest = opened.first()
-                        opened.remove(oldest)
-                        if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted path=$oldest")
-                    }
-                }
-
-                Seen.ENDED -> {
-                    opened.remove(path)
-                }
-
-                Seen.OTHER -> {
-                    Unit
-                }
+                Seen.CREATED -> created(path)
+                Seen.MODIFIED -> modified(path)
+                Seen.ENDED -> ended(path)
+                Seen.CLOSED, Seen.OTHER -> Unit
             }
         }
         val folder = File(path).parent ?: return
         synchronized(folderEvents) {
             folderEvents.remove(folder)
             folderEvents[folder] = elapsedMs()
-            while (folderEvents.size > MAX_EMPTY_OPEN) {
+            while (folderEvents.size > MAX_NAMES) {
                 val oldest = folderEvents.keys.first()
                 val at = folderEvents.remove(oldest)
                 // Forgotten within X: no folder may be called quiet by its mtime alone until X has passed (§29.3).
@@ -201,45 +135,138 @@ class LookGate(
         }
     }
 
+    // Under the lock of [opened]: a CREATE; the oldest name past the bound is forgotten, counted and traced (m-1).
+    private fun created(path: String) {
+        written.remove(path)
+        opened.remove(path)
+        opened.add(path)
+        while (opened.size > MAX_NAMES) {
+            val oldest = opened.first()
+            opened.remove(oldest)
+            openedOut++
+            if (TestHooks.TRACING) TestHooks.trace("rt8 gate opened evicted total=$openedOut path=$oldest")
+        }
+    }
+
+    // Under the lock of [opened]: a MODIFY; the oldest name past the bound is forgotten, counted and traced.
+    private fun modified(path: String) {
+        opened.remove(path)
+        val seq = (written.remove(path)?.seq ?: 0L) + 1
+        written[path] = Modify(elapsedMs(), seq)
+        while (written.size > MAX_NAMES) {
+            val oldest = written.keys.first()
+            written.remove(oldest)
+            writtenOut++
+            if (TestHooks.TRACING) TestHooks.trace("rt8 gate written evicted total=$writtenOut path=$oldest")
+        }
+    }
+
+    // Under the lock of [opened]: the name no longer names the file the gate knew of.
+    private fun ended(path: String) {
+        opened.remove(path)
+        written.remove(path)
+    }
+
+    /** §33.1: [path]'s `CREATE` was heard and no `MODIFY` since: empty by the kernel's word, nobody looks it up. */
+    fun unwritten(path: String): Boolean = synchronized(opened) { path in opened }
+
+    /** §33.2: a `MODIFY` was heard on [path] (and not forgotten): a look that reads it empty is a contradiction. */
+    fun written(path: String): Boolean = synchronized(opened) { path in written }
+
+    /** The last `MODIFY` heard on [path], or null (none, or forgotten). */
+    fun lastModify(path: String): Modify? = synchronized(opened) { written[path] }
+
+    /** §32.1: no watch vouches for any name any more (a run stopped, or events dropped with no folder named). */
+    fun forgetAll() {
+        synchronized(opened) {
+            if (TestHooks.TRACING && (opened.isNotEmpty() || written.isNotEmpty())) {
+                TestHooks.trace("rt8 gate forget all opened=${opened.size} written=${written.size}")
+            }
+            opened.clear()
+            written.clear()
+        }
+    }
+
+    /** §32.1: no watch vouches for the names in or under [folder] any more (it dropped events, or its watch ended). */
+    fun forgetUnder(folder: File) {
+        val prefix = folder.path.trimEnd('/') + "/"
+        synchronized(opened) {
+            val a = opened.removeAll { it.startsWith(prefix) }
+            val b = written.keys.removeAll { it.startsWith(prefix) }
+            if (TestHooks.TRACING && (a || b)) TestHooks.trace("rt8 gate forget under=${folder.path}")
+        }
+    }
+
+    /** §32.1: a listing of [folder] found only [names]: what the gate knew of any other name directly in it goes. */
+    fun listed(
+        folder: File,
+        names: Collection<String>,
+    ) {
+        val prefix = folder.path.trimEnd('/') + "/"
+        val present = names.toHashSet()
+        val gone: (String) -> Boolean = { p ->
+            p.startsWith(prefix) && p.indexOf('/', prefix.length) < 0 && p.substring(prefix.length) !in present
+        }
+        synchronized(opened) {
+            opened.removeAll(gone)
+            written.keys.removeAll(gone)
+        }
+    }
+
     /** §29.3: a change EgtKorin heard of that names no folder (a MediaStore change); every folder waits X after it. */
     fun anyEvent() {
         synchronized(folderEvents) { everyFolderAt = elapsedMs() }
     }
 
-    /** Whether [path] may be looked up again now: always by a [periodic] check, else unless it reads empty-open. */
+    /**
+     * Whether [path] may be looked up now (§33.1): never with a `MODIFY` heard inside the quiet time ([xMs]: the
+     * watch's own look comes after it); an [unwritten] name only by a [periodic] pass, one not timed by the writer.
+     */
     fun mayLookAgain(
         path: String,
         periodic: Boolean,
-    ): Boolean = periodic || synchronized(emptyOpen) { path !in emptyOpen }
+    ): Boolean =
+        synchronized(opened) {
+            val modify = written[path]
+            val busy = modify != null && elapsedMs() - modify.atMs < xMs
+            !busy && (periodic || path !in opened)
+        }
 
-    /** What an event says of a file's being open (§31.1). */
+    /** What an event says of a file (§33.1). */
     enum class Seen {
-        /** A file's `CREATE`: open until one of [ENDED]. */
+        /** A file's `CREATE`: empty until a `MODIFY`. */
         CREATED,
 
-        /** `CLOSE_WRITE`, `MOVED_TO`, `DELETE` or `MOVED_FROM`: not open (any more). */
+        /** A file's `MODIFY`: written; looked at a quiet time after the last one, or at the close. */
+        MODIFIED,
+
+        /** A file's `CLOSE_WRITE`: what the gate knew of it stays (closed empty is still empty). */
+        CLOSED,
+
+        /** `MOVED_TO`, `DELETE` or `MOVED_FROM`: the name no longer names the file the gate knew of. */
         ENDED,
 
         /** A folder's event, or one that says nothing of it. */
         OTHER,
     }
 
-    /** How many empty-open names were pushed out of the bounded set (§31.1; each traced). */
-    internal val emptyOpenEvicted: Int
-        get() = synchronized(emptyOpen) { evicted }
+    /** How many names were pushed out of the bounded set of unwritten names (m-1; each traced). */
+    internal val openedEvicted: Int
+        get() = synchronized(opened) { openedOut }
 
-    /** How many empty-open names are kept (for the tests). */
-    internal fun emptyOpenCount(): Int = synchronized(emptyOpen) { emptyOpen.size }
+    /** How many names were pushed out of the bounded set of written names (each traced). */
+    internal val writtenEvicted: Int
+        get() = synchronized(opened) { writtenOut }
 
     companion object {
         /** §25.3.2's X: the debounce's quiet time (3 s), itself above 1 s. */
         const val X_MS = 3_000L
 
         /**
-         * The most empty-open names kept; the oldest is forgotten first, and is then looked up as any other name
-         * (review m-4 of the look round: at once in a quiet folder).
+         * The most names (and folders) kept in each set; the oldest is forgotten first, and is then looked up as any
+         * other name (review m-4 of the look round: at once in a quiet folder).
          */
-        const val MAX_EMPTY_OPEN = 4_096
+        const val MAX_NAMES = 4_096
 
         /** The process's gate: the watch, the recoveries and the full scans share what it knows. */
         val process: LookGate by lazy { LookGate() }

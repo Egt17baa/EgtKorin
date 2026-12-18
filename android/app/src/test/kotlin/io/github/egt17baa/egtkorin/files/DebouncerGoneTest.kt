@@ -67,12 +67,13 @@ class DebouncerGoneTest {
         scope.advanceUntilIdle()
         assertEquals("CLOSE_WRITE after the DELETE", 1, losses)
 
+        // §33.1: a CREATE starts no wait (empty by the kernel's word); a MODIFY after the DELETE ends its word.
         val g = File(download, "created.apk")
-        debouncer.created(g)
+        debouncer.modified(g)
         debouncer.deleted(g)
-        debouncer.created(g)
+        debouncer.modified(g)
         scope.advanceUntilIdle()
-        assertEquals("CREATE after the DELETE", 2, losses)
+        assertEquals("MODIFY after the DELETE", 2, losses)
     }
 
     /**

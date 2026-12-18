@@ -42,10 +42,15 @@ ORACLE_CASES = {
     "self-look": ("self_look", "both"),
     "mtime-writes": ("fuse_mtime", "both"),
     "modify": ("modify", "both"),
+    "dropper-late": ("dropper_late", "both"),
+    "dropper-append": ("dropper_append", "both"),
 }
 # T3 and T-evade write EICAR, which EgtKorin moves into the quarantine: the oracle then finds the folder empty. That
 # counts only when the case's own line says the file is held (`held=yes`).
-MOVED_CASES = {"t3": "t3", "self-look": "self_look"}
+MOVED_CASES = {"t3": "t3", "self-look": "self_look", "dropper-late": "dropper_late",
+               "dropper-append": "dropper_append"}
+# Director decisions-7 §33.1.4: the droppers (no close), each judged by its own outcome line within its stated bound.
+DROPPER_ROWS = ("dropper-late", "dropper-append")
 # T1: the bursts, which count only once the positive control proved the oracle on this version (§27.3).
 T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-download")
 # §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
@@ -142,6 +147,11 @@ def _moved(text, rid, case, judged):
 
 
 def _self_look(text):
+    # Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck.
+    tried = _lines(text, "rt8 look self_look tries=")
+    if not tried or _field("stuck", tried[-1]) != "yes":
+        return False, (f"R-107 untested: no file stuck by its own writer's look (tries="
+                       f"{_field('tries', tried[-1]) if tried else 'none'})")
     reads = [_field("shell_read_eicar", ln) for ln in _lines(text, "rt8 look self_look shell_read_")]
     held = [_field("held", ln) for ln in _lines(text, "rt8 look self_look ") if _field("held", ln)]
     if reads and reads[-1] == "yes" and not (held and held[-1] == "yes"):
@@ -150,10 +160,30 @@ def _self_look(text):
 
 
 def _t3(text):
-    seen = [_field("seen_ms", ln) for ln in _lines(text, "rt8 look t3 ")]
+    lines = _lines(text, "rt8 look t3 ")
+    seen = [_field("seen_ms", ln) for ln in lines]
     if not seen or seen[-1] is None or not re.fullmatch(r"\d+", seen[-1]):
         return False, f"EICAR held open not analysed whole within the bound (seen_ms={seen[-1] if seen else 'none'})"
-    return True, ""
+    # Director decisions-7 §33.5: then quarantined, or (the move refused) its detection row and its alert.
+    last = lines[-1]
+    held, verdict, alert = _field("held", last), _field("verdict", last), _field("alert", last)
+    if held == "yes" or (verdict == "KNOWN_MALWARE" and alert == "yes"):
+        return True, ""
+    return False, (f"EICAR held open: neither quarantined nor detected and alerted (held={held} verdict={verdict} "
+                   f"alert={alert} outcome_ms={_field('outcome_ms', last)})")
+
+
+def _dropper(text, rid):
+    key = MOVED_CASES[rid]
+    lines = _lines(text, f"rt8 look {key} outcome_ms=")
+    if not lines:
+        return False, f"not run: no outcome line ({key})"
+    last = lines[-1]
+    ms, held, verdict, alert = (_field(k, last) for k in ("outcome_ms", "held", "verdict", "alert"))
+    if ms and re.fullmatch(r"\d+", ms) and (held == "yes" or (verdict == "KNOWN_MALWARE" and alert == "yes")):
+        return True, ""
+    return False, (f"{key}: EICAR kept open, no close: neither quarantined nor detected and alerted within "
+                   f"bound_ms={_field('bound_ms', last)} (outcome_ms={ms} held={held} verdict={verdict} alert={alert})")
 
 
 def _nonutf8(text, build):
@@ -189,7 +219,11 @@ def _observers(text, paths):
     if any(v != "yes" for v in controls.values()):
         return "fail", "control heard nothing, the fact is unproven: " + " ".join(f"{k}={v}" for k, v in controls.items())
     seen = " ".join(f"{k}={_field(k, last)}" for k in ("same_inode", "both_first", "both_second"))
-    if _field("after_stop_first", last) == "yes":
+    after = _field("after_stop_first", last)
+    # Re-review 2 of look, m-3: only `no` is the fact; a value missing or neither yes nor no proves nothing.
+    if after not in ("yes", "no"):
+        return "fail", f"after_stop_first={after} is neither yes nor no: the fact is unproven"
+    if after == "yes":
         return "pass", ""
     return "fact", (f"the first observer does not hear a write once the second is stopped "
                     f"(after_stop_first={_field('after_stop_first', last)} {seen})")
@@ -229,8 +263,12 @@ def judge(text):
     out["isdir"] = _isdir(text)
     for rid, (case, config) in ORACLE_CASES.items():
         out[rid] = _oracle(text, case, config)
-    for rid, case in (("t3", "never_closed"), ("self-look", "self_look")):
+    for rid, case in (("t3", "never_closed"), ("self-look", "self_look"),
+                      *((r, ORACLE_CASES[r][0]) for r in DROPPER_ROWS)):
         out[rid] = _moved(text, rid, case, out[rid])
+    for rid in DROPPER_ROWS:
+        if out[rid][0]:
+            out[rid] = _dropper(text, rid)
     if out["t3"][0]:
         out["t3"] = _t3(text)
     if out["self-look"][0]:

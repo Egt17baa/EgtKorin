@@ -49,15 +49,24 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg: path)
- * and {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
- * extra {@code count}; answers {@code looked}).
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code hold_late} (arg:
+ * path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path), {@code self_look} (arg: folder;
+ * extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
+ * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
+ * {@code looked}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
     /** How long the positive control's looker may still read the burst's last names after it ends. */
     private static final long LOOKER_DRAIN_MS = 2_000L;
     private static final long SELF_LOOK_PAUSE_MS = 50L;
+    /** Director decisions-7 §33.2: the most files {@code self_look} writes until one is stuck by its own look. */
+    private static final int MAX_SELF_LOOK_TRIES = 2_000;
+    /**
+     * Director decisions-7 §33.2: the positive control's looker writes each name's events here (this app's files),
+     * read by the host as root, so the oracle tells a stuck file that showed MODIFY from one that did not.
+     */
+    static final String PC_EVENTS = "pc-events.txt";
     /** §28.1.2: the size of each write of {@code big_writes}, and the largest file it writes. */
     private static final int BIG_CHUNK = 8 * 1024;
     private static final long BIG_MAX = 64L * 1024 * 1024;
@@ -115,7 +124,7 @@ public final class WriterProvider extends ContentProvider {
                 out.putLong("ms", burst(file(arg), in.getInt("count"), in.getBoolean("eicarLast")));
                 break;
             case "looked_burst":
-                out.putInt("looked", lookedBurst(file(arg), in.getInt("count")));
+                out.putInt("looked", lookedBurst(arg, in.getInt("count"), new File(getContext().getFilesDir(), PC_EVENTS)));
                 break;
             case "media_store":
                 out.putString("path", mediaStore(arg, in.getString("relative"), in.getBoolean("eicar")));
@@ -142,8 +151,17 @@ public final class WriterProvider extends ContentProvider {
             case "release":
                 release(file(arg));
                 break;
+            case "hold_late":
+                holdLate(file(arg), in.getLong("waitMs"));
+                break;
+            case "hold_part":
+                holdPart(file(arg));
+                break;
+            case "hold_rest":
+                holdRest(file(arg));
+                break;
             case "self_look":
-                selfLook(file(arg));
+                selfLook(file(arg), in.getInt("tries", 1), out);
                 break;
             case "media_row":
                 mediaRow(file(arg), out);
@@ -299,23 +317,14 @@ public final class WriterProvider extends ContentProvider {
      * Director decisions-7 §27.3, the positive control of the device oracle: [count] files written back to back into
      * [dir] (made first) as {@link #burst} does, while a {@link FileObserver} in this app (a process other than
      * EgtKorin's) reads each new name's attributes once at its CREATE. Measured afterwards by the host: files whose
-     * size through the mount differs from their size on the lower file system. Answers how many names were read.
+     * size through the mount differs from their size on the lower file system. Answers how many names were read. The
+     * looker also records CREATE, MODIFY and CLOSE_WRITE by name (director decisions-7 §33.2: whether a stuck file
+     * showed MODIFY, `stuck_modify`), written as the oracle's event lines into [events].
      */
-    private static int lookedBurst(File dir, int count) throws IOException {
+    private static int lookedBurst(String relative, int count, File events) throws IOException {
+        File dir = file(relative);
         mkdirs(dir);
-        java.util.concurrent.atomic.AtomicInteger looked = new java.util.concurrent.atomic.AtomicInteger();
-        FileObserver observer = new FileObserver(dir, FileObserver.CREATE) {
-            @Override
-            public void onEvent(int event, String name) {
-                if (name == null) return;
-                try {
-                    Os.stat(new File(dir, name).getPath());
-                    looked.incrementAndGet();
-                } catch (ErrnoException e) {
-                    // Gone already: nothing was read.
-                }
-            }
-        };
+        Looker observer = new Looker(dir, relative, true);
         observer.startWatching();
         try {
             burst(dir, count, false);
@@ -323,7 +332,12 @@ public final class WriterProvider extends ContentProvider {
         } finally {
             observer.stopWatching();
         }
-        return looked.get();
+        Bundle state = new Bundle();
+        observer.state(state);
+        try (FileOutputStream out = new FileOutputStream(events)) {
+            for (String line : state.getStringArray("lines")) out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        return observer.looked();
     }
 
     /** A file inserted through MediaStore's Downloads and written by its stream, as a pending item then published. */
@@ -463,6 +477,50 @@ public final class WriterProvider extends ContentProvider {
         if (before != null) before.close();
     }
 
+    /**
+     * Director decisions-7 §33.1.4, the first dropper: [file] created and kept open empty for [waitMs], then EICAR
+     * written and synced, its descriptor kept open until {@code release}.
+     */
+    private static void holdLate(File file, long waitMs) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+        try {
+            Thread.sleep(waitMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
+        }
+        stream.write(eicar());
+        stream.getFD().sync();
+    }
+
+    /**
+     * §33.1.4, the second dropper, its first half: the first {@link #PART} bytes of EICAR written into [file] and
+     * synced, the descriptor kept open; {@code hold_rest} appends the rest after EgtKorin read this part.
+     */
+    private static void holdPart(File file) throws IOException {
+        mkdirs(file.getParentFile());
+        FileOutputStream stream = new FileOutputStream(file);
+        stream.write(eicar(), 0, PART);
+        stream.getFD().sync();
+        FileOutputStream before = HELD.put(file.getPath(), stream);
+        if (before != null) before.close();
+    }
+
+    /** §33.1.4: the rest of EICAR appended to the held [file] ({@code hold_part}), synced, still open. */
+    private static void holdRest(File file) throws IOException {
+        FileOutputStream stream = HELD.get(file.getPath());
+        if (stream == null) throw new IOException("not held: " + file);
+        byte[] all = eicar();
+        stream.write(all, PART, all.length - PART);
+        stream.getFD().sync();
+    }
+
+    /** How many bytes of EICAR the second dropper writes before EgtKorin's read. */
+    private static final int PART = 20;
+
     private static void release(File file) throws IOException {
         FileOutputStream stream = HELD.remove(file.getPath());
         if (stream == null) throw new IOException("not held: " + file);
@@ -470,21 +528,41 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §25.5.2: EICAR into [file], this app reading its own file's attributes once between creating it and writing it.
-     * Measured by the host and EgtKorin: the row, MediaStore's row, and the size through the mount against the lower
-     * file system's.
+     * §25.5.2, as director decisions-7 §33.2 rules it: EICAR into {@code self-look-<i>.com} in [dir], this app reading
+     * its own file's attributes once between creating it and writing it, then, closed, its size once more through the
+     * mount. Repeated, at most [tries] times, until that size reads 0 (the file stuck by its own writer's look): that
+     * file is kept; every other one is deleted at once. Answers {@code name}, {@code tries} and {@code stuck}. Measured
+     * by the host and EgtKorin: the row, MediaStore's row, what another process reads.
      */
-    private static void selfLook(File file) throws IOException {
-        mkdirs(file.getParentFile());
-        try (FileOutputStream stream = new FileOutputStream(file)) {
-            try {
-                Os.stat(file.getPath());
-            } catch (ErrnoException e) {
-                throw new IOException("stat: " + e.errno);
+    private static void selfLook(File dir, int tries, Bundle out) throws IOException {
+        if (tries < 1 || tries > MAX_SELF_LOOK_TRIES) throw new IllegalArgumentException("tries: " + tries);
+        mkdirs(dir);
+        for (int i = 0; i < tries; i++) {
+            File file = new File(dir, "self-look-" + i + ".com");
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                stat(file);
+                SystemClock.sleep(SELF_LOOK_PAUSE_MS);
+                stream.write(eicar());
+                stream.getFD().sync();
             }
-            SystemClock.sleep(SELF_LOOK_PAUSE_MS);
-            stream.write(eicar());
-            stream.getFD().sync();
+            long size = stat(file).st_size;
+            boolean stuck = size == 0;
+            if (stuck || i == tries - 1) {
+                out.putString("name", file.getName());
+                out.putInt("tries", i + 1);
+                out.putBoolean("stuck", stuck);
+                out.putLong("statSize", size);
+                return;
+            }
+            if (!file.delete()) throw new IOException("not deleted: " + file);
+        }
+    }
+
+    private static android.system.StructStat stat(File file) throws IOException {
+        try {
+            return Os.stat(file.getPath());
+        } catch (ErrnoException e) {
+            throw new IOException("stat: " + e.errno);
         }
     }
 
@@ -648,17 +726,39 @@ public final class WriterProvider extends ContentProvider {
         private final String relative;
         private final Map<String, StringBuilder> kinds = new java.util.LinkedHashMap<>();
         private final Map<String, Integer> modifies = new java.util.TreeMap<>();
+        private final File dir;
+        /** The positive control (§27.3): each new name's attributes read once at its CREATE. */
+        private final boolean statAtCreate;
         private int events;
+        private int looked;
         private long lastAtMs;
 
         Looker(File dir, String relative) {
+            this(dir, relative, false);
+        }
+
+        Looker(File dir, String relative, boolean statAtCreate) {
             super(dir, CREATE | MODIFY | CLOSE_WRITE);
+            this.dir = dir;
             this.relative = relative;
+            this.statAtCreate = statAtCreate;
+        }
+
+        synchronized int looked() {
+            return looked;
         }
 
         @Override
         public synchronized void onEvent(int event, String path) {
             if (path == null) return;
+            if (statAtCreate && (event & ALL_EVENTS) == CREATE) {
+                try {
+                    Os.stat(new File(dir, path).getPath());
+                    looked++;
+                } catch (ErrnoException e) {
+                    // Gone already: nothing was read.
+                }
+            }
             events++;
             lastAtMs = SystemClock.elapsedRealtime();
             int kind = event & ALL_EVENTS;

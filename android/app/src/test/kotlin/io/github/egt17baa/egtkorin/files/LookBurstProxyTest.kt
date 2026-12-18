@@ -160,7 +160,10 @@ class LookBurstProxyTest {
                 model[w.file.path] = w
                 lastCreate = testScheduler.currentTime
                 observers[download]?.invoke(FileObserver.CREATE, w.file.name)
-                delay(w.closedAt - w.createdAt)
+                // §33.1: the kernel raises MODIFY at the first write, as it does on the device.
+                delay(w.firstWriteAt - w.createdAt)
+                observers[download]?.invoke(FileObserver.MODIFY, w.file.name)
+                delay(w.closedAt - w.firstWriteAt)
                 observers[download]?.invoke(FileObserver.CLOSE_WRITE, w.file.name)
             }
         }

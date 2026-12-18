@@ -58,6 +58,12 @@ object InotifyProbe {
         }
     }
 
+    /**
+     * The inodes every inotify instance of this process watches, in one read of the process's descriptors (R-111,
+     * director decisions-7 §30.2.2: each walk's cross-check); null when no instance could be read.
+     */
+    fun processInodes(): Set<Long>? = processWatches()
+
     /** The inodes every inotify instance of this process watches; null when no instance could be read. */
     private fun processWatches(): Set<Long>? {
         val fds = File("/proc/self/fd").listFiles() ?: return null

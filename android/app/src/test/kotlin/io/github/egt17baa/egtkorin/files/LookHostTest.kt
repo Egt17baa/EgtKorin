@@ -27,9 +27,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Director decisions-7 §25.3.2 through the host as the app wires it: a file another app creates and never closes is
- * offered X after its `CREATE` (the old CREATE-time stamp guaranteed it; T3 on the device), and nothing looks it up
- * before then.
+ * Director decisions-7 §33.1 (it replaces §25.3.2's look at X) through the host as the app wires it: a file another
+ * app writes and never closes is offered a quiet time after its `MODIFY` (T3 on the device), and nothing looks it up
+ * before then; a file created and never written holds nothing behind (§28.1's state is gone with the look at X).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -39,7 +39,7 @@ class LookHostTest {
     val tmp = TemporaryFolder()
 
     @Test
-    fun a_file_never_closed_is_offered_x_after_its_create_and_not_looked_up_before() =
+    fun a_file_never_closed_is_offered_a_quiet_time_after_its_modify_and_not_looked_up_before() =
         runTest {
             val download = tmp.newFolder("Download")
             val observers = mutableMapOf<File, (Int, String?) -> Unit>()
@@ -84,6 +84,7 @@ class LookHostTest {
             val createdAt = testScheduler.currentTime
 
             observers.getValue(download)(FileObserver.CREATE, dropper.name)
+            observers.getValue(download)(FileObserver.MODIFY, dropper.name)
             advanceTimeBy(LookGate.X_MS - 1)
             assertTrue("looked up before X: $stamped", stamped.none { it.second == dropper })
             advanceTimeBy(LookGate.X_MS * 4)
@@ -153,61 +154,42 @@ class LookHostTest {
     )
 
     /**
-     * Director decisions-7 §28.1 step 1 (review I-3): a name read empty at its first look, still open, is behind (the
-     * existing «pendientes» texts), so the watch is not complete, until an event on it. No lookup is added for it.
+     * §33.1: a file created and never written is empty by the kernel's word: the watch stays complete, nothing behind;
+     * written, it is offered a quiet time after its MODIFY.
      */
     @Test
-    fun an_empty_open_file_is_behind_until_an_event_on_it() =
+    fun a_file_created_and_never_written_holds_nothing_behind() =
         runTest {
             val download = tmp.newFolder("Download")
             val r = rig(download, quietLooks())
-            assertTrue("complete before: ${r.coverage.last()}", r.coverage.last().complete)
             val dropper = File(download, "a.apk").apply { createNewFile() }
 
             r.observers.getValue(download)(FileObserver.CREATE, dropper.name)
-            advanceTimeBy(LookGate.X_MS + 1)
+            advanceTimeBy(LookGate.X_MS * 10)
             runCurrent()
-            assertTrue("behind: ${r.coverage.last()}", r.coverage.last().behind)
-            assertFalse(r.coverage.last().complete)
-
-            dropper.writeText("payload")
-            r.observers.getValue(download)(FileObserver.CLOSE_WRITE, dropper.name)
-            runCurrent()
-            assertFalse("its close ends it: ${r.coverage.last()}", r.coverage.last().behind)
+            assertFalse("behind: ${r.coverage.last()}", r.coverage.last().behind)
+            assertTrue(r.coverage.last().complete)
             r.host.stop()
             r.scope.cancel()
         }
 
-    /**
-     * §28.1 step 1: the periodic check that reads the name with bytes ends «behind»; one that reads it still empty
-     * leaves it behind; a file with bytes still open is never counted behind.
-     */
+    /** §33.1, §29.4: the periodic check, a pass not timed by the writer, reads a name created and never written. */
     @Test
-    fun the_periodic_check_ends_it_only_when_it_reads_bytes() =
+    fun the_periodic_check_reads_a_name_created_and_never_written() =
         runTest {
             val download = tmp.newFolder("Download")
             val looks = quietLooks()
             val r = rig(download, looks)
             val dropper = File(download, "a.apk").apply { createNewFile() }
             r.observers.getValue(download)(FileObserver.CREATE, dropper.name)
-            advanceTimeBy(LookGate.X_MS + 1)
             runCurrent()
-            assertTrue(r.coverage.last().behind)
+            val offered = mutableListOf<String>()
 
-            recovery(download, { true }, looks, periodic = true).run()
-            runCurrent()
-            assertTrue("still empty at the check: still behind", r.coverage.last().behind)
+            recovery(download, { true.also { _ -> offered += it } }, looks, periodic = false).run()
+            assertEquals("not by a recovery", emptyList<String>(), offered)
+            recovery(download, { true.also { _ -> offered += it } }, looks, periodic = true).run()
 
-            dropper.writeText("payload, still open")
-            recovery(download, { true }, looks, periodic = true).run()
-            runCurrent()
-            assertFalse("read with bytes: ${r.coverage.last()}", r.coverage.last().behind)
-
-            val growing = File(download, "big.zip").apply { writeText("first bytes") }
-            r.observers.getValue(download)(FileObserver.CREATE, growing.name)
-            advanceTimeBy(LookGate.X_MS + 1)
-            runCurrent()
-            assertFalse("a file with bytes, still open, is not behind", r.coverage.last().behind)
+            assertEquals(listOf(dropper.path), offered)
             r.host.stop()
             r.scope.cancel()
         }

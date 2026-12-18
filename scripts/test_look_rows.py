@@ -32,7 +32,12 @@ def all_green():
     for case, config in lr.ORACLE_CASES.values():
         lines.append(f"rt8 look case={case} config={config} dir=Download/x")
         lines.append(f"look case={case} config={config} {GREEN}")
-    lines.append("rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true")
+    lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
+                 "verdict=KNOWN_MALWARE alert=yes held=yes")
+    lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
+    for key in ("dropper_late", "dropper_append"):
+        lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                     "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -79,6 +84,23 @@ class OracleCaseTest(unittest.TestCase):
     def test_t3_needs_the_held_file_seen_within_its_bound(self):
         text = all_green().replace("seen_ms=3400", "seen_ms=-1")
         self.assertEqual("fail", verdicts(text)["t3"].result)
+
+    def test_t3_needs_its_outcome_held_or_detected_and_alerted(self):
+        """Director decisions-7 §33.5: complete and silent is a red; quarantined, or (move refused) the detection row
+        and its alert, is green."""
+        t3 = "rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true " \
+             "verdict=KNOWN_MALWARE alert=yes held=yes"
+        silent = t3.replace("outcome_ms=4100", "outcome_ms=-1").replace("alert=yes", "alert=no") \
+            .replace("held=yes", "held=no")
+        r = verdicts(all_green().replace(t3, silent))["t3"]
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("held=no", r.reason)
+        refused = t3.replace("held=yes", "held=no")
+        self.assertEqual("pass", verdicts(all_green().replace(t3, refused))["t3"].result)
+        unmatched = refused.replace("verdict=KNOWN_MALWARE", "verdict=NO_MATCH")
+        self.assertEqual("fail", verdicts(all_green().replace(t3, unmatched))["t3"].result)
+        old = "rt8 look t3 seen_ms=3400 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true held=no"
+        self.assertEqual("fail", verdicts(all_green().replace(t3, old))["t3"].result, "no outcome logged")
 
     def test_a_case_that_could_not_run_fails_as_not_run(self):
         text = all_green().replace(f"look case=writers config=both {GREEN}",
@@ -135,6 +157,18 @@ class MovedFileTest(unittest.TestCase):
     def test_self_look_gone_but_not_held_fails(self):
         text = self.gone("self_look", "rt8 look self_look row=null/null/null/null held=no media_uri=null\n")
         self.assertEqual("fail", verdicts(text)["self-look"].result)
+
+    def test_self_look_untested_until_a_file_is_stuck_by_its_own_look(self):
+        """Director decisions-7 §33.2: R-107 is tested only on a file its own writer's look left stuck (its stat after
+        the close reads 0); none in the tries, or no tries line, is no test of it."""
+        tried = "rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com"
+        none = "rt8 look self_look tries=2000 stuck=no stat_size=68 file=Download/x/self-look-1999.com"
+        r = verdicts(all_green().replace(tried, none))["self-look"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("R-107 untested", r.reason)
+        self.assertIn("tries=2000", r.reason)
+        self.assertEqual("fail", verdicts(all_green().replace(tried + "\n", ""))["self-look"].result)
+        self.assertEqual("pass", verdicts(all_green())["self-look"].result)
 
     def test_a_burst_folder_found_empty_never_passes(self):
         text = self.gone("burst", "rt8 look self_look held=yes\nrt8 look t3 held=yes\n")
@@ -301,6 +335,16 @@ class ObserverFactTest(unittest.TestCase):
             self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
             self.assertIn("control", r.reason)
 
+    def test_an_after_stop_value_neither_yes_nor_no_fails_unpredicted(self):
+        """Re-review 2 of look, m-3: a missing or garbled `after_stop_first` is no fact (Q7)."""
+        good = OBSERVERS.format(p="one", h="yes")
+        for broken in (good.replace("after_stop_first=yes", "after_stop_first=maybe"),
+                       good.replace(" after_stop_first=yes", ""),
+                       good.replace("after_stop_first=yes", "after_stop_first=")):
+            r = verdicts(all_green().replace(good, broken))["observers"]
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), broken)
+            self.assertIn("after_stop_first", r.reason)
+
     def test_not_run_or_junit_failed_fails_unpredicted(self):
         gone = all_green().replace(OBSERVERS.format(p="one", h="yes") + "\n", "")
         self.assertEqual(("fail", "not_predicted"), (verdicts(gone)["observers"].result, verdicts(gone)["observers"].red))
@@ -363,6 +407,30 @@ class NonUtf8Test(unittest.TestCase):
         self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
 
 
+class DropperTest(unittest.TestCase):
+    """Director decisions-7 §33.1.4: each dropper row passes only on its own outcome line within its bound."""
+
+    def test_no_outcome_line_fails(self):
+        text = "\n".join(ln for ln in all_green().splitlines() if not ln.startswith("rt8 look dropper_late "))
+        self.assertEqual("fail", verdicts(text)["dropper-late"].result)
+
+    def test_no_outcome_within_the_bound_fails(self):
+        text = all_green().replace("rt8 look dropper_append outcome_ms=4200", "rt8 look dropper_append outcome_ms=-1")
+        self.assertEqual("fail", verdicts(text)["dropper-append"].result)
+
+    def test_neither_held_nor_detected_and_alerted_fails(self):
+        line = ("rt8 look dropper_late outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                "verdict=KNOWN_MALWARE alert=yes held=yes")
+        text = all_green().replace(line, line.replace("alert=yes held=yes", "alert=no held=no"))
+        self.assertEqual("fail", verdicts(text)["dropper-late"].result)
+
+    def test_detected_and_alerted_not_held_passes(self):
+        line = ("rt8 look dropper_late outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
+                "verdict=KNOWN_MALWARE alert=yes held=yes")
+        text = all_green().replace(line, line.replace("held=yes", "held=no"))
+        self.assertEqual("pass", verdicts(text)["dropper-late"].result)
+
+
 class TableTest(unittest.TestCase):
     """The matrix's table lists every look row, so a failed one turns the column (and the job) red."""
 
@@ -394,7 +462,7 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('left_s "${case_s[$1]', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
+        self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class BudgetGuardRunTest(unittest.TestCase):
@@ -455,6 +523,143 @@ class BudgetGuardRunTest(unittest.TestCase):
         self.assertNotIn("reason=budget", out["look.txt"])
 
 
+class NonUtf8LeftoverTest(unittest.TestCase):
+    """Facts run ff1f9fd: on API 34 and 35 the §24.3 measurement's `rm` through the mount left its non-UTF-8 name in
+    Download (left=1), and every later start of the debug build aborted listing it, so every look case crashed. A name
+    left is removed on the lower file system as root."""
+
+    def _run(self, answer):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls), FAKE_ROOT="1",
+                       FAKE_NONUTF8=answer, JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            return calls.read_text(encoding="utf-8")
+
+    def test_a_name_left_by_the_measurement_is_removed_as_root(self):
+        calls = self._run("accepted, listed=1 left=1")
+        self.assertIn("adb shell rm -rf /data/media/0/Download/egtkorin-nonutf8-*", calls)
+
+    def test_nothing_left_nothing_removed(self):
+        calls = self._run("refused: Operation not permitted left=0")
+        self.assertNotIn("/data/media/0/Download/egtkorin-nonutf8-*", calls)
+
+
+class MediaSamplesTest(unittest.TestCase):
+    """Director decisions-7 §33.4: the media rows judge with 500 files or more each (ff1f9fd: 48 by MediaStore, 10 by
+    DownloadManager, which judge little). Counted from LookOracleTest's own constants."""
+
+    def test_writers_media_and_writers_download_write_500_or_more(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        src = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+
+        def const(name):
+            return int(re.search(rf"const val {name} = ([0-9_]+)", src).group(1).replace("_", ""))
+
+        def count(name):
+            return len(re.search(rf"val {name} = longArrayOf\(([^)]*)\)", src).group(1).split(","))
+
+        self.assertGreaterEqual(count("PAUSES") * const("MEDIA_EACH") * 2, 500, "writers_media")
+        self.assertGreaterEqual(count("DOWNLOAD_PAUSES") * const("DOWNLOAD_EACH"), 500, "writers_download")
+
+
+class RootReadsTest(unittest.TestCase):
+    """Director decisions-7 §33.2 and §33.7: two readings the shell is refused («Permission denied» on all five versions
+    in facts run ff1f9fd) are made by the host as root: the positive control's looker events (stuck_modify) and the
+    kernel's max_queued_events."""
+
+    def _calls(self):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls), FAKE_ROOT="1",
+                       JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            return calls.read_text(encoding="utf-8").splitlines()
+
+    def _as_root(self, calls, command):
+        self.assertIn(command, calls)
+        before = [c for c in calls[:calls.index(command)] if c in ("adb root", "adb unroot")]
+        self.assertEqual("adb root", before[-1] if before else None, command)
+
+    def test_the_control_looker_events_are_read_as_root(self):
+        self._as_root(self._calls(), "adb shell cat /data/data/io.github.egt17baa.e2ewriter/files/pc-events.txt")
+
+    def test_max_queued_events_is_read_as_root(self):
+        self._as_root(self._calls(), "adb shell cat /proc/sys/fs/inotify/max_queued_events")
+
+
+class NonUtf8PidTest(unittest.TestCase):
+    """Facts run ff1f9fd: `am instrument -w` stops EgtKorin's process when the instrumentation ends («Killing …: stop
+    … due to finished inst»), so a pid read after it is always none and the probe failed on all five versions with
+    the process alive. The pid compared is the one the test logs at its end, in the same process."""
+
+    def test_the_pid_after_is_the_one_logged_at_the_tests_end(self):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            logcat = Path(d) / "logcat.txt"
+            logcat.write_text(
+                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look nonutf8 pid=411 debuggable=true\n"
+                "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 look nonutf8 shell=written listed_utf16=78 "
+                "alive=yes pid_end=411\n", encoding="utf-8")
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
+        line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=debug "))
+        self.assertIn("pid_before=411 pid_after=411 ", line)
+
+
+class FreshRowsTest(unittest.TestCase):
+    """Facts run ff1f9fd: never_closed (T3) and self_look dumped no rows, so the oracle compared their files with the
+    rows the case before them (modify) had dumped: `row_diff=1` for a file whose own row was COMPLETE and whole. Every
+    case judged with rows dumps its own, and a case starts with no dump of an earlier one."""
+
+    def _cases(self):
+        import re
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt"
+                ).read_text(encoding="utf-8")
+        bodies = re.split(r"\n    @Test\n", test)
+        found = ((re.search(r'case\("([a-z_]+)"\)', b), b) for b in bodies)
+        return test, {m.group(1): b for m, b in found if m}
+
+    def test_every_case_the_oracle_judges_with_rows_dumps_its_own(self):
+        test, cases = self._cases()
+        judged = {case for case, _ in lr.ORACLE_CASES.values()}
+        for case in judged:
+            self.assertIn(case, cases)
+            self.assertRegex(cases[case], r"\bdump(Rows)?\(", case)
+
+    def test_a_case_starts_with_no_earlier_dump(self):
+        test, _ = self._cases()
+        start = test.index("    private fun case(")
+        body = test[start:test.index("\n    }\n", start)]
+        self.assertIn('File(File(context.filesDir, OUT_DIR), "rows.txt").delete()', body)
+
+
 class OverdueJobTest(unittest.TestCase):
     """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
     outcome; both jobs give their scripts the job's start and limit."""
@@ -499,7 +704,8 @@ class OverdueJobTest(unittest.TestCase):
                 total *= int(factor)
             return total
 
-        observation_s = (ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS") + ms("OVERDUE_CLEAR_MS")) // 1000
+        observation_s = (ms("OVERDUE_FIRST_PASS_MS") + ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS")
+                         + ms("OVERDUE_CLEAR_MS")) // 1000
         script = (root / "scripts" / "look_overdue.sh").read_text(encoding="utf-8")
         cap = int(re.search(r'\[ "\$left" -gt (\d+) \] && left=', script).group(1))
         margin = int(re.search(r"DEADLINE_MARGIN_S:-(\d+)", script).group(1))
@@ -532,6 +738,34 @@ class OverdueJobTest(unittest.TestCase):
         budget = int(next(ln for ln in log.splitlines() if ln.startswith("timeout ")).split()[1])
         self.assertGreaterEqual(budget, 4560)
 
+    def _observed(self, trace):
+        import os
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            # The real sleep: the script stops its background logcat 2 s after the test (no race with its copy).
+            (Path(d) / "bin" / "sleep").unlink()
+            (Path(d) / "trace.txt").write_text(trace, encoding="utf-8")
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_TRACE=f"{d}/trace.txt", FAKE_INSTRUMENT="OK (1 test)",
+                       JOB_LIMIT_MIN="120", JOB_START_EPOCH=str(int(__import__("time").time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            return subprocess.run(["bash", str(root / "scripts" / "look_overdue.sh"), "/apks", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=60, check=False)
+
+    def test_the_observation_counts_only_with_the_first_full_pass_done(self):
+        """Director decisions-7 §33.7: in ff1f9fd the first full pass was pending throughout, so the card never got to
+        show the overdue line. The observation runs after the first pass; without it, the job fails."""
+        seen = "I EgtKorinE2E: rt8 look overdue phase=start t_s=1 watch=x\n" \
+               "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        pending = self._observed(seen)
+        self.assertEqual(1, pending.returncode, pending.stdout)
+        self.assertIn("first full pass", pending.stdout)
+        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n" + seen)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
 
 def _stand_ins(d):
     """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""
@@ -541,7 +775,14 @@ def _stand_ins(d):
     (d / "bin" / "adb").write_text(
         '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
         'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
-        'echo 14 ;; "shell date +%s") date +%s ;; esac\nexit 0\n', encoding="utf-8")
+        'echo 14 ;; "shell date +%s") date +%s ;;\n'
+        '  "shell id -u") [ -n "${FAKE_ROOT:-}" ] && echo 0 ;;\n'
+        '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;;\n'
+        '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;\n'
+        '  "logcat -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_TRACE:-}" ] && cat "$FAKE_TRACE" ;;\n'
+        '  *"am instrument"*) [ -n "${FAKE_INSTRUMENT:-}" ] && echo "$FAKE_INSTRUMENT" ;;'
+        ' esac\nexit 0\n',
+        encoding="utf-8")
     (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',
                                        encoding="utf-8")
     (d / "bin" / "sleep").write_text('#!/bin/sh\necho "sleep $*" >> "$FAKE_LOG"\n', encoding="utf-8")

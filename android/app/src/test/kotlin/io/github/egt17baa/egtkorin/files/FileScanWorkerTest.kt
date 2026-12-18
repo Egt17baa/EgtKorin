@@ -62,12 +62,14 @@ class FileScanWorkerTest {
     /** Roots the next checks list besides `Download`. */
     private var extraRoots = emptyList<WatchedRoot>()
 
+    @Suppress("LongParameterList") // Each input of the check, defaulted.
     private fun check(
         download: File,
         granted: Boolean = true,
         crashed: Boolean = false,
         scanned: MutableList<Pair<Collection<String>, ScanCause>> = mutableListOf(),
         ran: () -> Unit = {},
+        passRan: Boolean = true,
     ): PeriodicFileCheck {
         val access = StorageAccess { granted }
         return PeriodicFileCheck(
@@ -86,7 +88,11 @@ class FileScanWorkerTest {
             ran = ran,
         ) { paths, cause ->
             scanned += paths.toList() to cause
-            PassResult(examined = paths.size, written = paths.size, found = 0, stoppedForCrashes = crashed)
+            if (passRan) {
+                PassResult(examined = paths.size, written = paths.size, found = 0, stoppedForCrashes = crashed)
+            } else {
+                PassResult(examined = 0, written = 0, found = 0, stoppedForCrashes = false, ran = false)
+            }
         }
     }
 
@@ -114,6 +120,22 @@ class FileScanWorkerTest {
         extraRoots = listOf(WatchedRoot(unlistable, 0))
         assertFalse(runBlocking { check(download, ran = { runs++ }).run() })
         assertEquals(0, runs)
+    }
+
+    /**
+     * Review I-1 of lane 2 (§31.2's rule, Invariant 1): the access read granted, the recovery listed new files, and
+     * then the queue could not run the pass (the access unreadable at that moment). That is not «ran, 0 files»: the
+     * check is not recorded as run (no stamp for the Files card) and is retried, so its recovery offers them again.
+     */
+    @Test
+    fun periodic_check_whose_pass_did_not_run_is_not_recorded_and_is_retried() {
+        val download = tmp.newFolder("Download")
+        File(download, "new.apk").writeText("taken, then not scanned")
+        val scanned = mutableListOf<Pair<Collection<String>, ScanCause>>()
+        var runs = 0
+        assertFalse(runBlocking { check(download, scanned = scanned, ran = { runs++ }, passRan = false).run() })
+        assertEquals(0, runs)
+        assertEquals(1, scanned.single().first.size)
     }
 
     @Test

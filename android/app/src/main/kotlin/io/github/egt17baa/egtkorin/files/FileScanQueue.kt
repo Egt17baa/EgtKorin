@@ -23,10 +23,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -138,6 +142,11 @@ class FileScanQueue(
      * is under, as the full scan's forgetting does (re-review-3 m-1). Under none: its own folder only.
      */
     private val roots: () -> List<File> = { emptyList() },
+    /**
+     * Director decisions-7 §33.2 (detection (b) step 1): whether a `MODIFY` was heard on a path ([LookGate.written]);
+     * one whose read finds 0 bytes is a contradiction, never «complete». The process's gate, which the watch tells.
+     */
+    private val written: (String) -> Boolean = LookGate.process::written,
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -156,6 +165,15 @@ class FileScanQueue(
 
     /** How many offered paths wait for the drain (the Files tab shows a backlog, audit D-1). */
     val waiting: StateFlow<Int> = waitingState.asStateFlow()
+
+    private val lossState =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * A batch taken by [offer] and thrown away unscanned (decisions-7 §31.2, R-112): the running watch counts a loss.
+     * No replay: a watch that starts later runs its own start recovery.
+     */
+    override val losses: Flow<Unit> = lossState.asSharedFlow()
     private var draining = false
     private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -167,7 +185,8 @@ class FileScanQueue(
      * off or without access, [PassResult] of zeros. [takeUpStored]: what the queue left for later is taken up too (see
      * [runPass]; the full scan asks it of its first batch only). [onDone] is told each path once the pass is done with
      * it (scanned, skipped, unchanged or not opened), and whether it was found a known match or a risk; a path put back
-     * for the analyzer is told when its second try ends. A path the pass never reached is never told.
+     * for the analyzer is told when its second try ends. A path the pass never reached is never told. A pass that could
+     * not run at all (module off, access unreadable) answers [PassResult.ran] false (review I-1 of lane 2).
      */
     @Suppress("UnusedParameter") // Every cause follows the same rules; the cause names the pass for its callers.
     suspend fun scanPaths(
@@ -175,7 +194,7 @@ class FileScanQueue(
         cause: ScanCause,
         takeUpStored: Boolean = true,
         onDone: (suspend (path: String, found: Boolean) -> Unit)? = null,
-    ): PassResult = serial(NOTHING_DONE) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
+    ): PassResult = serial(NOT_RUN) { runPass(paths.distinct().toMutableList(), takeUpStored, onDone) }
 
     /**
      * One pass over [left], which it empties as it goes: whatever is still in it when the pass stops (three analyzer
@@ -263,7 +282,9 @@ class FileScanQueue(
      * Scans what [offer] queued, a batch per pass, until nothing waits. A pass stopped for the analyzer's deaths, or
      * one that failed, ends the drain, and the paths of its batch it did not reach wait again (review I1): the next
      * offer's drain scans them. The drain ends in the same lock in which it finds nothing waiting, so no offered path
-     * is left behind. A cancelled drain (the process is going) leaves them to the recovery scan.
+     * is left behind. A cancelled drain (the process is going) leaves them to the recovery scan. A batch thrown away
+     * because the pass could not run (the module off or the access unreadable at that moment) is a loss ([thrownAway],
+     * R-112), never dropped in silence.
      */
     @Suppress("TooGenericExceptionCaught") // Contained: a failed pass ends the drain; the paths left wait for the next.
     private suspend fun drain() {
@@ -287,8 +308,10 @@ class FileScanQueue(
                 // What the queue left for later is taken up by the drain's first pass only (Task 16 m-N3).
                 val stored = firstPass
                 firstPass = false
-                val stopped = serial(NOTHING_DONE) { runPass(left, takeUpStored = stored) }.stoppedForCrashes
-                if (stopped) return
+                // Not run (null): the module off or the access unreadable at this moment; the batch is thrown away.
+                val result = serial<PassResult?>(null) { runPass(left, takeUpStored = stored) }
+                if (result == null) thrownAway(left.size)
+                if (result?.stoppedForCrashes == true) return
                 left = mutableListOf()
             }
         } catch (e: CancellationException) {
@@ -305,6 +328,17 @@ class FileScanQueue(
                 }
             }
         }
+    }
+
+    /**
+     * Decisions-7 §31.2 (R-112): a batch [offer] took and the drain threw away unscanned is a loss ([losses]), as a
+     * refused offer is: the watch is behind and a recovery offers those files again. Always, whatever stopped the pass
+     * (review m-1 of lane 2): no second read of the settings that could disagree with the one that stopped it. With the
+     * module switched off nobody claims anything, so the extra bad news is harmless.
+     */
+    private fun thrownAway(count: Int) {
+        safeLog("file scan: $count offered files thrown away unscanned (module off or access unreadable): a loss")
+        lossState.tryEmit(Unit)
     }
 
     /**
@@ -673,6 +707,35 @@ class FileScanQueue(
     private suspend fun kept(row: FileScanResultEntity): List<String>? =
         row.sha256?.let { rows.entriesOf(row.path, it) }?.map(EntryHashes::hex)
 
+    /** [written], contained: a failing read of the gate is «not heard», the normal read. */
+    @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
+    private fun heardWritten(path: String): Boolean =
+        try {
+            written(path)
+        } catch (e: RuntimeException) {
+            safeLog("file scan: the look gate could not be read", e)
+            false
+        }
+
+    /**
+     * Director decisions-7 §33.2 (detection (b) step 1): a `MODIFY` was heard on [path] and this read found 0 bytes. A
+     * contradiction (a writer that wrote, a read that saw nothing): never «complete». It ends as §19.1's failure row
+     * ([storeNotRead]: no hash, `unreadable`, retried within the short-read bounds), and a later read with bytes
+     * settles it; a file truncated to empty gets the same row (bad news that may be wrong, which is allowed). An older
+     * row with bad news is kept as it is, as in [notOpened].
+     */
+    private suspend fun readEmptyAfterModify(
+        pass: Pass,
+        path: String,
+        previous: FileScanResultEntity?,
+    ): Outcome {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 scan modify-read-empty path=$path")
+        val stored = results.get(path)
+        if (listOfNotNull(previous, stored).any { it.verdict.badNews() }) return Outcome.UNOPENED
+        storeNotRead(pass, path, stored)
+        return Outcome.WRITTEN
+    }
+
     /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
     private suspend fun storeNotRead(
         pass: Pass,
@@ -731,6 +794,9 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        // §33.2: a MODIFY heard and 0 bytes read: never «complete».
+        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
+        if (contradiction) return readEmptyAfterModify(pass, path, previous)
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
         val another = FileIdentities.anotherFile(previous, file.identity)
@@ -1217,7 +1283,9 @@ class FileScanQueue(
         private const val ANALYZER_UNAVAILABLE = "analyzer_unavailable"
         private const val INVALID_REPLY = "invalid_reply"
         private const val STRUCTURE_TOO_LARGE = "structure_too_large"
-        private val NOTHING_DONE = PassResult(0, 0, 0, false)
+
+        /** A pass [scanPaths] could not run (review I-1 of lane 2): never «ran, 0 files». */
+        private val NOT_RUN = PassResult(0, 0, 0, stoppedForCrashes = false, ran = false)
     }
 }
 

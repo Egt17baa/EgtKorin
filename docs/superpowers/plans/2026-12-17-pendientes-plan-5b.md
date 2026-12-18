@@ -248,3 +248,14 @@ uno de ellos no se ve; no se presenta como «analizado por dentro».
 | REN-L1 | Límite aceptado — `scan/file.rs` (`sniff`): brotli, zlib sin envoltorio y DMG quedan «otro» (párrafo de arriba) | review-engine.md / final-wave-engine-report.md «Remaining» | Plan 6 (endurecimiento del motor; solo si aparece una forma fiable de reconocerlos) |
 | RAC-M7 | Minor — `ui/settings/SettingsScreen.kt:49,88`: el texto de CRY-013 (DNS de salida en claro y «DNS privado: Automático») está solo en Ajustes; falta en el primer arranque del filtro, como pide A-I7. Los textos nuevos necesitan al abogado. La primera `v*` sigue bloqueada por `CRY-013` en `docs/release-gate.toml` hasta que esté | review-andc.md M7 | Plan 6 (texto del primer arranque, con CRY-013) |
 | RCI3-M1 | Minor — `scripts/plan_publish.py` (`stamp`, `check_sources`), `scripts/publish_lists.py` (paso 3), `.github/workflows/lists.yml` («previous manifest»): `build.out` está atado al manifiesto firmado por su línea `manifest-sha256`, pero no está firmado. Quien tenga escritura en el repositorio puede subir un `build.out` con la cabecera correcta y recuentos bajos (`entries=0`) y la siguiente ejecución dejaría pasar el desplome de una fuente. Ese permiso ya da control de los flujos de trabajo (puede cambiar `lists.yml`), así que no abre una vía nueva, pero sí mete un dato sin firmar en un control de publicación. Arreglo: que el trabajo `sign` firme también `build.out` (o su sha256) y «previous manifest» lo verifique, o que `korin` meta los recuentos por fuente en el manifiesto firmado. Documentado en `docs/claves.md` §1.6 punto 4 | rereview-ci-lane-3.md m1 (re-revisión 3 del carril de CI) | Plan 6 (con REN-M4) |
+
+## 9. Límites declarados del tiempo real (decisiones-7 §33.1)
+
+**Límite declarado (RT-L1, residuo de MODIFY):** el tiempo real decide cuándo mira un archivo por los avisos del
+núcleo (`CREATE`, `MODIFY`, el cierre). Escribir a través de una proyección de memoria compartida (`mmap`) no da
+ningún `MODIFY`. Una app que proyecta el archivo, lo deja abierto y escribe en él después del análisis no avisa:
+ese cambio solo lo lee la comprobación de cada 15 minutos. Va con los demás límites al titular en el cierre.
+
+| Id | Qué | Origen | Casa |
+|---|---|---|---|
+| RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos | decisiones-7 §33.1.5 | titular: en el cierre del 5b, con los demás límites |

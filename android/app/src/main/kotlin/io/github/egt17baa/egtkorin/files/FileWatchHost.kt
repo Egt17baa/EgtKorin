@@ -72,6 +72,8 @@ class FileWatchHost(
             behindState.value = true
             looping = true
         }
+        // Decisions-7 §31.2 (R-112): a batch the queue took and threw away unscanned is a loss, as a refused offer is.
+        scope.launch { queue.losses.collect { loss(CAUSE_QUEUE_DROPPED) } }
         val coverage = watcher.start().copy(behind = true)
         contained("downloads observer") { observer.register() }
         scope.launch {
@@ -112,10 +114,7 @@ class FileWatchHost(
     /** The watchers' coverage, and whether a possible loss waits for a recovery scan (audit D-1, §22.1). */
     override val changes: Flow<WatchCoverage>
         get() =
-            combine(watcher.live, behindState, looks.emptyOpenNow) { c, b, emptyOpen ->
-                // §28.1 step 1: a name read empty and still open is a file not read yet: behind, with no lookup added.
-                c.copy(behind = b || emptyOpen > 0)
-            }
+            combine(watcher.live, behindState) { c, b -> c.copy(behind = b) }
 
     override fun refresh() {
         contained("watch refresh") { watcher.refresh() }
@@ -258,6 +257,7 @@ class FileWatchHost(
         const val CAUSE_MEDIA_STORE = "mediastore"
         const val CAUSE_WATCHER = "watcher"
         const val CAUSE_REFUSED = "refused"
+        const val CAUSE_QUEUE_DROPPED = "queue-dropped"
         const val CAUSE_DEBOUNCE = "debounce-overflow"
         const val CAUSE_STAMP = "stamp-unreadable"
         const val CAUSE_BACKOFF = "backoff"
@@ -277,9 +277,10 @@ class FileWatchHost(
          * [FileWatcher] ([observerFactory]: `FileObserver` on the device) hands written files to a [Debouncer]
          * ([stamp]), whose stable files go to [queue]; a [DownloadsObserver] on
          * [resolver] (callbacks on [handler]) and a full queue ask for the [RecoveryScan] that [recovery] builds over
-         * [queue]. A file's `CREATE` is first looked up [looks]' X later unless its close comes first (director
-         * decisions-7 §25.3.2). Everything runs in a child of [parent], which [stop] cancels. [fileObserver] and
-         * [mediaStore] are true in the app; the emulator tests turn one off to measure the other alone.
+         * [queue]. A file is first looked up a quiet time after its last `MODIFY`, or at its close; one created and
+         * never written is not looked up (director decisions-7 §33.1). Everything runs in a child of [parent], which
+         * [stop] cancels. [fileObserver] and [mediaStore] are true in the app; the emulator tests turn one off to
+         * measure the other alone.
          */
         @Suppress("LongParameterList") // Each part's real collaborator, as seams for the tests.
         fun create(
@@ -303,6 +304,11 @@ class FileWatchHost(
             isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
             /** A listed entry's type by one `lstat` (§26.6); the tests' model records each one too. */
             typeOf: (File) -> EntryType = FileStamps::entry,
+            /**
+             * R-111 (§30.2.2): the inodes the process's inotify descriptors watch ([InotifyProbe.processInodes]), the
+             * walks' cross-check; used only with [fileObserver] (no observer, nothing to check).
+             */
+            kernelWatches: (() -> Set<Long>?)? = null,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -316,7 +322,6 @@ class FileWatchHost(
                     onOverflow = { host.debounceOverflow() },
                     onLoss = { host.loss(CAUSE_STAMP) },
                     looks = looks,
-                    firstLookMs = looks.xMs,
                 )
             // [fileObserver] or [mediaStore] false (debug test flags only): that trigger is not watched.
             val factory = if (fileObserver) observerFactory else { _, _ -> Stoppable {} }
@@ -333,8 +338,10 @@ class FileWatchHost(
                     looks = looks,
                     onCreated = debouncer::created,
                     onDeleted = debouncer::deleted,
+                    onModified = debouncer::modified,
                     isFolder = isFolder,
                     typeOf = typeOf,
+                    kernelWatches = kernelWatches.takeIf { fileObserver },
                     later = { ms, block ->
                         scope.launch {
                             delay(ms)

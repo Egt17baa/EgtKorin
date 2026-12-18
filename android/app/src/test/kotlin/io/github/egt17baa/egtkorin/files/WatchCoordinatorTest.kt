@@ -95,12 +95,23 @@ class WatchCoordinatorTest {
         settings: Settings = Settings(filesEnabled = true, realtimeWatch = true),
         granted: Boolean = true,
         val periodic: PeriodicCheck = Periodic(),
+        unreadable: Boolean = false,
     ) {
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(test.testScheduler))
         val settings = MutableStateFlow(settings)
 
         @Volatile var granted = granted
-        val access = StorageAccessMonitor(StorageAccess { this.granted }, log = { _, _ -> })
+
+        /** Set: the next reads of the access throw (an app op that cannot be read, decisions-7 §30.1). */
+        @Volatile var unreadable = unreadable
+        val access =
+            StorageAccessMonitor(
+                StorageAccess {
+                    check(!this.unreadable) { "app ops unreadable" }
+                    this.granted
+                },
+                log = { _, _ -> },
+            )
         val runs = Runs()
         var serviceStarts = 0
         var refuseStart = false
@@ -126,14 +137,16 @@ class WatchCoordinatorTest {
         fun ongoing(serviceRunning: Boolean): Int = listOf(coordinator.filterHosting.value, serviceRunning).count { it }
     }
 
+    @Suppress("LongParameterList") // Each input of the fixture, defaulted.
     private fun watch(
         realtimeSupported: Boolean = true,
         settings: Settings = Settings(filesEnabled = true, realtimeWatch = true),
         granted: Boolean = true,
         periodic: PeriodicCheck = Periodic(),
+        unreadable: Boolean = false,
         body: suspend TestScope.(Fixture) -> Unit,
     ) = runTest {
-        val f = Fixture(this, realtimeSupported, settings, granted, periodic)
+        val f = Fixture(this, realtimeSupported, settings, granted, periodic, unreadable)
         try {
             f.coordinator.start()
             runCurrent()
@@ -501,6 +514,115 @@ class WatchCoordinatorTest {
             assertTrue(f.runs.running.isEmpty())
             assertEquals(WatchOwner.NONE, f.coordinator.owner.value)
             assertEquals(false, f.coordinator.serviceWanted.value)
+        }
+
+    /**
+     * Decisions-7 §30.1 (NI-2): a granted access that can no longer be read stops the watchers, and the service stays
+     * (Android may refuse to start it again from the background); its notification says the access could not be read,
+     * never «Revisando…». A read that finds it granted again brings the watch and the text back.
+     */
+    @Test
+    fun unreadable_access_changes_the_service_notice_and_a_read_brings_the_watch_back() =
+        watch { f ->
+            val c = f.coordinator
+            c.serviceAttached(Any())
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+
+            f.unreadable = true
+            f.access.check()
+            runCurrent()
+            assertTrue(f.runs.running.isEmpty())
+            assertEquals(true, c.serviceWanted.value) // the service is kept
+            assertEquals(ServiceNotice.ACCESS_UNKNOWN, c.serviceNotice.value)
+
+            f.unreadable = false
+            f.access.check()
+            runCurrent()
+            assertEquals(1, f.runs.running.size)
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+            assertEquals(WatchMode.REALTIME, c.mode.value)
+        }
+
+    /** §30.1: an access that could not be read from the first read on is said so, never «Revisando…». */
+    @Test
+    fun access_unreadable_from_the_start_is_said_by_the_service_notice() =
+        watch(unreadable = true) { f ->
+            f.coordinator.serviceAttached(Any())
+            runCurrent()
+            assertTrue(f.runs.running.isEmpty())
+            assertEquals(ServiceNotice.ACCESS_UNKNOWN, f.coordinator.serviceNotice.value)
+        }
+
+    /**
+     * §30.1: «Revisando…» only while a watcher of the service runs. Before the service hosts the run, and while its run
+     * watches no folder, the notice is the stopped one (with the 15-minute check enqueued, it says so).
+     */
+    @Test
+    fun service_notice_says_watching_only_while_its_run_watches_a_folder() =
+        watch { f ->
+            val c = f.coordinator
+            // The service was asked for and is not there yet: no watcher runs.
+            assertEquals(WatchOwner.SERVICE, c.owner.value)
+            assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, c.serviceNotice.value)
+            c.serviceAttached(Any())
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+            // The run loses every folder (Download removed): nothing is watched.
+            val run = f.runs.made.single()
+            run.live.value = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
+            runCurrent()
+            assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, c.serviceNotice.value)
+            run.live.value = FULL
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+        }
+
+    /**
+     * Review m-2 of lane 2: «Revisando los archivos nuevos de Descargas» names `Download`, so it is not shown while the
+     * run watches only a messaging folder and `Download` is missing (deleted, or its watch lost until a re-walk).
+     */
+    @Test
+    fun service_notice_is_not_watching_while_download_is_missing() =
+        watch { f ->
+            val c = f.coordinator
+            c.serviceAttached(Any())
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+            val messaging = File("/sdcard/WhatsApp/Media/WhatsApp Documents")
+            f.runs.made.single().live.value =
+                WatchCoverage(listOf(messaging), emptyList(), missing = listOf(DOWNLOAD))
+            runCurrent()
+            assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, c.serviceNotice.value)
+            f.runs.made.single().live.value = FULL
+            runCurrent()
+            assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
+        }
+
+    /**
+     * Review m-5 of lane 2: the access read as missing, then unreadable. No revocation runs (it was not granted) and
+     * [WatchCoordinator] does not decide again on an unknown access, so only the notice published after the access's
+     * own emission says ACCESS_UNKNOWN: the access state emits after `unreadable`, whose publish still saw «missing».
+     */
+    @Test
+    fun access_missing_then_unreadable_is_said_by_the_service_notice() =
+        watch(granted = false) { f ->
+            val c = f.coordinator
+            assertEquals(WatchOwner.NONE, c.owner.value)
+            f.unreadable = true
+            f.access.check()
+            runCurrent()
+            assertEquals(ServiceNotice.ACCESS_UNKNOWN, c.serviceNotice.value)
+        }
+
+    /** §30.1: the filter hosts the watch; the service's own notification never claims it (it is not wanted). */
+    @Test
+    fun service_notice_is_not_watching_while_the_filter_hosts() =
+        watch { f ->
+            f.coordinator.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, f.coordinator.owner.value)
+            assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, f.coordinator.serviceNotice.value)
         }
 
     /** The state of `files-periodic` once a run its double may have started is over (it ends at once). */
