@@ -79,7 +79,7 @@ class FileWatcherHandOnTest {
         val doc = File(moved, "doc.pdf").apply { writeText("pdf") }
         val ok = File(moved, "ok.pdf").apply { writeText("pdf") }
 
-        event(download, FileObserver.MOVED_TO, "Telegram")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
 
         assertEquals(listOf(ok), offered.map { File(it.path) })
         assertTrue(doc.exists())
@@ -111,7 +111,7 @@ class FileWatcherHandOnTest {
         moved.mkdir()
         val ok = File(moved, "ok.pdf").apply { writeText("pdf") }
 
-        event(download, FileObserver.MOVED_TO, "Telegram")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
 
         assertEquals(listOf(ok), offered)
         assertEquals("a loss is recorded", 1, overflows)
@@ -153,7 +153,7 @@ class FileWatcherHandOnTest {
         File(moved, "sub").mkdir()
         File(moved, "sub/inside.pdf").writeText("pdf")
 
-        event(download, FileObserver.MOVED_TO, "Telegram")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
 
         assertTrue("$offered", offered.isEmpty())
         assertEquals("a loss is recorded", 1, overflows)

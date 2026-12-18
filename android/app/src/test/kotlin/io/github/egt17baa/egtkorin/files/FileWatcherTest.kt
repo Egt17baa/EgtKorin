@@ -202,11 +202,11 @@ class FileWatcherTest {
         assertEquals(listOf(download), coverage.watched)
 
         val a = File(download, "a").apply { mkdir() }
-        event(download, FileObserver.CREATE, "a")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "a")
         val b = File(a, "b").apply { mkdir() }
-        event(a, FileObserver.CREATE, "b")
+        event(a, FileObserver.CREATE or FileWatcher.IN_ISDIR, "b")
         File(b, "c").mkdir()
-        event(b, FileObserver.CREATE, "c")
+        event(b, FileObserver.CREATE or FileWatcher.IN_ISDIR, "c")
         // A file created (not a folder) adds no watch.
         File(download, "f.txt").writeText("x")
         event(download, FileObserver.CREATE, "f.txt")
@@ -224,7 +224,7 @@ class FileWatcherTest {
         val moved = File(download, "Telegram").apply { mkdir() }
         val inside = File(moved, "doc.pdf").apply { writeText("pdf") }
 
-        event(download, FileObserver.MOVED_TO, "Telegram")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "Telegram")
 
         assertEquals(listOf(download, moved), observers.keys.toList())
         assertEquals(listOf(inside), offered)
@@ -252,7 +252,7 @@ class FileWatcherTest {
         val moved = File(download, "flood").apply { mkdir() }
         repeat(FileWatcher.MAX_HAND_ON + 10) { File(moved, "f$it.txt").writeText("x") }
 
-        event(download, FileObserver.MOVED_TO, "flood")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "flood")
 
         assertTrue("listed on the observer thread", offered.isEmpty())
         later.toList().forEach { it() }
@@ -274,7 +274,7 @@ class FileWatcherTest {
         assertEquals(coverage.watched, observers.keys.toList())
         // A folder created once the limit is reached goes to the overflow too.
         File(download, "late").mkdir()
-        event(download, FileObserver.CREATE, "late")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "late")
         assertEquals(WatchedFolders.MAX_DIRS, observers.size)
         assertTrue(File(download, "late") in w.coverage().overflow)
     }
@@ -301,7 +301,7 @@ class FileWatcherTest {
         assertTrue(a in stopped)
 
         a.mkdir()
-        event(download, FileObserver.CREATE, "a")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "a")
         assertEquals(2, made.count { it == a })
         assertEquals(listOf(download, a), w.live.value.watched)
 
@@ -309,7 +309,7 @@ class FileWatcherTest {
         val b = File(download, "b")
         a.renameTo(b)
         self(a, FileObserver.MOVE_SELF)
-        event(download, FileObserver.MOVED_TO, "b")
+        event(download, FileObserver.MOVED_TO or FileWatcher.IN_ISDIR, "b")
         assertEquals(listOf(download, b), w.live.value.watched)
     }
 
@@ -322,7 +322,7 @@ class FileWatcherTest {
 
         a.delete()
         a.mkdir()
-        event(download, FileObserver.CREATE, "a")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "a")
 
         assertTrue(a in stopped)
         assertEquals(2, made.count { it == a })
@@ -415,7 +415,7 @@ class FileWatcherTest {
         w.start()
 
         val signal = File(download, "Signal").apply { mkdir() }
-        event(download, FileObserver.CREATE, "Signal")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "Signal")
 
         assertTrue(signal in w.live.value.watched)
         assertEquals(WatchedFolders.MAX_DIRS, w.live.value.watched.size)
@@ -475,7 +475,7 @@ class FileWatcherTest {
             )
         w.start()
         val a = File(download, "a").apply { mkdir() }
-        event(download, FileObserver.CREATE, "a")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "a")
         a.delete()
         event(download, FileObserver.DELETE, "a")
         later.forEach { it() }
@@ -641,7 +641,7 @@ class FileWatcherTest {
         w.start()
 
         a.mkdir()
-        event(download, FileObserver.CREATE, "a")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "a")
 
         assertTrue(w.live.value.complete)
         assertTrue("b is watched: ${w.live.value.watched}", b in w.live.value.watched)
@@ -660,7 +660,7 @@ class FileWatcherTest {
         val a = File(download, "unpacked").apply { mkdir() }
         val inside = File(a, "payload.apk").apply { writeText("written before the watch") }
 
-        event(download, FileObserver.CREATE, "unpacked")
+        event(download, FileObserver.CREATE or FileWatcher.IN_ISDIR, "unpacked")
 
         assertTrue(a in w.live.value.watched)
         assertEquals(listOf(inside), offered)

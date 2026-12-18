@@ -48,7 +48,7 @@ class HandOffWindowTest {
         assertTrue(w.live.value.complete)
 
         val made = File(download, "new").apply { mkdir() }
-        observers.getValue(download)(FileObserver.CREATE, made.name)
+        observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
         assertFalse("waiting for its hand-off must not read complete", w.coverage().complete)
         assertFalse(made in observers.keys)
 
@@ -75,7 +75,7 @@ class HandOffWindowTest {
         assertTrue(w.live.value.complete)
 
         val made = File(download, "new").apply { mkdir() }
-        observers.getValue(download)(FileObserver.CREATE, made.name)
+        observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
         assertFalse(made in observers.keys)
         assertTrue("a hand-off refused is a drop: ${w.live.value}", w.live.value.unlisted)
         assertFalse(w.live.value.complete)

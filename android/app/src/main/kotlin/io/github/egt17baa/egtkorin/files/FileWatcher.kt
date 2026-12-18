@@ -80,6 +80,14 @@ class FileWatcher(
     private val listDir: (File) -> List<File>? = { d -> d.listFiles()?.toList() },
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
     private val optionalRoots: () -> List<WatchedRoot> = { emptyList() },
+    /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
+    private val looks: LookGate = LookGate.process,
+    /** A file's `CREATE`: the debouncer looks it up X later unless it is closed first ([Debouncer.created]). */
+    private val onCreated: (File) -> Unit = {},
+    /** Runs a block after a delay in ms (the host's scope): a walk's names not yet safe to look up are typed then. */
+    private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
+    /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
+    private val isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
 ) {
     private val lock = Any()
 
@@ -475,16 +483,16 @@ class FileWatcher(
             return
         }
         val target = File(dir, name)
+        // Director decisions-7 §25.3.1: nothing is looked up at an event. Folder or file is the event's own IN_ISDIR
+        // bit; every event on a name ends what the gate knew of it ([LookGate.event]).
+        val isDir = event and IN_ISDIR != 0
+        looks.event(target.path)
+        if (TestHooks.TRACING) {
+            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
+        }
         if (mask and (FileObserver.DELETE or FileObserver.MOVED_FROM) != 0) {
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
             return
-        }
-        // Debug builds only (row 8, step 0): what this process's lookup of the name sees as the event is handled, taken
-        // just before the folder check's own lookup (the first look of a file it is told was created).
-        val seen = if (TestHooks.TRACING) runCatching { FileStamps.read(target) }.getOrNull().traced() else ""
-        val isDir = isFolder(target)
-        if (TestHooks.TRACING) {
-            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir stat=$seen path=${target.path}")
         }
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {
@@ -492,8 +500,17 @@ class FileWatcher(
                 if (depth < root.maxDepth) queueNewFolder(root, target, depth + 1)
             }
 
-            !isDir && mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
+            isDir -> {
+                Unit
+            }
+
+            mask and (FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO) != 0 -> {
                 onPath(target)
+            }
+
+            // Its first lookup waits for its close or X (§25.3.2): a file its writer never closes is still offered.
+            mask and FileObserver.CREATE != 0 -> {
+                onCreated(target)
             }
         }
     }
@@ -641,8 +658,6 @@ class FileWatcher(
     /** Publishes the coverage as it reads now (its age included): the host's own re-walk calls it every period. */
     fun republish() = publish()
 
-    private fun isFolder(f: File): Boolean = f.isDirectory && !Files.isSymbolicLink(f.toPath())
-
     @Suppress("TooGenericExceptionCaught") // An unreadable app op is no access.
     private fun granted(): Boolean =
         try {
@@ -679,6 +694,9 @@ class FileWatcher(
         /** Events in one window that make a burst (Android queues 16 384 events before it drops them). */
         const val BURST_EVENTS = 4_096
         const val BURST_WINDOW_NS = 1_000_000_000L
+
+        /** inotify's bit for an event about a folder, as `FileObserver` hands the event's mask over (§25.3.1). */
+        const val IN_ISDIR = 0x40000000
 
         /** How often the host re-walks the folders by itself (director decisions-7 §11). */
         const val REWALK_PERIOD_MS = 15 * 60_000L

@@ -78,7 +78,7 @@ class LongSleepTest {
 
         now += EIGHT_HOURS_MS
         val made = File(download, "new").apply { mkdir() }
-        observers.getValue(download)(FileObserver.CREATE, made.name)
+        observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
         later.removeFirst()()
         assertTrue(made in observers.keys)
         assertFalse("nothing complete over an 8 h old re-walk: ${w.live.value}", w.live.value.complete)
@@ -168,7 +168,7 @@ class LongSleepTest {
             val before = walks
             val mark = seen.size
             val made = File(download, "new").apply { mkdir() }
-            observers.getValue(download)(FileObserver.CREATE, made.name)
+            observers.getValue(download)(FileObserver.CREATE or FileWatcher.IN_ISDIR, made.name)
             runCurrent()
             assertTrue(made in observers.keys)
             assertEquals("one re-walk, at once", 1, walks - before)
