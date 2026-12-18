@@ -479,9 +479,12 @@ class FileWatcher(
             if (synchronized(lock) { target in watched || target in overflow }) lost(target, publish = true)
             return
         }
+        // Debug builds only (row 8, step 0): what this process's lookup of the name sees as the event is handled, taken
+        // just before the folder check's own lookup (the first look of a file it is told was created).
+        val seen = if (TestHooks.TRACING) runCatching { FileStamps.read(target) }.getOrNull().traced() else ""
         val isDir = isFolder(target)
         if (TestHooks.TRACING) {
-            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir path=${target.path}")
+            TestHooks.trace("rt8 ev mask=${Integer.toHexString(mask)} dir=$isDir stat=$seen path=${target.path}")
         }
         when {
             isDir && mask and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 -> {

@@ -347,6 +347,7 @@ class RealtimeMatrixTest {
                 note(account.notes())
                 note(notWhole(dir, last, expectedBy))
                 note("trace=${tracedUnder(dir)}")
+                probeNotWhole(dir, last, expectedBy)?.let { note(it) }
             }
             done(System.currentTimeMillis() - start)
             assertNull("INVARIANT 1: ${account.breach}; claims ${claims.trail()}", account.breach)
@@ -408,6 +409,27 @@ class RealtimeMatrixTest {
         return "not_whole=${off.size} not_whole_kinds=${kinds.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
             "not_whole_first=$shown"
     }
+
+    /**
+     * Row 8's step-0 diagnostic ([Row8Probe], director decisions-7 §18.1): each burst file whose row is not whole, and
+     * three whole ones as a control, read by this process, the shell, the writer and MediaProvider. It logs only; its
+     * own failure is the note it returns.
+     */
+    @Suppress("TooGenericExceptionCaught") // A diagnostic never fails the row, nor hides its verdict.
+    private fun probeNotWhole(
+        dir: File,
+        last: File,
+        expectedBy: Map<String, Expected>,
+    ): String? =
+        try {
+            val rows = runBlocking { graph.db.fileScans().under(dir.path) }.filter { it.path != last.path }
+            val (whole, off) = rows.partition { r -> expectedBy[File(r.path).name]?.let { complete(r, it) } == true }
+            val control = whole.take(PROBE_CONTROLS).map { File(it.path) }
+            Row8Probe(context, writer).probe("row8", off.map { File(it.path) }, control)
+            null
+        } catch (e: Exception) {
+            "probe_failed=${e.javaClass.simpleName}"
+        }
 
     /** Row 11: a file into each messaging folder, made by the test before the watch starts (§12.3). */
     @Test
@@ -1021,6 +1043,9 @@ class RealtimeMatrixTest {
 
         /** How many of row 8's files not analysed whole its line names ([notWhole]). */
         const val NOT_WHOLE_SHOWN = 8
+
+        /** Whole files of row 8 read by its step-0 probe beside the stuck ones, as a control. */
+        const val PROBE_CONTROLS = 3
 
         /** After the burst returns: twice the debouncer's quiet time, for the last files still in it. */
         const val BURST_GRACE_MS = 2 * FileWatchHost.RECOVERY_QUIET_MS

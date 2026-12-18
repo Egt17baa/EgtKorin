@@ -10,9 +10,14 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.StructStat;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -29,12 +34,14 @@ import java.util.List;
  *
  * <p>Methods: {@code write} (arg: path; extras {@code eicar}, {@code mkdirs}), {@code write_eicar} (arg: path, its
  * folders made: for the shell), {@code write_rename} (arg: final path; extra {@code temp}: the temporary path),
- * {@code write_slow} (arg: path; extra {@code pauseMs}: EICAR by one open stream, half, a pause, the rest; answers
- * {@code gapMs}),
+ * {@code write_slow} (arg: path; extras {@code pauseMs}, {@code eicar}, true when absent: EICAR or the file's line of
+ * text by one open stream, half, a pause, the rest; answers {@code gapMs}),
  * {@code mkdirs}, {@code move} (arg: from; extra {@code to}), {@code delete_tree}, {@code burst} (arg: folder; extras
  * {@code count}, {@code eicarLast}; answers {@code ms}), {@code media_store} (arg: display name; extras
  * {@code relative}, {@code eicar}; answers {@code path}), {@code download} (arg: URL; extra {@code name}; answers
- * {@code id}) and {@code download_status} (arg: id; answers {@code status}, {@code reason}, {@code uri}).
+ * {@code id}), {@code download_status} (arg: id; answers {@code status}, {@code reason}, {@code uri}) and
+ * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
+ * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
@@ -75,7 +82,7 @@ public final class WriterProvider extends ContentProvider {
                 writeRename(file(in.getString("temp")), file(arg), in.getBoolean("eicar"));
                 break;
             case "write_slow":
-                out.putLong("gapMs", writeSlow(file(arg), in.getLong("pauseMs")));
+                out.putLong("gapMs", writeSlow(file(arg), in.getLong("pauseMs"), in.getBoolean("eicar", true)));
                 break;
             case "mkdirs":
                 mkdirs(file(arg));
@@ -95,12 +102,50 @@ public final class WriterProvider extends ContentProvider {
             case "download":
                 out.putLong("id", download(arg, in.getString("name")));
                 break;
+            case "media_store_slow":
+                out.putString("path", mediaStoreSlow(arg, in.getString("relative"), in.getLong("pauseMs")));
+                break;
+            case "read_back":
+                out.putStringArray("lines", readBack(in.getStringArray("paths")));
+                break;
             case "download_status":
                 downloadStatus(Long.parseLong(arg), out);
                 break;
             default:
                 throw new IllegalArgumentException("unknown method " + method);
         }
+    }
+
+    /**
+     * Row 8's diagnostic (director decisions-7 §18.1, step 0): each path as this app sees it, one line each, in order:
+     * {@code s=<stat size> m=<mtime ns> c=<ctime ns> i=<inode> read=<bytes read>}, or {@code stat=<error>} and
+     * {@code read=<error>}. It only reads.
+     */
+    private static String[] readBack(String[] relatives) {
+        if (relatives == null) throw new IllegalArgumentException("no paths");
+        String[] lines = new String[relatives.length];
+        for (int i = 0; i < relatives.length; i++) {
+            File file = file(relatives[i]);
+            String stat;
+            try {
+                StructStat st = Os.stat(file.getPath());
+                stat = "s=" + st.st_size + " m=" + (st.st_mtim.tv_sec * 1_000_000_000L + st.st_mtim.tv_nsec)
+                        + " c=" + (st.st_ctim.tv_sec * 1_000_000_000L + st.st_ctim.tv_nsec) + " i=" + st.st_ino;
+            } catch (ErrnoException e) {
+                stat = "stat=" + e.errno;
+            }
+            String read;
+            try (FileInputStream input = new FileInputStream(file)) {
+                long n = 0;
+                byte[] buffer = new byte[4096];
+                for (int r = input.read(buffer); r >= 0; r = input.read(buffer)) n += r;
+                read = "read=" + n;
+            } catch (IOException e) {
+                read = "read=" + e.getClass().getSimpleName();
+            }
+            lines[i] = stat + " " + read;
+        }
+        return lines;
     }
 
     /** A path under the primary shared storage; {@code ..}, an absolute path or nothing is refused. */
@@ -152,9 +197,9 @@ public final class WriterProvider extends ContentProvider {
      * half written and synced, then [pauseMs] (at most a minute) with the file open, then the rest, synced, closed.
      * Returns the time between the end of the first half and the start of the rest, in ms, as measured here.
      */
-    private static long writeSlow(File file, long pauseMs) throws IOException {
+    private static long writeSlow(File file, long pauseMs, boolean eicar) throws IOException {
         if (pauseMs < 0 || pauseMs > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + pauseMs);
-        byte[] bytes = eicar();
+        byte[] bytes = content(file, eicar);
         int half = bytes.length / 2;
         try (FileOutputStream stream = new FileOutputStream(file)) {
             stream.write(bytes, 0, half);
@@ -206,6 +251,40 @@ public final class WriterProvider extends ContentProvider {
         try (OutputStream stream = resolver.openOutputStream(item, "w")) {
             if (stream == null) throw new IOException("MediaStore stream not opened");
             stream.write(content(new File(name), eicar));
+        }
+        ContentValues published = new ContentValues();
+        published.put(MediaStore.MediaColumns.IS_PENDING, 0);
+        resolver.update(item, published, null, null);
+        try (Cursor c = resolver.query(item, new String[] {MediaStore.MediaColumns.DATA}, null, null, null)) {
+            return c != null && c.moveToFirst() ? c.getString(0) : null;
+        }
+    }
+
+    /**
+     * Row 8's step 0 (director decisions-7 §22.2.3): a text file inserted through MediaStore under [relative] and
+     * written by one descriptor in two parts, synced, with a pause of [pauseMs] between them, then published; its path.
+     */
+    private String mediaStoreSlow(String name, String relative, long pauseMs) throws IOException {
+        if (pauseMs < 0 || pauseMs > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + pauseMs);
+        ContentResolver resolver = getContext().getContentResolver();
+        Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relative == null ? "Download/" : relative);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri item = resolver.insert(collection, values);
+        if (item == null) throw new IOException("MediaStore insert refused");
+        byte[] bytes = content(new File(name), false);
+        int half = bytes.length / 2;
+        try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(item, "w")) {
+            if (pfd == null) throw new IOException("MediaStore descriptor not opened");
+            FileOutputStream stream = new FileOutputStream(pfd.getFileDescriptor());
+            stream.write(bytes, 0, half);
+            stream.getFD().sync();
+            SystemClock.sleep(pauseMs);
+            stream.write(bytes, half, bytes.length - half);
+            stream.getFD().sync();
         }
         ContentValues published = new ContentValues();
         published.put(MediaStore.MediaColumns.IS_PENDING, 0);
