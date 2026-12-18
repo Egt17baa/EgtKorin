@@ -10,8 +10,9 @@ import java.io.File
 /**
  * When EgtKorin may look up a name another app may be writing (director decisions-7 §25.3, register R-106). A lookup is
  * any call by path that reaches the file (`stat`, `lstat`, `exists`, `isFile`, `length`, `open`, NIO attributes);
- * listing a folder is not one. On Android's shared storage one lookup in flight between another app's `creat` and its
- * first `write` can leave the file reading empty to every app for over an hour (row 8, Step 0), so:
+ * listing a folder is not one. Measured on shared storage (row 8, Step 0): after a lookup between another app's
+ * create and its first write, the size read through the mount can differ from the size on the lower file system.
+ * So:
  * - at an event nothing is looked up: a folder is told by the event's `IN_ISDIR` bit ([FileWatcher]);
  * - a file seen created is first looked up after its `CLOSE_WRITE` or `MOVED_TO` (then the debounce), or [xMs] after
  *   its `CREATE`, whichever comes first ([Debouncer.created]); a file its writer never closes is still offered;

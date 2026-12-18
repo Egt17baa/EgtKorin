@@ -28,8 +28,9 @@ import java.io.File
 
 /**
  * The JVM proxy of director decisions-7 §25.4's T1 and T2 (the device test is the proof; this one runs on every
- * build). Shared storage is modelled as Step 0 found it (row8-report.md «Step 0 results»): a lookup of a file by path
- * after another app created it and before its first write leaves it reading empty for ever. A burst of writers, each
+ * build). Shared storage is modelled as Step 0 measured it (row8-report.md «Step 0 results»): after a lookup of a file
+ * by path between another app's create and its first write, the model's size through the mount stays 0 while the
+ * bytes are whole below («stuck»). A burst of writers, each
  * pausing 0, 1 ms, 10 ms, 100 ms, 1 s or just under X between create and first write, goes to the host as the app wires
  * it, under three configurations (`FileObserver` alone, the MediaStore trigger alone, events lost so only walks look).
  * Every lookup the watch makes (an entry's type, a stamp, a scan when offered) is put to the model: 0 stuck files and
@@ -60,7 +61,7 @@ class LookBurstProxyTest {
     private var lastCreate = 0L
     private val lookups = mutableListOf<String>()
 
-    /** A lookup of [f] at [now]: one between the create and the first write leaves the file empty for ever. */
+    /** A lookup of [f] at [now]: one between the create and the first write marks the model's file stuck. */
     private fun look(
         f: File,
         now: Long,
@@ -194,7 +195,11 @@ class LookBurstProxyTest {
         runCurrent()
 
         val stuck = model.values.filter { it.stuck }.map { it.file.name }
-        assertEquals("$config: files read empty for ever (lookups: ${lookups.size})", emptyList<String>(), stuck)
+        assertEquals(
+            "$config: files whose size through the mount differs from the lower size (lookups: ${lookups.size})",
+            emptyList<String>(),
+            stuck,
+        )
         val late = model.values.filter { (offered[it.file.path] ?: -1) < it.closedAt }.map { it.file.name }
         assertEquals("$config: files not offered after their close", emptyList<String>(), late)
         host.stop()

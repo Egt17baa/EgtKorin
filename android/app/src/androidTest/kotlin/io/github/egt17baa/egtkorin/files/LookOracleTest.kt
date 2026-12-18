@@ -49,8 +49,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   create, when the watch first looks at an open file.
  * - `never_closed` (T3): EICAR written and its descriptor kept open: analysed whole within [T3_BOUND_MS]; it fails
  *   here.
- * - `evade` (§25.5.2): the other app makes its own EICAR file read empty; logs EgtKorin's row, MediaStore's row and
- *   whether a MediaStore descriptor opened here reads EICAR.
+ * - `self_look` (§25.5.2): the other app reads its own EICAR file's attributes once before writing it; logs EgtKorin's
+ *   row, MediaStore's row and whether a MediaStore descriptor opened here reads EICAR.
  * - `isdir`: whether `FileObserver` hands over `IN_ISDIR` for a folder's CREATE and DELETE on this version (§25.3.1).
  *
  * Nothing here looks up a file of a case while it may be written: rows are read from the database, the files by the
@@ -156,11 +156,11 @@ class LookOracleTest {
         }
 
     @Test
-    fun evade() =
-        case("evade") { relative ->
-            val file = "$relative/evade.com"
-            call("evade", file)
-            SystemClock.sleep(EVADE_WAIT_MS)
+    fun self_look() =
+        case("self_look") { relative ->
+            val file = "$relative/self-look.com"
+            call("self_look", file)
+            SystemClock.sleep(SELF_LOOK_WAIT_MS)
             val path = File(storage, file).path
             val row = runBlocking { graph.db.fileScans().get(path) }
             val media = call("media_row", file)
@@ -172,7 +172,7 @@ class LookOracleTest {
                     }.getOrNull()
                 }
             log(
-                "rt8 look evade row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}/${row?.issues} " +
+                "rt8 look self_look row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA}/${row?.issues} " +
                     "media_uri=$uri media_size=${media.getLong("size", -1)} " +
                     "media_read=${read?.size} media_eicar=${read?.let { sha(it) == EICAR_SHA }} eicar_sha=$EICAR_SHA",
             )
@@ -446,7 +446,7 @@ class LookOracleTest {
 
         /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
         const val T3_BOUND_MS = 60_000L
-        const val EVADE_WAIT_MS = 60_000L
+        const val SELF_LOOK_WAIT_MS = 60_000L
         const val ISDIR_WAIT_MS = 1_000L
         const val OVERDUE_START_MS = 300_000L
         const val OVERDUE_IDLE_MS = 46 * 60_000L

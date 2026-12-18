@@ -337,13 +337,13 @@ look_case() {
     return
   fi
   oracle "$1" "$2" "$dir" yes
-  # T-evade (§25.5.2): MediaStore's descriptor read by the shell, another process.
-  if [ "$1" = evade ]; then
+  # §25.5.2 (self_look): MediaStore's descriptor read by the shell, another process.
+  if [ "$1" = self_look ]; then
     uri="$({ grep -oE 'media_uri=[^ ]+' "$trace" || true; } | tail -n 1 | cut -d= -f2-)"
     if [ -n "$uri" ] && [ "$uri" != null ]; then
       sum="$(adb shell content read --uri "$uri" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
       want="$({ grep -oE 'eicar_sha=[0-9a-f]+' "$trace" || true; } | tail -n 1 | cut -d= -f2)"
-      echo "rt8 look evade shell_read_sha=$sum shell_read_eicar=$([ -n "$want" ] && [ "$sum" = "$want" ] && echo yes \
+      echo "rt8 look self_look shell_read_sha=$sum shell_read_eicar=$([ -n "$want" ] && [ "$sum" = "$want" ] && echo yes \
         || echo no)" | tee -a "$look_file"
     fi
   fi
@@ -392,7 +392,7 @@ echo "rt8 look inotify max_queued_events_shell=$(adb shell cat /proc/sys/fs/inot
 for config in both file-observer media-store walks; do look_case burst "$config"; done
 look_case writers both
 look_case never_closed both
-look_case evade both
+look_case self_look both
 # nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
 # `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
 nonutf8_probe() {

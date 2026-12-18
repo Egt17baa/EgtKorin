@@ -2275,9 +2275,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     seguir enlaces, es un archivo, una carpeta o de tipo desconocido). Un recorrido de carpetas no la borra. Mientras
     una revisión debe repetirse, espera al menos el tiempo de calma entre pasadas. La revisión de 15 min tampoco se
     anota como hecha si su recuperación no pudo leerlo todo.
-    Cuándo se mira un nombre (fallo R-106 de Android, decisiones del director 7 §25.3; `files/LookGate`): mirar
-    (`lookup`/`stat`) un archivo entre el `creat` de otra app y su primera escritura lo deja leyéndose vacío para
-    todas las apps. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo
+    Cuándo se mira un nombre (decisiones del director 7 §25.3; `files/LookGate`): EgtKorin no consulta (`lookup`,
+    `stat`) un archivo de otra app entre su creación y su primera escritura, porque en las pruebas, tras una consulta
+    así, el tamaño leído a través del montaje podía no coincidir con el del disco. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo
     llega tras su `CLOSE_WRITE` o `MOVED_TO`, o X = 3 s después de verlo, lo que llegue antes; un archivo vacío aún
     abierto no se vuelve a mirar (lo recoge la revisión de 15 min); y un recorrido (vigilancia, recuperación,
     análisis completo) no mira los nombres de una carpeta cambiada hace menos de X: espera. Cada entrada se mira una

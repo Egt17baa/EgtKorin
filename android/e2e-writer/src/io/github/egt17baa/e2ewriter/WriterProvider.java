@@ -49,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code evade} (arg: path)
+ * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code self_look} (arg: path)
  * and {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
  * extra {@code count}; answers {@code looked}).
  */
@@ -57,7 +57,7 @@ public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
     /** How long the positive control's looker may still read the burst's last names after it ends. */
     private static final long LOOKER_DRAIN_MS = 2_000L;
-    private static final long EVADE_PAUSE_MS = 50L;
+    private static final long SELF_LOOK_PAUSE_MS = 50L;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
@@ -138,8 +138,8 @@ public final class WriterProvider extends ContentProvider {
             case "release":
                 release(file(arg));
                 break;
-            case "evade":
-                evade(file(arg));
+            case "self_look":
+                selfLook(file(arg));
                 break;
             case "media_row":
                 mediaRow(file(arg), out);
@@ -445,10 +445,11 @@ public final class WriterProvider extends ContentProvider {
     }
 
     /**
-     * §25.5.2 T-evade: EICAR into [file], this app looking its own file up between creating it and writing it (what
-     * makes a file read empty to every app, row8-report.md «Step 0 results»).
+     * §25.5.2: EICAR into [file], this app reading its own file's attributes once between creating it and writing it.
+     * Measured by the host and EgtKorin: the row, MediaStore's row, and the size through the mount against the lower
+     * file system's.
      */
-    private static void evade(File file) throws IOException {
+    private static void selfLook(File file) throws IOException {
         mkdirs(file.getParentFile());
         try (FileOutputStream stream = new FileOutputStream(file)) {
             try {
@@ -456,7 +457,7 @@ public final class WriterProvider extends ContentProvider {
             } catch (ErrnoException e) {
                 throw new IOException("stat: " + e.errno);
             }
-            SystemClock.sleep(EVADE_PAUSE_MS);
+            SystemClock.sleep(SELF_LOOK_PAUSE_MS);
             stream.write(eicar());
             stream.getFD().sync();
         }
