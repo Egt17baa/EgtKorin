@@ -48,6 +48,15 @@ left_s() {
   local left=$((deadline - $(date +%s)))
   if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
 }
+# root_rm RELATIVE: removes RELATIVE (a shell glob, under the primary storage) on the lower file system as root, where the
+# mount may refuse it (a name that is not UTF-8); a no-op where `adb root` is refused.
+root_rm() {
+  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+    adb shell "rm -rf /data/media/0/$1" > /dev/null 2>&1 || true
+  fi
+  adb unroot > /dev/null 2>&1 || true
+  adb wait-for-device || true
+}
 # spent: fewer than two minutes left before the deadline. Every step that takes long (a burst, a reboot, the service
 # killed and awaited) is then not started: it logs `not run` and its row is red (re-review m-D, decisions-7 §31.4).
 spent() { [ "$(left_s 120)" -lt 120 ]; }
@@ -292,6 +301,14 @@ nonutf8="$(adb shell 'n="/sdcard/Download/egtkorin-nonutf8-$(printf "\377\376").
   rm -f /sdcard/Download/egtkorin-nonutf8-* 2> /dev/null
   echo "left=$(ls /sdcard/Download | grep -c "^egtkorin-nonutf8-")"' 2>&1 | tr -d '\r' | paste -sd ' ' || true)"
 echo "non-UTF-8 file name in Download on API $sdk: ${nonutf8:-no answer}" | tee -a "$log"
+# Facts run ff1f9fd (API 34 and 35): the shell's `rm` through the mount left the name (left=1), and every later start
+# of EgtKorin's debug build listed Download and aborted on it (CheckJNI, NewStringUTF in File.list): each look case
+# crashed before it ran. What a measurement leaves is removed on the lower file system, and what is left is logged.
+if [ "${nonutf8##*left=}" != "0" ]; then
+  root_rm "Download/egtkorin-nonutf8-*"
+  echo "non-UTF-8 file name in Download on API $sdk after root removal: left=$(adb shell \
+    'ls /sdcard/Download | grep -c "^egtkorin-nonutf8-"' 2>/dev/null | tr -d '\r' || true)" | tee -a "$log"
+fi
 
 # Row 8's step 0 (director decisions-7 §22.2): a diagnostic, not a row. It decides nothing and its outcome does not
 # change the verdict; its lines go to row8-probe.txt (row8-report.md «Step 0 diagnostic» says how to read them).
@@ -522,6 +539,8 @@ nonutf8_probe() {
       | sed "s/^/build=$1 /" >> "$look_file"
     { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
     adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
+    # The non-UTF-8 name may not go through the mount (facts run ff1f9fd): removed on the lower file system too.
+    root_rm "$dir"
   fi
 }
 nonutf8_probe debug

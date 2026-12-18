@@ -455,6 +455,35 @@ class BudgetGuardRunTest(unittest.TestCase):
         self.assertNotIn("reason=budget", out["look.txt"])
 
 
+class NonUtf8LeftoverTest(unittest.TestCase):
+    """Facts run ff1f9fd: on API 34 and 35 the §24.3 measurement's `rm` through the mount left its non-UTF-8 name in
+    Download (left=1), and every later start of the debug build aborted listing it, so every look case crashed. A name
+    left is removed on the lower file system as root."""
+
+    def _run(self, answer):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls), FAKE_ROOT="1",
+                       FAKE_NONUTF8=answer, JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            return calls.read_text(encoding="utf-8")
+
+    def test_a_name_left_by_the_measurement_is_removed_as_root(self):
+        calls = self._run("accepted, listed=1 left=1")
+        self.assertIn("adb shell rm -rf /data/media/0/Download/egtkorin-nonutf8-*", calls)
+
+    def test_nothing_left_nothing_removed(self):
+        calls = self._run("refused: Operation not permitted left=0")
+        self.assertNotIn("/data/media/0/Download/egtkorin-nonutf8-*", calls)
+
+
 class OverdueJobTest(unittest.TestCase):
     """Director decisions-7 §29.2: `overdue` in its own job on 34 and 37.2; both artifact steps run whatever the
     outcome; both jobs give their scripts the job's start and limit."""
@@ -541,7 +570,10 @@ def _stand_ins(d):
     (d / "bin" / "adb").write_text(
         '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
         'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
-        'echo 14 ;; "shell date +%s") date +%s ;; esac\nexit 0\n', encoding="utf-8")
+        'echo 14 ;; "shell date +%s") date +%s ;;\n'
+        '  "shell id -u") [ -n "${FAKE_ROOT:-}" ] && echo 0 ;;\n'
+        '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;; esac\nexit 0\n',
+        encoding="utf-8")
     (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',
                                        encoding="utf-8")
     (d / "bin" / "sleep").write_text('#!/bin/sh\necho "sleep $*" >> "$FAKE_LOG"\n', encoding="utf-8")
