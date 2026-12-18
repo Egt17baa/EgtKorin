@@ -52,15 +52,13 @@ class E2eWriter(
 
     /**
      * EICAR written slowly into [relative] by one open stream (row 3b): the first half, synced, a pause of [pauseMs],
-     * the rest, synced, then closed. The call returns when the file is whole.
+     * the rest, synced, then closed. The call returns when the file is whole, with the writer's own measure of the time
+     * between the end of the first half and the start of the rest, in ms (review-mx2 m1).
      */
     fun writeSlow(
         relative: String,
         pauseMs: Long,
-    ): File {
-        call("write_slow", relative) { putLong("pauseMs", pauseMs) }
-        return file(relative)
-    }
+    ): Long = call("write_slow", relative) { putLong("pauseMs", pauseMs) }.getLong("gapMs", -1L)
 
     fun mkdirs(relative: String): File {
         call("mkdirs", relative)

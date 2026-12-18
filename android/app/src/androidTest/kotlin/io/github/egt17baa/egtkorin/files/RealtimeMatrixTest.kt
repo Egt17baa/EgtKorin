@@ -190,7 +190,8 @@ class RealtimeMatrixTest {
      * pause, the rest (a browser writing straight into `Download`). Each must be analysed whole (the size and SHA-256
      * of all its bytes) within [ROW_BOUND_MS] past the pause: the bound runs from the arrival's start, so it is
      * [ROW_BOUND_MS] + [SLOW_PAUSE_MS], and the line's `ms` counts the pause too (`write_ms=`, `download_ms=`: each
-     * arrival's own time).
+     * arrival's own time). The row fails unless both pauses happened, as the writer and the server each measured them
+     * (`write_gap_ms=`, `server_pauses_ms=`; review-mx2 m1).
      */
     @Test
     fun row03b_slow_download() =
@@ -204,11 +205,17 @@ class RealtimeMatrixTest {
                 arrive {
                     val start = SystemClock.elapsedRealtime()
                     val id = writer.download(server.url(fetched), fetched)
-                    val file = writer.writeSlow(written, SLOW_PAUSE_MS)
-                    note("write_ms=${SystemClock.elapsedRealtime() - start}")
+                    val writeGap = writer.writeSlow(written, SLOW_PAUSE_MS)
+                    val writeMs = SystemClock.elapsedRealtime() - start
+                    note("write_ms=$writeMs write_gap_ms=$writeGap")
                     awaitDownload(id)
-                    note("download_ms=${SystemClock.elapsedRealtime() - start} requests=${server.requests.get()}")
-                    listOf(download, file)
+                    val downloadMs = SystemClock.elapsedRealtime() - start
+                    val pauses = server.pausesMs.toList()
+                    note("download_ms=$downloadMs requests=${server.requests.get()} server_pauses_ms=$pauses")
+                    // Review-mx2 m1: without both pauses this row is rows 1 and 3 again, and proves nothing more.
+                    val missing = SlowPauses.missing(writeGap, writeMs, pauses, downloadMs, SLOW_PAUSE_MS)
+                    assertNull(missing, missing)
+                    listOf(download, writer.file(written))
                 }
             }
         }

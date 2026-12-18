@@ -686,7 +686,17 @@ jobs:
           stream="$RUNNER_TEMP/logcat-stream.log"
           adb logcat -b main -b system -b crash -b events > "$stream" 2>/dev/null &
           stream_pid=$!
-          trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
+          # On every exit, green or red (review-mx2 m3: most red paths exit without dump_failure): the §18.3 count in
+          # the job summary (foreign_anr_summary, once; defined below, before any test runs), then the stub and the
+          # stream stopped. The script's rc is kept as it was.
+          on_exit() {
+            local rc=$?
+            if declare -F foreign_anr_summary > /dev/null; then foreign_anr_summary || true; fi
+            sudo -n kill "$stub" 2>/dev/null || true
+            kill "$stream_pid" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap on_exit EXIT
           window_start=0
           window_end_file="$RUNNER_TEMP/log-window-end"
           sync_count=0
@@ -1602,7 +1612,7 @@ jobs:
           printf '\n%s\n' "e2e-faults: device rebooted, pid map reset" >> "$stream"
           adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
           stream_pid=$!
-          trap 'sudo -n kill "$stub" 2>/dev/null || true; kill "$stream_pid" 2>/dev/null || true' EXIT
+          trap on_exit EXIT
           # Within 60 s it is «running»; a service seen only later (up to 180 s) is «late», still red in the check, and
           # its time is the measurement (CI cycle 8: absent at 60 s on API 34, cause unknown without the boot's log).
           boot_service=absent

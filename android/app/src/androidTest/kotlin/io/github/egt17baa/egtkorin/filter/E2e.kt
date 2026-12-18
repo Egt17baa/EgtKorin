@@ -330,16 +330,18 @@ object E2e {
 
         /**
          * Runs [block] (a UI step that may be run twice: it must find what it needs again); once more after a foreign
-         * dialog was closed. A step that fails with no such dialog, or with one that may not be closed, fails as it
-         * would without the guard (with the refusal's reason added when a dialog was there).
+         * dialog was closed. [block] is told whether it is that retry: only then may it skip what the screen already
+         * shows done (review-mx2 m2); the first run does every check of the step. A step that fails with no such
+         * dialog, or with one that may not be closed, fails as it would without the guard (with the refusal's reason
+         * added when a dialog was there).
          */
         fun <T> step(
             what: String,
-            block: () -> T,
+            block: (retry: Boolean) -> T,
         ): T {
             val failure =
                 try {
-                    return block()
+                    return block(false)
                 } catch (e: AssertionError) {
                     e
                 } catch (e: NoSuchElementException) {
@@ -349,7 +351,7 @@ object E2e {
                 }
             when (val decision = dismissIfForeign(what) ?: throw failure) {
                 is ForeignAnr.Decision.Dismiss -> {
-                    return block()
+                    return block(true)
                 }
 
                 is ForeignAnr.Decision.Refuse -> {
@@ -375,10 +377,7 @@ object E2e {
             what: String,
         ) {
             val clicked = dialog.close.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (!clicked) {
-                val bounds = Rect().also(dialog.close::getBoundsInScreen)
-                shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
-            }
+            if (!clicked) fallbackTap(dialog, packages, what)
             val deadline = SystemClock.elapsedRealtime() + ANR_GONE_MS
             while (anrDialog() != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(ANR_POLL_MS)
             val gone = anrDialog() == null
@@ -389,6 +388,30 @@ object E2e {
                     "clicked=$clicked sdk=${Build.VERSION.SDK_INT} title=«${dialog.title}»",
             )
             if (!gone) throw AssertionError("the system ANR dialog of $pkgs did not go within $ANR_GONE_MS ms")
+        }
+
+        /**
+         * The click was not taken: a tap at the button, only if the dialog on screen is still the one decided on and
+         * still another package's (review-mx2 m5: in between, an ANR dialog of ours may have taken its place).
+         */
+        private fun fallbackTap(
+            dialog: AnrDialog,
+            packages: Set<String>,
+            what: String,
+        ) {
+            // The packages first (two dumpsys calls, hundreds of ms), then the dialog, read last before the tap: the
+            // tap goes only to bounds from that last read (review-mx3 m-c).
+            val nowPackages = ForeignAnr.packages(shell("dumpsys window windows"), shell("dumpsys activity processes"))
+            val now = anrDialog()
+            if (!ForeignAnr.stillForeign(dialog.title, packages, now != null, now?.title, nowPackages)) {
+                log(
+                    "e2e-foreign-anr-refused test=$test step=${token(what)} reason=the_dialog_changed_before_the_tap " +
+                        "now=«${now?.title}» packages=${nowPackages.sorted().joinToString("+")}",
+                )
+                throw AssertionError("the ANR dialog changed before the fallback tap: «${now?.title}» $nowPackages")
+            }
+            val bounds = Rect().also(checkNotNull(now).close::getBoundsInScreen)
+            shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
         }
 
         private fun token(what: String): String = what.replace(Regex("\\s+"), "_")
