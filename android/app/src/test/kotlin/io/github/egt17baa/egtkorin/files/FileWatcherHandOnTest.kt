@@ -44,8 +44,8 @@ class FileWatcherHandOnTest {
     ) = observers.getValue(dir).invoke(mask, name)
 
     /**
-     * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its `stat` fails) is not handed on;
-     * that is a loss, so a recovery is asked for, never silence.
+     * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails, §26.6) is
+     * not handed on; that is a loss, so a recovery is asked for, never silence.
      */
     @Test
     fun a_moved_in_file_that_does_not_stat_is_a_loss() {
@@ -59,20 +59,8 @@ class FileWatcherHandOnTest {
                 { offered += it },
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
-                listDir = { d ->
-                    d.listFiles()?.map { f ->
-                        if (f.name != "doc.pdf") {
-                            f
-                        } else {
-                            // Its `stat` fails: neither a file nor a folder to this process.
-                            object : File(f.path) {
-                                override fun isFile() = false
-
-                                override fun isDirectory() = false
-                            }
-                        }
-                    }
-                },
+                // Its one lookup (§26.6) fails: its type is unknown to this process.
+                typeOf = { f -> if (f.name == "doc.pdf") EntryType.UNKNOWN else FileStamps.entry(f) },
                 looks = quietLooks(),
             )
         w.start()
@@ -157,8 +145,8 @@ class FileWatcherHandOnTest {
     }
 
     /**
-     * Rereview I-1 (N10): a subfolder of a folder moved in whose `stat` fails at hand-on is neither watched nor listed,
-     * and none of its files is handed on; read without following a link it is a folder, so that is a loss.
+     * Rereview I-1 (N10): a subfolder of a folder moved in whose type cannot be read at hand-on (its one `lstat` fails,
+     * §26.6) is neither watched nor listed, and none of its files is handed on: a loss.
      */
     @Test
     fun a_moved_in_subfolder_that_does_not_stat_is_a_loss() {
@@ -172,20 +160,8 @@ class FileWatcherHandOnTest {
                 { offered += it },
                 StorageAccess { granted },
                 onOverflow = { overflows++ },
-                listDir = { d ->
-                    d.listFiles()?.map { f ->
-                        if (f.name != "sub") {
-                            f
-                        } else {
-                            // Its `stat` fails: neither a file nor a folder to this process.
-                            object : File(f.path) {
-                                override fun isFile() = false
-
-                                override fun isDirectory() = false
-                            }
-                        }
-                    }
-                },
+                // Its one lookup (§26.6) fails: its type is unknown to this process.
+                typeOf = { f -> if (f.name == "sub") EntryType.UNKNOWN else FileStamps.entry(f) },
                 looks = quietLooks(),
             )
         w.start()

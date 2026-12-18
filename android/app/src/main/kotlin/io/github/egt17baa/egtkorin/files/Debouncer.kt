@@ -52,6 +52,23 @@ object FileStamps {
             EntryType.UNKNOWN
         }
 
+    /**
+     * [file] read once without following a link (`lstat`, director decisions-7 §26.6): its type and, for a regular
+     * file, its stamp, so a walk looks each entry up once. Gone (ENOENT) or unknown (any other error).
+     */
+    fun look(file: File): Looked =
+        try {
+            val st = Os.lstat(file.path)
+            when {
+                OsConstants.S_ISREG(st.st_mode) -> Looked(EntryType.REGULAR, FileIdentities.of(st))
+                OsConstants.S_ISDIR(st.st_mode) -> Looked(EntryType.FOLDER, null)
+                OsConstants.S_ISLNK(st.st_mode) -> Looked(EntryType.LINK, null)
+                else -> Looked(EntryType.OTHER, null)
+            }
+        } catch (e: ErrnoException) {
+            Looked(if (e.errno == OsConstants.ENOENT) EntryType.GONE else EntryType.UNKNOWN, null)
+        }
+
     /** `fstat` of [fd] (debug trace only, row 8): null when it cannot be read. */
     fun readFd(fd: java.io.FileDescriptor): FileIdentity? =
         try {
@@ -60,6 +77,12 @@ object FileStamps {
             null
         }
 }
+
+/** An entry read once ([FileStamps.look]): its [type], and its [stamp] when it is a regular file (else null). */
+data class Looked(
+    val type: EntryType,
+    val stamp: FileIdentity?,
+)
 
 /**
  * What a listed entry is, read without following a link (director decisions-7 §22.1, review C-1). [mustBeRead]: an

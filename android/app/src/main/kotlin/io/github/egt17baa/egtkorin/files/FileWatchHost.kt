@@ -294,6 +294,8 @@ class FileWatchHost(
             looks: LookGate = LookGate.process,
             /** Whether an entry is a folder (a lookup); the tests' model of shared storage records each one. */
             isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
+            /** A listed entry's type by one `lstat` (§26.6); the tests' model records each one too. */
+            typeOf: (File) -> EntryType = FileStamps::entry,
         ): FileWatchHost {
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             lateinit var host: FileWatchHost
@@ -325,6 +327,7 @@ class FileWatchHost(
                     onCreated = debouncer::created,
                     onDeleted = debouncer::deleted,
                     isFolder = isFolder,
+                    typeOf = typeOf,
                     later = { ms, block ->
                         scope.launch {
                             delay(ms)

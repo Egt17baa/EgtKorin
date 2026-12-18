@@ -90,6 +90,11 @@ class FileWatcher(
     private val later: (Long, () -> Unit) -> Unit = { _, _ -> },
     /** Whether a path is a folder, not through a link: a lookup of the path (§25.3), the seam the tests count. */
     private val isFolder: (File) -> Boolean = { f -> f.isDirectory && !Files.isSymbolicLink(f.toPath()) },
+    /**
+     * What a listed entry is, read once without following a link (`lstat`, director decisions-7 §26.6): a walk step
+     * looks each entry up once; the seam the tests count.
+     */
+    private val typeOf: (File) -> EntryType = FileStamps::entry,
 ) {
     private val lock = Any()
 
@@ -253,7 +258,7 @@ class FileWatcher(
             val wait = waitFor(dir)
             // A folder not watched yet is listed again once its watch is committed ([relist]): that listing waits.
             if (wait > 0 && committed) defer(dir, wait) { typeLater(root, dir, depth, entries - known.toSet(), false) }
-            val subfolders = if (wait > 0) known else entries.filter { isFolder(it) }
+            val subfolders = if (wait > 0) known else entries.filter { type(it) == EntryType.FOLDER }
             subfolders.sortedBy { it.name }.forEach { out += it to depth + 1 }
         }
         return out
@@ -309,28 +314,55 @@ class FileWatcher(
     }
 
     /**
-     * [dir]'s [names], typed once they may be looked up: a folder not watched yet is handled as a new one; with
-     * [handOn] (a folder just created or moved in), its files are handed on, at most [MAX_HAND_ON] (past that, or
-     * with an entry that cannot be handed on, [onOverflow] asks for a recovery scan).
+     * [dir]'s [names], typed once they may be looked up, each by one lookup ([typeOf], §26.6): a folder not watched yet
+     * is handled as a new one; with [handOn] (a folder just created or moved in), its files are handed on, at most
+     * [MAX_HAND_ON] (past that, or with an entry that cannot be handed on, [onOverflow] asks for a recovery scan). A
+     * link is handed on when it leads to a file (its one more lookup, through the link). [checked]: [dir] was just
+     * found a folder (a deferred step looks again: it may be gone since).
      */
+    @Suppress("LongParameterList") // The folder, where it is, its names, and what the step does with them.
     private fun typeLater(
         root: WatchedRoot,
         dir: File,
         depth: Int,
         names: List<File>,
         handOn: Boolean,
+        checked: Boolean = false,
     ) {
-        if (!isFolder(dir)) return
-        val (subfolders, others) = names.partition { isFolder(it) }
+        if (!checked && !isFolder(dir)) return
+        val types = names.associateWith { type(it) }
         if (depth < root.maxDepth) {
-            subfolders
+            names
+                .filter { types[it] == EntryType.FOLDER }
                 .filter { synchronized(lock) { it !in watched && it !in overflow } }
                 .forEach { queueNewFolder(root, it, depth + 1) }
         }
         if (!handOn) return
-        val left = handOnFiles(others.filter { it.isFile }, MAX_HAND_ON)
-        if (left < 0 || unsure(dir, others)) contained("overflow") { onOverflow() }
+        val others = names.filter { types[it] != EntryType.FOLDER }
+        val files =
+            others.filter {
+                types[it] == EntryType.REGULAR ||
+                    (types[it] == EntryType.LINK && readOr(false) { it.isFile })
+            }
+        val left = handOnFiles(files, MAX_HAND_ON)
+        if (left < 0 || unsure(dir, others.filterNot { it in files }, types)) contained("overflow") { onOverflow() }
     }
+
+    /** [f]'s type by its one lookup ([typeOf]); unknown when that fails. */
+    private fun type(f: File): EntryType = readOr(EntryType.UNKNOWN) { typeOf(f) }
+
+    /** [read]'s answer, or [otherwise] when it throws (logged). */
+    @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not known», never a stopped watch.
+    private inline fun <T> readOr(
+        otherwise: T,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: Exception) {
+            safeLog("file watch: a type read failed", e)
+            otherwise
+        }
 
     private fun under(
         root: File,
@@ -340,29 +372,21 @@ class FileWatcher(
     /**
      * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
      * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
-     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s entries
-     * that are not folders (empty when it could not be listed), or null when its names are typed later
-     * ([deferred], director decisions-7 §25.3.4: with [handOn], its files are handed on then).
+     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. With [handOn] (a folder
+     * just created or moved in) its files are handed on ([typeLater]). Its names are typed X after the listing when it
+     * changed within X ([deferred], director decisions-7 §25.3.4), each by one lookup (§26.6).
      */
-    @Suppress("ReturnCount") // Not listed, or its names typed later: each ends before the folders are handled.
     private fun relist(
         root: WatchedRoot,
         dir: File,
         depth: Int,
         known: Set<File>,
         handOn: Boolean = false,
-    ): List<File>? {
-        val entries = listed(dir) ?: return emptyList()
-        // §25.3.4: names of a folder that changed within X are typed (and, with [handOn], its files handed on) later.
-        if (!deferred(dir) { typeLater(root, dir, depth, entries.filter { it !in known }, handOn) }) return null
-        if (depth < root.maxDepth) {
-            entries
-                .filter { it !in known && isFolder(it) }
-                .filter { synchronized(lock) { it !in watched && it !in overflow } }
-                .forEach { queueNewFolder(root, it, depth + 1) }
+    ) {
+        val names = (listed(dir) ?: return).filter { it !in known }
+        if (deferred(dir) { typeLater(root, dir, depth, names, handOn) }) {
+            typeLater(root, dir, depth, names, handOn, checked = true)
         }
-        // Folders are handled above; every other entry goes back, and the caller decides which are files.
-        return entries.filterNot { isFolder(it) }
     }
 
     /**
@@ -685,24 +709,22 @@ class FileWatcher(
         add(root, dir, depth, replace = true)
         // Its subfolders are handled as new folders by the re-list, each its own hand-on; its names wait X when it
         // changed within X (director decisions-7 §25.3.4), and its files are handed on then.
-        val entries = relist(root, dir, depth, emptySet(), handOn = true) ?: return
-        val left = handOnFiles(entries.filter { it.isFile }, MAX_HAND_ON)
-        if (left < 0 || unsure(dir, entries)) contained("overflow") { onOverflow() }
+        relist(root, dir, depth, emptySet(), handOn = true)
     }
 
     /**
-     * Whether some of [dir]'s [entries] cannot be handed on and are not established gone (review C-1): not a file to
-     * this process but, read without following a link, a file, a folder or of unknown type; or listed but gone to
-     * `lstat` and still listed when [dir] is listed once more (decisions-7 §24.3: a name this process cannot address).
+     * Whether some of [dir]'s [entries] (not handed on) cannot be and are not established gone (review C-1): by their
+     * one lookup ([types], §26.6) a file, a folder or of unknown type; or gone to `lstat` and still listed when [dir]
+     * is listed once more (decisions-7 §24.3: a name this process cannot address), or when that listing fails.
      */
     private fun unsure(
         dir: File,
         entries: List<File>,
+        types: Map<File, EntryType>,
     ): Boolean {
         val again by lazy { listed(dir)?.map { it.name } }
         return entries.any { e ->
-            if (e.isFile) return@any false
-            val type = FileStamps.entry(e)
+            val type = types[e] ?: EntryType.UNKNOWN
             if (type == EntryType.GONE) again?.contains(e.name) != false else type.mustBeRead
         }
     }

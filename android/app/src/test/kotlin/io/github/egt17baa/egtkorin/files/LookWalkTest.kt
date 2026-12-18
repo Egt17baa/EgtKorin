@@ -54,6 +54,10 @@ class LookWalkTest {
             access = StorageAccess { true },
             looks = busy,
             later = { ms, block -> later += ms to block },
+            typeOf = { f ->
+                looked += f
+                FileStamps.entry(f)
+            },
             isFolder = { f ->
                 looked += f
                 f.isDirectory

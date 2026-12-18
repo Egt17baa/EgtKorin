@@ -136,6 +136,10 @@ class LookBurstProxyTest {
                 mediaStore = config == Config.MEDIA_STORE,
                 elapsedMs = { testScheduler.currentTime },
                 looks = looks,
+                typeOf = { f ->
+                    look(f, testScheduler.currentTime)
+                    FileStamps.entry(f)
+                },
                 isFolder = { f ->
                     look(f, testScheduler.currentTime)
                     f.isDirectory

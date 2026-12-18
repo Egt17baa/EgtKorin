@@ -54,6 +54,10 @@ class LookAtEventTest {
             looks = quietLooks(),
             onCreated = { created += it },
             onDeleted = { deleted += it },
+            typeOf = { f ->
+                looked += f
+                FileStamps.entry(f)
+            },
             isFolder = { f ->
                 looked += f
                 f.isDirectory

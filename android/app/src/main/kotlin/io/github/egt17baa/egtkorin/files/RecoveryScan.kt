@@ -50,20 +50,40 @@ class RecoveryScan(
     private val restored: RestoredFileDao,
     private val queue: FileOffers,
     private val access: StorageAccess,
-    private val stamp: (File) -> FileIdentity? = FileStamps::read,
+    /** Tests only: a file's stamp (`stat`, through a link); with [entry], it stands in for [look]. */
+    private val stamp: ((File) -> FileIdentity?)? = null,
     private val listDir: (File) -> List<String>? = { it.list()?.toList() },
     private val hashesListAt: () -> Long? = { null },
     /** The clock the queue stamps `scannedAtMs` with: a row scanned since this run started is never forgotten. */
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether a file is on an emulated volume ([FileIdentities.emulated]); not known ⇒ not emulated. */
     private val emulated: (File) -> Boolean = { false },
-    /** What a listed entry is without following a link ([FileStamps.entry]): decides an entry that does not stamp. */
-    private val entry: (File) -> EntryType = FileStamps::entry,
+    /** Tests only: what a listed entry is without following a link; with [stamp], it stands in for [look]. */
+    private val entry: ((File) -> EntryType)? = null,
     /** When a name may be looked up (director decisions-7 §25.3); the process's own in the app. */
     private val looks: LookGate = LookGate.process,
     /** The 15-minute check (§25.3.3): it alone looks up again a file whose first look read it empty and open. */
     private val periodic: Boolean = false,
+    /**
+     * A listed entry read once (director decisions-7 §26.6): its type, without following a link, and its stamp when it
+     * is a regular file ([FileStamps.look], one `lstat`). Null: [FileStamps.look], or the tests' [stamp] and [entry].
+     */
+    look: ((File) -> Looked)? = null,
 ) {
+    private val lookOnce: (File) -> Looked =
+        look ?: if (stamp == null && entry == null) {
+            FileStamps::look
+        } else {
+            { f ->
+                val type = (entry ?: FileStamps::entry)(f)
+                val linked = type == EntryType.REGULAR || type == EntryType.LINK
+                Looked(type, if (linked) (stamp ?: FileStamps::read)(f) else null)
+            }
+        }
+
+    /** A link's stamp, through the link (`stat`): the only second lookup of an entry, for a link only. */
+    private val followStamp: (File) -> FileIdentity? = stamp ?: FileStamps::read
+
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
 
@@ -92,9 +112,9 @@ class RecoveryScan(
             val seen = HashSet<String>()
             val (found, untyped) = files(root, listed)
             unread += untyped
-            for (file in found) {
+            for ((file, looked) in found) {
                 seen += file.path
-                when (offered(file, listAt, run)) {
+                when (offered(file, looked, listAt, run)) {
                     Offered.UNREAD -> unread++
                     Offered.QUEUED -> queued++
                     Offered.REFUSED -> refused++
@@ -134,8 +154,8 @@ class RecoveryScan(
     private suspend fun files(
         root: WatchedRoot,
         listed: (File) -> List<String>?,
-    ): Pair<List<File>, Int> {
-        val found = ArrayList<File>()
+    ): Pair<List<Pair<File, Looked>>, Int> {
+        val found = ArrayList<Pair<File, Looked>>()
         var untyped = 0
         var level = listOf(root.dir)
         for (depth in 0..root.maxDepth) {
@@ -153,14 +173,15 @@ class RecoveryScan(
 
     /**
      * [dir]'s folders, its other entries, and how many entries are of a type that could not be read. The type is read
-     * without following a link ([entry]); a link counts as a folder only if it leads to one (as before).
+     * once, without following a link ([lookOnce], with the stamp of a regular file); a link counts as a folder only if
+     * it leads to one (as before).
      */
     private suspend fun children(
         dir: File,
         listed: (File) -> List<String>?,
-    ): Triple<List<File>, List<File>, Int> {
+    ): Triple<List<File>, List<Pair<File, Looked>>, Int> {
         val dirs = ArrayList<File>()
-        val others = ArrayList<File>()
+        val others = ArrayList<Pair<File, Looked>>()
         var unknown = 0
         // The folder listed once more, only if some entry needs it (null inside: that listing failed).
         val again by lazy { contained("list") { listDir(dir) } }
@@ -172,12 +193,14 @@ class RecoveryScan(
             // Listed, yet gone (decisions-7 §24.3): a contradiction, not an absence. Listed once more: a name still
             // there (one this process cannot address), or a listing that fails, is unknown; one gone between the two
             // looks is gone.
-            when (contained("type") { entry(f) } ?: EntryType.UNKNOWN) {
+            // One lookup (§26.6): the type and, for a regular file, the stamp the comparison uses.
+            val looked = contained("type") { lookOnce(f) } ?: Looked(EntryType.UNKNOWN, null)
+            when (looked.type) {
                 EntryType.FOLDER -> dirs += f
-                EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f
+                EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
                 EntryType.UNKNOWN -> unknown += unread(f, EntryType.UNKNOWN)
                 EntryType.GONE -> if (again?.contains(f.name) != false) unknown += unread(f, EntryType.GONE)
-                EntryType.OTHER, EntryType.REGULAR -> others += f
+                EntryType.OTHER, EntryType.REGULAR -> others += f to looked
             }
         }
         return Triple(dirs, others, unknown)
@@ -212,10 +235,11 @@ class RecoveryScan(
 
     private suspend fun offered(
         file: File,
+        looked: Looked,
         listAt: Long?,
         run: Int,
     ): Offered =
-        when (needsScan(file, listAt, run)) {
+        when (needsScan(file, looked, listAt, run)) {
             null -> Offered.UNREAD
             false -> Offered.NONE
             true -> if (queue.offer(file.path)) Offered.QUEUED else Offered.REFUSED
@@ -229,15 +253,16 @@ class RecoveryScan(
     @Suppress("ReturnCount") // Unreadable, no row, or compared.
     private suspend fun needsScan(
         file: File,
+        looked: Looked,
         listAt: Long?,
         run: Int,
     ): Boolean? {
-        val now = contained("stamp") { stamp(file) }
+        // The stamp of the walk's one lookup (§26.6); a link's, through the link.
+        val now = looked.stamp ?: if (looked.type == EntryType.LINK) contained("stamp") { followStamp(file) } else null
         if (now == null) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
-            val type = contained("type") { entry(file) } ?: EntryType.UNKNOWN
-            if (!type.mustBeRead) return false
-            unread(file, type)
+            if (!looked.type.mustBeRead) return false
+            unread(file, looked.type)
             return null
         }
         val row = results.get(file.path)
@@ -270,7 +295,7 @@ class RecoveryScan(
             val zero = results.under(root.dir.path).filter { it.size == 0L && mayTrace(File(it.path)) }
             for (row in zero) {
                 val file = File(row.path)
-                val stat = contained("stamp") { stamp(file) }
+                val stat = contained("stamp") { followStamp(file) }
                 val read =
                     contained("read") {
                         java.io.FileInputStream(file).use { input ->
