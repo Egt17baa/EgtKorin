@@ -23,10 +23,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -156,6 +160,15 @@ class FileScanQueue(
 
     /** How many offered paths wait for the drain (the Files tab shows a backlog, audit D-1). */
     val waiting: StateFlow<Int> = waitingState.asStateFlow()
+
+    private val lossState =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * A batch taken by [offer] and thrown away unscanned (decisions-7 §31.2, R-112): the running watch counts a loss.
+     * No replay: a watch that starts later runs its own start recovery.
+     */
+    override val losses: Flow<Unit> = lossState.asSharedFlow()
     private var draining = false
     private val drainScope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -263,7 +276,9 @@ class FileScanQueue(
      * Scans what [offer] queued, a batch per pass, until nothing waits. A pass stopped for the analyzer's deaths, or
      * one that failed, ends the drain, and the paths of its batch it did not reach wait again (review I1): the next
      * offer's drain scans them. The drain ends in the same lock in which it finds nothing waiting, so no offered path
-     * is left behind. A cancelled drain (the process is going) leaves them to the recovery scan.
+     * is left behind. A cancelled drain (the process is going) leaves them to the recovery scan. A batch thrown away
+     * because the pass could not run (the access unreadable at that moment) is a loss ([thrownAway], R-112), never
+     * dropped in silence; with the module switched off by the user nothing is owed.
      */
     @Suppress("TooGenericExceptionCaught") // Contained: a failed pass ends the drain; the paths left wait for the next.
     private suspend fun drain() {
@@ -287,8 +302,10 @@ class FileScanQueue(
                 // What the queue left for later is taken up by the drain's first pass only (Task 16 m-N3).
                 val stored = firstPass
                 firstPass = false
-                val stopped = serial(NOTHING_DONE) { runPass(left, takeUpStored = stored) }.stoppedForCrashes
-                if (stopped) return
+                // Not run (null): the module off or the access unreadable at this moment; the batch is thrown away.
+                val result = serial<PassResult?>(null) { runPass(left, takeUpStored = stored) }
+                if (result == null) thrownAway(left.size)
+                if (result?.stoppedForCrashes == true) return
                 left = mutableListOf()
             }
         } catch (e: CancellationException) {
@@ -305,6 +322,27 @@ class FileScanQueue(
                 }
             }
         }
+    }
+
+    /**
+     * Decisions-7 §31.2 (R-112): a batch [offer] took and the drain threw away unscanned is a loss ([losses]), as a
+     * refused offer is: the watch is behind and a recovery offers those files again. Only the user's switch-off owes
+     * nothing; settings that cannot be read do not count as off.
+     */
+    @Suppress("TooGenericExceptionCaught") // Unreadable settings: not known off, so a loss.
+    private suspend fun thrownAway(count: Int) {
+        val switchedOff =
+            try {
+                !settings.settings.first().filesEnabled
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                safeLog("file scan: settings unreadable", e)
+                false
+            }
+        if (switchedOff) return
+        safeLog("file scan: $count offered files thrown away unscanned (access unreadable): a loss")
+        lossState.tryEmit(Unit)
     }
 
     /**

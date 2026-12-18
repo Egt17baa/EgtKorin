@@ -24,11 +24,13 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -2711,6 +2713,50 @@ class FileScanQueueTest {
 
         assertTrue(files.drop(3).all { row(it)?.status == FileStatus.COMPLETE })
         assertEquals(FileStatus.COMPLETE, row(later)?.status)
+    }
+
+    /**
+     * Decisions-7 §31.2 (R-112): a batch the drain throws away because the access cannot be read at that moment is a
+     * loss, said on [FileScanQueue.losses], so the watch is behind and a recovery takes those files when the access is
+     * back. It never vanishes in silence.
+     */
+    @Test
+    fun drain_thrown_away_without_access_is_a_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        granted = false
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertTrue("a thrown-away batch said no loss", losses > 0)
+        listening.cancel()
+    }
+
+    /** §31.2: with the module switched off by the user nothing is owed: no loss. */
+    @Test
+    fun drain_thrown_away_with_the_module_off_is_no_loss() {
+        val a = file("Download/a.pdf")
+        val scheduler = TestCoroutineScheduler()
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val q = queue(dispatcher)
+        var losses = 0
+        val listening = CoroutineScope(dispatcher).launch { q.losses.collect { losses++ } }
+        scheduler.advanceUntilIdle()
+
+        settings.value = Settings(filesEnabled = false)
+        assertTrue(q.offer(a.path))
+        scheduler.advanceUntilIdle()
+
+        assertNull(row(a))
+        assertEquals(0, losses)
+        listening.cancel()
     }
 
     @Test
