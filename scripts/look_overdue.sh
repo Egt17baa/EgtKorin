@@ -4,8 +4,9 @@
 # Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation in its own job, API 34 and 37.2 only, on an
 # emulator already booted. On a clean install: the Files card in the first minutes under «Tiempo real», after
 # 46 minutes of forced idle and how long its gap takes to clear, and any notification (LookOracleTest#overdue, about
-# 70 minutes). It observes and never judges the app; it fails only when the observation did not run (no
-# «OK (1 test)» or no `rt8 look overdue` line), so that a lost observation is seen. Ends by itself before the job's
+# 70 minutes), once the first full pass is done (§33.7). It observes and never judges the app; it fails only when the
+# observation did not run (no «OK (1 test)» or no `rt8 look overdue` line) or ran with the first pass not done, so that
+# a lost observation is seen. Ends by itself before the job's
 # limit (JOB_START_EPOCH, JOB_LIMIT_MIN), so the artifact step runs.
 # Usage: scripts/look_overdue.sh <android/app/build/outputs/apk> <output folder>
 set -euo pipefail
@@ -55,5 +56,10 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 if ! grep -Eq '^OK \([0-9]+ tests?\)' <<<"$text" || ! grep -q 'rt8 look overdue ' "$look_file"; then
   echo "::error::the overdue observation did not run to its end (instrument-overdue.txt)"
+  exit 1
+fi
+# Director decisions-7 §33.7: observed with the first full pass pending, the card never gets to its overdue line.
+if ! grep -q 'rt8 look overdue first_pass done=yes' "$look_file"; then
+  echo "::error::the first full pass did not end before the observation; the card's overdue line is unobserved"
   exit 1
 fi

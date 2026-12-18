@@ -677,7 +677,8 @@ class OverdueJobTest(unittest.TestCase):
                 total *= int(factor)
             return total
 
-        observation_s = (ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS") + ms("OVERDUE_CLEAR_MS")) // 1000
+        observation_s = (ms("OVERDUE_FIRST_PASS_MS") + ms("OVERDUE_START_MS") + ms("OVERDUE_IDLE_MS")
+                         + ms("OVERDUE_CLEAR_MS")) // 1000
         script = (root / "scripts" / "look_overdue.sh").read_text(encoding="utf-8")
         cap = int(re.search(r'\[ "\$left" -gt (\d+) \] && left=', script).group(1))
         margin = int(re.search(r"DEADLINE_MARGIN_S:-(\d+)", script).group(1))
@@ -710,6 +711,34 @@ class OverdueJobTest(unittest.TestCase):
         budget = int(next(ln for ln in log.splitlines() if ln.startswith("timeout ")).split()[1])
         self.assertGreaterEqual(budget, 4560)
 
+    def _observed(self, trace):
+        import os
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            # The real sleep: the script stops its background logcat 2 s after the test (no race with its copy).
+            (Path(d) / "bin" / "sleep").unlink()
+            (Path(d) / "trace.txt").write_text(trace, encoding="utf-8")
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_TRACE=f"{d}/trace.txt", FAKE_INSTRUMENT="OK (1 test)",
+                       JOB_LIMIT_MIN="120", JOB_START_EPOCH=str(int(__import__("time").time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            return subprocess.run(["bash", str(root / "scripts" / "look_overdue.sh"), "/apks", f"{d}/out"],
+                                  env=env, capture_output=True, text=True, timeout=60, check=False)
+
+    def test_the_observation_counts_only_with_the_first_full_pass_done(self):
+        """Director decisions-7 §33.7: in ff1f9fd the first full pass was pending throughout, so the card never got to
+        show the overdue line. The observation runs after the first pass; without it, the job fails."""
+        seen = "I EgtKorinE2E: rt8 look overdue phase=start t_s=1 watch=x\n" \
+               "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        pending = self._observed(seen)
+        self.assertEqual(1, pending.returncode, pending.stdout)
+        self.assertIn("first full pass", pending.stdout)
+        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n" + seen)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
 
 def _stand_ins(d):
     """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""
@@ -722,7 +751,9 @@ def _stand_ins(d):
         'echo 14 ;; "shell date +%s") date +%s ;;\n'
         '  "shell id -u") [ -n "${FAKE_ROOT:-}" ] && echo 0 ;;\n'
         '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;;\n'
-        '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;'
+        '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;\n'
+        '  "logcat -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_TRACE:-}" ] && cat "$FAKE_TRACE" ;;\n'
+        '  *"am instrument"*) [ -n "${FAKE_INSTRUMENT:-}" ] && echo "$FAKE_INSTRUMENT" ;;'
         ' esac\nexit 0\n',
         encoding="utf-8")
     (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',

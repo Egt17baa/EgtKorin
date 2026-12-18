@@ -449,16 +449,18 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app: what the Files card and gap say in
-     * the first [OVERDUE_START_MS] after the watch starts under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of
-     * forced idle (`dumpsys deviceidle force-idle`), and how long the gap takes to clear (at most [OVERDUE_CLEAR_MS]);
-     * and whether a notification is posted. Logs `rt8 look overdue …` at each change; it never fails.
+     * Director decisions-7 §26.5's three observations (fact 2), on a cleared app, once its first full pass is done
+     * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
+     * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
+     * long the gap takes to clear (at most [OVERDUE_CLEAR_MS]); and whether a notification is posted. Logs
+     * `rt8 look overdue …` at each change; it never fails.
      */
     @Test
     fun overdue() {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "overdue")
         startWatch(TRIGGERS_BOTH)
         val state = home()
+        firstPass(state)
         val start = SystemClock.elapsedRealtime()
         var last = ""
 
@@ -498,6 +500,26 @@ class LookOracleTest {
         observe("end")
         val cleared = (SystemClock.elapsedRealtime() - woke) / 1_000
         log("rt8 look overdue cleared_after_s=$cleared still=${state.value.files.periodicOverdue}")
+    }
+
+    /**
+     * Director decisions-7 §33.7: the first full pass, run here until it is done (at most [OVERDUE_FIRST_PASS_MS]), so
+     * the card can get to its overdue line; logs `rt8 look overdue first_pass done=yes|no` (the script needs yes).
+     */
+    private fun firstPass(state: StateFlow<HomeState>) {
+        val start = SystemClock.elapsedRealtime()
+        var runs = 0
+        while (!state.value.files.initialFullDone && SystemClock.elapsedRealtime() - start < OVERDUE_FIRST_PASS_MS) {
+            runBlocking { graph.fullFileScan(FullScanKind.MANUAL) }
+            runs++
+            runCatching {
+                E2e.waitUntil("the first pass shown", STEP_TIMEOUT_MS, POLL_MS) { state.value.files.initialFullDone }
+            }
+        }
+        log(
+            "rt8 look overdue first_pass done=${yesNo(state.value.files.initialFullDone)} " +
+                "ms=${SystemClock.elapsedRealtime() - start} runs=$runs",
+        )
     }
 
     private fun home(): StateFlow<HomeState> {
@@ -795,6 +817,7 @@ class LookOracleTest {
         /** §33.2: at most this many files until one is stuck by its own writer's look. */
         const val SELF_LOOK_TRIES = 2_000
         const val ISDIR_WAIT_MS = 1_000L
+        const val OVERDUE_FIRST_PASS_MS = 10 * 60_000L
         const val OVERDUE_START_MS = 300_000L
         const val OVERDUE_IDLE_MS = 46 * 60_000L
         const val OVERDUE_CLEAR_MS = 20 * 60_000L
