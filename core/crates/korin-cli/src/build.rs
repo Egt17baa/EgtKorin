@@ -435,7 +435,9 @@ fn valid_https_url(url: &str) -> bool {
 }
 
 fn parse_sources(bytes: &[u8]) -> Result<SourcesFile, String> {
-    let doc: Value = serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
+    // No repeated key: serde_json would keep the last one silently (decisions-7 §18.4).
+    let doc: Value =
+        korin_core::strict_json::value(bytes).map_err(|e| format!("invalid JSON: {e}"))?;
     let obj = doc.as_object().ok_or("top level must be an object")?;
     check_fields(obj, &["version", "sources"], &[], "sources.json")?;
     if obj.get("version").and_then(Value::as_u64) != Some(1) {
@@ -1491,5 +1493,40 @@ mod tests {
             parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
                 .is_err()
         );
+    }
+
+    /// The shared fixtures of sources.json (`fixtures/json/sources/`, decisions-7 §18.4): the build
+    /// accepts every `accept-*.json` and rejects every `reject-*.json`, like the fetcher
+    /// (`scripts/test_fetch_sources.py`).
+    #[test]
+    fn shared_fixtures_agree() {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../fixtures/json/sources"
+        );
+        let mut wrong = Vec::new();
+        let mut seen = 0;
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+            let path = entry.expect("entry").path();
+            let name = path
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned();
+            let accept = if name.starts_with("accept-") {
+                true
+            } else if name.starts_with("reject-") {
+                false
+            } else {
+                panic!("{name}: neither accept-* nor reject-*");
+            };
+            let parsed = parse_sources(&std::fs::read(&path).expect("read"));
+            if parsed.is_ok() != accept {
+                wrong.push(format!("{name}: {:?}", parsed.map(|_| ())));
+            }
+            seen += 1;
+        }
+        assert!(seen >= 60, "only {seen} fixtures in {dir}");
+        assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
     }
 }

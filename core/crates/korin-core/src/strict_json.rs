@@ -18,6 +18,9 @@
 //! - `strict_json!(serialize T)`: `Serialize` through the derived code, unchanged, for a type
 //!   that also derives it (`remote` applies to both derives).
 //!
+//! [`value`] is the same rule for a document read as a [`serde_json::Value`] and checked by hand:
+//! there `serde_json` would keep the last of two equal keys silently.
+//!
 //! If `#[serde(remote = "Self")]` is missing, `<T>::deserialize` is the trait method itself and
 //! the build fails (unbounded generic recursion), so the macro cannot silently loop.
 
@@ -94,4 +97,114 @@ macro_rules! strict_json {
             }
         }
     };
+}
+
+/// A JSON document read into a [`serde_json::Value`] like `serde_json::from_slice`, except
+/// that an object with a repeated key is an error (`serde_json` keeps the last value
+/// silently). For inputs read as a `Value` and checked by hand (`korin lists build`'s
+/// `sources.json`), so that a duplicate key cannot hide a value from one reader and show it to
+/// another (decisions-7 §18.4).
+///
+/// # Errors
+///
+/// What `serde_json::from_slice` rejects, and `duplicate key "<k>"`.
+pub fn value(bytes: &[u8]) -> serde_json::Result<serde_json::Value> {
+    use serde::Deserialize as _;
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let v = Unique::deserialize(&mut de)?;
+    de.end()?;
+    Ok(v.0)
+}
+
+/// A [`serde_json::Value`] whose objects have no repeated key.
+struct Unique(serde_json::Value);
+
+impl<'de> serde::Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(UniqueVisitor)
+    }
+}
+
+struct UniqueVisitor;
+
+impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+    type Value = Unique;
+
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, b: bool) -> Result<Unique, E> {
+        Ok(Unique(b.into()))
+    }
+
+    fn visit_i64<E>(self, n: i64) -> Result<Unique, E> {
+        Ok(Unique(n.into()))
+    }
+
+    fn visit_u64<E>(self, n: u64) -> Result<Unique, E> {
+        Ok(Unique(n.into()))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Unique, E> {
+        serde_json::Number::from_f64(n)
+            .map(|n| Unique(n.into()))
+            .ok_or_else(|| E::custom("not a finite number"))
+    }
+
+    fn visit_str<E>(self, s: &str) -> Result<Unique, E> {
+        Ok(Unique(s.into()))
+    }
+
+    fn visit_string<E>(self, s: String) -> Result<Unique, E> {
+        Ok(Unique(s.into()))
+    }
+
+    fn visit_unit<E>(self) -> Result<Unique, E> {
+        Ok(Unique(serde_json::Value::Null))
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
+        let mut out = Vec::new();
+        while let Some(Unique(v)) = seq.next_element()? {
+            out.push(v);
+        }
+        Ok(Unique(out.into()))
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
+        let mut out = serde_json::Map::new();
+        while let Some(k) = map.next_key::<String>()? {
+            if out.contains_key(&k) {
+                return Err(serde::de::Error::custom(format!("duplicate key {k:?}")));
+            }
+            let Unique(v) = map.next_value()?;
+            out.insert(k, v);
+        }
+        Ok(Unique(out.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::value;
+
+    #[test]
+    fn value_is_from_slice_without_repeated_keys() {
+        let ok = br#" {"a":[1,-2,3.5,true,null,"\u00e9"],"b":{"c":{}}} "#;
+        assert_eq!(
+            value(ok).expect("ok"),
+            serde_json::from_slice::<serde_json::Value>(ok).expect("ok")
+        );
+        for bad in [
+            &br#"{"a":1,"a":1}"#[..],
+            br#"{"a":1,"\u0061":2}"#,
+            br#"[{"b":{"c":1,"c":1}}]"#,
+            br#"{"a":1} x"#,
+            br#"{"a":NaN}"#,
+            b"\xef\xbb\xbf{}",
+        ] {
+            assert!(value(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
+    }
 }

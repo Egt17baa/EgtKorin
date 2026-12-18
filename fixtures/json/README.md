@@ -12,5 +12,11 @@ are not UTF-8, trailing data) or on the rules of the format.
   the engine (`TrackerDb::from_json`, core/crates/korin-core/tests/trackers.rs), the
   app (`TrackerSignatures`, android/app/src/test/.../apps/TrackerSignaturesTest.kt)
   and the data check (scripts/test_data_files.py).
+- `sources/`: `data/sources.json` (docs/formats.md, «sources.json»). Readers: `korin
+  lists build` (`parse_sources`, core/crates/korin-cli/src/build.rs) and the fetcher
+  (`load_sources`, scripts/test_fetch_sources.py). The fetcher runs first and checks
+  less: these files pin the encodings and the shape and type of every field both
+  read; rules only the build applies (kinds, formats, URLs, bounds) are tested in
+  korin-cli alone.
 
 The files are bytes, not text: some are not UTF-8 on purpose. Do not reformat them.
