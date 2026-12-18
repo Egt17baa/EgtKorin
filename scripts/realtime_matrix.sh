@@ -268,25 +268,8 @@ if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then app_after=y
 echo "rt8 s0 control_burst app_running=$app_running app_after=$app_after files=${ctl_files:-none}" \
   "empty=${ctl_empty:-none} empty_after_30s=${ctl_empty_later:-none} writer=[$ctl_said]" | tee -a "$probe_file"
 adb shell content call --uri "content://$writer" --method delete_tree --arg "$ctl" > /dev/null 2>&1 || true
-# §22.2.1-.4 and .6 in EgtKorin's process (Row8Step0Test): the census, the two-part writes, the looked bursts and
-# what refreshes the view. Over an hour (its 30 and 60 minute looks): its own bound, and no junit line.
-adb logcat -c || true
-echo "--- row 8, step 0"
-# Streamed while it runs: an hour of the watch's trace could push its first lines out of the logcat buffer.
-adb logcat -v threadtime -s EgtKorinE2E:I > "$out/trace-row-8--step-0.txt" 2>/dev/null &
-s0_logcat=$!
-s0_text="$(timeout 6000 adb shell am instrument -w -e e2eStep0 run -e class "$pkg.files.Row8Step0Test" "$runner" 2>&1 \
-  || true)"
-printf -- '--- row 8, step 0\n%s\n' "$s0_text" >> "$log"
-printf '%s\n' "$s0_text" | tail -n 10
-sleep 2
-kill "$s0_logcat" 2>/dev/null || true
-wait "$s0_logcat" 2>/dev/null || true
-{ grep -E 'rt8 (probe|s0)' "$out/trace-row-8--step-0.txt" || true; } >> "$probe_file"
-if ! grep -q 'rt8 s0 end' "$probe_file"; then
-  echo "rt8 s0 incomplete: the step-0 phase logged no end (its instrument output is in instrument.txt)" \
-    | tee -a "$probe_file"
-fi
+# §22.2.1-.4 and .6 (Row8Step0Test) are gone: its looked bursts `stat` each file at its CREATE, which director
+# decisions-7 §25.3.6 forbids in EgtKorin's process (the build measured must be the build shipped). §25.4 replaces it.
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
