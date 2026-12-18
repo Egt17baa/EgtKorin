@@ -562,18 +562,16 @@ jobs:
           - api-level: "37.2"
             target: google_apis_ps16k
             page-size: "16384"
-          # Director decisions 6 §14 (I4): Android 15 and 16 measured for «Tiempo real» (the two trigger tests of
-          # WatchEndToEndTest only, with the fault check). New check names, not required by main's ruleset; what they
-          # log decides RealtimeSupport.MEASURED_SDKS (§15: FileObserver seen ⇒ listed; both are listed now, and the
-          # FileObserver test is a hard assertion here too).
+          # Android 15 and 16. Director decisions 7 §16.3: the same emulator suite as 34 (every step of smoke.sh, the
+          # fault check, the real-time proof matrix), no longer the two trigger tests alone (decisions 6 §14, I4).
+          # The trigger line they log (smoke.sh, «file watch triggers») still decides RealtimeSupport.MEASURED_SDKS
+          # (§15: FileObserver seen ⇒ listed). Not yet in main's required checks: the owner's setting (V1 PR).
           - api-level: "35"
             target: google_apis
             page-size: "4096"
-            measure-only: "true"
           - api-level: "36"
             target: google_apis
             page-size: "4096"
-            measure-only: "true"
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
       # cannot fetch (it initialises a SHA-1 repository). Check out manually.
@@ -922,38 +920,6 @@ jobs:
               id = match($0, /ServiceRecord\{[0-9a-f]+/) ? substr($0, RSTART + 14, RLENGTH - 14) : "?" }
               inside && /[Aa]llow|[Rr]eason/ { gsub(/^[ \t]+|\r/, ""); print "record " id ": " $0 }' <<<"$dump"
           }
-          # Director decisions 6 §14 (I4), §15: the jobs for SDK 35 and 36 run the two trigger tests of
-          # WatchEndToEndTest, with the fault check of their window and of the lines after it, and end. Both SDKs are
-          # listed since §15, so the FileObserver test is a hard assertion there too; MediaStore is measured only.
-          if [ "${MEASURE_ONLY:-false}" = "true" ]; then
-            watch_test="$pkg.files.WatchEndToEndTest"
-            clear_log
-            prepare_step "$step_before"
-            out="$(timeout 600 adb shell am instrument -w -e class \
-              "$watch_test#shell_write_seen_by_file_observer_within_30s,$watch_test#shell_write_media_store_measured" \
-              "$runner" 2>&1 || true)"
-            check_step "file watch triggers, measurement (Plan 5b Task 28)" "$step_before" "$out"
-            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
-            for t in shell_write_seen_by_file_observer_within_30s shell_write_media_store_measured; do
-              if ! grep -q "WatchEndToEndTest passed $t:" <<<"$logged"; then
-                echo "::error::WatchEndToEndTest.$t did not log that it passed (skipped or not run)"
-                exit 1
-              fi
-            done
-            triggers="$({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' <<<"$logged" || true; } \
-              | sort -u | tr '\n' ' ')"
-            echo "file watch triggers on API $sdk: $triggers"
-            echo "- file watch triggers, API $sdk (measurement only): $triggers" >> "$GITHUB_STEP_SUMMARY"
-            step_t0="$(now_ms)"
-            prep_ms=0
-            faults_verdict "$step_before" "" push
-            if [ "$verdict" != "green" ]; then
-              echo "::error::a fault of the app or :analyzer after the measurement (lines above)"
-              dump_failure
-              exit 1
-            fi
-            exit 0
-          fi
           # Plan 5a Task 16: the app scan end to end, alone and first, with the target's SHA-256 (CI computed it;
           # the test injects it into a hash list of its own). A test skipped by an assumption also reports OK:
           # require the line each test logs when it passed.
@@ -1298,9 +1264,13 @@ jobs:
             filter_on_one_ongoing_notification filter_off_watch_service_notification \
             realtime_off_no_ongoing_and_periodic_finds_new_file system_intents_never_reach_the_decoy \
             stat_reads_back_a_known_mtime_on_shared_storage
+          # Director decisions 6 §14, §15: what each trigger saw decides RealtimeSupport.MEASURED_SDKS; in the job
+          # summary on every API (decisions 7 §16.3: the measurement once kept by the 35/36 measure-only runs).
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
-          echo "file watch triggers on API $sdk: $({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' \
-            <<<"$logged" || true; } | sort -u | tr '\n' ' ')"
+          triggers="$({ grep -oE 'trigger=[a-z_]+ sdk=[0-9]+ seen=[a-z]+ ms=-?[0-9]+' <<<"$logged" || true; } \
+            | sort -u | tr '\n' ' ')"
+          echo "file watch triggers on API $sdk: $triggers"
+          echo "- file watch triggers, API $sdk: $triggers" >> "$GITHUB_STEP_SUMMARY"
           # Task 28: no real time (the debug flag force-no-realtime, read when the process makes its watch, so it is
           # armed here with run-as before the run, and taken away after it).
           adb shell "run-as $pkg sh -c 'mkdir -p files/test-hooks && touch files/test-hooks/force-no-realtime'"
@@ -1676,8 +1646,6 @@ jobs:
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
         env:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
-          # Director decisions 6 §14 (I4): the measurement-only entries (SDK 35, 36).
-          MEASURE_ONLY: ${{ matrix.measure-only || 'false' }}
           # Task 6d: the manual foreground stress (empty inputs on push and pull_request: off).
           FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
           # format(): a number input of 0 is falsy, and «|| 50» would turn it into 50; its string «0» is not.

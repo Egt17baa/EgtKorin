@@ -1200,9 +1200,10 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   cada 15 minutos». «Tiempo real» se promete solo para las carpetas que vigila el `FileObserver`: `Download` y dos
   niveles debajo, y las carpetas de `WatchedFolders.MESSAGING` que existan (decisiones del director 7 §12.3; se
   vigilan por su ruta, sin prometer nada de ninguna app; la notificación de la vigilancia dice solo «Descargas»). MediaStore es la vía de respaldo y aquí solo se mide.
-  Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`,
-  corren las dos pruebas de disparadores con la comprobación de fallos (nombres de check nuevos, fuera del conjunto
-  obligatorio de `main`); desde §15 la de `FileObserver` también es aserción dura en ellos. **Ninguna versión se da
+  Además de los tres emuladores obligatorios, dos jobs, `emulator (35, google_apis)` y `emulator (36, google_apis)`
+  (nombres de check fuera, por ahora, del conjunto obligatorio de `main`), corren desde decisiones del director 7 §16.3
+  la misma suite de emulador que la API 34 (antes, solo las dos pruebas de disparadores: filas «solo medida» de la
+  tabla); la línea de disparadores de cada API queda en el resumen del job y la de `FileObserver` es aserción dura. **Ninguna versión se da
   por «Tiempo real» sin esta medida.** Ejecuciones (seen, ms):
 
   | API | `FileObserver` ciclo 3 | ciclo 5 | ciclo 6 | MediaStore ciclo 3 | ciclo 5 | ciclo 6 |
@@ -1371,8 +1372,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   marcha → el trabajo termina (`dumpsys jobscheduler`) y ninguna actualización de su notificación se queda colgada.
 - **Toque en un aviso en API 34 y 35** (revisión final, T16 menor 1): `AppScanEndToEndTest.tapOptions()` tiene una
   rama para API 34 y 35. Desde 2026-12-11 la matriz de la CI es 34, 37.0 y 37.2, así que la rama de la API 34 se
-  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)` (solo medición: los dos disparadores de
-  `WatchEndToEndTest`, no `tapOptions`), así que esa rama no se ejecuta allí.
+  ejecuta en la CI; la API 35 tiene el job `emulator (35, google_apis)`, que desde decisiones del director 7 §16.3 corre
+  la suite completa (también `AppScanEndToEndTest`), así que esa rama se ejecuta allí también.
 - **Permiso de notificaciones** (siempre aplica en Android 14+, con el permiso sin conceder): activar el antivirus desde la tarjeta de
   inicio y, aparte, desde sus ajustes → se pide `POST_NOTIFICATIONS` en ambos casos y, al responder, la pista de
   la pestaña Apps cambia según la respuesta.
@@ -2638,8 +2639,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   5b, tareas 27 y 28), cada fase en su paso, con el señuelo `e2e-decoy.apk` instalado, el reemplazo en segundo plano
   del escaneo de apps, el reinicio sticky (`su 0 kill -9`) y un reinicio del sistema con `svc power reboot` (el lector
   del registro continuo se pone al día, se para y se arranca de nuevo tras él, detrás de la marca de reinicio); la ejecución principal excluye las
-  cinco clases. Dos patas más de la matriz, API 35 y 36 (`measure-only`), solo miden los disparadores de
-  `WatchEndToEndTest` y no son checks obligatorios. En cada versión, el paso «real-time proof matrix (API …, R15)»
+  cinco clases. Dos patas más de la matriz, API 35 y 36, corren la misma suite que la API 34 (decisiones del director
+  7 §16.3; antes, `measure-only`: solo los dos disparadores de `WatchEndToEndTest`), con el mismo tope de tiempo, y aún
+  no son checks obligatorios (ajuste del propietario, en el PR de V1). En cada versión, el paso «real-time proof matrix (API …, R15)»
   corre `RealtimeMatrixTest` con `scripts/realtime_matrix.sh` y deja la tabla fila × resultado en el resumen del job
   y en el artefacto `realtime-matrix-<api>-<target>` (30 días); como API 35 y 36 no son checks obligatorios, la
   prueba de cierre de esas versiones se lee en su tabla. Antes de cada
