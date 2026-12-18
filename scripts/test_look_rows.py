@@ -882,6 +882,21 @@ class LookAssertOrderTest(unittest.TestCase):
                      if re.search(r"\bassert(?:True|Equals|NotNull|False)\(", body)}
         self.assertEqual(set(), asserting - self.ALLOWED)
 
+    def test_the_held_cases_dump_their_rows_in_the_finally_before_the_release(self):
+        """§40.3 m-3: in the cases that hold a file open, a body that throws (a DB read, a call to the other app)
+        still dumps its rows: `dumpRows` runs in the `finally`, before `release`, and a dump that throws still
+        releases."""
+        import re
+        parts = re.split(r"\n    (?:private )?fun (\w+)", self._src())
+        bodies = dict(zip(parts[1::2], parts[2::2]))
+        for case in ("never_closed", "dropper_late", "dropper_append", "held_empty"):
+            body = bodies[case]
+            self.assertNotIn("dumpRows(relative)", body, case)
+            self.assertRegex(body, r"\} finally \{\n\s+dumpThenRelease\(relative, held\)\n\s+\}", case)
+            self.assertNotIn('call("release"', body, case)
+        helper = bodies["dumpThenRelease"]
+        self.assertRegex(helper, r"try \{\n\s+dumpRows\(relative\)\n\s+\} finally \{\n\s+call\(\"release\", held\)")
+
     def test_rows_are_dumped_after_a_settle(self):
         import re
         body = re.search(r"private fun dumpRows\(relative: String\)[^{]*\{\n(.*?)\n    }", self._src(), re.S).group(1)

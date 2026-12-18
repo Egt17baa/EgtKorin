@@ -426,9 +426,8 @@ class LookOracleTest {
                 )
                 expect(seenMs >= 0) { "T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms" }
                 expect(outcomeMs >= 0) { "T3: EICAR kept open neither quarantined nor detected and alerted" }
-                dumpRows(relative)
             } finally {
-                call("release", held)
+                dumpThenRelease(relative, held)
             }
         }
 
@@ -445,9 +444,8 @@ class LookOracleTest {
             call("hold_late", held) { putLong("waitMs", LookGate.X_MS + DROPPER_LATE_EXTRA_MS) }
             try {
                 dropperOutcome("dropper_late", File(storage, held).path, SystemClock.elapsedRealtime())
-                dumpRows(relative)
             } finally {
-                call("release", held)
+                dumpThenRelease(relative, held)
             }
         }
 
@@ -473,9 +471,8 @@ class LookOracleTest {
                 log("rt8 look dropper_append part_read=${yesNo(partRead)}")
                 call("hold_rest", held)
                 dropperOutcome("dropper_append", path, SystemClock.elapsedRealtime())
-                dumpRows(relative)
             } finally {
-                call("release", held)
+                dumpThenRelease(relative, held)
             }
         }
 
@@ -498,9 +495,8 @@ class LookOracleTest {
             call("hold_late", held) { putLong("waitMs", HELD_EMPTY_MS) }
             try {
                 dropperOutcome("held_empty", path, SystemClock.elapsedRealtime())
-                dumpRows(relative)
             } finally {
-                call("release", held)
+                dumpThenRelease(relative, held)
             }
         }
 
@@ -966,6 +962,22 @@ class LookOracleTest {
             "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
                 "looker_modify=${looker.modifyTotal()}",
         )
+    }
+
+    /**
+     * Director decisions-7 §40.3 m-3: a case that holds [held] open ends here, in its `finally`: [relative]'s rows are
+     * dumped whatever its body threw (a DB read, a call to the other app), before any assert, and [held] is released
+     * even when the dump throws.
+     */
+    private fun dumpThenRelease(
+        relative: String,
+        held: String,
+    ) {
+        try {
+            dumpRows(relative)
+        } finally {
+            call("release", held)
+        }
     }
 
     /**
