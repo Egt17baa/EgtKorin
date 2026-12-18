@@ -559,12 +559,19 @@ fn tracker_as_array_is_rejected() {
 /// UTF-8 is rejected before parsing, as `korin scan --trackers` and the app read it.
 #[test]
 fn shared_fixtures_agree() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures/json/trackers");
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/json/trackers"
+    );
     let mut wrong = Vec::new();
     let mut seen = 0;
     for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
         let path = entry.expect("entry").path();
-        let name = path.file_name().expect("name").to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
         let accept = if name.starts_with("accept-") {
             true
         } else if name.starts_with("reject-") {
