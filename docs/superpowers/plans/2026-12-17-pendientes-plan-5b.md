@@ -302,12 +302,25 @@ resuelve, tampoco un `DELETE` o `MOVED_FROM` oído (puede ser el gemelo el que s
 nombre pide una recuperación. La prueba «`DELETE` o `MOVED_FROM` oído» de §38.2 vale solo para un nombre que no está
 contado así. Una llegada que un solo archivo no explica es una pérdida y lanza una recuperación: un `CREATE` sobre un
 nombre que, por lo oído, ya tiene archivo (sin `DELETE` ni `MOVED_FROM` desde entonces), o un `CREATE` o `MOVED_TO`
-cuya primera mirada encuentra el archivo que la fila guardada ya describe (mismo dispositivo e inodo). **Residual
-declarado:** una app que trae el archivo ilegible con un renombrado y sustituye su propio gemelo en el mismo instante
-no deja contradicción; «Tiempo real» puede seguir mostrado hasta el siguiente listado (15 minutos como máximo). Solo
-Android 14/15, y ningún archivo se da por limpio por ello. Lo mismo vale para un gemelo que nadie oyó crear y que aún
-no tiene fila (no hay con qué comparar la primera mirada), y para un nombre oído que sale de la memoria acotada
-(4 096 nombres) antes de que llegue su gemelo y que tampoco tiene fila.
+cuya primera mirada encuentra el archivo que la fila guardada ya describe (mismo dispositivo e inodo).
+
+**El límite, dicho por su efecto (decisiones-7 §41.2 m-3; RT-L5 y R-108):** en Android 14 y 15, una app que crea a
+propósito dos entradas cuyo nombre el sistema entrega como uno solo puede mantener «Tiempo real» mostrado hasta
+15 minutos (el siguiente listado) mientras una de ellas está sin leer; ningún archivo se da por limpio por ello.
+Formas conocidas (todas fallan hacia «Tiempo real» hasta el siguiente listado; puede haber otras, el límite es el
+efecto y no esta lista):
+1. el archivo ilegible llega con un renombrado y la app sustituye su propio gemelo en el mismo instante (la del
+   director, §40.1);
+2. el archivo ilegible se crea con un `CREATE` (no un renombrado) sobre un nombre sin archivo oído (el gemelo no se
+   oyó, o se oyó su `DELETE`) y un gemelo con otro inodo entra por renombrado dentro de la espera del debounce;
+3. el gemelo no se oyó llegar y aún no tiene fila (los primeros segundos de una carpeta recién vigilada): no hay con
+   qué comparar la primera mirada;
+4. un nombre oído salió de los 4 096 que se guardan y no tiene fila.
+
+Las formas 2 a 4 las halló la revisión (`review-lane1-fr40.md`, m-3). El estrechamiento barato (que un listado marque
+nombres en `Arrivals`) **no se adopta**: sacaría nombres oídos de los 4 096 guardados. Leer los nombres por sus bytes
+(puerta del Plan 6) acaba con la clase entera. El titular acepta o rechaza el límite en el cierre, como todos.
+
 Mientras exista, Archivos lee parcial y no muestra «Tiempo real», y cualquier app puede provocarlo. En
 Android 16 y posteriores el montaje rechaza crear ese nombre. Leer esos archivos por sus bytes (nativo) sigue siendo
 una puerta de publicación del Plan 6, con un texto que nombre la carpeta. La compilación de depuración no puede
@@ -329,5 +342,5 @@ fila `held-empty` de la matriz). Va con los demás límites al titular en el cie
 | RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | decisiones-7 §36.4 (m-2) | titular: en el cierre del 5b, con los demás límites |
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3, §39 m-2 | titular: en el cierre del 5b, con los demás límites |
-| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6. `files/Arrivals.kt` (§40.1): un nombre contado así solo lo resuelve un listado; residual: renombrado del ilegible con su gemelo sustituido en el mismo instante, «Tiempo real» hasta el siguiente listado (≤ 15 min) | decisiones-7 §38.2, §40.1 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
+| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6. `files/Arrivals.kt` (§40.1): un nombre contado así solo lo resuelve un listado. Límite por su efecto (§41.2 m-3): una app que crea a propósito dos entradas cuyo nombre el sistema entrega como uno puede mantener «Tiempo real» mostrado hasta 15 min (el siguiente listado) mientras una está sin leer; ningún archivo se da por limpio; cuatro formas conocidas listadas arriba; el estrechamiento por `Arrivals` no se adopta | decisiones-7 §38.2, §40.1, §41.2 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |
 | RT-L6 | Límite declarado — `files/FileWatcher.kt` (`queueNewFolder`, `newFolder`, `deferred`): un archivo creado en una carpeta nueva antes de que empiece su observador y escrito por primera vez más de 3 s después se mira una vez vacío; en una carpeta vigilada y con más de X no hay mirada antes de su primer `MODIFY` (fila `held-empty`) | decisiones-7 §38.3 (a) | titular: en el cierre del 5b, con los demás límites |

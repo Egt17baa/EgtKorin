@@ -22,9 +22,13 @@ import java.io.File
  *
  * Each set keeps at most [LookGate.MAX_NAMES] names, the oldest forgotten first: a forgotten doubt is counted again by
  * the next listing that has the name; a forgotten arrival is no longer judged at the event (its stored row still is).
- * Residual, declared under R-108 (RT-L5): an app that brings the unreadable file in by a rename and replaces its own
- * twin in the same instant leaves no contradiction until the next listing (at most 15 minutes); the same for a twin
- * nobody heard arrive that has no stored row yet. Android 14 and 15 only; no file is ever reported clean by it.
+ * Declared limit, by its effect (R-108, RT-L5; decisions-7 §41.2 m-3): on Android 14 and 15, an app that makes on
+ * purpose two entries whose name the system hands over as one can keep «Tiempo real» shown for up to 15 minutes (the
+ * next listing) while one of them is unread; no file is reported clean by it. Known shapes: the unreadable file renamed
+ * in with its twin replaced in the same instant; the unreadable file made by a `CREATE` on a name with no file heard
+ * and a twin with another inode renamed in inside the debounce; a twin nobody heard arrive that has no row yet; a heard
+ * name fallen out of the [LookGate.MAX_NAMES] kept with no row. A listing does not mark names here (not adopted: it
+ * would push heard names out of the names kept); reading names by bytes (Plan 6 gate) ends the class.
  */
 class Arrivals(
     private val elapsedMs: () -> Long,
