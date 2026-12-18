@@ -51,9 +51,11 @@ interface PeriodicCheck {
 /**
  * The one owner of the decision «who watches the files» (spec Plan 5b §5.4; the user's decision 3). It follows the
  * stored settings (`filesEnabled`, `realtimeWatch`), «Acceso a todos los archivos» ([access]: read with
- * [StorageAccessMonitor.check] at [start] and at every [reevaluate]; a withdrawn access stops the watchers at once
- * through [StorageAccessMonitor.onRevoked]; an access that cannot be read keeps what runs) and the services that
- * announce themselves, and decides with [WatchPlan.owner]:
+ * [StorageAccessMonitor.check] at [start] and at every [reevaluate]; a granted access that is withdrawn **or can no
+ * longer be read** stops the watchers at once through [StorageAccessMonitor.onRevoked] (`StorageAccess.check`; the
+ * coverage is then none and the mode no longer real time); while it cannot be read the owner is not decided again
+ * ([evaluate] waits for a read, so who owns the watch and whether its service is wanted stay as they were)) and the
+ * services that announce themselves, and decides with [WatchPlan.owner]:
  *
  * - **FILTER**: the running VPN service ([filterAttached]) hosts the watch ([newRun]) and its ongoing notification says
  *   so ([filterHosting]); `FileWatchService` is not wanted ([serviceWanted] false: it stops itself). One ongoing
@@ -244,7 +246,8 @@ class WatchCoordinator(
 
     private fun evaluate() {
         val s = current ?: return
-        val granted = accessNow ?: return // unknown: what runs goes on, the next read decides
+        // Unknown: the owner is not decided again until the next read (the watchers were stopped by onRevoked).
+        val granted = accessNow ?: return
         val stuck = filters.isNotEmpty() && filters.values.all { it.stuck }
         val owner =
             WatchPlan.owner(s.filesEnabled, granted, s.realtimeWatch, realtimeSupported, filters.isNotEmpty(), stuck)
