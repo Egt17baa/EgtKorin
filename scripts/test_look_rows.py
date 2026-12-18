@@ -16,7 +16,11 @@ PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven
 UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
 OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
              "after_stop_first={h} fresh=yes")
-NONUTF8 = "look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} crashed=no junit=ok checkjni=1/1"
+NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 crashed=no junit=ok "
+           "checkjni=1/1")
+JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078002ddbbadfb400780074 alive=yes "
+          "shown_before=yes grace_ms=6000 shown_watch=no full_completed=no shown_full=no twin=written shown_twin=no "
+          "pid_end=411")
 
 
 def all_green():
@@ -38,8 +42,8 @@ def all_green():
     for key in ("dropper_late", "dropper_append"):
         lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
                      "verdict=KNOWN_MALWARE alert=yes held=yes")
-    lines.append(NONUTF8.format(b="debug", a="411", j="0"))
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
+    lines.append(JUDGED)
     lines.append(OBSERVERS.format(p="one", h="yes"))
     lines.append(OBSERVERS.format(p="two", h="yes"))
     for case in lr.PREMISE_ROWS.values():
@@ -153,11 +157,11 @@ class OracleCaseTest(unittest.TestCase):
         their time kept."""
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
         at = script.index("\nlook_case stuck_watched both")
-        for before in ("\nobservers_fact\n", "\nnonutf8_probe debug\n", "\nnio_probe debug\n",
-                       "\nlook_case self_look both\n", "files/realtime-matrix/rows.txt"):
+        for before in ("\nobservers_fact\n", "\nlook_case self_look both\n", "files/realtime-matrix/rows.txt"):
             self.assertLess(script.index(before), at, before)
         self.assertLess(at, script.index("    nonutf8_probe not-debuggable"))
-        self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(2 \* case_s\[nonutf8\] \+ \d+\)\)\n")
+        # §38.2: only the not-debuggable build's non-UTF-8 case is left after it; its budget is kept.
+        self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(case_s\[nonutf8\] \+ \d+\)\)\n")
 
     def test_media_reads_log_the_bytes_read_and_the_exit_status_next_to_the_sha_match(self):
         """§37.4 m-2: step 2's fact is the bytes MediaStore's descriptor served and how the read ended."""
@@ -454,25 +458,54 @@ class ObserverFactTest(unittest.TestCase):
 
 
 class NonUtf8Test(unittest.TestCase):
+    ND = NONUTF8.format(b="not-debuggable", a="411", j="0")
+
+    def _nd(self, text):
+        return verdicts(text)["nonutf8-nd"]
+
     def test_a_new_pid_or_a_jni_error_fails_the_probe(self):
-        moved = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="977", j="0"))
-        self.assertEqual("fail", verdicts(moved)["nonutf8-debug"].result)
-        jni = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="411", j="2"))
-        self.assertEqual("fail", verdicts(jni)["nonutf8-debug"].result)
-        dead = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"), NONUTF8.format(b="debug", a="none", j="0"))
-        self.assertEqual("fail", verdicts(dead)["nonutf8-debug"].result)
+        for bad in (self.ND.replace("pid_after=411", "pid_after=977"), self.ND.replace("jni_errors=0", "jni_errors=2"),
+                    self.ND.replace("pid_after=411", "pid_after=none"), self.ND.replace("junit=ok", "junit=failed")):
+            self.assertEqual("fail", self._nd(all_green().replace(self.ND, bad)).result, bad)
 
     def test_a_missing_build_fails_as_not_run(self):
-        text = all_green().replace(NONUTF8.format(b="not-debuggable", a="411", j="0"),
-                                   "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk")
-        r = verdicts(text)["nonutf8-nd"]
+        text = all_green().replace(self.ND, "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk")
+        r = self._nd(text)
         self.assertEqual("fail", r.result)
         self.assertIn("not run", r.reason)
 
-    def test_a_junit_failure_fails_the_probe(self):
-        text = all_green().replace(NONUTF8.format(b="debug", a="411", j="0"),
-                                   NONUTF8.format(b="debug", a="411", j="0").replace("junit=ok", "junit=failed"))
-        self.assertEqual("fail", verdicts(text)["nonutf8-debug"].result)
+    def test_the_debug_build_and_the_nio_probe_left_the_matrix(self):
+        """§38.2: the debug build's CheckJNI abort is the platform's; the NIO lead failed."""
+        self.assertNotIn("nonutf8-debug", lr.ROW_IDS)
+        script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
+        for gone in ("nonutf8_probe debug", "nio_probe", "nonutf8-debug", "nio_names"):
+            self.assertNotIn(gone, script)
+        test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
+                "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
+        self.assertNotIn("nio_names", test)
+
+    def test_the_name_is_unread_and_never_real_time_while_it_exists(self):
+        """§38.2: on 14/15 (the shell wrote the name): unread >= 1; «Tiempo real» never shown in the watch, after a
+        manual full pass (not complete) and with a clean twin; and the claim was shown before (else not judged)."""
+        self.assertEqual("pass", self._nd(all_green()).result)
+        for field, bad in (("shown_watch=no", "shown_watch=yes"), ("shown_full=no", "shown_full=yes"),
+                           ("shown_twin=no", "shown_twin=yes"), ("full_completed=no", "full_completed=yes"),
+                           ("twin=written", "twin=failed"), ("shown_before=yes", "shown_before=no")):
+            r = self._nd(all_green().replace(JUDGED, JUDGED.replace(field, bad)))
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn(bad.split("=")[0], r.reason)
+        r = self._nd(all_green().replace(self.ND, self.ND.replace("unread=4", "unread=0")))
+        self.assertEqual(("fail", "unread=0"), (r.result, r.reason))
+        self.assertEqual("fail", self._nd(all_green().replace(JUDGED, "")).result)
+
+    def test_where_the_shell_cannot_write_the_name_there_is_nothing_to_judge(self):
+        """36 and later: the mount refuses the name (`shell=-`)."""
+        refused = ("build=not-debuggable rt8 look nonutf8 shell=- listed_utf16= alive=yes shown_before=yes "
+                   "grace_ms=6000 shown_watch=no full_completed=- shown_full=no twin=- shown_twin=no pid_end=411")
+        text = all_green().replace(JUDGED, refused).replace(self.ND, self.ND.replace("unread=4", "unread=0"))
+        r = self._nd(text)
+        self.assertEqual("pass", r.result)
+        self.assertIn("could not write", r.reason)
 
 
 class PremiseTest(unittest.TestCase):
@@ -563,7 +596,7 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('cap="${case_s[$1]:-1200}"', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
+        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class BudgetGuardRunTest(unittest.TestCase):
@@ -600,7 +633,7 @@ class BudgetGuardRunTest(unittest.TestCase):
         for case in cases:
             self.assertIn(f"look case={case} verdict=not_run reason=budget", out["look.txt"])
         self.assertIn("look observers verdict=not_run reason=budget", out["look.txt"])
-        self.assertIn("look nonutf8 build=debug verdict=not_run reason=budget", out["look.txt"])
+        self.assertNotIn("look nonutf8 build=debug", out["look.txt"])
         self.assertIn("(not run: deadline)", out["junit-unclean.txt"])
         rows = [ln for ln in out["realtime-matrix.md"].splitlines() if ln.startswith("| ") and "---" not in ln][1:]
         self.assertTrue(rows)
@@ -620,7 +653,8 @@ class BudgetGuardRunTest(unittest.TestCase):
         self.assertEqual(1200, budgets["LookOracleTest#writers"])
         self.assertEqual(1800, budgets["LookOracleTest#burst_pending"])
         self.assertEqual(300, budgets["SharedObserverFactTest"])
-        self.assertEqual(600, budgets["LookOracleTest#nonutf8"])
+        self.assertNotIn("LookOracleTest#nonutf8", budgets, "§38.2: the debug build's probe left the matrix")
+        self.assertNotIn("LookOracleTest#nio_names", budgets)
         self.assertNotIn("reason=budget", out["look.txt"])
 
 
@@ -812,8 +846,8 @@ class ReserveTest(unittest.TestCase):
         def case_s(name):
             return int(re.search(rf"\[{name}\]=(\d+)", script).group(1))
 
-        reserve = int(re.search(r"\nlook_case stuck_watched both \$\(\(2 \* case_s\[nonutf8\] \+ (\d+)\)\)\n",
-                                script).group(1)) + 2 * case_s("nonutf8")
+        reserve = int(re.search(r"\nlook_case stuck_watched both \$\(\(case_s\[nonutf8\] \+ (\d+)\)\)\n",
+                                script).group(1)) + case_s("nonutf8")
         return case_s("stuck_watched"), reserve
 
     def test_far_deadline_the_whole_cap(self):
@@ -869,17 +903,29 @@ class NonUtf8PidTest(unittest.TestCase):
             calls = _stand_ins(Path(d))
             logcat = Path(d) / "logcat.txt"
             logcat.write_text(
+                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look case=nonutf8 config=both "
+                "dir=Download/egtkorin-look-nonutf8-7\n"
                 "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look nonutf8 pid=411 debuggable=true\n"
+                "12-18 14:22:03.000   411   431 I EgtKorinE2E: rt8 rs unread type=GONE "
+                "path=/storage/emulated/0/Download/egtkorin-look-nonutf8-7/x-\u00ff.txt\n"
+                "12-18 14:22:04.000   411   431 I EgtKorinE2E: rt8 rs unread type=DUPLICATE "
+                "path=/storage/emulated/0/Download/egtkorin-look-nonutf8-7/x-\u00ff.txt\n"
+                "12-18 14:22:04.000   411   431 I EgtKorinE2E: rt8 rs unread type=GONE "
+                "path=/storage/emulated/0/Download/elsewhere/y.txt\n"
                 "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 look nonutf8 shell=written listed_utf16=78 "
                 "alive=yes pid_end=411\n", encoding="utf-8")
             env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
                        FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
             env.pop("GITHUB_STEP_SUMMARY", None)
-            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
-                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            nd = Path(d) / "nd.apk"
+            nd.write_bytes(b"")
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out",
+                            str(nd)], env=env, capture_output=True, text=True, timeout=120, check=False)
             look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
-        line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=debug "))
+        line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
         self.assertIn("pid_before=411 pid_after=411 ", line)
+        # §38.2: the `rt8 rs unread` lines that name the case's folder, counted (not another folder's).
+        self.assertIn(" unread=2 ", line)
 
 
 class FreshRowsTest(unittest.TestCase):

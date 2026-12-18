@@ -249,7 +249,7 @@ uno de ellos no se ve; no se presenta como «analizado por dentro».
 | RAC-M7 | Minor — `ui/settings/SettingsScreen.kt:49,88`: el texto de CRY-013 (DNS de salida en claro y «DNS privado: Automático») está solo en Ajustes; falta en el primer arranque del filtro, como pide A-I7. Los textos nuevos necesitan al abogado. La primera `v*` sigue bloqueada por `CRY-013` en `docs/release-gate.toml` hasta que esté | review-andc.md M7 | Plan 6 (texto del primer arranque, con CRY-013) |
 | RCI3-M1 | Minor — `scripts/plan_publish.py` (`stamp`, `check_sources`), `scripts/publish_lists.py` (paso 3), `.github/workflows/lists.yml` («previous manifest»): `build.out` está atado al manifiesto firmado por su línea `manifest-sha256`, pero no está firmado. Quien tenga escritura en el repositorio puede subir un `build.out` con la cabecera correcta y recuentos bajos (`entries=0`) y la siguiente ejecución dejaría pasar el desplome de una fuente. Ese permiso ya da control de los flujos de trabajo (puede cambiar `lists.yml`), así que no abre una vía nueva, pero sí mete un dato sin firmar en un control de publicación. Arreglo: que el trabajo `sign` firme también `build.out` (o su sha256) y «previous manifest» lo verifique, o que `korin` meta los recuentos por fuente en el manifiesto firmado. Documentado en `docs/claves.md` §1.6 punto 4 | rereview-ci-lane-3.md m1 (re-revisión 3 del carril de CI) | Plan 6 (con REN-M4) |
 
-## 9. Límites declarados del tiempo real (decisiones-7 §33.1, §35.1, §36)
+## 9. Límites declarados del tiempo real (decisiones-7 §33.1, §35.1, §36, §38)
 
 **Límite declarado (RT-L1, residuo de MODIFY):** el tiempo real decide cuándo mira un archivo por los avisos del
 núcleo (`CREATE`, `MODIFY`, el cierre). Escribir a través de una proyección de memoria compartida (`mmap`) no da
@@ -291,6 +291,18 @@ consulta la fecha del archivo ni el reloj). Una app
 puede provocarlo a propósito. Se cuenta y se registra (`pastNameBound`, en el registro a 1, 2, 4, 8… nombres, sin
 ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser falsa. Va con los demás límites al titular en el cierre.
 
+**Límite declarado (RT-L5, nombres que no son UTF-8, decisiones-7 §38.2, R-108):** en Android 14 y 15 un archivo cuyo
+nombre no es UTF-8 válido no se lee: ninguna lista de Java da sus bytes (`File.list` da otro nombre de apariencia
+válida y el flujo de directorio da U+FFFD), y abrir el nombre listado no llega al archivo. EgtKorin lo cuenta como
+«no leído» en cada listado (las recuperaciones, la comprobación de cada 15 minutos, los recorridos de la vigilancia y
+la pasada completa), nunca como «ya no está» ni como completo; deja de contar solo con un `DELETE` o `MOVED_FROM`
+oído o un listado posterior de su carpeta sin él. Dos entradas con el mismo nombre en un listado cuentan un «no
+leído». Mientras exista, Archivos lee parcial y no muestra «Tiempo real», y cualquier app puede provocarlo. En
+Android 16 y posteriores el montaje rechaza crear ese nombre. Leer esos archivos por sus bytes (nativo) sigue siendo
+una puerta de publicación del Plan 6, con un texto que nombre la carpeta. La compilación de depuración no puede
+usarse en un móvil 14/15 con ese nombre en una carpeta vigilada: CheckJNI aborta en el hilo de `FileObserver` del
+propio sistema (fallo de la plataforma, no de EgtKorin). Va con los demás límites al titular en el cierre.
+
 | Id | Qué | Origen | Casa |
 |---|---|---|---|
 | RT-L1 | Límite declarado — `files/LookGate.kt` (KDoc de la clase): escrituras por `mmap` sin `MODIFY`; las lee la comprobación de 15 minutos, o solo la pasada completa si el archivo nunca se cerró | decisiones-7 §33.1.5, §35.1 | titular: en el cierre del 5b, con los demás límites |
@@ -298,3 +310,4 @@ ruta) y se lee en el móvil del titular (D1). Es una mala noticia que puede ser 
 | RT-L2b | Límite declarado — `files/LookGate.kt` (`unvouch`): pasados 4 096 nombres «sin confirmar», el más antiguo vuelve a ser un archivo cualquiera, deja de contar para «atrasada» y lo mira la siguiente recuperación que no es la de 15 minutos (contado y registrado) | decisiones-7 §36.4 (m-2) | titular: en el cierre del 5b, con los demás límites |
 | RT-L3 | Límite declarado — `files/LookGate.kt` (`movedIn`, `mayHaveBeenWritten`): un archivo vacío que llegó por un renombrado o un movimiento da la fila de fallo de §19.1 al leerse vacío | decisiones-7 §36.2 | titular: en el cierre del 5b, con los demás límites |
 | RT-L4 | Límite declarado — `files/LookGate.kt` (`pushOut`, `mayHaveBeenWritten`), `files/EvictedNames.kt` y `files/KeyedNameHash.kt`: un nombre escrito que sale de la memoria acotada se guarda por su nombre (resumen con clave, 65 536; 2 MiB desde el primer nombre que sale hasta que acaba el proceso) y su lectura vacía da la fila de fallo hasta un `DELETE` o `MOVED_FROM` oído; pasados unos 70 000 nombres, todo archivo vacío no oído crear da la fila de fallo, sea cual sea su fecha, hasta que el proceso se reinicia | decisiones-7 §36.3, §37.2, §37.3, §39 m-2 | titular: en el cierre del 5b, con los demás límites |
+| RT-L5 | Límite declarado — `files/RecoveryScan.kt` (`children`, `unopened`), `files/FullScanWalker.kt` (`visit`, `attributes`), `files/FileWatcher.kt` (`folders`, `typeLater`, `unread`, `unsure`): en Android 14/15 un nombre que no es UTF-8 no se lee; cuenta «no leído» en cada listado y Archivos lee parcial mientras existe; leerlo por bytes es puerta del Plan 6 | decisiones-7 §38.2 (R-108) | titular: en el cierre del 5b; Plan 6: puerta de publicación |

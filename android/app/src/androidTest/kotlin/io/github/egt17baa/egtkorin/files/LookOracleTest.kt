@@ -26,7 +26,10 @@ import io.github.egt17baa.egtkorin.ui.files.filesCardText
 import io.github.egt17baa.egtkorin.ui.files.filesGapText
 import io.github.egt17baa.egtkorin.ui.home.HomeState
 import io.github.egt17baa.egtkorin.ui.home.HomeViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +41,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Director decisions-7 §25.4 (close item R16) and §25.5's facts, in EgtKorin's process with the watch as shipped. Each
@@ -547,10 +551,15 @@ class LookOracleTest {
         }
 
     /**
-     * Director decisions-7 §26.3 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the shell into a
-     * watched folder while the watch runs. Logs this process's pid at its start and at its end (the script compares
-     * them, and looks for `JNI DETECTED ERROR`), the name as the folder's listing gives it, and whether the build is
-     * debuggable (CheckJNI). The script runs it on the debug build and on the same build made not debuggable.
+     * Director decisions-7 §26.3, §38.2 (R-108): a file whose name is not UTF-8 (bytes 0xFF 0xFE), written by the
+     * shell into a watched folder while the watch runs, on the build made not debuggable (the debug build's CheckJNI
+     * abort is the platform's, §38.2). Logs this process's pid at its start and at its end (the script compares them,
+     * and looks for `JNI DETECTED ERROR`) and the name as the folder's listing gives it. Then, judged by the script
+     * while the name exists: «Tiempo real» never shown in the watch (`shown_watch`), after a manual full pass
+     * (`shown_full`; the pass must not end complete, `full_completed`), and with a clean file whose name equals the
+     * mangled one (`shown_twin`, after the 15-minute check); `shown_before` says the claim was shown before the name
+     * was written. Every emission of the Files tab's state is seen ([ShownLog]), not a poll, from [NONUTF8_GRACE_MS]
+     * after the write.
      */
     @Test
     fun nonutf8() =
@@ -560,71 +569,73 @@ class LookOracleTest {
             E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
             log("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
+            val state = home()
+            val before =
+                runCatching {
+                    E2e.waitUntil("«Tiempo real» before the name", NONUTF8_CLAIM_MS, POLL_MS) {
+                        RealtimeMatrixTest.Claim.of(state.value.files).shown
+                    }
+                }.isSuccess
             val name = "${dir.path}/x-$(printf '\\377\\376').txt"
-            val said = shellScript("n=\"$name\"; echo x > \"${'$'}n\" && echo written")
-            SystemClock.sleep(NONUTF8_WAIT_MS)
-            val names =
-                dir.list().orEmpty().joinToString(",") { listed ->
-                    listed.map { "%04x".format(it.code) }.joinToString("")
+            val said = shellScript("n=\"$name\"; echo x > \"${'$'}n\" && echo written").trim()
+            val shown = ShownLog(state)
+            try {
+                // The watch's grace (its event, the debounce, X): what the claim says before it is not judged.
+                SystemClock.sleep(NONUTF8_GRACE_MS)
+                shown.since()
+                SystemClock.sleep(NONUTF8_WAIT_MS - NONUTF8_GRACE_MS)
+                val listed = dir.list().orEmpty().toList()
+                val watch = shown.since()
+                var full = "-"
+                var twin = "-"
+                var fullShown = false
+                var twinShown = false
+                if (said == "written") {
+                    full = yesNo(runBlocking { graph.fullScan.run(FullScanKind.MANUAL) }.completed)
+                    SystemClock.sleep(NONUTF8_JUDGE_MS)
+                    fullShown = shown.since()
+                    // §38.2: a clean file whose name equals the mangled one (File.list then gives that name twice).
+                    val mangled = listed.firstOrNull { it.startsWith("x-") }
+                    twin =
+                        mangled?.let { m ->
+                            runCatching { File(dir, m).writeText("clean\n") }.fold({ "written" }, { "failed" })
+                        } ?: "none"
+                    log("rt8 look periodic=${runBlocking { graph.periodicFileCheck() }}")
+                    SystemClock.sleep(NONUTF8_JUDGE_MS)
+                    twinShown = shown.since()
                 }
-            // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no evidence).
-            log(
-                "rt8 look nonutf8 shell=${said.trim().ifEmpty { "-" }} listed_utf16=$names alive=yes " +
-                    "pid_end=${android.os.Process.myPid()}",
-            )
+                // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no
+                // evidence).
+                log(
+                    "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
+                        "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
+                        "shown_before=${yesNo(before)} grace_ms=$NONUTF8_GRACE_MS shown_watch=${yesNo(watch)} " +
+                        "full_completed=$full shown_full=${yesNo(fullShown)} twin=$twin " +
+                        "shown_twin=${yesNo(twinShown)} " +
+                        "pid_end=${android.os.Process.myPid()}",
+                )
+            } finally {
+                shown.stop()
+            }
         }
 
-    /**
-     * Director decisions-7 §33.6 (R-108), the lead shown before it is relied on: a folder neither watched nor walked
-     * (deeper than Download's watched depth) holds `plain.txt` and a file whose name is not UTF-8 (bytes 0xFF 0xFE),
-     * both written by the shell. This process lists it first through the NIO directory stream (the names read as bytes
-     * and decoded in Java, no `NewStringUTF`), logs what it got, and only then through the platform's `File.list`. On
-     * the debug build (CheckJNI) the line of each step logged says how far the process lived; the script adds the pid
-     * at the end and any `JNI DETECTED ERROR`.
-     */
-    @Test
-    fun nio_names() {
-        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "nio_names")
-        val top = "Download/egtkorin-nio-${System.nanoTime()}"
-        val relative = "$top/a/b/c"
-        call("mkdirs", relative)
-        val dir = File(storage, relative)
-        val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        log("rt8 look nio pid=${android.os.Process.myPid()} debuggable=$debuggable top=$top")
-        val name = "${dir.path}/x-$(printf '\\377\\376').txt"
-        val said = shellScript("echo p > \"${dir.path}/plain.txt\"; n=\"$name\"; echo x > \"${'$'}n\" && echo written")
-        val nio =
-            runCatching {
-                java.nio.file.Files
-                    .newDirectoryStream(dir.toPath())
-                    .use { stream -> stream.map { it.fileName.toString() } }
+    /** Whether «Tiempo real» ([RealtimeMatrixTest.Claim]) was shown in any emission of [state] since the last ask. */
+    private class ShownLog(
+        state: StateFlow<HomeState>,
+    ) {
+        private val seen = AtomicBoolean(false)
+        private val job =
+            CoroutineScope(Dispatchers.Unconfined).launch {
+                state.collect { if (RealtimeMatrixTest.Claim.of(it.files).shown) seen.set(true) }
             }
-        val names = nio.getOrNull().orEmpty()
-        log(
-            "rt8 look nio step=stream shell=${said.trim().ifEmpty { "-" }} ok=${yesNo(nio.isSuccess)} " +
-                "error=${nio.exceptionOrNull()?.javaClass?.simpleName ?: "-"} listed=${names.size} " +
-                "utf16=${names.joinToString(",") { utf16(it) }} replacement=${yesNo(names.any { '\uFFFD' in it })} " +
-                "round_trip=${names.joinToString(",") { yesNo(roundTrips(dir, it)) }} alive=yes",
-        )
-        val listed = dir.list().orEmpty()
-        log(
-            "rt8 look nio step=file_list listed=${listed.size} utf16=${listed.joinToString(",") { utf16(it) }} " +
-                "alive=yes pid_end=${android.os.Process.myPid()}",
-        )
+
+        fun since(): Boolean = seen.getAndSet(false)
+
+        fun stop() = job.cancel()
     }
 
     /** [s]'s UTF-16 code units in hex. */
     private fun utf16(s: String): String = s.map { "%04x".format(it.code) }.joinToString("")
-
-    /** Whether the name [name] the stream gave addresses its file again: an `lstat` of it by NIO, no JNI string. */
-    private fun roundTrips(
-        dir: File,
-        name: String,
-    ): Boolean =
-        runCatching {
-            java.nio.file.Files
-                .exists(dir.toPath().resolve(name), java.nio.file.LinkOption.NOFOLLOW_LINKS)
-        }.getOrDefault(false)
 
     /**
      * Director decisions-7 §26.5's three observations (fact 2), on a cleared app, once its first full pass is done
@@ -1054,6 +1065,15 @@ class LookOracleTest {
 
         /** X, the debounce, a recovery's quiet time and its pass: the name's fate is in the trace by then. */
         const val NONUTF8_WAIT_MS = 30_000L
+
+        /** §38.2: the watch's grace after the name is written (its event, the debounce, X), not judged. */
+        const val NONUTF8_GRACE_MS = LookGate.X_MS * 2
+
+        /** §38.2: how long the claim is waited for before the name is written. */
+        const val NONUTF8_CLAIM_MS = 120_000L
+
+        /** §38.2: how long each judged window lasts after the full pass and after the twin's 15-minute check. */
+        const val NONUTF8_JUDGE_MS = 30_000L
         const val SETTLE_BOUND_MS = 1_200_000L
         const val IDLE_MS = 30_000L
         const val STEP_TIMEOUT_MS = 60_000L

@@ -73,7 +73,9 @@ PREDICTED_PAUSES_MS = (3000, 3100)
 PREDICTED_AT_PAUSES = ("t2", "t2-media", "t2-download")
 PREDICTED_WHOLE = ("self-look",)
 _PAUSE_NAME = re.compile(r"^(?:p|e|mo|me|two-)(\d+)[-.]")
-NONUTF8_ROWS = {"nonutf8-debug": "debug", "nonutf8-nd": "not-debuggable"}
+# §38.2: the debug build's probe left the matrix (its CheckJNI abort is the platform's); the not-debuggable build is
+# judged: alive, and while the name exists unread (>= 1) and «Tiempo real» never shown.
+NONUTF8_ROWS = {"nonutf8-nd": "not-debuggable"}
 OBSERVER_ROWS = {"observers": "one", "observers-paths": "two"}
 # §35.1: the premise «a write raises MODIFY» per way of writing, read from the case that writes that way.
 PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "premise-pending": "burst_pending",
@@ -219,6 +221,34 @@ def _nonutf8(text, build):
         problems.append("crashed")
     if _field("junit", last) != "ok":
         problems.append(f"junit={_field('junit', last)}")
+    if problems:
+        return False, " ".join(problems)
+    return _nonutf8_unread(text, build, last)
+
+
+def _nonutf8_unread(text, build, probe):
+    """§38.2 (R-108): where the shell wrote the name (Android 14/15), it is unread at least once and «Tiempo real» is
+    never shown while it exists: in the watch, after a manual full pass (which must not end complete) and with a clean
+    file named like the mangled one. Where the shell could not write it (36 and later), nothing to judge."""
+    lines = [ln for ln in _lines(text, f"build={build} rt8 look nonutf8 shell=")]
+    if not lines:
+        return False, "no judged line (rt8 look nonutf8 shell=…)"
+    judged = lines[-1]
+    if _field("shell", judged) != "written":
+        return True, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
+    problems = []
+    if _field("shown_before", judged) != "yes":
+        problems.append("not judged: «Tiempo real» not shown before the name was written (shown_before=no)")
+    unread = _field("unread", probe)
+    if not (unread and unread.isdigit() and int(unread) >= 1):
+        problems.append(f"unread={unread}")
+    for key in ("shown_watch", "shown_full", "shown_twin"):
+        if _field(key, judged) != "no":
+            problems.append(f"{key}={_field(key, judged)}")
+    if _field("full_completed", judged) != "no":
+        problems.append(f"full_completed={_field('full_completed', judged)}")
+    if _field("twin", judged) != "written":
+        problems.append(f"twin={_field('twin', judged)}")
     return not problems, " ".join(problems)
 
 

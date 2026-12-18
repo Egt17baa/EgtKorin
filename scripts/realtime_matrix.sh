@@ -359,7 +359,7 @@ look_file="$out/look.txt"
 # whatever came before it.
 declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
-  [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=600
+  [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=1200
   [observers]=300 [dropper_late]=300 [dropper_append]=300 [stuck_watched]=2400
 )
 : > "$look_file"
@@ -572,10 +572,12 @@ observers_fact() {
   fi
 }
 observers_fact
-# nonutf8_probe BUILD (§26.3, R-108): LookOracleTest#nonutf8 on the installed build; EgtKorin's pid before and after, any
-# `JNI DETECTED ERROR`, the trace's lines for the folder (`rt8 ev`, `deb gone`, `host recovery`).
+# nonutf8_probe BUILD (§26.3, §38.2, R-108): LookOracleTest#nonutf8 on the installed build (the not-debuggable one only:
+# the debug build's CheckJNI abort is the platform's, §38.2); EgtKorin's pid before and after, any `JNI DETECTED ERROR`,
+# how many `rt8 rs unread` lines name the folder (`unread=`), the trace's lines for the folder (`rt8 ev`, `deb gone`,
+# `host recovery`).
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni left
+  local text trace dir pid_before pid_after jni left unread
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
@@ -593,7 +595,9 @@ nonutf8_probe() {
   pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
   dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
-  echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
+  unread=0
+  if [ -n "$dir" ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
+  echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni unread=$unread" \
     "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
     "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
@@ -608,36 +612,6 @@ nonutf8_probe() {
     root_rm "$dir"
   fi
 }
-nonutf8_probe debug
-# nio_probe BUILD (decisions-7 §33.6, R-108): LookOracleTest#nio_names, a folder outside the watch holding a non-UTF-8
-# name, listed by the NIO directory stream and then by File.list. A fact, not a row: the lead is shown before it is
-# relied on (`look nio build=… pid_before= pid_after= jni_errors=` and the test's own `rt8 look nio step=…` lines).
-nio_probe() {
-  local text trace pid_before pid_after jni top left
-  left="$(left_s "${case_s[nonutf8]}")"
-  if [ "$left" -lt 120 ]; then
-    echo "look nio build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
-    return
-  fi
-  adb logcat -c || true
-  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nio_names \
-    -e class "$pkg.files.LookOracleTest#nio_names" "$runner" 2>&1 || true)"
-  printf -- '--- look nio %s\n%s\n' "$1" "$text" >> "$log"
-  trace="$out/trace-look-nio-$1.txt"
-  { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
-  pid_before="$({ grep -oE 'rt8 look nio pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
-  pid_after="$({ grep -oE 'rt8 look nio .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
-  jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
-  echo "look nio build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni" \
-    "junit=$(clean "$text" && echo ok || echo failed)" | tee -a "$look_file"
-  { grep -oE 'rt8 look nio .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
-  top="$({ grep -oE 'rt8 look nio pid=.* top=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* top=//')"
-  if [ -n "$top" ]; then
-    adb shell "rm -rf '/sdcard/$top'" > /dev/null 2>&1 || true
-    root_rm "$top"
-  fi
-}
-nio_probe debug
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
 { adb shell run-as "$pkg" cat files/realtime-matrix/rows.txt 2>/dev/null | tr -d '\r' \
@@ -645,10 +619,10 @@ nio_probe debug
 # Director decisions-7 §36.2: the positive control's looker while EgtKorin watches (direct, IS_PENDING and
 # DownloadManager writers); every file proven stuck must have a row that is not COMPLETE. It also logs, not judged, each
 # stuck file read through MediaStore's descriptor and a folder written then renamed (predicted red, with the director).
-# §37.4 m-1: it runs last, after the observers, the non-UTF-8 and the NIO probes, so a long case cannot take their
-# time; only the not-debuggable build's probes come after it (they need every `run-as` done first), and their time
-# is kept (RESERVE: both probes' budgets and the install).
-look_case stuck_watched both $((2 * case_s[nonutf8] + 200))
+# §37.4 m-1: it runs last, after the observers, so a long case cannot take their time; only the not-debuggable build's
+# non-UTF-8 case comes after it (it needs every `run-as` done first), and its time is kept (RESERVE: its budget and the
+# install). §38.2: the debug build's non-UTF-8 probe and the NIO probe left the matrix.
+look_case stuck_watched both $((case_s[nonutf8] + 200))
 # §26.5 (fact 2), the `overdue` observation: its own job on API 34 and 37.2 (director decisions-7 §29.2,
 # scripts/look_overdue.sh).
 
@@ -660,7 +634,6 @@ if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
     adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
     adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow || true
     nonutf8_probe not-debuggable
-    nio_probe not-debuggable
   else
     echo "look nonutf8 build=not-debuggable verdict=not_run reason=install_failed" | tee -a "$look_file"
   fi
@@ -675,7 +648,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
-  mtime-writes modify dropper-late dropper-append nonutf8-debug nonutf8-nd observers observers-paths
+  mtime-writes modify dropper-late dropper-append nonutf8-nd observers observers-paths
   premise-direct premise-media premise-pending premise-download stuck-watched 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
@@ -702,8 +675,7 @@ declare -A names=(
   [self-look]="T-evade: the other app's own EICAR read empty through the mount (§25.5.2)"
   [dropper-late]="dropper: kept open empty past X, then EICAR written, never closed; held or detected within Q + 10 s (§33.1)"
   [dropper-append]="dropper: part of EICAR read, the rest appended, never closed; held or detected within Q + 10 s (§33.1)"
-  [nonutf8-debug]="a non-UTF-8 file name in a watched folder, debug build: same pid, no JNI error (§26.3)"
-  [nonutf8-nd]="the same, the build made not debuggable (CheckJNI as shipped; §26.3)"
+  [nonutf8-nd]="a non-UTF-8 file name in a watched folder, the build made not debuggable: same pid, no JNI error, unread and never «Tiempo real» while it exists, also after a full pass and with a clean twin (§26.3, §38.2)"
   [observers]="two FileObservers on one folder in EgtKorin's process, the second stopped: the first still hears a write (§30.2)"
   [observers-paths]="the same, the folder reached under two paths (/storage/emulated/0 and /sdcard; §30.2)"
   [premise-direct]="closes whose look read bytes with no MODIFY and no gap: 0, direct writes (T2's case; §35.1)"
