@@ -217,7 +217,9 @@ class FileWatchHost(
                             "rt8 host recovery end result=$result overflows=$losses behind=${behindState.value}",
                         )
                     }
-                    if (again) backoffMs else 0
+                    // Another pass is owed: never back to back, even when a new loss (not a refusal) asked for it
+                    // (review m-2: a source of losses that never stops would keep a walk running without pause).
+                    if (again) maxOf(backoffMs, recoveryQuietMs) else 0
                 }
             if (wait > 0) delay(wait)
         } while (synchronized(lock) { again.also { if (!it) looping = false } })

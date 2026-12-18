@@ -68,6 +68,11 @@ class WatchLossTest {
             duringNextListing = null
             it()
         }
+        listedAt += now()
+        if (lossesToRaise > 0) {
+            lossesToRaise--
+            host.loss(FileWatchHost.CAUSE_WATCHER)
+        }
         if (recording) atListing += pass to runBlocking { host.changes.first() }
         val fails = unlistableOnce
         if (fails) {
@@ -315,6 +320,33 @@ class WatchLossTest {
             assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
             host.stop()
         }
+
+    /**
+     * Review m-2: a source of losses that never stops (a loss during every pass) does not make recovery passes run
+     * back to back: each new pass waits at least the quiet time. The claim stays off meanwhile, and comes back after.
+     */
+    @Test
+    fun a_loss_during_every_pass_does_not_run_passes_back_to_back() =
+        runTest {
+            host = started()
+            now = { testScheduler.currentTime }
+            listedAt.clear()
+            lossesToRaise = 30
+            host.requestRecovery(FileWatchHost.CAUSE_MEDIA_STORE)
+            advanceTimeBy(10 * 60_000)
+            runCurrent()
+
+            assertEquals("$listedAt", 31, listedAt.size)
+            val gaps = listedAt.zipWithNext { a, b -> b - a }
+            assertTrue("passes back to back: $gaps", gaps.all { it >= 1_000L })
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
+
+    /** How many of the next listings raise a loss (one each), when each listing happened, and the test's clock. */
+    private var lossesToRaise = 0
+    private val listedAt = mutableListOf<Long>()
+    private var now: () -> Long = { 0L }
 
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()
