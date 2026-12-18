@@ -14,8 +14,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * The real reader of a path's [FileIdentity] (device, inode, size, mtime and ctime, see [FileIdentities.of]): `stat`
@@ -40,6 +43,25 @@ object FileStamps {
         }
     }
 
+    /** What [file] is, read without following a link (`lstat`), or [EntryType.UNKNOWN] when that cannot be read. */
+    @Suppress("SwallowedException") // A failed read is the answer: unknown, or gone.
+    fun entry(file: File): EntryType =
+        try {
+            val a = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            when {
+                a.isSymbolicLink -> EntryType.LINK
+                a.isRegularFile -> EntryType.REGULAR
+                a.isDirectory -> EntryType.FOLDER
+                else -> EntryType.OTHER
+            }
+        } catch (_: NoSuchFileException) {
+            EntryType.GONE
+        } catch (_: IOException) {
+            EntryType.UNKNOWN
+        } catch (_: SecurityException) {
+            EntryType.UNKNOWN
+        }
+
     /** `fstat` of [fd] (debug trace only, row 8): null when it cannot be read. */
     fun readFd(fd: java.io.FileDescriptor): FileIdentity? =
         try {
@@ -47,6 +69,22 @@ object FileStamps {
         } catch (_: ErrnoException) {
             null
         }
+}
+
+/**
+ * What a listed entry is, read without following a link (director decisions-7 §22.1, review C-1). [mustBeRead]: an
+ * entry whose stamp could not be read and that is a file, a folder or unknown is not covered by a pass that skipped it;
+ * one that is gone, a link (a dangling link has nothing to read) or another kind (a FIFO, a socket, a device) is.
+ */
+enum class EntryType(
+    val mustBeRead: Boolean,
+) {
+    GONE(false),
+    LINK(false),
+    OTHER(false),
+    REGULAR(true),
+    FOLDER(true),
+    UNKNOWN(true),
 }
 
 /**

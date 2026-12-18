@@ -231,6 +231,49 @@ class FileWatcherTest {
     }
 
     /**
+     * Review C-1: a file of a folder moved in whose type cannot be read at hand-on (its `stat` fails) is not handed on;
+     * that is a loss, so a recovery is asked for, never silence.
+     */
+    @Test
+    fun a_moved_in_file_that_does_not_stat_is_a_loss() {
+        val offered = mutableListOf<File>()
+        var overflows = 0
+        val moved = File(download, "Telegram")
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(download, 2)),
+                factory,
+                { offered += it },
+                StorageAccess { granted },
+                onOverflow = { overflows++ },
+                listDir = { d ->
+                    d.listFiles()?.map { f ->
+                        if (f.name != "doc.pdf") {
+                            f
+                        } else {
+                            // Its `stat` fails: neither a file nor a folder to this process.
+                            object : File(f.path) {
+                                override fun isFile() = false
+
+                                override fun isDirectory() = false
+                            }
+                        }
+                    }
+                },
+            )
+        w.start()
+        moved.mkdir()
+        val doc = File(moved, "doc.pdf").apply { writeText("pdf") }
+        val ok = File(moved, "ok.pdf").apply { writeText("pdf") }
+
+        event(download, FileObserver.MOVED_TO, "Telegram")
+
+        assertEquals(listOf(ok), offered.map { File(it.path) })
+        assertTrue(doc.exists())
+        assertEquals("a loss is recorded", 1, overflows)
+    }
+
+    /**
      * Audit D-2 (c): a folder moved in is listed off the observers' shared thread (handed to [FileWatcher]'s
      * `handOff`), and at most [FileWatcher.MAX_HAND_ON] of its files are handed on; the rest are left to a recovery.
      */

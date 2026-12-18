@@ -45,7 +45,12 @@ class WatchLossTest {
     private val observers = mutableMapOf<File, (Int, String?) -> Unit>()
     private val offered = mutableListOf<String>()
     private lateinit var host: FileWatchHost
-    private val stamp: (File) -> FileIdentity? = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null }
+    private val stamp: (File) -> FileIdentity? = { f ->
+        if (f.isFile && f !in neverStamps) FakeQuarantineFs.identityOf(f) else null
+    }
+
+    /** Files that are there but whose stamp cannot be read, by the debouncer and the recovery alike (probe R-B). */
+    private val neverStamps = mutableSetOf<File>()
 
     /** Each recovery pass's number, and the coverage read at its listing of `Download` while [recording]. */
     private var pass = 0
@@ -258,6 +263,34 @@ class WatchLossTest {
     /** The next listing of `Download` by a recovery fails, and at which pass it did. */
     private var unlistableOnce = false
     private var failedAt = 0
+
+    /**
+     * Review probe R-B (C-1, Invariant 1): a file that is there but never stamps, for the debouncer and the recovery
+     * alike, is never claimed covered: no «Tiempo real» while it was not offered. Once it stamps again, a recovery
+     * offers it and «Tiempo real» comes back.
+     */
+    @Test
+    fun a_file_that_never_stamps_is_never_claimed_covered() =
+        runTest {
+            host = started()
+            val payload = File(download, "payload.apk").apply { writeText("written") }
+            neverStamps += payload
+            observers.getValue(download)(FileObserver.CLOSE_WRITE, payload.name)
+            advanceTimeBy(60_000)
+            runCurrent()
+            val end = host.changes.first()
+            assertTrue(
+                "INVARIANT 1: claim=${end.claims()} offered=${payload.path in offered}",
+                !end.claims() || payload.path in offered,
+            )
+
+            neverStamps.clear()
+            advanceTimeBy(FileWatchHost.MAX_BACKOFF_MS * 2)
+            runCurrent()
+            assertTrue(payload.path in offered)
+            assertTrue("«Tiempo real» comes back: ${host.changes.first()}", host.changes.first().claims())
+            host.stop()
+        }
 
     /** Files whose next debouncer stamp cannot be read (once each). */
     private val unreadableOnce = mutableSetOf<File>()

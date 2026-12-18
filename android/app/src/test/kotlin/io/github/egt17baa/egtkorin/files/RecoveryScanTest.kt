@@ -33,6 +33,8 @@ class RecoveryScanTest {
     private var grants = ArrayDeque<Boolean>()
     private var granted = true
     private val unreadable = mutableSetOf<File>()
+    private val unstampable = mutableSetOf<File>()
+    private val entries = mutableMapOf<File, EntryType>()
     private var listAt: Long? = LIST_AT
     private var onOffer: (String) -> Unit = {}
     private var emulatedVolume = true
@@ -51,10 +53,11 @@ class RecoveryScanTest {
             restored = restored,
             queue = { path -> accepts.also { if (it) offered += path }.also { onOffer(path) } },
             access = access,
-            stamp = { f -> if (f.isFile) FakeQuarantineFs.identityOf(f) else null },
+            stamp = { f -> if (f.isFile && f !in unstampable) FakeQuarantineFs.identityOf(f) else null },
             listDir = { d -> if (d in unreadable) null else d.list()?.toList() },
             hashesListAt = { listAt },
             emulated = { emulatedVolume },
+            entry = { f -> entries[f] ?: FileStamps.entry(f) },
         )
 
     private fun file(
@@ -283,6 +286,34 @@ class RecoveryScanTest {
         grants = ArrayDeque(listOf(true))
         granted = false
         assertTrue(run().unread > 0)
+    }
+
+    /**
+     * Review C-1 (§22.1, Invariant 1): an entry the pass could not stamp is read without following a link. A regular
+     * file there, a folder, or an entry whose type cannot be read was not compared: unread, so the pass is not clean.
+     * A dangling link or a name gone since the listing is silent.
+     */
+    @Test
+    fun an_entry_that_does_not_stamp_is_unread_unless_gone_or_a_link() {
+        val there = file("there.apk")
+        assertEquals(0, run().unread)
+
+        unstampable += there
+        offered.clear()
+        assertEquals("a regular file that does not stamp", 1, run().unread)
+        assertTrue(there.path !in offered)
+
+        unstampable.clear()
+        java.nio.file.Files.createSymbolicLink(File(download, "dangling").toPath(), File(download, "nowhere").toPath())
+        assertEquals("a dangling link", 0, run().unread)
+        there.delete()
+        entries[there] = EntryType.GONE
+        assertEquals("gone", 0, run().unread)
+
+        // A folder whose type cannot be read hides its whole subtree: unread, never «a file with no stamp».
+        val sub = file("sub/inner.apk").parentFile!!
+        entries[sub] = EntryType.UNKNOWN
+        assertEquals("a folder of unknown type", 1, run().unread)
     }
 
     @Test

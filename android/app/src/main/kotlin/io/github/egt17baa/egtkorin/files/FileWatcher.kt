@@ -234,8 +234,8 @@ class FileWatcher(
     /**
      * Review NR-1: [dir] was listed before its watch started, so a folder made in between raised no event. Once the
      * watch is committed, [dir] is listed again (watch, then list): a subfolder that is not [known] to the walk, nor
-     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s files
-     * (empty when it could not be listed).
+     * watched, nor in the overflow is handled as a new folder; a listing that fails is a drop. Returns [dir]'s entries
+     * that are not folders (empty when it could not be listed).
      */
     private fun relist(
         root: WatchedRoot,
@@ -250,7 +250,8 @@ class FileWatcher(
                 .filter { synchronized(lock) { it !in watched && it !in overflow } }
                 .forEach { queueNewFolder(root, it, depth + 1) }
         }
-        return entries.filter { it.isFile }
+        // Folders are handled above; every other entry goes back, and the caller decides which are files.
+        return entries.filterNot { isFolder(it) }
     }
 
     /**
@@ -560,12 +561,16 @@ class FileWatcher(
         var left = MAX_HAND_ON
         val folders = walk(sub, ::listed)
         val known = folders.mapTo(HashSet()) { it.first }
+        var unsure = false
         for ((d, level) in folders) {
             add(root, d, depth + level, replace = true)
-            val files = relist(root, d, depth + level, known)
-            if (left >= 0) left = handOnFiles(files, left)
+            val entries = relist(root, d, depth + level, known)
+            // Review C-1: an entry that is not a file to this process but, read without following a link, is one (or
+            // a folder, or of unknown type) is not handed on: a loss, never silence.
+            unsure = unsure || entries.any { !it.isFile && FileStamps.entry(it).mustBeRead }
+            if (left >= 0) left = handOnFiles(entries.filter { it.isFile }, left)
         }
-        if (left < 0) contained("overflow") { onOverflow() }
+        if (left < 0 || unsure) contained("overflow") { onOverflow() }
     }
 
     /** Hands on at most [left] of [files]; returns how many more may go, or -1 once some were left over. */

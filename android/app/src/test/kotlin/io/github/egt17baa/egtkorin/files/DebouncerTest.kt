@@ -152,6 +152,27 @@ class DebouncerTest {
         }
     }
 
+    /** Review C-1: the kind of an entry, read without following a link. */
+    @Test
+    fun entry_type_is_read_without_following_links() {
+        val dir = kotlin.io.path.createTempDirectory("entry").toFile()
+        try {
+            val f = File(dir, "a.bin").apply { writeText("x") }
+            assertEquals(EntryType.REGULAR, FileStamps.entry(f))
+            assertEquals(EntryType.FOLDER, FileStamps.entry(dir))
+            assertEquals(EntryType.GONE, FileStamps.entry(File(dir, "never")))
+            val link = File(dir, "link")
+            java.nio.file.Files.createSymbolicLink(link.toPath(), f.toPath())
+            assertEquals(EntryType.LINK, FileStamps.entry(link))
+            val fifo = File(dir, "fifo")
+            if (ProcessBuilder("mkfifo", fifo.path).start().waitFor() == 0) {
+                assertEquals(EntryType.OTHER, FileStamps.entry(fifo))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun each_file_waits_on_its_own() {
         val scope = TestScope()

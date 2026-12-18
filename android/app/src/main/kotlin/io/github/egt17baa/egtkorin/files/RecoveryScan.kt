@@ -56,6 +56,8 @@ class RecoveryScan(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Whether a file is on an emulated volume ([FileIdentities.emulated]); not known ⇒ not emulated. */
     private val emulated: (File) -> Boolean = { false },
+    /** What a listed entry is without following a link ([FileStamps.entry]): decides an entry that does not stamp. */
+    private val entry: (File) -> EntryType = FileStamps::entry,
 ) {
     /** Debug trace only (row 8 of the real-time matrix): the number of this scan's runs, and the roots of the last. */
     private var runs = 0
@@ -83,12 +85,15 @@ class RecoveryScan(
                 continue
             }
             val seen = HashSet<String>()
-            for (file in files(root, listed)) {
+            val (found, untyped) = files(root, listed)
+            unread += untyped
+            for (file in found) {
                 seen += file.path
-                when {
-                    !needsScan(file, listAt, run) -> Unit
-                    queue.offer(file.path) -> queued++
-                    else -> refused++
+                when (offered(file, listAt, run)) {
+                    Offered.UNREAD -> unread++
+                    Offered.QUEUED -> queued++
+                    Offered.REFUSED -> refused++
+                    Offered.NONE -> Unit
                 }
             }
             // A folder that could not be listed hid its files from this pass (director decisions-7 §22.1).
@@ -103,46 +108,82 @@ class RecoveryScan(
         return RecoveryResult(queued, forgotten, refused, unread)
     }
 
-    /** The regular files under [root] down to its depth: names a listing gives that are not folders and stat. */
+    /**
+     * The entries under [root] down to its depth that are not folders (their stamp decides), and how many entries
+     * were of a type that could not be read (review C-1: unread, never «a file with no stamp»).
+     */
     private fun files(
         root: WatchedRoot,
         listed: (File) -> List<String>?,
-    ): List<File> {
+    ): Pair<List<File>, Int> {
         val found = ArrayList<File>()
+        var untyped = 0
         var level = listOf(root.dir)
         for (depth in 0..root.maxDepth) {
             val next = ArrayList<File>()
             for (dir in level) {
-                val (dirs, regular) = children(dir, listed)
-                found += regular
+                val (dirs, others, unknown) = children(dir, listed)
+                found += others
+                untyped += unknown
                 if (depth < root.maxDepth) next += dirs
             }
             level = next
         }
-        return found
+        return found to untyped
     }
 
-    /** [dir]'s folders and other entries (a stat that fails counts as «not a folder»: its stamp decides). */
+    /**
+     * [dir]'s folders, its other entries, and how many entries are of a type that could not be read. The type is read
+     * without following a link ([entry]); a link counts as a folder only if it leads to one (as before).
+     */
     private fun children(
         dir: File,
         listed: (File) -> List<String>?,
-    ): Pair<List<File>, List<File>> =
-        listed(dir)
-            .orEmpty()
-            .sorted()
-            .map { File(dir, it) }
-            .partition { contained("stat") { it.isDirectory } == true }
+    ): Triple<List<File>, List<File>, Int> {
+        val dirs = ArrayList<File>()
+        val others = ArrayList<File>()
+        var unknown = 0
+        for (f in listed(dir).orEmpty().sorted().map { File(dir, it) }) {
+            when (contained("type") { entry(f) } ?: EntryType.UNKNOWN) {
+                EntryType.FOLDER -> dirs += f
+                EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f
+                EntryType.UNKNOWN -> unknown++
+                else -> others += f
+            }
+        }
+        return Triple(dirs, others, unknown)
+    }
 
+    /** What became of [file] in this pass: not to be offered, taken, refused, or not compared ([needsScan] null). */
+    private enum class Offered { NONE, QUEUED, REFUSED, UNREAD }
+
+    private suspend fun offered(
+        file: File,
+        listAt: Long?,
+        run: Int,
+    ): Offered =
+        when (needsScan(file, listAt, run)) {
+            null -> Offered.UNREAD
+            false -> Offered.NONE
+            true -> if (queue.offer(file.path)) Offered.QUEUED else Offered.REFUSED
+        }
+
+    /**
+     * Whether [file] is to be offered; null when it could not be compared (review C-1): its stamp cannot be read and,
+     * read without following a link, it is a regular file, a folder or of unknown type. Gone, a link or another kind
+     * (a FIFO, a socket) with no stamp is nothing to read.
+     */
     @Suppress("ReturnCount") // Unreadable, no row, or compared.
     private suspend fun needsScan(
         file: File,
         listAt: Long?,
         run: Int,
-    ): Boolean {
+    ): Boolean? {
         val now = contained("stamp") { stamp(file) }
         if (now == null) {
             if (TestHooks.TRACING) TestHooks.trace("rt8 rs nostat run=$run path=${file.path}")
-            return false
+            val type = contained("type") { entry(file) } ?: EntryType.UNKNOWN
+            return if (type.mustBeRead) null else false
         }
         val row = results.get(file.path)
         if (row == null) {
