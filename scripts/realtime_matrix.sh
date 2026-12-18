@@ -372,9 +372,14 @@ listing() {
 # oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared; ROWS=positive:
 # the positive control, green only when some file's size through the mount differs from the lower file system's).
 oracle() {
-  local tag="$out/look-$1-$2" rooted=no rows_arg=()
+  local tag="$out/look-$1-$2" rooted=no rows_arg=() said rc=0 uid
   listing /sdcard "$3" "$tag.fuse"
-  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+  # §38.5.4 (run 1ea358e: 37.2's writers_download oracle not run, the cause not logged): what `adb root`, `id -u` and
+  # `adb devices` said, logged when not rooted.
+  said="$(adb root 2>&1)" || rc=$?
+  adb wait-for-device || true
+  uid="$(adb shell id -u 2>&1 | tr -d '\r')" || true
+  if [ "$rc" = 0 ] && [ "$uid" = "0" ]; then
     rooted=yes
     listing /data/media/0 "$3" "$tag.lower"
     # §33.2: the positive control's looker wrote each name's events into the other app's files (stuck_modify).
@@ -385,6 +390,9 @@ oracle() {
   adb unroot > /dev/null 2>&1 || true
   adb wait-for-device || true
   if [ "$rooted" != yes ]; then
+    echo "rt8 look root case=$1 config=$2 rc=$rc said=$(printf '%s' "$said" | tr -d '\r' | tr '\n' '|')" \
+      "id_u=$(printf '%s' "$uid" | tr '\n' '|') devices=$(adb devices 2>&1 | tr -d '\r' | tr '\n' '|')" \
+      | tee -a "$look_file"
     echo "look case=$1 config=$2 verdict=not_run reason=no_adb_root" | tee -a "$look_file"
     return
   fi

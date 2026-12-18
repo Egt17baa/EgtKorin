@@ -748,6 +748,32 @@ class RootReadsTest(unittest.TestCase):
         self._as_root(self._calls(), "adb shell cat /proc/sys/fs/inotify/max_queued_events")
 
 
+class NotRootedTest(unittest.TestCase):
+    """Director decisions-7 §38.5.4 (run 1ea358e: 37.2's writers_download oracle `not_run reason=no_adb_root`, the
+    cause not logged): when the host is not root, what `adb root`, `id -u` and `adb devices` said is in look.txt."""
+
+    def test_what_adb_said_is_logged(self):
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as d:
+            calls = _stand_ins(Path(d))
+            env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                       FAKE_ROOT_SAYS="adbd cannot run as root in production builds",
+                       JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                           env=env, capture_output=True, text=True, timeout=120, check=False)
+            look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8").splitlines()
+        said = [ln for ln in look if ln.startswith("rt8 look root case=t0 config=control ")]
+        self.assertEqual(1, len(said), look)
+        self.assertIn(" rc=0 said=adbd cannot run as root in production builds id_u=2000 ", said[0])
+        self.assertIn(" devices=List of devices attached|emulator-5554\tdevice|", said[0])
+        self.assertIn("look case=t0 config=control verdict=not_run reason=no_adb_root", look)
+
+
 class NonUtf8PidTest(unittest.TestCase):
     """Facts run ff1f9fd: `am instrument -w` stops EgtKorin's process when the instrumentation ends («Killing …: stop
     … due to finished inst»), so a pid read after it is always none and the probe failed on all five versions with
@@ -920,7 +946,9 @@ def _stand_ins(d):
         '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
         'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
         'echo 14 ;; "shell date +%s") date +%s ;;\n'
-        '  "shell id -u") [ -n "${FAKE_ROOT:-}" ] && echo 0 ;;\n'
+        '  "shell id -u") if [ -n "${FAKE_ROOT:-}" ]; then echo 0; else echo 2000; fi ;;\n'
+        '  "root") [ -n "${FAKE_ROOT_SAYS:-}" ] && echo "$FAKE_ROOT_SAYS" ;;\n'
+        '  "devices") printf "List of devices attached\\nemulator-5554\\tdevice\\n" ;;\n'
         '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;;\n'
         '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;\n'
         '  "logcat -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_TRACE:-}" ] && cat "$FAKE_TRACE" ;;\n'
