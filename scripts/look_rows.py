@@ -207,8 +207,9 @@ def _dropper(text, rid):
 
 
 def _held_empty(text):
-    """Director decisions-7 §38.3 (a): no look at the held file before its first MODIFY (the script's count from the
-    trace); its outcome is judged as a dropper's."""
+    """Director decisions-7 §38.3 (a), §40.2: no lookup by path of the held file before its first MODIFY (the
+    script's count from the trace, every kind of lookup), with its CREATE heard (else the gate was not tested); its
+    outcome is judged as a dropper's."""
     lines = _lines(text, "rt8 look held_empty looks_before_modify=")
     if not lines:
         return False, "not run: no judge line (held_empty)"
@@ -218,6 +219,8 @@ def _held_empty(text):
         return False, f"held_empty: no MODIFY heard on the held file (modify_seen={modify})"
     if looks != "0":
         return False, f"held_empty: looked at {looks} time(s) before its first MODIFY"
+    if _field("create_heard", last) != "yes":
+        return False, f"held_empty: not judged, the file's CREATE was not heard (create_heard={_field('create_heard', last)})"
     return True, ""
 
 

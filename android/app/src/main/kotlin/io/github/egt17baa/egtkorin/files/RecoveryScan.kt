@@ -247,7 +247,7 @@ class RecoveryScan(
             when (looked.type) {
                 EntryType.FOLDER -> dirs += f
 
-                EntryType.LINK -> if (contained("stat") { f.isDirectory } == true) dirs += f else others += f to looked
+                EntryType.LINK -> if (leadsToFolder(f)) dirs += f else others += f to looked
 
                 // A name listed twice counted its one unread already (§38.2).
                 EntryType.UNKNOWN, EntryType.GONE -> if (!duplicate) unknown += unopened(f, looked.type) { again }
@@ -256,6 +256,12 @@ class RecoveryScan(
             }
         }
         return Triple(dirs, others, unknown)
+    }
+
+    /** Whether the link [f] leads to a folder: its one more lookup, through the link, traced (§40.2). */
+    private fun leadsToFolder(f: File): Boolean {
+        FileStamps.lookup("follow", f.path)
+        return contained("stat") { f.isDirectory } == true
     }
 
     /**

@@ -268,6 +268,7 @@ class FullScanWalker(
         child: File,
     ): BasicFileAttributes? =
         try {
+            FileStamps.lookup("attributes", child.path)
             readAttributes(child)
         } catch (e: NoSuchFileException) {
             if (again.names?.contains(name) != false) unreadable(e)

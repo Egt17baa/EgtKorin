@@ -26,8 +26,23 @@ import java.nio.file.attribute.BasicFileAttributes
  * of a regular file; null when it is gone, unreadable or not a regular file.
  */
 object FileStamps {
+    /**
+     * Director decisions-7 §40.2 (review I-2, R-106): a lookup by path ([kind]: which one) of [file], traced before it
+     * is made, in the debug build only. The matrix's held_empty case counts every such line on the held file before
+     * its first `MODIFY`. Inline, on a path already at hand: where [TestHooks.TRACING] is the constant false
+     * (release, prueba) nothing of it is left at the call.
+     */
+    @Suppress("NOTHING_TO_INLINE") // So the constant-false branch goes at each call, with its text.
+    inline fun lookup(
+        kind: String,
+        path: String,
+    ) {
+        if (TestHooks.TRACING) TestHooks.trace("rt8 lookup $kind path=$path")
+    }
+
     fun read(file: File): FileIdentity? =
         try {
+            lookup("stat", file.path)
             val st = Os.stat(file.path)
             if (OsConstants.S_ISREG(st.st_mode)) FileIdentities.of(st) else null
         } catch (_: ErrnoException) {
@@ -38,6 +53,7 @@ object FileStamps {
     @Suppress("SwallowedException") // A failed read is the answer: unknown, or gone.
     fun entry(file: File): EntryType =
         try {
+            lookup("entry", file.path)
             val a = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
             when {
                 a.isSymbolicLink -> EntryType.LINK
@@ -62,6 +78,7 @@ object FileStamps {
      */
     fun look(file: File): Looked =
         try {
+            lookup("lstat", file.path)
             val st = Os.lstat(file.path)
             when {
                 OsConstants.S_ISREG(st.st_mode) -> Looked(EntryType.REGULAR, FileIdentities.of(st))
@@ -334,6 +351,7 @@ class Debouncer(
 
     private fun read(file: File): FileIdentity? {
         var s: FileIdentity? = null
+        FileStamps.lookup("deb", file.path)
         contained("stamp") { s = stamp(file) }
         return s
     }

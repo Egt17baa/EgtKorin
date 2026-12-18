@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -238,6 +239,15 @@ class ModifyReadsEmptyTest {
     }
 
     private fun scan(f: File) = runBlocking { queue().scanPaths(listOf(f.path), ScanCause.WATCH) }
+
+    /** Director decisions-7 §40.2 (review I-2): the queue's open of a path is traced as a lookup, before it is made. */
+    @Test
+    fun the_queues_open_is_traced_as_a_lookup() {
+        val f = File(root, "Download/opened-by-the-queue.txt").apply { parentFile!!.mkdirs() }
+        f.writeText("x\n")
+        scan(f)
+        assertTrue(TestHooks.traced("rt8 lookup open path=${f.path}"))
+    }
 
     @Test
     fun a_modify_heard_and_a_look_that_reads_zero_is_a_failure_row_never_complete() {

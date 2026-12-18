@@ -452,7 +452,7 @@ class FileWatcher(
         val files =
             others.filter {
                 types[it] == EntryType.REGULAR ||
-                    (types[it] == EntryType.LINK && readOr(false) { it.isFile })
+                    (types[it] == EntryType.LINK && readOr(false) { follows(it).isFile })
             }
         val left = handOnFiles(files, MAX_HAND_ON)
         if (left < 0 || twice || unsure(others.filterNot { it in files }, types, again)) {
@@ -515,8 +515,14 @@ class FileWatcher(
      */
     private fun mayLook(f: File): Boolean = looks.mayLookAgain(f.path, periodic = false)
 
+    /** [link], about to be looked up through the link (its one more lookup): traced (§40.2). */
+    private fun follows(link: File): File = link.also { FileStamps.lookup("follow", it.path) }
+
     /** [f]'s type by its one lookup ([typeOf]); unknown when that fails. */
-    private fun type(f: File): EntryType = readOr(EntryType.UNKNOWN) { typeOf(f) }
+    private fun type(f: File): EntryType {
+        FileStamps.lookup("type", f.path)
+        return readOr(EntryType.UNKNOWN) { typeOf(f) }
+    }
 
     /** [read]'s answer, or [otherwise] when it throws (logged). */
     @Suppress("TooGenericExceptionCaught") // Any failure to read an entry is «not known», never a stopped watch.

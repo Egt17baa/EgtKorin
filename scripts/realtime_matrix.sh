@@ -457,9 +457,12 @@ observer_started() {
   n="$(wc -l <<<"$ms" | tr -d ' ')"
   echo "rt8 look observer_started case=$1 config=$2 n=$n max_ms=$(tail -n 1 <<<"$ms")" | tee -a "$look_file"
 }
-# held_empty_looks TRACE (§38.3 (a)): held_empty's judge. EgtKorin's looks at the held file (its scans: `rt8 scan`,
-# opened or not, read or unchanged) before the first MODIFY heard on it (`rt8 ev`, bit 0x2), and whether its CREATE
-# (bit 0x100) was heard; look_rows.py's row `held-empty` reads the line.
+# held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
+# first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
+# write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open, follow, attributes), a recovery's `rt8 rs
+# row|norow|nostat`, and the scans (`rt8 scan`, opened or not, read or unchanged). One lookup may trace more than one
+# line; the row passes only at 0. And whether its CREATE (bit 0x100) was heard: without it the gate was not tested.
+# look_rows.py's row `held-empty` reads the line.
 held_empty_looks() {
   local p line mask n=0 modify=no create=no
   p="$({ grep -oE 'rt8 look held_empty path=[^ ]+' "$1" || true; } | tail -n 1 | sed 's/.* path=//')"
@@ -481,7 +484,8 @@ held_empty_looks() {
           fi
         fi
         ;;
-      *"rt8 scan "*" path=$p") n=$((n + 1)) ;;
+      *"rt8 scan "*" path=$p" | *"rt8 lookup "*" path=$p") n=$((n + 1)) ;;
+      *"rt8 rs row "*" path=$p" | *"rt8 rs norow "*" path=$p" | *"rt8 rs nostat "*" path=$p") n=$((n + 1)) ;;
     esac
   done < "$1"
   echo "rt8 look held_empty looks_before_modify=$n modify_seen=$modify create_heard=$create" | tee -a "$look_file"

@@ -1272,6 +1272,8 @@ class FileScanQueue(
     @Suppress("TooGenericExceptionCaught") // A file that cannot be opened (gone, denied) is left as it is.
     private suspend fun openOrNull(path: String): OpenedFile? =
         try {
+            // §40.2: an open by path is a lookup too; traced before it is made (debug only).
+            FileStamps.lookup("open", path)
             engine.open(FileSource.Path(File(path)))
         } catch (e: CancellationException) {
             throw e

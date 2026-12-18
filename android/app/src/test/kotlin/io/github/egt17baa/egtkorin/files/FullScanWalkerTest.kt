@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.TestHooks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -206,6 +207,15 @@ class FullScanWalkerTest {
         }
         assertEquals(listOf("a/1.txt"), rel(root, walked.asSequence()))
         assertEquals("the root and `a` only", 2, listings.get())
+    }
+
+    /** Director decisions-7 §40.2 (review I-2): the full pass's read of an entry's attributes is traced as a lookup. */
+    @Test
+    fun an_entrys_attributes_are_traced_as_a_lookup() {
+        val root = tmp.newFolder("storage")
+        val f = file(root, "walked.txt")
+        FullScanWalker({ listOf(root) }, { emptyList() }, looks = quietLooks()).walk(null).toList()
+        assertTrue(TestHooks.traced("rt8 lookup attributes path=${f.path}"))
     }
 
     @Test

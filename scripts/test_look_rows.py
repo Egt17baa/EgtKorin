@@ -696,6 +696,37 @@ class HeldEmptyTest(unittest.TestCase):
         self.assertEqual("rt8 look held_empty looks_before_modify=1 modify_seen=yes create_heard=yes",
                          self._line(look))
 
+    def test_every_kind_of_lookup_by_path_before_the_first_modify_is_counted(self):
+        """§40.2 (review I-2, R-106): the harm is any lookup by path between create and first write, not only a
+        scan: dropper_late's empty look was a recovery's `lstat`. One line of each kind is one look."""
+        kinds = ("rt8 lookup stat", "rt8 lookup lstat", "rt8 lookup entry", "rt8 lookup type", "rt8 lookup deb",
+                 "rt8 lookup open", "rt8 lookup follow", "rt8 lookup attributes",
+                 "rt8 rs row run=2 same=true stat=s=0 row=s=0 m=1 c=1 i=7 skippable=true status=COMPLETE",
+                 "rt8 rs norow run=2 stat=s=0", "rt8 rs nostat run=2", "rt8 scan unopened")
+        for kind in kinds:
+            look = self._script(
+                self.HEAD
+                + f"12-18 14:22:07.000   411   433 I EgtKorinE2E: {kind} path={self.P}\n"
+                + f"12-18 14:22:07.100   411   433 I EgtKorinE2E: {kind} path={self.P}.other\n"
+                + f"12-18 14:22:09.005   411   432 I EgtKorinE2E: rt8 ev mask=2 dir=false path={self.P}\n"
+                + f"12-18 14:22:12.100   411   433 I EgtKorinE2E: {kind} path={self.P}\n")
+            self.assertEqual("rt8 look held_empty looks_before_modify=1 modify_seen=yes create_heard=yes",
+                             self._line(look), kind)
+
+    def test_a_create_that_was_not_heard_fails_the_row(self):
+        """§40.2: without the CREATE heard the gate was never tested, whatever the count says."""
+        text = all_green().replace(HELD_EMPTY, HELD_EMPTY.replace("create_heard=yes", "create_heard=no"))
+        r = verdicts(text)["held-empty"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("create_heard=no", r.reason)
+
+    def test_the_script_says_a_create_not_heard(self):
+        look = self._script(
+            self.HEAD.replace(f"rt8 ev mask=100 dir=false path={self.P}\n", f"rt8 ev mask=100 dir=false path={self.P}.x\n")
+            + f"12-18 14:22:09.005   411   432 I EgtKorinE2E: rt8 ev mask=2 dir=false path={self.P}\n")
+        self.assertEqual("rt8 look held_empty looks_before_modify=0 modify_seen=yes create_heard=no",
+                         self._line(look))
+
     def test_no_modify_in_the_trace_says_so(self):
         look = self._script(self.HEAD)
         self.assertEqual("rt8 look held_empty looks_before_modify=0 modify_seen=no create_heard=yes",
