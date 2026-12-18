@@ -125,7 +125,9 @@ class MainActivity :
         LicensesViewModel.factory({ graph.notice }, { graph.legalTexts }, BuildConfig.VERSION_NAME)
     }
 
-    private val files by viewModels<FilesViewModel> { FilesViewModel.factory { graph.db.fileScans().observeAll() } }
+    private val files by viewModels<FilesViewModel> {
+        FilesViewModel.factory({ graph.db.fileScans().observeAll() }, graph::analyzerVersionNow)
+    }
     private val fileDetail by viewModels<FileDetailViewModel> {
         FileDetailViewModel.factory {
             FileDetailSources(

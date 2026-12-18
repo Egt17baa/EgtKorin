@@ -52,6 +52,12 @@ enum class FilesGap {
     /** Some file is only hashed (its analysis was cut) or could not be analysed. */
     SOME_UNANALYSED,
 
+    /**
+     * Decisions-7 §17 V1 (R-99): some file that would back a positive was analysed by another analyzer version (or the
+     * current one cannot be read): it waits for its read at the current version.
+     */
+    ANALYZER_UPDATED,
+
     /** No full pass is known to have ended in the last 8 days (audit C-4). */
     WEEKLY_OVERDUE,
 
@@ -171,6 +177,15 @@ data class FilesModuleState(
     val periodicStamp: CheckStamp? = null,
     /** The clocks now, read again every minute (null: not read, so every age is unknown and overdue). */
     val clock: ClockNow? = null,
+    /** The analyzer's version now (`ANALYZER_VERSION`); null when it cannot be read (decisions-7 §17 V1). */
+    val analyzerVersion: Int? = null,
+    /** [analyzerVersion] has been read, or its read failed (then it is null). False only until the first read. */
+    val analyzerVersionRead: Boolean = true,
+    /**
+     * The `analyzerVersion` of every row that would back a positive ([FileLimits.backsPositive]): a complete «Sin
+     * coincidencias» or a declared limit alone. Failure rows are not here: they hold the module on their own.
+     */
+    val positiveVersions: Set<Int> = emptySet(),
 ) {
     /** The 15-minute check has no run within [CheckAge.PERIODIC_BOUND_MS] (audit C-4, K-3). */
     val periodicOverdue: Boolean get() = CheckAge.overdue(periodicStamp, clock, CheckAge.PERIODIC_BOUND_MS)
@@ -200,7 +215,7 @@ data class FilesModuleState(
     val protects: Boolean
         get() =
             enabled && access && !accessUnknown && initialFullDone && !unreadable && hashListRead &&
-                analysisGap == null && checksGap == null
+                analyzerVersionRead && analysisGap == null && checksGap == null
 
     /** Only with the module on: off is not a gap (the user's decision, 2026-12-10). */
     val gap: FilesGap?
@@ -209,7 +224,7 @@ data class FilesModuleState(
                 !enabled || protects -> null
                 !access -> FilesGap.NO_ACCESS
                 !initialFullDone -> FilesGap.FIRST_FULL_SCAN_PENDING
-                !hashListRead -> null
+                !hashListRead || !analyzerVersionRead -> null
                 else -> analysisGap ?: checksGap
             }
 
@@ -234,7 +249,8 @@ data class FilesModuleState(
      * amended (decisions-7 §5.2 b2): a partial analysis that is a failure (a time or size limit, an encrypted or
      * broken archive, any code this app does not know) keeps the module partial until the file is analysed complete
      * or gone; it is never acknowledged away. A declared limit alone (`hash_only_format`) does not: the file stays
-     * «Análisis parcial», counted in [partial].
+     * «Análisis parcial», counted in [partial]. Decisions-7 §17 V1: a row that would back a positive
+     * ([positiveVersions]) of another analyzer version, or with the current one unknown, does not either.
      */
     private val analysisGap: FilesGap?
         get() =
@@ -243,6 +259,7 @@ data class FilesModuleState(
                 rowListTimes.any { it != hashListAt } -> FilesGap.NOT_REMATCHED
                 analyzerUnstable || unanswered > 0 -> FilesGap.ANALYZER_NOT_ANSWERING
                 hashed > 0 || unscanned > 0 || partialFailures > 0 || unanalysed > 0 -> FilesGap.SOME_UNANALYSED
+                positiveVersions.any { it != analyzerVersion } -> FilesGap.ANALYZER_UPDATED
                 else -> null
             }
 
@@ -255,8 +272,8 @@ data class FilesModuleState(
     /** The setting has not been read yet and nothing failed so far: the shield waits (Checking), never guesses. */
     val settingPending: Boolean get() = !settingRead && !unreadable
 
-    /** On, with the hash list not read yet: [HomeState] waits for it (review S-m2). */
-    val listPending: Boolean get() = enabled && !hashListRead && !unreadable
+    /** On, with the hash list or the analyzer version not read yet: [HomeState] waits for them (review S-m2). */
+    val listPending: Boolean get() = enabled && (!hashListRead || !analyzerVersionRead) && !unreadable
 
     /** The last pass did not go through everything, and said so. */
     val fullIncomplete: Boolean get() = fullTruncated || fullUnlisted
@@ -316,6 +333,7 @@ fun filesGapText(gap: FilesGap): Int =
         FilesGap.NOT_REMATCHED -> R.string.files_gap_not_rematched
         FilesGap.ANALYZER_NOT_ANSWERING -> R.string.files_gap_analyzer
         FilesGap.SOME_UNANALYSED -> R.string.files_gap_some_unanalysed
+        FilesGap.ANALYZER_UPDATED -> R.string.files_gap_analyzer_updated
         FilesGap.WEEKLY_OVERDUE -> R.string.files_gap_weekly_overdue
         FilesGap.PERIODIC_OVERDUE -> R.string.files_gap_periodic_overdue
         FilesGap.NOTIFICATIONS_OFF -> R.string.files_gap_notifications_off
@@ -378,6 +396,8 @@ class FilesSources(
     val periodicLast: Flow<CheckStamp?> = flowOf(null),
     /** The clocks, read again every minute, so that ages grow while nothing else changes. */
     val clock: Flow<ClockNow?> = flowOf(null),
+    /** The analyzer's version now (a native call, never on the main thread); null or a failure: unknown. */
+    val analyzerVersion: Flow<Int?> = flowOf(null),
 )
 
 /**
@@ -395,7 +415,8 @@ fun filesModule(
 ): Flow<FilesModuleState> =
     channelFlow {
         // Not read yet: «off» is not known (review I1). Each failing source is a fault until it reads again.
-        val state = MutableStateFlow(FilesModuleState(settingRead = false, hashListRead = false))
+        val state =
+            MutableStateFlow(FilesModuleState(settingRead = false, hashListRead = false, analyzerVersionRead = false))
         val faults = MutableStateFlow(emptySet<FilesFault>())
         val fault = { f: FilesFault, on: Boolean -> faults.update { if (on) it + f else it - f } }
         followReads(sources, state, fault, log)
@@ -434,6 +455,14 @@ fun filesModule(
                     log("files module: hash list unreadable", e)
                     state.update { it.copy(hashListAt = null, hashListRead = true) }
                 }.collect { at -> state.update { it.copy(hashListAt = at, hashListRead = true) } }
+        }
+        launch {
+            // Decisions-7 §17 V1: a version that cannot be read is unknown (fail-safe), retried with backoff.
+            sources.analyzerVersion
+                .retryWithBackoff { e ->
+                    log("files module: analyzer version unreadable", e)
+                    state.update { it.copy(analyzerVersion = null, analyzerVersionRead = true) }
+                }.collect { v -> state.update { it.copy(analyzerVersion = v, analyzerVersionRead = true) } }
         }
         launch {
             refresh.onStart { emit(Unit) }.collect {
@@ -565,6 +594,7 @@ private fun stored(
             partialFailures =
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
+            positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,
         )
     }

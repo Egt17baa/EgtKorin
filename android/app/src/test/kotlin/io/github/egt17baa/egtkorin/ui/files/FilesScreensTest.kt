@@ -355,6 +355,14 @@ class FilesScreensTest {
         assertEquals(listOf("/sdcard/Download/e.apk"), calls)
     }
 
+    /** Decisions-7 §17 V1: results of another analyzer version are said to wait for a read, never no-match. */
+    @Test
+    fun results_of_another_analyzer_version_are_said_to_wait_for_a_read() {
+        rule.setContent { AuroraTheme { FilesScreen(FilesListState(loaded = true, noMatch = 0, pendingAgain = 3)) } }
+
+        lazy("Hay archivos pendientes de analizar de nuevo con la versión actual de EgtKorin")
+    }
+
     /**
      * Review S-I4 (spec §5.3: «medio o bajo solo se ven en la ficha»): a «Sin coincidencias» APK with reasons is
      * listed, its line says its risk, and its sheet is reachable.

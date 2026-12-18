@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -88,6 +89,11 @@ data class FilesListState(
     val rows: List<FileRow> = emptyList(),
     /** Files with «Sin coincidencias»: only counted. */
     val noMatch: Int = 0,
+    /**
+     * Files with no match found by another analyzer version, or with the current one unreadable (decisions-7 §17 V1):
+     * neither listed nor counted as «Sin coincidencias»; the screen says they wait for a read at the current version.
+     */
+    val pendingAgain: Int = 0,
     /** The rows could not be read (logged, retried). */
     val unreadable: Boolean = false,
 )
@@ -100,6 +106,8 @@ class FilesListActions(
 /** The file results ([Route.Files]): the stored rows, read and sorted on [dispatcher]; a failed read is retried. */
 class FilesViewModel(
     rows: Flow<List<FileScanResultEntity>>,
+    /** The analyzer's version now; null or a failure: unknown (no row is then «Sin coincidencias»). */
+    analyzerVersion: Flow<Int?>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
@@ -110,8 +118,8 @@ class FilesViewModel(
 
     init {
         scope.launch {
-            rows
-                .map { stored -> read(stored) }
+            // A version that cannot be read is unknown: then no row is «Sin coincidencias» (decisions-7 §17 V1).
+            combine(rows, analyzerVersion.catch { emit(null) }) { stored, version -> read(stored, version) }
                 .retryWithBackoff { e ->
                     log("file list unreadable", e)
                     mutableState.update { it.copy(loaded = true, unreadable = true) }
@@ -119,9 +127,18 @@ class FilesViewModel(
         }
     }
 
-    private fun read(stored: List<FileScanResultEntity>): FilesListState {
-        val (quiet, listed) = stored.map(::fileRow).partition(::isNoMatch)
-        return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size)
+    private fun read(
+        stored: List<FileScanResultEntity>,
+        version: Int?,
+    ): FilesListState {
+        // A complete «Sin coincidencias» (an APK with reasons too: its level is that analysis') of another version.
+        val (old, current) =
+            stored.partition { r ->
+                r.verdict == FileVerdict.NO_MATCH && r.status == FileStatus.COMPLETE &&
+                    (version == null || r.analyzerVersion != version)
+            }
+        val (quiet, listed) = current.map(::fileRow).partition(::isNoMatch)
+        return FilesListState(loaded = true, rows = sortFileRows(listed), noMatch = quiet.size, pendingAgain = old.size)
     }
 
     fun close() = scope.cancel()
@@ -129,7 +146,9 @@ class FilesViewModel(
     override fun onCleared() = close()
 
     companion object {
-        fun factory(rows: () -> Flow<List<FileScanResultEntity>>): ViewModelProvider.Factory =
-            viewModelFactory { initializer { FilesViewModel(rows()) } }
+        fun factory(
+            rows: () -> Flow<List<FileScanResultEntity>>,
+            analyzerVersion: () -> Flow<Int?>,
+        ): ViewModelProvider.Factory = viewModelFactory { initializer { FilesViewModel(rows(), analyzerVersion()) } }
     }
 }

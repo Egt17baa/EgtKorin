@@ -45,6 +45,10 @@ fun FilesScreen(
         if (state.loaded && !state.unreadable) {
             item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
         }
+        // Decisions-7 §17 V1: never «sin coincidencias» for a result of another analyzer version.
+        if (state.loaded && !state.unreadable && state.pendingAgain > 0) {
+            item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
+        }
     }
 }
 

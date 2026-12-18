@@ -618,7 +618,28 @@ class AppGraph(
             canPost = fileAlerts::canPost,
             periodicLast = periodicChecks.last,
             clock = clockTicks.flowOn(Dispatchers.Default),
+            analyzerVersion = analyzerVersionNow(),
         )
+
+    /**
+     * The analyzer's version now (decisions-7 §17 V1), read once per collection off the main thread; a failure (the
+     * engine not loaded) is null: unknown, so no stored «Sin coincidencias» backs anything.
+     */
+    @Suppress("TooGenericExceptionCaught") // A native call: whatever it throws is an unknown version.
+    fun analyzerVersionNow(): Flow<Int?> =
+        flow {
+            val version =
+                try {
+                    native.nativeAnalyzerVersion()
+                } catch (e: Exception) {
+                    safeLog("analyzer version unreadable", e)
+                    null
+                } catch (e: LinkageError) {
+                    safeLog("analyzer version unreadable", e)
+                    null
+                }
+            emit(version)
+        }.flowOn(Dispatchers.IO)
 
     /** The folders the watch covers now (spec §5.4): `Download` and what [WatchedFolders] fixes, if readable. */
     private fun watchRoots(): List<WatchedRoot> =

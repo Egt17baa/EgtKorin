@@ -69,7 +69,7 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/c.apk", FileVerdict.KNOWN_MALWARE),
                     ),
                 )
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -97,13 +97,42 @@ class FilesViewModelsTest {
         runTest {
             val apk = storedRow("/sdcard/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"))
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed = vm.state.value.rows
             assertEquals(listOf("t.apk"), listed.map { it.name })
             assertEquals("LOW", listed.single().apkRisk)
             assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
+    /**
+     * Decisions-7 §17 V1: a «Sin coincidencias» of another analyzer version (or with the current one unreadable) is
+     * neither listed nor counted as «Sin coincidencias»: it waits for its read, and the screen says so.
+     */
+    @Test
+    fun a_no_match_of_another_analyzer_version_is_pending_not_no_match() =
+        runTest {
+            val rows =
+                MutableStateFlow(
+                    listOf(
+                        storedRow("/sdcard/z.txt"),
+                        storedRow("/sdcard/y.txt").copy(analyzerVersion = 0),
+                        storedRow("/sdcard/a.pdf", FileVerdict.RISK).copy(analyzerVersion = 0),
+                    ),
+                )
+            val version = MutableStateFlow<Int?>(1)
+            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("a.pdf"), vm.state.value.rows.map { it.name })
+            assertEquals(1, vm.state.value.noMatch)
+            assertEquals(1, vm.state.value.pendingAgain)
+
+            version.value = null
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.noMatch)
+            assertEquals(2, vm.state.value.pendingAgain)
             vm.close()
         }
 
@@ -116,7 +145,7 @@ class FilesViewModelsTest {
                     if (failures-- > 0) throw IOException("db")
                     emit(listOf(storedRow("/sdcard/a.pdf", FileVerdict.RISK)))
                 }
-            val vm = FilesViewModel(rows, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertTrue(vm.state.value.unreadable)
             testScheduler.advanceUntilIdle()

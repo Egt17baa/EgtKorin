@@ -59,6 +59,13 @@ object FileLimits {
      * other code, a code this app does not know included, is a failure.
      */
     fun declaredOnly(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
+
+    /**
+     * Whether [row] would back a positive (decisions-7 §17 V1): no match, and an analysis complete or cut only by a
+     * declared limit. Such a row backs it only at the current analyzer version; a failure row never does.
+     */
+    fun backsPositive(row: FileScanResultEntity): Boolean =
+        row.verdict == FileVerdict.NO_MATCH && (row.status == FileStatus.COMPLETE || declaredOnly(row.issues))
 }
 
 /** The packed form of [FileEntryHashesEntity.hashes]. */
