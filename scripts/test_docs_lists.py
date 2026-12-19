@@ -108,7 +108,7 @@ EXPECTED_IDS = (
     + ["R-116", "DNH-I1", "DNH-I2"] + ["DNH-M%d" % n for n in range(1, 8)]
     + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
     # lane B review (decisions-7 §50.3, §50.5): the two texts that go back to the lawyer
-    + ["LEG-M3", "LEG-G2"]
+    + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
