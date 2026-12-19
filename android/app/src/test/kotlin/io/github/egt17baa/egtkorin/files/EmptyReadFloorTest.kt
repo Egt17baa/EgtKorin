@@ -62,6 +62,15 @@ class EmptyReadFloorTest {
 
     private var version = VERSION
 
+    /** The wall time this boot started at, as the queue is told (null: unknown). */
+    private var bootedAt: Long? = null
+
+    /** What the analyzer answers: null, an analysis; else that failure (`analyzer_unavailable`, `analyzer_died`). */
+    private var failure: String? = null
+
+    /** Runs inside each analysis, with the file: a writer at work while it is read. */
+    private var duringAnalysis: ((File) -> Unit)? = null
+
     @Before
     fun setUp() {
         root = tmp.newFolder("storage")
@@ -94,8 +103,9 @@ class EmptyReadFloorTest {
                 file: OpenedFile,
                 hash: FileHash,
             ): FileScanOutcome {
+                duringAnalysis?.invoke(pathOf.getValue(file.pfd))
                 val analysis = ParsedAnalysis("other", emptyList(), emptyList(), null, emptyList())
-                return FileScanOutcome(hash, analysis, null, emptyList(), null)
+                return FileScanOutcome(hash, analysis.takeIf { failure == null }, failure, emptyList(), null)
             }
 
             override suspend fun knownHashes(sha256s: List<String>): List<Boolean> = sha256s.map { false }
@@ -144,6 +154,8 @@ class EmptyReadFloorTest {
             written = gate::mayHaveBeenWritten,
             looked = gate::read,
             firstLook = gate.arrivals::firstLook,
+            vouched = gate::vouchesNew,
+            bootedAtMs = { bootedAt },
         )
     }
 
@@ -308,6 +320,281 @@ class EmptyReadFloorTest {
         assertEquals("no alert", emptyList<String>(), alerted)
     }
 
+    // ---- §43.2: Rule B restated. A kept row with no bad news yields in three cases, and only these ----
+
+    /** The row of step 1 for [f]: a `MODIFY` heard by [gate] and a read of 0 bytes. */
+    private fun failureRow(
+        gate: LookGate,
+        f: File,
+    ) {
+        gate.event(f.path, LookGate.Seen.CREATED)
+        gate.event(f.path, LookGate.Seen.MODIFIED)
+        scan(gate, f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+        assertEquals(listOf(FileScanRules.NOT_READ), row(f).issues)
+    }
+
+    /** Case 1 (review I-1, probe 1): an empty file touched while it is scanned, no earlier row. */
+    @Test
+    fun an_empty_file_touched_while_it_is_scanned_ends_as_the_neutral_row() {
+        val f = empty("touched.bin")
+        var touches = 0
+        duringAnalysis = { if (touches++ == 0) assertTrue(it.setLastModified(it.lastModified() + TEN_S)) }
+
+        scan(process(), f)
+
+        assertEquals("read twice", 2, hashed.size)
+        assertNeutral(f)
+    }
+
+    /** Case 1 (review I-1, probe 2): the analyzer away on an empty file leaves a cut row; the next read ends it. */
+    @Test
+    fun an_empty_file_read_while_the_analyzer_is_away_is_the_neutral_row_once_it_is_back() {
+        val f = empty("paused.bin")
+        val gate = process()
+        failure = "analyzer_unavailable"
+        scan(gate, f)
+        assertEquals(FileStatus.HASHED, row(f).status)
+        assertEquals(EMPTY_SHA, row(f).sha256)
+
+        failure = null
+        scan(gate, f)
+
+        assertNeutral(f)
+    }
+
+    /** Case 1 (review I-1): the analyzer died on an empty file; the next pass ends it. */
+    @Test
+    fun an_empty_file_the_analyzer_died_on_is_the_neutral_row_at_the_next_pass() {
+        val f = empty("died-on.bin")
+        failure = "analyzer_died"
+        scan(process(), f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+        assertEquals(EMPTY_SHA, row(f).sha256)
+
+        failure = null
+        scan(process(), f)
+
+        assertNeutral(f)
+    }
+
+    /** Case 2 (review I-2): step 1's row, the file deleted, a new empty file created and closed, all heard. */
+    @Test
+    fun a_failure_row_then_a_new_empty_file_whose_create_the_gate_heard_is_the_neutral_row() {
+        val f = empty("lock")
+        val gate = process()
+        failureRow(gate, f)
+        assertTrue(f.delete())
+        gate.event(f.path, LookGate.Seen.ENDED)
+        assertTrue(f.createNewFile())
+        gate.event(f.path, LookGate.Seen.CREATED)
+        gate.event(f.path, LookGate.Seen.CLOSED)
+
+        scan(gate, f)
+
+        assertNeutral(f)
+    }
+
+    /** Case 2 holds for both tries of one scan: the new file is touched while it is read. */
+    @Test
+    fun a_vouched_new_empty_file_touched_while_it_is_scanned_is_still_the_neutral_row() {
+        val f = empty("lock-touched")
+        val gate = process()
+        failureRow(gate, f)
+        gate.event(f.path, LookGate.Seen.ENDED)
+        gate.event(f.path, LookGate.Seen.CREATED)
+        gate.event(f.path, LookGate.Seen.CLOSED)
+        var touches = 0
+        duringAnalysis = { if (touches++ == 0) assertTrue(it.setLastModified(it.lastModified() + TEN_S)) }
+        hashed.clear()
+
+        scan(gate, f)
+
+        assertEquals("read twice", 2, hashed.size)
+        assertNeutral(f)
+    }
+
+    /** Case 2, held open: a `CREATE` heard and nothing since (a full pass looks such a name up once). */
+    @Test
+    fun a_failure_row_then_a_create_heard_and_nothing_since_is_the_neutral_row() {
+        val f = empty("open.bin")
+        val gate = process()
+        failureRow(gate, f)
+        gate.event(f.path, LookGate.Seen.ENDED)
+        gate.event(f.path, LookGate.Seen.CREATED)
+
+        scan(gate, f)
+
+        assertNeutral(f)
+    }
+
+    /** Case 2 needs the gate's word: a gap, a doubted name or a move in takes it away, and the row stays. */
+    @Test
+    fun a_failure_row_stays_when_the_gate_cannot_vouch_the_new_file() {
+        val gap = empty("gap.bin")
+        val doubted = empty("doubted.bin")
+        val movedIn = empty("moved-in.bin")
+        val unheard = empty("unheard.bin")
+        val gate = process()
+        listOf(gap, doubted, movedIn, unheard).forEach { failureRow(gate, it) }
+        listOf(gap, doubted, movedIn, unheard).forEach { gate.event(it.path, LookGate.Seen.ENDED) }
+        gate.event(gap.path, LookGate.Seen.CREATED)
+        gate.gapAll()
+        gate.event(gap.path, LookGate.Seen.CLOSED)
+        gate.event(doubted.path, LookGate.Seen.CREATED)
+        gate.event(doubted.path, LookGate.Seen.CLOSED)
+        gate.arrivals.doubt(doubted.path)
+        gate.event(movedIn.path, LookGate.Seen.MOVED_IN)
+
+        for (f in listOf(gap, doubted, movedIn, unheard)) {
+            scan(gate, f)
+
+            assertEquals(f.name, FileStatus.FAILED, row(f).status)
+            assertEquals(f.name, listOf(FileScanRules.NOT_READ), row(f).issues)
+        }
+    }
+
+    /** Cases 2 and 3: the gate forgot the `CREATE` (a new process) ⇒ kept; then a new boot ⇒ the neutral row. */
+    @Test
+    fun a_failure_row_is_kept_once_the_gate_forgot_the_create_and_yields_after_a_new_boot() {
+        val f = empty("lock-2")
+        val first = process()
+        failureRow(first, f)
+        first.event(f.path, LookGate.Seen.ENDED)
+        first.event(f.path, LookGate.Seen.CREATED)
+        first.event(f.path, LookGate.Seen.CLOSED)
+
+        // A new process: the CREATE is forgotten. The boot is the one the row was stored in.
+        val second = process()
+        bootedAt = NOW - TEN_S
+        scan(second, f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+        // A boot of unknown time vouches nothing either.
+        bootedAt = null
+        scan(second, f)
+        assertEquals(FileStatus.FAILED, row(f).status)
+
+        // The phone restarted: the row is from before this boot.
+        bootedAt = NOW + TEN_S
+        scan(process(), f)
+
+        assertNeutral(f)
+    }
+
+    /** Case 3 for every row with no bad news that an empty read otherwise keeps. */
+    @Test
+    fun a_cut_a_failed_or_a_held_row_stored_before_this_boot_yields_to_an_empty_read() {
+        val rows =
+            listOf(
+                stored(empty("cut.bin"), FileVerdict.UNSCANNED, FileStatus.HASHED),
+                stored(empty("died.bin"), FileVerdict.UNSCANNED, FileStatus.FAILED, listOf("analyzer_died")),
+                stored(empty("limit.zip"), FileVerdict.NO_MATCH, FileStatus.PARTIAL, listOf("time_limit")),
+            )
+        bootedAt = NOW + TEN_S
+
+        for (before in rows) {
+            val f = File(before.path)
+            scan(process(), f)
+
+            assertNeutral(f)
+        }
+    }
+
+    /** Bad news always stays: with the empty hash (1), with the gate's word (2), from before this boot (3). */
+    @Test
+    fun bad_news_stays_in_all_three_cases() {
+        val risk = listOf(FileFinding("double_extension", null))
+        val gate = process()
+        val emptyHash =
+            stored(empty("a.pdf.exe"), FileVerdict.RISK, FileStatus.PARTIAL, listOf(READ_EMPTY), risk)
+                .copy(sha256 = EMPTY_SHA, size = 0)
+                .also { runBlocking { results.upsert(it) } }
+        val vouched = stored(empty("vouched.doc"), FileVerdict.RISK, FileStatus.COMPLETE, findings = risk)
+        gate.event(vouched.path, LookGate.Seen.CREATED)
+        gate.event(vouched.path, LookGate.Seen.CLOSED)
+        val known =
+            stored(empty("known.bin"), FileVerdict.KNOWN_MALWARE, FileStatus.COMPLETE)
+                .copy(moveFailure = MoveFailure.OTHER, shortReads = FileScanRules.MOVE_RETRIES + 1)
+                .also { runBlocking { results.upsert(it) } }
+        bootedAt = NOW + TEN_S
+
+        for (before in listOf(emptyHash, vouched, known)) {
+            scan(gate, File(before.path))
+
+            assertEquals(before.path, before.verdict, results.rows.value[before.path]?.verdict)
+            assertEquals(before.path, before.findings, results.rows.value[before.path]?.findings)
+        }
+    }
+
+    /** Review m-1: each empty read Rule B keeps step 1's row at is counted, so its own retries stay bounded. */
+    @Test
+    fun each_kept_empty_read_of_step_ones_row_is_counted_as_one_more_short_read() {
+        val f = empty("counted.txt")
+        failureRow(process(), f)
+        assertEquals(1, row(f).shortReads)
+
+        val second = process()
+        scan(second, f)
+        assertEquals(2, row(f).shortReads)
+        scan(second, f)
+
+        assertEquals(3, row(f).shortReads)
+        assertEquals(FileStatus.FAILED, row(f).status)
+    }
+
+    /**
+     * Review m-2: the row judged is the one stored now, not only the one read before the scan. A file with bytes on
+     * the first try, emptied while it is analysed: the second try reads 0 bytes, and the cut row of the first try (the
+     * hash of its bytes) knows more than that read; it stays, to be read again.
+     */
+    @Test
+    fun a_file_emptied_while_it_is_scanned_keeps_the_cut_row_of_the_bytes_it_had() {
+        val f = empty("emptied.bin").apply { writeText("payload") }
+        var runs = 0
+        duringAnalysis = { if (runs++ == 0) it.writeBytes(ByteArray(0)) }
+
+        scan(process(), f)
+
+        assertEquals("read twice", 2, hashed.size)
+        assertEquals(FileStatus.HASHED, row(f).status)
+        assertNotEquals(EMPTY_SHA, row(f).sha256)
+        assertEquals(7L, row(f).size)
+    }
+
+    /**
+     * Review m-3: an empty file unsteady on both tries keeps the final row of the same (empty) content, also a
+     * «complete, size 0» one of the version before the floor. It keeps that version, so it is never a positive: it
+     * waits for a read («pendiente») and is not skipped.
+     */
+    @Test
+    fun an_old_complete_size_zero_row_kept_by_an_unsteady_read_is_still_pending_never_a_positive() {
+        val f = empty("unsteady.bin")
+        stored(f, FileVerdict.NO_MATCH, FileStatus.COMPLETE)
+            .copy(sha256 = EMPTY_SHA, size = 0, analyzerVersion = VERSION_BEFORE_THE_FLOOR)
+            .also { runBlocking { results.upsert(it) } }
+        version = ENGINE_ANALYZER_VERSION
+        var touches = 0L
+        duringAnalysis = { assertTrue(it.setLastModified(it.lastModified() + TEN_S * ++touches)) }
+
+        scan(process(), f)
+
+        assertEquals("read twice", 2, hashed.size)
+        assertEquals(VERSION_BEFORE_THE_FLOOR, row(f).analyzerVersion)
+        assertTrue("it waits for a read, never «Sin coincidencias»", FileTexts.pendingAgain(row(f), version))
+        assertFalse("never skipped", row(f).skippable)
+    }
+
+    /** Case 3's clock: this boot started the time since boot ago; a time since boot that is none is unknown. */
+    @Test
+    fun the_boot_time_is_the_wall_clock_less_the_time_since_boot() {
+        assertEquals(NOW - TEN_S, BootTime.wallMs(NOW, TEN_S))
+        assertNull(BootTime.wallMs(NOW, -1))
+        val row = stored(empty("clock.bin"), FileVerdict.UNSCANNED, FileStatus.HASHED)
+        assertFalse(FileScanRules.yieldsToEmptyRead(row, EMPTY_SHA, vouchedNew = false, bootedAtMs = null))
+        assertFalse("stored at the boot's own instant", FileScanRules.yieldsToEmptyRead(row, EMPTY_SHA, false, NOW))
+        assertTrue(FileScanRules.yieldsToEmptyRead(row, EMPTY_SHA, false, NOW + 1))
+    }
+
     // ---- The version bump ----
 
     /** A row an older analyzer stored «complete» for a file read empty (P-1's residue on a phone) is read again. */
@@ -357,6 +644,7 @@ class EmptyReadFloorTest {
 
     private companion object {
         const val NOW = 1_000_000L
+        const val TEN_S = 10_000L
         const val LIST_AT = 900L
         const val VERSION = 7
 

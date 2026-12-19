@@ -2298,10 +2298,19 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     o un movimiento, es la fila de fallo de §33.2 («No se pudo analizar», retiene el módulo); si no, es una fila
     «Análisis parcial» con el límite declarado `read_empty` («EgtKorin leyó este archivo vacío (0 bytes): no había
     contenido que analizar.»): se lista y se cuenta como parcial, no retiene el módulo, no avisa y no respalda ningún
-    positivo (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). **Regla B**: una lectura vacía nunca
-    mejora una fila; una fila fallida, sin analizar, parcial por un fallo o con mala noticia se queda como está
-    (`FileScanQueue.emptyReadKeeps`) hasta una lectura con bytes, un `DELETE` o `MOVED_FROM` oído, o un listado sin
-    ese nombre. Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
+    positivo (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). **Regla B** (§43.2): una lectura vacía nunca
+    sustituye a una fila que sabe más que una lectura vacía. Una fila sin mala noticia cede a la fila neutra en tres
+    casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de
+    la lectura vacía (es ella misma solo el registro de una lectura vacía: un análisis cortado, el analizador ausente
+    o muerto sobre un archivo vacío); (2) la puerta responde del nombre (`LookGate.vouchesNew`: oyó su `CREATE`, nada
+    escrito ni movido dentro desde entonces, sin hueco y sin ser un nombre dudoso): es un archivo nuevo, del que la
+    fila vieja no habla; (3) la fila se guardó antes de este arranque del teléfono (`BootTime`): una vista atrasada
+    del montaje no sobrevive a un reinicio. Los tres pasan de alarma a fila neutra, nunca a un positivo. Una mala
+    noticia se queda siempre. En otro caso la fila se queda hasta una lectura con bytes o un listado que pruebe que
+    el nombre ya no está; un `DELETE` oído no quita ninguna fila por sí solo. Lo que queda (§43.5): un archivo
+    escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que tenga
+    contenido, se borre o el teléfono se reinicie.
+    Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
     la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando Android lo entrega
     entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis completo en las demás).
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas

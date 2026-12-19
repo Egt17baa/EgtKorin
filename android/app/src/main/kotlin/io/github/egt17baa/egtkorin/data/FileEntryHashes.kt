@@ -88,9 +88,9 @@ object FileLimits {
         row.verdict == FileVerdict.NO_MATCH && (row.status == FileStatus.COMPLETE || comparedWhole(row.issues))
 
     /**
-     * Whether a read of 0 bytes may write over [row] (decisions-7 §42.1, Rule B: an empty read never improves a row):
-     * only a row with no match that holds nothing, complete or cut by declared limits alone. A failure, an unscanned or
-     * cut row, a partial one that holds the module and bad news stay as they are.
+     * Whether [row] knows no more than a read of 0 bytes and holds nothing, so such a read may always write over it
+     * (decisions-7 §42.1, §43.2, Rule B): a no-match, complete or cut by declared limits alone. For any other row the
+     * queue decides (`FileScanRules.yieldsToEmptyRead`): bad news never yields, the rest in three named cases.
      */
     fun yieldsToEmptyRead(row: FileScanResultEntity): Boolean =
         row.verdict == FileVerdict.NO_MATCH && (row.status == FileStatus.COMPLETE || declaredOnly(row.issues))

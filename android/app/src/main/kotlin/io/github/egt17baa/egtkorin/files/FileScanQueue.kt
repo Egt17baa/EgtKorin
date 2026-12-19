@@ -90,9 +90,9 @@ import java.nio.file.Paths
  *   known match does not wait for the analyzer: its hash is the verdict, and it is moved.
  * - **A read of 0 bytes** is never a result (director decisions-7 §42.1): through the mount an empty file and one
  *   Android hands over empty cannot be told apart, and what the watch heard is in memory only. With a `MODIFY` or a
- *   move known it is §33.2's failure row ([readEmptyAfterModify]); else it never improves a row ([emptyReadKeeps],
- *   Rule B), and where it may write it is the neutral row `read_empty` (Rule A, the floor, in [FileVerdicts.decide]):
- *   «Análisis parcial», a declared limit, never «Sin coincidencias».
+ *   move known it is §33.2's failure row ([readEmptyAfterModify]); else it never replaces a row that knows more
+ *   ([emptyReadKeeps], Rule B, §43.2), and where it may write it is the neutral row `read_empty` (Rule A, the floor,
+ *   in [FileVerdicts.decide]): «Leído vacío», a declared limit, never «Sin coincidencias».
  * - **Three analyzer deaths in a row**, on different files, stop the pass ([PassResult.stoppedForCrashes]) and set
  *   [analyzerUnstable] until the next pass; an answer of the analyzer sets the count back to 0.
  * - Alerts (spec §5.2 point 3): the row is stored, then [alerts] is told, then the mark is written; each of those runs
@@ -158,6 +158,16 @@ class FileScanQueue(
     private val looked: (String, Long) -> Unit = LookGate.process::read,
     /** §40.1: the first look at a path since its arrival ([Arrivals.firstLook]); the process's gate in the app. */
     private val firstLook: (String) -> Boolean = LookGate.process.arrivals::firstLook,
+    /**
+     * Director decisions-7 §43.2, case 2: whether the gate vouches that a path names a new file, never written
+     * ([LookGate.vouchesNew]). The process's gate in the app.
+     */
+    private val vouched: (String) -> Boolean = LookGate.process::vouchesNew,
+    /**
+     * Director decisions-7 §43.2, case 3: the wall time this boot started at, to compare with a row's `scannedAtMs`
+     * ([clock]). Null (the default, and when it cannot be known): no row counts as stored before this boot.
+     */
+    private val bootedAtMs: () -> Long? = { null },
 ) : FileOffers {
     private val lock = Mutex()
     private val progressState = MutableStateFlow(FileScanProgress.IDLE)
@@ -775,13 +785,27 @@ class FileScanQueue(
     }
 
     /**
-     * Director decisions-7 §42.1, Rule B: this read of [path] found 0 bytes and no `MODIFY` is known (the gate is
-     * in-process memory: after a restart it has heard nothing). **An empty read never improves a row**: whether the
-     * row stored for it stays, which it does unless it is a no-match that holds nothing
-     * ([FileLimits.yieldsToEmptyRead]: complete, or cut by declared limits alone). A failure, an unscanned or cut row,
-     * a partial one that holds the module and bad news stay until a read with bytes, a heard end of the name or a
-     * listing without it. Step 1's own row (§19.1: there and not read) is counted as one more such read, so its
-     * retries keep the short-read bounds, as when the `MODIFY` is still known ([readEmptyAfterModify]).
+     * Director decisions-7 §42.1 and §43.2, Rule B: this read of [path] found 0 bytes ([emptySha]) and no `MODIFY` is
+     * known (the gate is in-process memory: after a restart it has heard nothing). **An empty read never replaces a
+     * row that knows more than an empty read does**: whether the row stored for it stays.
+     *
+     * A no-match that holds nothing yields as before ([FileLimits.yieldsToEmptyRead]). Any other row with **no bad
+     * news** yields in three cases, and only these ([FileScanRules.yieldsToEmptyRead]):
+     * 1. its hash is the hash just read, the empty one: it is itself only the record of an empty read (a cut scan, an
+     *    analyzer away or dead on an empty file). Step 1's row has no hash; a row made from bytes has another;
+     * 2. the gate vouches the name ([vouchedNew]: a `CREATE` it heard, nothing written or moved in since, no gap, not
+     *    a doubted name): a new file, which the old row is not about;
+     * 3. it was stored before this boot ([bootedAtMs]): a stale view of the mount does not outlive a restart of the
+     *    phone, so the file is empty.
+     *
+     * Bad news always stays. Otherwise the row stays until a read with bytes or a listing that proves the name gone
+     * (the recovery's and the full pass's forgetting); a heard `DELETE` alone removes no row. Step 1's own row (§19.1:
+     * there and not read) is then counted as one more such read, so its retries keep the short-read bounds, as when
+     * the `MODIFY` is still known ([readEmptyAfterModify]).
+     *
+     * The rows judged: the one stored now and, on the first try, [previous] (read before the open). On the second try
+     * of a file that changed while it was read ([firstTry] false), only the one stored now: it is the first try's cut
+     * row, which stays if that try read bytes, and [previous] was judged by the first try if it read none.
      *
      * False: no row, or one that yields; the caller goes on and Rule A (the floor, [FileVerdicts.decide]) makes the
      * read the neutral `read_empty` row, never «complete».
@@ -790,15 +814,44 @@ class FileScanQueue(
         pass: Pass,
         path: String,
         previous: FileScanResultEntity?,
+        empty: EmptyRead,
     ): Boolean {
         val stored = results.get(path)
-        val rows = listOfNotNull(previous, stored)
-        if (rows.all(FileLimits::yieldsToEmptyRead)) return false
+        val rows = listOfNotNull(previous.takeIf { empty.firstTry }, stored)
+        val booted = bootedAt()
+        if (rows.all { FileScanRules.yieldsToEmptyRead(it, empty.sha, empty.vouchedNew, booted) }) return false
         if (TestHooks.TRACING) TestHooks.trace("rt8 scan empty-read-keeps-row path=$path")
         val notRead = stored?.takeIf { FileScanRules.shortRead(it) && rows.none { r -> r.verdict.badNews() } }
         if (notRead != null) storeNotRead(pass, path, notRead)
         return true
     }
+
+    /** A read of 0 bytes: its hash, whether the gate vouched the name a new file, and whether it is the first try. */
+    private class EmptyRead(
+        val sha: String,
+        val vouchedNew: Boolean,
+        val firstTry: Boolean,
+    )
+
+    /** [vouched], contained: a gate that cannot be read vouches nothing (the row stays). */
+    @Suppress("TooGenericExceptionCaught") // The gate is in-process memory; a bug there must never stop the pass.
+    private fun vouchedNew(path: String): Boolean =
+        try {
+            vouched(path)
+        } catch (e: RuntimeException) {
+            safeLog("file scan: the look gate could not be read", e)
+            false
+        }
+
+    /** [bootedAtMs], contained: a boot time that cannot be read is unknown (no row is older than it). */
+    @Suppress("TooGenericExceptionCaught") // A clock that cannot be read must never stop the pass.
+    private fun bootedAt(): Long? =
+        try {
+            bootedAtMs()
+        } catch (e: RuntimeException) {
+            safeLog("file scan: the boot time could not be read", e)
+            null
+        }
 
     /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
     private suspend fun storeNotRead(
@@ -858,12 +911,13 @@ class FileScanQueue(
         val readStart = wallMs()
         val listAt = readListAt()
         val hash = engine.hash(file)
+        // §43.2, case 2: asked before the gate is told of the read, which uses a close's mark up.
+        val empty = hash.sha256?.takeIf { hash.size == 0L }?.let { EmptyRead(it, vouchedNew(path), retryChanged) }
         if (hash.sha256 != null) tellGate(path, hash.size)
         // §33.2: a MODIFY heard and 0 bytes read: never «complete».
-        val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
-        if (contradiction) return readEmptyAfterModify(pass, path, previous)
-        // §42.1, Rule B: 0 bytes read, nothing heard (a new process has heard nothing): it never improves a row.
-        if (hash.sha256 != null && hash.size == 0L && emptyReadKeeps(pass, path, previous)) return Outcome.UNOPENED
+        if (empty != null && heardWritten(path)) return readEmptyAfterModify(pass, path, previous)
+        // §42.1, §43.2, Rule B: 0 bytes read, nothing heard: it never replaces a row that knows more.
+        if (empty != null && emptyReadKeeps(pass, path, previous, empty)) return Outcome.UNOPENED
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
         val another = FileIdentities.anotherFile(previous, file.identity)
@@ -1557,6 +1611,25 @@ internal object FileScanRules {
         sha256: String?,
         another: Boolean,
     ): Boolean = previous?.sha256 == null || previous.sha256 != sha256 || another
+
+    /**
+     * Director decisions-7 §43.2, Rule B: whether [row] yields to a read of 0 bytes whose hash is [emptySha]. A
+     * no-match that holds nothing does ([FileLimits.yieldsToEmptyRead]). Bad news never does. Any other row does in
+     * three cases only: (1) its hash is [emptySha], so it knows nothing more than that read; (2) [vouchedNew], the gate
+     * vouches the name a new file never written; (3) it was stored before this boot ([bootedAtMs]; null: unknown, so
+     * it was not).
+     */
+    fun yieldsToEmptyRead(
+        row: FileScanResultEntity,
+        emptySha: String,
+        vouchedNew: Boolean,
+        bootedAtMs: Long?,
+    ): Boolean {
+        val badNews = row.verdict == FileVerdict.KNOWN_MALWARE || row.verdict == FileVerdict.RISK
+        val onlyAnEmptyRead = row.sha256 != null && row.sha256.equals(emptySha, ignoreCase = true)
+        val beforeThisBoot = bootedAtMs != null && row.scannedAtMs < bootedAtMs
+        return FileLimits.yieldsToEmptyRead(row) || (!badNews && (onlyAnEmptyRead || vouchedNew || beforeThisBoot))
+    }
 
     /** A row whose hash step could not read the whole file: no hash, and `unreadable`. */
     fun shortRead(row: FileScanResultEntity): Boolean = row.sha256 == null && UNREADABLE in row.issues

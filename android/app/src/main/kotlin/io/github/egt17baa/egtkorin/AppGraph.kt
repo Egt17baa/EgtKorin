@@ -49,6 +49,7 @@ import io.github.egt17baa.egtkorin.files.AnalyzerVersionReader
 import io.github.egt17baa.egtkorin.files.AndroidQuarantineFs
 import io.github.egt17baa.egtkorin.files.AndroidSaveAsDocuments
 import io.github.egt17baa.egtkorin.files.AndroidStorageAccess
+import io.github.egt17baa.egtkorin.files.BootTime
 import io.github.egt17baa.egtkorin.files.CheckStamp
 import io.github.egt17baa.egtkorin.files.CheckStampStore
 import io.github.egt17baa.egtkorin.files.ClockNow
@@ -404,6 +405,8 @@ class AppGraph(
             // Route S (decisions-7 §6.3): a container's entry hashes kept with its row, for a new list's match.
             rows = FileRows.of(db.fileEntryHashes()),
             roots = ::sharedStorageRoots,
+            // Decisions-7 §43.2, case 3: when this boot started, by the clock the rows are stamped with.
+            bootedAtMs = { BootTime.wallMs(fileClock(), SystemClock.elapsedRealtime()) },
         )
     }
 

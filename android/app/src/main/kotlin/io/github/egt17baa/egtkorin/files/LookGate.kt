@@ -372,6 +372,18 @@ class LookGate(
             }
         }
 
+    /**
+     * Director decisions-7 §43.2, case 2: whether the gate vouches that [path] names a **new file, never written**: a
+     * `CREATE` this process heard, with nothing written or moved in since and no gap (still [unwritten], or closed
+     * while unwritten and not read since: [bare]), and not a name a listing doubts (§40.1, [Arrivals.doubtful]). A
+     * name the gate heard nothing of is not vouched: that is no knowledge, not a `CREATE`. Asked before the read is
+     * told ([read] uses the close's mark up).
+     */
+    fun vouchesNew(path: String): Boolean {
+        val created = synchronized(opened) { path in opened || path in bare }
+        return created && !arrivals.doubtful(path)
+    }
+
     /** The last `MODIFY` heard on [path], or null (none, or forgotten). */
     fun lastModify(path: String): Modify? = synchronized(opened) { written[path] }
 
