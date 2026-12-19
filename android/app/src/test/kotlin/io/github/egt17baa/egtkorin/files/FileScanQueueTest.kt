@@ -1669,6 +1669,50 @@ class FileScanQueueTest {
         assertNotEquals(FileStatus.COMPLETE, row(f)?.status)
     }
 
+    /**
+     * §49.2 / §54: a COMPLETE read against a loaded list older than the one that gave the match, which does not know
+     * the hash: that list was not asked. The known match stays (PARTIAL, its move failure and mark), never «Sin
+     * coincidencias».
+     */
+    @Test
+    fun m1_a_complete_read_against_an_older_list_keeps_the_not_moved_match_never_a_no_match() {
+        val f = notMovedMatch("Download/evil.apk")
+        engine.script[f.name] = mutableListOf(Answer.Clean)
+        engine.known.clear()
+        listAt = LIST_AT - DAY_MS / 1000
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertMatchKept(f)
+        assertEquals(FileStatus.PARTIAL, row(f)?.status)
+        assertEquals("stamped with the list it was compared with", LIST_AT - DAY_MS / 1000, row(f)?.hashesListAtUnix)
+    }
+
+    /** §49.2 / §54: a restored known match (its row has no list date) yields to a loaded list that does not know it. */
+    @Test
+    fun m1_a_restored_match_without_a_list_date_yields_to_a_loaded_list() {
+        val f = knownMalware("Download/evil.apk")
+        scan(f)
+        val held = quarantined().single()
+        runBlocking { quarantine().restore(held.id) } as RestoreResult.Restored
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertNull("a restored row has no list date", row(f)?.hashesListAtUnix)
+        engine.known.clear()
+        engine.script[f.name] = mutableListOf(Answer.Fails("analyzer_died"))
+
+        now += MINUTE_MS
+        scan(f)
+
+        val r = row(f)!!
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertEquals(LIST_AT, r.hashesListAtUnix)
+        assertTrue(f.exists())
+        assertTrue(quarantined().isEmpty())
+    }
+
     /** Seam I3: changed once while it was read, it is read again in the same pass and stored complete then. */
     @Test
     fun a_file_changed_once_while_it_was_read_is_read_again() {
