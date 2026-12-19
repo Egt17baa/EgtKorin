@@ -118,7 +118,7 @@ data class FilesModuleState(
      * Of [partial], the rows whose incompleteness is a **failure** (decisions-7 §5.2 b2): every issue but a declared
      * limit alone ([FileLimits.declaredOnly]: `hash_only_format`, and `read_empty`, a read of 0 bytes, §42.1), an
      * unknown code and a partial row without any issue included. Only these hold the module; a format only hashed is
-     * still listed and counted in [partial], a file read empty in [readEmpty], and neither ever in [noMatch].
+     * still listed and counted in [partial], a file read empty in [readEmpty], and neither is ever «Sin coincidencias».
      */
     val partialFailures: Int = 0,
     /**
@@ -127,8 +127,6 @@ data class FilesModuleState(
      * «Sin coincidencias» ([fullNoMatchBare]).
      */
     val readEmpty: Int = 0,
-    /** Rows with no match and a complete analysis: only counted, never listed. */
-    val noMatch: Int = 0,
     /** Folders under the watched ones left to the 15-minute check (over the 64 folders a watch may hold). */
     val overflowFolders: Int = 0,
     /** A full pass started and has not reached the end of its walk: it goes on when its conditions hold. */
@@ -660,7 +658,6 @@ private fun stored(
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
             // Re-review m-5 of §43: every stored one, a volume away too (the card's word, not the module's hold).
             readEmpty = all.count(FileLimits::readEmpty),
-            noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,
         )

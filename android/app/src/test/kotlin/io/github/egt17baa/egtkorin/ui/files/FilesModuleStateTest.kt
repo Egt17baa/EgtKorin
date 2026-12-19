@@ -289,7 +289,6 @@ class FilesModuleStateTest {
             assertEquals("§43.4: never among «Análisis parcial»", 0, seen.last().partial)
             assertEquals(0, seen.last().partialFailures)
             assertEquals("counted apart", 1, seen.last().readEmpty)
-            assertEquals("never «Sin coincidencias»", 0, seen.last().noMatch)
             assertEquals("it backs no positive", emptySet<Int>(), seen.last().positiveVersions)
             assertEquals(
                 R.string.files_verdict_read_empty,
@@ -325,7 +324,6 @@ class FilesModuleStateTest {
             assertTrue("a declared limit alone held the module", seen.last().protects)
             assertNull(seen.last().gap)
             assertEquals("listed and counted as partial", 1, seen.last().partial)
-            assertEquals("never «Sin coincidencias»", 1, seen.last().noMatch)
             assertFalse("a format only hashed is not a file read empty", FileLimits.readEmpty(hashOnly))
             val title = FileTexts.verdictTitle(hashOnly.verdict, hashOnly.status, readEmpty = false)
             assertEquals(R.string.files_verdict_partial, title)
@@ -625,7 +623,6 @@ class FilesModuleStateTest {
             assertEquals(1, s.risks)
             assertEquals(1, s.unscanned)
             assertEquals(1, s.partial)
-            assertEquals(2, s.noMatch)
         }
 
     @Test
