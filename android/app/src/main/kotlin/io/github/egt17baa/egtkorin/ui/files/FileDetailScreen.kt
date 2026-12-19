@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
@@ -73,14 +74,17 @@ private fun Details(
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
+    // Decisions-7 §43.4 (D-4): a file read empty has its own title and says what was read under it, never under
+    // «Lo que no se pudo ver» with the failures.
+    val readEmpty = FileLimits.readEmpty(row)
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
         if (pendingAgain) {
             VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
         } else {
-            VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status)), text)
+            VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status, readEmpty)), text)
             FileTexts
-                .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty())
+                .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty(), readEmpty = readEmpty)
                 ?.let { Text(stringResource(it), color = text, style = body) }
         }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
@@ -91,7 +95,7 @@ private fun Details(
     val reasons = row.findings.map { findingLine(it.code, it.path) } + apkReasons.takeIf { level == null }.orEmpty()
     if (reasons.isNotEmpty()) Section(stringResource(R.string.files_detail_reasons), reasons)
     ApkSections(level, apkReasons, row.apkTrackers, trackers)
-    if (row.issues.isNotEmpty()) {
+    if (row.issues.isNotEmpty() && !readEmpty) {
         // «Este formato solo se compara por su hash» stands for its own issue code (spec §5.8).
         val hashOnly = FileTexts.hashOnly(row.issues)
         val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })

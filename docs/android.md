@@ -2295,10 +2295,17 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`LookGate`) vive solo en memoria: un proceso nuevo no ha oído nada. Por eso hay un suelo que no depende de lo
     oído, **regla A**: una lectura de 0 bytes nunca da «Sin coincidencias», en ningún proceso y por ningún camino
     (`FileVerdicts.decide` añade `read_empty`, también para un archivo elegido o compartido). Si se oyó un `MODIFY`
-    o un movimiento, es la fila de fallo de §33.2 («No se pudo analizar», retiene el módulo); si no, es una fila
-    «Análisis parcial» con el límite declarado `read_empty` («EgtKorin leyó este archivo vacío (0 bytes): no había
-    contenido que analizar.»): se lista y se cuenta como parcial, no retiene el módulo, no avisa y no respalda ningún
-    positivo (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). **Regla B** (§43.2): una lectura vacía nunca
+    o un movimiento, es la fila de fallo de §33.2 («No se pudo analizar», retiene el módulo); si no, es la fila
+    neutra, con el límite declarado `read_empty`: no retiene el módulo, no avisa y no respalda ningún positivo
+    (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra (§43.3, §43.4,
+    `FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
+    vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
+    él. No tienes que hacer nada.»); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
+    listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista; en la ficha y
+    en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No cuenta en
+    `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta no añade «Sin coincidencias» a secas
+    al último análisis completo: dice «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
+    vacía junto a otro código de fallo es ese fallo («Análisis parcial», retiene el módulo). **Regla B** (§43.2): una lectura vacía nunca
     sustituye a una fila que sabe más que una lectura vacía. Una fila sin mala noticia cede a la fila neutra en tres
     casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de
     la lectura vacía (es ella misma solo el registro de una lectura vacía: un análisis cortado, el analizador ausente

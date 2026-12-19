@@ -80,6 +80,39 @@ class FilesViewModelsTest {
             vm.close()
         }
 
+    /**
+     * Decisions-7 §43.4 (D-4): the files read empty are never among the listed rows (the failures and the bad
+     * news): they are kept apart, by name. A read of 0 bytes beside a failure is a failure and stays listed.
+     */
+    @Test
+    fun files_read_empty_are_kept_apart_from_the_listed_rows() =
+        runTest {
+            fun empty(name: String) =
+                storedRow("/sdcard/$name", FileVerdict.NO_MATCH, FileStatus.PARTIAL).copy(issues = listOf("read_empty"))
+            val rows =
+                MutableStateFlow(
+                    listOf(
+                        storedRow("/sdcard/z.txt"),
+                        empty("vacio.bin"),
+                        storedRow("/sdcard/b.zip", FileVerdict.NO_MATCH, FileStatus.PARTIAL),
+                        empty(".nomedia"),
+                        empty("m.bin").copy(issues = listOf("read_empty", "time_limit")),
+                        storedRow("/sdcard/a.pdf", FileVerdict.RISK),
+                    ),
+                )
+            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+
+            val state = vm.state.value
+            assertEquals(listOf("a.pdf", "b.zip", "m.bin"), state.rows.map { it.name })
+            assertTrue(state.rows.none { it.readEmpty })
+            assertEquals(listOf(".nomedia", "vacio.bin"), state.readEmpty.map { it.name })
+            assertTrue(state.readEmpty.all { it.readEmpty })
+            assertEquals(1, state.noMatch)
+            assertEquals(0, state.pendingAgain)
+            vm.close()
+        }
+
     /** Review NA-1: a row keeps an APK level only as a complete «Sin coincidencias»; every other pair has none. */
     @Test
     fun only_a_complete_no_match_row_keeps_an_apk_level() {

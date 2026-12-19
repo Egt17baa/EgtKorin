@@ -7,11 +7,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -20,6 +26,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -28,28 +35,49 @@ import io.github.egt17baa.egtkorin.ui.theme.glass
 
 /**
  * The file results (spec Plan 5b §5.8): only the files with something to say, by gravity; the «Sin coincidencias» are
- * only counted. The honest limit is always on this screen (legal opinion C2), first.
+ * only counted. The honest limit is always on this screen (legal opinion C2), first. The files read empty are never
+ * among the listed rows (decisions-7 §43.4): one counted line, last, opens their list, each titled «Leído vacío».
  */
 @Composable
 fun FilesScreen(
     state: FilesListState,
     actions: FilesListActions = FilesListActions(),
 ) {
+    // Decisions-7 §43.4 (D-4): the files read empty are one counted line, last, that opens and closes their list.
+    var readEmptyOpen by rememberSaveable { mutableStateOf(false) }
+    val ready = state.loaded && !state.unreadable
     SubScreen(stringResource(R.string.files_results_title), actions.onBack) {
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
         if (state.unreadable) item { NoticeCard(stringResource(R.string.files_results_unreadable)) }
-        if (state.loaded && !state.unreadable && state.rows.isEmpty()) {
+        if (ready && state.rows.isEmpty() && state.readEmpty.isEmpty()) {
             item { NoticeCard(stringResource(R.string.files_results_empty)) }
         }
         items(state.rows, key = { it.path }) { row -> FileListRow(row) { actions.onOpen(row.path) } }
-        if (state.loaded && !state.unreadable) {
+        if (ready) {
             item { NoticeCard(stringResource(R.string.files_results_no_match_count, state.noMatch)) }
         }
         // Decisions-7 §17 V1: never «sin coincidencias» for a result of another analyzer version.
-        if (state.loaded && !state.unreadable && state.pendingAgain > 0) {
+        if (ready && state.pendingAgain > 0) {
             item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
         }
+        if (ready) readEmptyItems(state.readEmpty, readEmptyOpen, actions.onOpen) { readEmptyOpen = !readEmptyOpen }
     }
+}
+
+/**
+ * Decisions-7 §43.4 (D-4): the line that counts the files read empty ([rows]; none: nothing) and, while [open], their
+ * rows under it, each titled «Leído vacío». A tap on the line opens or closes the list ([onToggle]).
+ */
+private fun LazyListScope.readEmptyItems(
+    rows: List<FileRow>,
+    open: Boolean,
+    onOpen: (String) -> Unit,
+    onToggle: () -> Unit,
+) {
+    if (rows.isEmpty()) return
+    val count = rows.size
+    item { LinkCard(pluralStringResource(R.plurals.files_results_read_empty_count, count, count), onClick = onToggle) }
+    if (open) items(rows, key = { it.path }) { row -> FileListRow(row) { onOpen(row.path) } }
 }
 
 /** One file: its clean name, then its verdict and folder; announced as one button. */
@@ -98,7 +126,7 @@ internal fun fileRowTexts(row: FileRow): FileRowTexts {
         when {
             row.pendingAgain -> stringResource(R.string.files_detail_pending_again)
             level != null -> stringResource(R.string.files_detail_apk_title, stringResource(level))
-            else -> stringResource(FileTexts.verdictTitle(row.verdict, row.status))
+            else -> stringResource(FileTexts.verdictTitle(row.verdict, row.status, row.readEmpty))
         }
     val details = listOf(verdict, row.folder).filter { it.isNotEmpty() }
     return FileRowTexts(details.joinToString(" · "), (listOf(row.name) + details).joinToString(". "))

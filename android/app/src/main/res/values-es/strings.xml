@@ -312,6 +312,7 @@
     <string name="files_no_match_apk_note">EgtKorin no ha encontrado este archivo en su lista de malware conocido. Es un APK: abajo están los motivos que sus reglas señalan según lo que declara. Es una estimación: no indica que el archivo cause ningún daño y no garantiza nada sobre él.</string>
     <string name="files_verdict_partial">Análisis parcial</string>
     <string name="files_verdict_unscanned">No se pudo analizar</string>
+    <string name="files_verdict_read_empty">Leído vacío</string>
     <string name="files_hash_only_format">Este formato solo se compara por su hash</string>
     <string name="files_reason_apk_no_store">Es un archivo APK sin instalar: EgtKorin no puede saber de qué tienda procede</string>
     <!-- Archivos: lo que vieron las reglas. Describen el contenido; nunca acusan al archivo ni a su autor. -->
@@ -351,7 +352,7 @@
     <string name="files_issue_no_hash_list">Aún no hay una lista de muestras con la que comparar</string>
     <string name="files_issue_engine_unavailable">El motor de análisis no está disponible</string>
     <string name="files_issue_size_unconfirmed">No se pudo comprobar que el archivo llegó entero</string>
-    <string name="files_issue_read_empty">EgtKorin leyó este archivo vacío (0 bytes): no había contenido que analizar.</string>
+    <string name="files_issue_read_empty">EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él. No tienes que hacer nada.</string>
     <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
     <string name="files_alert_channel">Avisos de archivos</string>
     <string name="files_alert_moved_title">Coincidencia con malware conocido, movida a la cuarentena: %1$s</string>
@@ -480,6 +481,11 @@
     <string name="files_results_unreadable">No se pudieron leer los resultados; se vuelve a intentar.</string>
     <string name="files_results_empty">Todavía no se ha examinado ningún archivo.</string>
     <string name="files_results_no_match_count">%1$d archivos sin coincidencias no se muestran en la lista.</string>
+    <plurals name="files_results_read_empty_count">
+        <item quantity="one">%1$d archivo leído vacío</item>
+        <item quantity="many">%1$d archivos leídos vacíos</item>
+        <item quantity="other">%1$d archivos leídos vacíos</item>
+    </plurals>
     <string name="files_control_failed">No se pudo guardar el cambio. Inténtalo de nuevo.</string>
     <string name="files_shield_open_list">Ver los archivos</string>
     <string name="files_detail_title">Detalles del archivo</string>

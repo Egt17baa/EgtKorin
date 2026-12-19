@@ -4,11 +4,15 @@ package io.github.egt17baa.egtkorin.files
 
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
+import io.github.egt17baa.egtkorin.data.FileLimits
+import io.github.egt17baa.egtkorin.data.FileStatus
+import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.ui.files.FileTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -133,14 +137,53 @@ class FileStringsTest {
      */
     @Test
     fun a_file_read_empty_says_what_was_read() {
+        val spanish = all("values-es")
+        val english = all("values")
+        // Decisions-7 §43.4 (D-4, m-5): it says what EgtKorin could not do and that nothing is asked of the user.
         assertEquals(
-            "EgtKorin leyó este archivo vacío (0 bytes): no había contenido que analizar.",
-            all("values-es")["files_issue_read_empty"],
+            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él. " +
+                "No tienes que hacer nada.",
+            spanish["files_issue_read_empty"],
         )
         assertEquals(
-            "EgtKorin read this file as empty (0 bytes): there was no content to analyse.",
-            all("values")["files_issue_read_empty"],
+            "EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it. " +
+                "You do not need to do anything.",
+            english["files_issue_read_empty"],
         )
+        assertEquals("Leído vacío", spanish["files_verdict_read_empty"])
+        assertEquals("Read as empty", english["files_verdict_read_empty"])
+        assertEquals("%1\$d archivo leído vacío", spanish["files_results_read_empty_count#one"])
+        assertEquals("%1\$d archivos leídos vacíos", spanish["files_results_read_empty_count#many"])
+        assertEquals("%1\$d archivos leídos vacíos", spanish["files_results_read_empty_count#other"])
+        assertEquals("%1\$d file read as empty", english["files_results_read_empty_count#one"])
+        assertEquals("%1\$d files read as empty", english["files_results_read_empty_count#other"])
+        // Nothing in these texts may suggest deleting the file.
+        val deleting = Regex("""borra|elimina|delete|remove""", RegexOption.IGNORE_CASE)
+        for (strings in listOf(spanish, english)) {
+            strings.filterKeys { "read_empty" in it }.forEach { (name, text) ->
+                assertTrue("$name: $text", !deleting.containsMatchIn(text))
+            }
+        }
+    }
+
+    /** Decisions-7 §43.4 (D-4): a file read empty has its own title and its text for a note; a failure has neither. */
+    @Test
+    fun a_file_read_empty_has_its_own_title_and_note() {
+        val (verdict, status) = FileVerdict.NO_MATCH to FileStatus.PARTIAL
+        assertEquals(R.string.files_verdict_read_empty, FileTexts.verdictTitle(verdict, status, readEmpty = true))
+        assertEquals(R.string.files_issue_read_empty, FileTexts.verdictNote(verdict, status, readEmpty = true))
+        assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(verdict, status, readEmpty = false))
+        assertNull(FileTexts.verdictNote(verdict, status))
+        assertTrue(FileLimits.readEmpty(verdict, status, listOf(READ_EMPTY)))
+        // Only a no-match that is not complete: any other verdict or status keeps its own title.
+        for (v in FileVerdict.entries) {
+            for (s in FileStatus.entries) {
+                val is0 = v == FileVerdict.NO_MATCH && s != FileStatus.COMPLETE
+                assertEquals("$v $s", is0, FileLimits.readEmpty(v, s, listOf(READ_EMPTY)))
+                assertEquals("$v $s", false, FileLimits.readEmpty(v, s, emptyList()))
+                assertEquals("$v $s", false, FileLimits.readEmpty(v, s, listOf(READ_EMPTY, "time_limit")))
+            }
+        }
     }
 
     /**

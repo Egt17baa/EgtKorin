@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -44,6 +45,11 @@ data class FileRow(
      * unknown). Bad news is never hidden by «pending»: it is listed, marked pending, with no level shown as current.
      */
     val pendingAgain: Boolean = false,
+    /**
+     * Decisions-7 §43.4 (D-4): a read of 0 bytes and nothing else ([FileLimits.readEmpty]). Titled «Leído vacío»,
+     * never «Análisis parcial», and kept out of [FilesListState.rows]: such files are counted on one line, last.
+     */
+    val readEmpty: Boolean = false,
 )
 
 /** A stored row as the results show it. */
@@ -58,6 +64,7 @@ fun fileRow(row: FileScanResultEntity): FileRow =
             row.apkRisk?.takeIf {
                 row.apkReasons.isNotEmpty() && row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
             },
+        readEmpty = FileLimits.readEmpty(row),
     )
 
 /**
@@ -69,18 +76,24 @@ fun isNoMatch(row: FileRow): Boolean {
     return noMatch && row.apkRisk == null && !row.pendingAgain
 }
 
-/** KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, then «Sin coincidencias». */
+/**
+ * KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL (no match, incomplete), an APK with reasons, «Sin coincidencias», and last
+ * the files read empty (decisions-7 §43.4: never among the failures, in any list).
+ */
 private fun gravity(row: FileRow): Int =
     when {
         row.verdict == FileVerdict.KNOWN_MALWARE -> 0
         row.verdict == FileVerdict.RISK -> 1
         row.verdict == FileVerdict.UNSCANNED -> 2
+        row.readEmpty -> READ_EMPTY_LAST
         row.status != FileStatus.COMPLETE -> 3
         !isNoMatch(row) -> 4
         else -> 5
     }
 
-/** By gravity (KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL), then by name, then by path. */
+private const val READ_EMPTY_LAST = 6
+
+/** By gravity (KNOWN_MALWARE, RISK, UNSCANNED, PARTIAL, …, read empty last), then by name, then by path. */
 fun sortFileRows(rows: List<FileRow>): List<FileRow> =
     rows.sortedWith(
         compareBy<FileRow> { gravity(it) }
@@ -100,6 +113,11 @@ data class FilesListState(
      * with reasons (§23.6), marked [FileRow.pendingAgain].
      */
     val pendingAgain: Int = 0,
+    /**
+     * Decisions-7 §43.4 (D-4): the files read empty, by name. Never among [rows]: the screen counts them on one
+     * line, placed last, that opens their list.
+     */
+    val readEmpty: List<FileRow> = emptyList(),
     /** The rows could not be read (logged, retried). */
     val unreadable: Boolean = false,
 )
@@ -138,14 +156,16 @@ class FilesViewModel(
         version: Int?,
     ): FilesListState {
         val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
-        val (quiet, listed) = current.map(::fileRow).partition(::isNoMatch)
+        val (quiet, said) = current.map(::fileRow).partition(::isNoMatch)
+        // Decisions-7 §43.4 (D-4): the files read empty are never among the listed rows; one line counts them.
+        val (empty, listed) = said.partition { it.readEmpty }
         // Decisions-7 §23.6: bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
         val kept =
             old
                 .filter { r -> r.apkReasons.isNotEmpty() }
                 .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
         val shown = sortFileRows(listed + kept)
-        return FilesListState(loaded = true, rows = shown, noMatch = quiet.size, pendingAgain = old.size)
+        return FilesListState(true, shown, quiet.size, pendingAgain = old.size, readEmpty = sortFileRows(empty))
     }
 
     fun close() = scope.cancel()

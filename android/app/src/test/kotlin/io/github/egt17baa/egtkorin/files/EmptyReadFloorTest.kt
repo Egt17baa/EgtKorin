@@ -169,7 +169,7 @@ class EmptyReadFloorTest {
 
     private fun row(f: File): FileScanResultEntity = results.rows.value.getValue(f.path)
 
-    /** The neutral row of §42.1: listed as «Análisis parcial», a declared limit, never a positive. */
+    /** The neutral row of §42.1: «Leído vacío» (§43.4), a declared limit, never a positive. */
     private fun assertNeutral(f: File) {
         val row = row(f)
         assertEquals(FileVerdict.NO_MATCH, row.verdict)
@@ -177,9 +177,15 @@ class EmptyReadFloorTest {
         assertEquals(listOf(READ_EMPTY), row.issues)
         assertTrue("a declared limit: it does not hold the module", FileLimits.declaredOnly(row.issues))
         assertFalse("it backs no positive", FileLimits.backsPositive(row))
-        assertNotEquals(R.string.files_verdict_no_match, FileTexts.verdictTitle(row.verdict, row.status))
-        assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(row.verdict, row.status))
-        assertNull("no «Sin coincidencias» note", FileTexts.verdictNote(row.verdict, row.status))
+        assertTrue("a read of 0 bytes and nothing else", FileLimits.readEmpty(row))
+        // Decisions-7 §43.4 (D-4): its own title, never «Análisis parcial» nor «Sin coincidencias».
+        val title = FileTexts.verdictTitle(row.verdict, row.status, FileLimits.readEmpty(row))
+        assertEquals(R.string.files_verdict_read_empty, title)
+        assertEquals(
+            "its note is what was read, never the «Sin coincidencias» note",
+            R.string.files_issue_read_empty,
+            FileTexts.verdictNote(row.verdict, row.status, readEmpty = true),
+        )
         assertEquals(R.string.files_issue_read_empty, FileTexts.issueText(row.issues.single()))
         assertFalse(FileTexts.pendingAgain(row, version))
         assertNull("it merits no alert", FileAlertKind.of(row))

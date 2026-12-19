@@ -312,6 +312,7 @@
     <string name="files_no_match_apk_note">EgtKorin did not find this file in its known-malware list. It is an APK: the reasons its rules point out, from what it declares, are below. It is an estimate: it does not mean that the file causes any harm, and it guarantees nothing about it.</string>
     <string name="files_verdict_partial">Partial analysis</string>
     <string name="files_verdict_unscanned">Could not be analysed</string>
+    <string name="files_verdict_read_empty">Read as empty</string>
     <string name="files_hash_only_format">This format is only compared by its hash</string>
     <string name="files_reason_apk_no_store">It is an APK file that is not installed: EgtKorin cannot tell which store it came from</string>
     <!-- Archivos: lo que vieron las reglas. Describen el contenido; nunca acusan al archivo ni a su autor. -->
@@ -351,7 +352,7 @@
     <string name="files_issue_no_hash_list">There is no list of samples to compare with yet</string>
     <string name="files_issue_engine_unavailable">The analysis engine is not available</string>
     <string name="files_issue_size_unconfirmed">It could not be confirmed that the whole file arrived</string>
-    <string name="files_issue_read_empty">EgtKorin read this file as empty (0 bytes): there was no content to analyse.</string>
+    <string name="files_issue_read_empty">EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it. You do not need to do anything.</string>
     <!-- Archivos: avisos. Una coincidencia suena; la pantalla de bloqueo solo dice «Aviso de EgtKorin sobre un archivo». -->
     <string name="files_alert_channel">File alerts</string>
     <string name="files_alert_moved_title">Known-malware match, moved to quarantine: %1$s</string>
@@ -476,6 +477,10 @@
     <string name="files_results_unreadable">The results could not be read; trying again.</string>
     <string name="files_results_empty">No file has been examined yet.</string>
     <string name="files_results_no_match_count">%1$d files with no match are not listed.</string>
+    <plurals name="files_results_read_empty_count">
+        <item quantity="one">%1$d file read as empty</item>
+        <item quantity="other">%1$d files read as empty</item>
+    </plurals>
     <string name="files_control_failed">The change could not be saved. Try again.</string>
     <string name="files_shield_open_list">See the files</string>
     <string name="files_detail_title">File details</string>

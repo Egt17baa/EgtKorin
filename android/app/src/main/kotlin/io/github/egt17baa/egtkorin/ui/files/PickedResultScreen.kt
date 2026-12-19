@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.files.PickedResult
@@ -104,13 +105,16 @@ private fun Verdict(
     val body = MaterialTheme.typography.bodyMedium
     GlassCard(level = GlassLevel.Medium) {
         Text(FileTexts.shownName(result.name), color = text, style = MaterialTheme.typography.titleLarge)
-        VerdictTitle(stringResource(FileTexts.verdictTitle(verdict, status)), text)
+        val readEmpty = FileLimits.readEmpty(verdict, status, result.decision?.issues.orEmpty())
+        VerdictTitle(stringResource(FileTexts.verdictTitle(verdict, status, readEmpty)), text)
         val apkReasons =
             result.scan
                 ?.apkRisk
                 ?.reasons
                 ?.isNotEmpty() == true
-        FileTexts.verdictNote(verdict, status, apkReasons)?.let { Text(stringResource(it), color = text, style = body) }
+        FileTexts
+            .verdictNote(verdict, status, apkReasons, readEmpty)
+            ?.let { Text(stringResource(it), color = text, style = body) }
         result.scan?.hash?.let { hash ->
             hash.sha256?.let {
                 val size = Formatter.formatFileSize(LocalContext.current, hash.size)
@@ -146,7 +150,8 @@ private fun Details(
                 .orEmpty()
         ApkSections(level, apkReasons, trackers, null)
     }
-    if (decision != null && decision.issues.isNotEmpty()) {
+    // Decisions-7 §43.4 (D-4): a file read empty says it under its own title, never with the failures.
+    if (decision != null && decision.issues.isNotEmpty() && !FileLimits.readEmpty(verdict, status, decision.issues)) {
         val hashOnly = FileTexts.hashOnly(decision.issues)
         val note = listOfNotNull(stringResource(R.string.files_hash_only_format).takeIf { hashOnly })
         val others = decision.issues.filterNot { hashOnly && FileTexts.isHashOnly(it) }.map { issueLine(it) }

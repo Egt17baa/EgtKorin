@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui.files
 
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -277,7 +278,7 @@ class FilesModuleStateTest {
      * failure it holds it.
      */
     @Test
-    fun a_file_read_empty_is_partial_never_no_match_and_does_not_hold_the_module() =
+    fun a_file_read_empty_is_counted_apart_never_partial_never_no_match_and_does_not_hold_the_module() =
         runTest {
             val seen = follow()
             val empty = storedRow("/s/Download/e.bin", status = FileStatus.PARTIAL).copy(issues = listOf("read_empty"))
@@ -285,11 +286,15 @@ class FilesModuleStateTest {
             runCurrent()
             assertTrue("a file read empty held the module", seen.last().protects)
             assertNull(seen.last().gap)
-            assertEquals("listed and counted as partial", 1, seen.last().partial)
+            assertEquals("§43.4: never among «Análisis parcial»", 0, seen.last().partial)
             assertEquals(0, seen.last().partialFailures)
+            assertEquals("counted apart", 1, seen.last().readEmpty)
             assertEquals("never «Sin coincidencias»", 0, seen.last().noMatch)
             assertEquals("it backs no positive", emptySet<Int>(), seen.last().positiveVersions)
-            assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(empty.verdict, empty.status))
+            assertEquals(
+                R.string.files_verdict_read_empty,
+                FileTexts.verdictTitle(empty.verdict, empty.status, FileLimits.readEmpty(empty)),
+            )
             assertEquals(Shield.Protected, homeShield(seen.last()))
 
             for (issue in listOf("time_limit", "unreadable", "a_code_this_app_does_not_know")) {
@@ -297,6 +302,9 @@ class FilesModuleStateTest {
                 runCurrent()
                 assertFalse(issue, seen.last().protects)
                 assertEquals(issue, FilesGap.SOME_UNANALYSED, seen.last().gap)
+                assertEquals("$issue: a failure is «Análisis parcial»", 1, seen.last().partial)
+                assertEquals(issue, 1, seen.last().partialFailures)
+                assertEquals(issue, 0, seen.last().readEmpty)
             }
         }
 
@@ -318,7 +326,9 @@ class FilesModuleStateTest {
             assertNull(seen.last().gap)
             assertEquals("listed and counted as partial", 1, seen.last().partial)
             assertEquals("never «Sin coincidencias»", 1, seen.last().noMatch)
-            assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(hashOnly.verdict, hashOnly.status))
+            assertFalse("a format only hashed is not a file read empty", FileLimits.readEmpty(hashOnly))
+            val title = FileTexts.verdictTitle(hashOnly.verdict, hashOnly.status, readEmpty = false)
+            assertEquals(R.string.files_verdict_partial, title)
             assertEquals(Shield.Protected, homeShield(seen.last()))
 
             val failures =

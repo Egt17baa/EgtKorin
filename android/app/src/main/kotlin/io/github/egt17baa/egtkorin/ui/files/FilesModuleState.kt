@@ -109,13 +109,16 @@ data class FilesModuleState(
     val unreadable: Boolean = false,
     /** The permission could not be read (`StorageAccessMonitor.state` is null): never shown as granted or missing. */
     val accessUnknown: Boolean = false,
-    /** Rows with no match whose analysis is incomplete (listed as «Análisis parcial», never «Sin coincidencias»). */
+    /**
+     * Rows with no match whose analysis is incomplete (listed as «Análisis parcial», never «Sin coincidencias»). A
+     * file read empty is not one of them (decisions-7 §43.4): it is counted in [readEmpty].
+     */
     val partial: Int = 0,
     /**
      * Of [partial], the rows whose incompleteness is a **failure** (decisions-7 §5.2 b2): every issue but a declared
      * limit alone ([FileLimits.declaredOnly]: `hash_only_format`, and `read_empty`, a read of 0 bytes, §42.1), an
-     * unknown code and a partial row without any issue included. Only these hold the module; a declared limit is still
-     * listed and counted in [partial], never in [noMatch].
+     * unknown code and a partial row without any issue included. Only these hold the module; a format only hashed is
+     * still listed and counted in [partial], a file read empty in [readEmpty], and neither ever in [noMatch].
      */
     val partialFailures: Int = 0,
     /**
@@ -651,7 +654,7 @@ private fun stored(
                     .toSet(),
             unanswered = rows.count { r -> ANALYZER_UNAVAILABLE in r.issues },
             unanalysed = rows.count { r -> r.issues.any(UNANALYSED::contains) },
-            partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
+            partial = noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
             partialFailures =
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
             readEmpty = rows.count(FileLimits::readEmpty),

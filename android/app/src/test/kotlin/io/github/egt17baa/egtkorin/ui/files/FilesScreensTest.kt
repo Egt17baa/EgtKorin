@@ -337,6 +337,11 @@ class FilesScreensTest {
             listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt"),
             sorted.map { it.name },
         )
+        // Decisions-7 §43.4 (m-6): in any list the files read empty come last, a name that starts with a dot too.
+        assertEquals(
+            listOf("e.apk", "d.pdf", "c.rar", "b.zip", "alpha.txt", "zeta.txt", ".nomedia", "a.bin"),
+            sortFileRows(listOf(readEmptyRow("a.bin"), readEmptyRow(".nomedia")) + rows).map { it.name },
+        )
         val shown = sorted.filterNot(::isNoMatch)
         rule.setContent {
             AuroraTheme {
@@ -417,7 +422,8 @@ class FilesScreensTest {
         for (row in rows) {
             val shown = texts.getValue(row.path)
             val apk = row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE
-            val title = if (apk) apkLine else context.getString(FileTexts.verdictTitle(row.verdict, row.status))
+            val plain = FileTexts.verdictTitle(row.verdict, row.status, readEmpty = false)
+            val title = if (apk) apkLine else context.getString(plain)
             assertEquals(row.path, "$title · Download", shown.line)
             assertEquals(row.path, "${row.name}. $title. Download", shown.description)
             assertEquals(row.path, apk, apkLine in shown.description)
@@ -457,7 +463,7 @@ class FilesScreensTest {
         for (pair in pairs) {
             shown = row(pair)
             rule.waitForIdle()
-            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second))
+            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second, readEmpty = false))
             rule.assertApkLevelOnlyOnNoMatch(context, pair, context.getString(R.string.files_detail_title), title)
         }
     }

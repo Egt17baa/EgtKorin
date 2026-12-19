@@ -134,8 +134,27 @@ class PickedResultScreenTest {
         for (pair in pairs) {
             shown = state(pair)
             rule.waitForIdle()
-            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second))
+            val title = context.getString(FileTexts.verdictTitle(pair.first, pair.second, readEmpty = false))
             rule.assertApkLevelOnlyOnNoMatch(context, pair, context.getString(R.string.files_action_analyze), title)
+        }
+    }
+
+    /**
+     * Decisions-7 §43.4 (D-4): a picked file read empty is titled «Leído vacío» and says once what was read and
+     * that nothing is asked; never «Análisis parcial», never «Sin coincidencias», no «Lo que no se pudo ver».
+     */
+    @Test
+    fun a_picked_file_read_empty_says_what_was_read_and_asks_nothing() {
+        val empty = result(1, FileVerdict.NO_MATCH, status = FileStatus.PARTIAL, issues = listOf("read_empty"))
+        show(PickedResultState(total = 1, analysed = 1, results = listOf(empty)))
+
+        val said =
+            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él. " +
+                "No tienes que hacer nada."
+        lazy("Leído vacío")
+        assertEquals("said once", 1, count(said))
+        for (never in listOf("Análisis parcial", "Lo que no se pudo ver", "Sin coincidencias", "Mover a cuarentena")) {
+            assertEquals(never, 0, count(never))
         }
     }
 

@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RiskReason
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -37,17 +38,30 @@ object FileTexts {
 
     /**
      * The verdict's title. Only a hash match says «Coincide con malware conocido»; an incomplete analysis without a
-     * match is «Análisis parcial», never «Sin coincidencias».
+     * match is «Análisis parcial», never «Sin coincidencias». [readEmpty] ([FileLimits.readEmpty], decisions-7
+     * §43.4): a read of 0 bytes and nothing else is «Leído vacío», never among the partial analyses.
      */
     fun verdictTitle(
         verdict: FileVerdict,
         status: FileStatus,
+        readEmpty: Boolean,
     ): Int =
         when (verdict) {
             FileVerdict.KNOWN_MALWARE -> R.string.files_verdict_known_match
             FileVerdict.RISK -> R.string.files_verdict_risk
             FileVerdict.UNSCANNED -> R.string.files_verdict_unscanned
-            FileVerdict.NO_MATCH -> if (status == FileStatus.COMPLETE) R.string.files_verdict_no_match else PARTIAL
+            FileVerdict.NO_MATCH -> noMatchTitle(status, readEmpty)
+        }
+
+    /** «Sin coincidencias» only when complete; else a read of 0 bytes alone, or a partial analysis. */
+    private fun noMatchTitle(
+        status: FileStatus,
+        readEmpty: Boolean,
+    ): Int =
+        when {
+            status == FileStatus.COMPLETE -> R.string.files_verdict_no_match
+            readEmpty -> R.string.files_verdict_read_empty
+            else -> PARTIAL
         }
 
     private val PARTIAL = R.string.files_verdict_partial
@@ -81,18 +95,21 @@ object FileTexts {
 
     /**
      * The sentence under the verdict, if it has one. [apkReasons]: the APK scorer found reasons in the file (audit
-     * verdict seam I2): «Sin coincidencias» then never says that its rules saw nothing.
+     * verdict seam I2): «Sin coincidencias» then never says that its rules saw nothing. [readEmpty]
+     * ([FileLimits.readEmpty], decisions-7 §43.4): what was read, and that nothing is asked of the user.
      */
     fun verdictNote(
         verdict: FileVerdict,
         status: FileStatus,
         apkReasons: Boolean = false,
+        readEmpty: Boolean = false,
     ): Int? =
         when {
             verdict == FileVerdict.KNOWN_MALWARE -> R.string.files_known_match_sentence
             verdict == FileVerdict.RISK -> R.string.files_risk_note
             verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE && apkReasons -> NO_MATCH_APK
             verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE -> R.string.files_no_match_note
+            verdict == FileVerdict.NO_MATCH && readEmpty -> R.string.files_issue_read_empty
             else -> null
         }
 
