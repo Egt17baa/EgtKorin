@@ -2117,30 +2117,45 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
     merecería (`NOT_MOVED` para una coincidencia, `RISK` para un riesgo: no se publica nada) [S10]; se borran `.q` y
     la fila. Motivos de `Kept`: `folder_unavailable`, `no_permission`, `names_exhausted`, `hash_mismatch` y
-    `not_held` (la fila ya no está retenida) y `other` (causa desconocida).
+    `not_held` (la fila ya no está retenida), `document_not_empty` (solo «Guardar como»: el documento elegido ya tiene
+    contenido o no se sabe su tamaño) y `other` (causa desconocida).
   - **Sin estados a medias en el proceso vivo**: cada operación corre en `NonCancellable` (quien llama puede irse,
     la operación termina), y una excepción que no es de E/S (un fallo de Room, un error) se resuelve en el momento con
     las reglas del arranque antes de devolver un resultado o relanzarla. Tras confirmarse (fila `DELETING`), una restauración nunca acaba en excepción: lo que
     queda se reintenta una vez y, si vuelve a fallar, lo termina el arranque siguiente; el resultado es `Restored`.
-    Quien llama a `restoreTo` borra el documento creado **solo** ante un `Kept` o `NeedsSaveAs` devuelto, nunca ante
-    una excepción.
+    Quien llama a `restoreTo` borra el documento **solo** si se llegó a abrir para escribir (`DocumentWrite.opened`) y
+    `restoreTo` devolvió un `Kept` o `NeedsSaveAs`; nunca ante una excepción.
   - **«Guardar como»** (tarea 24; `files/SaveAsRestore`, `AppGraph.saveAsRestore`): el «Restaurar» confirmado de un
     archivo elegido abre `ACTION_CREATE_DOCUMENT` con el nombre del proveedor (sin caracteres de control ni de
-    dirección, entero). Antes de escribir, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI
-    y nombre, sincronizado y renombrado). La primera llamada del proceso (y la pantalla de la cuarentena al abrirse y
-    antes de cada borrado) lo repasa: fila aún `HELD` ⇒ la restauración no se confirmó y el documento, a medias o
-    no, se borra; fila `DELETING` o ya sin fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). Un documento
-    que no es el restaurado y no se puede borrar se le dice al usuario por su nombre
-    (`quarantine_save_as_left_behind`). El documento se abre con `"wt"` y, si el proveedor no lo admite
-    (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con `"w"` (M-c): es
-    nuevo y vacío, y se vuelve a leer entero antes de dar nada por restaurado.
+    dirección, entero). **El selector puede devolver un documento que ya existe** (en DocumentsUI el usuario toca un
+    archivo y confirma «¿Sobrescribir?»; auditoría DNH-M3, B-7). Por eso, antes de abrirlo para escribir se consulta
+    su tamaño (`OpenableColumns.SIZE`): si es mayor que 0 o no se puede saber, no se abre, el archivo sigue en la
+    cuarentena y se dice (`Kept(document_not_empty)`, `quarantine_kept_document_not_empty`); el documento queda tal
+    cual. Antes de empezar, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI y nombre).
+    Justo antes de abrirlo para escribir, la entrada se marca `opening`, y en cuanto está abierto (un `"wt"` ya lo ha
+    truncado: cuenta como escribir), `written`, antes del primer byte. Cada escritura del diario se sincroniza, se
+    renombra y se sincroniza la carpeta, para que la marca sobreviva a un corte de corriente. La primera llamada del
+    proceso (y la pantalla de la cuarentena al abrirse y antes de cada borrado) lo repasa: fila aún `HELD` y entrada
+    `written` ⇒ la restauración no se confirmó y lo que EgtKorin escribió se borra; fila `HELD` sin `written`
+    (también `opening`: la apertura pudo fallar) ⇒ EgtKorin no escribió en él y se deja; fila `DELETING` o ya sin
+    fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). En el proceso vivo vale lo mismo: solo se borra un
+    documento que esta restauración llegó a abrir para escribir. Así, una restauración que para sin escribir (id no
+    válido, diario no escrito, `not_held`, `hash_mismatch`, `document_not_empty`, apertura fallida) puede dejar en la
+    carpeta elegida el documento vacío que creó el selector: no se puede distinguir de un documento vacío del
+    usuario, y no se borra. Un documento escrito que no es el restaurado y no se puede borrar se le dice al usuario
+    por su nombre (`quarantine_save_as_left_behind`, en plural por restauraciones). El documento se abre con `"wt"`
+    y, si el proveedor no lo admite (`IllegalArgumentException`, `UnsupportedOperationException` o
+    `FileNotFoundException`), con `"w"` (M-c): su tamaño era 0, y se vuelve a leer entero antes de dar nada por
+    restaurado. Queda una ventana mínima entre la consulta del tamaño y la apertura (riesgo residual: SAF no ofrece
+    «abrir si está vacío»).
     **Nunca bajo el cerrojo de la cuarentena** (revisión de la tarea 24, I1: el proveedor del documento es el de
     cualquier app que el selector ofrezca): `restoreTo` (1) bajo el cerrojo comprueba el hash de `.q` y pasa la fila
     a `RESTORING` sin destino (ninguna otra operación la toca entonces, y la recuperación de este mismo proceso la
     salta); (2) sin el cerrojo escribe y relee el documento en hilos propios (`files/BoundedCalls`, como mucho 2, con
     `CancellationSignal` y 300 s; pasado el plazo se abandona ⇒ `Kept(other)`, nunca `Restored`); (3) bajo el cerrojo
     otra vez confirma (`DELETING`) solo si se releyó entero, y si no vuelve a `HELD`. Si el proceso muere en (2), el
-    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias.
+    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias si
+    estaba marcado `written`; si no, lo deja.
     El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
     proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
