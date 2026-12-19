@@ -126,14 +126,12 @@ FIX_IN_5B = ()
 # by the lane named in the row; all four are Cerrado now (see FINAL_WAVE_CLOSED), so none is left to name here.
 RAISED = {}
 # Rows whose fix is in the tree: the home names the commit and the test that proves it.
-FINAL_WAVE_CLOSED = {
-    # Important (invariant breaches): the home stays Cerrado, never parked; the lane is the one that fixed it
-    "AND-P03": "", "AND-P11": "", "AND-P12": "", "CORE-P25": "",
-    "GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
-    "AST-M5": "carril del motor",
+FINAL_WAVE_CLOSED = (
+    # Important (invariant breaches): the home stays Cerrado, never parked
+    "AND-P03", "AND-P11", "AND-P12", "CORE-P25", "GAN-M1", "GAN-M2", "GAN-M3", "AST-M5",
     # Minor
-    "AST-M1": "", "AST-M2": "", "GCI-M7": "", "GCO-M1": "", "GCO-M2": "", "GCO-M3": "", "GCO-M5": "",
-}
+    "AST-M1", "AST-M2", "GCI-M7", "GCO-M1", "GCO-M2", "GCO-M3", "GCO-M5",
+)
 IMPORTANT_CLOSED = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25", "GAN-M1", "GAN-M2", "GAN-M3", "AST-M5")
 CLOSED = ("AND-P08", "CORE-P05", "P6-07", "DNH-M3", "DIC-M3") + tuple(FINAL_WAVE_CLOSED)
 # decisions-7 §56.1: B-7 blocked the 5b close; these rows were fixed in the b7-saveas round and are now closed.
@@ -197,6 +195,14 @@ class PendientesPlan5b(unittest.TestCase):
         for i in FINAL_WAVE_CLOSED:
             self.assertRegex(found[i], r"^Cerrado \(2026-12-19: [0-9a-f]{7}.*; prueba .+\)$", i)
         self.assertEqual([], sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (final wave)")))
+        # Every test a closed row cites exists in the tree (review-trace-fix-in-5b: a typo must not pass as proof).
+        sources = "\n".join(f.read_text(encoding="utf-8", errors="replace") for d in ("android", "core", "scripts")
+                            for f in (ROOT / d).rglob("*") if f.suffix in (".kt", ".rs", ".py") and f.is_file())
+        for i in FINAL_WAVE_CLOSED:
+            cited = re.findall(r"`([^`]+)`", found[i].split("prueba", 1)[1])
+            self.assertTrue(cited, i)
+            for name in cited:
+                self.assertTrue(re.split(r"\.|::", name)[-1] in sources, (i, name))
         self.assertEqual([], sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (ronda B-7")))
         for i in B7:
             self.assertIn("b7-saveas", found[i], i)
