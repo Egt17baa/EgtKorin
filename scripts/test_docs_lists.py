@@ -78,7 +78,7 @@ class ManualChecklist(unittest.TestCase):
 HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
          "Cerrado",
          # decisions-7 §56.1: B-7 blocks the 5b close; its rows live in the b7-saveas round
-         "FIX-IN-5B (ronda B-7", "Aplicado con B-7")
+         "FIX-IN-5B (ronda B-7")
 EXPECTED_IDS = (
     # decisions 6 §19.2
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
@@ -126,6 +126,8 @@ FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
 RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
           "AST-M5": "carril del motor"}
 CLOSED = ("AND-P08", "CORE-P05", "P6-07")
+# decisions-7 §56.1: B-7 blocks the 5b close; exactly these rows are fixed in the b7-saveas round.
+B7 = ("DNH-M3", "DIC-M3")
 
 
 def rows(text):
@@ -181,6 +183,7 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
         for i in CLOSED:
             self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
+        self.assertEqual(sorted(B7), sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (ronda B-7")))
 
     def test_invariant_rulings_raise_audit_minors(self):
         text = PENDIENTES.read_text(encoding="utf-8")
