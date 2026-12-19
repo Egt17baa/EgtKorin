@@ -30,6 +30,19 @@ object FileTexts {
         row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE &&
             (version == null || row.analyzerVersion != version)
 
+    /**
+     * GAP-2 (director decisions-7 §48.2): a complete «Sin coincidencias» whose hashes were compared with another hash
+     * list than the one installed now ([listAt]: its `generated_at`), or with none or an unknown one installed (null),
+     * is an old result: it never says «Sin coincidencias», in the list or on its sheet. The module already counts it
+     * as NOT_REMATCHED; the screens say it with that existing text (no new text, §48.2).
+     */
+    fun notRematched(
+        row: FileScanResultEntity,
+        listAt: Long?,
+    ): Boolean =
+        row.verdict == FileVerdict.NO_MATCH && row.status == FileStatus.COMPLETE &&
+            (listAt == null || row.hashesListAtUnix != listAt)
+
     /** What a name that is only hidden characters shows (never the path). */
     private const val NO_NAME = "?"
 

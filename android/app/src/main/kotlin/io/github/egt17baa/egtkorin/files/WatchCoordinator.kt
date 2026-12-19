@@ -63,8 +63,8 @@ interface PeriodicCheck {
  * watchers) and the services that announce themselves, and decides with [WatchPlan.owner]:
  *
  * - **FILTER**: the running VPN service ([filterAttached]) hosts the watch ([newRun]) and its ongoing notification says
- *   so ([filterHosting]); `FileWatchService` is not wanted ([serviceWanted] false: it stops itself). One ongoing
- *   notification, never two.
+ *   so while `Download` is watched ([filterHosting]); `FileWatchService` is not wanted ([serviceWanted] false: it
+ *   stops itself). One ongoing notification, never two.
  * - **SERVICE**: [startService] starts `FileWatchService`, which announces itself ([serviceAttached]) and hosts the
  *   watch. A refused start ([startService] throws, or the service reports [serviceRefused]) is [WatchMode.STOPPED]
  *   **[S14]**, entered only while `files-periodic` is enqueued, and the start is tried again at the next [reevaluate]
@@ -115,7 +115,10 @@ class WatchCoordinator(
     /** Whether `FileWatchService` should run: false ⇒ it stops itself; null ⇒ not decided yet (it waits). */
     val serviceWanted: StateFlow<Boolean?> = serviceWantedState.asStateFlow()
 
-    /** The VPN service hosts the watch: its ongoing notification adds `watch_filter_notification_suffix`. */
+    /**
+     * The VPN service hosts a run that watches `Download` (as [serviceNotice]'s «Revisando…», review m4 of lane B): its
+     * ongoing notification adds `watch_filter_notification_suffix`, which names Descargas.
+     */
     val filterHosting: StateFlow<Boolean> = filterHostingState.asStateFlow()
 
     /** The folders watched now and those left to the 15-minute check (the Files tab lists them, Task 23). */
@@ -281,7 +284,6 @@ class WatchCoordinator(
         }
         lastOwner = owner
         ownerState.value = owner
-        filterHostingState.value = runHolder == WatchOwner.FILTER
         publishMode(owner)
         decided.complete(Unit)
     }
@@ -331,6 +333,8 @@ class WatchCoordinator(
         // m-2 of lane 2: the text names `Download`; only a required root (`Download`) is ever missing, so a run that
         // watches only a messaging folder while `Download` is missing does not say «Revisando… Descargas».
         fun downloadsWatched(c: WatchCoverage) = c.watched.isNotEmpty() && c.missing.isEmpty()
+        // Lane B review m4 (director §52): the filter's suffix names `Download` too, under the same condition.
+        filterHostingState.value = runHolder == WatchOwner.FILTER && downloadsWatched(coverageState.value)
         noticeState.value =
             when {
                 runHolder == WatchOwner.SERVICE && downloadsWatched(coverageState.value) -> ServiceNotice.WATCHING
@@ -396,7 +400,6 @@ class WatchCoordinator(
         run = null
         runHolder = null
         coverageState.value = NO_COVERAGE
-        filterHostingState.value = false
         if (modeState.value == WatchMode.REALTIME || modeState.value == WatchMode.PARTIAL) {
             modeState.value = withoutWatcher()
         }

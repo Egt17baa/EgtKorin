@@ -35,6 +35,9 @@ class FilesViewModelsTest {
     private val log = RecordingLog()
     private val calls = mutableListOf<String>()
 
+    /** The hash list installed now: the one [storedRow]'s rows were compared with. */
+    private val listAt = MutableStateFlow<Long?>(LIST_AT)
+
     private fun held(
         rowId: String = id,
         state: QuarantineState = QuarantineState.HELD,
@@ -70,7 +73,7 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/c.apk", FileVerdict.KNOWN_MALWARE),
                     ),
                 )
-            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -100,7 +103,7 @@ class FilesViewModelsTest {
                         storedRow("/sdcard/a.pdf", FileVerdict.RISK),
                     ),
                 )
-            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val state = vm.state.value
@@ -131,7 +134,7 @@ class FilesViewModelsTest {
         runTest {
             val apk = storedRow("/sdcard/t.apk").copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"))
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed = vm.state.value.rows
@@ -157,7 +160,7 @@ class FilesViewModelsTest {
                     ),
                 )
             val version = MutableStateFlow<Int?>(1)
-            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, version, listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("a.pdf"), vm.state.value.rows.map { it.name })
             assertEquals(1, vm.state.value.noMatch)
@@ -181,7 +184,7 @@ class FilesViewModelsTest {
                 storedRow("/sdcard/t.apk")
                     .copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"), analyzerVersion = 0)
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt"), apk))
-            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
             val listed = vm.state.value.rows.single()
@@ -190,6 +193,125 @@ class FilesViewModelsTest {
             assertNull("no level shown as current", listed.apkRisk)
             assertEquals(1, vm.state.value.pendingAgain)
             assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
+    /**
+     * GAP-2 (director decisions-7 §48.2): a complete «Sin coincidencias» whose hashes were compared with an older hash
+     * list than the one installed now (or with none) is never counted as «Sin coincidencias»: it is counted apart. An
+     * APK with reasons among them stays listed with its level, never only counted. With no list installed, or one
+     * that cannot be read, no row is «Sin coincidencias» and the screen is told there is no list.
+     */
+    @Test
+    fun a_no_match_compared_with_an_older_hash_list_is_counted_apart_never_no_match() =
+        runTest {
+            val apk =
+                storedRow("/sdcard/t.apk")
+                    .copy(apkRisk = "LOW", apkReasons = listOf("UNKNOWN_SOURCE"), hashesListAtUnix = LIST_AT - 1)
+            val rows =
+                MutableStateFlow(
+                    listOf(
+                        storedRow("/sdcard/z.txt"),
+                        storedRow("/sdcard/y.txt").copy(hashesListAtUnix = LIST_AT - 1),
+                        storedRow("/sdcard/x.txt").copy(hashesListAtUnix = null),
+                        storedRow("/sdcard/a.pdf", FileVerdict.RISK).copy(hashesListAtUnix = LIST_AT - 1),
+                        apk,
+                    ),
+                )
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, vm.state.value.noMatch)
+            assertEquals(3, vm.state.value.notRematched)
+            assertFalse(vm.state.value.noHashList)
+            assertEquals(listOf("a.pdf", "t.apk"), vm.state.value.rows.map { it.name })
+            assertEquals("LOW", vm.state.value.rows.last().apkRisk)
+            assertFalse(vm.state.value.rows.last().pendingAgain)
+
+            listAt.value = null
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.noMatch)
+            assertEquals(4, vm.state.value.notRematched)
+            assertTrue(vm.state.value.noHashList)
+            vm.close()
+        }
+
+    /** GAP-2: a hash list source that fails is unknown meanwhile (no «Sin coincidencias»), and read again. */
+    @Test
+    fun a_hash_list_that_fails_first_is_unknown_until_it_answers() =
+        runTest {
+            var failures = 1
+            val at =
+                flow {
+                    if (failures-- > 0) throw IOException("hash list unreadable")
+                    emit(LIST_AT)
+                }
+            val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
+            val vm = FilesViewModel(rows, MutableStateFlow(1), at, StandardTestDispatcher(testScheduler), log)
+            testScheduler.runCurrent()
+            assertEquals("unknown meanwhile", 0, vm.state.value.noMatch)
+            assertEquals(1, vm.state.value.notRematched)
+            testScheduler.advanceUntilIdle()
+            assertEquals(0, vm.state.value.notRematched)
+            assertEquals(1, vm.state.value.noMatch)
+            vm.close()
+        }
+
+    /**
+     * GAP-2: the sheet's view model reads the hash list installed now, as the list does, and keeps it when another
+     * file's sheet is opened (review m1: the source does not emit again until the next install).
+     */
+    @Test
+    fun the_details_read_the_hash_list_installed_now() =
+        runTest {
+            val row = storedRow("/sdcard/z.txt")
+            val other = storedRow("/sdcard/y.txt")
+            val at = MutableStateFlow<Long?>(LIST_AT)
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(
+                        row = { path -> MutableStateFlow(if (path == other.path) other else row) },
+                        moveByUser = { _, _ -> null },
+                        hashListAt = at,
+                    ),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(row.path)
+            testScheduler.advanceUntilIdle()
+            assertEquals(LIST_AT, vm.state.value.hashListAt)
+            at.value = LIST_AT + 1
+            testScheduler.advanceUntilIdle()
+            assertEquals(LIST_AT + 1, vm.state.value.hashListAt)
+            vm.show(other.path)
+            assertEquals("carried at once", LIST_AT + 1, vm.state.value.hashListAt)
+            testScheduler.advanceUntilIdle()
+            assertEquals(other, vm.state.value.row)
+            assertEquals(LIST_AT + 1, vm.state.value.hashListAt)
+            vm.close()
+        }
+
+    /** Review m1: a hash-list source that fails first is unknown (null) on the sheet until it answers. */
+    @Test
+    fun the_details_hash_list_that_fails_first_is_unknown_until_it_answers() =
+        runTest {
+            val row = storedRow("/sdcard/z.txt")
+            var failures = 1
+            val at =
+                flow<Long?> {
+                    if (failures-- > 0) throw IOException("hash list unreadable")
+                    emit(LIST_AT)
+                }
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(row = { MutableStateFlow(row) }, moveByUser = { _, _ -> null }, hashListAt = at),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(row.path)
+            testScheduler.runCurrent()
+            assertEquals("unknown meanwhile", null, vm.state.value.hashListAt)
+            testScheduler.advanceUntilIdle()
+            assertEquals(LIST_AT, vm.state.value.hashListAt)
             vm.close()
         }
 
@@ -204,7 +326,7 @@ class FilesViewModelsTest {
                     emit(1)
                 }
             val rows = MutableStateFlow(listOf(storedRow("/sdcard/z.txt")))
-            val vm = FilesViewModel(rows, version, StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, version, listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertEquals("unknown meanwhile", 1, vm.state.value.pendingAgain)
             testScheduler.advanceUntilIdle()
@@ -222,7 +344,7 @@ class FilesViewModelsTest {
                     if (failures-- > 0) throw IOException("db")
                     emit(listOf(storedRow("/sdcard/a.pdf", FileVerdict.RISK)))
                 }
-            val vm = FilesViewModel(rows, MutableStateFlow(1), StandardTestDispatcher(testScheduler), log)
+            val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.runCurrent()
             assertTrue(vm.state.value.unreadable)
             testScheduler.advanceUntilIdle()
@@ -465,3 +587,6 @@ class FilesViewModelsTest {
             kept.close()
         }
 }
+
+/** `generated_at` of the hash list [storedRow]'s rows were compared with. */
+private const val LIST_AT = 1_700_000_000L

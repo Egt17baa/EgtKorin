@@ -455,7 +455,13 @@ class FilesScreensTest {
         rule.setContent {
             AuroraTheme {
                 FileDetailScreen(
-                    FileDetailState(shown.path, loaded = true, row = shown, analyzerVersion = shown.analyzerVersion),
+                    FileDetailState(
+                        shown.path,
+                        loaded = true,
+                        row = shown,
+                        analyzerVersion = shown.analyzerVersion,
+                        hashListAt = shown.hashesListAtUnix,
+                    ),
                 )
             }
         }
@@ -480,7 +486,15 @@ class FilesScreensTest {
         var version by mutableStateOf<Int?>(old.analyzerVersion + 1)
         rule.setContent {
             AuroraTheme {
-                FileDetailScreen(FileDetailState(path = old.path, loaded = true, row = old, analyzerVersion = version))
+                FileDetailScreen(
+                    FileDetailState(
+                        path = old.path,
+                        loaded = true,
+                        row = old,
+                        analyzerVersion = version,
+                        hashListAt = old.hashesListAtUnix,
+                    ),
+                )
             }
         }
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -583,7 +597,14 @@ class FilesScreensTest {
                 apkReasons = listOf("OVERLAY", "UNKNOWN_SOURCE"),
                 apkTrackers = listOf("com.example.ads"),
             )
-        val state = FileDetailState(path = apk.path, loaded = true, row = apk, analyzerVersion = apk.analyzerVersion)
+        val state =
+            FileDetailState(
+                path = apk.path,
+                loaded = true,
+                row = apk,
+                analyzerVersion = apk.analyzerVersion,
+                hashListAt = apk.hashesListAtUnix,
+            )
         rule.setContent { AuroraTheme { FileDetailScreen(state) } }
 
         lazy("Sin coincidencias")

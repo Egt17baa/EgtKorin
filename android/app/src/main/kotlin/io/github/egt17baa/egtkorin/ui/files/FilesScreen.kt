@@ -65,6 +65,11 @@ fun FilesScreen(
         if (ready && state.pendingAgain > 0) {
             item { NoticeCard(stringResource(R.string.files_gap_analyzer_updated)) }
         }
+        // GAP-2 (§48.2): nor for a result compared with an older hash list, or with none installed now.
+        if (ready && state.notRematched > 0) {
+            val gap = if (state.noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
+            item { NoticeCard(stringResource(gap)) }
+        }
         if (ready) readEmptyItems(state.readEmpty, readEmptyOpen, actions.onOpen) { readEmptyOpen = !readEmptyOpen }
     }
 }

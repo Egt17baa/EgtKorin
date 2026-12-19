@@ -285,15 +285,19 @@ class InstalledAppsTest {
             assertNull(facts.overlayAllowed)
             assertTrue(RiskReason.OVERLAY in RiskScorer.score(facts).reasons)
         }
-        // The real «no» (AppOps answers MODE_IGNORED) is the only way OVERLAY leaves the row.
+        // A known «no» drops OVERLAY: MODE_IGNORED here; MODE_ERRORED, and MODE_DEFAULT with the permission not
+        // granted, do too (below). On 14+ AppOps answers a package it cannot verify with MODE_DEFAULT, not a refusal.
         val refused = apps(overlayMode = { _, _ -> AppOpsManager.MODE_IGNORED }).facts("com.example.overlay", noCaps)
         assertFalse(RiskReason.OVERLAY in RiskScorer.score(checkNotNull(refused)).reasons)
     }
 
     /**
      * Rereview n4: only a real denial is «not allowed»: MODE_IGNORED, MODE_ERRORED (what Settings' «Mostrar sobre otras
-     * apps» sets), and MODE_DEFAULT with the permission not granted. MODE_FOREGROUND, or a mode this version does not
-     * know (an OEM's or a newer one), is unknown (null): asking for the overlay then counts, never a known absence.
+     * apps» sets), and MODE_DEFAULT with the permission not granted. A mode the code does not take as a known answer
+     * (MODE_FOREGROUND, an OEM's or a newer one) is unknown (null): asking for the overlay then counts, never a known
+     * absence. This pins the mapping of the seam's value only: the device does not deliver MODE_FOREGROUND through
+     * `checkOpNoThrow`, which evaluates it to MODE_ALLOWED or MODE_IGNORED (review m1 of the D-apps follow-up; an op
+     * set to «foreground» reads «not allowed» while the app is idle, a register row for Plan 6).
      */
     @Test
     fun overlay_mode_only_a_real_denial_is_not_allowed() {

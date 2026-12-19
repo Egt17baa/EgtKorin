@@ -118,6 +118,15 @@ data class FilesListState(
      * line, placed last, that opens their list.
      */
     val readEmpty: List<FileRow> = emptyList(),
+    /**
+     * GAP-2 (director decisions-7 §48.2): files with no match whose hashes were compared with an older hash list than
+     * the one installed now, or with none or an unknown one installed ([FileTexts.notRematched]): never counted as
+     * «Sin coincidencias»; the screen says they have not been compared with the installed list yet. An APK with
+     * reasons among them stays listed with its level (an analysis at the current version), never «Sin coincidencias».
+     */
+    val notRematched: Int = 0,
+    /** No verified hash list is installed now, or it cannot be read: [notRematched] rows are said with that text. */
+    val noHashList: Boolean = false,
     /** The rows could not be read (logged, retried). */
     val unreadable: Boolean = false,
 )
@@ -132,6 +141,11 @@ class FilesViewModel(
     rows: Flow<List<FileScanResultEntity>>,
     /** The analyzer's version now; null or a failure: unknown (no row is then «Sin coincidencias»). */
     analyzerVersion: Flow<Int?>,
+    /**
+     * `generated_at` of the verified hash list installed now (the module's `hashListAt`); null or a failure: none or
+     * unknown (GAP-2: no row is then «Sin coincidencias»).
+     */
+    hashListAt: Flow<Long?>,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
@@ -143,20 +157,25 @@ class FilesViewModel(
     init {
         scope.launch {
             // A version that cannot be read is unknown: then no row is «Sin coincidencias» (decisions-7 §17 V1).
-            combine(rows, analyzerVersion.unknownWhileFailing(log)) { stored, version -> read(stored, version) }
-                .retryWithBackoff { e ->
-                    log("file list unreadable", e)
-                    mutableState.update { it.copy(loaded = true, unreadable = true) }
-                }.collect { mutableState.value = it }
+            val listAt = hashListAt.unknownWhileFailing(log, "hash list")
+            combine(rows, analyzerVersion.unknownWhileFailing(log), listAt) { stored, version, at ->
+                read(stored, version, at)
+            }.retryWithBackoff { e ->
+                log("file list unreadable", e)
+                mutableState.update { it.copy(loaded = true, unreadable = true) }
+            }.collect { mutableState.value = it }
         }
     }
 
     private fun read(
         stored: List<FileScanResultEntity>,
         version: Int?,
+        listAt: Long?,
     ): FilesListState {
         val (old, current) = stored.partition { r -> FileTexts.pendingAgain(r, version) }
-        val (quiet, said) = current.map(::fileRow).partition(::isNoMatch)
+        // GAP-2 (§48.2): a no-match compared with an older list (or none) is counted apart, never «Sin coincidencias».
+        val (unmatched, matched) = current.partition { r -> FileTexts.notRematched(r, listAt) }
+        val (quiet, said) = matched.map(::fileRow).partition(::isNoMatch)
         // Decisions-7 §43.4 (D-4): the files read empty are never among the listed rows; one line counts them.
         val (empty, listed) = said.partition { it.readEmpty }
         // Decisions-7 §23.6: bad news is never hidden by «pending»: an old APK with reasons stays listed, marked.
@@ -164,8 +183,18 @@ class FilesViewModel(
             old
                 .filter { r -> r.apkReasons.isNotEmpty() }
                 .map { r -> fileRow(r).copy(apkRisk = null, pendingAgain = true) }
-        val shown = sortFileRows(listed + kept)
-        return FilesListState(true, shown, quiet.size, pendingAgain = old.size, readEmpty = sortFileRows(empty))
+        // An APK with reasons stays listed with its level: that analysis is of the current version (S-I4, §23.6).
+        val unmatchedApks = unmatched.filter { r -> r.apkReasons.isNotEmpty() }.map(::fileRow)
+        val shown = sortFileRows(listed + kept + unmatchedApks)
+        return FilesListState(
+            loaded = true,
+            rows = shown,
+            noMatch = quiet.size,
+            pendingAgain = old.size,
+            readEmpty = sortFileRows(empty),
+            notRematched = unmatched.size,
+            noHashList = listAt == null,
+        )
     }
 
     fun close() = scope.cancel()
@@ -176,6 +205,10 @@ class FilesViewModel(
         fun factory(
             rows: () -> Flow<List<FileScanResultEntity>>,
             analyzerVersion: () -> Flow<Int?>,
-        ): ViewModelProvider.Factory = viewModelFactory { initializer { FilesViewModel(rows(), analyzerVersion()) } }
+            hashListAt: () -> Flow<Long?>,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt()) }
+            }
     }
 }

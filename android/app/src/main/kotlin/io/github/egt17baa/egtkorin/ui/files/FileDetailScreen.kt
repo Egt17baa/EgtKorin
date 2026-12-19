@@ -45,7 +45,15 @@ fun FileDetailScreen(
             }
 
             row != null -> {
-                item { Details(row, state.trackers, FileTexts.pendingAgain(row, state.analyzerVersion)) }
+                item {
+                    Details(
+                        row,
+                        state.trackers,
+                        FileTexts.pendingAgain(row, state.analyzerVersion),
+                        FileTexts.notRematched(row, state.hashListAt),
+                        noHashList = state.hashListAt == null,
+                    )
+                }
             }
 
             state.loaded && state.outcome !is FileMoveOutcome.Moved -> {
@@ -71,6 +79,13 @@ private fun Details(
     trackers: Map<String, TrackerInfo>?,
     /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read (decisions-7 §19.3). */
     pendingAgain: Boolean,
+    /**
+     * [FileTexts.notRematched] (GAP-2, §48.2): not «Sin coincidencias» nor its note; the existing text that files have
+     * not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
+     */
+    notRematched: Boolean,
+    /** No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2). */
+    noHashList: Boolean,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
@@ -81,6 +96,9 @@ private fun Details(
         Text(FileTexts.nameOf(row.path), color = text, style = MaterialTheme.typography.titleLarge)
         if (pendingAgain) {
             VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
+        } else if (notRematched) {
+            val gap = if (noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
+            VerdictTitle(stringResource(gap), text)
         } else {
             VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status, readEmpty)), text)
             FileTexts

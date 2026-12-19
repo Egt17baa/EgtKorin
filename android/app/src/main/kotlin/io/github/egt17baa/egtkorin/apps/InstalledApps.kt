@@ -56,8 +56,9 @@ private const val FACT_FLAGS =
 
 /**
  * [InstalledApps] over `PackageManager` and the system services. [overlayMode] and [secureSetting] are seams for
- * the tests: AppOps refuses (`SecurityException`) to tell an ordinary app about another one on many versions, and
- * a secure setting may be unreadable.
+ * the tests: a secure setting may be unreadable, and an AppOps call may fail. On Android 14 and later (the minimum)
+ * AppOps answers about another app; when it cannot verify the package it does not throw but returns the op's default
+ * mode (`MODE_DEFAULT`), which [overlayAllowed] reads by the permission's grant (review m2 of the D-apps follow-up).
  */
 class AndroidInstalledApps internal constructor(
     context: Context,
@@ -179,8 +180,11 @@ class AndroidInstalledApps internal constructor(
     /**
      * Overlay granted now. Not requested: false, and AppOps is not asked. Only a real denial is false (rereview n4):
      * `MODE_IGNORED`, `MODE_ERRORED` (what Settings sets), or `MODE_DEFAULT`, which for this appop permission defers to
-     * the permission's grant (not granted: denied). `MODE_FOREGROUND` or a mode this version does not know is null, as
-     * a refused answer is (AppOps usually refuses to answer about another app): the scorer counts "requested".
+     * the permission's grant (not granted: denied). On Android 14 and later AppOps answers about another app; when it
+     * cannot verify the package (a race with an uninstall or a replace, a ROM that hides it) it returns `MODE_DEFAULT`
+     * rather than refusing, so such an answer also reads as not granted: the API cannot tell «never set» from «not
+     * verified» (review m2 of the D-apps follow-up, a register row). `MODE_FOREGROUND` or a mode this version does not
+     * know is null, as a call that throws is: the scorer counts "requested".
      */
     private fun overlayAllowed(
         uid: Int,

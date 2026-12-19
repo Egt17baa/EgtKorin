@@ -166,8 +166,8 @@ class FilesReadEmptyScreenTest {
         rule.setContent { AuroraTheme { FileDetailScreen(FileDetailState(path = row.path, loaded = true, row = row)) } }
 
         val said =
-            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él. " +
-                "No tienes que hacer nada."
+            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de " +
+                "su contenido. No tienes que hacer nada por esto."
         assertEquals(1, count("Leído vacío", substring = false))
         assertEquals("said once", 1, count(said))
         for (never in listOf("Análisis parcial", "Lo que no se pudo ver", "Sin coincidencias", "Mover a cuarentena")) {

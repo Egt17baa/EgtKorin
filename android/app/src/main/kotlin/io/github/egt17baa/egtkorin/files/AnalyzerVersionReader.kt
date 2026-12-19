@@ -42,13 +42,17 @@ class AnalyzerVersionReader(
 }
 
 /**
- * A screen's view of [AnalyzerVersionReader.flow] (re-review-2 I-1): while the version cannot be read it is unknown
- * (null, logged), and it is read again with the 1 s → 60 s backoff until it answers.
+ * A screen's view of [AnalyzerVersionReader.flow] (re-review-2 I-1), or of another source it decides by ([what] names
+ * it in the log, GAP-2: the hash list installed now): while it cannot be read it is unknown (null, logged), and it is
+ * read again with the 1 s → 60 s backoff until it answers.
  */
-internal fun Flow<Int?>.unknownWhileFailing(log: (String, Throwable?) -> Unit): Flow<Int?> =
+internal fun <T : Any> Flow<T?>.unknownWhileFailing(
+    log: (String, Throwable?) -> Unit,
+    what: String = "analyzer version",
+): Flow<T?> =
     retryWhen { e, attempt ->
         if (e is CancellationException) throw e
-        log("analyzer version unreadable", e)
+        log("$what unreadable", e)
         emit(null)
         delay(minOf(VERSION_RETRY_MAX_MS, VERSION_RETRY_FIRST_MS shl minOf(attempt, VERSION_RETRY_SHIFT).toInt()))
         true

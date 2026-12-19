@@ -2275,21 +2275,30 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     seguir enlaces, es un archivo, una carpeta o de tipo desconocido). Un recorrido de carpetas no la borra. Mientras
     una revisión debe repetirse, espera al menos el tiempo de calma entre pasadas. La revisión de 15 min tampoco se
     anota como hecha si su recuperación no pudo leerlo todo.
-    Cuándo se mira un nombre (decisiones del director 7 §25.3; `files/LookGate`): EgtKorin no consulta (`lookup`,
-    `stat`) un archivo de otra app entre su creación y su primera escritura, porque en las pruebas, tras una consulta
-    así, el tamaño leído a través del montaje podía no coincidir con el del disco. Por eso un evento no mira nada
-    (`IN_ISDIR` dice si es carpeta); la primera mirada de un archivo llega tras su `CLOSE_WRITE` o `MOVED_TO`, o X = 3 s
-    después de verlo, lo que llegue antes; y un recorrido (vigilancia, recuperación, análisis completo) no mira los
-    nombres de una carpeta cambiada hace menos de X, ni de una en la que EgtKorin oyó un evento hace menos de X:
-    espera. Un archivo leído vacío y aún abierto, sea por la vigilancia o por una recuperación, queda anotado y nada lo
-    vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
+    Cuándo se mira un nombre (decisiones del director 7 §25.3 y §33.1, que sustituyó la regla de §25.3.2;
+    `files/LookGate`): EgtKorin no consulta (`lookup`, `stat`) un archivo de otra app entre su creación y su primera
+    escritura, porque en las pruebas, tras una consulta así, el tamaño leído a través del montaje podía no coincidir
+    con el del disco. Por eso un evento no mira nada (`IN_ISDIR` dice si es carpeta). En una carpeta vigilada deciden
+    los avisos del núcleo: un archivo con su `CREATE` oído y sin `MODIFY` ni cierre desde entonces está vacío según el
+    núcleo y nadie lo mira (ni la vigilancia, ni un recorrido, ni una recuperación, ni la revisión de 15 min) hasta un
+    evento sobre él; con un `MODIFY` oído, la primera mirada llega X = 3 s después del último, o en el cierre; un
+    `CLOSE_WRITE` o `MOVED_TO` lleva siempre a una mirada tras el antirrebote. Un recorrido (vigilancia, recuperación,
+    análisis completo) no mira los nombres de una carpeta cambiada hace menos de X, ni de una en la que EgtKorin oyó un
+    evento hace menos de X: espera. Un archivo leído vacío y aún abierto, sea por la vigilancia o por una
+    recuperación, queda anotado y nada lo vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
     sobre él o la revisión de 15 min, que es la única que lo ofrece; mientras alguno esté así, la vigilancia cuenta como
     atrasada (los textos de «pendientes», no «Tiempo real»), y deja de estarlo con un evento sobre él o cuando la
     revisión de 15 min lo lee con bytes (si sigue vacío, sigue atrasada; §28.1). Se anotan como mucho 4 096 nombres; el
     más antiguo se olvida y se mira como cualquier otro. Cada entrada se mira una sola vez por paso (tipo y sello de un
     mismo `lstat`, §26.6; el recorrido que inicia la vigilancia no vuelve a mirar al relistar lo que ya miró). El rastro
-    de depuración y las pruebas siguen la misma regla. Lo que queda: un escritor que tarda más de X entre `creat` y la
-    primera escritura.
+    de depuración y las pruebas siguen la misma regla. Lo que queda (R-106; auditoría «no hacer daño», M-9): hay
+    casos en que un recorrido consulta un archivo creado hace más de X que sigue abierto y vacío, porque nada oyó su
+    creación o porque la regla no lo cubre: con «Tiempo real» apagado o en una versión sin tiempo real; tras cada
+    arranque del proceso de EgtKorin (lo oído vive solo en memoria, §43.6); con un nombre olvidado más allá de los
+    4 096 que se guardan; tras un hueco (la revisión de 15 min lo mira una vez, §35.2); en el análisis completo (una
+    vez por pasada, §30.3); y en los primeros instantes de una carpeta nueva (§38, RT-L6). Para el titular, dicho por
+    su efecto: **en esos casos, una descarga o una copia que otra app crea y tarda más de 3 s en empezar a escribir
+    puede quedarse vacía para todas las apps hasta reiniciar el móvil.** El mecanismo no está probado (R-106).
     Una lectura de 0 bytes nunca es un resultado (decisiones del director 7 §42.1, P-1). A través del montaje EgtKorin
     no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, y lo que la vigilancia oyó
     (`LookGate`) vive solo en memoria: un proceso nuevo no ha oído nada. Por eso hay un suelo que no depende de lo
@@ -2300,7 +2309,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra (§43.3, §43.4,
     `FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
     vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
-    él. No tienes que hacer nada.»); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
+    él y no sabe nada de su contenido. No tienes que hacer nada por esto.»; adenda F4 del abogado, I-1: dice que no
+    sabe nada del contenido, y «por esto» limita la frase a la lectura vacía, así que también es verdad en una fila de
+    fallo); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
     listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista en el sitio (su
     flecha apunta abajo o arriba, sin «›»; TalkBack oye «Lista abierta» o «Lista cerrada» y puede abrirla o cerrarla);
     en la ficha y en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No
@@ -2330,6 +2341,12 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
     la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando Android lo entrega
     entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis completo en las demás).
+    **Límite declarado (R-116):** si Android cierra EgtKorin, nada vigila Descargas hasta que Android vuelve a arrancar
+    el servicio de vigilancia. Suele tardar segundos (en la CI, 1 s; 11 s en Android 14), pero Android puede
+    retrasarlo más. Mientras tanto, la notificación «Revisando los archivos nuevos de Descargas» puede seguir a la
+    vista. Lo que llegue en ese intervalo se analiza cuando vuelve la vigilancia o en la revisión de cada 15 minutos.
+    En la CI hubo una vez (API 35) en que el servicio no volvió en 180 s. No se ha reproducido y se desconoce la causa.
+    (Adenda F4 del abogado, M-6.)
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la

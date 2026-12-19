@@ -43,6 +43,8 @@ class FileDetailSources(
     val trackers: () -> Map<String, TrackerInfo> = { emptyMap() },
     /** The analyzer's version now (decisions-7 §19.3 4b); a failure is unknown meanwhile, and read again. */
     val analyzerVersion: Flow<Int?> = flowOf(null),
+    /** `generated_at` of the hash list installed now (GAP-2); none or a failure: unknown meanwhile, and read again. */
+    val hashListAt: Flow<Long?> = flowOf(null),
 )
 
 /** What «Mover a cuarentena» did. */
@@ -71,6 +73,11 @@ data class FileDetailState(
     val trackers: Map<String, TrackerInfo>? = null,
     /** The analyzer's version now; null: unknown (then no «Sin coincidencias» is shown: [FileTexts.pendingAgain]). */
     val analyzerVersion: Int? = null,
+    /**
+     * `generated_at` of the hash list installed now; null: none, or unknown (then no «Sin coincidencias» is shown:
+     * [FileTexts.notRematched], GAP-2).
+     */
+    val hashListAt: Long? = null,
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
@@ -119,13 +126,24 @@ class FileDetailViewModel(
                 .unknownWhileFailing(log)
                 .collect { v -> mutableState.update { it.copy(analyzerVersion = v) } }
         }
+        // GAP-2: and with the hash list installed now, as the list does.
+        scope.launch {
+            sources.hashListAt
+                .unknownWhileFailing(log, "hash list")
+                .collect { at -> mutableState.update { it.copy(hashListAt = at) } }
+        }
     }
 
     /** Follows [path]'s row; another path replaces the one shown (and its message). */
     fun show(path: String) {
         if (state.value.path == path && following != null) return
         following?.cancel()
-        mutableState.value = FileDetailState(path = path, analyzerVersion = state.value.analyzerVersion)
+        mutableState.value =
+            FileDetailState(
+                path = path,
+                analyzerVersion = state.value.analyzerVersion,
+                hashListAt = state.value.hashListAt,
+            )
         following =
             scope.launch {
                 sources

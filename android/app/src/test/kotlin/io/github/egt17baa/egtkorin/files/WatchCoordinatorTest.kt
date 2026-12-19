@@ -600,6 +600,41 @@ class WatchCoordinatorTest {
         }
 
     /**
+     * Lane B review m4 (director §52): the filter's suffix «También revisa los archivos nuevos de Descargas» names
+     * `Download`, so it follows the service's own condition: not while the run watches only a messaging folder and
+     * `Download` is missing.
+     */
+    @Test
+    fun filter_suffix_is_not_shown_while_download_is_missing() =
+        watch { f ->
+            val c = f.coordinator
+            c.filterAttached(Any())
+            runCurrent()
+            assertTrue(c.filterHosting.value)
+            val messaging = File("/sdcard/WhatsApp/Media/WhatsApp Documents")
+            f.runs.made.single().live.value =
+                WatchCoverage(listOf(messaging), emptyList(), missing = listOf(DOWNLOAD))
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, c.owner.value)
+            assertFalse(c.filterHosting.value)
+            f.runs.made.single().live.value = FULL
+            runCurrent()
+            assertTrue(c.filterHosting.value)
+        }
+
+    /** m4: a run that starts with `Download` missing never adds the suffix. */
+    @Test
+    fun filter_suffix_is_not_shown_when_the_run_starts_without_download() =
+        watch { f ->
+            f.runs.first = WatchCoverage(emptyList(), emptyList(), missing = listOf(DOWNLOAD))
+            val c = f.coordinator
+            c.filterAttached(Any())
+            runCurrent()
+            assertEquals(WatchOwner.FILTER, c.owner.value)
+            assertFalse(c.filterHosting.value)
+        }
+
+    /**
      * Review m-5 of lane 2: the access read as missing, then unreadable. No revocation runs (it was not granted) and
      * [WatchCoordinator] does not decide again on an unknown access, so only the notice published after the access's
      * own emission says ACCESS_UNKNOWN: the access state emits after `unreadable`, whose publish still saw «missing».
