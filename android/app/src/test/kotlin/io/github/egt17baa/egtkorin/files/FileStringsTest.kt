@@ -140,14 +140,16 @@ class FileStringsTest {
         val spanish = all("values-es")
         val english = all("values")
         // Decisions-7 §43.4 (D-4, m-5): it says what EgtKorin could not do and that nothing is asked of the user.
+        // Lawyer's F4 addendum I-1: it also says EgtKorin knows nothing of the content, and «por esto» / «about this»
+        // binds the sentence to the empty read, so it stays true under «Lo que no se pudo ver» on a partial row.
         assertEquals(
-            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él. " +
-                "No tienes que hacer nada.",
+            "EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de él y no sabe nada de su " +
+                "contenido. No tienes que hacer nada por esto.",
             spanish["files_issue_read_empty"],
         )
         assertEquals(
-            "EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it. " +
-                "You do not need to do anything.",
+            "EgtKorin read this file as empty (0 bytes), so it could not analyse anything in it and knows nothing " +
+                "about its content. You do not need to do anything about this.",
             english["files_issue_read_empty"],
         )
         assertEquals("Leído vacío", spanish["files_verdict_read_empty"])

@@ -2300,7 +2300,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). Cómo se muestra (§43.3, §43.4,
     `FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
     vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
-    él. No tienes que hacer nada.»); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
+    él y no sabe nada de su contenido. No tienes que hacer nada por esto.»; adenda F4 del abogado, I-1: dice que no
+    sabe nada del contenido, y «por esto» limita la frase a la lectura vacía, así que también es verdad en una fila de
+    fallo); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
     listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista en el sitio (su
     flecha apunta abajo o arriba, sin «›»; TalkBack oye «Lista abierta» o «Lista cerrada» y puede abrirla o cerrarla);
     en la ficha y en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No
