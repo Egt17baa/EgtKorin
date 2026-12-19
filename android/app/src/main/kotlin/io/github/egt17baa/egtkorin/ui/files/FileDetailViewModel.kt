@@ -139,7 +139,11 @@ class FileDetailViewModel(
         if (state.value.path == path && following != null) return
         following?.cancel()
         mutableState.value =
-            FileDetailState(path = path, analyzerVersion = state.value.analyzerVersion, hashListAt = state.value.hashListAt)
+            FileDetailState(
+                path = path,
+                analyzerVersion = state.value.analyzerVersion,
+                hashListAt = state.value.hashListAt,
+            )
         following =
             scope.launch {
                 sources

@@ -296,8 +296,8 @@ class InstalledAppsTest {
      * apps» sets), and MODE_DEFAULT with the permission not granted. A mode the code does not take as a known answer
      * (MODE_FOREGROUND, an OEM's or a newer one) is unknown (null): asking for the overlay then counts, never a known
      * absence. This pins the mapping of the seam's value only: the device does not deliver MODE_FOREGROUND through
-     * `checkOpNoThrow`, which evaluates it to MODE_ALLOWED or MODE_IGNORED (review m1 of the D-apps follow-up; an op set
-     * to «foreground» reads «not allowed» while the app is idle, a register row for Plan 6).
+     * `checkOpNoThrow`, which evaluates it to MODE_ALLOWED or MODE_IGNORED (review m1 of the D-apps follow-up; an op
+     * set to «foreground» reads «not allowed» while the app is idle, a register row for Plan 6).
      */
     @Test
     fun overlay_mode_only_a_real_denial_is_not_allowed() {

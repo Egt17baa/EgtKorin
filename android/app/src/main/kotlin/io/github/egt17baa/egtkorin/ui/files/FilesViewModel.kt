@@ -160,11 +160,10 @@ class FilesViewModel(
             val listAt = hashListAt.unknownWhileFailing(log, "hash list")
             combine(rows, analyzerVersion.unknownWhileFailing(log), listAt) { stored, version, at ->
                 read(stored, version, at)
-            }
-                .retryWithBackoff { e ->
-                    log("file list unreadable", e)
-                    mutableState.update { it.copy(loaded = true, unreadable = true) }
-                }.collect { mutableState.value = it }
+            }.retryWithBackoff { e ->
+                log("file list unreadable", e)
+                mutableState.update { it.copy(loaded = true, unreadable = true) }
+            }.collect { mutableState.value = it }
         }
     }
 
@@ -208,6 +207,8 @@ class FilesViewModel(
             analyzerVersion: () -> Flow<Int?>,
             hashListAt: () -> Flow<Long?>,
         ): ViewModelProvider.Factory =
-            viewModelFactory { initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt()) } }
+            viewModelFactory {
+                initializer { FilesViewModel(rows(), analyzerVersion(), hashListAt()) }
+            }
     }
 }
