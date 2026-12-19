@@ -460,6 +460,34 @@ class EmptyReadFloorTest {
         }
     }
 
+    /**
+     * Re-review m-2 of §43: «no gap» holds after the close too. A gap that comes once the new file is closed (a kernel
+     * overflow before the close's look), everywhere or under its folder, may have lost a `MODIFY`: the row stays.
+     */
+    @Test
+    fun a_failure_row_stays_when_a_gap_comes_after_the_new_files_close() {
+        val all = empty("gap-all.bin")
+        val under = File(root, "Music/gap-under.bin").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        val everywhere = process()
+        val inFolder = process()
+        failureRow(everywhere, all)
+        failureRow(inFolder, under)
+        for ((gate, f) in listOf(everywhere to all, inFolder to under)) {
+            gate.event(f.path, LookGate.Seen.ENDED)
+            gate.event(f.path, LookGate.Seen.CREATED)
+            gate.event(f.path, LookGate.Seen.CLOSED)
+        }
+        everywhere.gapAll()
+        inFolder.gapUnder(under.parentFile!!)
+
+        for ((gate, f) in listOf(everywhere to all, inFolder to under)) {
+            scan(gate, f)
+
+            assertEquals(f.name, FileStatus.FAILED, row(f).status)
+            assertEquals(f.name, listOf(FileScanRules.NOT_READ), row(f).issues)
+        }
+    }
+
     /** Cases 2 and 3: the gate forgot the `CREATE` (a new process) ⇒ kept; then a new boot ⇒ the neutral row. */
     @Test
     fun a_failure_row_is_kept_once_the_gate_forgot_the_create_and_yields_after_a_new_boot() {
