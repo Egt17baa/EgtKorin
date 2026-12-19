@@ -764,7 +764,8 @@ class LookOracleTest {
      * ([firstPass], §33.7): what the Files card and gap say in the first [OVERDUE_START_MS] after the watch starts
      * under «Tiempo real»; the same after [OVERDUE_IDLE_MS] of forced idle (`dumpsys deviceidle force-idle`), and how
      * long the gap takes to clear (at most [OVERDUE_CLEAR_MS]); and whether a notification is posted. Logs
-     * `rt8 look overdue …` at each change; it never fails.
+     * `rt8 look overdue …` at each change, with the device's monotonic time (`el_ms`), and each check that ran
+     * (`check_ran`); it never fails: `scripts/look_overdue.sh` judges R-115 on those lines.
      */
     @Test
     fun overdue() {
@@ -774,9 +775,28 @@ class LookOracleTest {
         firstPass(state)
         val start = SystemClock.elapsedRealtime()
         var last = ""
+        var lastStamp: CheckStamp? = null
+        var seenStart = false
+        var fastUntil = 0L
 
         fun observe(phase: String) {
             val files = state.value.files
+            val card = context.resources.getResourceEntryName(filesCardText(files))
+            // R-115 (decisions-7 §38.1): each 15-minute check, on the device's monotonic clock, so the script can judge
+            // the card against it. The stamp held when the observation starts ran before it (`check_before`, review
+            // m-1): only a stamp that changed during the observation is a check that ran in it (`check_ran`). Review
+            // m-2: the line carries when it was seen and the card then, from the same snapshot, and the next 70 s are
+            // polled at POLL_MS even in the idle phase, so the card's state in the minute after the check is observed.
+            val stamp = files.periodicStamp
+            if (stamp != null && stamp != lastStamp) {
+                val at =
+                    "stamp_el_ms=${stamp.elapsedMs} boot=${stamp.boot} " +
+                        "el_ms=${SystemClock.elapsedRealtime()} card=$card"
+                log(if (seenStart) "rt8 look overdue check_ran $at" else "rt8 look overdue check_before $at")
+                fastUntil = SystemClock.elapsedRealtime() + CHECK_FAST_MS
+            }
+            lastStamp = stamp
+            seenStart = true
             val notes =
                 context
                     .getSystemService(android.app.NotificationManager::class.java)
@@ -784,11 +804,13 @@ class LookOracleTest {
                     .joinToString(",") { "${it.id}/${it.notification.channelId}" }
             val now =
                 "watch=${files.watch} gap=${files.gap} overdue=${files.periodicOverdue} " +
-                    "card=${context.resources.getResourceEntryName(filesCardText(files))} " +
+                    "card=$card " +
                     "gap_text=${files.gap?.let { context.resources.getResourceEntryName(filesGapText(it)) }} " +
                     "notifications=[$notes]"
             val seconds = (SystemClock.elapsedRealtime() - start) / 1_000
-            if (now != last) log("rt8 look overdue phase=$phase t_s=$seconds $now")
+            if (now != last) {
+                log("rt8 look overdue phase=$phase t_s=$seconds $now el_ms=${SystemClock.elapsedRealtime()}")
+            }
             last = now
         }
         while (SystemClock.elapsedRealtime() - start < OVERDUE_START_MS) {
@@ -799,7 +821,7 @@ class LookOracleTest {
         val idleEnd = SystemClock.elapsedRealtime() + OVERDUE_IDLE_MS
         while (SystemClock.elapsedRealtime() < idleEnd) {
             observe("idle")
-            SystemClock.sleep(IDLE_POLL_MS)
+            SystemClock.sleep(if (SystemClock.elapsedRealtime() < fastUntil) POLL_MS else IDLE_POLL_MS)
         }
         shellScript("dumpsys deviceidle unforce")
         val woke = SystemClock.elapsedRealtime()
@@ -1210,6 +1232,9 @@ class LookOracleTest {
         const val OVERDUE_IDLE_MS = 46 * 60_000L
         const val OVERDUE_CLEAR_MS = 20 * 60_000L
         const val IDLE_POLL_MS = 10_000L
+
+        // Review m-2 of R-115: after a new 15-minute stamp, the minute the script judges (and 10 s more) polls fast.
+        const val CHECK_FAST_MS = 70_000L
         const val MAX_QUEUED = "/proc/sys/fs/inotify/max_queued_events"
 
         /** The judged line's fields of [twinAfter] where the shell could not write the name: nothing judged. */

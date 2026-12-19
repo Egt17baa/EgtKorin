@@ -1426,9 +1426,115 @@ class OverdueJobTest(unittest.TestCase):
         pending = self._observed(seen)
         self.assertEqual(1, pending.returncode, pending.stdout)
         self.assertIn("first full pass", pending.stdout)
-        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n" + seen)
+        done = self._observed("I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+                              "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3 el_ms=956500 "
+                              "card=files_card_realtime\n" + seen)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
 
+
+    def test_an_observation_with_no_check_seen_or_no_time_is_unjudged_and_fails(self):
+        """R-115: the judgement needs a check that ran and the card's device time; without either, it fails."""
+        head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+        tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        none = self._observed(head + tail)
+        self.assertEqual(1, none.returncode, none.stdout)
+        self.assertIn("no 15-minute check was seen", none.stdout)
+        untimed = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3 "
+                                 "el_ms=956500 card=files_card_realtime\n"
+                                 "I EgtKorinE2E: rt8 look overdue phase=idle t_s=900 "
+                                 "card=files_card_periodic_overdue notifications=[]\n" + tail)
+        self.assertEqual(1, untimed.returncode, untimed.stdout)
+        self.assertIn("unjudged: ", untimed.stdout)
+
+    def test_only_a_check_from_before_the_observation_is_unjudged_and_fails(self):
+        """Review m-1 of R-115: the stamp the card already holds when the observation starts is a check from before it
+        (`check_before`), not one that ran during it; with only that, nothing was judged, and the job fails."""
+        head = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+        tail = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+        before = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_before stamp_el_ms=956000 boot=3\n" + tail)
+        self.assertEqual(1, before.returncode, before.stdout)
+        self.assertIn("no 15-minute check was seen", before.stdout)
+
+    def test_the_device_test_logs_the_stamp_held_at_the_start_as_a_check_before(self):
+        """Review m-1 of R-115: LookOracleTest#overdue logs the stamp held when the observation starts as
+        `check_before`, and `check_ran` only for a stamp that changed during the observation."""
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
+                / "egtkorin" / "files" / "LookOracleTest.kt").read_text(encoding="utf-8")
+        body = test[test.index("fun overdue()"):test.index("private fun firstPass(")]
+        self.assertIn('"rt8 look overdue check_before $at"', body)
+        self.assertIn('"rt8 look overdue check_ran $at"', body)
+        self.assertIn('"stamp_el_ms=${stamp.elapsedMs} boot=${stamp.boot} "', body)
+        self.assertIn("var seenStart = false", body)
+
+    def test_the_device_test_logs_the_card_at_each_check_and_polls_fast_after_it(self):
+        """Review m-2 of R-115: each check line carries when it was seen and the card then, from the same snapshot,
+        and the idle phase polls at POLL_MS for 70 s after a new stamp, so the minute after a check is observed."""
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
+                / "egtkorin" / "files" / "LookOracleTest.kt").read_text(encoding="utf-8")
+        body = test[test.index("fun overdue()"):test.index("private fun firstPass(")]
+        self.assertIn("el_ms=${SystemClock.elapsedRealtime()} card=$card", body)
+        self.assertIn("fastUntil = SystemClock.elapsedRealtime() + CHECK_FAST_MS", body)
+        self.assertIn("SystemClock.sleep(if (SystemClock.elapsedRealtime() < fastUntil) POLL_MS else IDLE_POLL_MS)",
+                      body)
+        self.assertIn("const val CHECK_FAST_MS = 70_000L", test)
+
+    _HEAD = "I EgtKorinE2E: rt8 look overdue first_pass done=yes ms=40000 runs=1\n"
+    _TAIL = "I EgtKorinE2E: rt8 look overdue cleared_after_s=0 still=false\n"
+
+    @staticmethod
+    def _ran(seen_ms, card="files_card_realtime", kind="check_ran"):
+        """A check as the device test logs it: its stamp (956 000), when the test saw it and the card then."""
+        return f"I EgtKorinE2E: rt8 look overdue {kind} stamp_el_ms=956000 boot=3 el_ms={seen_ms} card={card}\n"
+
+    @staticmethod
+    def _card(el_ms, card="files_card_periodic_overdue"):
+        return (f"I EgtKorinE2E: rt8 look overdue phase=idle t_s=900 watch=REALTIME overdue=x card={card} "
+                f"gap_text=x notifications=[] el_ms={el_ms}\n")
+
+    def test_the_card_overdue_within_a_minute_after_a_check_that_ran_fails_the_job(self):
+        """Director decisions-7 §38.1 (R-115): in 1ea358e the card read «atrasada» 6 s after every 15-minute check
+        and the job passed. The observation stays, and the job fails when the card reads overdue within a minute
+        (device monotonic time) after a check that ran; an overdue card before a check, or long after it, is not."""
+        head, tail, ran, card = self._HEAD, self._TAIL, self._ran, self._card
+        # The run's own shape: the card seen with the new stamp already reads overdue (one state change), 6 s after it.
+        bad = self._observed(head + card(900_000, "files_card_realtime") + ran(962_000, "files_card_periodic_overdue")
+                             + tail)
+        self.assertEqual(1, bad.returncode, bad.stdout + bad.stderr)
+        self.assertIn("overdue within a minute after a check that ran", bad.stdout)
+        edge = self._observed(head + ran(956_500) + card(1_016_000) + tail)
+        self.assertEqual(1, edge.returncode, edge.stdout + edge.stderr)
+        for fine in (head + card(900_000, "files_card_realtime") + ran(956_500) + card(1_016_001) + tail,
+                     head + ran(956_500) + card(956_000 + 46 * 60_000) + tail):
+            done = self._observed(fine)
+            self.assertEqual(0, done.returncode, fine + done.stdout + done.stderr)
+
+    def test_a_card_already_overdue_that_stays_overdue_after_a_check_fails_the_job(self):
+        """Review m-2 of R-115: the card's state in the minute after a check is judged, not only its changes. A card
+        overdue before the check (legitimately, after the forced idle) that still reads overdue when the check is seen
+        logs no new line, and must fail; one that clears with the check passes."""
+        head, tail, ran, card = self._HEAD, self._TAIL, self._ran, self._card
+        stays = self._observed(head + card(900_000) + ran(960_000, "files_card_periodic_overdue") + tail)
+        self.assertEqual(1, stays.returncode, stays.stdout + stays.stderr)
+        self.assertIn("overdue within a minute after a check that ran", stays.stdout)
+        clears = self._observed(head + card(900_000) + ran(960_000) + card(960_000, "files_card_realtime") + tail)
+        self.assertEqual(0, clears.returncode, clears.stdout + clears.stderr)
+        # A check from before the observation is judged the same way (it only does not count as one that ran).
+        early = self._observed(head + ran(950_000, kind="check_before") + ran(980_000, "files_card_periodic_overdue")
+                               + tail)
+        self.assertEqual(1, early.returncode, early.stdout)
+
+    def test_a_check_with_no_time_or_seen_too_late_is_unjudged_and_fails(self):
+        """Review m-2 of R-115: a check line without the time it was seen and the card then, or seen more than a
+        minute after its stamp (no part of its minute observed), leaves that minute unjudged: the job fails."""
+        head, tail = self._HEAD, self._TAIL
+        bare = self._observed(head + "I EgtKorinE2E: rt8 look overdue check_ran stamp_el_ms=956000 boot=3\n" + tail)
+        self.assertEqual(1, bare.returncode, bare.stdout)
+        self.assertIn("unjudged: ", bare.stdout)
+        late = self._observed(head + self._ran(1_016_001) + tail)
+        self.assertEqual(1, late.returncode, late.stdout)
+        self.assertIn("unjudged: ", late.stdout)
 
 def _stand_ins(d):
     """A stand-in `adb` (answers the version, nothing else), `timeout` and `sleep`, each logging its call."""

@@ -1767,7 +1767,8 @@ jobs:
   # Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation (about 70 minutes: the Files card under
   # «Tiempo real», after 46 minutes of forced idle, and how long its gap takes to clear) in its own job, on API 34 and
   # 37.2 only, with the debug APK and its test APK from the build job. scripts/look_overdue.sh ends before the job's
-  # limit and fails only when the observation did not run; the artifact is uploaded whatever the outcome.
+  # limit and fails when the observation did not run, or when the card read overdue within a minute after a 15-minute
+  # check that ran (decisions-7 §38.1, R-115); the artifact is uploaded whatever the outcome.
   overdue:
     name: overdue observation (${{ matrix.api-level }}, ${{ matrix.target }})
     needs: build

@@ -4,9 +4,11 @@
 # Director decisions-7 §26.5 (fact 2) and §29.2: the `overdue` observation in its own job, API 34 and 37.2 only, on an
 # emulator already booted. On a clean install: the Files card in the first minutes under «Tiempo real», after
 # 46 minutes of forced idle and how long its gap takes to clear, and any notification (LookOracleTest#overdue, about
-# 70 minutes), once the first full pass is done (§33.7). It observes and never judges the app; it fails only when the
-# observation did not run (no «OK (1 test)» or no `rt8 look overdue` line) or ran with the first pass not done, so that
-# a lost observation is seen. Ends by itself before the job's
+# 70 minutes), once the first full pass is done (§33.7). It fails when the observation did not run (no «OK (1 test)» or
+# no `rt8 look overdue` line) or ran with the first pass not done, so that a lost observation is seen; and it judges one
+# thing of the app (decisions-7 §38.1, R-115): the card must not read overdue within a minute (device monotonic time,
+# `el_ms`) after a 15-minute check that ran (`check_ran stamp_el_ms`); no check seen means that is unjudged, a failure
+# too. Ends by itself before the job's
 # limit (JOB_START_EPOCH, JOB_LIMIT_MIN), so the artifact step runs.
 # Usage: scripts/look_overdue.sh <android/app/build/outputs/apk> <output folder>
 set -euo pipefail
@@ -61,5 +63,43 @@ fi
 # Director decisions-7 §33.7: observed with the first full pass pending, the card never gets to its overdue line.
 if ! grep -q 'rt8 look overdue first_pass done=yes' "$look_file"; then
   echo "::error::the first full pass did not end before the observation; the card's overdue line is unobserved"
+  exit 1
+fi
+# Director decisions-7 §38.1 (R-115): the card never reads overdue in the minute after a check. Review m-2: its state is
+# judged, not only its changes: the card the test read with the new stamp (`el_ms`, `card` on the check line), and every
+# line it logged from then until a minute after the stamp. A check line with no time or card, or first seen more than a
+# minute after its stamp (none of its minute observed), is unjudged, a failure. A check from before the observation
+# (`check_before`, review m-1) is judged the same way, but only a `check_ran` counts as a check seen in it.
+checks="$(grep -c 'rt8 look overdue check_ran ' "$look_file" || true)"
+if [ "$checks" -eq 0 ]; then
+  echo "::error::no 15-minute check was seen during the observation; the card right after a check is unjudged"
+  exit 1
+fi
+early="$(awk '
+  function num(key,   at) {
+    if (!match($0, " " key "=[0-9]+")) return -1
+    at = substr($0, RSTART + length(key) + 2, RLENGTH - length(key) - 2)
+    return at + 0
+  }
+  FNR == NR {
+    if ($0 ~ /rt8 look overdue check_(ran|before) /) {
+      stamp = num("stamp_el_ms"); seen = num("el_ms")
+      if (stamp < 0 || seen < 0 || $0 !~ / card=[a-z_]+/) { print "unjudged: " $0; next }
+      if (seen > stamp + 60000) { print "unjudged: " $0; next }
+      if ($0 ~ / card=files_card_periodic_overdue( |$)/) { print $0; next }
+      from[++n] = seen; to[n] = stamp + 60000
+    }
+    next
+  }
+  /rt8 look overdue check_(ran|before) / { next }
+  /card=files_card_periodic_overdue/ {
+    at = num("el_ms")
+    if (at < 0) { print "unjudged: " $0; next }
+    for (i = 1; i <= n; i++) if (at >= from[i] && at <= to[i]) { print $0; break }
+  }
+' "$look_file" "$look_file")"
+if [ -n "$early" ]; then
+  echo "$early"
+  echo "::error::the card read overdue within a minute after a check that ran (R-115)"
   exit 1
 fi
