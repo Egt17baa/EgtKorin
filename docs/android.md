@@ -2479,8 +2479,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 
 Los 24 límites que el titular aceptó al cierre del Plan 5b (decisiones del director 7 §52.1 y §55.4), cada uno como
 «Límite declarado». Solo están en español y con redacción técnica: la versión en inglés y el texto para el usuario
-son de la V1 (los lee el abogado en el lote legal final). «Registro» es la fila del registro de riesgos del director.
-El titular respondió a cuatro preguntas, todas con la opción recomendada:
+son de la V1: el abogado ya dio sus textos en el lote legal final (`dictamen-lote-legal-final.md` §7) y se aplican en
+la V1. «Registro» es la fila del registro de riesgos del director. Las comprobaciones en un móvil real (D1) siguen
+pendientes: nada de esta lista se ha probado en un móvil. El titular respondió a cuatro preguntas, todas con la
+opción recomendada:
 
 - **Clase B** (1, 7, 14, 15: una palabra buena, «Tiempo real», la notificación de la vigilancia o un «Sin
   coincidencias» anterior, puede seguir a la vista un tiempo acotado sobre algo que EgtKorin no ha vuelto a mirar):
@@ -2490,24 +2492,29 @@ El titular respondió a cuatro preguntas, todas con la opción recomendada:
   ningún archivo atascado.
 - **Solo para el cierre** (6, 18, 19, 21, 22, 23, 24; también el 7, aunque se respondió en la clase B): «Aceptar para
   el cierre»; cada uno se arregla, o se mide como seguro, antes de la V1.
-- **El resto** (4, 5, 11, 13, 16, 17, 20; el 12 se aceptó antes, el mismo día): «Aceptar».
+- **El resto** (4, 5, 11, 13, 16, 17, 20): «Aceptar». El 12 se aceptó antes, el mismo día, para el 5b; cuenta como
+  aceptado solo para el cierre hasta que el titular lo confirme para la V1 (decisiones 7 §56.5).
 
 Dos clases de aceptación: **para la V1 (queda escrito en la documentación)**, la V1 sale con el límite escrito; **solo
 para el cierre del 5b (se arregla o se mide como seguro antes de la V1)**, el 5b se cierra con él abierto. Puertas
 que siguen: R-119 y R-120 (límites 21 y 22) antes de D1; todos los de solo cierre, antes del PR de V1. Ningún límite
-de esta lista da un «limpio» falso por un mecanismo conocido.
+de esta lista produce un «Sin coincidencias» nuevo sobre contenido sin leer, pero los de clase B (1, 7, 14 y 15) sí
+dejan a la vista, un tiempo acotado, una palabra buena («Tiempo real», la notificación de la vigilancia o un «Sin
+coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno dice cuánto como mucho.
 
 1. **Límite declarado 1 — Escrituras «por memoria» que el sistema no avisa** (RT-L1; registro R-109; clase B). Una app
    que escribe por `mmap` en un archivo abierto después de que EgtKorin lo analizara no genera ningún aviso: el
    cambio se lee en la revisión de 15 min, o en la siguiente pasada completa si el archivo nunca se cerró. Mientras
    tanto la fila sigue con su resultado anterior (por ejemplo «Sin coincidencias») y la tarjeta en «Tiempo real».
    Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición.
-2. **Límite declarado 2 — Archivo creado y aún sin escribir: solo lo mira la pasada completa** (RT-L2; registro
-   R-106; clase C). Un archivo recién creado que sigue abierto y vacío no se mira (para no atascarlo, R-106); si la
-   app lo deja así, solo lo mira la pasada completa, una vez por pasada, y esa mirada puede caer en el mal momento y
-   dejarlo vacío para todas las apps. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda
-   escrito en la documentación). Condición: D1 no encuentra ningún archivo atascado; el patrón «Guardar como»
-   (R-121) aún no está probado.
+2. **Límite declarado 2 — Archivo creado y aún sin escribir: solo lo mira la pasada completa** (RT-L2; registro R-106;
+   clase C). Un archivo recién creado que sigue abierto y vacío no se mira (para no atascarlo, R-106); si la app lo
+   deja así, solo lo mira la pasada completa, una vez por pasada, y esa mirada puede caer en el mal momento y dejarlo
+   vacío para todas las apps. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en
+   la documentación). Condición: D1 no encuentra ningún archivo atascado. El patrón «Guardar como» (R-121) tiene
+   prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada versión, 0 archivos atascados y 0 diferencias de fila de
+   360 archivos, con 120 miradas en la ventana; probado en 34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control
+   8c no dio atascos. En el móvil, D1 (comprobación 12), pendiente.
 3. **Límite declarado 3 — Más de 4 096 nombres «sin confirmar»** (RT-L2b; registro R-106; clase C). Tras un corte de
    la vigilancia, EgtKorin recuerda como mucho 4 096 archivos abiertos y vacíos; el más antiguo se olvida y se mira
    una vez antes de tiempo, y esa mirada puede atascarlo (R-106). La tarjeta dice «con retraso» hasta la siguiente
@@ -2545,18 +2552,22 @@ de esta lista da un «limpio» falso por un mecanismo conocido.
    abierto y vacío, puede mirarlo una vez en el mal momento, como en el límite 8. Aceptado por el titular el
    2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
    archivo atascado.
-10. **Límite declarado 10 — Archivo cerrado vacío y escrito después** (§35.1; registro R-106; clase C). Un archivo
-    que se crea, se cierra vacío y se vuelve a abrir más tarde para escribirlo se mira al cerrarse (vacío), y esa
-    mirada puede atascarlo (R-106); se vuelve a leer cuando la app lo escribe y lo cierra. Aceptado por el titular el
+10. **Límite declarado 10 — Archivo cerrado vacío y escrito después** (§35.1; registro R-106; clase C). Un archivo que
+    se crea, se cierra vacío y se vuelve a abrir más tarde para escribirlo se mira al cerrarse (vacío), y esa mirada
+    puede atascarlo (R-106); se vuelve a leer cuando la app lo escribe y lo cierra. Aceptado por el titular el
     2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
-    archivo atascado; el «Guardar como» (R-121) aún no está probado.
+    archivo atascado. El «Guardar como» (R-121) tiene prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada
+    versión, 0 archivos atascados y 0 diferencias de fila de 360 archivos, con 120 miradas en la ventana; probado en
+    34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control 8c no dio atascos. En el móvil, D1 (comprobación 12),
+    pendiente.
 11. **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido** (§42.1; registro R-101;
     clase A). Escrito arriba, en la vigilancia (regla A), con su aceptación: para la V1, sin condición.
 12. **Límite declarado 12 — Archivo vaciado después de escribirlo: «parcial»** (§43.5; registro R-101; clase A). Un
     archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que
     tenga contenido, se borre o el teléfono se reinicie (descrito arriba, al final de la regla B). Aceptado por el
-    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43), para la V1 (queda escrito
-    en la documentación). Sin condición; el Plan 6 (lectura por MediaStore) distingue los dos casos.
+    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43) para el 5b: solo para el
+    cierre del 5b, hasta que el titular lo confirme para la V1 (decisiones 7 §56.5; se le pregunta en una línea). Sin
+    otra condición; el Plan 6 (lectura por MediaStore) distingue los dos casos.
 13. **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; clase A). Escrito
     arriba, tras la regla B, con su aceptación: para la V1, sin condición.
 14. **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B).
@@ -2567,7 +2578,10 @@ de esta lista da un «limpio» falso por un mecanismo conocido.
     lo diga; EgtKorin lo deduce de las ráfagas largas (4 096 eventos seguidos) y repasa, pero puede no notarlo: la
     tarjeta sigue en «Tiempo real» hasta la revisión de 15 min sobre un archivo que no ha mirado. Aceptado por el
     titular el 2026-12-19 («Aceptar», sabiendo que es una excepción a su regla), para la V1 (queda escrito en la
-    documentación). Condición: vale cuando R-105 tenga su evidencia de cierre (hoy abierta en el registro).
+    documentación). Condición cumplida: R-105 tiene su evidencia de cierre (c9fcf0d, decisiones 7 §57.5):
+    `max_queued_events` vale 16 384, leído como root en las cinco versiones (el umbral de 4 096 es una cuarta parte), y
+    la revisión de 15 min corrió tres veces en 46 min de reposo en 34 y 37.2 sin que la tarjeta dijera «atrasada».
+    La app no puede leer ese valor; en el móvil, D1 (comprobación 1), pendiente.
 16. **Límite declarado 16 — Formatos que solo se comparan por su huella** (registro R-14; clase A). `.gz`, `.rar`,
     `.doc` antiguos y algunos APK solo se comparan por su hash: salen «Análisis parcial» («Este formato solo se
     compara por su hash»), nunca «Sin coincidencias», y ese motivo, y solo ese, no cambia el estado general. Aceptado
@@ -2606,7 +2620,8 @@ de esta lista da un «limpio» falso por un mecanismo conocido.
 22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hace repasar las carpetas vigiladas cada 3 s** (auditoría
     «no hacer daño» I-2, DNH-I2; registro R-120; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
     sincronización, restauración de fotos) lanza revisiones de recuperación de las carpetas vigiladas, una cada 3 s
-    como mínimo mientras dure la ráfaga; batería, sin resultados falsos. Aceptado por el titular el 2026-12-19
+    como mínimo mientras dure la ráfaga: batería y algo de carga sobre la E/S de las demás apps mientras dura (sin
+    medir); ningún resultado falso. Aceptado por el titular el 2026-12-19
     («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1).
     Puerta: primera tarea del Plan 6, arreglado o medido seguro antes de D1 y del PR de V1.
 23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8; registro

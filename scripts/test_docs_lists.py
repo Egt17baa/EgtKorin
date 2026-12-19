@@ -76,7 +76,9 @@ class ManualChecklist(unittest.TestCase):
 # Every parked id of the three triage tables of the final review (final-review-ci/-core/-android.md), plus the
 # director's parked items (decisions 6 §19.2). Written from the tables, not from the file under test.
 HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
-         "Cerrado")
+         "Cerrado",
+         # decisions-7 §56.1: B-7 blocks the 5b close; its rows live in the b7-saveas round
+         "FIX-IN-5B (ronda B-7", "Aplicado con B-7")
 EXPECTED_IDS = (
     # decisions 6 §19.2
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
