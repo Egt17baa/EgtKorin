@@ -331,7 +331,7 @@ class FileWatcher(
             val entries = (if (depth < root.maxDepth) listed(dir) else null) ?: continue
             // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names);
             // §40.1: doubtful until a listing settles it.
-            val twice = duplicates(entries)
+            val twice = duplicates(dir, entries)
             if (twice.isNotEmpty()) synchronized(lock) { drop() }
             val (known, committed) =
                 synchronized(lock) { entries.filter { it in watched || it in overflow } to (dir in watched) }
@@ -427,7 +427,7 @@ class FileWatcher(
         if (!checked && !isFolder(dir)) return
         // §38.2 (R-108): two entries with the same name in one listing (one of them is not the file it names);
         // §40.1: doubtful until a listing settles it.
-        val doubled = duplicates(listing.names)
+        val doubled = duplicates(dir, listing.names)
         val twice = doubled.isNotEmpty()
         // §25.3.3 (review I-1 of the look round): a name read empty and open, no event since, is a file the periodic
         // check reads; no walk looks it up again.
@@ -504,14 +504,25 @@ class FileWatcher(
         val listedAtMs: Long,
     )
 
-    /** §38.2: the names listed more than once in [names]; §40.1: each is doubted ([Arrivals.doubt]). */
-    private fun duplicates(names: List<File>): Set<File> =
-        names
-            .groupingBy { it }
-            .eachCount()
-            .filterValues { it > 1 }
-            .keys
-            .onEach { looks.arrivals.doubt(it.path) }
+    /**
+     * §38.2: the names listed more than once in [names], [dir]'s listing; §40.1: each is doubted ([Arrivals.doubt]).
+     * §41 (review m-A): traced like any unread name of a walk (debug only; no lookup, the listing is in hand), so the
+     * matrix does not take a later event on the doubted name for the first to see it.
+     */
+    private fun duplicates(
+        dir: File,
+        names: List<File>,
+    ): Set<File> {
+        val twice =
+            names
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .onEach { looks.arrivals.doubt(it.path) }
+        if (TestHooks.TRACING && twice.isNotEmpty()) TestHooks.trace("rt8 watch unread dir=${dir.path}")
+        return twice
+    }
 
     /**
      * Whether a walk may look [f] up (§25.3.3): not a name read empty and open with no event since. Such a name is a

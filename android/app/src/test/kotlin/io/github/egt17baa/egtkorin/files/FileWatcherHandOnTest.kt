@@ -397,7 +397,29 @@ class FileWatcherHandOnTest {
             w.start()
             assertEquals("$case: the walk's listing and the re-list", 2, listings)
             assertEquals("$case: complete only when no name is listed twice", case == "once", w.live.value.complete)
+            // §41 minors m-A (2): the listing that saw the name twice says so in the debug trace, so the matrix reads
+            // «a listing saw it» and not a later event on the doubted name as «a rule saw it».
+            assertEquals("$case: traced", case == "twice", TestHooks.traced("rt8 watch unread dir=${dir.path}"))
         }
+    }
+
+    /** §41 minors m-A (2): the same for the walk's own listing of a folder (no lookup: the listing is in hand). */
+    @Test
+    fun a_name_the_walks_listing_has_twice_is_traced_as_unread() {
+        val dir = tmp.newFolder("walk-twice", "Download")
+        val f = File(dir, "a.txt").apply { writeText("x") }
+        val w =
+            FileWatcher(
+                listOf(WatchedRoot(dir, 2)),
+                factory,
+                {},
+                StorageAccess { granted },
+                listDir = { d -> if (d == dir) listOf(f, f) else d.listFiles()!!.toList() },
+                looks = quietLooks(),
+            )
+        w.start()
+        assertEquals(false, w.live.value.complete)
+        assertTrue(TestHooks.traced("rt8 watch unread dir=${dir.path}"))
     }
 
     /**
