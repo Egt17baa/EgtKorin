@@ -110,7 +110,7 @@ EXPECTED_IDS = (
     + ["R-116", "DNH-I1", "DNH-I2"] + ["DNH-M%d" % n for n in range(1, 8)]
     + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
     # lane B review (decisions-7 §50.3, §50.5): the two texts that go back to the lawyer
-    + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2", "B7-M2", "B7-M3"]
+    + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2", "B7-M2", "B7-M3", "B7-N1"]
     # lawyer packet gaps (decisions-7 §55.2, §55.3): the nine Minors of the 2026-12-12 opinion never applied and
     # files_issue_manifest (§5.3), parked to the final legal batch in section 11 of the file
     + ["DIC-M%d" % n for n in (1, 2, 3, 4, 5, 6, 8, 9, 10)] + ["LEG-S53"]
