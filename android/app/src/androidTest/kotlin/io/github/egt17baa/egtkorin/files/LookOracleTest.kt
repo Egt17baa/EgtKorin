@@ -621,7 +621,7 @@ class LookOracleTest {
                 log(
                     "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
                         "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
-                        "twin_first=${first.twin} first_triggers=file-observer " +
+                        "twin_first=${first.twin} first_triggers=${first.triggers} " +
                         "grace_first_ms=$NONUTF8_TWIN_FIRST_GRACE_MS shown_before_first=${yesNo(first.before)} " +
                         "shown_twin_first=${yesNo(first.shown)} " +
                         "shown_before=${yesNo(before)} grace_ms=$NONUTF8_GRACE_MS shown_watch=${yesNo(watch)} " +
@@ -679,11 +679,15 @@ class LookOracleTest {
             }
         }.isSuccess
 
-    /** §40.1, the twin there first: [twin] says how far the setup got, [before] the claim before, [shown] after. */
+    /**
+     * §40.1, the twin there first: [twin] says how far the setup got, [before] the claim before, [shown] after,
+     * [triggers] the configuration found armed when the unreadable file was written (§41, review m-C).
+     */
     private class TwinFirst(
         val twin: String,
         val before: Boolean = false,
         val shown: Boolean = false,
+        val triggers: String = "-",
     )
 
     /**
@@ -727,13 +731,17 @@ class LookOracleTest {
             if (stored.isFailure) return TwinFirst("no_row")
             val before = claimShown(state)
             shown.since()
+            // §41 (review m-A, m-C): the judged window opens here; the script reads the trace from this line to the
+            // phase's end line, and the row requires the configuration found armed now.
+            val armed = armedTriggers()
+            log("rt8 look nonutf8 twin_first_write triggers=$armed")
             val said = writeNonUtf8(tw)
             SystemClock.sleep(NONUTF8_TWIN_FIRST_GRACE_MS)
             shown.since()
             SystemClock.sleep(NONUTF8_JUDGE_MS)
             val twinFirst = shown.since()
             log("rt8 look nonutf8 twin_first=$said listed=${tw.list().orEmpty().count { it == mangled }}")
-            return TwinFirst(said.ifEmpty { "-" }, before, twinFirst)
+            return TwinFirst(said.ifEmpty { "-" }, before, twinFirst, armed)
         } finally {
             shellScript("rm -f \"${tw.path}/$NONUTF8_NAME\"")
             tw.deleteRecursively()
@@ -1084,6 +1092,18 @@ class LookOracleTest {
         val (out, input) = instrumentation.uiAutomation.executeShellCommandRw("sh")
         ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write("$script\n".toByteArray()) }
         return ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /** The trigger configuration armed now, read from the hook files themselves ([startWatch] arms them). */
+    private fun armedTriggers(): String {
+        val observerOnly = hookFile(ONLY_FILE_OBSERVER).exists()
+        val mediaOnly = hookFile(ONLY_MEDIA_STORE).exists()
+        return when {
+            observerOnly && mediaOnly -> TRIGGERS_WALKS
+            observerOnly -> "file-observer"
+            mediaOnly -> "media-store"
+            else -> TRIGGERS_BOTH
+        }
     }
 
     private fun hookFile(name: String): File = File(File(context.filesDir, HOOKS_DIR), name)

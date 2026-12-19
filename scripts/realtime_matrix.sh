@@ -459,12 +459,17 @@ observer_started() {
 }
 # arrivals CASE CONFIG TRACE (§40.1; §41.2 m-4: judged by look_rows.py's row `arrivals`): how many events EgtKorin
 # called an arrival one file cannot explain or an event on a doubted name (`rt8 arrival unexplained`), and how many
-# first looks found the stored row's own file (`rt8 scan arrival-of-stored-file`), in the case. Each costs a recovery; every look case run here has no twin
-# (the non-UTF-8 case, the one with a twin, does not come through look_case), so more than 0 is a false loss: red, and
-# it goes to the director.
+# first looks found the stored row's own file (`rt8 scan arrival-of-stored-file`), in the case. Each costs a recovery;
+# every look case run here has no twin (the non-UTF-8 case, the one with a twin, does not come through look_case), so
+# more than 0 is a false loss: red, and it goes to the director. §41 (review m-B): a trace without the case's own first and last lines (logcat failed, or the
+# test died before it traced) is no evidence of 0: both counts are `unknown`, red in the row.
 arrivals() {
-  echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$(grep -c 'rt8 arrival unexplained' "$3" || true)" \
-    "stored_file=$(grep -c 'rt8 scan arrival-of-stored-file' "$3" || true)" | tee -a "$look_file"
+  local events=unknown stored=unknown
+  if grep -qF "rt8 look case=$1 config=$2 " "$3" && grep -qE "rt8 look end case=$1"$'\r?$' "$3"; then
+    events="$(grep -c 'rt8 arrival unexplained' "$3" || true)"
+    stored="$(grep -c 'rt8 scan arrival-of-stored-file' "$3" || true)"
+  fi
+  echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$events stored_file=$stored" | tee -a "$look_file"
 }
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
@@ -658,10 +663,19 @@ nonutf8_probe() {
   if [ -n "$dir" ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
   # §41.1: who saw the twin first in the twin-first folder (<dir>/tw), by the trace's order: a §40 rule (`rule`) or a
   # listing (`listing`); `none`: neither. Only the first line counts: once a listing doubted the name, every event on
-  # it traces `rt8 arrival unexplained` too.
+  # it traces `rt8 arrival unexplained` too. §41 (review m-A): only the judged window is read, from the test's marker
+  # (`twin_first_write`, logged just before the unreadable file is written) to the phase's end line (`twin_first=`,
+  # logged before the clean-up, whose own DELETE on a doubted name traces `rt8 arrival unexplained` too); no marker or
+  # no end line, nothing is read. The folder is matched as `<dir>/tw/` (a path in it) or a line ending in `<dir>/tw`
+  # (`rt8 watch unread dir=`), never as a bare prefix.
   by=none
   if [ -n "$dir" ]; then
-    first="$({ grep -F "$dir/tw" "$trace" || true; } \
+    first="$(awk -v a="$dir/tw/" -v b="$dir/tw" '
+      { sub(/\r$/, "") }
+      !on && /rt8 look nonutf8 twin_first_write/ { on = 1; next }
+      on && /rt8 look nonutf8 twin_first=/ { ended = 1; exit }
+      on && (index($0, a) || substr($0, length($0) - length(b) + 1) == b) { kept[n++] = $0 }
+      END { if (ended) for (i = 0; i < n; i++) print kept[i] }' "$trace" \
       | { grep -m 1 -oE 'rt8 (scan arrival-of-stored-file|arrival unexplained|rs unread|watch unread)' || true; })"
     case "$first" in
       *arrival*) by=rule ;;

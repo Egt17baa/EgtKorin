@@ -273,6 +273,9 @@ def _nonutf8_unread(text, build, probe):
     if _field("twin_first", judged) == "written" and _field("twin_first_by", probe) != "rule":
         problems.append(f"twin_first_by={_field('twin_first_by', probe)}: no §40 rule saw the twin before a listing "
                         "(to the director; not a product failure by itself)")
+    # §41 (review m-C): the configuration the test found armed when it wrote the unreadable file.
+    if _field("twin_first", judged) == "written" and _field("first_triggers", judged) != "file-observer":
+        problems.append(f"not judged: first_triggers={_field('first_triggers', judged)}, not file-observer")
     for key in ("shown_before", "shown_before_first"):
         if _field(key, judged) != "yes":
             problems.append(f"not judged: «Tiempo real» not shown before the name was written ({key}="
@@ -329,11 +332,14 @@ def _arrivals(text):
     """Director decisions-7 §41.2 m-4: (passed, reason). Every look case with no twin logs how many events EgtKorin
     called an arrival one file cannot explain (`unexplained_events`) and how many first looks found the stored row's
     own file (`stored_file`). With no twin each is a false loss (a recovery, and «Tiempo real» off for its pass): any
-    count that is not 0 is red and names its case."""
+    count that is not 0 is red and names its case; so is `unknown` (the script found no whole trace for the case) and a
+    case of ORACLE_CASES with no line (§41, review m-B)."""
     lines = _lines(text, "rt8 look arrivals case=")
     if not lines:
         return False, "not run: no arrivals line"
-    bad = []
+    # §41 (review m-B): every case judged with the oracle has its own line; a case with none has no evidence of 0.
+    seen = {(_field("case", ln), _field("config", ln)) for ln in lines}
+    bad = [f"{case}/{config} no line" for case, config in ORACLE_CASES.values() if (case, config) not in seen]
     for ln in lines:
         events, stored = _field("unexplained_events", ln), _field("stored_file", ln)
         if events != "0" or stored != "0":

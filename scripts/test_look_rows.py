@@ -49,8 +49,8 @@ def all_green():
         lines.append(f"rt8 look {key} outcome_ms=4200 bound_ms=13000 x_ms=3000 row=COMPLETE/68/true "
                      "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append(HELD_EMPTY)
-    lines.append("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0")
-    lines.append("rt8 look arrivals case=held_empty config=both unexplained_events=0 stored_file=0")
+    for case, config in lr.ORACLE_CASES.values():
+        lines.append(f"rt8 look arrivals case={case} config={config} unexplained_events=0 stored_file=0")
     lines.append(NONUTF8.format(b="not-debuggable", a="411", j="0"))
     lines.append(JUDGED)
     lines.append(OBSERVERS.format(p="one", h="yes"))
@@ -580,7 +580,27 @@ class NonUtf8Test(unittest.TestCase):
             'startWatch("file-observer")', "val first = twinFirst(dir, state, shown)", "startWatch(TRIGGERS_BOTH)",
             "val before = claimShown(state)", "val said = writeNonUtf8(dir)")]
         self.assertEqual(sorted(order), order)
-        self.assertIn("first_triggers=file-observer", body)
+        # §41 minors m-C: the line says the configuration armed when the unreadable file is written (the hook
+        # files' state), not a literal; the row requires it.
+        self.assertNotIn("first_triggers=file-observer", body)
+        self.assertIn("first_triggers=${first.triggers} ", body)
+        first = test[test.index("    private fun twinFirst("):]
+        first = first[:first.index("\n    }\n")]
+        self.assertLess(first.index("val armed = armedTriggers()"), first.index("val said = writeNonUtf8(tw)"))
+        armed = test[test.index("    private fun armedTriggers()"):]
+        self.assertIn("hookFile(", armed[:armed.index("\n    }\n")])
+
+    def test_twin_first_is_green_only_with_the_file_observer_trigger_alone_armed(self):
+        """§41 minors m-C: `first_triggers` is what the test found armed; with the twin written, anything but
+        `file-observer` (a MediaStore recovery could list first), or no field, is red."""
+        for bad in ("both", "media-store", "walks", ""):
+            r = self._nd(all_green().replace(JUDGED, JUDGED.replace("first_triggers=file-observer",
+                                                                    f"first_triggers={bad}")))
+            self.assertEqual("fail", r.result, bad)
+            self.assertIn("first_triggers", r.reason)
+        r = self._nd(all_green().replace(JUDGED, JUDGED.replace("first_triggers=file-observer ", "")))
+        self.assertEqual("fail", r.result)
+        self.assertIn("first_triggers=None", r.reason)
 
     def test_the_test_judges_the_twin_from_the_moments_the_director_set(self):
         """§40.1, read in the instrumented test: the twin-first window opens at the unreadable file's write (the
@@ -790,13 +810,17 @@ class HeldEmptyTest(unittest.TestCase):
     def test_the_arrivals_one_file_cannot_explain_are_counted_per_case(self):
         """§40.1: a fact for every look case, not judged: how many arrivals EgtKorin called unexplained (each costs a
         recovery), by rule. In a case with no twin, a count above 0 is a false loss to bring to the director."""
+        end = "12-18 14:22:09.000   411   430 I EgtKorinE2E: rt8 look end case=held_empty\n"
         look = self._script(
             self.HEAD
             + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 arrival unexplained seen=CREATED path=/a/x\n"
             + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 arrival unexplained seen=ENDED path=/a/x\n"
-            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 scan arrival-of-stored-file path=/a/y\n")
+            + "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 scan arrival-of-stored-file path=/a/y\n" + end)
         self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=2 stored_file=1", look)
         self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=0 stored_file=0",
+                      self._script(self.HEAD + end))
+        # §41 (review m-B): no end line, the case did not trace to its end: not 0.
+        self.assertIn("rt8 look arrivals case=held_empty config=both unexplained_events=unknown stored_file=unknown",
                       self._script(self.HEAD))
 
     def test_the_ms_from_a_folders_event_to_its_observer_are_logged_per_case(self):
@@ -1213,7 +1237,10 @@ class TwinFirstByTest(unittest.TestCase):
     D = "Download/egtkorin-look-nonutf8-7"
     P = "12-18 14:22:0{s}.000   411   431 I EgtKorinE2E: "
 
-    def _by(self, lines):
+    BEGIN = "rt8 look nonutf8 twin_first_write triggers=file-observer"
+    END = "rt8 look nonutf8 twin_first=written listed=2"
+
+    def _by(self, lines, before=(), after=(), window=True):
         import os
         import subprocess
         import tempfile
@@ -1225,8 +1252,11 @@ class TwinFirstByTest(unittest.TestCase):
             head = (self.P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={self.D}\n"
                     + self.P.format(s=0) + "rt8 look nonutf8 pid=411 debuggable=false\n")
             tail = self.P.format(s=9) + "rt8 look nonutf8 shell=written alive=yes pid_end=411\n"
-            logcat.write_text(head + "".join(self.P.format(s=i + 1) + ln + "\n" for i, ln in enumerate(lines)) + tail,
-                              encoding="utf-8")
+            if window:
+                lines = [self.BEGIN, *lines, self.END]
+            lines = [*before, *lines, *after]
+            logcat.write_text(head + "".join(self.P.format(s=min(i + 1, 8)) + ln + "\n"
+                                             for i, ln in enumerate(lines)) + tail, encoding="utf-8")
             env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
                        FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
             env.pop("GITHUB_STEP_SUMMARY", None)
@@ -1253,6 +1283,34 @@ class TwinFirstByTest(unittest.TestCase):
         other = f"/storage/emulated/0/{self.D}"
         self.assertEqual("none", self._by([f"rt8 rs unread type=GONE path={other}/x",
                                            f"rt8 arrival unexplained seen=CREATED path={other}/stage/deep/tw/x"]))
+        # §41 minors m-A (3): `<dir>/tw/`, not the bare prefix.
+        self.assertEqual("none", self._by([f"rt8 arrival unexplained seen=CREATED path={tw}x/x",
+                                           f"rt8 watch unread dir={tw}x"]))
+
+    def test_only_the_judged_window_counts(self):
+        """§41 minors m-A (1): only the trace between the test's marker (logged just before the unreadable file is
+        written) and the phase's end line (`rt8 look nonutf8 twin_first=`, logged before the clean-up) is read. The
+        clean-up's own `DELETE` on a name a walk doubted traces `rt8 arrival unexplained seen=ENDED`: it is no rule
+        seeing the twin."""
+        tw = f"/storage/emulated/0/{self.D}/tw"
+        ended = f"rt8 arrival unexplained seen=ENDED path={tw}/x"
+        rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
+        self.assertEqual("none", self._by([], after=[ended]))
+        self.assertEqual("none", self._by([], before=[rule_b]))
+        self.assertEqual("listing", self._by([f"rt8 watch unread dir={tw}"], before=[rule_b], after=[ended]))
+        # No marker, or no end line: no window, nothing is read.
+        self.assertEqual("none", self._by([rule_b], window=False))
+        self.assertEqual("none", self._by([self.BEGIN, rule_b], window=False))
+        self.assertEqual("none", self._by([rule_b, self.END], window=False))
+
+    def test_the_test_logs_the_marker_just_before_the_write(self):
+        test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
+                "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
+        first = test[test.index("    private fun twinFirst("):]
+        first = first[:first.index("\n    }\n")]
+        self.assertIn('log("rt8 look nonutf8 twin_first_write triggers=$armed")\n'
+                      "            val said = writeNonUtf8(tw)\n", first)
+        self.assertLess(first.index('log("rt8 look nonutf8 twin_first=$said'), first.index("} finally {"))
 
 
 class ArrivalsRowTest(unittest.TestCase):
@@ -1281,8 +1339,58 @@ class ArrivalsRowTest(unittest.TestCase):
         self.assertIn("not run", r.reason)
 
     def test_a_count_that_is_not_a_number_is_red(self):
-        r = verdicts(all_green().replace(self.LINE, self.LINE.replace("stored_file=0", "stored_file=")))["arrivals"]
+        for field in ("unexplained_events", "stored_file"):
+            for bad in ("", "x", "unknown", "00"):
+                line = self.LINE.replace(f"{field}=0", f"{field}={bad}")
+                r = verdicts(all_green().replace(self.LINE, line))["arrivals"]
+                self.assertEqual("fail", r.result, line)
+                self.assertIn("writers/both", r.reason)
+            r = verdicts(all_green().replace(self.LINE, self.LINE.replace(f" {field}=0", "")))["arrivals"]
+            self.assertEqual("fail", r.result, field)
+
+    def test_every_case_needs_its_own_line(self):
+        """§41 minors m-B: a case skipped (budget) or whose line is missing has no evidence: the row does not say
+        «0 in each» for it."""
+        for case, config in lr.ORACLE_CASES.values():
+            gone = f"rt8 look arrivals case={case} config={config} unexplained_events=0 stored_file=0\n"
+            self.assertIn(gone, all_green())
+            r = verdicts(all_green().replace(gone, ""))["arrivals"]
+            self.assertEqual("fail", r.result, case)
+            self.assertIn(f"{case}/{config}", r.reason)
+            self.assertIn("no line", r.reason)
+
+    def test_a_trace_without_the_cases_own_lines_counts_unknown(self):
+        """§41 minors m-B: an empty trace (logcat failed, or the test died before tracing) is not 0: unless the trace
+        holds the case's `rt8 look case=` and `rt8 look end case=` lines, the script writes `unknown`."""
+        import os
+        import subprocess
+        import tempfile
+        import time
+        root = Path(__file__).resolve().parent.parent
+        p = "12-18 14:22:01.000   411   431 I EgtKorinE2E: "
+        start = p + "rt8 look case=writers config=both dir=Download/x\n"
+        hit = p + "rt8 arrival unexplained seen=CREATED path=/storage/emulated/0/Download/x/a\n"
+        end = p + "rt8 look end case=writers\n"
+        want = {"": "unknown", start + hit: "unknown", hit + end: "unknown", start + end: "0", start + hit + end: "1"}
+        for trace, events in want.items():
+            with tempfile.TemporaryDirectory() as d:
+                calls = _stand_ins(Path(d))
+                fake = Path(d) / "trace.txt"
+                fake.write_text(trace, encoding="utf-8")
+                env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
+                           FAKE_LOOK_TRACE=str(fake), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+                env.pop("GITHUB_STEP_SUMMARY", None)
+                subprocess.run(["bash", str(root / "scripts" / "realtime_matrix.sh"), "/apks", "/e2e", f"{d}/out"],
+                               env=env, capture_output=True, text=True, timeout=120, check=False)
+                look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
+            line = next(ln for ln in look.splitlines() if ln.startswith("rt8 look arrivals case=writers config=both "))
+            stored = "unknown" if events == "unknown" else "0"
+            self.assertTrue(line.endswith(f" unexplained_events={events} stored_file={stored}"), (trace, line))
+            other = next(ln for ln in look.splitlines() if ln.startswith("rt8 look arrivals case=modify "))
+            self.assertIn("unexplained_events=unknown stored_file=unknown", other)
+        r = verdicts(all_green().replace(self.LINE, self.LINE.replace("=0", "=unknown")))["arrivals"]
         self.assertEqual("fail", r.result)
+        self.assertIn("writers/both", r.reason)
 
     def test_the_twin_case_logs_no_such_line(self):
         """The non-UTF-8 case is the one with a twin: it does not go through look_case, so it has no arrivals line."""
