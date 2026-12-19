@@ -126,7 +126,7 @@ class MainActivity :
     }
 
     private val files by viewModels<FilesViewModel> {
-        FilesViewModel.factory({ graph.db.fileScans().observeAll() }, graph::analyzerVersionNow)
+        FilesViewModel.factory({ graph.db.fileScans().observeAll() }, graph::analyzerVersionNow, graph::hashListAt)
     }
     private val fileDetail by viewModels<FileDetailViewModel> {
         FileDetailViewModel.factory {
@@ -135,6 +135,7 @@ class MainActivity :
                 graph.fileQueue::moveByUser,
                 graph.trackerSignatures::entries,
                 graph.analyzerVersionNow(),
+                graph.hashListAt(),
             )
         }
     }
