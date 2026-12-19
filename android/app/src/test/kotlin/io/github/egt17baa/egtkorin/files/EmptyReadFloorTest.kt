@@ -488,6 +488,37 @@ class EmptyReadFloorTest {
         }
     }
 
+    /**
+     * Re-review m-4 of §43 (probe S): a name the 15-minute check settled after a gap is unwritten again, but the gate
+     * does not vouch it new: a `MODIFY` may have been lost in the gap. The row stays, until a new `CREATE` is heard.
+     */
+    @Test
+    fun a_name_settled_after_a_gap_is_not_vouched_until_a_new_create_is_heard() {
+        val f = empty("settled.bin")
+        val gate = process()
+        failureRow(gate, f)
+        gate.event(f.path, LookGate.Seen.ENDED)
+        gate.event(f.path, LookGate.Seen.CREATED)
+        gate.gapAll()
+        gate.settle(f.path, 0L)
+        assertTrue("read empty: unwritten again", gate.unwritten(f.path))
+        assertFalse(gate.vouchesNew(f.path))
+        gate.event(f.path, LookGate.Seen.CLOSED)
+        assertFalse("closed, still not vouched", gate.vouchesNew(f.path))
+
+        scan(gate, f)
+
+        assertEquals(FileStatus.FAILED, row(f).status)
+        assertEquals(listOf(FileScanRules.NOT_READ), row(f).issues)
+
+        gate.event(f.path, LookGate.Seen.ENDED)
+        gate.event(f.path, LookGate.Seen.CREATED)
+        gate.event(f.path, LookGate.Seen.CLOSED)
+        scan(gate, f)
+
+        assertNeutral(f)
+    }
+
     /** Cases 2 and 3: the gate forgot the `CREATE` (a new process) ⇒ kept; then a new boot ⇒ the neutral row. */
     @Test
     fun a_failure_row_is_kept_once_the_gate_forgot_the_create_and_yields_after_a_new_boot() {

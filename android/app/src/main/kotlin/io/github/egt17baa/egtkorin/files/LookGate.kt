@@ -89,7 +89,7 @@ class LookGate(
      * §35.1: the names closed while [unwritten] (a `CREATE`, then a close, no `MODIFY`, no gap), until their next read
      * ([read]): a read with bytes breaks the premise. Oldest first, at most [MAX_NAMES]. Guarded by [opened].
      */
-    private val bare = LinkedHashMap<String, Long>()
+    private val bare = LinkedHashMap<String, Heard>()
 
     /**
      * §35.2: the names that were [unwritten] when a gap came, with when their `CREATE` was heard and when the gap came
@@ -146,10 +146,14 @@ class LookGate(
     /** How many names fell past [pushedOut]'s bound (each traced). Guarded by [opened]. */
     private var spansOut = 0
 
-    /** When an event was heard: by the monotonic clock and by the wall clock. */
+    /**
+     * When an event was heard: by the monotonic clock and by the wall clock. [settled]: an unwritten name put back by
+     * the 15-minute check after a gap ([settle]), not by a heard `CREATE`: never vouched new ([vouchesNew], §43 m-4).
+     */
     data class Heard(
         val atMs: Long,
         val wallMs: Long,
+        val settled: Boolean = false,
     )
 
     /**
@@ -315,9 +319,9 @@ class LookGate(
     private fun closed(path: String) {
         // §35.2: a close settles an unvouched name too; its look follows.
         unvouched.remove(path)
-        if (opened.remove(path) == null) return
+        val was = opened.remove(path) ?: return
         bare.remove(path)
-        bare[path] = elapsedMs()
+        bare[path] = Heard(elapsedMs(), wallMs(), was.settled)
         if (bare.size > MAX_NAMES) bare.remove(bare.keys.first())
     }
 
@@ -384,11 +388,13 @@ class LookGate(
      * `CREATE` this process heard, with nothing written or moved in since, no read that found bytes (m-1) and no gap
      * (still [unwritten], or closed while unwritten and not read since: [bare]), and not a name a listing doubts
      * (§40.1, [Arrivals.doubtful]). A name the gate heard nothing of is not vouched: that is no knowledge, not a
-     * `CREATE`. Asked before the read is told ([read] uses the close's mark up).
+     * `CREATE`; nor is one the 15-minute check settled after a gap ([settle]: a `MODIFY` may have been lost in it),
+     * until a new `CREATE` is heard (re-review m-4 of §43). Asked before the read is told ([read] uses the close's mark
+     * up).
      */
     fun vouchesNew(path: String): Boolean {
-        val created = synchronized(opened) { path in opened || path in bare }
-        return created && !arrivals.doubtful(path)
+        val heard = synchronized(opened) { opened[path] ?: bare[path] }
+        return heard != null && !heard.settled && !arrivals.doubtful(path)
     }
 
     /** The last `MODIFY` heard on [path], or null (none, or forgotten). */
@@ -446,7 +452,8 @@ class LookGate(
 
     /**
      * §35.2: the 15-minute check looked [path] up ([size]: its size then, null when it is no regular file). An
-     * unvouched name is settled: read empty, it is unwritten again from then on; otherwise it is any other file.
+     * unvouched name is settled: read empty, it is unwritten again from then on, but not vouched new ([vouchesNew],
+     * §43 m-4: the gap may have lost a `MODIFY`); otherwise it is any other file.
      */
     fun settle(
         path: String,
@@ -456,7 +463,7 @@ class LookGate(
             if (unvouched.remove(path) == null) return
             if (size == 0L) {
                 opened.remove(path)
-                opened[path] = Heard(elapsedMs(), wallMs())
+                opened[path] = Heard(elapsedMs(), wallMs(), settled = true)
             }
         }
         if (TestHooks.TRACING) TestHooks.trace("rt8 gate settled size=$size path=$path")
@@ -487,7 +494,7 @@ class LookGate(
             opened.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             written.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             moved.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
-            bare.entries.removeAll { gone(it.key) && it.value < sinceMs }
+            bare.entries.removeAll { gone(it.key) && it.value.atMs < sinceMs }
             unvouched.entries.removeAll {
                 (gone(it.key) && it.value.heardMs < sinceMs) || (goneUnder(it.key) && it.value.gapMs < sinceMs)
             }
