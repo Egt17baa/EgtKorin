@@ -92,7 +92,9 @@ PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "
                 "premise-download": "writers_download"}
 # §41.2 m-4: the arrivals EgtKorin called unexplained in the look cases with no twin (all but the non-UTF-8 one).
 ARRIVAL_ROWS = ("arrivals",)
-ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *STUCK_MORE_ROWS, *MEDIA_ROWS, *NONUTF8_ROWS, *OBSERVER_ROWS,
+# Director decisions-7 §43.6: the positive control's second looker; one frozen prefix is red, to the director.
+FROZEN_ROWS = ("frozen-prefix",)
+ROW_IDS = ("t0", "8c", *FROZEN_ROWS, "isdir", *ORACLE_CASES, *STUCK_MORE_ROWS, *MEDIA_ROWS, *NONUTF8_ROWS, *OBSERVER_ROWS,
            *PREMISE_ROWS, *ARRIVAL_ROWS)
 
 
@@ -148,6 +150,25 @@ def _control(text, key, case):
     if ok and running != "no":
         return False, f"EgtKorin was running (app_running={running or 'unknown'})"
     return ok, why
+
+
+def _frozen(text):
+    """Director decisions-7 §43.6: (passed, reason). «No frozen prefix» was never established: in the positive control
+    a second looker stats each two-write file after its first write. A file whose size through the mount is above 0
+    and below its size on the lower file system after its writer closed is the defect, on any try of the control. With
+    no stat between the two writes of any file, nothing was established either."""
+    judged = [ln for ln in _lines(text, "look case=pc config=control ") if _field("frozen", ln) is not None]
+    if not judged:
+        return False, "not run: no frozen= in the positive control's line"
+    for ln in judged:
+        if _field("frozen", ln) != "0":
+            return False, (f"to the director (§43.6): frozen={_field('frozen', ln)} file(s) with a size through the "
+                           f"mount above 0 and below the lower one: {_field('frozen_all', ln)}")
+    tries = [_field("prefix", ln) for ln in _lines(text, "rt8 look pc app_running=")]
+    between = [re.search(r"(?:^|,)between=(\d+)", p or "") for p in tries]
+    if not any(m and int(m.group(1)) > 0 for m in between):
+        return False, f"nothing established: no stat between the two writes of any file (prefix={tries[-1:]})"
+    return True, ""
 
 
 def _isdir(text):
@@ -460,6 +481,7 @@ def judge(text):
     out = {}
     out["t0"] = _control(text, "t0", "t0")
     out["8c"] = _control(text, "pc", "pc")
+    out["frozen-prefix"] = _frozen(text)
     out["isdir"] = _isdir(text)
     for rid, (case, config) in ORACLE_CASES.items():
         out[rid] = _oracle(text, case, config)

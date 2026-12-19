@@ -803,14 +803,16 @@ positive_control() {
   sleep 2
   pc="Download/egtkorin-look-pc-$(stamp)-$1"
   said="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
-    --extra count:i:5000 2>&1 | tr -d '\r' || true)"
+    --extra count:i:5000 --extra prefixCount:i:500 2>&1 | tr -d '\r' || true)"
   sleep 30
   if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
   echo "rt8 look pc app_running=$pc_app try=$1 $({ grep -oE 'looked=[0-9]+' <<<"$said" || true; } | head -n 1)" \
     "timing=$({ grep -oE 'timing=[^ ,}]+(,[^ ,}]+)*' <<<"$said" || true; } | head -n 1 | cut -d= -f2-)" \
+    "prefix=$({ grep -oE 'prefix=[^ ,}]+(,[^ ,}]+)*' <<<"$said" || true; } | head -n 1 | cut -d= -f2-)" \
     | tee -a "$look_file"
   oracle pc control "$pc" positive
   as_root "cat /data/data/$writer/files/pc-timing.txt" > "$tag.try$1.timing" 2>/dev/null || true
+  as_root "cat /data/data/$writer/files/pc-prefix.txt" > "$tag.try$1.prefix" 2>/dev/null || true
   delete_case pc control "$pc"
 }
 if spent; then
@@ -832,6 +834,18 @@ else
     "here and T1 is NOT green on this version (to the director, §27.3)"
 fi
 echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
+# Director decisions-7 §43.6 («no frozen prefix» was never established): on any try of the control, a file whose size
+# through the mount is above 0 and below its size on the lower file system after its writer closed (`frozen=` in the
+# oracle's line, `frozen_all=` with both sizes). One such file is red (row `frozen-prefix`) and goes to the director
+# before anything else.
+pc_frozen="$({ grep -E '^look case=pc config=control ' "$look_file" || true; } \
+  | { grep -oE ' frozen=[0-9]+' || true; } | cut -d= -f2 | sort -n | tail -n 1)"
+if [ "${pc_frozen:-0}" -gt 0 ]; then
+  echo "::error::look on API $sdk: $pc_frozen frozen prefix file(s) in the positive control (a size through the mount" \
+    "above 0 and below the lower one, after the writer closed): to the director before anything else (§43.6)"
+fi
+echo "rt8 look pc frozen_prefix=${pc_frozen:-unknown} to_the_director=$([ "${pc_frozen:-0}" -gt 0 ] && echo yes || echo no)" \
+  | tee -a "$look_file"
 look_case isdir none
 # §26.4 (R-105): the kernel's inotify queue size; the app's own reading is the isdir case's line. The shell is refused
 # it (facts run ff1f9fd, all five versions): read as root (decisions-7 §33.7).
@@ -1003,7 +1017,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
+rows=(1 2 3 3b 4 5 6 7 8 t0 8c frozen-prefix isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify dropper-late dropper-append held-empty nonutf8-nd observers observers-paths
   premise-direct premise-media premise-pending premise-download arrivals stuck-watched stuck-renamed stuck-restart
   media-reads 9 10 11 11b 12)
@@ -1018,6 +1032,7 @@ declare -A names=(
   [stuck-restart]="the same again over the rows of a new EgtKorin process that started and passed (P-1, §42.1)"
   [media-reads]="each stuck file read through MediaStore from inside an app: every path asked answered (a fact; §42.2)"
   [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
+  [frozen-prefix]="positive control, a second looker after the first of two writes: no size above 0 and below the lower one (§43.6)"
   [8o]="T1: burst of 5 000 files, both triggers, by the oracle (lower file system, FUSE, rows; §25.4)"
   [t0]="T0: the other app's burst with EgtKorin stopped; no difference by the oracle (§25.4)"
   [isdir]="a folder's CREATE carries IN_ISDIR, a file's does not (§25.3.1)"
@@ -1053,6 +1068,7 @@ declare -A pending=(
   [3b]="until the fix of §18.1 (a file read before its content is whole)"
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
   [8c]="a red: the oracle is unproven on this version and 8o does not count (§27.3); to the director"
+  [frozen-prefix]="a red (a frozen prefix) goes to the director before anything else (§43.6); never re-run"
   [8o]="a red goes to the director (§25.4); never re-run"
   [t2]="expected red at the X and X+100 ms pauses (review m-1); to the director, never re-run"
   [t2-media]="as T2 (review m-1); to the director, never re-run"

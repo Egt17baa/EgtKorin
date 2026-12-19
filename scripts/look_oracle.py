@@ -94,6 +94,8 @@ class Result:
     stuck_no_events: int = 0
     lower: dict = field(default_factory=dict)
     fuse: dict = field(default_factory=dict)
+    # Director decisions-7 §43.6: a size through the mount above 0 and below the lower file system's («frozen prefix»).
+    frozen: list = field(default_factory=list)
 
     @property
     def green(self):
@@ -110,6 +112,8 @@ def compare(lower, fuse, row_map, event_map, want_rows):
             r.missing.append(path)
         elif seen != want:
             r.stuck.append(path)
+            if 0 < seen[0] < want[0]:
+                r.frozen.append(path)
             kinds = event_map.get(path)
             if kinds is None:
                 r.stuck_no_events += 1
@@ -200,6 +204,10 @@ def line(case, config, r, expect_stuck=False):
     ]
     if expect_stuck:
         parts.append("control=positive oracle=" + ("proven" if green else "unproven"))
+        # §43.6: logged with both sizes; look_rows.py's row `frozen-prefix` is red at one, to the director.
+        parts.append(f"frozen={len(r.frozen)}")
+        if r.frozen:
+            parts.append("frozen_all=" + ",".join(sizes(p) for p in r.frozen))
     if r.stuck and expect_stuck:
         parts.append("stuck_all=" + ",".join(sizes(p) for p in r.stuck))
     elif r.stuck:

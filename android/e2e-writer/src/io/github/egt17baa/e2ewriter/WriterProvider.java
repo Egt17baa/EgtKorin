@@ -54,7 +54,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path), {@code self_look} (arg: folder;
  * extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
  * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
- * {@code looked}), and the looker's {@code looker_start} (arg: folder; extra {@code look}: §36.2, read each new name's
+ * {@code looked}; extra {@code prefixCount}: §43.6's two-write files under {@code two/} with a second looker, answers
+ * {@code prefix}), and the looker's {@code looker_start} (arg: folder; extra {@code look}: §36.2, read each new name's
  * attributes at its CREATE), {@code looker_state} and {@code looker_stop} (arg: folder; answer its state, with
  * {@code looked}; extra {@code modifyByName}: also the MODIFY count of each name) and {@code looker_lines} (arg: folder;
  * extras {@code from}, {@code count}; answers {@code lines}, a piece of the names' events, and {@code total}). A
@@ -78,6 +79,10 @@ public final class WriterProvider extends ContentProvider {
      * its create to the looker's stat of it, and whether that stat ended before the file's close. This app's files.
      */
     static final String PC_TIMING = "pc-timing.txt";
+    /** §43.6: what the second looker read of each two-write file of the positive control. */
+    static final String PC_PREFIX = "pc-prefix.txt";
+    /** §43.6: how long a two-write file's writer waits for the looker's stat before its second write. */
+    private static final long PREFIX_STAT_WAIT_MS = 200L;
     /** §42.2 H-2: the most names one {@code looker_lines} answer carries (about 100 KB of a 1 MB transaction). */
     private static final int LOOKER_PAGE_MAX = 500;
     private static final String TAG = "EgtKorinE2E";
@@ -142,6 +147,9 @@ public final class WriterProvider extends ContentProvider {
             case "looked_burst":
                 out.putInt("looked", lookedBurst(arg, in.getInt("count"), new File(getContext().getFilesDir(), PC_EVENTS),
                         new File(getContext().getFilesDir(), PC_TIMING), out));
+                // Director decisions-7 §43.6: after the burst, the two-write files and their own looker.
+                out.putString("prefix", twoWrites(new File(file(arg), "two"), in.getInt("prefixCount", 0),
+                        new File(getContext().getFilesDir(), PC_PREFIX)));
                 break;
             case "media_store":
                 out.putString("path", mediaStore(arg, in.getString("relative"), in.getBoolean("eicar")));
@@ -408,6 +416,95 @@ public final class WriterProvider extends ContentProvider {
         return "timed=" + micros.size() + ",unread=" + unread + ",min_us=" + micros.get(0) + ",p50_us="
                 + micros.get(micros.size() / 2) + ",max_us=" + micros.get(micros.size() - 1) + ",before_close="
                 + beforeClose;
+    }
+
+    /**
+     * Director decisions-7 §43.6 («no frozen prefix» was never established; the positive control's looker reads at the
+     * CREATE, before any byte): [count] files written into [dir] (made first) in two parts by one open stream, while a
+     * second looker in this app stats each name at its first MODIFY, so after the first part. The writer waits for
+     * that stat (at most {@link #PREFIX_STAT_WAIT_MS}) before the second part, then closes. Measured afterwards by the
+     * host: a file whose size through the mount is above 0 and below its size on the lower file system. One line per
+     * file into [file] ({@code p <name> first=<bytes> full=<bytes> stat_size=<n|none> stat_between=<yes|no>}); answers
+     * the summary: files, names read, reads that came between the two writes, and reads that gave 0 or the first part.
+     */
+    private static String twoWrites(File dir, int count, File file) throws IOException {
+        if (count <= 0) return "files=0";
+        mkdirs(dir);
+        PrefixLooker looker = new PrefixLooker(dir);
+        int stat = 0;
+        int between = 0;
+        int zero = 0;
+        int first = 0;
+        looker.startWatching();
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            for (int i = 0; i < count; i++) {
+                String name = String.format(java.util.Locale.ROOT, "p-%05d.txt", i);
+                File target = new File(dir, name);
+                byte[] bytes = content(target, false);
+                int half = bytes.length / 2;
+                boolean early;
+                try (FileOutputStream stream = new FileOutputStream(target)) {
+                    stream.write(bytes, 0, half);
+                    early = looker.await(name, PREFIX_STAT_WAIT_MS);
+                    stream.write(bytes, half, bytes.length - half);
+                }
+                Long size = looker.size(name);
+                if (size != null) stat++;
+                if (early) between++;
+                if (size != null && size == 0L) zero++;
+                if (size != null && size == half) first++;
+                out.write(("p " + name + " first=" + half + " full=" + bytes.length + " stat_size="
+                        + (size == null ? "none" : String.valueOf(size)) + " stat_between=" + (early ? "yes" : "no")
+                        + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            SystemClock.sleep(LOOKER_DRAIN_MS);
+        } finally {
+            looker.stopWatching();
+        }
+        return "files=" + count + ",stat=" + stat + ",between=" + between + ",stat_zero=" + zero + ",stat_first="
+                + first;
+    }
+
+    /** §43.6's second looker: each name's attributes read once, at its first MODIFY (after its first write). */
+    private static final class PrefixLooker extends FileObserver {
+        private final File dir;
+        private final Map<String, Long> sizes = new java.util.HashMap<>();
+
+        PrefixLooker(File dir) {
+            super(dir, MODIFY);
+            this.dir = dir;
+        }
+
+        @Override
+        public synchronized void onEvent(int event, String path) {
+            if (path == null || (event & ALL_EVENTS) != MODIFY || sizes.containsKey(path)) return;
+            try {
+                sizes.put(path, Os.stat(new File(dir, path).getPath()).st_size);
+            } catch (ErrnoException e) {
+                sizes.put(path, -1L);
+            }
+            notifyAll();
+        }
+
+        /** Whether [name] was read within [ms]. */
+        synchronized boolean await(String name, long ms) {
+            long until = SystemClock.elapsedRealtime() + ms;
+            while (!sizes.containsKey(name)) {
+                long left = until - SystemClock.elapsedRealtime();
+                if (left <= 0) return false;
+                try {
+                    wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        synchronized Long size(String name) {
+            return sizes.get(name);
+        }
     }
 
     /** A file inserted through MediaStore's Downloads and written by its stream, as a pending item then published. */

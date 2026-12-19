@@ -43,7 +43,8 @@ def files(d):
     if "-pc-" in d:
         tries = read("pc_stuck", "2").split()
         n = int(tries[min(int(d.rsplit("-", 1)[1]), len(tries)) - 1])
-        return [(f"{d}/f-{i}.txt", i < n) for i in range(3)]
+        two = [(f"{d}/two/p-0.txt", "frozen" if os.environ.get("FAKE_FROZEN") else False)]
+        return [(f"{d}/f-{i}.txt", i < n) for i in range(3)] + two
     if "stuck_watched" in d:
         return [(f"{d}/f-0.txt", True), (f"{d}/f-1.txt", True), (f"{d}/renamed/f-9.txt", True), (f"{d}/f-2.txt", False)]
     return [(f"{d}/f-0.txt", False)]
@@ -115,10 +116,11 @@ elif args[:1] == ["shell"] and "find '" in line:
     d = re.search(r"find '([^']+)'", line).group(1)
     lower = "/data/media/0" in line
     for path, stuck in files(d):
-        text = "low" if lower or not stuck else ""
+        text = "low" if lower or not stuck else ("lo" if stuck == "frozen" else "")
         print(f"{sha(text)}  {path}" if "sha256sum" in line else f"{len(text)} {path}")
 elif "--method looked_burst" in line:
-    print("Result: Bundle[{ok=true, looked=3, timing=timed=3,unread=0,min_us=80,p50_us=300,max_us=9000,before_close=1}]")
+    print("Result: Bundle[{ok=true, looked=3, timing=timed=3,unread=0,min_us=80,p50_us=300,max_us=9000,before_close=1, "
+          "prefix=files=2,stat=2,between=2,stat_zero=0,stat_first=2}]")
 elif "content call" in line: print("Result: Bundle[{ok=true}]")
 elif line == f"shell pidof {PKG}" and (fake / "stopped").exists(): pass
 elif line == f"shell pidof {PKG}":

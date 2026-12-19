@@ -13,8 +13,8 @@ import look_rows as lr  # noqa: E402
 
 GREEN = "files=5000 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=green"
 RED = "files=5000 stuck=3 row_diff=3 missing=0 stuck_modify=0 stuck_no_modify=3 stuck_no_events=0 verdict=red"
-PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven"
-UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
+PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven frozen=0"
+UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven frozen=0"
 OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
              "after_stop_first={h} fresh=yes")
 NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 twin_first_by=rule log_lost=no "
@@ -38,7 +38,7 @@ def all_green():
     lines = [
         "rt8 look t0 app_running=no",
         f"look case=t0 config=control {GREEN.replace('row_diff=0 ', 'row_diff=0 ')}",
-        "rt8 look pc app_running=no looked=5000",
+        "rt8 look pc app_running=no looked=5000 prefix=files=500,stat=500,between=498,stat_zero=0,stat_first=498",
         f"look case=pc config=control {PROVEN}",
         "rt8 look isdir sdk=37 create=true",
         "rt8 look case=isdir config=none dir=-",
