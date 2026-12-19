@@ -208,6 +208,7 @@ object FileTexts {
             RestoreResult.Kept.NAMES_EXHAUSTED -> R.string.quarantine_kept_names_exhausted
             RestoreResult.Kept.HASH_MISMATCH -> R.string.quarantine_kept_hash_mismatch
             RestoreResult.Kept.NOT_HELD -> R.string.quarantine_kept_not_held
+            RestoreResult.Kept.DOCUMENT_NOT_EMPTY -> R.string.quarantine_kept_document_not_empty
             else -> R.string.quarantine_kept_other
         }
 

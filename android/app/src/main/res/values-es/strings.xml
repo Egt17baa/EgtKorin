@@ -522,7 +522,12 @@
     <string name="quarantine_kept_hash_mismatch">No restaurado: la copia guardada ya no coincide. El archivo sigue en la cuarentena.</string>
     <string name="quarantine_kept_not_held">No restaurado: este archivo ya no está en la cuarentena.</string>
     <string name="quarantine_kept_other">No restaurado. El archivo sigue en la cuarentena. Inténtalo de nuevo.</string>
-    <string name="quarantine_save_as_left_behind">Una restauración no terminó y no se pudo borrar el archivo incompleto que dejó: %1$s. No es tu archivo restaurado: bórralo de la carpeta donde lo guardaste.</string>
+    <string name="quarantine_kept_document_not_empty">No restaurado: el documento que elegiste ya tiene contenido, o no se pudo comprobar que esté vacío. EgtKorin no escribe encima y no lo ha cambiado. El archivo sigue en la cuarentena. Para restaurarlo, elige un nombre nuevo.</string>
+    <plurals name="quarantine_save_as_left_behind">
+        <item quantity="one">Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste quedó una copia incompleta que EgtKorin no pudo borrar: %2$s. No la abras: bórrala desde esa carpeta.</item>
+        <item quantity="many">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste quedaron copias incompletas que EgtKorin no pudo borrar: %2$s. No las abras: bórralas desde esas carpetas.</item>
+        <item quantity="other">%1$d restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste quedaron copias incompletas que EgtKorin no pudo borrar: %2$s. No las abras: bórralas desde esas carpetas.</item>
+    </plurals>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">No se ha encontrado en este móvil la pantalla de ajustes que hace falta. No se ha abierto nada.</string>
     <string name="system_screen_refused">Android no ha dejado abrir la pantalla de ajustes. No se ha abierto nada.</string>

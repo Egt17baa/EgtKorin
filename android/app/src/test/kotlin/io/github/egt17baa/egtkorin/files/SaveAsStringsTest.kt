@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.files
+
+import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.files.FileTexts
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The «Guardar como» texts (audit DNH-M3, blocker B-7): the lawyer's final text of a document left behind, counted by
+ * restores, and the refusal of a document that already has content, in Spanish and English.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class SaveAsStringsTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun leftBehind(
+        n: Int,
+        names: String,
+    ) = context.resources.getQuantityString(R.plurals.quarantine_save_as_left_behind, n, n, names)
+
+    @Test
+    @Config(qualifiers = "es")
+    fun left_behind_in_spanish_counts_restores() {
+        assertEquals(
+            "Una restauración no terminó y el archivo sigue en la cuarentena. En la carpeta que elegiste quedó una " +
+                "copia incompleta que EgtKorin no pudo borrar: factura.pdf. No la abras: bórrala desde esa carpeta.",
+            leftBehind(1, "factura.pdf"),
+        )
+        assertEquals(
+            "3 restauraciones no terminaron y esos archivos siguen en la cuarentena. En las carpetas que elegiste " +
+                "quedaron copias incompletas que EgtKorin no pudo borrar: a.pdf, b.pdf, c.pdf. No las abras: " +
+                "bórralas desde esas carpetas.",
+            leftBehind(3, "a.pdf, b.pdf, c.pdf"),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun left_behind_in_english_counts_restores() {
+        assertEquals(
+            "A restore did not finish and the file is still in the quarantine. An incomplete copy that EgtKorin " +
+                "could not delete was left in the folder you chose: invoice.pdf. Do not open it: delete it from " +
+                "that folder.",
+            leftBehind(1, "invoice.pdf"),
+        )
+        assertEquals(
+            "3 restores did not finish and those files are still in the quarantine. Incomplete copies that " +
+                "EgtKorin could not delete were left in the folders you chose: a.pdf, b.pdf, c.pdf. Do not open " +
+                "them: delete them from those folders.",
+            leftBehind(3, "a.pdf, b.pdf, c.pdf"),
+        )
+    }
+
+    private fun refusal() = context.getString(FileTexts.keptText(RestoreResult.Kept.DOCUMENT_NOT_EMPTY))
+
+    @Test
+    @Config(qualifiers = "es")
+    fun a_document_with_content_is_refused_in_spanish() {
+        assertEquals(
+            "No restaurado: el documento que elegiste ya tiene contenido, o no se pudo comprobar que esté vacío. " +
+                "EgtKorin no escribe encima y no lo ha cambiado. El archivo sigue en la cuarentena. Para " +
+                "restaurarlo, elige un nombre nuevo.",
+            refusal(),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    fun a_document_with_content_is_refused_in_english() {
+        assertEquals(
+            "Not restored: the document you chose already has content, or EgtKorin could not check that it is " +
+                "empty. EgtKorin does not write over it and has not changed it. The file stays in the quarantine. " +
+                "To restore it, choose a new name.",
+            refusal(),
+        )
+    }
+}
