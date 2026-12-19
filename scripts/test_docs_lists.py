@@ -120,12 +120,22 @@ EXPECTED_IDS = (
     + ["PRIV-1"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
-FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
-# Review of the final-wave CI lane, I-2 (controller ruling, invariant #1): audit minors raised to Important, fixed in
-# the final wave by the lane named in the row.
-RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
-          "AST-M5": "carril del motor"}
-CLOSED = ("AND-P08", "CORE-P05", "P6-07", "DNH-M3", "DIC-M3")
+# None is left in the final wave: the 15 «FIX-IN-5B (final wave)» rows are Cerrado (2026-12-19, director §59.4).
+FIX_IN_5B = ()
+# Review of the final-wave CI lane, I-2 (controller ruling, invariant #1): audit minors raised to Important and fixed
+# by the lane named in the row; all four are Cerrado now (see FINAL_WAVE_CLOSED), so none is left to name here.
+RAISED = {}
+# Rows whose fix is in the tree: the home names the commit and the test that proves it.
+FINAL_WAVE_CLOSED = {
+    # Important (invariant breaches): the home stays Cerrado, never parked; the lane is the one that fixed it
+    "AND-P03": "", "AND-P11": "", "AND-P12": "", "CORE-P25": "",
+    "GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
+    "AST-M5": "carril del motor",
+    # Minor
+    "AST-M1": "", "AST-M2": "", "GCI-M7": "", "GCO-M1": "", "GCO-M2": "", "GCO-M3": "", "GCO-M5": "",
+}
+IMPORTANT_CLOSED = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25", "GAN-M1", "GAN-M2", "GAN-M3", "AST-M5")
+CLOSED = ("AND-P08", "CORE-P05", "P6-07", "DNH-M3", "DIC-M3") + tuple(FINAL_WAVE_CLOSED)
 # decisions-7 §56.1: B-7 blocked the 5b close; these rows were fixed in the b7-saveas round and are now closed.
 B7 = ("DNH-M3", "DIC-M3")
 
@@ -183,6 +193,10 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
         for i in CLOSED:
             self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
+        # A row closed in the final wave names its commit and its test (director §59.4); none is left waiting.
+        for i in FINAL_WAVE_CLOSED:
+            self.assertRegex(found[i], r"^Cerrado \(2026-12-19: [0-9a-f]{7}.*; prueba .+\)$", i)
+        self.assertEqual([], sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (final wave)")))
         self.assertEqual([], sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (ronda B-7")))
         for i in B7:
             self.assertIn("b7-saveas", found[i], i)
@@ -190,9 +204,8 @@ class PendientesPlan5b(unittest.TestCase):
     def test_invariant_rulings_raise_audit_minors(self):
         text = PENDIENTES.read_text(encoding="utf-8")
         found = rows(text)
-        for i, lane in RAISED.items():
-            self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
-            self.assertIn(lane, found[i], i)
+        for i in IMPORTANT_CLOSED:
+            self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
             line = next(l for l in text.splitlines() if l.startswith("| %s |" % i))
             self.assertTrue(line.split("|")[2].strip().startswith("**Important**"), line)
 
@@ -201,7 +214,7 @@ class PendientesPlan5b(unittest.TestCase):
         # is the final wave or Cerrado, unless the row records the owner's ruling «ACEPTADO».
         text = PENDIENTES.read_text(encoding="utf-8")
         important = important_rows(text)
-        self.assertTrue(set(RAISED) | set(FIX_IN_5B) <= set(important), important)
+        self.assertTrue(set(RAISED) | set(FIX_IN_5B) | set(IMPORTANT_CLOSED) <= set(important), important)
         self.assertEqual([], parked_important(text))
         self.assertIn(FALLBACK_RULE, flat(text))
 
