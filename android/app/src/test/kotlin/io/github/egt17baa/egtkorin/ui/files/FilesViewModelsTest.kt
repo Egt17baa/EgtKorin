@@ -256,16 +256,20 @@ class FilesViewModelsTest {
             vm.close()
         }
 
-    /** GAP-2: the sheet's view model reads the hash list installed now, as the list does; a failure is unknown. */
+    /**
+     * GAP-2: the sheet's view model reads the hash list installed now, as the list does, and keeps it when another
+     * file's sheet is opened (review m1: the source does not emit again until the next install).
+     */
     @Test
     fun the_details_read_the_hash_list_installed_now() =
         runTest {
             val row = storedRow("/sdcard/z.txt")
+            val other = storedRow("/sdcard/y.txt")
             val at = MutableStateFlow<Long?>(LIST_AT)
             val vm =
                 FileDetailViewModel(
                     FileDetailSources(
-                        row = { MutableStateFlow(row) },
+                        row = { path -> MutableStateFlow(if (path == other.path) other else row) },
                         moveByUser = { _, _ -> null },
                         hashListAt = at,
                     ),
@@ -278,6 +282,36 @@ class FilesViewModelsTest {
             at.value = LIST_AT + 1
             testScheduler.advanceUntilIdle()
             assertEquals(LIST_AT + 1, vm.state.value.hashListAt)
+            vm.show(other.path)
+            assertEquals("carried at once", LIST_AT + 1, vm.state.value.hashListAt)
+            testScheduler.advanceUntilIdle()
+            assertEquals(other, vm.state.value.row)
+            assertEquals(LIST_AT + 1, vm.state.value.hashListAt)
+            vm.close()
+        }
+
+    /** Review m1: a hash-list source that fails first is unknown (null) on the sheet until it answers. */
+    @Test
+    fun the_details_hash_list_that_fails_first_is_unknown_until_it_answers() =
+        runTest {
+            val row = storedRow("/sdcard/z.txt")
+            var failures = 1
+            val at =
+                flow<Long?> {
+                    if (failures-- > 0) throw IOException("hash list unreadable")
+                    emit(LIST_AT)
+                }
+            val vm =
+                FileDetailViewModel(
+                    FileDetailSources(row = { MutableStateFlow(row) }, moveByUser = { _, _ -> null }, hashListAt = at),
+                    StandardTestDispatcher(testScheduler),
+                    log,
+                )
+            vm.show(row.path)
+            testScheduler.runCurrent()
+            assertEquals("unknown meanwhile", null, vm.state.value.hashListAt)
+            testScheduler.advanceUntilIdle()
+            assertEquals(LIST_AT, vm.state.value.hashListAt)
             vm.close()
         }
 
