@@ -2494,7 +2494,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 
 Los 24 límites que el titular aceptó al cierre del Plan 5b (decisiones del director 7 §52.1 y §55.4), cada uno como
 «Límite declarado». Solo están en español y con redacción técnica: la versión en inglés y el texto para el usuario
-son de la V1: el abogado ya dio sus textos en el lote legal final (`dictamen-lote-legal-final.md` §7) y se aplican en
+son de la V1: el abogado ya dio sus textos en el lote legal final (`docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §7) y se aplican en
 la V1. «Registro» es la fila del registro de riesgos del director. Las comprobaciones en un móvil real (D1) siguen
 pendientes: nada de esta lista se ha probado en un móvil. El titular respondió a cuatro preguntas, todas con la
 opción recomendada:
