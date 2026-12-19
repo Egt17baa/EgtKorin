@@ -54,7 +54,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// launcher is unknown. Director ruling b1: a stray ZIP local header in
 /// other data counts only when its name and the record after its data
 /// confirm it, within a search budget that pays for every read.
-pub const ANALYZER_VERSION: u32 = 3;
+///
+/// 4 (director decisions-7 §42.1, P-1): the engine's rules are unchanged.
+/// The app no longer gives «Sin coincidencias» to a read of 0 bytes
+/// (`read_empty`), and the complete size-0 rows stored under 3 must be
+/// read again.
+pub const ANALYZER_VERSION: u32 = 4;
 /// Largest reply accepted, in bytes.
 pub const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Most tracker ids in an app reply.
@@ -285,7 +290,7 @@ pub fn check_reply_len(len: usize) -> Result<(), ReplyError> {
 }
 
 /// The reply of the tracker step (`nativeAnalyzeAppFds`): compact JSON
-/// `{"v":1,"kind":"app","analyzer":3,"trackers":[…],"issues":[…],"dex_bytes":n}`.
+/// `{"v":1,"kind":"app","analyzer":4,"trackers":[…],"issues":[…],"dex_bytes":n}`.
 pub fn encode_app_reply(t: &AppTrackers) -> Vec<u8> {
     let issues: Vec<&str> = t.issues.iter().map(|i| i.code()).collect();
     app_json(&t.trackers, &issues, t.dex_bytes_read).into_bytes()
@@ -370,7 +375,7 @@ fn json_len(value: &impl Serialize) -> usize {
 const RESULT_LIMIT: &str = "result_limit";
 
 /// The reply of the analysis of one file (`nativeAnalyzeFileFd`): compact
-/// JSON `{"v":1,"kind":"file","analyzer":3,"format":…,"findings":[…],
+/// JSON `{"v":1,"kind":"file","analyzer":4,"format":…,"findings":[…],
 /// "entries":[…],"apk":…,"issues":[…]}`, never over [`MAX_REPLY_BYTES`],
 /// always one that [`parse_reply`] accepts.
 ///
