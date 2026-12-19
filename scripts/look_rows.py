@@ -68,6 +68,12 @@ T1_ROWS = ("8o", "8o-fo", "8o-ms", "8o-walks", "8o-media", "8o-pending", "8o-dow
 # green only when some file is stuck and every stuck file has a row that is not COMPLETE. Like T1, it counts only once
 # the positive control proved the oracle on this version.
 STUCK_ROWS = ("stuck-watched",)
+# Director decisions-7 §42.1 (P-1): §36.2 judged twice more, each also only once the positive control proved the
+# oracle: the files under `renamed/` (`stuck-renamed`, from stuck_watched's own oracle line), and every stuck file again
+# over the rows a new EgtKorin process dumped after it started and passed (`stuck-restart`).
+STUCK_MORE_ROWS = ("stuck-renamed", "stuck-restart")
+# §42.2: the stuck files read through MediaStore from inside an app, a fact; a missing line is a harness red.
+MEDIA_ROWS = ("media-reads",)
 # §29.1: the pauses whose reds are predicted (LookGate.X_MS and X + 100 ms; a test pins them to LookGate.kt), the rows
 # where they are, and the file names of a pause: writers `p<ms>-i`, `e<ms>-i`, `two-<ms>`; MediaStore `mo<ms>-i`,
 # `me<ms>-i`; downloads `p<ms>-i`.
@@ -86,7 +92,8 @@ PREMISE_ROWS = {"premise-direct": "writers", "premise-media": "writers_media", "
                 "premise-download": "writers_download"}
 # §41.2 m-4: the arrivals EgtKorin called unexplained in the look cases with no twin (all but the non-UTF-8 one).
 ARRIVAL_ROWS = ("arrivals",)
-ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *NONUTF8_ROWS, *OBSERVER_ROWS, *PREMISE_ROWS, *ARRIVAL_ROWS)
+ROW_IDS = ("t0", "8c", "isdir", *ORACLE_CASES, *STUCK_MORE_ROWS, *MEDIA_ROWS, *NONUTF8_ROWS, *OBSERVER_ROWS,
+           *PREMISE_ROWS, *ARRIVAL_ROWS)
 
 
 @dataclass
@@ -245,6 +252,9 @@ def _nonutf8(text, build):
         problems.append("crashed")
     if _field("junit", last) != "ok":
         problems.append(f"junit={_field('junit', last)}")
+    # Director decisions-7 §42.2 H-3: the trace lost the case's first line; nothing read from it is whole.
+    if _field("log_lost", last) == "yes":
+        return False, "not run: log_lost" + (" (" + " ".join(problems) + ")" if problems else "")
     if problems:
         return False, " ".join(problems)
     return _nonutf8_unread(text, build, last)
@@ -349,6 +359,76 @@ def _arrivals(text):
     return True, ""
 
 
+def _stuck_line(text, case):
+    """The case's last oracle line with a verdict and what follows the case and config, or (None, None)."""
+    judged = [ln for ln in _lines(text, f"look case={case} config=both ") if _field("verdict", ln)]
+    if not judged:
+        return None, None
+    return judged[-1], judged[-1][len(f"look case={case} config=both "):]
+
+
+def _stuck_renamed(text):
+    """Director decisions-7 §42.1: (passed, reason). The stuck files under `renamed/` (a folder written and then
+    renamed while EgtKorin watched), judged as §36.2 judges the others: each has a row that is not COMPLETE. From
+    stuck_watched's own oracle line (`apart_verdict=`)."""
+    if any(_field("junit", ln) == "failed" for ln in _lines(text, "look case=stuck_watched config=both ")):
+        return False, "junit failed (instrument.txt)"
+    last, rest = _stuck_line(text, "stuck_watched")
+    if last is None:
+        return False, "not run: no oracle line"
+    if _field("verdict", last) == "not_run":
+        return False, f"not run: {_field('reason', last) or rest}"
+    verdict = _field("apart_verdict", last)
+    if verdict == "green":
+        return True, ""
+    if verdict == "none":
+        return False, "not proven: no stuck file under renamed/ (" + rest + ")"
+    if verdict is None:
+        return False, "not run: no apart_verdict in the oracle line"
+    return False, (f"a stuck file under renamed/ with a COMPLETE row or none: apart_complete="
+                   f"{_field('apart_complete', last)} apart_no_row={_field('apart_no_row', last)} "
+                   f"apart_all={_field('apart_all', last)}")
+
+
+def _stuck_restart(text):
+    """Director decisions-7 §42.1 (P-1): (passed, reason). The rows of stuck_watched's folder dumped by a new EgtKorin
+    process that started and passed again: the oracle's verdict over them (every stuck file has a row that is not
+    COMPLETE), the files under `renamed/` included when any is stuck, and the rows must be another process's."""
+    ok, why = _oracle(text, "stuck_restart", "both")
+    last, _ = _stuck_line(text, "stuck_restart")
+    if not ok:
+        return False, why
+    state = _lines(text, "rt8 look stuck_restart state ")
+    if not state:
+        return False, "not run: no state line (stuck_restart)"
+    if _field("new_process", state[-1]) != "yes":
+        return False, (f"not judged: the rows are not a new process's (new_process={_field('new_process', state[-1])} "
+                       f"pid_before={_field('pid_before', state[-1])} pid_after={_field('pid_after', state[-1])})")
+    if _field("apart_verdict", last) not in ("green", "none"):
+        return False, (f"after the restart, a stuck file under renamed/ with a COMPLETE row or none: apart_complete="
+                       f"{_field('apart_complete', last)} apart_no_row={_field('apart_no_row', last)} "
+                       f"apart_verdict={_field('apart_verdict', last)}")
+    return True, ""
+
+
+def _media_reads(text):
+    """Director decisions-7 §42.2: (passed, reason). The total line of the reads through MediaStore: every path asked
+    has its answer, and at least one was asked. What was read (`match=`) is the fact, not judged."""
+    lines = _lines(text, "rt8 look stuck_watched media_reads=")
+    if not lines:
+        return False, "not run: no media_reads line"
+    last = lines[-1]
+    rest = last[len("rt8 look stuck_watched "):]
+    got, asked = _field("media_reads", last), _field("asked", last)
+    if not (asked and asked.isdigit() and int(asked) > 0):
+        return False, "nothing asked, the fact is still owed: " + rest
+    if got != asked:
+        return False, "a path asked has no answer: " + rest
+    if _field("junit", last) != "ok":
+        return False, "junit failed (instrument.txt): " + rest
+    return True, ""
+
+
 def _diff_all(text, case, config):
     """The last oracle line's differing files, or None (no list, or `over`)."""
     judged = [ln for ln in _lines(text, f"look case={case} config={config} ") if _field("verdict", ln)]
@@ -395,8 +475,11 @@ def judge(text):
         out["t3"] = _t3(text)
     if out["self-look"][0]:
         out["self-look"] = _self_look(text)
+    out["stuck-renamed"] = _stuck_renamed(text)
+    out["stuck-restart"] = _stuck_restart(text)
+    out["media-reads"] = _media_reads(text)
     proven = out["8c"][0]
-    for rid in (*T1_ROWS, *STUCK_ROWS):
+    for rid in (*T1_ROWS, *STUCK_ROWS, *STUCK_MORE_ROWS):
         if out[rid][0] and not proven:
             out[rid] = (False, "oracle unproven on this version: the positive control (8c) did not pass")
     for rid, build in NONUTF8_ROWS.items():

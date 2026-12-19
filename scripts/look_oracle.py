@@ -138,6 +138,13 @@ class Stuck:
     def green(self):
         return bool(self.judged) and not self.bad
 
+    @property
+    def apart_verdict(self):
+        """Director decisions-7 §42.1: the apart files judged the same way; `none` when no stuck file is apart."""
+        if not self.apart:
+            return "none"
+        return "red" if any(status in ("none", "COMPLETE") for status in self.apart.values()) else "green"
+
 
 def stuck_rows(r, row_map, apart=None):
     """Every stuck file of [r] with its row's status; those with a path segment [apart] go apart."""
@@ -161,7 +168,8 @@ def stuck_line(case, config, r, s):
     parts = [
         f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} stuck_judged={len(s.judged)} "
         f"stuck_complete={complete} stuck_no_row={no_row} missing={len(r.missing)}",
-        f"stuck_apart={len(s.apart)} apart_complete={sum(1 for st in s.apart.values() if st == 'COMPLETE')}",
+        f"stuck_apart={len(s.apart)} apart_complete={sum(1 for st in s.apart.values() if st == 'COMPLETE')} "
+        f"apart_no_row={sum(1 for st in s.apart.values() if st == 'none')} apart_verdict={s.apart_verdict}",
         f"verdict={'green' if s.green else 'red'} proven={'yes' if s.judged else 'no'}",
     ]
     if s.judged:
