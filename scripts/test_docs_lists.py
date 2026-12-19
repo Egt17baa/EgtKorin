@@ -104,6 +104,9 @@ EXPECTED_IDS = (
     + ["REN-M%d" % n for n in range(1, 8)] + ["REN-L1", "RAC-M7"]
     # re-review 3 of the final-wave CI lane (rereview-ci-lane-3.md): build.out is not signed
     + ["RCI3-M1"]
+    # closing round (decisions 7 §48, F4 M-6): the R-116 limit and the rows parked in section 10 of the file
+    + ["R-116", "DNH-I1", "DNH-I2"] + ["DNH-M%d" % n for n in range(1, 8)]
+    + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
