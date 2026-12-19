@@ -406,8 +406,6 @@ fi
 # four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
 # logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
-# Review hz I-2: the version, for look_rows.py (the stuck view heals before the listing on 37.x, H-B).
-echo "rt8 look sdk sdk=$sdk release=$release" | tee -a "$look_file"
 # Director decisions-7 §29.2 (review m-8): each case has its own wall-clock budget (case_s, seconds; the instrumented
 # run is cut there, and the script's deadline cuts it shorter). A case cut by it fails its JUnit check, and a case that
 # would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
@@ -421,6 +419,9 @@ declare -A case_s=(
 stuck_dir=""
 stuck_pid=""
 : > "$look_file"
+# Review hz I-2: the version, for look_rows.py (the stuck view heals before the listing on 37.x, H-B). Director
+# decisions-7 §57.3 H2: written after the truncation above, which wiped it on all five versions at c9fcf0d.
+echo "rt8 look sdk sdk=$sdk release=$release" | tee -a "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
 # case_buffers CASE CONFIG WHEN (director decisions-7 §44.5 H-A; facts run 093ad8b, API 34: the main buffer was 64M after
 # the reboot and 2 MiB at the first look case, what reset it not established, and stuck_watched's trace lost its head):
@@ -444,9 +445,11 @@ listing() {
   adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
   adb shell "cd $1 && find '$2' -type f -exec sha256sum {} +" 2>/dev/null | tr -d '\r' > "$3.shas" || true
 }
-# oracle CASE CONFIG DIR ROWS [SUFFIX]: the case's line into look.txt (ROWS=no: the control, no rows compared;
+# oracle CASE CONFIG DIR ROWS [SUFFIX [DUMPED]]: the case's line into look.txt (ROWS=no: the control, no rows compared;
 # ROWS=positive: the positive control, green only when some file's size through the mount differs from the lower file
 # system's). SUFFIX names this run's raw files apart (review h42 m-5: the control's tries, `look-pc-control-try<N>`).
+# DUMPED (director decisions-7 §57.3 H1): how many rows the case said it dumped (dumped_count), kept beside the pulled
+# dump (`<tag>.dumped`, `none` when it said nothing), which complete_empty compares them with.
 oracle() {
   local tag="$out/look-$1-$2${5:+-$5}" rooted=no rows_arg=() said rc=0 uid try
   listing /sdcard "$3" "$tag.fuse"
@@ -484,6 +487,7 @@ oracle() {
     rows_arg=(--expect-stuck --events "$tag.events")
   elif [ "$4" != no ]; then
     adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
+    echo "${6:-none}" > "$tag.dumped"
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
     rows_arg=(--rows "$tag.rows" --events "$tag.events")
     # §36.2: every file proven stuck must have a row that is not COMPLETE; the renamed folder's files are listed apart
@@ -604,6 +608,17 @@ media_reads() {
     "ids=$ids match=$match push=$push app_asked=${app_asked:-none}" \
     "junit=$(clean "$text" && echo ok || echo failed) read_failed=$read_failed control=$cverdict" | tee -a "$look_file"
 }
+# dumped_count TEXT TRACE (director decisions-7 §57.3 H1): how many rows the case said it dumped (`rt8 look rows_dumped
+# rows=N`, LookOracleTest.dumpRows through mark()): the last from the instrumentation's own stream (TEXT), else from the
+# trace; nothing when neither has it.
+dumped_count() {
+  local said
+  said="$({ grep -oE 'rt8 look rows_dumped rows=[0-9]+' <<<"$1" || true; } | tail -n 1)"
+  if [ -z "$said" ] && [ -f "$2" ]; then
+    said="$({ grep -oE 'rt8 look rows_dumped rows=[0-9]+' "$2" || true; } | tail -n 1)"
+  fi
+  echo "${said##*=}"
+}
 # outcome CASE TEXT TRACE (review h42 I-2): how the case's pass ended, as the test said it through mark()
 # (`rt8 look <case> settled=ok|timeout [periodic=…] …`): from the instrumentation's own stream (TEXT) first, which a
 # log that loses its head cannot lose, else from the trace. Logged as `rt8 look outcome case=CASE by=… …`;
@@ -654,7 +669,7 @@ stuck_restart() {
     echo "look case=stuck_restart config=both verdict=not_run reason=not_ended" | tee -a "$look_file"
     return
   fi
-  oracle stuck_restart both "$1" yes
+  oracle stuck_restart both "$1" yes "" "$(dumped_count "$text" "$trace")"
 }
 # stuck_followups: after stuck_watched, on its folder (kept by look_case): §42.1's second judgement, then the reads
 # through MediaStore (last: what a read through MediaStore does to a stuck file is not known); then the folder goes.
@@ -715,12 +730,14 @@ modify_read_empty() {
 # run shows where EgtKorin's look falls and that the writer waited what it should. Nm-2, the count's edges: a lookup is
 # traced just before it is made, the writer logs `write` just before writing, and the two processes' lines are in
 # logd's order, so a file can be counted in or out wrongly within a few ms of its write; small against the 100 ms
-# around X and 2X and the gate of 60.
+# around X and 2X and the gate of 60. Director decisions-7 §57.3 H5: `modify_read_empty_after_write=` counts apart the
+# empty reads that came after the file's `write` line (a file stuck, the harm), from those inside the window (the
+# reopen's truncation read as 0 bytes before the write: true, no harm by themselves).
 save_as_window() {
-  local said hit files mre bypause gaps
+  local said hit files mre bypause gaps after
   if [ "${2:-no}" = yes ]; then
     echo "rt8 look save_as in_window=unknown files=unknown modify_read_empty=unknown reason=log_lost" \
-      | tee -a "$look_file"
+      "modify_read_empty_after_write=unknown" | tee -a "$look_file"
     return
   fi
   said="$(awk '
@@ -748,7 +765,7 @@ save_as_window() {
       k = key($0)
       if (k in state) {
         if (state[k] == 1) hit[k] = 1
-        if ($0 ~ /rt8 scan modify-read-empty path=/) mre++
+        if ($0 ~ /rt8 scan modify-read-empty path=/) { mre++; if (state[k] == 2) after++ }
       }
     }
     END {
@@ -765,16 +782,16 @@ save_as_window() {
         a = a (i > 1 ? "," : "") p ":" (byp[p] + 0)
         g = g (i > 1 ? "," : "") p ":" (gaps[p] ? int(gap[p] / gaps[p] + 0.5) : "-")
       }
-      printf "%d %d %d %s %s\n", n, files, mre, (a == "" ? "-" : a), (g == "" ? "-" : g)
+      printf "%d %d %d %s %s %d\n", n, files, mre, (a == "" ? "-" : a), (g == "" ? "-" : g), after
     }' "$1")"
-  read -r hit files mre bypause gaps <<<"$said"
+  read -r hit files mre bypause gaps after <<<"$said"
   if [ "${files:-0}" -eq 0 ]; then
     echo "rt8 look save_as in_window=unknown files=0 modify_read_empty=${mre:-0} reason=no_writer_lines" \
-      | tee -a "$look_file"
+      "modify_read_empty_after_write=unknown" | tee -a "$look_file"
     return
   fi
   echo "rt8 look save_as in_window=$hit files=$files modify_read_empty=$mre in_window_by_pause=$bypause" \
-    "gap_ms_by_pause=$gaps" | tee -a "$look_file"
+    "gap_ms_by_pause=$gaps modify_read_empty_after_write=$after" | tee -a "$look_file"
 }
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
@@ -946,7 +963,7 @@ look_case() {
       return
     fi
   fi
-  oracle "$1" "$2" "$dir" yes
+  oracle "$1" "$2" "$dir" yes "" "$(dumped_count "$text" "$trace")"
   # hz fix 2 (Nm-3): the rows of the case's own dump, which save_as's detection red needs (an empty dump is no row).
   if [ "$1" = save_as ]; then
     echo "rt8 look save_as dump_rows=$({ grep -c '^row ' "$out/look-save_as-both.rows" 2>/dev/null || true; } \
@@ -1098,6 +1115,14 @@ observers_fact() {
   fi
 }
 observers_fact
+# nonutf8_pid TRACE TEXT PATTERN KEY (§57.3 H4): the number after KEY in the last line matching PATTERN, from the trace,
+# else from the instrumentation's stream (TEXT); nothing when neither has it.
+nonutf8_pid() {
+  local said
+  said="$({ grep -oE "$3" "$1" || true; } | tail -n 1)"
+  if [ -z "$said" ]; then said="$({ grep -oE "$3" <<<"$2" || true; } | tail -n 1)"; fi
+  { grep -oE "(^| )$4[0-9]+" <<<"$said" || true; } | tail -n 1 | sed "s/.*$4//"
+}
 # nonutf8_probe BUILD (§26.3, §38.2, R-108): LookOracleTest#nonutf8 on the installed build (the not-debuggable one only:
 # the debug build's CheckJNI abort is the platform's, §38.2); EgtKorin's pid before and after, any `JNI DETECTED ERROR`,
 # how many `rt8 rs unread` lines name the folder (`unread=`), the trace's lines for the folder (`rt8 ev`, `deb gone`,
@@ -1107,9 +1132,15 @@ observers_fact
 # (facts run b26a714: on 35 the case ran among 7 050 files another case left and its trace lost its head, so twin-first
 # was not judged there): no case folder may be left before it; the script names its folder and always removes it; the
 # pid and the judged line are also read from the instrumentation's own stream (this build has no `run-as`); a trace
-# without the case's first line is `log_lost=yes`, and the row says so.
+# without the case's first line is `log_lost=yes`, and the row says so. Director decisions-7 §57.3 H4 (run c9fcf0d, 34
+# and 35: the test's cleanup through the mount removed none of the twin-first folder's entries, while root's removal
+# afterwards worked): the case runs twice on its folder. The twin-first run; then its folder removed as root here and
+# what root still sees there judged (a leftover is `verdict=not_run reason=leftover`, and the main run does not start);
+# then the main run, handed the twin-first fields. The pids are compared per run (each run is its own process).
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni left unread by first lost=no started leftover gone
+  local text trace dir pid_before pid_after jni left unread by first lost=no started gone
+  local t0 cleaned fields skip="" pb1 pa1 pb2 pa2
+  t0="$(date +%s)"
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
@@ -1124,20 +1155,46 @@ nonutf8_probe() {
   adb logcat -c || true
   stops=$((stops + 1))
   text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both -e e2eLookDir "$dir" \
-    -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
+    -e e2eLookPhase twin_first -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
+  # §57.3 H4: the twin-first folder removed as root, and judged on what root sees.
+  root_rm "$dir-tw"
+  cleaned="$(as_root "echo \"left=\$(find '/data/media/0/$dir-tw' -mindepth 1 2>/dev/null | wc -l | tr -d ' ')\" \
+    \"dir=\$([ -e '/data/media/0/$dir-tw' ] && echo yes || echo no)\"" | tr -d '\r' | tail -n 1)"
+  case "$cleaned" in left=*) ;; *) cleaned="left=unknown dir=unknown said=$(tr ' ' '_' <<<"${cleaned:-none}")" ;; esac
+  echo "rt8 look nonutf8 twin_first_cleanup by=root $cleaned" | tee -a "$look_file"
+  fields="$({ grep -oE 'rt8 look nonutf8 twin_first_done .*' <<<"$text" || true; } | tail -n 1 | tr -d '\r')"
+  fields="$(tr ' ' '\n' <<<"${fields#*twin_first_done }" | grep -E '^(twin_first|first_triggers|shown_before_first|shown_twin_first)=' \
+    | paste -sd, - || true)"
+  left=$((left - ($(date +%s) - t0)))
+  if [ "$cleaned" != "left=0 dir=no" ]; then
+    skip="leftover $cleaned twin_first=$({ grep -oE 'twin_first=[^,]+' <<<"$fields" || true; } | cut -d= -f2)"
+  elif [ "$left" -lt 120 ]; then
+    skip=budget
+  else
+    stops=$((stops + 1))
+    text="$text
+$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both -e e2eLookDir "$dir" \
+      -e e2eLookPhase main -e e2eLookFirst "${fields:-twin_first=unknown}" -e class "$pkg.files.LookOracleTest#nonutf8" \
+      "$runner" 2>&1 || true)"
+  fi
   case_buffers nonutf8 both after
   printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
   trace="$out/trace-look-nonutf8-$1.txt"
   { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
-  pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
-  if [ -z "$pid_before" ]; then
-    pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' <<<"$text" || true; } | tail -n 1 | sed 's/.*pid=//')"
-  fi
-  # The pid the test logged at its end (facts run ff1f9fd): `am instrument -w` stops the process when it ends («stop …
-  # due to finished inst»), so a pid read after it is always none. A process that died during the test logs no end.
-  pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
-  if [ -z "$pid_after" ]; then
-    pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' <<<"$text" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
+  # Each run's pid at its start and the pid it logged at its end (facts run ff1f9fd: `am instrument -w` stops the
+  # process when it ends, so a pid read after it is always none; a process that died during the run logs no end),
+  # from the trace, else from the instrumentation's stream. The first run whose two differ is the one said; else the
+  # last run's.
+  pb1="$(nonutf8_pid "$trace" "$text" 'rt8 look nonutf8 pid=[0-9]+ .*phase=twin_first' 'pid=')"
+  pa1="$(nonutf8_pid "$trace" "$text" 'rt8 look nonutf8 twin_first_done .*pid_end=[0-9]+' 'pid_end=')"
+  pb2="$(nonutf8_pid "$trace" "$text" 'rt8 look nonutf8 pid=[0-9]+ .*phase=main' 'pid=')"
+  pa2="$(nonutf8_pid "$trace" "$text" 'rt8 look nonutf8 shell=.*pid_end=[0-9]+' 'pid_end=')"
+  if [ -z "$pb1" ] || [ "$pb1" != "$pa1" ] || [ -n "$skip" ]; then
+    pid_before="$pb1"
+    pid_after="$pa1"
+  else
+    pid_before="$pb2"
+    pid_after="$pa2"
   fi
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
   started="$(case_state nonutf8 both "$dir" "$text" "$trace")"
@@ -1175,14 +1232,11 @@ nonutf8_probe() {
     "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
     "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
-    | tr -d '\r')" | tee -a "$look_file"
-  # §44.5 H-D: the twin-first folder's cleanup left an entry, so the test did not start the main phase.
-  leftover="$({ grep -oE 'rt8 look nonutf8 not_run reason=leftover.*' "$trace" || true; } | tail -n 1 | tr -d '\r')"
-  if [ -z "$leftover" ]; then
-    leftover="$({ grep -oE 'rt8 look nonutf8 not_run reason=leftover.*' <<<"$text" || true; } | tail -n 1)"
-  fi
-  if [ -n "$leftover" ]; then
-    echo "look nonutf8 build=$1 verdict=not_run reason=leftover ${leftover#*reason=leftover }" | tee -a "$look_file"
+    | tr -d '\r')" "twin_pid_before=${pb1:-none} twin_pid_after=${pa1:-none}" | tee -a "$look_file"
+  # §44.5 H-D, §57.3 H4: root still sees an entry of the twin-first folder (or the time ran out), so the main run did
+  # not start.
+  if [ -n "$skip" ]; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=$skip" | tee -a "$look_file"
   fi
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
   # The judged line from the instrumentation's stream when the trace does not have it.
@@ -1234,16 +1288,26 @@ fi
 # Director decisions-7 §45.5, the gate on every version: over every rows dump of the run (`look-*.rows`), the COMPLETE
 # rows of size 0 (the director's count on 093ad8b: 0 in 171 290); look_rows.py's row `complete-empty`.
 complete_empty() {
-  local f n=0 rows=0 found=0 all="" p c empty=0 empties=""
+  local f n=0 rows=0 found=0 all="" p c empty=0 empties="" logged unproven=0 unprovens="" lower=0
   for f in "$out"/look-*.rows; do
     [ -e "$f" ] || continue
     n=$((n + 1))
     c="$(grep -c '^row ' "$f" || true)"
     rows=$((rows + c))
-    # Review hz I-3: a dump with no rows (a failed `run-as` pull) is named; look_rows.py reads it as «not run».
+    # Review hz I-3: a dump with no rows is named. Director decisions-7 §57.3 H1: it is no failed pull when the case
+    # said it dumped 0 (the four EICAR cases, whose file was quarantined); every dump is compared with the number its
+    # case logged (`<tag>.dumped`), and one that differs, or has none, is named `unproven`: look_rows.py reads «not run».
     if [ "$c" -eq 0 ]; then
       empty=$((empty + 1))
       empties="${empties:+$empties,}$(basename "$f")"
+      # The cross-check, never the proof (§57.3): the files the lower listing has in that case's folder.
+      if [ -f "${f%.rows}.lower.sizes" ]; then lower=$((lower + $(wc -l < "${f%.rows}.lower.sizes"))); fi
+    fi
+    logged="$(head -n 1 "${f%.rows}.dumped" 2>/dev/null || true)"
+    if ! [[ "$logged" =~ ^[0-9]+$ ]] || [ "$logged" -ne "$c" ]; then
+      [[ "$logged" =~ ^[0-9]+$ ]] || logged=none
+      unproven=$((unproven + 1))
+      unprovens="${unprovens:+$unprovens,}$(basename "$f"):logged=$logged/pulled=$c"
     fi
     while read -r p; do
       found=$((found + 1))
@@ -1252,6 +1316,8 @@ complete_empty() {
   done
   p="rt8 look complete_empty dumps=$n rows=$rows complete_empty=$found empty_dumps=$empty"
   if [ -n "$empties" ]; then p="$p empty_dumps_all=${empties:0:600}"; fi
+  p="$p empty_dumps_lower=$lower unproven_dumps=$unproven"
+  if [ -n "$unprovens" ]; then p="$p unproven_dumps_all=${unprovens:0:600}"; fi
   if [ -n "$all" ]; then p="$p complete_empty_all=${all:0:600}"; fi
   echo "$p" | tee -a "$look_file"
 }

@@ -119,9 +119,10 @@ class MediaReadsRowTest(unittest.TestCase):
         self.assertEqual("fail", r.result)
         self.assertIn("budget", r.reason)
 
-    def test_nothing_asked_is_a_fact_still_owed(self):
+    def test_nothing_asked_is_not_judged(self):
+        # Director decisions-7 §53.3, §57.3 H3: the row is never red; nothing asked is no fact, «not judged».
         r = self.row("rt8 look stuck_watched media_reads=0 asked=0 match=0 reason=no_stuck_list")
-        self.assertEqual("fail", r.result)
+        self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
         self.assertIn("no_stuck_list", r.reason)
 
     def test_no_line_at_all_is_not_run(self):

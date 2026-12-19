@@ -24,7 +24,7 @@ class LostHeadRunTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.look, cls.calls, cls.out = rm.run(
-            env={"FAKE_LOST": "stuck_watched held_empty", "FAKE_TWIN_LEFT": "1"},
+            env={"FAKE_LOST": "stuck_watched held_empty", "FAKE_TWIN_LEFT": "1", "FAKE_COUNT_ROWS": "1"},
             files={"rows-stuck_watched": rm.STUCK_ROWS, "rows-stuck_restart": rm.RESTART_ROWS},
             not_debuggable=True)
         cls.rows = cls.out["rows.txt"]
@@ -79,6 +79,9 @@ class LostHeadRunTest(unittest.TestCase):
         self.assertIn("LookOracleTest row=media-reads result=pass", self.rows)
 
     def test_a_twin_first_leftover_is_not_run_leftover_and_its_folder_goes(self):
+        # §57.3 H4: the leftover is what root still sees once it removed the folder; the main run does not start.
+        self.assertIn("rt8 look nonutf8 twin_first_cleanup by=root left=1 dir=yes", self.look)
+        self.assertEqual(1, sum(1 for c in self.calls if "LookOracleTest#nonutf8" in c))
         self.assertIn("look nonutf8 build=not-debuggable verdict=not_run reason=leftover left=1 dir=yes", self.look)
         self.assertRegex(self.rows, r"LookOracleTest row=nonutf8-nd result=fail .*not run: leftover")
         self.assertIn("rt8 look deleted case=nonutf8 config=both dir=Download/egtkorin-look-nonutf8-7-tw left=no",
@@ -87,10 +90,11 @@ class LostHeadRunTest(unittest.TestCase):
 
     def test_every_dump_is_counted_for_complete_rows_of_size_0(self):
         line = next(ln for ln in self.look.splitlines() if ln.startswith("rt8 look complete_empty "))
+        # §57.3 H1: every dump is proven by its case's count (FAKE_COUNT_ROWS), so the red is the COMPLETE row of size 0.
         self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=1 empty_dumps=\d+ "
-                               r"(empty_dumps_all=\S+ )?complete_empty_all=")
+                               r"(empty_dumps_all=\S+ )?empty_dumps_lower=\d+ unproven_dumps=0 complete_empty_all=")
         self.assertIn(f"look-stuck_restart-both.rows:{D}/f-1.txt", line)
-        self.assertRegex(self.rows, r"LookOracleTest row=complete-empty result=fail ")
+        self.assertRegex(self.rows, r"LookOracleTest row=complete-empty result=fail .*reason=COMPLETE rows of size 0")
         self.assertIn("| complete-empty |", self.out["realtime-matrix.md"])
 
 
@@ -121,13 +125,15 @@ class ControlFailsRunTest(unittest.TestCase):
         self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=0 empty_dumps=\d+")
         dumps = int(re.search(r"complete_empty dumps=(\d+)", line).group(1))
         self.assertEqual(dumps, sum(1 for name in self.out if name.endswith(".rows")))
-        # Review hz I-3: the stand-in dumps no rows for most cases; those dumps are named and the row is not run.
+        # Review hz I-3: the stand-in dumps no rows for most cases; those dumps are named. §57.3 H1: this stand-in's
+        # cases log no count of the rows they dumped, so no dump is proven and the row is not run.
         empty = sorted(name.rsplit("/", 1)[-1] for name, body in self.out.items()
                        if name.endswith(".rows") and not re.search(r"(?m)^row ", body))
         self.assertTrue(empty)
         self.assertIn(f"empty_dumps={len(empty)} ", line + " ")
+        self.assertIn(f" unproven_dumps={dumps} ", line + " ")
         self.assertRegex(self.rows, r"LookOracleTest row=complete-empty result=fail .*reason=not run: rows dumps "
-                                    r"with no rows")
+                                    r"not as many rows as their case logged, or no count")
 
 
 if __name__ == "__main__":
