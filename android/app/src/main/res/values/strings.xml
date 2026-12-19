@@ -343,7 +343,7 @@
     <string name="files_issue_unreadable">The whole file could not be read</string>
     <string name="files_issue_time_limit">The examination took longer than the time allowed and was stopped</string>
     <string name="files_issue_findings_cap">There are so many findings that only the first ones are shown</string>
-    <string name="files_issue_result_limit">The result did not fit whole: it is shown summarised and part of what was analysed may be missing</string>
+    <string name="files_issue_result_limit">The result did not fit whole: it was summarised, and part of the content may not have been checked</string>
     <string name="files_issue_too_large">The file is over 4 GiB and its hash could not be calculated</string>
     <string name="files_issue_analyzer_died">The analyser stopped unexpectedly while examining this file</string>
     <string name="files_issue_analyzer_timeout">The analyser did not answer in time</string>
@@ -401,7 +401,7 @@
     <string name="watch_channel_name">File watch</string>
     <string name="watch_notification_title">File watch</string>
     <string name="watch_notification_text">Examining new files in Downloads</string>
-    <string name="watch_filter_notification_suffix">It also examines new files</string>
+    <string name="watch_filter_notification_suffix">It also examines new files in Downloads</string>
     <string name="files_watch_realtime">Real-time watching of Downloads</string>
     <string name="files_watch_partial">Watching of Downloads incomplete: not every folder is watched in real time</string>
     <plurals name="files_watch_delayed">
@@ -435,7 +435,7 @@
     <string name="files_detail_pending_again">Waiting to be analysed again with the current version of EgtKorin</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Real-time watching of Downloads stopped; the check of Downloads every 15 minutes is still running</string>
-    <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; it will try again.</string>
+    <string name="files_access_unknown">EgtKorin could not read whether it has the “All files access” permission; meanwhile it may not be watching Downloads in real time. It will try again.</string>
     <string name="files_state_unreadable">The state of the file module could not be read; it will try again.</string>
     <string name="files_full_incomplete_too_many">The full scan could not go through everything: there are too many files or folders, or they are nested too deep.</string>
     <string name="files_full_incomplete_unlisted">The full scan could not go through everything: a folder could not be read.</string>
@@ -494,7 +494,7 @@
     <string name="files_detail_list">Hash list of: %1$s</string>
     <string name="files_detail_no_list">No hash list was available.</string>
     <string name="files_detail_reasons">Reasons</string>
-    <string name="files_detail_apk_title">Uninstalled APK: %1$s</string>
+    <string name="files_detail_apk_title">APK not installed: %1$s</string>
     <string name="files_detail_apk_trackers_note">EgtKorin found the code of these SDKs inside the APK. That does not say what data the app would send, or whether it would send any. They do not change the risk level.</string>
     <string name="files_detail_not_seen">What could not be examined</string>
     <string name="files_detail_not_found">This file has no result. It may have been moved or deleted.</string>

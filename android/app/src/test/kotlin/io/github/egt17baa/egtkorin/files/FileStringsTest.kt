@@ -228,19 +228,64 @@ class FileStringsTest {
 
     /**
      * Final wave item 7: `result_limit` is set when the engine only shortened entry paths or left some entries out,
-     * not only when a list is cut. The text says the result was summarised and may miss part of what was analysed,
-     * and it still reads as incomplete.
+     * not only when a list is cut. Lawyer's F4 addendum M-2: what does not fit is left out of the reply, hashes of
+     * entries the app then never compares with its list included (docs/formats.md, «El codificador»), so the text
+     * says that part of the content may not have been checked, not only that what is shown was summarised. «Puede
+     * que» / «may» covers a reply where only a path was shortened.
      */
     @Test
     fun result_limit_says_what_happened() {
         assertEquals(
-            "El resultado no cabía entero: se muestra resumido y puede faltar parte del contenido analizado",
+            "El resultado no cabía entero: se ha resumido y puede que parte del contenido no se haya comprobado",
             all("values-es")["files_issue_result_limit"],
         )
         assertEquals(
-            "The result did not fit whole: it is shown summarised and part of what was analysed may be missing",
+            "The result did not fit whole: it was summarised, and part of the content may not have been checked",
             all("values")["files_issue_result_limit"],
         )
+    }
+
+    /**
+     * Lawyer's F4 addendum M-1: `files_access_unknown` is also the ongoing notification's text, under «Vigilancia de
+     * archivos», so it says that the watch may not be running. The «puede que no vigile» variant: the card's
+     * `accessUnknown` is also set by a failed read of the UI's own access source (`FilesFault.ACCESS`), which does not
+     * stop the coordinator's watchers, and the watchers of a granted access that became unreadable are stopped by a
+     * posted revocation, after the notice may already say so; no test can prove that no watcher runs in every state
+     * the text is shown.
+     */
+    @Test
+    fun access_unknown_says_the_watch_may_not_be_running() {
+        assertEquals(
+            "EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; mientras tanto puede que no " +
+                "vigile Descargas en tiempo real. Se vuelve a intentar.",
+            all("values-es")["files_access_unknown"],
+        )
+        assertEquals(
+            "EgtKorin could not read whether it has the “All files access” permission; meanwhile it may not be " +
+                "watching Downloads in real time. It will try again.",
+            all("values")["files_access_unknown"],
+        )
+    }
+
+    /**
+     * Lawyer's F4 addendum M-4: in English «Uninstalled» reads as «removed after being installed»; the Spanish says
+     * «sin instalar», and `files_reason_apk_no_store` already says «that is not installed».
+     */
+    @Test
+    fun apk_title_says_not_installed() {
+        assertEquals("APK sin instalar: %1\$s", all("values-es")["files_detail_apk_title"])
+        assertEquals("APK not installed: %1\$s", all("values")["files_detail_apk_title"])
+    }
+
+    /**
+     * Legal opinion of 2026-12-12, M7 (carried by the F4 addendum, §7): the filter's notification suffix names the
+     * folder it watches, as `watch_notification_text` does.
+     */
+    @Test
+    fun filter_notification_suffix_names_downloads() {
+        val key = "watch_filter_notification_suffix"
+        assertEquals("También revisa los archivos nuevos de Descargas", all("values-es")[key])
+        assertEquals("It also examines new files in Downloads", all("values")[key])
     }
 
     /** The key of [f]'s text: `files_not_moved_*`, and `files_move_failed_other` for [MoveFailure.OTHER] (§10, A6). */

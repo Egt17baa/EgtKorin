@@ -343,7 +343,7 @@
     <string name="files_issue_unreadable">No se pudo leer todo el archivo</string>
     <string name="files_issue_time_limit">La revisión ha tardado más del tiempo permitido y se ha interrumpido</string>
     <string name="files_issue_findings_cap">Hay tantos hallazgos que solo se muestran los primeros</string>
-    <string name="files_issue_result_limit">El resultado no cabía entero: se muestra resumido y puede faltar parte del contenido analizado</string>
+    <string name="files_issue_result_limit">El resultado no cabía entero: se ha resumido y puede que parte del contenido no se haya comprobado</string>
     <string name="files_issue_too_large">El archivo supera los 4 GiB y no se ha podido calcular su hash</string>
     <string name="files_issue_analyzer_died">El analizador se detuvo de forma inesperada al revisar este archivo</string>
     <string name="files_issue_analyzer_timeout">El analizador no respondió a tiempo</string>
@@ -402,7 +402,7 @@
     <string name="watch_channel_name">Vigilancia de archivos</string>
     <string name="watch_notification_title">Vigilancia de archivos</string>
     <string name="watch_notification_text">Revisando los archivos nuevos de Descargas</string>
-    <string name="watch_filter_notification_suffix">También revisa los archivos nuevos</string>
+    <string name="watch_filter_notification_suffix">También revisa los archivos nuevos de Descargas</string>
     <string name="files_watch_realtime">Vigilancia de Descargas en tiempo real</string>
     <string name="files_watch_partial">Vigilancia de Descargas incompleta: no todas las carpetas se vigilan en tiempo real</string>
     <plurals name="files_watch_delayed">
@@ -438,7 +438,7 @@
     <string name="files_detail_pending_again">Pendiente de analizar de nuevo con la versión actual de EgtKorin</string>
     <!-- Plan 5b Tarea 22 (estado del módulo y escudo). Textos nuevos: pendientes de la revisión legal de la Tarea 29. -->
     <string name="files_watch_stopped_periodic_on_no_cause">Vigilancia de Descargas en tiempo real detenida; la revisión de Descargas cada 15 minutos sigue activa</string>
-    <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; se vuelve a intentar.</string>
+    <string name="files_access_unknown">EgtKorin no pudo leer si tiene el permiso «Acceso a todos los archivos»; mientras tanto puede que no vigile Descargas en tiempo real. Se vuelve a intentar.</string>
     <string name="files_state_unreadable">No se pudo leer el estado del módulo de archivos; se vuelve a intentar.</string>
     <string name="files_full_incomplete_too_many">El análisis completo no ha podido revisarlo todo: hay demasiados archivos o carpetas, o están unas dentro de otras a demasiada profundidad.</string>
     <string name="files_full_incomplete_unlisted">El análisis completo no ha podido revisarlo todo: una carpeta no se pudo leer.</string>
