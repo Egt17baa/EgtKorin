@@ -155,7 +155,8 @@ class StuckRestartTest(unittest.TestCase):
         self.assertIn('case("stuck_restart")', body)
         self.assertIn("graph.periodicFileCheck()", body)
         self.assertLess(body.index("graph.periodicFileCheck()"), body.index("dumpRows(relative)"))
-        self.assertIn("rt8 look stuck_restart pid=", body)
+        # Review h42 I-2: the line now starts with how the pass ended, through mark().
+        self.assertIn("rt8 look stuck_restart settled=", body)
 
 
 if __name__ == "__main__":

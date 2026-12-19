@@ -291,8 +291,15 @@ class FileScanEndToEndTest {
         turnModuleOn()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         E2e.waitUntil("the watch decided", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value != null }
-        val modeBefore = graph.fileWatch.mode.value
         val ownerBefore = graph.fileWatch.owner.value
+        // Review h42 m-1: the mode before is read once «Tiempo real» holds, not inside a recovery's ≤ 3 s PARTIAL
+        // (§42.2 H-8): a watch that never reaches REALTIME fails here, bounded, and cannot pass as «unchanged».
+        if (ownerBefore == WatchOwner.SERVICE) {
+            E2e.waitUntil("the watch reads REALTIME before the crash", MODE_BACK_MS, 250) {
+                graph.fileWatch.mode.value == WatchMode.REALTIME
+            }
+        }
+        val modeBefore = graph.fileWatch.mode.value
         val pid = Process.myPid()
         // Declared before the file exists: the watch itself may hand it to the queue first (once: a FAILED row by
         // analyzer_died is not retried for the same file).

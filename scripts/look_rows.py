@@ -149,7 +149,43 @@ def _control(text, key, case):
     running = _running(text, key)
     if ok and running != "no":
         return False, f"EgtKorin was running (app_running={running or 'unknown'})"
+    if ok and case == "pc":
+        return _pc_two(text)
     return ok, why
+
+
+def _pc_tries(text):
+    """The positive control's oracle lines, each with the `prefix=` its own try's line logged before it (None)."""
+    tries, prefix = [], None
+    for ln in text.splitlines():
+        if ln.startswith("rt8 look pc app_running="):
+            prefix = _field("prefix", ln)
+        elif ln.startswith("look case=pc config=control "):
+            tries.append((ln, prefix))
+    return tries
+
+
+def _two_whole(line, prefix):
+    """Review h42 I-3: (passed, reason): the try's listings compared every file the writer made under two/ (its
+    `files=`), and it made some."""
+    made = re.search(r"(?:^|,)files=(\d+)", prefix or "")
+    compared = _field("two_compared", line)
+    if made and int(made.group(1)) > 0 and compared == made.group(1):
+        return True, ""
+    return False, (f"not established: two/ compared {compared or 'unknown'} of {made.group(1) if made else 'unknown'} "
+                   "(a listing short or without two/)")
+
+
+def _pc_two(text):
+    """Review h42 I-3, m-6: 8c, when only two/'s files proved it (`stuck_two` = `stuck`), needs them all compared; a
+    line that does not say which files proved it proves nothing."""
+    line, prefix = _pc_tries(text)[-1]
+    stuck, two = _field("stuck", line), _field("stuck_two", line)
+    if two is None or _field("two_compared", line) is None:
+        return False, "not judged: the control's line does not say its two/ files (stuck_two=, two_compared=)"
+    if two == stuck:
+        return _two_whole(line, prefix)
+    return True, ""
 
 
 def _frozen(text):
@@ -164,6 +200,12 @@ def _frozen(text):
         if _field("frozen", ln) != "0":
             return False, (f"to the director (§43.6): frozen={_field('frozen', ln)} file(s) with a size through the "
                            f"mount above 0 and below the lower one: {_field('frozen_all', ln)}")
+    # Review h42 I-3: frozen=0 counts only over listings that compared every two-write file, on every try.
+    for ln, prefix in _pc_tries(text):
+        if _field("frozen", ln) is not None:
+            whole, why = _two_whole(ln, prefix)
+            if not whole:
+                return False, why
     tries = [_field("prefix", ln) for ln in _lines(text, "rt8 look pc app_running=")]
     between = [re.search(r"(?:^|,)between=(\d+)", p or "") for p in tries]
     if not any(m and int(m.group(1)) > 0 for m in between):
@@ -388,6 +430,21 @@ def _stuck_line(text, case):
     return judged[-1], judged[-1][len(f"look case={case} config=both "):]
 
 
+def _settled(text, case, periodic=False):
+    """Review h42 I-2: (passed, reason): the case's pass settled (`settled=ok`) before its rows were dumped and, with
+    [periodic], its 15-minute check ran to its end (`periodic=true`); from the script's `rt8 look outcome` line, which
+    it takes from the instrumentation's stream first. Else the rows may be a pass's middle: not judged."""
+    lines = _lines(text, f"rt8 look outcome case={case} ")
+    if not lines:
+        return False, f"not judged: no outcome line ({case}): whether its pass settled is unknown"
+    last = lines[-1]
+    settled, done = _field("settled", last), _field("periodic", last)
+    if settled != "ok" or (periodic and done != "true"):
+        return False, (f"not judged: the rows may be a pass's middle ({case} settled={settled}"
+                       + (f" periodic={done}" if periodic else "") + ")")
+    return True, ""
+
+
 def _stuck_renamed(text):
     """Director decisions-7 §42.1: (passed, reason). The stuck files under `renamed/` (a folder written and then
     renamed while EgtKorin watched), judged as §36.2 judges the others: each has a row that is not COMPLETE. From
@@ -419,6 +476,9 @@ def _stuck_restart(text):
     last, _ = _stuck_line(text, "stuck_restart")
     if not ok:
         return False, why
+    ok, why = _settled(text, "stuck_restart", periodic=True)
+    if not ok:
+        return False, why
     state = _lines(text, "rt8 look stuck_restart state ")
     if not state:
         return False, "not run: no state line (stuck_restart)"
@@ -432,9 +492,17 @@ def _stuck_restart(text):
     return True, ""
 
 
+def _answered(line):
+    """Review h42 I-1: a path's line is an answer only with no error and a cursor (`query_rows=0`, MediaStore has no
+    row, is one)."""
+    return _field("error", line) == "-" and re.fullmatch(r"\d+", _field("query_rows", line) or "") is not None
+
+
 def _media_reads(text):
     """Director decisions-7 §42.2: (passed, reason). The total line of the reads through MediaStore: every path asked
-    has its answer, and at least one was asked. What was read (`match=`) is the fact, not judged."""
+    has its answer, and at least one was asked. What was read (`match=`) is the fact, not judged. Review h42 I-1: a
+    line with an error or no cursor is no answer (the script counts `errors=` and `no_cursor=`, and every path's line
+    is read again here); m-7: the paths reached the app (`push=0`) and it was asked as many (`app_asked=`)."""
     lines = _lines(text, "rt8 look stuck_watched media_reads=")
     if not lines:
         return False, "not run: no media_reads line"
@@ -443,8 +511,25 @@ def _media_reads(text):
     got, asked = _field("media_reads", last), _field("asked", last)
     if not (asked and asked.isdigit() and int(asked) > 0):
         return False, "nothing asked, the fact is still owed: " + rest
+    push = _field("push", last)
+    if push is not None and push != "0":
+        return False, f"the paths' push failed (push={push}): " + rest
+    paths = _lines(text, "rt8 look stuck_watched media_read path=")
+    unanswered = [ln for ln in paths if _field("answer", ln) != "none" and not _answered(ln)]
+    if unanswered:
+        return False, f"unknown: {len(unanswered)} paths with an error or no cursor: " + rest
+    if any(_field("answer", ln) == "none" for ln in paths):
+        return False, "a path asked has no answer: " + rest
+    for key in ("errors", "no_cursor"):
+        if _field(key, last) != "0":
+            return False, (f"unknown: {key}={_field(key, last)}" if _field(key, last) else
+                           f"unknown: no {key}= in the total") + ": " + rest
+    if push is None:
+        return False, "unknown: no push= in the total: " + rest
     if got != asked:
         return False, "a path asked has no answer: " + rest
+    if _field("app_asked", last) != asked:
+        return False, f"the app was asked app_asked={_field('app_asked', last)} of asked={asked}: " + rest
     if _field("junit", last) != "ok":
         return False, "junit failed (instrument.txt): " + rest
     return True, ""
@@ -498,6 +583,9 @@ def judge(text):
     if out["self-look"][0]:
         out["self-look"] = _self_look(text)
     out["stuck-renamed"] = _stuck_renamed(text)
+    for rid in ("stuck-watched", "stuck-renamed"):
+        if out[rid][0]:
+            out[rid] = _settled(text, "stuck_watched")
     out["stuck-restart"] = _stuck_restart(text)
     out["media-reads"] = _media_reads(text)
     proven = out["8c"][0]

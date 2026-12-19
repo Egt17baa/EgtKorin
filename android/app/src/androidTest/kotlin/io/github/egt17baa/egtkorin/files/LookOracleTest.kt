@@ -100,6 +100,12 @@ class LookOracleTest {
     /** Whether [settle] ran in this case: [dumpRows] settles first otherwise. */
     private var settled = false
 
+    /**
+     * Review h42 I-2: how many [settle]s of this case reached their bound with the queue still busy. Rows dumped after
+     * one may be a pass's middle; the stuck cases say it (`settled=`), and the host does not judge them.
+     */
+    private var settleTimeouts = 0
+
     @After
     fun tearDown() {
         try {
@@ -210,6 +216,8 @@ class LookOracleTest {
                 )
                 settle()
             }
+            // Review h42 I-2: whether the rows just dumped were dumped after the pass settled.
+            mark("rt8 look stuck_watched settled=${settledWord()}")
         }
 
     /**
@@ -229,9 +237,16 @@ class LookOracleTest {
             val periodic = runBlocking { graph.periodicFileCheck() }
             settle()
             val rows = dumpRows(relative)
-            log(
-                "rt8 look stuck_restart pid=${android.os.Process.myPid()} periodic=$periodic rows=${rows.size} " +
-                    "complete_empty=${rows.count { it.status == FileStatus.COMPLETE && it.size == 0L }}",
+            // Review h42 I-2: the rows count only when both settles ended idle (`settled=ok`) and the 15-minute check
+            // ran to its end (`periodic=true`); `rescanned=` says how many rows this process wrote (scanned since it
+            // started), for the director. Through mark(): the stream keeps it when the log loses it.
+            val elapsedSinceStart = SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+            val startedAtMs = System.currentTimeMillis() - elapsedSinceStart
+            val rescanned = rows.count { it.scannedAtMs >= startedAtMs }
+            val completeEmpty = rows.count { it.status == FileStatus.COMPLETE && it.size == 0L }
+            mark(
+                "rt8 look stuck_restart settled=${settledWord()} periodic=$periodic rescanned=$rescanned " +
+                    "pid=${android.os.Process.myPid()} rows=${rows.size} complete_empty=$completeEmpty",
             )
         }
 
@@ -1058,7 +1073,9 @@ class LookOracleTest {
 
     /**
      * Until the queue has been idle for [IDLE_MS] (at most [SETTLE_BOUND_MS]); with both triggers off, the 15-minute
-     * check is run here first, twice (the first may list while the last files are still within X).
+     * check is run here first, twice (the first may list while the last files are still within X). Review h42 I-2: a
+     * bound reached is not swallowed: it is counted ([settleTimeouts], said as `settled=` by the stuck cases) and
+     * said through [mark].
      */
     private fun settle() {
         settled = true
@@ -1076,8 +1093,14 @@ class LookOracleTest {
                 if (busy) idleSince = SystemClock.elapsedRealtime()
                 SystemClock.elapsedRealtime() - idleSince >= IDLE_MS
             }
-        }.onFailure { log("rt8 look settle timeout") }
+        }.onFailure {
+            settleTimeouts++
+            mark("rt8 look settle timeout n=$settleTimeouts")
+        }
     }
+
+    /** Review h42 I-2: `ok` when every [settle] of this case ended with the queue idle, else `timeout`. */
+    private fun settledWord() = if (settleTimeouts == 0) "ok" else "timeout"
 
     /** The rows under [relative] and the looker's events into the app's files, for the script (`run-as … cat`). */
     private fun dump(

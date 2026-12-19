@@ -13,8 +13,12 @@ import look_rows as lr  # noqa: E402
 
 GREEN = "files=5000 stuck=0 row_diff=0 missing=0 stuck_modify=0 stuck_no_modify=0 stuck_no_events=0 verdict=green"
 RED = "files=5000 stuck=3 row_diff=3 missing=0 stuck_modify=0 stuck_no_modify=3 stuck_no_events=0 verdict=red"
-PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven frozen=0"
-UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven frozen=0"
+# Review h42 I-3, m-6: the control's line says how many two-write files under two/ both listings compared and how many
+# of its stuck files are two/'s.
+PROVEN = (GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven frozen=0 two_compared=500 "
+          "stuck_two=0")
+UNPROVEN = (GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven frozen=0 "
+            "two_compared=500 stuck_two=0")
 OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
              "after_stop_first={h} fresh=yes")
 NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 twin_first_by=rule log_lost=no "
@@ -54,7 +58,13 @@ def all_green():
     lines.append("rt8 look stuck_restart state started=yes ended=yes pid=911 by=file pid_before=411 pid_after=911 "
                  "new_process=yes")
     lines.append(f"look case=stuck_restart config=both {stuck}")
-    lines.append("rt8 look stuck_watched media_reads=40 asked=40 renamed=3 ids=40 match=40 junit=ok")
+    # Review h42 I-2: how each pass ended, from the instrumentation's stream (mark()).
+    lines.append("rt8 look outcome case=stuck_watched by=stream settled=ok")
+    lines.append("rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true rescanned=7050 pid=911 "
+                 "rows=7050 complete_empty=0")
+    # Review h42 I-1, m-7: answers only with no error and a cursor; the push of the paths and the app's own count.
+    lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
+                 "push=0 app_asked=40 junit=ok")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")

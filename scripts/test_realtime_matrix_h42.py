@@ -43,11 +43,18 @@ def files(d):
     if "-pc-" in d:
         tries = read("pc_stuck", "2").split()
         n = int(tries[min(int(d.rsplit("-", 1)[1]), len(tries)) - 1])
-        two = [(f"{d}/two/p-0.txt", "frozen" if os.environ.get("FAKE_FROZEN") else False)]
+        two = [(f"{d}/two/p-0.txt", "frozen" if os.environ.get("FAKE_FROZEN") else False), (f"{d}/two/p-1.txt", False)]
         return [(f"{d}/f-{i}.txt", i < n) for i in range(3)] + two
     if "stuck_watched" in d:
         return [(f"{d}/f-0.txt", True), (f"{d}/f-1.txt", True), (f"{d}/renamed/f-9.txt", True), (f"{d}/f-2.txt", False)]
     return [(f"{d}/f-0.txt", False)]
+def outcome(case, pid):
+    """Review h42 I-2: how the case's pass ended (FAKE_SETTLE_TIMEOUT: the cases whose settle timed out)."""
+    settled = "timeout" if case in env("FAKE_SETTLE_TIMEOUT") else "ok"
+    if case == "stuck_watched": return f"rt8 look stuck_watched settled={settled}"
+    if case == "stuck_restart":
+        return f"rt8 look stuck_restart settled={settled} periodic=true rescanned=3 pid={pid} rows=4 complete_empty=1"
+    return ""
 def trace():
     case, config, d, pid = last()
     if not case or case in env("FAKE_DEAD"): return
@@ -60,12 +67,15 @@ def trace():
     sys.stdout.write("".join(P.format(s=2) + ln + "\n" for ln in extra.splitlines()))
     if case == "nonutf8":
         print(P.format(s=8) + f"rt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}")
+    if outcome(case, pid): print(P.format(s=8) + outcome(case, pid))
     print(P.format(s=9) + f"rt8 look end case={case}")
 if line == "shell getprop ro.build.version.sdk": print(34)
 elif line == "shell getprop ro.build.version.release": print(14)
 elif line == "shell date +%s":
     import time; print(int(time.time()))
 elif line == "logcat -g": print("main: ring buffer is 64 MiB (60 MiB consumed), max entry is 5120 B")
+elif line == "logcat -b main -G 64M" and os.environ.get("FAKE_REFUSE_64M"): sys.exit(1)
+elif line == "logcat -b main -G 16M" and os.environ.get("FAKE_REFUSE_16M"): sys.exit(1)
 elif line == "root":
     n = bump("roots")
     if str(n) in env("FAKE_ROOT_FAILS"):
@@ -90,7 +100,9 @@ elif "am instrument" in line:
         if case == "nonutf8":
             print(f"\nrt8 look nonutf8 pid={pid} debuggable=false")
             print(f"\nrt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}")
-        print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}\n\nrt8 look end case={case}")
+        print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}")
+        if outcome(case, pid): print("\n" + outcome(case, pid))
+        print(f"\nrt8 look end case={case}")
     print("\nOK (1 test)")
 elif line == f"shell run-as {PKG} cat files/look/case.txt":
     case, config, d, pid = last()
@@ -102,10 +114,19 @@ elif line == f"shell run-as {PKG} cat files/look/rows.txt":
 elif line == f"shell run-as {PKG} cat files/look/media-reads.txt":
     paths = read("media-paths").split()
     if os.environ.get("FAKE_MEDIA_DROP"): paths = paths[:-1]
-    for p in paths:
-        print(f"rt8 look media_read path={p} query_rows=1 id=7 media_size=0 bytes=3 sha={sha('low')} error=-")
+    for i, p in enumerate(paths):
+        if os.environ.get("FAKE_MEDIA_MIX") and i == 0:
+            print(f"rt8 look media_read path={p} query_rows=1 id=7 media_size=0 bytes=none sha=none "
+                  "error=SecurityException:no_access")
+        elif os.environ.get("FAKE_MEDIA_MIX") and i == 1:
+            print(f"rt8 look media_read path={p} query_rows=-1 id=none media_size=none bytes=none sha=none error=-")
+        elif os.environ.get("FAKE_MEDIA_MIX") and i == 2:
+            print(f"rt8 look media_read path={p} query_rows=0 id=none media_size=none bytes=none sha=none error=-")
+        else:
+            print(f"rt8 look media_read path={p} query_rows=1 id=7 media_size=0 bytes=3 sha={sha('low')} error=-")
     print(f"rt8 look media_reads asked={len(paths)}")
 elif line.startswith(f"shell run-as {PKG} sh -c") and "media-paths.txt" in line:
+    if os.environ.get("FAKE_PUSH_FAIL"): print("run-as: package not debuggable"); sys.exit(1)
     (fake / "media-paths").write_text(sys.stdin.read())
 elif "logcat -d -v threadtime" in line and "-b events" not in line and line != "logcat -d -v threadtime -b system":
     trace()
@@ -200,7 +221,9 @@ class WholeRunTest(unittest.TestCase):
                       "started=yes ended=yes pid=", self.look)
         self.assertRegex(self.look, r"rt8 look case_state case=writers .* by=file log_lost=no trace_lines=\d+ "
                                     r"logcat=main:_ring_buffer_is_64_MiB")
-        self.assertIn("logcat buffers at the start on API 34: main: ring buffer is 64 MiB", self.out["instrument.txt"])
+        self.assertIn("logcat buffers at the start on API 34: main=64M main: ring buffer is 64 MiB",
+                      self.out["instrument.txt"])
+        self.assertNotIn("adb logcat -b main -G 16M", self.calls)
         self.assertIn("adb logcat -b main -G 64M", self.calls)
 
     def test_adb_root_is_retried_and_each_try_logged(self):
@@ -250,13 +273,31 @@ class WholeRunTest(unittest.TestCase):
         self.assertEqual(3, len(reads), reads)
         self.assertIn("/renamed/f-9.txt row=FAILED where=renamed query_rows=1 id=7 media_size=0 bytes=3 sha=",
                       reads[0])
-        self.assertTrue(all(ln.endswith(" error=- sha_match=yes") for ln in reads), reads)
-        self.assertIn("rt8 look stuck_watched media_reads=3 asked=3 renamed=1 ids=3 match=3 junit=ok", self.look)
+        self.assertTrue(all(ln.endswith(" error=- sha_match=yes answer=ok") for ln in reads), reads)
+        self.assertIn("rt8 look stuck_watched media_reads=3 asked=3 errors=0 no_cursor=0 renamed=1 ids=3 match=3 "
+                      "push=0 app_asked=3 junit=ok", self.look)
         self.assertIn("LookOracleTest row=media-reads result=pass", self.out["rows.txt"])
         # After the second judgement, and before the folder goes.
         order = [next(i for i, c in enumerate(self.calls) if needle in c) for needle in (
             "#stuck_restart", "#media_reads", "--method delete_tree --arg Download/egtkorin-look-stuck_watched-7")]
         self.assertEqual(sorted(order), order)
+
+    def test_review_h42_i2_each_pass_says_how_it_ended(self):
+        """I-2: the stuck passes' outcome, from the instrumentation's stream, is in look.txt; both settled."""
+        self.assertIn("rt8 look outcome case=stuck_watched by=stream settled=ok", self.look)
+        self.assertRegex(self.look, r"rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true "
+                                    r"rescanned=3 pid=\d+ rows=4 complete_empty=1")
+
+    def test_review_h42_m5_each_try_of_the_control_keeps_its_own_listings(self):
+        for n in (1, 2):
+            for kind in ("fuse.sizes", "fuse.shas", "lower.sizes", "lower.shas", "events"):
+                self.assertIn(f"look-pc-control-try{n}.{kind}", self.out, (n, kind))
+        self.assertNotIn("look-pc-control.fuse.sizes", self.out)
+
+    def test_review_h42_i3_the_control_compared_every_two_write_file(self):
+        pc = [ln for ln in self.look.splitlines() if ln.startswith("look case=pc config=control ")]
+        self.assertTrue(all(" two_compared=2 stuck_two=0" in ln for ln in pc), pc)
+        self.assertIn("LookOracleTest row=frozen-prefix result=pass", self.out["rows.txt"])
 
     def test_the_twin_case_runs_clean_and_reads_its_pid_without_run_as(self):
         """§42.4: no case folder is left before the non-UTF-8 case, so twin-first can be judged on 35."""
@@ -341,7 +382,8 @@ class MissingMediaAnswerTest(unittest.TestCase):
                            files={"rows-stuck_watched": STUCK_ROWS, "rows-stuck_restart": STUCK_ROWS})
         self.assertRegex(look, r"rt8 look stuck_watched media_read path=\S+/f-1.txt row=FAILED where=judged "
                                r"answer=none")
-        self.assertIn("rt8 look stuck_watched media_reads=2 asked=3 renamed=1 ids=2 match=2 junit=ok", look)
+        self.assertIn("rt8 look stuck_watched media_reads=2 asked=3 errors=0 no_cursor=0 renamed=1 ids=2 match=2 "
+                      "push=0 app_asked=2 junit=ok", look)
         self.assertRegex(out["rows.txt"], r"LookOracleTest row=media-reads result=fail .*a path asked has no answer")
         self.assertIn("LookOracleTest row=stuck-restart result=pass", out["rows.txt"])
 
@@ -358,6 +400,60 @@ class ControlStillUnprovenTest(unittest.TestCase):
         for rid in ("8c", "8o", "stuck-watched", "stuck-renamed", "stuck-restart"):
             self.assertRegex(rows, rf"LookOracleTest row={rid} result=fail", rid)
         self.assertRegex(rows, r"row=stuck-restart result=fail .*unproven")
+
+
+class ReviewH42RunTest(unittest.TestCase):
+    """Review h42 I-1, I-2, m-4 on the stand-in: a 64M main buffer refused, stuck_restart's settle timed out, and
+    MediaStore answering one path with an error, one with no cursor and one with no row."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.look, cls.calls, cls.out = run(
+            env={"FAKE_REFUSE_64M": "1", "FAKE_SETTLE_TIMEOUT": "stuck_restart", "FAKE_MEDIA_MIX": "1"},
+            files={"rows-stuck_watched": STUCK_ROWS, "rows-stuck_restart": STUCK_ROWS})
+
+    def test_m4_a_refused_64m_falls_back_to_16m(self):
+        self.assertIn("adb logcat -b main -G 16M", self.calls)
+        self.assertIn("logcat buffers at the start on API 34: main=16M ", self.out["instrument.txt"])
+
+    def test_i2_a_settle_timeout_is_not_judged(self):
+        self.assertIn("rt8 look outcome case=stuck_restart by=stream settled=timeout periodic=true", self.look)
+        self.assertRegex(self.out["rows.txt"], r"LookOracleTest row=stuck-restart result=fail .*not judged.*"
+                                               r"settled=timeout")
+        self.assertIn("LookOracleTest row=stuck-watched result=pass", self.out["rows.txt"])
+
+    def test_i1_only_an_answer_with_no_error_and_a_cursor_counts(self):
+        reads = [ln for ln in self.look.splitlines() if ln.startswith("rt8 look stuck_watched media_read path=")]
+        self.assertTrue(reads[0].endswith(" answer=error"), reads[0])
+        self.assertTrue(reads[1].endswith(" answer=no_cursor"), reads[1])
+        self.assertTrue(reads[2].endswith(" answer=ok"), reads[2])
+        self.assertIn("rt8 look stuck_watched media_reads=1 asked=3 errors=1 no_cursor=1 ", self.look)
+        self.assertRegex(self.out["rows.txt"], r"LookOracleTest row=media-reads result=fail .*unknown: 2 paths with "
+                                               r"an error or no cursor")
+
+
+class ReviewH42PushTest(unittest.TestCase):
+    """Review h42 m-7 and I-2: the paths' push fails; stuck_restart's stream is lost (its outcome from the trace); no
+    main buffer size is accepted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.look, cls.calls, cls.out = run(
+            env={"FAKE_PUSH_FAIL": "1", "FAKE_NO_STREAM": "stuck_restart", "FAKE_REFUSE_64M": "1",
+                 "FAKE_REFUSE_16M": "1"},
+            files={"rows-stuck_watched": STUCK_ROWS, "rows-stuck_restart": STUCK_ROWS})
+
+    def test_m7_a_failed_push_is_logged_and_red(self):
+        self.assertRegex(self.look, r"rt8 look stuck_watched media_reads=0 asked=3 .* push=1 app_asked=0 ")
+        self.assertRegex(self.out["rows.txt"], r"LookOracleTest row=media-reads result=fail .*push failed \(push=1\)")
+
+    def test_i2_the_outcome_comes_from_the_trace_when_the_stream_lacks_it(self):
+        self.assertIn("rt8 look outcome case=stuck_restart by=trace settled=ok periodic=true", self.look)
+        self.assertIn("LookOracleTest row=stuck-restart result=pass", self.out["rows.txt"])
+
+    def test_m4_neither_size_held(self):
+        self.assertIn("adb logcat -b main -G 16M", self.calls)
+        self.assertIn("logcat buffers at the start on API 34: main=default ", self.out["instrument.txt"])
 
 
 if __name__ == "__main__":

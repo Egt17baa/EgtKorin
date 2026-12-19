@@ -441,6 +441,11 @@ class RealtimeMatrixTest {
         row(11, "messaging_folders", ROW_BOUND_MS) {
             val folders = MESSAGING.map { prepareFolder(it) }
             startWatch()
+            // Director decisions-7 §42.2 H-9 (facts run b26a714, 34 and 35): a recovery that defers a folder changed
+            // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
+            // back, bounded, as in row 7. Review h42 m-8: the coverage is read after it, while the watch reads
+            // REALTIME, as its message says.
+            awaitClaim(true, ROW_BOUND_MS, null)
             val coverage = graph.fileWatch.coverage.value
             val unwatched = folders.filter { it !in coverage.watched || !InotifyProbe.watching(it) }
             assertTrue(
@@ -448,10 +453,6 @@ class RealtimeMatrixTest {
                     "watched while the watch reads REALTIME: $unwatched",
                 unwatched.isEmpty(),
             )
-            // Director decisions-7 §42.2 H-9 (facts run b26a714, 34 and 35): a recovery that defers a folder changed
-            // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
-            // back, bounded, as in row 7.
-            awaitClaim(true, ROW_BOUND_MS, null)
             arrive { folders.map { writeMessaging(File(it, "${unique(11)}.com")) } }
         }
 
