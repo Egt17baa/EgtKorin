@@ -525,7 +525,8 @@ look_case() {
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
   { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
   observer_started "$1" "$2" "$trace"
-  arrivals "$1" "$2" "$trace"
+  # isdir is no case of the watch (a test FileObserver in the app's own folder, no `rt8 look case=` line): no count.
+  [ "$1" = isdir ] || arrivals "$1" "$2" "$trace"
   if [ "$1" = held_empty ]; then held_empty_looks "$trace"; fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"

@@ -1388,6 +1388,9 @@ class ArrivalsRowTest(unittest.TestCase):
             self.assertTrue(line.endswith(f" unexplained_events={events} stored_file={stored}"), (trace, line))
             other = next(ln for ln in look.splitlines() if ln.startswith("rt8 look arrivals case=modify "))
             self.assertIn("unexplained_events=unknown stored_file=unknown", other)
+            # isdir is no case of the watch (a test FileObserver in the app's own folder; it logs no `rt8 look case=`
+            # line): it has no arrivals line, which would read `unknown` and be red for ever.
+            self.assertNotIn("rt8 look arrivals case=isdir ", look)
         r = verdicts(all_green().replace(self.LINE, self.LINE.replace("=0", "=unknown")))["arrivals"]
         self.assertEqual("fail", r.result)
         self.assertIn("writers/both", r.reason)
@@ -1399,7 +1402,7 @@ class ArrivalsRowTest(unittest.TestCase):
         probe = probe[:probe.index("\n}\n")]
         self.assertNotIn("arrivals ", probe)
         case = script[script.index("\nlook_case() {"):]
-        self.assertIn('\n  arrivals "$1" "$2" "$trace"\n', case[:case.index("\n}\n")])
+        self.assertIn('\n  [ "$1" = isdir ] || arrivals "$1" "$2" "$trace"\n', case[:case.index("\n}\n")])
 
 
 class FreshRowsTest(unittest.TestCase):
