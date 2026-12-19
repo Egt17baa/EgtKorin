@@ -5,6 +5,9 @@ package io.github.egt17baa.egtkorin.ui.files
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -58,5 +61,37 @@ class FilesCardFullScanTest {
     fun a_weekly_pass_overdue_hides_the_word() {
         val old = FILES_NOW.wallMs - 9 * 86_400_000L
         assertEquals(0, noMatchWords(current.copy(lastFullDoneMs = old, lastCompleteFullMs = old)))
+    }
+
+    /**
+     * Decisions-7 §43.3 (I-3): while files read empty are stored, the card never adds the bare «Sin coincidencias»:
+     * it says what the word covers and how many files were read empty. With none stored, the bare word is back.
+     */
+    @Test
+    fun files_read_empty_turn_the_bare_word_into_the_line_that_counts_them() {
+        var files by mutableStateOf(current.copy(readEmpty = 2))
+        rule.setContent {
+            AuroraTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FilesModuleCard(FilesTabState(files), FilesTabActions())
+                }
+            }
+        }
+
+        fun exact(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().size
+        assertEquals("the bare word, with two files read empty", 0, exact("Sin coincidencias"))
+        assertEquals(1, exact("Sin coincidencias en lo analizado · 2 archivos leídos vacíos"))
+        files = current.copy(readEmpty = 1)
+        rule.waitForIdle()
+        assertEquals("the bare word, with one file read empty", 0, exact("Sin coincidencias"))
+        assertEquals(1, exact("Sin coincidencias en lo analizado · 1 archivo leído vacío"))
+        files = current
+        rule.waitForIdle()
+        assertEquals("no file read empty: the bare word", 1, exact("Sin coincidencias"))
+        assertEquals(0, rule.onAllNodesWithText("en lo analizado", substring = true).fetchSemanticsNodes().size)
+        // The line is the bare word's: where the word is not shown, neither is the line.
+        files = current.copy(readEmpty = 2, lastCompleteFullVersion = 0)
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithText("Sin coincidencias", substring = true).fetchSemanticsNodes().size)
     }
 }

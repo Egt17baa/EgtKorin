@@ -462,6 +462,10 @@
     <string name="files_full_waiting">A full scan is pending; Android will run it when it can.</string>
     <string name="files_full_last">Last full scan: %1$s, %2$d files examined.</string>
     <string name="files_full_last_found">It found %1$d files to look at.</string>
+    <plurals name="files_full_no_match_read_empty">
+        <item quantity="one">No matches in what was analysed · %1$d file read as empty</item>
+        <item quantity="other">No matches in what was analysed · %1$d files read as empty</item>
+    </plurals>
     <string name="files_full_offer">Do you want to run a full scan now? Until one finishes, the module does not count as protecting.</string>
     <string name="files_full_offer_later">Later</string>
     <string name="files_analyzer_unstable">The file analyzer stopped several times in a row. Files keep being checked against the hash list, but their content may not be examined.</string>

@@ -118,6 +118,11 @@ data class FilesModuleState(
      * listed and counted in [partial], never in [noMatch].
      */
     val partialFailures: Int = 0,
+    /**
+     * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty], decisions-7 §43.3). While
+     * there is one, the card never adds the bare «Sin coincidencias» ([fullNoMatchBare]).
+     */
+    val readEmpty: Int = 0,
     /** Rows with no match and a complete analysis: only counted, never listed. */
     val noMatch: Int = 0,
     /** Folders under the watched ones left to the 15-minute check (over the 64 folders a watch may hold). */
@@ -294,6 +299,12 @@ data class FilesModuleState(
         get() =
             protects && !fullIncomplete && (lastFullFound ?: 0) == 0 && analyzerVersion != null &&
                 lastCompleteFullVersion == analyzerVersion
+
+    /**
+     * Decisions-7 §43.3 (I-3): [fullNoMatchShown] with no file read empty stored. Only then is the word bare;
+     * with one stored the card says what the word covers and counts them.
+     */
+    val fullNoMatchBare: Boolean get() = fullNoMatchShown && readEmpty == 0
 }
 
 /**
@@ -643,6 +654,7 @@ private fun stored(
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE },
             partialFailures =
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
+            readEmpty = rows.count(FileLimits::readEmpty),
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,

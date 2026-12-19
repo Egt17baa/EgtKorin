@@ -465,6 +465,11 @@
     <string name="files_full_waiting">Hay un análisis completo pendiente; Android lo hará cuando pueda.</string>
     <string name="files_full_last">Último análisis completo: %1$s, %2$d archivos examinados.</string>
     <string name="files_full_last_found">Encontró %1$d archivos para revisar.</string>
+    <plurals name="files_full_no_match_read_empty">
+        <item quantity="one">Sin coincidencias en lo analizado · %1$d archivo leído vacío</item>
+        <item quantity="many">Sin coincidencias en lo analizado · %1$d archivos leídos vacíos</item>
+        <item quantity="other">Sin coincidencias en lo analizado · %1$d archivos leídos vacíos</item>
+    </plurals>
     <string name="files_full_offer">¿Quieres hacer ahora un análisis completo? Hasta que termine uno, el módulo no cuenta como protección.</string>
     <string name="files_full_offer_later">Más tarde</string>
     <string name="files_analyzer_unstable">El analizador de archivos se detuvo varias veces seguidas. Los archivos se siguen comparando con la lista de hashes, pero puede que no se examine su contenido.</string>

@@ -275,6 +275,32 @@ class FilesModuleVersionTest {
             assertFalse(seen.last().fullNoMatchShown)
         }
 
+    /**
+     * Decisions-7 §43.3 (I-3): the stored files read empty are counted, and while there is one the last complete
+     * pass does not back the bare word; the word comes back when none is left. A row with another issue too is a
+     * failure, not a file read empty.
+     */
+    @Test
+    fun a_stored_file_read_empty_is_counted_and_takes_the_bare_word_away() =
+        runTest {
+            cursor.value = FILES_CURSOR.copy(lastFound = 0, completeVersion = 1)
+            val seen = follow()
+            assertTrue(seen.last().fullNoMatchBare)
+            val empty = storedRow("/s/Download/e.bin", status = FileStatus.PARTIAL).copy(issues = listOf("read_empty"))
+            rows.value = listOf(empty, empty.copy(path = "/s/Download/f.bin"), storedRow("/s/Download/a.pdf"))
+            runCurrent()
+            assertEquals(2, seen.last().readEmpty)
+            assertTrue("the pass still found nothing and the module protects", seen.last().fullNoMatchShown)
+            assertFalse("the bare word, with files read empty stored", seen.last().fullNoMatchBare)
+            rows.value = listOf(storedRow("/s/Download/a.pdf"))
+            runCurrent()
+            assertEquals(0, seen.last().readEmpty)
+            assertTrue(seen.last().fullNoMatchBare)
+            rows.value = listOf(empty.copy(issues = listOf("read_empty", "time_limit")))
+            runCurrent()
+            assertEquals("a failure is not a file read empty", 0, seen.last().readEmpty)
+        }
+
     /** Re-review-3 m-3 (mutant N19): volumes that cannot be read count every row; the state stays readable. */
     @Test
     fun volumes_that_cannot_be_read_count_every_row_and_the_state_stays_readable() =

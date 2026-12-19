@@ -143,6 +143,34 @@ class FileStringsTest {
         )
     }
 
+    /**
+     * Decisions-7 §43.3 (I-3): the card's line while files read empty are stored says what «Sin coincidencias»
+     * covers and counts them, in both languages and every quantity.
+     */
+    @Test
+    fun the_cards_line_with_files_read_empty_says_what_the_word_covers() {
+        val spanish = all("values-es")
+        assertEquals(
+            "Sin coincidencias en lo analizado · %1\$d archivo leído vacío",
+            spanish["files_full_no_match_read_empty#one"],
+        )
+        for (quantity in listOf("many", "other")) {
+            assertEquals(
+                "Sin coincidencias en lo analizado · %1\$d archivos leídos vacíos",
+                spanish["files_full_no_match_read_empty#$quantity"],
+            )
+        }
+        val english = all("values")
+        assertEquals(
+            "No matches in what was analysed · %1\$d file read as empty",
+            english["files_full_no_match_read_empty#one"],
+        )
+        assertEquals(
+            "No matches in what was analysed · %1\$d files read as empty",
+            english["files_full_no_match_read_empty#other"],
+        )
+    }
+
     /** Legal opinion 2026-12-11, §10 (A6): a failure EgtKorin cannot name has a text that names no cause. */
     @Test
     fun unknown_move_failure_names_no_cause() {

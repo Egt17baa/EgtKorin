@@ -80,6 +80,14 @@ object FileLimits {
     fun comparedWhole(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
 
     /**
+     * Whether [row] is a read of 0 bytes and nothing else (decisions-7 §42.1, §43.3): no match, not complete, and
+     * [READ_EMPTY] its only issue. With any other code beside it the row is a failure, not a file read empty.
+     */
+    fun readEmpty(row: FileScanResultEntity): Boolean =
+        row.verdict == FileVerdict.NO_MATCH && row.status != FileStatus.COMPLETE &&
+            row.issues.isNotEmpty() && row.issues.all { it == READ_EMPTY }
+
+    /**
      * Whether [row] would back a positive (decisions-7 §17 V1): no match, and an analysis complete or cut only by a
      * format never opened ([comparedWhole]). Such a row backs it only at the current analyzer version; a failure row
      * never does, and neither does a read of 0 bytes ([READ_EMPTY]): nothing unknown backs a positive.
