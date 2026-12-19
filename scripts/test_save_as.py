@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Director decisions-7 §48.4 (M-10), the «Guardar como» pattern: a file created and closed empty, opened later, a
-pause, then written (how many apps, and Clavero, save to `Download`). Pauses 0, 1, 2.9, 3.1, 5.9 and 6.1 s, three
-bursts per version, judged by the lower-layer oracle (size and hash on the lower file system against the mount and
-against EgtKorin's row). A stuck file with EgtKorin on is a PRODUCT red, named so in the row (`red=product`) and in
-the table, to the director. «Not judged» goes by §45.3.
+pause, then written (how many apps, and Clavero, save to `Download`). First writes 0.5, 1, 2.9, 3.1, 5.9 and 6.1 s
+after the empty close (§53.2), three bursts per version, judged by the lower-layer oracle (size and hash on the lower
+file system against the mount and against EgtKorin's row). A stuck file with EgtKorin on is a PRODUCT red, named so in
+the row (`red=product-harm`) and in the table, to the director; §53.1: a row not the lower file's bytes with no stuck
+file is one too (`red=product-detection`). «Not judged» goes by §45.3.
 
 What the judges make of the lines is tested here; the case and the other app's writer run on a device only, so their
 shape is pinned in their source."""
@@ -49,8 +50,8 @@ class SaveAsRowTest(unittest.TestCase):
 
     def test_a_stuck_file_is_a_product_red(self):
         r = row(all_green().replace(ORACLE, STUCK))
-        self.assertEqual(("fail", "product"), (r.result, r.red))
-        self.assertTrue(r.reason.startswith("PRODUCT red"), r.reason)
+        self.assertEqual(("fail", "product-harm"), (r.result, r.red))
+        self.assertTrue(r.reason.startswith("PRODUCT red (harm)"), r.reason)
         self.assertIn("§48.4", r.reason)
         self.assertIn("stuck=2", r.reason)
         self.assertIn("d/b2/s3100-4.txt", r.reason)
@@ -61,16 +62,42 @@ class SaveAsRowTest(unittest.TestCase):
         for b in BURSTS:
             text = text.replace(b + "\n", "")
         text = text.replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
+        text = text.replace("rt8 look save_as in_window=60 ", "rt8 look save_as in_window=0 ")
         r = row(text)
-        self.assertEqual(("fail", "product"), (r.result, r.red))
+        self.assertEqual(("fail", "product-harm"), (r.result, r.red))
 
-    def test_a_row_that_is_not_the_lower_files_is_red_not_product(self):
-        line = ORACLE.replace("row_diff=0", "row_diff=1").replace("verdict=green",
-                                                                  "verdict=red") + " diff_all=d/b1/s2900-3.txt"
+    ROW_DIFF = (ORACLE.replace("row_diff=0", "row_diff=1").replace("verdict=green", "verdict=red")
+                + " diff_all=d/b1/s2900-3.txt")
+
+    def test_a_row_that_is_not_the_lower_files_is_a_product_detection_red(self):
+        """Director decisions-7 §53.1: written, settled, and its row still not the lower file's bytes: EgtKorin
+        missed the write."""
+        r = row(all_green().replace(ORACLE, self.ROW_DIFF))
+        self.assertEqual(("fail", "product-detection"), (r.result, r.red))
+        self.assertTrue(r.reason.startswith("PRODUCT red (detection)"), r.reason)
+        self.assertIn("§53.1", r.reason)
+        self.assertIn("row_diff=1", r.reason)
+
+    def test_a_row_diff_with_the_pass_not_settled_is_not_judged(self):
+        settled = "rt8 look outcome case=save_as by=stream settled=ok watch=caught_up"
+        r = row(all_green().replace(ORACLE, self.ROW_DIFF).replace(settled, settled.replace("settled=ok", "settled=timeout")))
+        self.assertEqual("not_judged", r.result)
+        self.assertIn("settled=timeout", r.reason)
+
+    def test_a_row_diff_over_an_empty_rows_dump_is_not_run(self):
+        empty = "rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0"
+        text = all_green().replace(ORACLE, self.ROW_DIFF).replace(
+            empty, empty.replace("empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-save_as-both.rows"))
+        r = row(text)
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("not run", r.reason)
+        self.assertIn("look-save_as-both.rows", r.reason)
+
+    def test_a_missing_file_is_red_not_product(self):
+        line = ORACLE.replace("missing=0", "missing=1").replace("verdict=green", "verdict=red")
         r = row(all_green().replace(ORACLE, line))
         self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
         self.assertNotIn("PRODUCT", r.reason)
-        self.assertIn("row_diff=1", r.reason)
 
     def test_fewer_than_three_bursts_is_not_run(self):
         r = row(all_green().replace(BURSTS[2] + "\n", ""))
@@ -139,8 +166,8 @@ class SaveAsTableTest(unittest.TestCase):
             head = f"set -euo pipefail; out='{d}'; rows_file='{d}/rows.txt'; junit_file='{d}/j.txt'; sdk=99; release=x\n"
             done = subprocess.run(["bash", "-c", head + table_part], capture_output=True, text=True, check=False)
         rows = {ln.split("|")[1].strip(): ln for ln in done.stdout.splitlines() if ln.startswith("| ")}
-        self.assertIn("| PRODUCT red (decisions-7 §48.4) |", rows["save-as"])
-        self.assertIn("PRODUCT reds, to the director (decisions-7 §48.4): save-as.", done.stdout)
+        self.assertIn("| PRODUCT red: harm (decisions-7 §48.4, §53.1) |", rows["save-as"])
+        self.assertIn("PRODUCT reds, to the director (decisions-7 §48.4, §53.1): save-as.", done.stdout)
         self.assertIn("::error::real-time matrix on API 99: PRODUCT reds", done.stdout)
         self.assertIn("Column NOT green", done.stdout)
         self.assertNotIn("Reds not predicted", done.stdout)
@@ -160,7 +187,9 @@ class SaveAsSourceTest(unittest.TestCase):
     """The case and the other app's writer, which run on a device only."""
 
     def test_the_case_writes_three_bursts_at_the_directors_pauses(self):
-        self.assertRegex(LOOK, r"val SAVE_AS_PAUSES = longArrayOf\(0, 1_000, 2_900, 3_100, 5_900, 6_100\)")
+        # §53.2: the first write's time from the empty close, the reopen 500 ms after it.
+        self.assertRegex(LOOK, r"val SAVE_AS_PAUSES = longArrayOf\(500, 1_000, 2_900, 3_100, 5_900, 6_100\)")
+        self.assertRegex(LOOK, r"const val SAVE_AS_REOPEN_MS = 500L")
         self.assertRegex(LOOK, r"const val SAVE_AS_BURSTS = 3\b")
         body = fun(LOOK, "    fun save_as()")
         self.assertIn('case("save_as")', body)
@@ -170,7 +199,9 @@ class SaveAsSourceTest(unittest.TestCase):
         self.assertIn('putLongArray("pausesMs", SAVE_AS_PAUSES)', body)
         self.assertIn("rt8 look save_as burst=", body)
         self.assertIn("written=", body)
-        self.assertLess(body.rindex("repeat(SAVE_AS_BURSTS)"), body.index("settle()"))
+        self.assertLess(body.rindex("repeat(SAVE_AS_BURSTS)"), body.index("settle(watchCaughtUp = true)"))
+        self.assertLess(body.index("settle(watchCaughtUp = true)"),
+                        body.index('mark("rt8 look save_as settled=${settledWord()} watch=$watchAtSettle")'))
 
     def test_the_writer_creates_empty_then_reopens_pauses_and_writes(self):
         self.assertIn('case "save_as":', WRITER)
@@ -178,7 +209,14 @@ class SaveAsSourceTest(unittest.TestCase):
         empty = body.index("new FileOutputStream(file).close()")
         reopen_wait = body.index("SystemClock.sleep(reopenMs)")
         opened = body.index("(FileOutputStream stream = new FileOutputStream(file))")
-        pause = body.index("SystemClock.sleep(pause)")
+        pause = body.index("SystemClock.sleep(Math.max(0L, pause - reopenMs))")
+        self.assertNotIn("SystemClock.sleep(pause)", body)
+        # §53.2: the writer says each file's reopen and first write, in the trace, for the window count.
+        self.assertLess(opened, body.index('Log.i(TAG, "rt8 save_as reopen path=" + file.getPath())'))
+        self.assertLess(body.index('Log.i(TAG, "rt8 save_as reopen path=" + file.getPath())'), pause)
+        self.assertLess(pause, body.index('Log.i(TAG, "rt8 save_as write path=" + file.getPath())'))
+        self.assertLess(body.index('Log.i(TAG, "rt8 save_as write path=" + file.getPath())'), body.index(
+            "stream.write(content(file, false))"))
         written = body.index("stream.write(content(file, false))")
         self.assertLess(empty, reopen_wait)
         self.assertLess(reopen_wait, opened)

@@ -46,11 +46,20 @@ class ArrivalsWordingTest(unittest.TestCase):
         text = all_green().replace("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0",
                                    "rt8 look arrivals case=writers config=both unexplained_events=unknown "
                                    "stored_file=unknown")
-        r = verdicts(text)["arrivals"]
-        self.assertEqual("fail", r.result)
-        self.assertTrue(r.reason.startswith("not judged"), r.reason)
+        lost = text + "rt8 look trace_parts case=writers config=both judged=no reason=log_lost\n"
+        self.assertEqual("fail", verdicts(text)["arrivals"].result)  # §41 m-B: no whole trace, no evidence of 0
+        r = verdicts(lost)["arrivals"]
+        # Fix round 1 (review M-2): a count lost with the trace's head (H-A) is «not judged» as a result, not a red.
+        self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
         self.assertIn("writers/both", r.reason)
         self.assertNotIn("unexplained arrivals", r.reason)
+
+    def test_a_case_with_no_line_is_still_red(self):
+        text = all_green().replace("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0\n",
+                                   "")
+        r = verdicts(text)["arrivals"]
+        self.assertEqual("fail", r.result)
+        self.assertIn("writers/both no line", r.reason)
 
     def test_a_count_is_still_an_unexplained_arrival(self):
         text = all_green().replace("rt8 look arrivals case=writers config=both unexplained_events=0 stored_file=0",
@@ -64,7 +73,9 @@ class ArrivalsWordingTest(unittest.TestCase):
                                    "rt8 look arrivals case=writers config=both unexplained_events=2 stored_file=0")
         text = text.replace("rt8 look arrivals case=modify config=both unexplained_events=0 stored_file=0",
                             "rt8 look arrivals case=modify config=both unexplained_events=unknown stored_file=unknown")
+        text += "rt8 look trace_parts case=modify config=both judged=no reason=log_lost\n"
         r = verdicts(text)["arrivals"]
+        self.assertEqual("fail", r.result)
         self.assertIn("unexplained arrivals", r.reason)
         self.assertIn("writers/both", r.reason)
         self.assertIn("not judged", r.reason)
@@ -104,6 +115,21 @@ class FrozenHandshakeTest(unittest.TestCase):
         pc = next(ln for ln in all_green().splitlines() if ln.startswith("look case=pc config=control "))
         r = verdicts(all_green().replace(pc, pc.replace(" frozen=0", "")))["frozen-prefix"]
         self.assertEqual("fail", r.result)
+
+    def test_no_prefix_line_at_all_is_not_run_and_red(self):
+        """Fix round 1 (review M-3): no try said its two-write files, so the handshake never ran (§45.2)."""
+        text = all_green().replace(TRY, TRY.split(" prefix=")[0].replace("rt8 look pc app_running=no",
+                                                                          "rt8 look pc app_running=no"))
+        text = "\n".join(ln for ln in text.splitlines() if not ln.startswith("rt8 look pc app_running=")) + "\n"
+        r = verdicts(text)["frozen-prefix"]
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("not run", r.reason)
+
+    def test_a_failed_stat_is_not_between(self):
+        """Fix round 1 (review M-4): an answer with no size (the stat failed, -1) is no stat between the writes."""
+        body = fun(WRITER, "    private static String twoWrites(")
+        self.assertIn("boolean early = asked && size != null && size >= 0L;", body)
+        self.assertLess(body.index("boolean early = asked"), body.index("if (early) between++;"))
 
     def test_400_of_500_is_established(self):
         r = verdicts(all_green().replace(TRY, self.with_between(400)))["frozen-prefix"]
@@ -165,7 +191,7 @@ class CompleteEmptyTest(unittest.TestCase):
     """§45.5: the row kept on every version is the count the director ran on 093ad8b: 0 COMPLETE rows with size 0 in
     every rows dump of the run (`complete-empty`)."""
 
-    LINE = "rt8 look complete_empty dumps=19 rows=171290 complete_empty=0"
+    LINE = "rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0"
 
     def row(self, text):
         return verdicts(text)["complete-empty"]
@@ -180,6 +206,33 @@ class CompleteEmptyTest(unittest.TestCase):
         r = self.row(all_green().replace(self.LINE, bad))
         self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
         self.assertIn("d/f.txt", r.reason)
+
+    def test_no_rows_or_an_empty_dump_is_not_run(self):
+        """Fix round 1 (review I-3): a dump with no rows (a failed run-as pull) is no evidence of 0."""
+        for bad in (self.LINE.replace("rows=171290", "rows=0"),
+                    self.LINE.replace("empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-writers-both.rows"),
+                    self.LINE.replace(" empty_dumps=0", "")):
+            r = self.row(all_green().replace(self.LINE, bad))
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), bad)
+            self.assertIn("not run", r.reason)
+        r = self.row(all_green().replace(self.LINE, self.LINE.replace(
+            "empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-writers-both.rows")))
+        self.assertIn("look-writers-both.rows", r.reason)
+
+    def test_the_script_names_the_empty_dumps(self):
+        import subprocess
+        script = (ROOT / "scripts/realtime_matrix.sh").read_text(encoding="utf-8")
+        body = script[script.index("complete_empty() {"):script.index("\n}\n", script.index("complete_empty() {")) + 3]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "look-a-both.rows").write_text("row COMPLETE 3 " + A + " d/a\nrow COMPLETE 0 - d/z\n",
+                                                      encoding="utf-8")
+            (Path(d) / "look-b-both.rows").write_text("", encoding="utf-8")
+            head = f"set -euo pipefail; out='{d}'; look_file='{d}/look.txt'\n"
+            done = subprocess.run(["bash", "-c", head + body + "complete_empty\n"], capture_output=True, text=True,
+                                  check=False)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("dumps=2 rows=2 complete_empty=1", done.stdout)
+        self.assertIn("empty_dumps=1 empty_dumps_all=look-b-both.rows", done.stdout)
 
     def test_no_dump_or_no_line_is_not_run(self):
         r = self.row(all_green().replace(self.LINE, self.LINE.replace("dumps=19", "dumps=0")))
@@ -224,17 +277,17 @@ class MediaControlTest(unittest.TestCase):
         r = self.row(text)
         self.assertEqual("pass", r.result, r.reason)
 
-    def test_without_a_passing_control_it_is_not_established(self):
+    def test_without_a_passing_control_it_is_not_judged(self):
+        # Director decisions-7 §53.3: never red, never green without the control.
         for control in (CONTROL.replace("control=passed", "control=failed"), ""):
             r = self.row(all_green().replace(CONTROL, control))
-            self.assertEqual("fail", r.result, control)
+            self.assertEqual(("not_judged", "not_judged"), (r.result, r.red), control)
             self.assertIn("not established", r.reason)
-            self.assertNotIn("passed", r.reason.split(":")[0])
 
-    def test_a_failed_read_without_a_control_is_not_established(self):
+    def test_a_failed_read_without_a_control_is_not_judged(self):
         text = all_green().replace(MEDIA, f"{self.READ_FAILED}\n{self.one_failed()}")
         r = self.row(text.replace(CONTROL, CONTROL.replace("control=passed", "control=failed")))
-        self.assertEqual("fail", r.result)
+        self.assertEqual("not_judged", r.result)
         self.assertIn("not established", r.reason)
 
     def test_an_error_before_the_row_was_found_is_still_unknown(self):
@@ -261,8 +314,7 @@ class LostHeadTest(unittest.TestCase):
         text = all_green().replace(held, "rt8 look held_empty looks_before_modify=unknown modify_seen=unknown "
                                          "create_heard=unknown reason=log_lost")
         r = verdicts(text)["held-empty"]
-        self.assertEqual("fail", r.result)
-        self.assertTrue(r.reason.startswith("not judged"), r.reason)
+        self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
         self.assertIn("log_lost", r.reason)
 
 
@@ -273,8 +325,8 @@ class SelfLookLostTest(unittest.TestCase):
     def test_no_shell_read_is_not_judged(self):
         text = all_green() + "rt8 look self_look shell_read=not_judged reason=log_lost\n"
         r = verdicts(text)["self-look"]
-        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
-        self.assertTrue(r.reason.startswith("not judged"), r.reason)
+        self.assertEqual(("not_judged", "not_judged"), (r.result, r.red))
+        self.assertIn("log_lost", r.reason)
 
 
 class TwinFirstFolderTest(unittest.TestCase):

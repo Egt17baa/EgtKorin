@@ -406,6 +406,8 @@ fi
 # four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
 # logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
+# Review hz I-2: the version, for look_rows.py (the stuck view heals before the listing on 37.x, H-B).
+echo "rt8 look sdk sdk=$sdk release=$release" | tee -a "$look_file"
 # Director decisions-7 §29.2 (review m-8): each case has its own wall-clock budget (case_s, seconds; the instrumented
 # run is cut there, and the script's deadline cuts it shorter). A case cut by it fails its JUnit check, and a case that
 # would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
@@ -694,6 +696,51 @@ arrivals() {
   fi
   echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$events stored_file=$stored" | tee -a "$look_file"
 }
+# modify_read_empty TRACE LOST (review hz I-2): stuck_watched's `rt8 scan modify-read-empty` lines, the fact its rows
+# carry where the view healed before the listing (37.x); none from a trace that lost its head.
+modify_read_empty() {
+  if [ "${2:-no}" = yes ]; then
+    echo "rt8 look stuck_watched modify_read_empty=unknown reason=log_lost" | tee -a "$look_file"
+    return
+  fi
+  echo "rt8 look stuck_watched modify_read_empty=$(grep -c 'rt8 scan modify-read-empty' "$1" || true)" \
+    | tee -a "$look_file"
+}
+# save_as_window TRACE LOST (director decisions-7 §53.2): save_as's files whose trace shows an EgtKorin look (`rt8
+# lookup`, `rt8 scan`, `rt8 rs`) between the writer's `rt8 save_as reopen` and `rt8 save_as write` lines for that file
+# (`in_window=`), the files the writer reopened (`files=`), and their `rt8 scan modify-read-empty` lines, a fact. Paths
+# are compared from `/Download/` on (the writer's and EgtKorin's roots may differ). No count without the whole trace or
+# without the writer's lines; look_rows.py's row `save-as` needs at least 60.
+save_as_window() {
+  local said hit files mre
+  if [ "${2:-no}" = yes ]; then
+    echo "rt8 look save_as in_window=unknown files=unknown modify_read_empty=unknown reason=log_lost" \
+      | tee -a "$look_file"
+    return
+  fi
+  said="$(awk '
+    function key(line, p, i) {
+      sub(/\r$/, "", line); p = line; sub(/.* path=/, "", p); i = index(p, "/Download/")
+      return i ? substr(p, i) : p
+    }
+    /rt8 save_as reopen path=/ { k = key($0); if (!(k in state)) files++; state[k] = 1; next }
+    /rt8 save_as write path=/ { k = key($0); if ((k in state) && state[k] == 1) state[k] = 2; next }
+    / rt8 (lookup|scan|rs) .* path=/ {
+      k = key($0)
+      if (k in state) {
+        if (state[k] == 1) hit[k] = 1
+        if ($0 ~ /rt8 scan modify-read-empty path=/) mre++
+      }
+    }
+    END { n = 0; for (k in hit) n++; printf "%d %d %d\n", n, files, mre }' "$1")"
+  read -r hit files mre <<<"$said"
+  if [ "${files:-0}" -eq 0 ]; then
+    echo "rt8 look save_as in_window=unknown files=0 modify_read_empty=${mre:-0} reason=no_writer_lines" \
+      | tee -a "$look_file"
+    return
+  fi
+  echo "rt8 look save_as in_window=$hit files=$files modify_read_empty=$mre" | tee -a "$look_file"
+}
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
 # write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open (the queue's and, §41.2 m-5, the pending paths'
@@ -838,6 +885,11 @@ look_case() {
   [ "$1" = isdir ] || arrivals "$1" "$2" "$trace"
   if [ "$1" = held_empty ]; then held_empty_looks "$trace" "$lost"; fi
   if [ "$1" = stuck_watched ]; then outcome stuck_watched "$text" "$trace"; fi
+  if [ "$1" = stuck_watched ]; then modify_read_empty "$trace" "$lost"; fi
+  if [ "$1" = save_as ]; then
+    outcome save_as "$text" "$trace"
+    save_as_window "$trace" "$lost"
+  fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
   fi
@@ -974,7 +1026,8 @@ if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file
 fi
 # Director decisions-7 §48.4 (M-10): the «Guardar como» pattern (created and closed empty, opened later, a pause, then
 # written; pauses 0, 1, 2.9, 3.1, 5.9 and 6.1 s), three bursts, judged by the lower-layer oracle. A stuck file with
-# EgtKorin on is a product red (look_rows.py's `red=product`), to the director.
+# EgtKorin on is a product red (look_rows.py's `red=product-harm`), and §53.1 a row still not the lower file's bytes
+# with no stuck file another (`red=product-detection`): both to the director. §53.2: a green needs the window hit.
 look_case save_as both
 look_case never_closed both
 # Director decisions-7 §33.1.4: both droppers (wait, then write; append after the scan), no close, each within its bound.
@@ -1141,18 +1194,26 @@ fi
 # Director decisions-7 §45.5, the gate on every version: over every rows dump of the run (`look-*.rows`), the COMPLETE
 # rows of size 0 (the director's count on 093ad8b: 0 in 171 290); look_rows.py's row `complete-empty`.
 complete_empty() {
-  local f n=0 rows=0 found=0 all="" p
+  local f n=0 rows=0 found=0 all="" p c empty=0 empties=""
   for f in "$out"/look-*.rows; do
     [ -e "$f" ] || continue
     n=$((n + 1))
-    rows=$((rows + $(grep -c '^row ' "$f" || true)))
+    c="$(grep -c '^row ' "$f" || true)"
+    rows=$((rows + c))
+    # Review hz I-3: a dump with no rows (a failed `run-as` pull) is named; look_rows.py reads it as «not run».
+    if [ "$c" -eq 0 ]; then
+      empty=$((empty + 1))
+      empties="${empties:+$empties,}$(basename "$f")"
+    fi
     while read -r p; do
       found=$((found + 1))
       all="${all:+$all,}$(basename "$f"):$p"
     done < <({ grep -E '^row COMPLETE 0 ' "$f" || true; } | cut -d' ' -f5-)
   done
-  echo "rt8 look complete_empty dumps=$n rows=$rows complete_empty=$found${all:+ complete_empty_all=${all:0:600}}" \
-    | tee -a "$look_file"
+  p="rt8 look complete_empty dumps=$n rows=$rows complete_empty=$found empty_dumps=$empty"
+  if [ -n "$empties" ]; then p="$p empty_dumps_all=${empties:0:600}"; fi
+  if [ -n "$all" ]; then p="$p complete_empty_all=${all:0:600}"; fi
+  echo "$p" | tee -a "$look_file"
 }
 complete_empty
 # Review I-2: every look case as a row (scripts/look_rows.py reads look.txt as data).
@@ -1241,8 +1302,9 @@ facts=()
 # Director decisions-7 §45.3, §45.5: a row `result=not_judged` (a harness or emulator cause, named in its reason) is
 # neither green nor red: marked, named below for the director to rule, and it does not turn the column red.
 not_judged=()
-# Director decisions-7 §48.4 (M-10): a row `red=product` (a stuck file with EgtKorin on) is a product red, named as such
-# and named below for the director; the column is red.
+# Director decisions-7 §48.4 (M-10), §53.1: a row `red=product-harm` (a stuck file with EgtKorin on) or
+# `red=product-detection` (a missed write) is a product red, named as such and named below for the director; the column
+# is red.
 product=()
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
@@ -1263,8 +1325,11 @@ product=()
       not_judged+=("$n")
     elif [ "$result" != "pass" ]; then
       green=0
-      if [ "$(field red "$line")" = product ]; then
-        red="PRODUCT red (decisions-7 §48.4)"
+      if [ "$(field red "$line")" = product-harm ]; then
+        red="PRODUCT red: harm (decisions-7 §48.4, §53.1)"
+        product+=("$n")
+      elif [ "$(field red "$line")" = product-detection ]; then
+        red="PRODUCT red: detection (decisions-7 §53.1)"
         product+=("$n")
       elif [ "$(field red "$line")" = predicted ]; then
         red="predicted (decisions-7 §29.1)"
@@ -1298,7 +1363,7 @@ product=()
     echo
   fi
   if [ "${#product[@]}" -gt 0 ]; then
-    echo "PRODUCT reds, to the director (decisions-7 §48.4): ${product[*]}."
+    echo "PRODUCT reds, to the director (decisions-7 §48.4, §53.1): ${product[*]}."
     echo
   fi
   if [ "${#facts[@]}" -gt 0 ]; then
@@ -1323,7 +1388,7 @@ if [ "${#unpredicted[@]}" -gt 0 ]; then
   echo "::error::real-time matrix on API $sdk: reds not predicted (decisions-7 §29.1): ${unpredicted[*]}"
 fi
 if [ "${#product[@]}" -gt 0 ]; then
-  echo "::error::real-time matrix on API $sdk: PRODUCT reds, to the director (decisions-7 §48.4): ${product[*]}"
+  echo "::error::real-time matrix on API $sdk: PRODUCT reds, to the director (decisions-7 §48.4, §53.1): ${product[*]}"
 fi
 if [ "${#facts[@]}" -gt 0 ]; then
   echo "::warning::real-time matrix on API $sdk: facts for the director (decisions-7 §30.2): ${facts[*]}"

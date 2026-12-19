@@ -162,8 +162,9 @@ class LookOracleTest {
     /**
      * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern (how many apps, and Clavero, save to `Download`):
      * [SAVE_AS_BURSTS] bursts, each in a folder of its own, of [EACH] files per pause of [SAVE_AS_PAUSES], each
-     * created and closed empty, opened again [SAVE_AS_REOPEN_MS] later, the pause with it open, then written. The
-     * host's lower-layer oracle judges every file; a stuck one with EgtKorin on is a product red, to the director.
+     * created and closed empty, opened again [SAVE_AS_REOPEN_MS] later, then written that pause after the empty close
+     * (§53.2). The host's lower-layer oracle judges every file once the pass settled (and the watch caught up); a
+     * stuck one with EgtKorin on is a product red, to the director (§53.1: so is a row still the empty version's).
      */
     @Test
     fun save_as() =
@@ -181,7 +182,8 @@ class LookOracleTest {
                             "pauses=${SAVE_AS_PAUSES.joinToString(",")} reopen_ms=$SAVE_AS_REOPEN_MS",
                     )
                 }
-                settle()
+                settle(watchCaughtUp = true)
+                mark("rt8 look save_as settled=${settledWord()} watch=$watchAtSettle")
             }
         }
 
@@ -1478,8 +1480,12 @@ class LookOracleTest {
         val EMPTY_PAUSES = longArrayOf(100, LookGate.X_MS + 100)
         val TWO_PART_PAUSES = longArrayOf(LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
 
-        /** §48.4 (M-10): the director's pauses, X - 100 ms and X + 100 ms, 2X - 100 ms and 2X + 100 ms among them. */
-        val SAVE_AS_PAUSES = longArrayOf(0, 1_000, 2_900, 3_100, 5_900, 6_100)
+        /**
+         * §48.4 (M-10), §53.2: when each first write lands after the empty close, X - 100 ms and X + 100 ms,
+         * 2X - 100 ms and 2X + 100 ms among them (the debouncer looks at X and 2X from the close); the first at the
+         * reopen.
+         */
+        val SAVE_AS_PAUSES = longArrayOf(500, 1_000, 2_900, 3_100, 5_900, 6_100)
         const val SAVE_AS_BURSTS = 3
 
         /** How long after the empty file's close the «Guardar como» writer opens it again. */

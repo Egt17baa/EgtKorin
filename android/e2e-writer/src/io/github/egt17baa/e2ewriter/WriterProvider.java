@@ -457,13 +457,15 @@ public final class WriterProvider extends ContentProvider {
                 File target = new File(dir, name);
                 byte[] bytes = content(target, false);
                 int half = bytes.length / 2;
-                boolean early;
+                boolean asked;
                 try (FileOutputStream stream = new FileOutputStream(target)) {
                     stream.write(bytes, 0, half);
-                    early = looker.ask(name, PREFIX_ANSWER_MS);
+                    asked = looker.ask(name, PREFIX_ANSWER_MS);
                     stream.write(bytes, half, bytes.length - half);
                 }
                 Long size = looker.size(name);
+                // Review hz M-4: an answer with no size (the stat failed: -1) is no stat between the writes.
+                boolean early = asked && size != null && size >= 0L;
                 if (size != null) stat++;
                 if (early) between++;
                 if (size != null && size == 0L) zero++;
@@ -663,8 +665,10 @@ public final class WriterProvider extends ContentProvider {
     /**
      * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern: for each pause of [pausesMs] (each at most a
      * minute), [each] writers into [dir] (made first), all at once, one thread each: a file created and closed empty,
-     * [reopenMs] later opened again, the pause with it open, its line of text written, closed
-     * ({@code s<pause>-<i>.txt}). Answers how many were written.
+     * [reopenMs] later opened again, then, with it open, its line of text written [pause] ms after the empty close
+     * (§53.2: at the reopen when the pause is shorter), closed ({@code s<pause>-<i>.txt}). Each file's reopen and first
+     * write are logged ({@code rt8 save_as reopen|write path=}), so the host can count the files EgtKorin looked at in
+     * between. Answers how many were written.
      */
     private static int saveAs(File dir, long[] pausesMs, int each, long reopenMs) throws IOException {
         if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
@@ -683,7 +687,9 @@ public final class WriterProvider extends ContentProvider {
                         new FileOutputStream(file).close();
                         SystemClock.sleep(reopenMs);
                         try (FileOutputStream stream = new FileOutputStream(file)) {
-                            SystemClock.sleep(pause);
+                            Log.i(TAG, "rt8 save_as reopen path=" + file.getPath());
+                            SystemClock.sleep(Math.max(0L, pause - reopenMs));
+                            Log.i(TAG, "rt8 save_as write path=" + file.getPath());
                             stream.write(content(file, false));
                         }
                     } catch (IOException e) {

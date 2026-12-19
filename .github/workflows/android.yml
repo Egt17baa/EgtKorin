@@ -1736,8 +1736,10 @@ jobs:
       # on a fresh boot of the same image with a clean install, so that nothing the smoke test left (its
       # force-realtime flag, its settings and rows) counts. It runs even when the smoke test failed, so the table is always there. scripts/realtime_matrix.sh
       # writes the table (row × pass/fail, ms, the trigger that sees each arrival alone) to the job summary and to
-      # the artifact below, and fails the job unless every row passed: «Tiempo real» is claimed on a version only on
-      # a green column. Row 11 waits for the watch lane's round 3 (§12.3) and is red until it merges.
+      # the artifact below, and fails the job on any red row: «Tiempo real» is claimed on a version only on a green
+      # column. A row «not judged» (decisions-7 §45.3) is neither: it leaves the step green and is named in the table
+      # for the director, so the close table is read row by row, never from the job's status. Row 11 waits for the
+      # watch lane's round 3 (§12.3) and is red until it merges.
       - name: real-time proof matrix (API ${{ matrix.api-level }}, ${{ matrix.target }}, R15)
         id: realtime_matrix
         if: ${{ !cancelled() && steps.apks.outcome == 'success' && steps.e2e_apks.outcome == 'success' }}

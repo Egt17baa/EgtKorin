@@ -40,6 +40,7 @@ HELD_EMPTY = "rt8 look held_empty looks_before_modify=0 modify_seen=yes create_h
 def all_green():
     """A look.txt where every case passed."""
     lines = [
+        "rt8 look sdk sdk=36 release=16",
         "rt8 look t0 app_running=no",
         f"look case=t0 config=control {GREEN.replace('row_diff=0 ', 'row_diff=0 ')}",
         "rt8 look pc app_running=no looked=5000 prefix=files=500,stat=500,between=498,stat_zero=0,stat_first=498",
@@ -57,6 +58,9 @@ def all_green():
     for burst in (1, 2, 3):
         lines.append(f"rt8 look save_as burst={burst} written=120 pauses=0,1000,2900,3100,5900,6100 reopen_ms=500")
     lines.append(f"look case=save_as config=both {GREEN.replace('files=5000', 'files=360')}")
+    # §53.2: the files whose trace shows an EgtKorin look between the reopen and the first write; the pass settled.
+    lines.append("rt8 look save_as in_window=60 files=360 modify_read_empty=0")
+    lines.append("rt8 look outcome case=save_as by=stream settled=ok watch=caught_up")
     # §42.1: §36.2 judged three times (the case folder, `renamed/`, and again by a new process), and the reads
     # through MediaStore asked from inside an app (§42.2).
     stuck = STUCK
@@ -77,7 +81,7 @@ def all_green():
     lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
                  "push=0 app_asked=40 junit=ok read_failed=0 control=passed")
     # §45.5: 0 COMPLETE rows with size 0 in every rows dump of the run.
-    lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0")
+    lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")

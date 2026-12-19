@@ -57,7 +57,8 @@ class LostHeadRunTest(unittest.TestCase):
     def test_only_the_trace_based_parts_read_not_judged(self):
         self.assertIn("rt8 look arrivals case=stuck_watched config=both unexplained_events=unknown "
                       "stored_file=unknown", self.look)
-        self.assertRegex(self.rows, r"LookOracleTest row=arrivals result=fail .*reason=not judged .*stuck_watched/both")
+        self.assertRegex(self.rows, r"LookOracleTest row=arrivals result=not_judged .*reason=not judged: .*"
+                                    r"stuck_watched/both")
         self.assertNotRegex(self.rows, r"row=arrivals .*unexplained arrivals")
         self.assertIn("rt8 look held_empty looks_before_modify=unknown modify_seen=unknown create_heard=unknown "
                       "reason=log_lost", self.look)
@@ -86,7 +87,8 @@ class LostHeadRunTest(unittest.TestCase):
 
     def test_every_dump_is_counted_for_complete_rows_of_size_0(self):
         line = next(ln for ln in self.look.splitlines() if ln.startswith("rt8 look complete_empty "))
-        self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=1 complete_empty_all=")
+        self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=1 empty_dumps=\d+ "
+                               r"(empty_dumps_all=\S+ )?complete_empty_all=")
         self.assertIn(f"look-stuck_restart-both.rows:{D}/f-1.txt", line)
         self.assertRegex(self.rows, r"LookOracleTest row=complete-empty result=fail ")
         self.assertIn("| complete-empty |", self.out["realtime-matrix.md"])
@@ -105,7 +107,8 @@ class ControlFailsRunTest(unittest.TestCase):
     def test_without_a_passing_control_the_row_is_not_established(self):
         self.assertRegex(self.look, r"rt8 look stuck_watched media_control path=\S+/f-2.txt .*error=FileNotFound\S* "
                                     r"sha_match=no control=failed")
-        self.assertRegex(self.rows, r"LookOracleTest row=media-reads result=fail .*reason=not established")
+        self.assertRegex(self.rows, r"LookOracleTest row=media-reads result=not_judged .*reason=not judged: not "
+                                    r"established")
 
     def test_a_read_that_failed_after_the_row_was_found_is_said_apart(self):
         reads = [ln for ln in self.look.splitlines() if ln.startswith("rt8 look stuck_watched media_read path=")]
@@ -113,11 +116,18 @@ class ControlFailsRunTest(unittest.TestCase):
         self.assertIn("rt8 look stuck_watched media_reads=1 asked=3 errors=0 no_cursor=1 ", self.look)
         self.assertRegex(self.look, r"read_failed=1 control=failed")
 
-    def test_no_complete_row_of_size_0_passes(self):
-        self.assertRegex(self.look, r"rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=0(\n|$)")
-        self.assertIn("LookOracleTest row=complete-empty result=pass", self.rows)
-        dumps = int(re.search(r"complete_empty dumps=(\d+)", self.look).group(1))
+    def test_no_complete_row_of_size_0_and_the_empty_dumps_named(self):
+        line = next(ln for ln in self.look.splitlines() if ln.startswith("rt8 look complete_empty "))
+        self.assertRegex(line, r"^rt8 look complete_empty dumps=\d+ rows=\d+ complete_empty=0 empty_dumps=\d+")
+        dumps = int(re.search(r"complete_empty dumps=(\d+)", line).group(1))
         self.assertEqual(dumps, sum(1 for name in self.out if name.endswith(".rows")))
+        # Review hz I-3: the stand-in dumps no rows for most cases; those dumps are named and the row is not run.
+        empty = sorted(name.rsplit("/", 1)[-1] for name, body in self.out.items()
+                       if name.endswith(".rows") and not re.search(r"(?m)^row ", body))
+        self.assertTrue(empty)
+        self.assertIn(f"empty_dumps={len(empty)} ", line + " ")
+        self.assertRegex(self.rows, r"LookOracleTest row=complete-empty result=fail .*reason=not run: rows dumps "
+                                    r"with no rows")
 
 
 if __name__ == "__main__":

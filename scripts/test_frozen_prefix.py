@@ -80,8 +80,10 @@ class RowTest(unittest.TestCase):
         # Director decisions-7 §45.5: «not established» is «not judged», neither red nor green.
         self.assertEqual("not_judged", r.result)
         self.assertIn("not established", r.reason)
+        # Review hz M-3: no prefix= at all, the handshake never ran (§45.2): not run, red.
         r = self.row(all_green().replace(TRY, TRY.split(" prefix=")[0]))
-        self.assertEqual("not_judged", r.result)
+        self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
 
     def test_it_does_not_change_the_positive_controls_own_row(self):
         text = all_green().replace(PC, PC.replace(" frozen=0", " frozen=1") + " frozen_all=d/two/p-7.txt:20/40")
