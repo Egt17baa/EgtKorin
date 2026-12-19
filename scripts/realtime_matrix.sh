@@ -710,9 +710,14 @@ modify_read_empty() {
 # lookup`, `rt8 scan`, `rt8 rs`) between the writer's `rt8 save_as reopen` and `rt8 save_as write` lines for that file
 # (`in_window=`), the files the writer reopened (`files=`), and their `rt8 scan modify-read-empty` lines, a fact. Paths
 # are compared from `/Download/` on (the writer's and EgtKorin's roots may differ). No count without the whole trace or
-# without the writer's lines; look_rows.py's row `save-as` needs at least 60.
+# without the writer's lines; look_rows.py's row `save-as` needs at least 60. hz fix 2 (Nm-1, Nm-4): also per pause
+# (the file name's `s<pause>-`), the files in the window and the mean ms from each reopen line to its write line, so a
+# run shows where EgtKorin's look falls and that the writer waited what it should. Nm-2, the count's edges: a lookup is
+# traced just before it is made, the writer logs `write` just before writing, and the two processes' lines are in
+# logd's order, so a file can be counted in or out wrongly within a few ms of its write; small against the 100 ms
+# around X and 2X and the gate of 60.
 save_as_window() {
-  local said hit files mre
+  local said hit files mre bypause gaps
   if [ "${2:-no}" = yes ]; then
     echo "rt8 look save_as in_window=unknown files=unknown modify_read_empty=unknown reason=log_lost" \
       | tee -a "$look_file"
@@ -723,8 +728,22 @@ save_as_window() {
       sub(/\r$/, "", line); p = line; sub(/.* path=/, "", p); i = index(p, "/Download/")
       return i ? substr(p, i) : p
     }
-    /rt8 save_as reopen path=/ { k = key($0); if (!(k in state)) files++; state[k] = 1; next }
-    /rt8 save_as write path=/ { k = key($0); if ((k in state) && state[k] == 1) state[k] = 2; next }
+    function ms(t, a) { split(t, a, ":"); return (a[1] * 3600 + a[2] * 60 + a[3]) * 1000 }
+    function pause(k, b) {
+      b = k; sub(/.*\//, "", b)
+      if (b !~ /^s[0-9]+-/) return "-"
+      sub(/^s/, "", b); sub(/-.*/, "", b); return b
+    }
+    /rt8 save_as reopen path=/ {
+      k = key($0); if (!(k in state)) files++; state[k] = 1; opened[k] = ms($2)
+      p = pause(k); if (!(p in seen)) { seen[p] = 1; order[++np] = p }
+      next
+    }
+    /rt8 save_as write path=/ {
+      k = key($0)
+      if ((k in state) && state[k] == 1) { state[k] = 2; p = pause(k); gap[p] += ms($2) - opened[k]; gaps[p]++ }
+      next
+    }
     / rt8 (lookup|scan|rs) .* path=/ {
       k = key($0)
       if (k in state) {
@@ -732,14 +751,30 @@ save_as_window() {
         if ($0 ~ /rt8 scan modify-read-empty path=/) mre++
       }
     }
-    END { n = 0; for (k in hit) n++; printf "%d %d %d\n", n, files, mre }' "$1")"
-  read -r hit files mre <<<"$said"
+    END {
+      n = 0
+      for (k in hit) { n++; byp[pause(k)]++ }
+      for (i = 2; i <= np; i++) {
+        v = order[i]; j = i - 1
+        while (j > 0 && order[j] + 0 > v + 0) { order[j + 1] = order[j]; j-- }
+        order[j + 1] = v
+      }
+      a = ""; g = ""
+      for (i = 1; i <= np; i++) {
+        p = order[i]
+        a = a (i > 1 ? "," : "") p ":" (byp[p] + 0)
+        g = g (i > 1 ? "," : "") p ":" (gaps[p] ? int(gap[p] / gaps[p] + 0.5) : "-")
+      }
+      printf "%d %d %d %s %s\n", n, files, mre, (a == "" ? "-" : a), (g == "" ? "-" : g)
+    }' "$1")"
+  read -r hit files mre bypause gaps <<<"$said"
   if [ "${files:-0}" -eq 0 ]; then
     echo "rt8 look save_as in_window=unknown files=0 modify_read_empty=${mre:-0} reason=no_writer_lines" \
       | tee -a "$look_file"
     return
   fi
-  echo "rt8 look save_as in_window=$hit files=$files modify_read_empty=$mre" | tee -a "$look_file"
+  echo "rt8 look save_as in_window=$hit files=$files modify_read_empty=$mre in_window_by_pause=$bypause" \
+    "gap_ms_by_pause=$gaps" | tee -a "$look_file"
 }
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
@@ -912,6 +947,11 @@ look_case() {
     fi
   fi
   oracle "$1" "$2" "$dir" yes
+  # hz fix 2 (Nm-3): the rows of the case's own dump, which save_as's detection red needs (an empty dump is no row).
+  if [ "$1" = save_as ]; then
+    echo "rt8 look save_as dump_rows=$({ grep -c '^row ' "$out/look-save_as-both.rows" 2>/dev/null || true; } \
+      | head -n 1)" | tee -a "$look_file"
+  fi
   if [ "$1" = self_look ] && [ "$lost" = yes ]; then
     echo "rt8 look self_look shell_read=not_judged reason=log_lost" | tee -a "$look_file"
   fi
@@ -1330,6 +1370,9 @@ product=()
         product+=("$n")
       elif [ "$(field red "$line")" = product-detection ]; then
         red="PRODUCT red: detection (decisions-7 §53.1)"
+        product+=("$n")
+      elif [ "$(field red "$line")" = product-harm-or-detection ]; then
+        red="PRODUCT red: harm or detection (decisions-7 §53.1)"
         product+=("$n")
       elif [ "$(field red "$line")" = predicted ]; then
         red="predicted (decisions-7 §29.1)"

@@ -85,13 +85,12 @@ class SaveAsRowTest(unittest.TestCase):
         self.assertIn("settled=timeout", r.reason)
 
     def test_a_row_diff_over_an_empty_rows_dump_is_not_run(self):
-        empty = "rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0"
-        text = all_green().replace(ORACLE, self.ROW_DIFF).replace(
-            empty, empty.replace("empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-save_as-both.rows"))
-        r = row(text)
-        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
-        self.assertIn("not run", r.reason)
-        self.assertIn("look-save_as-both.rows", r.reason)
+        # hz fix 2 (Nm-3): from the case's own dump count, not from a list the script cuts at 600 characters.
+        for dump in ("rt8 look save_as dump_rows=0", "rt8 look save_as dump_rows=", ""):
+            r = row(all_green().replace(ORACLE, self.ROW_DIFF).replace("rt8 look save_as dump_rows=360", dump))
+            self.assertEqual(("fail", "not_predicted"), (r.result, r.red), dump)
+            self.assertIn("not run", r.reason)
+            self.assertIn("rows dump", r.reason)
 
     def test_a_missing_file_is_red_not_product(self):
         line = ORACLE.replace("missing=0", "missing=1").replace("verdict=green", "verdict=red")

@@ -109,6 +109,8 @@ SAVE_AS_BURSTS = 3
 # the pass settled, is a missed write (detection). Both are product reds, to the director.
 PRODUCT_HARM = "product-harm"
 PRODUCT_DETECTION = "product-detection"
+# hz fix 2 (NI-1): with the case's modify-read-empty count unknown, a row_diff may be either: a product red naming both.
+PRODUCT_EITHER = "product-harm-or-detection"
 # §53.2: a green needs the window hit, an EgtKorin look between a file's reopen and its first write, on this many files.
 IN_WINDOW_MIN = 60
 # §45.5: the row kept on every version, the director's count on 093ad8b: 0 COMPLETE rows with size 0 in every dump.
@@ -653,6 +655,8 @@ def _row(text, rid, ok, why):
         return Row(rid, "fail", why, PRODUCT_HARM)
     if not ok and why.startswith("PRODUCT red (detection)"):
         return Row(rid, "fail", why, PRODUCT_DETECTION)
+    if not ok and why.startswith("PRODUCT red (harm or detection)"):
+        return Row(rid, "fail", why, PRODUCT_EITHER)
     return Row(rid, "pass" if ok else "fail", why, "" if ok else _red(text, rid, why))
 
 
@@ -719,20 +723,34 @@ def _save_as(text, proven):
         said = window[-1][len("rt8 look save_as "):] if window else "no in_window line"
         return None, (f"the window was not shown hit: in_window={hit or 'unknown'}, at least {IN_WINDOW_MIN} files "
                       f"with an EgtKorin look between the reopen and the first write needed (§53.2; {said})")
-    return True, ""
+    # hz fix 2 (Nm-1, Nm-4): the count and the reopen-to-write gap per pause, shown on the green row too.
+    return True, window[-1][len("rt8 look save_as "):]
 
 
 def _save_as_detection(text, rest):
-    """§53.1: a row not the lower file's bytes, no file stuck or missing: a missed write, once the evidence is whole."""
-    empty = _lines(text, "rt8 look complete_empty ")
-    listed = (_field("empty_dumps_all", empty[-1]) or "") if empty else ""
-    if "look-save_as-both.rows" in listed.split(","):
-        return False, f"not run: the rows dump is empty (look-save_as-both.rows): {rest}"
+    """§53.1, hz fix 2 (NI-1, Nm-3): a row not the lower file's bytes, no file stuck or missing in the listing. The
+    case's own dump must hold rows, and the pass must have settled. Then the case's `modify_read_empty=N` (EgtKorin read
+    a save_as file empty after its MODIFY) tells the class: N > 0, a file stuck during the case whose view healed before
+    the listing, is harm; a known 0, a missed write, is detection; unknown names both."""
+    dump = _lines(text, "rt8 look save_as dump_rows=")
+    rows = _field("dump_rows", dump[-1]) if dump else None
+    if not (rows and rows.isdigit() and int(rows) > 0):
+        return False, f"not run: the case's rows dump holds no rows (dump_rows={rows or 'none'}): {rest}"
     settled, why = _settled(text, "save_as", watch=True)
     if not settled:
         return None, why.removeprefix("not judged: ") + ": " + rest
-    return False, (f"PRODUCT red (detection): a row that is not a complete analysis of the lower file's bytes, with "
-                   f"no stuck file, after the pass settled (decisions-7 §53.1), to the director: {rest}")
+    window = _lines(text, "rt8 look save_as in_window=")
+    mre = _field("modify_read_empty", window[-1]) if window else None
+    if mre and mre.isdigit() and int(mre) > 0:
+        return False, (f"PRODUCT red (harm): stuck during the case, healed before the listing (modify_read_empty={mre}; "
+                       f"decisions-7 §53.1), to the director: {rest}")
+    if mre == "0":
+        return False, (f"PRODUCT red (detection): a row that is not a complete analysis of the lower file's bytes, "
+                       f"with no stuck file, after the pass settled (decisions-7 §53.1), to the director: {rest}")
+    return False, (f"PRODUCT red (harm or detection): a row not the lower file's bytes after the pass settled, and "
+                   f"whether a file was read empty during the case is unknown (modify_read_empty={mre or 'none'}): "
+                   f"harm if it was stuck and healed, detection if the write was missed (decisions-7 §53.1), to the "
+                   f"director: {rest}")
 
 
 # Review hz I-2 (H-B, §44.4, §45.5): on these versions the view heals before the oracle lists; where 8c proved the

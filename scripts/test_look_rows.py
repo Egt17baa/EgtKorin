@@ -59,7 +59,11 @@ def all_green():
         lines.append(f"rt8 look save_as burst={burst} written=120 pauses=0,1000,2900,3100,5900,6100 reopen_ms=500")
     lines.append(f"look case=save_as config=both {GREEN.replace('files=5000', 'files=360')}")
     # §53.2: the files whose trace shows an EgtKorin look between the reopen and the first write; the pass settled.
-    lines.append("rt8 look save_as in_window=60 files=360 modify_read_empty=0")
+    lines.append("rt8 look save_as in_window=60 files=360 modify_read_empty=0 in_window_by_pause=500:0,1000:0,"
+                 "2900:0,3100:20,5900:20,6100:20 gap_ms_by_pause=500:1,1000:501,2900:2401,3100:2601,5900:5401,"
+                 "6100:5601")
+    # hz fix 2 (Nm-3): the rows the case's own dump holds.
+    lines.append("rt8 look save_as dump_rows=360")
     lines.append("rt8 look outcome case=save_as by=stream settled=ok watch=caught_up")
     # §42.1: §36.2 judged three times (the case folder, `renamed/`, and again by a new process), and the reads
     # through MediaStore asked from inside an app (§42.2).
