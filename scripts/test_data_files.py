@@ -565,7 +565,7 @@ class DomainFiles(unittest.TestCase):
         trackers = self.check(ROOT / "data" / "lists" / "trackers.txt")
         never = self.check(ROOT / "data" / "never-block.txt")
         for required in ("github.com", "api.github.com", "raw.githubusercontent.com", "f-droid.org",
-                         "connectivitycheck.gstatic.com", "wikipedia.org"):
+                         "connectivitycheck.gstatic.com", "wikipedia.org", "api.pwnedpasswords.com"):
             self.assertIn(required, never)
         self.assertFalse(ads & trackers)
         for d in ads | trackers:
