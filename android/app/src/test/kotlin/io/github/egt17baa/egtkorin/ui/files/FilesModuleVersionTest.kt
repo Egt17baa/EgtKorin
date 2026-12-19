@@ -301,6 +301,26 @@ class FilesModuleVersionTest {
             assertEquals("a failure is not a file read empty", 0, seen.last().readEmpty)
         }
 
+    /**
+     * Re-review m-5 of §43: the files read empty of a volume that is away are still stored, so they are counted and
+     * the bare word does not come back over the pass that read them (§43.3: «while rows read empty are stored»).
+     */
+    @Test
+    fun files_read_empty_on_a_card_that_is_away_are_counted_and_keep_the_bare_word_away() =
+        runTest {
+            cursor.value = FILES_CURSOR.copy(lastFound = 0, completeVersion = 1)
+            val seen = follow()
+            val empty =
+                storedRow("$card/Download/.nomedia", status = FileStatus.PARTIAL).copy(issues = listOf("read_empty"))
+            rows.value = listOf(storedRow("$primary/Download/a.pdf"), empty)
+            volumes.value = StorageRootsNow(primary, listOf(primary))
+            runCurrent()
+
+            assertEquals(1, seen.last().readEmpty)
+            assertTrue("the pass still found nothing and the module protects", seen.last().fullNoMatchShown)
+            assertFalse("never the bare word while a file read empty is stored", seen.last().fullNoMatchBare)
+        }
+
     /** Re-review-3 m-3 (mutant N19): volumes that cannot be read count every row; the state stays readable. */
     @Test
     fun volumes_that_cannot_be_read_count_every_row_and_the_state_stays_readable() =

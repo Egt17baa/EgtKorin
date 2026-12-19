@@ -122,8 +122,9 @@ data class FilesModuleState(
      */
     val partialFailures: Int = 0,
     /**
-     * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty], decisions-7 §43.3). While
-     * there is one, the card never adds the bare «Sin coincidencias» ([fullNoMatchBare]).
+     * Stored rows that are a read of 0 bytes and nothing else ([FileLimits.readEmpty], decisions-7 §43.3), those of a
+     * removable volume that is away included (re-review m-5 of §43). While there is one, the card never adds the bare
+     * «Sin coincidencias» ([fullNoMatchBare]).
      */
     val readEmpty: Int = 0,
     /** Rows with no match and a complete analysis: only counted, never listed. */
@@ -657,7 +658,8 @@ private fun stored(
             partial = noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.readEmpty(r) },
             partialFailures =
                 noMatch.count { r -> r.status != FileStatus.COMPLETE && !FileLimits.declaredOnly(r.issues) },
-            readEmpty = rows.count(FileLimits::readEmpty),
+            // Re-review m-5 of §43: every stored one, a volume away too (the card's word, not the module's hold).
+            readEmpty = all.count(FileLimits::readEmpty),
             noMatch = noMatch.count { r -> r.status == FileStatus.COMPLETE },
             positiveVersions = rows.filter(FileLimits::backsPositive).map { r -> r.analyzerVersion }.toSet(),
             quarantine = quarantine,
