@@ -71,13 +71,19 @@ class AndroidSaveAsDocuments(
 /**
  * The «Guardar como» restore of a picked file (spec Plan 5b §5.6), around `Quarantine.restoreTo` (Task 15 M-a):
  *
- * - Before the first byte is written, the document is recorded in a journal (`<journal>/<id>`: its URI, then the
- *   name, synced), so a process that dies while writing never leaves a half-written document looking like a restored
- *   file: [settle] (the first call of a process, and before every restore or delete of the quarantine screen) deletes
- *   the document of every entry whose row is still `HELD` (the restore never committed) and keeps the one of a row
- *   that committed (`DELETING`, or gone). A document it cannot delete is reported ([SaveAsOutcome.leftBehind]).
- * - A restore that returns [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs] deletes its document (reported if it
- *   cannot); [RestoreResult.Restored] and an exception never touch it (the contract of `restoreTo`).
+ * - The picker may return a document that already exists (DocumentsUI's «¿Sobrescribir?»; audit DNH-M3). EgtKorin
+ *   never writes into a document that has content or whose size is unknown (`restoreTo` keeps the file:
+ *   [RestoreResult.Kept.DOCUMENT_NOT_EMPTY]), and never deletes a document this restore did not write into.
+ * - Before the restore starts, the document is recorded in a journal (`<journal>/<id>`: its URI, then the name,
+ *   synced); right before it is opened for writing, the entry is marked written (rewritten with [WRITTEN] first,
+ *   synced). So a process that dies while writing never leaves a half-written document looking like a restored file:
+ *   [settle] (the first call of a process, and before every restore or delete of the quarantine screen) deletes the
+ *   document of every entry marked written whose row is still `HELD` (the restore never committed), keeps the one of
+ *   a row that committed (`DELETING`, or gone), and never touches one that was not marked written. A document it
+ *   cannot delete is reported ([SaveAsOutcome.leftBehind]).
+ * - A restore that wrote into its document and returns [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs] deletes
+ *   it (reported if it cannot); one that did not write leaves it as it was; [RestoreResult.Restored] and an exception
+ *   never touch it (the contract of `restoreTo`).
  *
  * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo`.
  */
@@ -85,7 +91,7 @@ class AndroidSaveAsDocuments(
 class SaveAsRestore(
     private val journal: File,
     private val row: suspend (String) -> QuarantineEntity?,
-    private val restoreTo: suspend (String, Uri) -> RestoreResult,
+    private val restoreTo: suspend (String, Uri, () -> Unit) -> RestoreResult,
     private val documents: SaveAsDocuments,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The document's provider is another app's: its calls run here, with a deadline (review of Task 24, I1). */
@@ -104,35 +110,38 @@ class SaveAsRestore(
         guarded {
             val left = settleLocked().toMutableList()
             if (!SAFE_ID.matches(id)) {
-                // Never a path: the id names a journal entry. Not a quarantine id, so nothing is restored.
-                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
+                // Never a path: the id names a journal entry. Not a quarantine id, so nothing is restored, and the
+                // document, never written, stays as it was.
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), null, left)
             }
             val entry = File(journal, id)
+            val recordedName = nameOf(document).orEmpty()
             val recorded =
                 try {
-                    record(entry, document, nameOf(document).orEmpty())
+                    record(entry, document, recordedName)
                     true
                 } catch (e: IOException) {
                     safeLog("save as: journal not written", e)
                     false
                 }
             if (!recorded) {
-                // Nothing is written that a dead process could leave unrecorded; the empty document goes now.
-                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
+                // Nothing is written that a dead process could leave unrecorded; the document stays as it was.
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null, left)
             }
+            val writing = Writing { record(entry, document, recordedName, written = true) }
             val result =
                 try {
-                    restoreTo(id, document)
+                    restoreTo(id, document, writing::begin)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Left recorded: the next settle decides from the row, as after a dead process.
                     safeLog("save as: restore failed", e)
+                    writing.end()
                     settledOnce = false
                     return@guarded SaveAsOutcome(null, null, left)
                 }
+            val wrote = writing.end()
             val name = nameOf(document)
             when (result) {
                 is RestoreResult.Restored -> {
@@ -140,8 +149,9 @@ class SaveAsRestore(
                 }
 
                 is RestoreResult.Kept, RestoreResult.NeedsSaveAs -> {
-                    // Not the restored file, whatever it holds: it goes (or the user is told it is there).
-                    if (!deleteDocument(document)) left += name.orEmpty()
+                    // Written into, it is not the restored file, whatever it holds: it goes (or the user is told it is
+                    // there). Never written into, it is as it was: it stays (audit DNH-M3).
+                    if (wrote && !deleteDocument(document)) left += name.orEmpty()
                     forget(entry)
                 }
             }
@@ -183,7 +193,7 @@ class SaveAsRestore(
             forget(entry)
             return true
         }
-        val (document, name) = parsed
+        val (document, name, written) = parsed
         return when (row(entry.name)?.state) {
             // Committed: the document read back whole; it is the restored file.
             null, QuarantineState.DELETING -> {
@@ -191,9 +201,10 @@ class SaveAsRestore(
                 true
             }
 
-            // Never committed: whatever is in the document is not the restored file.
+            // Never committed: whatever this restore wrote into the document is not the restored file. A document it
+            // never wrote into is as it was, and stays.
             QuarantineState.HELD -> {
-                if (!deleteDocument(document)) left += name
+                if (written && !deleteDocument(document)) left += name
                 forget(entry)
                 true
             }
@@ -210,11 +221,13 @@ class SaveAsRestore(
         entry: File,
         document: Uri,
         name: String,
+        written: Boolean = false,
     ) {
         if (!journal.isDirectory && !journal.mkdirs()) throw IOException("no journal folder")
         val temp = File(journal, entry.name + TEMP)
+        val text = (if (written) WRITTEN + "\n" else "") + document.toString() + "\n" + name
         FileOutputStream(temp).use { out ->
-            out.write((document.toString() + "\n" + name).toByteArray(Charsets.UTF_8))
+            out.write(text.toByteArray(Charsets.UTF_8))
             out.fd.sync()
         }
         if (!temp.renameTo(entry)) {
@@ -224,13 +237,15 @@ class SaveAsRestore(
     }
 
     /**
-     * An entry's document and name; null for a temp entry (cut before its rename: its text may be cut too, and nothing
-     * was written to the document yet, which the user created empty) or one without a URI.
+     * An entry's document, name and whether it was marked written; null for a temp entry (cut before its rename: its
+     * text may be cut too, and the entry it replaces says what was written) or one without a URI.
      */
-    private fun read(entry: File): Pair<Uri, String>? {
-        val text = if (entry.name.endsWith(TEMP)) "" else entry.readText(Charsets.UTF_8)
+    private fun read(entry: File): Triple<Uri, String, Boolean>? {
+        val all = if (entry.name.endsWith(TEMP)) "" else entry.readText(Charsets.UTF_8)
+        val written = all.startsWith(WRITTEN + "\n")
+        val text = if (written) all.substringAfter('\n') else all
         val uri = text.substringBefore('\n')
-        return if (uri.isEmpty()) null else Uri.parse(uri) to text.substringAfter('\n', "")
+        return if (uri.isEmpty()) null else Triple(Uri.parse(uri), text.substringAfter('\n', ""), written)
     }
 
     private fun forget(entry: File) {
@@ -267,7 +282,35 @@ class SaveAsRestore(
             null
         }
 
+    /**
+     * Whether this restore wrote into its document. [begin] (`restoreTo`'s `beforeWrite`, on the provider call's
+     * thread) marks the journal entry written first, and refuses once [end] has run: a write abandoned past its
+     * deadline can never start after the restore has decided what to do with the document.
+     */
+    private class Writing(
+        private val mark: () -> Unit,
+    ) {
+        private var wrote = false
+        private var ended = false
+
+        @Synchronized
+        fun begin() {
+            if (ended) throw IOException("the restore is over")
+            mark()
+            wrote = true
+        }
+
+        /** Ends it: true if [begin] marked the document written. */
+        @Synchronized
+        fun end(): Boolean {
+            ended = true
+            return wrote
+        }
+    }
+
     private companion object {
+        /** The first line of a journal entry whose document this restore opened for writing. */
+        const val WRITTEN = "written"
         const val CALL_THREADS = 2
         const val CALL_BUDGET_MS = 30_000L
         const val TEMP = ".tmp"

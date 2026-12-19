@@ -7,9 +7,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.data.QuarantineOrigin
 import io.github.egt17baa.egtkorin.data.QuarantineReason
@@ -143,6 +145,122 @@ class SaveAsRestoreTest {
         val uri = Uri.parse("content://downloads/document/saved")
         fs.documentFiles[uri] = File(tmp.root, "saved.apk").apply { writeText("") }
         return uri
+    }
+
+    /**
+     * A document that already has the user's bytes: the picker returned an existing file (DocumentsUI's
+     * «¿Sobrescribir?» in `ACTION_CREATE_DOCUMENT`; audit DNH-M3, blocker B-7).
+     */
+    private fun existing(): Uri {
+        val uri = Uri.parse("content://downloads/document/factura")
+        fs.documentFiles[uri] = File(tmp.root, "factura.pdf").apply { writeText(USER_BYTES) }
+        return uri
+    }
+
+    /** The user's document is there, with exactly its own bytes, and was never deleted. */
+    private fun assertUntouched(document: Uri) {
+        assertTrue("never deleted: ${documents.deleted}", document !in documents.deleted)
+        assertEquals("its bytes unchanged", USER_BYTES, fs.documentFiles.getValue(document).readText())
+    }
+
+    @Test
+    fun an_invalid_id_never_deletes_the_users_document() {
+        val document = existing()
+        val outcome = runBlocking { saveAs().restore("../escape", document) }
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), outcome.result)
+        assertUntouched(document)
+        assertTrue(outcome.leftBehind.isEmpty())
+    }
+
+    @Test
+    fun a_journal_not_written_never_deletes_the_users_document() {
+        heldPicked()
+        // The journal's folder cannot be made: a file has its name.
+        journal.parentFile!!.mkdirs()
+        journal.writeText("")
+        val document = existing()
+
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
+        assertUntouched(document)
+        assertTrue(outcome.leftBehind.isEmpty())
+    }
+
+    @Test
+    fun a_file_no_longer_held_never_deletes_the_users_document() {
+        val document = existing()
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), outcome.result)
+        assertUntouched(document)
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun a_copy_that_no_longer_matches_never_deletes_the_users_document() {
+        heldPicked()
+        File(tmp.root, "nobackup/quarantine/" + dao.rows.value.getValue(ID).storedName).writeText("changed")
+        val document = existing()
+
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.HASH_MISMATCH), outcome.result)
+        assertUntouched(document)
+    }
+
+    @Test
+    fun settle_never_deletes_a_document_the_dead_restore_never_wrote() {
+        heldPicked()
+        val document = existing()
+        // The process dies once the row is claimed: the document is recorded, nothing was written into it.
+        cutter.cutAt = "row RESTORING"
+        cutRestore(document)
+        cutter.disarm()
+        nextProcess()
+
+        val left = runBlocking { saveAs().settle() }
+
+        assertTrue(left.isEmpty())
+        assertUntouched(document)
+        assertEquals(QuarantineState.HELD, dao.rows.value.getValue(ID).state)
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun a_document_with_content_is_refused_and_never_written() {
+        heldPicked()
+        val document = existing()
+
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.DOCUMENT_NOT_EMPTY), outcome.result)
+        assertTrue("never opened for writing", fs.documentWrites.isEmpty())
+        assertUntouched(document)
+        assertTrue(outcome.leftBehind.isEmpty())
+        assertHeld()
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun a_document_of_unknown_size_is_refused_and_never_written() {
+        heldPicked()
+        val document = created()
+        fs.documentSizeUnknown += document
+
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.DOCUMENT_NOT_EMPTY), outcome.result)
+        assertTrue("never opened for writing", fs.documentWrites.isEmpty())
+        assertTrue("never deleted", documents.deleted.isEmpty())
+        assertTrue(fs.documentFiles.getValue(document).exists())
+        assertHeld()
+    }
+
+    /** The file is still held: its row `HELD` and its copy whole in the quarantine. */
+    private fun assertHeld() {
+        val row = dao.rows.value.getValue(ID)
+        assertEquals(QuarantineState.HELD, row.state)
+        assertEquals(CONTENT, File(tmp.root, "nobackup/quarantine/" + row.storedName).readText())
     }
 
     @Test
@@ -283,7 +401,7 @@ class SaveAsRestoreTest {
         val outcome = runBlocking { saveAs().restore("../escape", document) }
         assertEquals(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), outcome.result)
         assertFalse(File(tmp.root, "nobackup/escape").exists())
-        assertEquals(listOf(document), documents.deleted)
+        assertTrue("never written into, so never deleted (audit DNH-M3)", documents.deleted.isEmpty())
     }
 
     @Test
@@ -374,12 +492,31 @@ class SaveAsRestoreTest {
         assertEquals(CONTENT, NoTruncateProvider.target.readText())
     }
 
+    @Test
+    fun the_document_size_is_the_providers_and_unknown_is_null() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Robolectric.setupContentProvider(NoTruncateProvider::class.java, "notruncate")
+        val fs = AndroidQuarantineFs(context.contentResolver)
+        val uri = Uri.parse("content://notruncate/document/1")
+
+        NoTruncateProvider.size = 0L
+        assertEquals(0L, fs.documentSize(uri, CancellationSignal()))
+        NoTruncateProvider.size = 42L
+        assertEquals(42L, fs.documentSize(uri, CancellationSignal()))
+        NoTruncateProvider.size = null
+        assertNull("no size given: unknown", fs.documentSize(uri, CancellationSignal()))
+        NoTruncateProvider.noCursor = true
+        assertNull("no answer: unknown", fs.documentSize(uri, CancellationSignal()))
+        NoTruncateProvider.noCursor = false
+    }
+
     private fun sha(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private companion object {
         const val ID = "123e4567-e89b-12d3-a456-426614174000"
         const val CONTENT = "the held file"
+        const val USER_BYTES = "the user's own invoice"
         const val SAVE_BUDGET_MS = 500L
     }
 
@@ -413,7 +550,10 @@ class NoTruncateProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): Cursor? = null
+    ): Cursor? {
+        if (noCursor) return null
+        return MatrixCursor(arrayOf(OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(size)) }
+    }
 
     override fun getType(uri: Uri): String? = null
 
@@ -438,5 +578,9 @@ class NoTruncateProvider : ContentProvider() {
     companion object {
         lateinit var target: File
         val modes = mutableListOf<String>()
+
+        /** The `OpenableColumns.SIZE` it gives (null: none); [noCursor]: no answer at all. */
+        var size: Long? = 0L
+        var noCursor = false
     }
 }

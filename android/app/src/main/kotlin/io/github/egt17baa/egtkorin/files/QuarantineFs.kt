@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -71,9 +72,20 @@ interface QuarantineFs {
     fun hash(f: File): String?
 
     /**
+     * The size in bytes the provider gives for the «Guardar como» document [uri] (`OpenableColumns.SIZE`); null if it
+     * gives none or cannot be asked. Called before [writeDocument], which is never called unless this is 0 (audit
+     * DNH-M3: the picker may return an existing document). As [writeDocument].
+     */
+    fun documentSize(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Long?
+
+    /**
      * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it and closes it, failing if any of
-     * that fails: a provider may commit only on close. Another app's provider: only ever called through
-     * [BoundedCalls], outside the quarantine's lock, with [signal] cancelled past its deadline.
+     * that fails: a provider may commit only on close. Only for a document [documentSize] gave as empty. Another
+     * app's provider: only ever called through [BoundedCalls], outside the quarantine's lock, with [signal] cancelled
+     * past its deadline.
      */
     fun writeDocument(
         uri: Uri,
@@ -149,6 +161,21 @@ class AndroidQuarantineFs(
 
     override fun hash(f: File): String? = sha256Of(f)
 
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything; then the size is unknown.
+    override fun documentSize(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Long? =
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null, signal)?.use { c ->
+                val i = c.getColumnIndex(OpenableColumns.SIZE)
+                if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
+            }
+        } catch (e: Exception) {
+            safeLog("quarantine: document size unreadable", e)
+            null
+        }
+
     override fun writeDocument(
         uri: Uri,
         from: File,
@@ -173,8 +200,8 @@ class AndroidQuarantineFs(
     /**
      * Opens the «Guardar como» document for writing: `"wt"` (truncate), or `"w"` where the provider does not support
      * `"wt"` (Task 15 M-c; it refuses with `IllegalArgumentException`, `UnsupportedOperationException` or
-     * `FileNotFoundException`). The document was just created empty, and [hashDocument] reads it back whole, so a
-     * provider that does not truncate on `"w"` cannot leave a document taken for the file.
+     * `FileNotFoundException`). The document was given as empty ([documentSize]), and [hashDocument] reads it back
+     * whole, so a provider that does not truncate on `"w"` cannot leave a document taken for the file.
      */
     private fun openForSave(
         uri: Uri,

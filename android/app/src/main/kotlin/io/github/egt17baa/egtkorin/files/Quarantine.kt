@@ -73,6 +73,12 @@ sealed interface RestoreResult {
             /** Not a held file (gone, or busy), or [Quarantine.restoreTo] was asked for a file with a folder. */
             const val NOT_HELD = "not_held"
 
+            /**
+             * The «Guardar como» document already has content, or its size cannot be read (audit DNH-M3): never
+             * written into, never deleted.
+             */
+            const val DOCUMENT_NOT_EMPTY = "document_not_empty"
+
             /** A failure EgtKorin cannot name; its text names no cause. */
             const val OTHER = "other"
         }
@@ -203,14 +209,20 @@ class Quarantine(
      * leaves a `RESTORING` row without a target, which the start-up recovery returns to `HELD`: the copy stays, and
      * the «Guardar como» journal deletes (or reports) the partial document.
      *
-     * The caller deletes the created document **only** on a returned [RestoreResult.Kept] or
-     * [RestoreResult.NeedsSaveAs], never on [RestoreResult.Restored] and never on an exception: once the document
+     * The document may be one that already exists (the picker can return a file the user chose to overwrite; audit
+     * DNH-M3): it is written into only if its provider gives its size as 0, else the result is
+     * [RestoreResult.Kept.DOCUMENT_NOT_EMPTY] and it is never opened for writing. [beforeWrite] runs right before it
+     * is opened for writing (on [foreign]'s thread); if it throws, nothing is written.
+     *
+     * The caller deletes the document **only** if [beforeWrite] ran and the result is [RestoreResult.Kept] or
+     * [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an exception: once the document
      * reads back whole the copy may already be gone, and an exception says nothing about the document.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun restoreTo(
         id: String,
         document: Uri,
+        beforeWrite: () -> Unit = {},
     ): RestoreResult =
         withContext(NonCancellable) {
             val claimed =
@@ -222,7 +234,7 @@ class Quarantine(
                     }
                 }
             if (claimed !is SaveAsClaim) return@withContext claimed as RestoreResult
-            val written = writeOutside(claimed.row, document)
+            val written = writeOutside(claimed.row, document, beforeWrite)
             guardedOperation {
                 try {
                     commitSaveAs(claimed.row, written)
@@ -699,6 +711,9 @@ class Quarantine(
         dao.upsert(row.copy(state = QuarantineState.HELD, restoreTarget = null, restoreDev = null, restoreIno = null))
     }
 
+    /** The «Guardar como» document has content, or its size is unknown: it is not written into. */
+    private class DocumentNotEmpty : Exception("document not empty")
+
     /** A held picked row claimed for «Guardar como»: `RESTORING`, its copy checked. */
     private class SaveAsClaim(
         val row: QuarantineEntity,
@@ -721,19 +736,26 @@ class Quarantine(
     /**
      * Step 2 of [restoreTo], without [lock]: the copy (untouched while the row is `RESTORING`) written into
      * [document] and read back, on [foreign]'s threads within [saveBudgetMs]. Null when the document read back whole;
-     * else why the file stays.
+     * else why the file stays. A document whose size is not 0, or unknown, is never opened for writing (audit
+     * DNH-M3, Invariant #1: unknown is not «empty»).
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Anything but a whole read-back keeps the file, said.
     private suspend fun writeOutside(
         row: QuarantineEntity,
         document: Uri,
+        beforeWrite: () -> Unit,
     ): String? {
         val readBack =
             try {
                 foreign.call(saveBudgetMs) { signal ->
+                    if (fs.documentSize(document, signal) != 0L) throw DocumentNotEmpty()
+                    signal.throwIfCanceled()
+                    beforeWrite()
                     fs.writeDocument(document, stored(row), signal)
                     fs.hashDocument(document, signal)
                 }
+            } catch (_: DocumentNotEmpty) {
+                return RestoreResult.Kept.DOCUMENT_NOT_EMPTY
             } catch (e: TimeoutCancellationException) {
                 safeLog("quarantine: the document's provider did not answer in time", e)
                 return RestoreResult.Kept.OTHER

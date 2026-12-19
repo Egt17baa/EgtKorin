@@ -116,6 +116,12 @@ class FakeQuarantineFs(
     var documentWriteHang: java.util.concurrent.CountDownLatch? = null
     val documentWriteEntered = java.util.concurrent.Semaphore(0)
 
+    /** Documents whose size the provider does not give (audit DNH-M3: unknown is never «empty»). */
+    val documentSizeUnknown = mutableSetOf<Uri>()
+
+    /** The documents opened for writing, in order. */
+    val documentWrites = mutableListOf<Uri>()
+
     /** What reading a document back gives, if not its file's real hash. */
     var documentReadBack: ((Uri) -> String?)? = null
 
@@ -204,6 +210,7 @@ class FakeQuarantineFs(
             documentWriteEntered.release()
             hang.await()
         }
+        documentWrites += uri
         val doc = documentFiles.getValue(uri)
         val failure = documentWriteFailure
         if (failure != null) {
@@ -213,6 +220,11 @@ class FakeQuarantineFs(
         from.copyTo(doc, overwrite = true)
         cutter.step("writeDocument")
     }
+
+    override fun documentSize(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Long? = if (uri in documentSizeUnknown) null else documentFiles.getValue(uri).length()
 
     override fun hashDocument(
         uri: Uri,
