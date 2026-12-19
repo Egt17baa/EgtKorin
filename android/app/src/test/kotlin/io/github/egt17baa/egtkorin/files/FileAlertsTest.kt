@@ -199,6 +199,22 @@ class FileAlertsTest {
         assertTrue(alerts.canPost())
     }
 
+    /**
+     * Review m3 of the D-apps follow-up (the mirror of `AppAlertsTest.post_creates_the_channel_if_missing`): a file
+     * alerts object that has not created its channel yet creates a missing one inside [FileAlerts.canPost], as `post`
+     * would. Without it, a channel whose creation failed at start-up would make every `canPost` false, `publish` would
+     * return NOT_PERMITTED, never reach `post`, and every file alert would be lost until the process restarts.
+     */
+    @Test
+    fun can_post_creates_the_channel_if_missing() {
+        assertFalse(context is EgtKorinApplication)
+        manager.deleteNotificationChannel(FileAlerts.CHANNEL)
+        val fresh = FileAlerts(context, port)
+
+        assertTrue(fresh.canPost())
+        assertNotNull(manager.getNotificationChannel(FileAlerts.CHANNEL))
+    }
+
     // --- What each alert says and offers (spec §5.7) ---
 
     @Test
