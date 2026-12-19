@@ -2284,8 +2284,8 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     evento sobre él; con un `MODIFY` oído, la primera mirada llega X = 3 s después del último, o en el cierre; un
     `CLOSE_WRITE` o `MOVED_TO` lleva siempre a una mirada tras el antirrebote. Un recorrido (vigilancia, recuperación,
     análisis completo) no mira los nombres de una carpeta cambiada hace menos de X, ni de una en la que EgtKorin oyó un
-    evento hace menos de X: espera. Un archivo leído vacío y aún abierto, sea por la vigilancia o por una recuperación, queda anotado y nada lo
-    vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
+    evento hace menos de X: espera. Un archivo leído vacío y aún abierto, sea por la vigilancia o por una
+    recuperación, queda anotado y nada lo vuelve a mirar (ni los recorridos de la vigilancia, ni las recuperaciones, ni el análisis completo) hasta un evento
     sobre él o la revisión de 15 min, que es la única que lo ofrece; mientras alguno esté así, la vigilancia cuenta como
     atrasada (los textos de «pendientes», no «Tiempo real»), y deja de estarlo con un evento sobre él o cuando la
     revisión de 15 min lo lee con bytes (si sigue vacío, sigue atrasada; §28.1). Se anotan como mucho 4 096 nombres; el
