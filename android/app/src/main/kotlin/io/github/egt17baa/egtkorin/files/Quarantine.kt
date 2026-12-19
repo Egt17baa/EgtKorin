@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.net.Uri
+import android.os.CancellationSignal
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileScanDao
@@ -711,9 +712,6 @@ class Quarantine(
         dao.upsert(row.copy(state = QuarantineState.HELD, restoreTarget = null, restoreDev = null, restoreIno = null))
     }
 
-    /** The «Guardar como» document has content, or its size is unknown: it is not written into. */
-    private class DocumentNotEmpty : Exception("document not empty")
-
     /** A held picked row claimed for «Guardar como»: `RESTORING`, its copy checked. */
     private class SaveAsClaim(
         val row: QuarantineEntity,
@@ -747,13 +745,7 @@ class Quarantine(
     ): String? {
         val readBack =
             try {
-                foreign.call(saveBudgetMs) { signal ->
-                    if (fs.documentSize(document, signal) != 0L) throw DocumentNotEmpty()
-                    signal.throwIfCanceled()
-                    beforeWrite()
-                    fs.writeDocument(document, stored(row), signal)
-                    fs.hashDocument(document, signal)
-                }
+                foreign.call(saveBudgetMs) { signal -> fs.writeIntoEmpty(document, stored(row), signal, beforeWrite) }
             } catch (_: DocumentNotEmpty) {
                 return RestoreResult.Kept.DOCUMENT_NOT_EMPTY
             } catch (e: TimeoutCancellationException) {
@@ -990,4 +982,25 @@ class Quarantine(
                 else -> RestoreResult.Kept.OTHER
             }
     }
+}
+
+/** The «Guardar como» document has content, or its size is unknown: it is not written into. */
+private class DocumentNotEmpty : Exception("document not empty")
+
+/**
+ * Writes [from] into [document] and returns its hash read back, only if the provider gives the document's size as 0
+ * (audit DNH-M3; Invariant #1: an unknown size is not «empty»): else [DocumentNotEmpty], never opened for writing.
+ * [beforeWrite] runs right before it is opened for writing; if it throws, nothing is written.
+ */
+private fun QuarantineFs.writeIntoEmpty(
+    document: Uri,
+    from: File,
+    signal: CancellationSignal,
+    beforeWrite: () -> Unit,
+): String? {
+    if (documentSize(document, signal) != 0L) throw DocumentNotEmpty()
+    signal.throwIfCanceled()
+    beforeWrite()
+    writeDocument(document, from, signal)
+    return hashDocument(document, signal)
 }
