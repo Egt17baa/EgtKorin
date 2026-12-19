@@ -67,8 +67,8 @@ class SaveAsStringsTest {
     fun a_document_with_content_is_refused_in_spanish() {
         assertEquals(
             "No restaurado: el documento que elegiste ya tiene contenido, o no se pudo comprobar que esté vacío. " +
-                "EgtKorin no escribe encima y no lo ha cambiado. El archivo sigue en la cuarentena. Para " +
-                "restaurarlo, elige un nombre nuevo.",
+                "EgtKorin no ha escrito en él. El archivo sigue en la cuarentena. Para restaurarlo, elige un nombre " +
+                "nuevo; si vuelve a pasar, elige otra ubicación, por ejemplo una carpeta del móvil.",
             refusal(),
         )
     }
@@ -78,8 +78,8 @@ class SaveAsStringsTest {
     fun a_document_with_content_is_refused_in_english() {
         assertEquals(
             "Not restored: the document you chose already has content, or EgtKorin could not check that it is " +
-                "empty. EgtKorin does not write over it and has not changed it. The file stays in the quarantine. " +
-                "To restore it, choose a new name.",
+                "empty. EgtKorin has not written to it. The file stays in the quarantine. To restore it, choose a " +
+                "new name; if this happens again, choose another location, such as a folder on the phone.",
             refusal(),
         )
     }
