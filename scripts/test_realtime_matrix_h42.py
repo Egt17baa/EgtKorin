@@ -51,9 +51,10 @@ def files(d):
 def outcome(case, pid):
     """Review h42 I-2: how the case's pass ended (FAKE_SETTLE_TIMEOUT: the cases whose settle timed out)."""
     settled = "timeout" if case in env("FAKE_SETTLE_TIMEOUT") else "ok"
-    if case == "stuck_watched": return f"rt8 look stuck_watched settled={settled}"
+    if case == "stuck_watched": return f"rt8 look stuck_watched settled={settled} watch=caught_up"
     if case == "stuck_restart":
-        return f"rt8 look stuck_restart settled={settled} periodic=true rescanned=3 pid={pid} rows=4 complete_empty=1"
+        return (f"rt8 look stuck_restart settled={settled} periodic=true stamped=yes access=yes rescanned=3 pid={pid} "
+                "rows=4 complete_empty=1")
     return ""
 def trace():
     case, config, d, pid = last()
@@ -284,9 +285,9 @@ class WholeRunTest(unittest.TestCase):
 
     def test_review_h42_i2_each_pass_says_how_it_ended(self):
         """I-2: the stuck passes' outcome, from the instrumentation's stream, is in look.txt; both settled."""
-        self.assertIn("rt8 look outcome case=stuck_watched by=stream settled=ok", self.look)
+        self.assertIn("rt8 look outcome case=stuck_watched by=stream settled=ok watch=caught_up", self.look)
         self.assertRegex(self.look, r"rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true "
-                                    r"rescanned=3 pid=\d+ rows=4 complete_empty=1")
+                                    r"stamped=yes access=yes rescanned=3 pid=\d+ rows=4 complete_empty=1")
 
     def test_review_h42_m5_each_try_of_the_control_keeps_its_own_listings(self):
         for n in (1, 2):

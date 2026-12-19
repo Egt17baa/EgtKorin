@@ -106,6 +106,13 @@ class LookOracleTest {
      */
     private var settleTimeouts = 0
 
+    /**
+     * Re-review n-2: whether the watch had caught up (`coverage.behind` false: the recovery pass owed since the watch's
+     * start, or since a later possible loss, ended clean) when a [settle] that waited for it ended: `caught_up`,
+     * `behind`, or `not_asked` when no settle of this case waited for the watch.
+     */
+    private var watchAtSettle = "not_asked"
+
     @After
     fun tearDown() {
         try {
@@ -214,10 +221,11 @@ class LookOracleTest {
                     "rt8 look stuck_watched written direct_ms=$ms pending_ms=$pendingMs sub_ms=$subMs " +
                         "looked=${looker.looked()} sub_looked=${sub.looked()} renamed=sub->renamed",
                 )
-                settle()
+                // Re-review n-2: the watch's own pass ended too, not only the queue idle.
+                settle(watchCaughtUp = true)
             }
             // Review h42 I-2: whether the rows just dumped were dumped after the pass settled.
-            mark("rt8 look stuck_watched settled=${settledWord()}")
+            mark("rt8 look stuck_watched settled=${settledWord()} watch=$watchAtSettle")
         }
 
     /**
@@ -234,7 +242,14 @@ class LookOracleTest {
             E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
             settle()
             SystemClock.sleep(LookGate.X_MS * 2)
+            // Re-review n-3: PeriodicFileCheck.run() answers true with no pass when access is missing; the check's
+            // own run stamp, written only when a pass ran to its end, must be this call's (`stamped=yes`).
+            val access = graph.storageAccess.check()
+            val stampBefore = runBlocking { runCatching { graph.periodicChecks.read() }.getOrNull() }
+            val checkStartedMs = SystemClock.elapsedRealtime()
             val periodic = runBlocking { graph.periodicFileCheck() }
+            val stampAfter = runBlocking { runCatching { graph.periodicChecks.read() }.getOrNull() }
+            val stamped = stampAfter != null && stampAfter != stampBefore && stampAfter.elapsedMs >= checkStartedMs
             settle()
             val rows = dumpRows(relative)
             // Review h42 I-2: the rows count only when both settles ended idle (`settled=ok`) and the 15-minute check
@@ -245,8 +260,9 @@ class LookOracleTest {
             val rescanned = rows.count { it.scannedAtMs >= startedAtMs }
             val completeEmpty = rows.count { it.status == FileStatus.COMPLETE && it.size == 0L }
             mark(
-                "rt8 look stuck_restart settled=${settledWord()} periodic=$periodic rescanned=$rescanned " +
-                    "pid=${android.os.Process.myPid()} rows=${rows.size} complete_empty=$completeEmpty",
+                "rt8 look stuck_restart settled=${settledWord()} periodic=$periodic stamped=${yesNo(stamped)} " +
+                    "access=${yesNo(access)} rescanned=$rescanned pid=${android.os.Process.myPid()} " +
+                    "rows=${rows.size} complete_empty=$completeEmpty",
             )
         }
 
@@ -1075,9 +1091,10 @@ class LookOracleTest {
      * Until the queue has been idle for [IDLE_MS] (at most [SETTLE_BOUND_MS]); with both triggers off, the 15-minute
      * check is run here first, twice (the first may list while the last files are still within X). Review h42 I-2: a
      * bound reached is not swallowed: it is counted ([settleTimeouts], said as `settled=` by the stuck cases) and
-     * said through [mark].
+     * said through [mark]. With [watchCaughtUp] (re-review n-2) the watch's own pass must have ended too: the queue
+     * idle and the watch not behind, together for [IDLE_MS].
      */
-    private fun settle() {
+    private fun settle(watchCaughtUp: Boolean = false) {
         settled = true
         if (args.getString(TRIGGERS_ARGUMENT) == TRIGGERS_WALKS) {
             repeat(2) {
@@ -1087,9 +1104,12 @@ class LookOracleTest {
         }
         var idleSince = SystemClock.elapsedRealtime()
         runCatching {
-            E2e.waitUntil("the queue idle for $IDLE_MS ms", SETTLE_BOUND_MS, POLL_MS) {
+            val what = if (watchCaughtUp) "the queue idle and the watch caught up" else "the queue idle"
+            E2e.waitUntil("$what for $IDLE_MS ms", SETTLE_BOUND_MS, POLL_MS) {
                 val busy =
-                    graph.fileQueue.progress.value != FileScanProgress.IDLE || graph.fileQueue.waiting.value > 0
+                    graph.fileQueue.progress.value != FileScanProgress.IDLE ||
+                        graph.fileQueue.waiting.value > 0 ||
+                        (watchCaughtUp && graph.fileWatch.coverage.value.behind)
                 if (busy) idleSince = SystemClock.elapsedRealtime()
                 SystemClock.elapsedRealtime() - idleSince >= IDLE_MS
             }
@@ -1097,6 +1117,7 @@ class LookOracleTest {
             settleTimeouts++
             mark("rt8 look settle timeout n=$settleTimeouts")
         }
+        if (watchCaughtUp) watchAtSettle = if (graph.fileWatch.coverage.value.behind) "behind" else "caught_up"
     }
 
     /** Review h42 I-2: `ok` when every [settle] of this case ended with the queue idle, else `timeout`. */

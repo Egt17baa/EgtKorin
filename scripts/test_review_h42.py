@@ -138,7 +138,7 @@ class SettledSourceTest(unittest.TestCase):
     """I-2 where the facts are made: settle() does not swallow its timeout, and the outcome goes through mark()."""
 
     def test_settle_says_its_timeout_through_mark_and_keeps_it(self):
-        body = fun(LOOK, "    private fun settle()")
+        body = fun(LOOK, "    private fun settle(")
         self.assertNotIn('onFailure { log("rt8 look settle timeout") }', body)
         self.assertIn('mark("rt8 look settle timeout', body)
         self.assertIn("settleTimeouts", body)
@@ -254,6 +254,80 @@ class MinorPinsTest(unittest.TestCase):
         body = re.search(r"^buffers\(\) \{.*?^\}$", SCRIPT, re.M | re.S).group(0)
         self.assertLess(body.index("-b main -G 64M"), body.index("-b main -G 16M"))
         self.assertIn("main=", body)
+
+
+class SettleRevertsTest(unittest.TestCase):
+    """Re-review n-1: the two Kotlin reverts of I-2 that passed every test (settledWord() always «ok»; the count of
+    timeouts never raised) are pinned."""
+
+    def test_a_timeout_is_counted(self):
+        body = fun(LOOK, "    private fun settle(")
+        self.assertRegex(body, r"\.onFailure \{\n\s+settleTimeouts\+\+\n")
+
+    def test_settled_is_ok_only_with_no_timeout(self):
+        self.assertIn('private fun settledWord() = if (settleTimeouts == 0) "ok" else "timeout"', LOOK)
+
+
+class PeriodicRanTest(unittest.TestCase):
+    """Re-review n-3: PeriodicFileCheck.run() answers true without any pass when «Acceso a todos los archivos» is
+    missing (right for WorkManager; the product records no run then). `periodic=true` alone is no evidence that a pass
+    ran: stuck-restart also needs the check's own run stamp written by this call (`stamped=yes`) and access read just
+    before it (`access=yes`)."""
+
+    def row(self, new):
+        return verdicts(all_green().replace(RESTART_OUT, new))["stuck-restart"]
+
+    def test_access_missing_true_with_no_pass_is_not_judged(self):
+        r = self.row(RESTART_OUT.replace("stamped=yes access=yes", "stamped=no access=no"))
+        self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
+        self.assertIn("not judged", r.reason)
+        self.assertIn("stamped=no", r.reason)
+
+    def test_each_piece_of_evidence_is_needed(self):
+        for old, new in (("stamped=yes", "stamped=no"), ("access=yes", "access=no"), (" stamped=yes", ""),
+                         (" access=yes", "")):
+            r = self.row(RESTART_OUT.replace(old, new))
+            self.assertEqual("fail", r.result, new)
+            self.assertIn("not judged", r.reason, new)
+
+    def test_the_test_reads_the_stamp_around_the_check_and_access_before_it(self):
+        body = member(LOOK, "    fun stuck_restart() =")
+        check = body.index("graph.periodicFileCheck()")
+        self.assertLess(body.index("graph.storageAccess.check()"), check)
+        self.assertLess(body.rindex("graph.periodicChecks.read()", 0, check), check)
+        self.assertGreater(body.rindex("graph.periodicChecks.read()"), check)
+        # The stamp is this call's: another than before it, and written after the call started.
+        self.assertIn("val stamped = stampAfter != null && stampAfter != stampBefore && "
+                      "stampAfter.elapsedMs >= checkStartedMs", body)
+        self.assertLess(body.index("val checkStartedMs = SystemClock.elapsedRealtime()"), check)
+        self.assertGreater(body.index("val stampAfter ="), check)
+        mark = body[body.index('mark(\n                "rt8 look stuck_restart settled='):]
+        self.assertIn("stamped=${yesNo(stamped)}", mark)
+        for key in ("stamped=", "access="):
+            self.assertIn(key, mark, key)
+
+
+class WatchCaughtUpTest(unittest.TestCase):
+    """Re-review n-2: «settled» for stuck_watched also means the watch's own pass ended: the queue idle and the watch
+    no longer behind (`coverage.behind`: true from the watch's start, and after any possible loss, until a recovery pass
+    that started after it ends clean)."""
+
+    def test_the_rows_need_the_watch_caught_up(self):
+        for new in (WATCHED_OUT.replace("watch=caught_up", "watch=behind"),
+                    WATCHED_OUT.replace(" watch=caught_up", "")):
+            got = verdicts(all_green().replace(WATCHED_OUT, new))
+            for rid in ("stuck-watched", "stuck-renamed"):
+                self.assertEqual("fail", got[rid].result, (rid, new))
+                self.assertIn("not judged", got[rid].reason, rid)
+
+    def test_settle_can_wait_for_the_watch_and_stuck_watched_asks_it(self):
+        body = fun(LOOK, "    private fun settle(")
+        wait = body[body.index("E2e.waitUntil("):body.index("}.onFailure")]
+        self.assertRegex(wait, r"val busy =[^}]*\|\|\s*\(watchCaughtUp && graph\.fileWatch\.coverage\.value\.behind\)")
+        watched = member(LOOK, "    fun stuck_watched() =")
+        self.assertIn("settle(watchCaughtUp = true)", watched)
+        self.assertNotRegex(watched, r"\bsettle\(\)")
+        self.assertIn("watch=", watched[watched.index('mark("rt8 look stuck_watched settled='):])
 
 
 if __name__ == "__main__":

@@ -430,18 +430,25 @@ def _stuck_line(text, case):
     return judged[-1], judged[-1][len(f"look case={case} config=both "):]
 
 
-def _settled(text, case, periodic=False):
-    """Review h42 I-2: (passed, reason): the case's pass settled (`settled=ok`) before its rows were dumped and, with
-    [periodic], its 15-minute check ran to its end (`periodic=true`); from the script's `rt8 look outcome` line, which
-    it takes from the instrumentation's stream first. Else the rows may be a pass's middle: not judged."""
+def _settled(text, case, periodic=False, watch=False):
+    """Review h42 I-2: (passed, reason): the case's pass settled (`settled=ok`) before its rows were dumped; from the
+    script's `rt8 look outcome` line, which it takes from the instrumentation's stream first. Else the rows may be a
+    pass's middle: not judged. With [periodic] (stuck_restart), its 15-minute check ran a pass to its end:
+    `periodic=true` and, re-review n-3, the check's own run stamp written by that call (`stamped=yes`: PeriodicFileCheck.run() answers
+    true with no pass when access is missing, and records no run then) with access read just before it (`access=yes`).
+    With [watch] (stuck_watched, re-review n-2), the watch's own pass caught up too (`watch=caught_up`)."""
     lines = _lines(text, f"rt8 look outcome case={case} ")
     if not lines:
         return False, f"not judged: no outcome line ({case}): whether its pass settled is unknown"
     last = lines[-1]
-    settled, done = _field("settled", last), _field("periodic", last)
-    if settled != "ok" or (periodic and done != "true"):
-        return False, (f"not judged: the rows may be a pass's middle ({case} settled={settled}"
-                       + (f" periodic={done}" if periodic else "") + ")")
+    want = {"settled": "ok"}
+    if periodic:
+        want |= {"periodic": "true", "stamped": "yes", "access": "yes"}
+    if watch:
+        want["watch"] = "caught_up"
+    if any(_field(k, last) != v for k, v in want.items()):
+        return False, (f"not judged: the rows may be a pass's middle, or no pass ran ({case} "
+                       + " ".join(f"{k}={_field(k, last)}" for k in want) + ")")
     return True, ""
 
 
@@ -585,7 +592,7 @@ def judge(text):
     out["stuck-renamed"] = _stuck_renamed(text)
     for rid in ("stuck-watched", "stuck-renamed"):
         if out[rid][0]:
-            out[rid] = _settled(text, "stuck_watched")
+            out[rid] = _settled(text, "stuck_watched", watch=True)
     out["stuck-restart"] = _stuck_restart(text)
     out["media-reads"] = _media_reads(text)
     proven = out["8c"][0]

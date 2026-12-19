@@ -59,9 +59,10 @@ def all_green():
                  "new_process=yes")
     lines.append(f"look case=stuck_restart config=both {stuck}")
     # Review h42 I-2: how each pass ended, from the instrumentation's stream (mark()).
-    lines.append("rt8 look outcome case=stuck_watched by=stream settled=ok")
-    lines.append("rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true rescanned=7050 pid=911 "
-                 "rows=7050 complete_empty=0")
+    # Review h42-fix n-2: the watch's own pass caught up too; n-3: the 15-minute check's own run stamp, and access.
+    lines.append("rt8 look outcome case=stuck_watched by=stream settled=ok watch=caught_up")
+    lines.append("rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true stamped=yes access=yes "
+                 "rescanned=7050 pid=911 rows=7050 complete_empty=0")
     # Review h42 I-1, m-7: answers only with no error and a cursor; the push of the paths and the app's own count.
     lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
                  "push=0 app_asked=40 junit=ok")
