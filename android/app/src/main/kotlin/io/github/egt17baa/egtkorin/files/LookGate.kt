@@ -20,7 +20,7 @@ import java.io.File
  * - a file whose `CREATE` was heard with no `MODIFY` and no close since, while its watch listened without a gap, is
  *   empty by the kernel's word ([unwritten], §35.1): nobody looks it up, not the watch, not a walk, not a recovery and
  *   not the 15-minute check, until an event on it; the weekly or manual full pass looks it up once per pass (§30.3, a
- *   declared limit);
+ *   declared limit), and a read of it that finds bytes ends «unwritten» ([read]);
  * - a `CLOSE_WRITE` or `MOVED_TO` always leads to a look after the debounce, `MODIFY` heard or not, and ends
  *   «unwritten» (§35.1): detection of a closed file never depends on `MODIFY`. A close's look that reads bytes in a
  *   name that had no `MODIFY` and no gap breaks the premise on that device: traced and counted ([read],
@@ -76,7 +76,7 @@ class LookGate(
 
     /**
      * §33.1: the files whose `CREATE` this process heard with no `MODIFY`, `MOVED_TO`, `DELETE` or `MOVED_FROM` since,
-     * oldest first, at most [MAX_NAMES]: empty by the kernel's word.
+     * nor a read that found bytes ([read]), oldest first, at most [MAX_NAMES]: empty by the kernel's word.
      */
     private val opened = LinkedHashMap<String, Heard>()
 
@@ -324,12 +324,19 @@ class LookGate(
     /**
      * §35.1: [path] was read whole, [size] bytes. A name closed while unwritten ([bare]) whose read finds bytes breaks
      * the premise that a write raises `MODIFY` on that device: traced and counted, never hidden.
+     *
+     * §43.2 case 2 (re-review m-1): a read with bytes also ends «unwritten» ([opened]) for a name not closed yet, so
+     * the gate no longer vouches it new ([vouchesNew]): content was seen. Not counted as a broken premise: before its
+     * close, the name's `MODIFY` may still be on its way to the gate.
      */
     fun read(
         path: String,
         size: Long,
     ) {
         synchronized(opened) {
+            if (size > 0 && opened.remove(path) != null && TestHooks.TRACING) {
+                TestHooks.trace("rt8 gate opened read size=$size path=$path")
+            }
             if (bare.remove(path) == null || size <= 0) return
             brokenTotal++
             broken.remove(path)
@@ -374,10 +381,10 @@ class LookGate(
 
     /**
      * Director decisions-7 §43.2, case 2: whether the gate vouches that [path] names a **new file, never written**: a
-     * `CREATE` this process heard, with nothing written or moved in since and no gap (still [unwritten], or closed
-     * while unwritten and not read since: [bare]), and not a name a listing doubts (§40.1, [Arrivals.doubtful]). A
-     * name the gate heard nothing of is not vouched: that is no knowledge, not a `CREATE`. Asked before the read is
-     * told ([read] uses the close's mark up).
+     * `CREATE` this process heard, with nothing written or moved in since, no read that found bytes (m-1) and no gap
+     * (still [unwritten], or closed while unwritten and not read since: [bare]), and not a name a listing doubts
+     * (§40.1, [Arrivals.doubtful]). A name the gate heard nothing of is not vouched: that is no knowledge, not a
+     * `CREATE`. Asked before the read is told ([read] uses the close's mark up).
      */
     fun vouchesNew(path: String): Boolean {
         val created = synchronized(opened) { path in opened || path in bare }

@@ -568,6 +568,28 @@ class EmptyReadFloorTest {
     }
 
     /**
+     * Re-review m-1 of §43 (probe O): the gate's word «a new file, never written» ends at a read with bytes. A name
+     * whose `CREATE` was heard and nothing since (`opened`) holds 7 bytes; the first try reads them, the file is
+     * emptied while it is analysed, and the second try reads 0 bytes: the cut row of the bytes stays.
+     */
+    @Test
+    fun a_name_whose_create_was_heard_read_with_bytes_then_emptied_keeps_the_cut_row_of_its_bytes() {
+        val f = empty("opened-bytes.bin").apply { writeText("payload") }
+        val gate = process()
+        gate.event(f.path, LookGate.Seen.CREATED)
+        var runs = 0
+        duringAnalysis = { if (runs++ == 0) it.writeBytes(ByteArray(0)) }
+
+        scan(gate, f)
+
+        assertEquals("read twice", 2, hashed.size)
+        assertEquals(FileStatus.HASHED, row(f).status)
+        assertNotEquals(EMPTY_SHA, row(f).sha256)
+        assertEquals(7L, row(f).size)
+        assertFalse("bytes were read: no longer vouched new", gate.vouchesNew(f.path))
+    }
+
+    /**
      * Review m-3: an empty file unsteady on both tries keeps the final row of the same (empty) content, also a
      * «complete, size 0» one of the version before the floor. It keeps that version, so it is never a positive: it
      * waits for a read («pendiente») and is not skipped.

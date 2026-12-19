@@ -793,8 +793,8 @@ class FileScanQueue(
      * news** yields in three cases, and only these ([FileScanRules.yieldsToEmptyRead]):
      * 1. its hash is the hash just read, the empty one: it is itself only the record of an empty read (a cut scan, an
      *    analyzer away or dead on an empty file). Step 1's row has no hash; a row made from bytes has another;
-     * 2. the gate vouches the name ([vouchedNew]: a `CREATE` it heard, nothing written or moved in since, no gap, not
-     *    a doubted name): a new file, which the old row is not about;
+     * 2. the gate vouches the name ([vouchedNew]: a `CREATE` it heard, nothing written or moved in since, no bytes
+     *    read, no gap, not a doubted name): a new file, which the old row is not about;
      * 3. it was stored before this boot ([bootedAtMs]): a stale view of the mount does not outlive a restart of the
      *    phone, so the file is empty.
      *

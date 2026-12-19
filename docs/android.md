@@ -2310,7 +2310,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de
     la lectura vacía (es ella misma solo el registro de una lectura vacía: un análisis cortado, el analizador ausente
     o muerto sobre un archivo vacío); (2) la puerta responde del nombre (`LookGate.vouchesNew`: oyó su `CREATE`, nada
-    escrito ni movido dentro desde entonces, sin hueco y sin ser un nombre dudoso): es un archivo nuevo, del que la
+    escrito ni movido dentro desde entonces, ninguna lectura con bytes, sin hueco y sin ser un nombre dudoso): es un archivo nuevo, del que la
     fila vieja no habla; (3) la fila se guardó antes de este arranque del teléfono (`BootTime`): una vista atrasada
     del montaje no sobrevive a un reinicio. Los tres pasan de alarma a fila neutra, nunca a un positivo. Una mala
     noticia se queda siempre. En otro caso la fila se queda hasta una lectura con bytes o un listado que pruebe que
