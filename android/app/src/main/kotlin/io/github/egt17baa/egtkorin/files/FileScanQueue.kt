@@ -1476,8 +1476,13 @@ internal object FileScanRules {
      * when both are about the same content (sha256): the findings of both, RISK (a known match stays one), the higher
      * APK level with its reasons and trackers, and [row]'s own issues; a final row reads PARTIAL. Step 1's row carries
      * it too, so a process death before the final row loses nothing. Else [row] as it is: a COMPLETE read decides
-     * alone (one with nothing found withdraws the risk), and other content, or no hash, carries nothing. A known match
-     * alone is the list's word, which each read's hash step says again: not carried. The alert mark is the stored one
+     * alone (one with nothing found withdraws the risk), and other content, or no hash, carries nothing.
+     *
+     * §49.2 (review-ra M-1): a known match is the list's word, and the list speaks only when it was asked. When
+     * [row]'s hash step compared the hash with no loaded list, or with one older than [previous]'s ([listAsked]),
+     * «not known» is no answer: [previous]'s known match of the same content stays one (the queue then treats it as
+     * any known match: its move, its failed moves counted, its `moveFailure` and mark), and a final row reads PARTIAL.
+     * A list asked that does not know the hash withdrew it: not carried. The alert mark is the stored one
      * ([FileScanQueue] `store`). Nothing here makes a row more positive: it only adds bad news and lowers COMPLETE.
      */
     fun carried(
@@ -1485,22 +1490,47 @@ internal object FileScanRules {
         row: FileScanResultEntity,
     ): FileScanResultEntity {
         val sha = row.sha256
-        val old =
-            previous?.takeIf {
-                row.status != FileStatus.COMPLETE &&
-                    sha != null &&
-                    sha.equals(it.sha256, ignoreCase = true) &&
-                    (it.verdict == FileVerdict.RISK || it.findings.isNotEmpty())
-            } ?: return row
-        val apk = if (apkRank(old.apkRisk) > apkRank(row.apkRisk)) old else row
+        val same = previous?.takeIf { sha != null && sha.equals(it.sha256, ignoreCase = true) }
+        val risk = same != null && carriesRisk(same, row)
+        val match = same != null && keepsMatch(same, row)
+        if (same == null || (!risk && !match)) return row
+        val apk = if (risk && apkRank(same.apkRisk) > apkRank(row.apkRisk)) same else row
+        val known = match || row.verdict == FileVerdict.KNOWN_MALWARE
         return row.copy(
-            verdict = if (row.verdict == FileVerdict.KNOWN_MALWARE) row.verdict else FileVerdict.RISK,
+            verdict = if (known) FileVerdict.KNOWN_MALWARE else FileVerdict.RISK,
             status = if (row.status == FileStatus.HASHED) row.status else FileStatus.PARTIAL,
-            findings = (row.findings + old.findings).distinct(),
+            findings = if (risk) (row.findings + same.findings).distinct() else row.findings,
             apkRisk = apk.apkRisk,
             apkReasons = apk.apkReasons,
             apkTrackers = apk.apkTrackers,
         )
+    }
+
+    /** §48: [row] is not COMPLETE and [same] (the same content) holds a risk: its verdict or findings. */
+    private fun carriesRisk(
+        same: FileScanResultEntity,
+        row: FileScanResultEntity,
+    ): Boolean = row.status != FileStatus.COMPLETE && (same.verdict == FileVerdict.RISK || same.findings.isNotEmpty())
+
+    /** §49.2: [same] (the same content) is a known match that [row] is not, and [row]'s hash step asked no list. */
+    private fun keepsMatch(
+        same: FileScanResultEntity,
+        row: FileScanResultEntity,
+    ): Boolean {
+        val match = same.verdict == FileVerdict.KNOWN_MALWARE && row.verdict != FileVerdict.KNOWN_MALWARE
+        return match && !listAsked(same, row)
+    }
+
+    /**
+     * §49.2: whether [row]'s hash step compared its hash with a loaded list (its list stamp) not older than the one
+     * [previous]'s known match came from. A match whose list is not known (a restore's) yields to any loaded list.
+     */
+    private fun listAsked(
+        previous: FileScanResultEntity,
+        row: FileScanResultEntity,
+    ): Boolean {
+        val asked = row.hashesListAtUnix ?: return false
+        return previous.hashesListAtUnix?.let { asked >= it } ?: true
     }
 
     /** A stored APK level's rank (none or unknown: below every level). */

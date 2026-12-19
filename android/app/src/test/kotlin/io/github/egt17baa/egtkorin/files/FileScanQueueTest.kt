@@ -1537,6 +1537,138 @@ class FileScanQueueTest {
         assertNull("the alert of other content stayed", r.alertedKind)
     }
 
+    /** GAP-1 (review-ra M-4): the analyzer away after step 1 (put back) leaves step 1's row with the risk. */
+    @Test
+    fun gap1_a_read_put_back_for_the_analyzer_away_keeps_the_risk_in_its_step_one_row() {
+        // Put back once in the pass, then left with step 1's row for the next pass.
+        val away = Answer.Fails("analyzer_unavailable")
+        val f = riskThen("Download/doc.docm", away, away, Answer.Risky)
+
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        val r = row(f)!!
+        assertEquals(FileStatus.HASHED, r.status)
+        assertEquals(FileVerdict.RISK, r.verdict)
+        assertEquals(listOf(MACRO), r.findings)
+        assertEquals("RISK", r.alertedKind)
+        assertEquals(1, published.size)
+        assertTrue("a HASHED row is retried", FileScanRules.mustRetry(r, listNow = true, now))
+
+        // The analyzer back: read again, the risk stays a risk, nothing retracted.
+        now += MINUTE_MS
+        scan(f)
+        assertEquals(FileStatus.COMPLETE, row(f)?.status)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals(1, published.size)
+    }
+
+    /**
+     * GAP-1 (review-ra M-4): a known match with a finding whose move failed keeps both through step 1 of its retry, and
+     * its failed moves are still counted there.
+     */
+    @Test
+    fun gap1_step_one_of_a_known_match_with_findings_keeps_them_and_counts_its_failed_moves() {
+        val f = knownMalware("Download/evil.docm")
+        engine.script[f.name] = mutableListOf(Answer.Risky)
+        fs.free = 0
+        scan(f)
+        assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
+        assertEquals(1, row(f)?.shortReads)
+        var stepOne: FileScanResultEntity? = null
+        engine.during[f.name] = { stepOne = results.get(f.path) }
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(FileStatus.HASHED, stepOne?.status)
+        assertEquals(FileVerdict.KNOWN_MALWARE, stepOne?.verdict)
+        assertEquals(listOf(MACRO), stepOne?.findings)
+        assertEquals("the failed moves at this content", 1, stepOne?.shortReads)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(2, row(f)?.shortReads)
+    }
+
+    // --- Director §49.2 (review-ra M-1): a known match is the list's word, only when the list was asked ---
+
+    /** [rel], a known match whose move fails (NOT_MOVED, alerted), whose later analyses die. */
+    private fun notMovedMatch(rel: String): File {
+        val f = knownMalware(rel)
+        engine.script[f.name] = mutableListOf(Answer.Clean, Answer.Fails("analyzer_died"))
+        fs.free = 0
+        scan(f)
+        assertEquals(FileVerdict.KNOWN_MALWARE, row(f)?.verdict)
+        assertEquals(MoveFailure.NO_SPACE, row(f)?.moveFailure)
+        assertEquals("NOT_MOVED", row(f)?.alertedKind)
+        assertEquals(1, published.size)
+        return f
+    }
+
+    /** [f]'s row and alert after a retry whose hash step did not ask the list that gave the match: as they were. */
+    private fun assertMatchKept(f: File) {
+        val r = row(f)!!
+        assertEquals(FileVerdict.KNOWN_MALWARE, r.verdict)
+        assertEquals(MoveFailure.NO_SPACE, r.moveFailure)
+        assertEquals("NOT_MOVED", r.alertedKind)
+        assertEquals("nothing retracted, nothing posted again: $published", 1, published.size)
+        assertTrue(f.exists())
+    }
+
+    /** §49.2: a loaded list, not older than the one that matched, does not know the hash: the match is withdrawn. */
+    @Test
+    fun m1_a_list_asked_that_no_longer_knows_the_hash_withdraws_the_match() {
+        val f = notMovedMatch("Download/evil.apk")
+        publishAnswer = Published.RETIRED
+        engine.known.clear()
+        listAt = LIST_AT + DAY_MS / 1000
+
+        now += MINUTE_MS
+        scan(f)
+
+        val r = row(f)!!
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertNull(r.moveFailure)
+        assertNull("the alert was not retired", r.alertedKind)
+        assertEquals(LIST_AT + DAY_MS / 1000, r.hashesListAtUnix)
+    }
+
+    /**
+     * §49.2: a retry with the list unavailable (the hash step compared with no list) and a read that is not COMPLETE:
+     * «not known» is no answer. Step 1's row and the final row stay the known match, its move failure and its alert.
+     */
+    @Test
+    fun m1_a_retry_with_the_list_unavailable_keeps_the_not_moved_match_and_its_alert() {
+        val f = notMovedMatch("Download/evil.apk")
+        engine.hashesLoaded = false
+        var stepOne: FileScanResultEntity? = null
+        engine.during[f.name] = { stepOne = results.get(f.path) }
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals("step 1 dropped the match", FileVerdict.KNOWN_MALWARE, stepOne?.verdict)
+        assertEquals("NOT_MOVED", stepOne?.alertedKind)
+        assertMatchKept(f)
+        assertTrue("no_hash_list" in row(f)!!.issues)
+        assertNotEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
+    /** §49.2: a list older than the one that gave the match is not asked either: the match stays. */
+    @Test
+    fun m1_a_read_against_an_older_list_keeps_the_not_moved_match_and_its_alert() {
+        val f = notMovedMatch("Download/evil.apk")
+        engine.known.clear()
+        listAt = LIST_AT - DAY_MS / 1000
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertMatchKept(f)
+        assertNotEquals(FileStatus.COMPLETE, row(f)?.status)
+    }
+
     /** Seam I3: changed once while it was read, it is read again in the same pass and stored complete then. */
     @Test
     fun a_file_changed_once_while_it_was_read_is_read_again() {
