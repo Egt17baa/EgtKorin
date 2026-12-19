@@ -212,18 +212,18 @@ class Quarantine(
      *
      * The document may be one that already exists (the picker can return a file the user chose to overwrite; audit
      * DNH-M3): it is written into only if its provider gives its size as 0, else the result is
-     * [RestoreResult.Kept.DOCUMENT_NOT_EMPTY] and it is never opened for writing. [beforeWrite] runs right before it
-     * is opened for writing (on [foreign]'s thread); if it throws, nothing is written.
+     * [RestoreResult.Kept.DOCUMENT_NOT_EMPTY] and it is never opened for writing. [write] is told right before it
+     * is opened for writing and once it is open (on [foreign]'s thread); if it throws, nothing is written.
      *
-     * The caller deletes the document **only** if [beforeWrite] ran and the result is [RestoreResult.Kept] or
-     * [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an exception: once the document
+     * The caller deletes the document **only** if it was open for writing ([DocumentWrite.opened]) and the result
+     * is [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an exception: once the document
      * reads back whole the copy may already be gone, and an exception says nothing about the document.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun restoreTo(
         id: String,
         document: Uri,
-        beforeWrite: () -> Unit = {},
+        write: DocumentWrite = DocumentWrite.NONE,
     ): RestoreResult =
         withContext(NonCancellable) {
             val claimed =
@@ -235,7 +235,7 @@ class Quarantine(
                     }
                 }
             if (claimed !is SaveAsClaim) return@withContext claimed as RestoreResult
-            val written = writeOutside(claimed.row, document, beforeWrite)
+            val written = writeOutside(claimed.row, document, write)
             guardedOperation {
                 try {
                     commitSaveAs(claimed.row, written)
@@ -741,11 +741,11 @@ class Quarantine(
     private suspend fun writeOutside(
         row: QuarantineEntity,
         document: Uri,
-        beforeWrite: () -> Unit,
+        write: DocumentWrite,
     ): String? {
         val readBack =
             try {
-                foreign.call(saveBudgetMs) { signal -> fs.writeIntoEmpty(document, stored(row), signal, beforeWrite) }
+                foreign.call(saveBudgetMs) { signal -> fs.writeIntoEmpty(document, stored(row), signal, write) }
             } catch (_: DocumentNotEmpty) {
                 return RestoreResult.Kept.DOCUMENT_NOT_EMPTY
             } catch (e: TimeoutCancellationException) {
@@ -990,17 +990,17 @@ private class DocumentNotEmpty : Exception("document not empty")
 /**
  * Writes [from] into [document] and returns its hash read back, only if the provider gives the document's size as 0
  * (audit DNH-M3; Invariant #1: an unknown size is not «empty»): else [DocumentNotEmpty], never opened for writing.
- * [beforeWrite] runs right before it is opened for writing; if it throws, nothing is written.
+ * [write] is told right before the open and once the document is open; if it throws, nothing is written.
  */
 private fun QuarantineFs.writeIntoEmpty(
     document: Uri,
     from: File,
     signal: CancellationSignal,
-    beforeWrite: () -> Unit,
+    write: DocumentWrite,
 ): String? {
     if (documentSize(document, signal) != 0L) throw DocumentNotEmpty()
     signal.throwIfCanceled()
-    beforeWrite()
-    writeDocument(document, from, signal)
+    write.opening()
+    writeDocument(document, from, signal, write::opened)
     return hashDocument(document, signal)
 }

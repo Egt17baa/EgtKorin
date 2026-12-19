@@ -111,13 +111,19 @@ class FakeQuarantineFs(
     /** The failure of writing or committing a document, if any (after part of it was written). */
     var documentWriteFailure: FsFailure? = null
 
-    /** Set: writing a document blocks on it; [documentWriteEntered] is released once per write that blocks. */
+    /** Set: writing a document blocks on it once it is open; [documentWriteEntered] is released once per write that blocks. */
     @Volatile
     var documentWriteHang: java.util.concurrent.CountDownLatch? = null
     val documentWriteEntered = java.util.concurrent.Semaphore(0)
 
     /** Documents whose size the provider does not give (audit DNH-M3: unknown is never «empty»). */
     val documentSizeUnknown = mutableSetOf<Uri>()
+
+    /** Opening a document for writing fails before it is open (a provider that refuses `"wt"` and `"w"`). */
+    var documentOpenFailure = false
+
+    /** The process dies while a document is being opened for writing, before it is open. */
+    var documentOpenCut = false
 
     /** The documents opened for writing, in order. */
     val documentWrites = mutableListOf<Uri>()
@@ -204,13 +210,17 @@ class FakeQuarantineFs(
         uri: Uri,
         from: File,
         signal: CancellationSignal,
+        opened: () -> Unit,
     ) {
+        if (documentOpenCut) throw Cut("openDocument")
+        if (documentOpenFailure) throw QuarantineFsException(FsFailure.OTHER, "document not opened")
+        documentWrites += uri
+        opened()
         documentWriteHang?.let { hang ->
-            // Another app's provider that never answers: the thread blocks for real.
+            // Another app's provider that never answers once the document is open: the thread blocks for real.
             documentWriteEntered.release()
             hang.await()
         }
-        documentWrites += uri
         val doc = documentFiles.getValue(uri)
         val failure = documentWriteFailure
         if (failure != null) {

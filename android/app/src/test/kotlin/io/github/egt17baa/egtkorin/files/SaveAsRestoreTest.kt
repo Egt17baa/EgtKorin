@@ -110,10 +110,25 @@ class SaveAsRestoreTest {
             override fun name(uri: Uri): String = "saved.apk"
         }
 
+    /** What the journal held each time its folder was synced (each mark must reach the disk). */
+    private val folderSyncs = mutableListOf<List<String>>()
+
+    private fun syncFolder(dir: File) {
+        assertEquals(journal, dir)
+        folderSyncs += dir.listFiles().orEmpty().filter { it.isFile }.map { it.readText() }
+    }
+
     /** A new process's «Guardar como»: the same journal, nothing remembered. */
     private fun saveAs(): SaveAsRestore {
         val q = quarantine
-        return SaveAsRestore(journal, q::row, q::restoreTo, documents, callBudgetMs = SAVE_BUDGET_MS)
+        return SaveAsRestore(
+            journal,
+            q::row,
+            q::restoreTo,
+            documents,
+            callBudgetMs = SAVE_BUDGET_MS,
+            syncFolder = ::syncFolder,
+        )
     }
 
     /** A held picked match, as «Mover a cuarentena» leaves it. */
@@ -224,6 +239,84 @@ class SaveAsRestoreTest {
         assertUntouched(document)
         assertEquals(QuarantineState.HELD, dao.rows.value.getValue(ID).state)
         assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun a_document_whose_open_fails_is_never_deleted() {
+        heldPicked()
+        // Empty by its size (the user's own 0-byte document, or the one the picker made): it is never opened.
+        val document = created()
+        fs.documentOpenFailure = true
+
+        val outcome = runBlocking { saveAs().restore(ID, document) }
+
+        assertEquals(RestoreResult.Kept(RestoreResult.Kept.OTHER), outcome.result)
+        assertTrue("never written into, so never deleted (Rule 1)", documents.deleted.isEmpty())
+        assertTrue(fs.documentFiles.getValue(document).exists())
+        assertTrue(outcome.leftBehind.isEmpty())
+        assertHeld()
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun settle_never_deletes_a_document_the_dead_restore_was_only_opening() {
+        heldPicked()
+        val document = created()
+        // The process dies while the document is being opened, before it is open.
+        fs.documentOpenCut = true
+        cutRestore(document)
+        fs.documentOpenCut = false
+        nextProcess()
+
+        val left = runBlocking { saveAs().settle() }
+
+        assertTrue(left.isEmpty())
+        assertTrue("never written into, so never deleted (Rule 1)", documents.deleted.isEmpty())
+        assertTrue(fs.documentFiles.getValue(document).exists())
+        assertEquals(QuarantineState.HELD, dao.rows.value.getValue(ID).state)
+        assertTrue(journal.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun every_journal_mark_is_synced_in_its_folder() {
+        heldPicked()
+        val document = created()
+        fs.documentReadBack = { "0".repeat(64) }
+
+        runBlocking { saveAs().restore(ID, document) }
+
+        val entries = folderSyncs.map { it.single() }
+        assertEquals(3, entries.size)
+        assertTrue("recorded: ${entries[0]}", entries[0].startsWith("$document\n"))
+        assertTrue("opening: ${entries[1]}", entries[1].startsWith("opening\n$document\n"))
+        assertTrue("written: ${entries[2]}", entries[2].startsWith("written\n$document\n"))
+    }
+
+    @Test
+    fun a_write_that_starts_after_the_restore_ended_is_refused() {
+        val late = mutableListOf<DocumentWrite>()
+        val document = created()
+        val save =
+            SaveAsRestore(
+                journal,
+                { null },
+                { _, _, write ->
+                    late += write
+                    RestoreResult.Kept(RestoreResult.Kept.OTHER)
+                },
+                documents,
+                callBudgetMs = SAVE_BUDGET_MS,
+                syncFolder = ::syncFolder,
+            )
+
+        runBlocking { save.restore(ID, document) }
+        // The provider's thread, abandoned past its deadline, reaches the write only now.
+        val write = late.single()
+
+        assertTrue("never opened late", runCatching { write.opening() }.isFailure)
+        assertTrue("never written late", runCatching { write.opened() }.isFailure)
+        assertTrue("no journal entry is made again", journal.listFiles().orEmpty().isEmpty())
+        assertTrue(documents.deleted.isEmpty())
     }
 
     @Test
@@ -486,7 +579,7 @@ class SaveAsRestoreTest {
         val from = File(tmp.root, "held.q").apply { writeText(CONTENT) }
         val uri = Uri.parse("content://notruncate/document/1")
 
-        AndroidQuarantineFs(context.contentResolver).writeDocument(uri, from, CancellationSignal())
+        AndroidQuarantineFs(context.contentResolver).writeDocument(uri, from, CancellationSignal()) {}
 
         assertEquals(listOf("wt", "w"), NoTruncateProvider.modes)
         assertEquals(CONTENT, NoTruncateProvider.target.readText())
