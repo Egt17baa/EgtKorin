@@ -178,17 +178,27 @@ class RecoveryScanTest {
         assertEquals(listOf(f.path), offered)
     }
 
-    /** Audit R-1/I1: another file under the same name, size and date (another inode) is offered. */
+    /**
+     * Audit R-1/I1 (review-ra I-1): another file under the same name, size, mtime and ctime (another inode, or another
+     * device) is offered. Only the inode or the device differs from the stored row, so the test fails if either is
+     * dropped from [FileIdentities.sameFile]; with all five equal the file is not offered.
+     */
     @Test
     fun another_inode_with_the_same_size_and_date_is_offered() {
-        val f = file("same.pdf").also { stored(it) }
-        val other = File(download, "other.tmp").apply { writeText("x".repeat(f.length().toInt())) }
-        check(other.setLastModified(f.lastModified()))
-        check(other.renameTo(f))
-
+        val f = file("same.pdf")
+        val id = FakeQuarantineFs.identityOf(f)!!
+        stored(f, identity = id)
         run()
+        assertTrue("all five equal: unchanged, not offered: $offered", offered.isEmpty())
 
-        assertEquals(listOf(f.path), offered)
+        for (other in listOf(id.copy(ino = id.ino + 1), id.copy(dev = id.dev + 1))) {
+            offered.clear()
+            stored(f, identity = other)
+
+            run()
+
+            assertEquals("not offered: $other", listOf(f.path), offered)
+        }
     }
 
     /** Audit R-1/I1: a row without its identity (a version-4 row, a restore of old) is always offered. */
