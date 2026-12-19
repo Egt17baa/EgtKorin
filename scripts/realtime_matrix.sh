@@ -85,7 +85,24 @@ adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 adb shell appops set "$pkg" MANAGE_EXTERNAL_STORAGE allow
 # The writer writes as another app with «Acceso a todos los archivos» (a messaging app or a file manager).
 adb shell appops set "$writer" MANAGE_EXTERNAL_STORAGE allow
-for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+# buffers WHEN: the log buffers' sizes asked for and what `logcat -g` then answers (director decisions-7 §42.2 H-3,
+# facts run b26a714: the answer was discarded, and on 35 and 37.2 traces of 17 MB lost their head). The main buffer
+# takes the watch's trace, a line per lookup (§40.2): 64 M. Review h42 m-4: an image that refuses 64 M gets 16 M (the
+# size before), never its own default (often 256 K–1 M on emulators); `main=` says which size held.
+buffers() {
+  local b main=default
+  for b in system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+  if adb logcat -b main -G 64M > /dev/null 2>&1; then
+    main=64M
+  elif adb logcat -b main -G 16M > /dev/null 2>&1; then
+    main=16M
+  fi
+  echo "logcat buffers $1 on API $sdk: main=$main $(adb logcat -g 2>&1 | tr -d '\r' | tr '\n' '|')" | tee -a "$log"
+}
+buffers "at the start"
+# §42.3 (R-116): how many times this script has killed or stopped EgtKorin's process so far (each `am instrument` and
+# `am force-stop` stops it; row 9 kills it), logged with row 9.
+stops=0
 
 # run NAME ARGS...: one am instrument; its output to the log, its row lines to rows.txt.
 run() {
@@ -99,6 +116,7 @@ run() {
   fi
   adb logcat -c || true
   echo "--- $name"
+  stops=$((stops + 1))
   text="$(timeout "$left" adb shell am instrument -w "$@" "$runner" 2>&1 || true)"
   printf -- '--- %s\n%s\n' "$name" "$text" >> "$log"
   printf '%s\n' "$text" | tail -n 40
@@ -136,6 +154,29 @@ watch_service_up() {
   dump="$(adb shell dumpsys activity services "$pkg" 2>/dev/null || true)"
   awk '/\* ServiceRecord\{/ { inside = index($0, "FileWatchService") > 0 }
     inside && /isForeground=true/ { up = 1 } END { exit !up }' <<<"$dump"
+}
+
+# watch_notification [FILE]: whether the watch's own ongoing notification (channel `file_watch`) is posted now: a
+# NotificationRecord of the package with that channel in `dumpsys notification` (kept in FILE when given, so the
+# answer can be checked against the dump).
+watch_notification() {
+  local dump
+  dump="$({ adb shell dumpsys notification --noredact 2>&1 || true; } | tr -d '\r')"
+  if [ -n "${1:-}" ]; then printf '%s\n' "$dump" > "$1"; fi
+  if grep -Eq "NotificationRecord.*pkg=$pkg .*channel=file_watch" <<<"$dump"; then echo yes; else echo no; fi
+}
+# row9_logs WHEN: director decisions-7 §42.3 (R-116, facts run b26a714: on 35 the service was absent 180 s after the
+# kill and nothing said why): the services dump for the package, the system and events buffers and whether the watch's
+# notification is still shown, into the output folder.
+row9_logs() {
+  { adb shell dumpsys activity services "$pkg" 2>&1 || true; } | tr -d '\r' > "$out/row9-services-$1.txt"
+  { adb logcat -d -v threadtime -b system 2>&1 || true; } | tr -d '\r' > "$out/row9-system-$1.txt"
+  { adb logcat -d -v threadtime -b events 2>&1 || true; } | tr -d '\r' > "$out/row9-events-$1.txt"
+  echo "row 9 on API $sdk, $1: notification_shown=$(watch_notification "$out/row9-notification-$1.txt")" \
+    "service_records=$(grep -c 'ServiceRecord{' "$out/row9-services-$1.txt" || true)" \
+    "am_proc_died=$(grep -c "am_proc_died.*$pkg" "$out/row9-events-$1.txt" || true)" \
+    "am_kill=$(grep -c "am_kill.*$pkg" "$out/row9-events-$1.txt" || true)" \
+    "am_proc_start=$(grep -c "am_proc_start.*$pkg" "$out/row9-events-$1.txt" || true)" | tee -a "$out/row9-polls.txt"
 }
 
 # The device's wall clock in ms (to the second: the bound is then read a little stricter, never looser).
@@ -219,9 +260,13 @@ else
     adb shell log -t EgtKorinE2E \
       "'e2e-declared-fault process=main kind=kill count=1 what=real-time matrix row 9: kill -9 of the main process'" \
       || true
+    # §42.3: what came before this kill in the session, and the state just before it.
+    echo "row 9 on API $sdk: main_pid=$main_pid stops_before=$stops" \
+      "notification_before=$(watch_notification)" | tee "$out/row9-polls.txt"
     if ! adb shell su 0 kill -9 "$main_pid"; then
       owed 9 service_killed "su_0_kill_-9_failed_on_this_image"
     else
+      stops=$((stops + 1))
       rel="Download/egtkorin-rt-9-$(date +%s%N).com"
       written="$(device_ms)"
       if ! write_eicar "$rel"; then
@@ -231,14 +276,19 @@ else
         seconds=none
         for i in $(seq 1 180); do
           now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-          if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+          up=no
+          if watch_service_up; then up=yes; fi
+          # §42.3: the pid and the service's state at each poll.
+          echo "row 9 poll=$i pid=${now_pid:-none} service_up=$up" >> "$out/row9-polls.txt"
+          if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && [ "$up" = yes ]; then
             service=running
             seconds="$i"
             break
           fi
           sleep 1
         done
-        echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)"
+        echo "row 9 on API $sdk: FileWatchService $service (${seconds}s after the kill)" | tee -a "$out/row9-polls.txt"
+        row9_logs after-the-wait
         # The row's bound (60 s from the write) is spent before the check: what the restarted watch did is read.
         wait_until_ms $((written + 62000))
         run "row 9, check" -e e2eMatrixPhase kill-check -e class "$cls#row09_watch_service_killed_and_restarted" \
@@ -269,7 +319,7 @@ else
   if [ "$booted" -ne 1 ]; then
     owed 10 after_reboot "the_emulator_did_not_reboot_with_svc_power_reboot_(owed_on_device)"
   else
-    for b in main system crash events; do adb logcat -b "$b" -G 16M > /dev/null 2>&1 || true; done
+    buffers "after the reboot"
     rel="Download/egtkorin-rt-10-$(date +%s%N).com"
     # The writer's first process after the boot may not have its access yet (APIs 34 and 37.2, run 50189307839: EPERM
     # in Download at boot_completed): the file is written once it has, and the bound counts from that write.
@@ -361,7 +411,10 @@ declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=1200
   [observers]=300 [dropper_late]=300 [dropper_append]=300 [held_empty]=300 [stuck_watched]=2400
+  [stuck_restart]=1500 [media_reads]=300
 )
+stuck_dir=""
+stuck_pid=""
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
 # listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
@@ -369,16 +422,25 @@ listing() {
   adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
   adb shell "cd $1 && find '$2' -type f -exec sha256sum {} +" 2>/dev/null | tr -d '\r' > "$3.shas" || true
 }
-# oracle CASE CONFIG DIR ROWS: the case's line into look.txt (ROWS=no: the control, no rows compared; ROWS=positive:
-# the positive control, green only when some file's size through the mount differs from the lower file system's).
+# oracle CASE CONFIG DIR ROWS [SUFFIX]: the case's line into look.txt (ROWS=no: the control, no rows compared;
+# ROWS=positive: the positive control, green only when some file's size through the mount differs from the lower file
+# system's). SUFFIX names this run's raw files apart (review h42 m-5: the control's tries, `look-pc-control-try<N>`).
 oracle() {
-  local tag="$out/look-$1-$2" rooted=no rows_arg=() said rc=0 uid
+  local tag="$out/look-$1-$2${5:+-$5}" rooted=no rows_arg=() said rc=0 uid try
   listing /sdcard "$3" "$tag.fuse"
   # §38.5.4 (run 1ea358e: 37.2's writers_download oracle not run, the cause not logged): what `adb root`, `id -u` and
-  # `adb devices` said, logged when not rooted.
-  said="$(adb root 2>&1)" || rc=$?
-  adb wait-for-device || true
-  uid="$(adb shell id -u 2>&1 | tr -d '\r')" || true
+  # `adb devices` said, logged when not rooted. §42.2 H-5 (facts run b26a714, 37.2: `adb root` failed once, «unable to
+  # connect for root: closed», and T3 was not judged): at most three tries, 2 s apart, each one logged.
+  for try in 1 2 3; do
+    rc=0
+    said="$(adb root 2>&1)" || rc=$?
+    adb wait-for-device || true
+    uid="$(adb shell id -u 2>&1 | tr -d '\r')" || true
+    echo "rt8 look root_try case=$1 config=$2 try=$try rc=$rc said=$(printf '%s' "$said" | tr -d '\r' | tr '\n ' '|_')" \
+      "id_u=$(printf '%s' "$uid" | tr '\n ' '|_')" | tee -a "$look_file"
+    if [ "$rc" = 0 ] && [ "$uid" = "0" ]; then break; fi
+    sleep 2
+  done
   if [ "$rc" = 0 ] && [ "$uid" = "0" ]; then
     rooted=yes
     listing /data/media/0 "$3" "$tag.lower"
@@ -402,8 +464,9 @@ oracle() {
     adb shell run-as "$pkg" cat files/look/rows.txt 2>/dev/null | tr -d '\r' > "$tag.rows" || true
     adb shell run-as "$pkg" cat files/look/events.txt 2>/dev/null | tr -d '\r' > "$tag.events" || true
     rows_arg=(--rows "$tag.rows" --events "$tag.events")
-    # §36.2: every file proven stuck must have a row that is not COMPLETE; the renamed folder's files are apart.
-    if [ "$1" = stuck_watched ]; then rows_arg+=(--stuck-not-complete --apart renamed); fi
+    # §36.2: every file proven stuck must have a row that is not COMPLETE; the renamed folder's files are listed apart
+    # and, §42.1, judged too (`apart_verdict=`). The same again for the rows a new process dumped (stuck_restart).
+    case "$1" in stuck_watched | stuck_restart) rows_arg+=(--stuck-not-complete --apart renamed) ;; esac
   fi
   # The oracle exits 1 on a red verdict (review I-2); the verdict is in its line, which look_rows.py judges.
   if ! python3 -I "$here/look_oracle.py" --case "$1" --config "$2" --lower-sizes "$tag.lower.sizes" \
@@ -412,36 +475,143 @@ oracle() {
     echo "rt8 look oracle_exit case=$1 config=$2 status=1"
   fi
 }
-# media_reads TAG (director decisions-7 §36.2, a fact, not judged): each file stuck_watched's oracle proved stuck (at
-# most 100), read through MediaStore's descriptor by the shell: its id by `_data`, then `content read`, whose SHA-256 is
-# compared with the lower file system's. One line per file, with the bytes read and the read's exit status (§37.4 m-2),
-# and a total.
+# media_reads TAG (director decisions-7 §36.2, §42.2; a fact for §42.1's step 2, and a missing line is a harness red):
+# the files stuck_watched's oracle proved stuck (at most 100: up to 50 of `renamed/` first, which no earlier run tried,
+# then the case folder's), read through MediaStore's descriptor from inside an app: LookOracleTest#media_reads, the
+# instrumentation in EgtKorin's process, is handed the paths in the app's files and answers one line per path there
+# (the query's rows, id and size, the bytes read and their SHA-256, the first error). In facts run b26a714 the shell's
+# query by `_data` found no row for any of them and nothing was read. Here each answer gets the row's status and
+# whether the SHA-256 is the lower file system's; then a total.
 media_reads() {
-  local last entry p status id sum want bytes rc n=0 match=0
+  local last entry p status n=0 match=0 answered=0 errors=0 no_cursor=0 ids=0 apart=0 where sum want text line left
+  local push=0 app_asked answer rows
+  local list="$1.media-paths" map="$1.media-map" got="$1.media-reads"
   last="$({ grep -E '^look case=stuck_watched config=both .*verdict=' "$look_file" || true; } | tail -n 1)"
-  for entry in $({ grep -oE '(stuck|apart)_all=[^ ]+' <<<"$last" || true; } | cut -d= -f2- | tr ',' '\n'); do
-    case "$entry" in *:*) ;; *) continue ;; esac
-    [ "$n" -lt 100 ] || break
-    n=$((n + 1))
-    p="${entry%%:*}"
-    status="${entry##*:}"
-    id="$({ adb shell "content query --uri content://media/external/file --projection _id --where \"_data='/storage/emulated/0/$p'\"" \
-      2>/dev/null || true; } | tr -d '\r' | { grep -oE '_id=[0-9]+' || true; } | head -n 1 | cut -d= -f2)"
-    sum=none
-    bytes=none
-    rc=none
-    if [ -n "$id" ]; then
-      rc=0
-      adb shell content read --uri "content://media/external/file/$id" > "$1.media-read" 2>/dev/null || rc=$?
-      bytes="$(wc -c < "$1.media-read" | tr -d ' ')"
-      sum="$(sha256sum < "$1.media-read" | cut -d' ' -f1)"
-    fi
-    want="$(awk -v p="$p" '$2 == p { print $1; exit }' "$1.lower.shas" 2>/dev/null || true)"
-    if [ -n "$want" ] && [ "$sum" = "$want" ]; then match=$((match + 1)); fi
-    echo "rt8 look stuck_watched media_read path=$p row=$status id=${id:-none} bytes=$bytes exit=$rc sha_match=$([ -n "$want" ] \
-      && [ "$sum" = "$want" ] && echo yes || echo no)" | tee -a "$look_file"
+  : > "$list"
+  : > "$map"
+  for where in apart stuck; do
+    for entry in $({ grep -oE "(^| )${where}_all=[^ ]+" <<<"$last" || true; } | cut -d= -f2- | tr ',' '\n'); do
+      case "$entry" in *:*) ;; *) continue ;; esac
+      if [ "$n" -ge 100 ]; then break; fi
+      if [ "$where" = apart ] && [ "$apart" -ge 50 ]; then break; fi
+      n=$((n + 1))
+      if [ "$where" = apart ]; then apart=$((apart + 1)); fi
+      echo "${entry%%:*}" >> "$list"
+      echo "${entry%%:*} ${entry##*:} $([ "$where" = apart ] && echo renamed || echo judged)" >> "$map"
+    done
   done
-  echo "rt8 look stuck_watched media_reads=$n match=$match" | tee -a "$look_file"
+  if [ "$n" -eq 0 ]; then
+    echo "rt8 look stuck_watched media_reads=0 asked=0 match=0 reason=no_stuck_list" | tee -a "$look_file"
+    return
+  fi
+  left="$(left_s "${case_s[media_reads]}")"
+  if [ "$left" -lt 60 ]; then
+    echo "rt8 look stuck_watched media_reads=0 asked=$n match=0 reason=budget" | tee -a "$look_file"
+    return
+  fi
+  # Review h42 m-7: the push's exit status is logged (`push=`), and the app's own count of the paths it was handed
+  # (`app_asked=`); a failed push is red, named.
+  adb shell run-as "$pkg" sh -c "'mkdir -p files/look && cat > files/look/media-paths.txt'" < "$list" || push=$?
+  adb shell run-as "$pkg" rm -f files/look/media-reads.txt > /dev/null 2>&1 || true
+  adb logcat -c || true
+  stops=$((stops + 1))
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook media_reads \
+    -e class "$pkg.files.LookOracleTest#media_reads" "$runner" 2>&1 || true)"
+  printf -- '--- look media_reads\n%s\n' "$text" >> "$log"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-look-media_reads.txt"
+  adb shell run-as "$pkg" cat files/look/media-reads.txt 2>/dev/null | tr -d '\r' > "$got" || true
+  app_asked="$({ grep -oE '^rt8 look media_reads asked=[0-9]+' "$got" || true; } | tail -n 1 | sed 's/.*asked=//')"
+  while read -r p status where; do
+    line="$({ grep -F "rt8 look media_read path=$p " "$got" || true; } | tail -n 1)"
+    if [ -z "$line" ]; then
+      echo "rt8 look stuck_watched media_read path=$p row=$status where=$where answer=none" | tee -a "$look_file"
+      continue
+    fi
+    # Review h42 I-1: an answer has no error and a cursor (`query_rows=0`, MediaStore has no row, is one); a line
+    # with an error or no cursor (`query_rows=-1`) is said and counted apart, never answered.
+    rows="$({ grep -oE ' query_rows=-?[0-9]+' <<<"$line" || true; } | cut -d= -f2)"
+    if ! grep -qE ' error=-( |$)' <<<"$line"; then
+      answer=error
+      errors=$((errors + 1))
+    elif ! [[ "$rows" =~ ^[0-9]+$ ]]; then
+      answer=no_cursor
+      no_cursor=$((no_cursor + 1))
+    else
+      answer=ok
+      answered=$((answered + 1))
+    fi
+    sum="$({ grep -oE ' sha=[0-9a-f]+' <<<"$line" || true; } | cut -d= -f2)"
+    want="$(awk -v p="$p" '$2 == p { print $1; exit }' "$1.lower.shas" 2>/dev/null || true)"
+    if grep -qE ' id=[0-9]+' <<<"$line"; then ids=$((ids + 1)); fi
+    if [ -n "$want" ] && [ "$sum" = "$want" ]; then match=$((match + 1)); fi
+    echo "rt8 look stuck_watched media_read path=$p row=$status where=$where ${line#*"path=$p "}" \
+      "sha_match=$([ -n "$want" ] && [ "$sum" = "$want" ] && echo yes || echo no) answer=$answer" | tee -a "$look_file"
+  done < "$map"
+  echo "rt8 look stuck_watched media_reads=$answered asked=$n errors=$errors no_cursor=$no_cursor renamed=$apart" \
+    "ids=$ids match=$match push=$push app_asked=${app_asked:-none}" \
+    "junit=$(clean "$text" && echo ok || echo failed)" | tee -a "$look_file"
+}
+# outcome CASE TEXT TRACE (review h42 I-2): how the case's pass ended, as the test said it through mark()
+# (`rt8 look <case> settled=ok|timeout [periodic=…] …`): from the instrumentation's own stream (TEXT) first, which a
+# log that loses its head cannot lose, else from the trace. Logged as `rt8 look outcome case=CASE by=… …`;
+# look_rows.py does not judge the stuck rows without `settled=ok` (and `periodic=true` for stuck_restart).
+outcome() {
+  local said by=none
+  said="$({ grep -oE "rt8 look $1 settled=[^ ]+( [^ ]+)*" <<<"$2" || true; } | tail -n 1 | tr -d '\r')"
+  if [ -n "$said" ]; then
+    by=stream
+  else
+    said="$({ grep -oE "rt8 look $1 settled=[^ ]+( [^ ]+)*" "$3" || true; } | tail -n 1 | tr -d '\r')"
+    if [ -n "$said" ]; then by=trace; fi
+  fi
+  echo "rt8 look outcome case=$1 by=$by ${said:-settled=unknown}" | sed "s/ rt8 look $1 / /" | tee -a "$look_file"
+}
+# stuck_restart DIR PID (director decisions-7 §42.1, the device check for P-1; facts run b26a714, API 35: a stuck
+# file's FAILED row was «COMPLETE, size 0» in the next process): EgtKorin stopped, then LookOracleTest#stuck_restart in
+# a new process on stuck_watched's folder (the watch starts, its passes end, the 15-minute check runs once more, the
+# rows are dumped again), and the same oracle over those rows: every file proven stuck has a row that is not
+# COMPLETE, the files under `renamed/` too. `new_process=` says the rows are another process's than stuck_watched's.
+stuck_restart() {
+  local text trace state left pid
+  left="$(left_s "${case_s[stuck_restart]}")"
+  if [ "$left" -lt 120 ]; then
+    echo "look case=stuck_restart config=both verdict=not_run reason=budget" | tee -a "$look_file"
+    return
+  fi
+  adb shell am force-stop "$pkg" || true
+  adb logcat -c || true
+  stops=$((stops + 2))
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook stuck_restart -e e2eLookTriggers both \
+    -e e2eLookDir "$1" -e class "$pkg.files.LookOracleTest#stuck_restart" "$runner" 2>&1 || true)"
+  printf -- '--- look stuck_restart both\n%s\n' "$text" >> "$log"
+  trace="$out/trace-look-stuck_restart-both.txt"
+  { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
+  { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
+  state="$(case_state stuck_restart both "$1" "$text" "$trace")"
+  outcome stuck_restart "$text" "$trace"
+  pid="$({ grep -oE ' pid=[0-9]+' <<<"$state" || true; } | cut -d= -f2)"
+  echo "rt8 look stuck_restart state $state pid_before=${2:-none} pid_after=${pid:-none}" \
+    "new_process=$([ -n "$pid" ] && [ -n "${2:-}" ] && [ "$pid" != "$2" ] && echo yes || echo no)" | tee -a "$look_file"
+  if ! clean "$text"; then
+    echo "look case=stuck_restart config=both junit=failed" | tee -a "$look_file"
+  fi
+  if [[ "$state" != started=yes\ ended=yes* ]]; then
+    echo "look case=stuck_restart config=both verdict=not_run reason=not_ended" | tee -a "$look_file"
+    return
+  fi
+  oracle stuck_restart both "$1" yes
+}
+# stuck_followups: after stuck_watched, on its folder (kept by look_case): §42.1's second judgement, then the reads
+# through MediaStore (last: what a read through MediaStore does to a stuck file is not known); then the folder goes.
+stuck_followups() {
+  if [ -z "${stuck_dir:-}" ]; then
+    echo "look case=stuck_restart config=both verdict=not_run reason=no_stuck_watched" | tee -a "$look_file"
+    echo "rt8 look stuck_watched media_reads=0 asked=0 match=0 reason=no_stuck_watched" | tee -a "$look_file"
+    return
+  fi
+  stuck_restart "$stuck_dir" "${stuck_pid:-}"
+  media_reads "$out/look-stuck_watched-both"
+  delete_case stuck_watched both "$stuck_dir"
 }
 # clean TEXT: the instrumentation ended «OK (n tests)» with no failure marker (as run() asks of the matrix rows).
 clean() {
@@ -505,35 +675,120 @@ held_empty_looks() {
   done < "$1"
   echo "rt8 look held_empty looks_before_modify=$n modify_seen=$modify create_heard=$create" | tee -a "$look_file"
 }
-# look_case CASE CONFIG [RESERVE]: LookOracleTest's case in EgtKorin's process, then the oracle over the folder it
-# names; RESERVE seconds before the deadline are kept for what must run after it. The reserve comes off the time left
+# stamp: what makes a case folder's name its own. LOOK_STAMP fixes it (the scripts' tests only).
+stamp() { echo "${LOOK_STAMP:-$(date +%s%N)}"; }
+# case_folders: the look cases' folders in Download now, by name, one a line.
+case_folders() {
+  { adb shell 'ls -d /sdcard/Download/egtkorin-look-* 2>/dev/null' 2>/dev/null || true; } | tr -d '\r' \
+    | { grep -oE 'egtkorin-look-[^/]+$' || true; }
+}
+# delete_case CASE CONFIG DIR: DIR removed, always (director decisions-7 §42.2 H-3, facts run b26a714: a case that lost
+# its folder's name returned before the delete, and its 5 000 or 7 050 files flooded every case after it on 35 and
+# 37.2): by the other app, then by the shell, then on the lower file system; what is left is logged.
+delete_case() {
+  local left=no
+  adb shell content call --uri "content://$writer" --method delete_tree --arg "$3" > /dev/null 2>&1 || true
+  if [ -n "$(adb shell "ls -d '/sdcard/$3' 2>/dev/null" 2>/dev/null | tr -d '\r')" ]; then
+    adb shell "rm -rf '/sdcard/$3'" > /dev/null 2>&1 || true
+    root_rm "$3"
+    if [ -n "$(adb shell "ls -d '/sdcard/$3' 2>/dev/null" 2>/dev/null | tr -d '\r')" ]; then left=yes; fi
+  fi
+  echo "rt8 look deleted case=$1 config=$2 dir=$3 left=$left" | tee -a "$look_file"
+}
+# no_leftovers CASE CONFIG (§42.2 H-3): each look case starts by checking that no earlier case folder is left in
+# Download. One left is said, with its name, and removed; if it cannot be removed the case does not run (it would be
+# measured under another case's files): `verdict=not_run reason=leftovers`.
+no_leftovers() {
+  local left n
+  left="$(case_folders)"
+  if [ -z "$left" ]; then return 0; fi
+  n="$(wc -l <<<"$left" | tr -d ' ')"
+  echo "rt8 look leftovers case=$1 config=$2 n=$n names=$(tr '\n' ',' <<<"$left" | cut -c1-400)" | tee -a "$look_file"
+  echo "::warning::look on API $sdk: $n case folder(s) of an earlier case left in Download before $1/$2 (removed now)"
+  adb shell 'rm -rf /sdcard/Download/egtkorin-look-*' > /dev/null 2>&1 || true
+  root_rm "Download/egtkorin-look-*"
+  left="$(case_folders)"
+  if [ -z "$left" ]; then return 0; fi
+  echo "rt8 look leftovers case=$1 config=$2 after_removal=$(wc -l <<<"$left" | tr -d ' ')" | tee -a "$look_file"
+  echo "look case=$1 config=$2 verdict=not_run reason=leftovers" | tee -a "$look_file"
+  return 1
+}
+# case_state CASE CONFIG DIR TEXT TRACE (§42.2 H-3): whether the case started and ended, and its pid, from the app's
+# own file (`files/look/case.txt`, by `run-as`), else from the instrumentation's own stream (TEXT), else from the
+# trace; never the folder's name, which the script chose. Prints `started=<yes|no> ended=<yes|no> pid=<n|none>
+# by=<file|stream|trace|none>`.
+case_state() {
+  local own src by=none started=no ended=no pid=none first
+  own="$(adb shell run-as "$pkg" cat files/look/case.txt 2>/dev/null | tr -d '\r' || true)"
+  for src in file stream trace; do
+    case "$src" in
+      file) first="$({ grep -E "^case=$1 config=$2 dir=$3( |\$)" <<<"$own" || true; } | tail -n 1)" ;;
+      stream) first="$({ grep -oE "rt8 look case=$1 config=$2 dir=$3( [^ ]+)*" <<<"$4" || true; } | tail -n 1)" ;;
+      trace) first="$({ grep -oE "rt8 look case=$1 config=$2 dir=$3( [^ ]+)*" "$5" || true; } | tail -n 1)" ;;
+    esac
+    if [ -z "$first" ]; then continue; fi
+    by="$src"
+    started=yes
+    pid="$({ grep -oE ' pid=[0-9]+' <<<"$first" || true; } | tail -n 1 | cut -d= -f2)"
+    case "$src" in
+      file) if grep -qx "end case=$1" <<<"$own"; then ended=yes; fi ;;
+      stream) if grep -qE "rt8 look end case=$1\$" <<<"$4"; then ended=yes; fi ;;
+      trace) if grep -qE "rt8 look end case=$1"$'\r?$' "$5"; then ended=yes; fi ;;
+    esac
+    break
+  done
+  echo "started=$started ended=$ended pid=${pid:-none} by=$by"
+}
+# look_case CASE CONFIG [RESERVE]: LookOracleTest's case in EgtKorin's process, then the oracle over its folder;
+# RESERVE seconds before the deadline are kept for what must run after it. The reserve comes off the time left
 # before the deadline, never off the case's cap (§39 I-1): the budget is min(cap, deadline - now - reserve).
+# §42.2 H-3: the script names the folder (`-e e2eLookDir`) and always deletes it; stuck_watched's is kept for its
+# follow-ups (`stuck_dir`), which delete it.
 look_case() {
-  local text trace dir left cap="${case_s[$1]:-1200}"
+  local text trace dir left state lost=no cap="${case_s[$1]:-1200}"
   left=$((deadline - $(date +%s) - ${3:-0}))
   if [ "$left" -gt "$cap" ]; then left="$cap"; fi
   if [ "$left" -lt 120 ]; then
     echo "look case=$1 config=$2 verdict=not_run reason=budget" | tee -a "$look_file"
     return
   fi
+  if ! no_leftovers "$1" "$2"; then return; fi
+  dir="Download/egtkorin-look-$1-$(stamp)"
   adb logcat -c || true
   echo "--- look $1 $2"
-  text="$(timeout "$left" adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" \
+  stops=$((stops + 1))
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" -e e2eLookDir "$dir" \
     -e class "$pkg.files.LookOracleTest#$1" "$runner" 2>&1 || true)"
   printf -- '--- look %s %s\n%s\n' "$1" "$2" "$text" >> "$log"
   trace="$out/trace-look-$1-$2.txt"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
   { grep -oE 'rt8 look .*' "$trace" || true; } >> "$look_file"
+  if [ "$1" != isdir ]; then
+    state="$(case_state "$1" "$2" "$dir" "$text" "$trace")"
+    # A lost stream (§42.2 H-3): the case started, by its own file or the instrumentation's stream, and the trace has
+    # no first line of it. Nothing read from such a trace is whole.
+    if [[ "$state" == started=yes* ]] && ! grep -qF "rt8 look case=$1 config=$2 dir=$dir" "$trace"; then lost=yes; fi
+    echo "rt8 look case_state case=$1 config=$2 dir=$dir $state log_lost=$lost" \
+      "trace_lines=$(wc -l < "$trace" | tr -d ' ') logcat=$(adb logcat -g 2>&1 | tr -d '\r' | head -n 1 | tr ' ' '_')" \
+      | tee -a "$look_file"
+  fi
   observer_started "$1" "$2" "$trace"
   # isdir is no case of the watch (a test FileObserver in the app's own folder, no `rt8 look case=` line): no count.
   [ "$1" = isdir ] || arrivals "$1" "$2" "$trace"
   if [ "$1" = held_empty ]; then held_empty_looks "$trace"; fi
+  if [ "$1" = stuck_watched ]; then outcome stuck_watched "$text" "$trace"; fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
   fi
-  dir="$({ grep -oE "rt8 look case=$1 config=$2 dir=[^ ]+" "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
-  if [ -z "$dir" ]; then
-    [ "$1" = isdir ] || echo "look case=$1 config=$2 verdict=not_run reason=no_dir" | tee -a "$look_file"
+  if [ "$1" = isdir ]; then return; fi
+  if [[ "$state" != started=yes* ]]; then
+    echo "look case=$1 config=$2 verdict=not_run reason=no_dir" | tee -a "$look_file"
+    delete_case "$1" "$2" "$dir"
+    return
+  fi
+  if [ "$lost" = yes ]; then
+    echo "look case=$1 config=$2 verdict=not_run reason=log_lost" | tee -a "$look_file"
+    delete_case "$1" "$2" "$dir"
     return
   fi
   oracle "$1" "$2" "$dir" yes
@@ -547,8 +802,13 @@ look_case() {
         || echo no)" | tee -a "$look_file"
     fi
   fi
-  if [ "$1" = stuck_watched ]; then media_reads "$out/look-$1-$2"; fi
-  adb shell content call --uri "content://$writer" --method delete_tree --arg "$dir" > /dev/null 2>&1 || true
+  if [ "$1" = stuck_watched ]; then
+    # §42.1: its folder is judged again after a restart and read through MediaStore (stuck_followups deletes it).
+    stuck_dir="$dir"
+    stuck_pid="$({ grep -oE ' pid=[0-9]+' <<<"$state" || true; } | cut -d= -f2)"
+    return
+  fi
+  delete_case "$1" "$2" "$dir"
 }
 # T0 (§25.4): the control, EgtKorin force-stopped: the other app's burst, the oracle without rows.
 if spent; then
@@ -563,27 +823,50 @@ else
   if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then t0_app=yes; else t0_app=no; fi
   echo "rt8 look t0 app_running=$t0_app" | tee -a "$look_file"
   oracle t0 control "$t0" no
-  adb shell content call --uri "content://$writer" --method delete_tree --arg "$t0" > /dev/null 2>&1 || true
+  delete_case t0 control "$t0"
 fi
 # The positive control (§27.3), EgtKorin force-stopped: the other app's burst of 5 000 while a looker in that app (not in
 # EgtKorin's process) reads each new name once at its CREATE. Judged by the same oracle, it must see stuck files on
 # this version; if it sees none the oracle is unproven here and T1 (the bursts below, row 8o) cannot count as green.
+# §42.2 H-4 (facts run b26a714, 37.2: the control read 0 stuck files once, EgtKorin stopped, cause not established):
+# an unproven oracle is red for this version (row 8c, and every row that needs the oracle proven). The control is a
+# race, so when it reads no stuck file it is run once more in the same run (it is a control, not a product row; a red
+# product row is never re-run), and each try logs the looker's timing: the microseconds from each file's create to
+# its stat and how many stats ended before the file's close (`timing=`; per file in look-pc-control.try<N>.timing).
+# pc_last: the control's last oracle line.
+pc_last() { { grep -E '^look case=pc config=control ' "$look_file" || true; } | tail -n 1; }
+# positive_control TRY: one run of the control, its lines into look.txt.
+positive_control() {
+  local pc said tag="$out/look-pc-control"
+  adb shell am force-stop "$pkg" || true
+  stops=$((stops + 1))
+  sleep 2
+  pc="Download/egtkorin-look-pc-$(stamp)-$1"
+  said="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
+    --extra count:i:5000 --extra prefixCount:i:500 2>&1 | tr -d '\r' || true)"
+  sleep 30
+  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
+  echo "rt8 look pc app_running=$pc_app try=$1 $({ grep -oE 'looked=[0-9]+' <<<"$said" || true; } | head -n 1)" \
+    "timing=$({ grep -oE 'timing=[^ ,}]+(,[^ ,}]+)*' <<<"$said" || true; } | head -n 1 | cut -d= -f2-)" \
+    "prefix=$({ grep -oE 'prefix=[^ ,}]+(,[^ ,}]+)*' <<<"$said" || true; } | head -n 1 | cut -d= -f2-)" \
+    | tee -a "$look_file"
+  oracle pc control "$pc" positive "try$1"
+  as_root "cat /data/data/$writer/files/pc-timing.txt" > "$tag.try$1.timing" 2>/dev/null || true
+  as_root "cat /data/data/$writer/files/pc-prefix.txt" > "$tag.try$1.prefix" 2>/dev/null || true
+  delete_case pc control "$pc"
+}
 if spent; then
   echo "look case=pc config=control verdict=not_run reason=budget" | tee -a "$look_file"
   pc_app=unknown
 else
-  adb shell am force-stop "$pkg" || true
-  sleep 2
-  pc="Download/egtkorin-look-pc-$(date +%s%N)"
-  pc_looked="$(adb shell content call --uri "content://$writer" --method looked_burst --arg "$pc" \
-    --extra count:i:5000 2>&1 | tr -d '\r' | grep -oE 'looked=[0-9]+' || true)"
-  sleep 30
-  if [ -n "$(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r')" ]; then pc_app=yes; else pc_app=no; fi
-  echo "rt8 look pc app_running=$pc_app ${pc_looked:-looked=unknown}" | tee -a "$look_file"
-  oracle pc control "$pc" positive
-  adb shell content call --uri "content://$writer" --method delete_tree --arg "$pc" > /dev/null 2>&1 || true
+  positive_control 1
+  if [ "$pc_app" = no ] && grep -Eq ' stuck=0 .*oracle=unproven' <<<"$(pc_last)"; then
+    echo "rt8 look pc repeat=yes reason=no_stuck_file_on_try_1" | tee -a "$look_file"
+    positive_control 2
+  fi
 fi
-if grep -Eq '^look case=pc config=control .*oracle=proven' "$look_file" && [ "$pc_app" = no ]; then
+# The last try decides.
+if grep -q 'oracle=proven' <<<"$(pc_last)" && [ "$pc_app" = no ]; then
   pc_proven=yes
 else
   pc_proven=no
@@ -591,6 +874,18 @@ else
     "here and T1 is NOT green on this version (to the director, §27.3)"
 fi
 echo "rt8 look pc oracle_proven=$pc_proven t1_counts=$pc_proven" | tee -a "$look_file"
+# Director decisions-7 §43.6 («no frozen prefix» was never established): on any try of the control, a file whose size
+# through the mount is above 0 and below its size on the lower file system after its writer closed (`frozen=` in the
+# oracle's line, `frozen_all=` with both sizes). One such file is red (row `frozen-prefix`) and goes to the director
+# before anything else.
+pc_frozen="$({ grep -E '^look case=pc config=control ' "$look_file" || true; } \
+  | { grep -oE ' frozen=[0-9]+' || true; } | cut -d= -f2 | sort -n | tail -n 1)"
+if [ "${pc_frozen:-0}" -gt 0 ]; then
+  echo "::error::look on API $sdk: $pc_frozen frozen prefix file(s) in the positive control (a size through the mount" \
+    "above 0 and below the lower one, after the writer closed): to the director before anything else (§43.6)"
+fi
+echo "rt8 look pc frozen_prefix=${pc_frozen:-unknown} to_the_director=$([ "${pc_frozen:-0}" -gt 0 ] && echo yes || echo no)" \
+  | tee -a "$look_file"
 look_case isdir none
 # §26.4 (R-105): the kernel's inotify queue size; the app's own reading is the isdir case's line. The shell is refused
 # it (facts run ff1f9fd, all five versions): read as root (decisions-7 §33.7).
@@ -640,28 +935,50 @@ observers_fact
 # how many `rt8 rs unread` lines name the folder (`unread=`), the trace's lines for the folder (`rt8 ev`, `deb gone`,
 # `host recovery`; §40.1: `rt8 arrival unexplained|settled` and `rt8 scan arrival-of-stored-file`, which rule saw the
 # twin). §40.1: the test judges the twin there first, made after and deleted while the unreadable file exists. §41.1:
-# `twin_first_by=` says whether a §40 rule or a listing saw the twin first in the twin-first folder.
+# `twin_first_by=` says whether a §40 rule or a listing saw the twin first in the twin-first folder. §42.2 H-3, §42.4
+# (facts run b26a714: on 35 the case ran among 7 050 files another case left and its trace lost its head, so twin-first
+# was not judged there): no case folder may be left before it; the script names its folder and always removes it; the
+# pid and the judged line are also read from the instrumentation's own stream (this build has no `run-as`); a trace
+# without the case's first line is `log_lost=yes`, and the row says so.
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni left unread by first
+  local text trace dir pid_before pid_after jni left unread by first lost=no started
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
     return
   fi
+  if ! no_leftovers nonutf8 both; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=leftovers" | tee -a "$look_file"
+    return
+  fi
+  dir="Download/egtkorin-look-nonutf8-$(stamp)"
   adb logcat -c || true
-  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both \
+  stops=$((stops + 1))
+  text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both -e e2eLookDir "$dir" \
     -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
   printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
   trace="$out/trace-look-nonutf8-$1.txt"
   { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
   pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid=//')"
+  if [ -z "$pid_before" ]; then
+    pid_before="$({ grep -oE 'rt8 look nonutf8 pid=[0-9]+' <<<"$text" || true; } | tail -n 1 | sed 's/.*pid=//')"
+  fi
   # The pid the test logged at its end (facts run ff1f9fd): `am instrument -w` stops the process when it ends («stop …
   # due to finished inst»), so a pid read after it is always none. A process that died during the test logs no end.
   pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' "$trace" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
+  if [ -z "$pid_after" ]; then
+    pid_after="$({ grep -oE 'rt8 look nonutf8 .*pid_end=[0-9]+' <<<"$text" || true; } | tail -n 1 | sed 's/.*pid_end=//')"
+  fi
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
-  dir="$({ grep -oE 'rt8 look case=nonutf8 config=both dir=[^ ]+' "$trace" || true; } | tail -n 1 | sed 's/.* dir=//')"
+  started="$(case_state nonutf8 both "$dir" "$text" "$trace")"
+  if ! grep -qF "rt8 look case=nonutf8 config=both dir=$dir" "$trace"; then
+    # Lost (the case started and the trace has no first line of it), or the case never started: nothing of the
+    # folder is read from the trace.
+    if [[ "$started" == started=yes* ]]; then lost=yes; fi
+    echo "look nonutf8 build=$1 case_state $started log_lost=$lost" | tee -a "$log"
+  fi
   unread=0
-  if [ -n "$dir" ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
+  if [ "$lost" = no ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
   # §41.1: who saw the twin first in the twin-first folder (<dir>/tw), by the trace's order: a §40 rule (`rule`) or a
   # listing (`listing`); `none`: neither. Only the first line counts: once a listing doubted the name, every event on
   # it traces `rt8 arrival unexplained` too. §41 (review m-A): only the judged window is read, from the test's marker
@@ -670,7 +987,7 @@ nonutf8_probe() {
   # no end line, nothing is read. The folder is matched as `<dir>/tw/` (a path in it) or a line ending in `<dir>/tw`
   # (`rt8 watch unread dir=`), never as a bare prefix.
   by=none
-  if [ -n "$dir" ]; then
+  if [ "$lost" = no ]; then
     first="$(awk -v a="$dir/tw/" -v b="$dir/tw" '
       { sub(/\r$/, "") }
       !on && /rt8 look nonutf8 twin_first_write/ { on = 1; next }
@@ -684,20 +1001,25 @@ nonutf8_probe() {
     esac
   fi
   echo "look nonutf8 build=$1 pid_before=${pid_before:-none} pid_after=${pid_after:-none} jni_errors=$jni unread=$unread" \
-    "twin_first_by=$by" \
+    "twin_first_by=$by log_lost=$lost" \
     "crashed=$(grep -q 'Process crashed' <<<"$text" && echo yes || echo no)" \
     "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
     | tr -d '\r')" | tee -a "$look_file"
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
-  if [ -n "$dir" ]; then
-    { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|arrival|scan arrival-of-stored-file|deb gone|host recovery|rs unread|watch offer).*' || true; } \
-      | sed "s/^/build=$1 /" >> "$look_file"
-    { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
-    adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
-    # The non-UTF-8 name may not go through the mount (facts run ff1f9fd): removed on the lower file system too.
-    root_rm "$dir"
+  # The judged line from the instrumentation's stream when the trace does not have it.
+  if ! grep -q 'rt8 look nonutf8 shell=' "$trace"; then
+    { grep -oE 'rt8 look nonutf8 shell=.*' <<<"$text" || true; } | tail -n 1 | sed "s/^/build=$1 /" >> "$look_file"
   fi
+  { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|arrival|scan arrival-of-stored-file|deb gone|host recovery|rs unread|watch offer).*' || true; } \
+    | sed "s/^/build=$1 /" >> "$look_file"
+  { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
+  adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
+  # The non-UTF-8 name may not go through the mount (facts run ff1f9fd): removed on the lower file system too.
+  root_rm "$dir"
+  echo "rt8 look deleted case=nonutf8 config=both dir=$dir" \
+    "left=$([ -n "$(adb shell "ls -d '/sdcard/$dir' 2>/dev/null" 2>/dev/null | tr -d '\r')" ] && echo yes || echo no)" \
+    | tee -a "$look_file"
 }
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
@@ -709,7 +1031,8 @@ nonutf8_probe() {
 # §37.4 m-1: it runs last, after the observers, so a long case cannot take their time; only the not-debuggable build's
 # non-UTF-8 case comes after it (it needs every `run-as` done first), and its time is kept (RESERVE: its budget and the
 # install). §38.2: the debug build's non-UTF-8 probe and the NIO probe left the matrix.
-look_case stuck_watched both $((case_s[nonutf8] + 200))
+look_case stuck_watched both $((case_s[nonutf8] + 2000))
+stuck_followups
 # §26.5 (fact 2), the `overdue` observation: its own job on API 34 and 37.2 (director decisions-7 §29.2,
 # scripts/look_overdue.sh).
 
@@ -734,9 +1057,10 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 # each file, from the watch's debug trace (`watch offer: trigger=…`, FileWatchHost); «Trigger alone» is whether each
 # trigger sees the arrival on its own, from the runs with one (the trace names the trigger that came first, not
 # whether the other would have seen the file without it, so those runs stay).
-rows=(1 2 3 3b 4 5 6 7 8 t0 8c isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
+rows=(1 2 3 3b 4 5 6 7 8 t0 8c frozen-prefix isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify dropper-late dropper-append held-empty nonutf8-nd observers observers-paths
-  premise-direct premise-media premise-pending premise-download arrivals stuck-watched 9 10 11 11b 12)
+  premise-direct premise-media premise-pending premise-download arrivals stuck-watched stuck-renamed stuck-restart
+  media-reads 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -744,7 +1068,11 @@ declare -A names=(
   [4]="MediaStore insert by another app"
   [5]="mkdir + file at depth 1 and 2" [6]="folder moved in" [7]="folder deleted and recreated"
   [8]="burst of 5 000 files"
+  [stuck-renamed]="the same for the stuck files of a folder renamed while watched: each has a row not COMPLETE (§42.1)"
+  [stuck-restart]="the same again over the rows of a new EgtKorin process that started and passed (P-1, §42.1)"
+  [media-reads]="each stuck file read through MediaStore from inside an app: every path asked answered (a fact; §42.2)"
   [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
+  [frozen-prefix]="positive control, a second looker after the first of two writes: no size above 0 and below the lower one (§43.6)"
   [8o]="T1: burst of 5 000 files, both triggers, by the oracle (lower file system, FUSE, rows; §25.4)"
   [t0]="T0: the other app's burst with EgtKorin stopped; no difference by the oracle (§25.4)"
   [isdir]="a folder's CREATE carries IN_ISDIR, a file's does not (§25.3.1)"
@@ -780,6 +1108,7 @@ declare -A pending=(
   [3b]="until the fix of §18.1 (a file read before its content is whole)"
   [8]="until the fix of §18.1 (rows of other bytes after an empty read, run 50203408560)"
   [8c]="a red: the oracle is unproven on this version and 8o does not count (§27.3); to the director"
+  [frozen-prefix]="a red (a frozen prefix) goes to the director before anything else (§43.6); never re-run"
   [8o]="a red goes to the director (§25.4); never re-run"
   [t2]="expected red at the X and X+100 ms pauses (review m-1); to the director, never re-run"
   [t2-media]="as T2 (review m-1); to the director, never re-run"

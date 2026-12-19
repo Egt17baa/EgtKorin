@@ -28,6 +28,8 @@ SHOWN = 5
 # Director decisions-7 §29.1: up to this many differing files are all listed (`diff_all=`), so look_rows.py can tell a
 # predicted red from one that is not; past it, `diff_all=over`.
 DIFF_ALL_MAX = 300
+# Director decisions-7 §43.6: the positive control's two-write files are under this folder of the case's.
+TWO = "two"
 _LISTING = re.compile(r"^(\d+) ([0-9a-f]{64}) (.+)$")
 _ROW = re.compile(r"^row (\S+) (-?\d+) ([0-9a-f]{64}|-) (.+)$")
 _EVENT = re.compile(r"^ev (.+) ([A-Z](?:,[A-Z])*)$")
@@ -94,10 +96,22 @@ class Result:
     stuck_no_events: int = 0
     lower: dict = field(default_factory=dict)
     fuse: dict = field(default_factory=dict)
+    # Director decisions-7 §43.6: a size through the mount above 0 and below the lower file system's («frozen prefix»).
+    frozen: list = field(default_factory=list)
 
     @property
     def green(self):
         return self.files > 0 and not (self.stuck or self.row_diff or self.missing)
+
+    @property
+    def two_compared(self):
+        """Review h42 I-3: the two-write files both listings have, the only ones a frozen prefix can be seen in."""
+        return sum(1 for p in self.lower if under(p, TWO) and p in self.fuse)
+
+
+def under(path, folder):
+    """Whether [path] has a segment [folder] (a folder of that name above the file)."""
+    return f"/{folder}/" in f"/{path}"
 
 
 def compare(lower, fuse, row_map, event_map, want_rows):
@@ -110,6 +124,8 @@ def compare(lower, fuse, row_map, event_map, want_rows):
             r.missing.append(path)
         elif seen != want:
             r.stuck.append(path)
+            if 0 < seen[0] < want[0]:
+                r.frozen.append(path)
             kinds = event_map.get(path)
             if kinds is None:
                 r.stuck_no_events += 1
@@ -138,6 +154,13 @@ class Stuck:
     def green(self):
         return bool(self.judged) and not self.bad
 
+    @property
+    def apart_verdict(self):
+        """Director decisions-7 §42.1: the apart files judged the same way; `none` when no stuck file is apart."""
+        if not self.apart:
+            return "none"
+        return "red" if any(status in ("none", "COMPLETE") for status in self.apart.values()) else "green"
+
 
 def stuck_rows(r, row_map, apart=None):
     """Every stuck file of [r] with its row's status; those with a path segment [apart] go apart."""
@@ -145,7 +168,7 @@ def stuck_rows(r, row_map, apart=None):
     for path in r.stuck:
         row = row_map.get(path)
         status = row[0] if row else "none"
-        (away if apart and f"/{apart}/" in f"/{path}" else judged)[path] = status
+        (away if apart and under(path, apart) else judged)[path] = status
     return Stuck(judged, away)
 
 
@@ -161,7 +184,8 @@ def stuck_line(case, config, r, s):
     parts = [
         f"look case={case} config={config} files={r.files} stuck={len(r.stuck)} stuck_judged={len(s.judged)} "
         f"stuck_complete={complete} stuck_no_row={no_row} missing={len(r.missing)}",
-        f"stuck_apart={len(s.apart)} apart_complete={sum(1 for st in s.apart.values() if st == 'COMPLETE')}",
+        f"stuck_apart={len(s.apart)} apart_complete={sum(1 for st in s.apart.values() if st == 'COMPLETE')} "
+        f"apart_no_row={sum(1 for st in s.apart.values() if st == 'none')} apart_verdict={s.apart_verdict}",
         f"verdict={'green' if s.green else 'red'} proven={'yes' if s.judged else 'no'}",
     ]
     if s.judged:
@@ -192,6 +216,16 @@ def line(case, config, r, expect_stuck=False):
     ]
     if expect_stuck:
         parts.append("control=positive oracle=" + ("proven" if green else "unproven"))
+        # §43.6: logged with both sizes; look_rows.py's row `frozen-prefix` is red at one, to the director.
+        parts.append(f"frozen={len(r.frozen)}")
+        if r.frozen:
+            parts.append("frozen_all=" + ",".join(sizes(p) for p in r.frozen))
+        # Review h42 I-3: how many of two/'s files were compared at all (look_rows.py wants the writer's count), and
+        # m-6: which stuck files are two/'s, apart (they can prove 8c too).
+        stuck_two = [p for p in r.stuck if under(p, TWO)]
+        parts.append(f"two_compared={r.two_compared} stuck_two={len(stuck_two)}")
+        if stuck_two:
+            parts.append("stuck_two_all=" + ",".join(sizes(p) for p in stuck_two))
     if r.stuck and expect_stuck:
         parts.append("stuck_all=" + ",".join(sizes(p) for p in r.stuck))
     elif r.stuck:

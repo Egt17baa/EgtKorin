@@ -291,8 +291,15 @@ class FileScanEndToEndTest {
         turnModuleOn()
         scenario = ActivityScenario.launch(MainActivity::class.java)
         E2e.waitUntil("the watch decided", STEP_TIMEOUT_MS) { graph.fileWatch.owner.value != null }
-        val modeBefore = graph.fileWatch.mode.value
         val ownerBefore = graph.fileWatch.owner.value
+        // Review h42 m-1: the mode before is read once «Tiempo real» holds, not inside a recovery's ≤ 3 s PARTIAL
+        // (§42.2 H-8): a watch that never reaches REALTIME fails here, bounded, and cannot pass as «unchanged».
+        if (ownerBefore == WatchOwner.SERVICE) {
+            E2e.waitUntil("the watch reads REALTIME before the crash", MODE_BACK_MS, 250) {
+                graph.fileWatch.mode.value == WatchMode.REALTIME
+            }
+        }
+        val modeBefore = graph.fileWatch.mode.value
         val pid = Process.myPid()
         // Declared before the file exists: the watch itself may hand it to the queue first (once: a FAILED row by
         // analyzer_died is not retried for the same file).
@@ -313,7 +320,13 @@ class FileScanEndToEndTest {
         val next = checkNotNull(fileRow(clean)) { "the queue did not analyse the next file" }
         assertEquals("the next file is analysed", FileStatus.COMPLETE, next.status)
         assertEquals("the app's process", pid, Process.myPid())
-        assertEquals("the watch's mode", modeBefore, graph.fileWatch.mode.value)
+        // Director decisions-7 §42.2 H-8 (facts run b26a714, 34/35/37.2): a recovery that meets a folder changed within
+        // X defers it and the watch reads PARTIAL for up to 3 s, as designed (§25.3.4). Read at one instant inside that
+        // window, the mode was not the one before. It is waited for, bounded, as the matrix's row 7 waits for the
+        // claim.
+        E2e.waitUntil("the watch's mode back to $modeBefore after the crash", MODE_BACK_MS, 250) {
+            graph.fileWatch.mode.value == modeBefore
+        }
         assertEquals("the watch's owner", ownerBefore, graph.fileWatch.owner.value)
         if (ownerBefore == WatchOwner.SERVICE) assertTrue("FileWatchService still runs", watchServiceRunning())
         passed(
@@ -848,6 +861,9 @@ class FileScanEndToEndTest {
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
+
+        /** §42.2 H-8: how long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
+        const val MODE_BACK_MS = 30_000L
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L
