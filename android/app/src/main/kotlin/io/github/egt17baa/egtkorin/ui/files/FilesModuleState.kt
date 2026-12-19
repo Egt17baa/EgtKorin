@@ -113,8 +113,9 @@ data class FilesModuleState(
     val partial: Int = 0,
     /**
      * Of [partial], the rows whose incompleteness is a **failure** (decisions-7 §5.2 b2): every issue but a declared
-     * limit alone ([FileLimits.declaredOnly], `hash_only_format`), an unknown code and a partial row without any issue
-     * included. Only these hold the module; a declared limit is still listed and counted in [partial].
+     * limit alone ([FileLimits.declaredOnly]: `hash_only_format`, and `read_empty`, a read of 0 bytes, §42.1), an
+     * unknown code and a partial row without any issue included. Only these hold the module; a declared limit is still
+     * listed and counted in [partial], never in [noMatch].
      */
     val partialFailures: Int = 0,
     /** Rows with no match and a complete analysis: only counted, never listed. */

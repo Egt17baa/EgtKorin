@@ -142,6 +142,13 @@ class FileScanDaoTest {
             assertEquals(listOf("/failed"), dao.noMatchOfOtherVersion(1).map { it.path })
             assertEquals(false, FullScanCatchUp.oldPositives(dao, 1))
 
+            // Decisions-7 §42.1: a read of 0 bytes is a declared limit that backs no positive, at any version.
+            val empty = fileRow("/empty").copy(status = FileStatus.PARTIAL, issues = listOf(READ_EMPTY))
+            dao.upsert(empty.copy(analyzerVersion = 0))
+            assertEquals(false, FullScanCatchUp.oldPositives(dao, 1))
+            assertEquals(true, FileLimits.declaredOnly(empty.issues))
+            assertEquals(false, FileLimits.backsPositive(empty))
+
             val declared = fileRow("/declared").copy(status = FileStatus.PARTIAL, issues = listOf(HASH_ONLY_FORMAT))
             dao.upsert(declared.copy(analyzerVersion = 0))
             assertEquals(true, FullScanCatchUp.oldPositives(dao, 1))

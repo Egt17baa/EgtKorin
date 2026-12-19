@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineStart
@@ -33,8 +34,9 @@ import java.security.MessageDigest
 /**
  * Director decisions-7 §33.2, detection (b) step 1: a name with a `MODIFY` heard whose look reads size 0 is a
  * contradiction. It never ends «complete»: it ends as §19.1's failure row (no hash, `unreadable`, the existing
- * retries), and a later look that reads bytes settles it. A zero-byte file nobody wrote to (no `MODIFY` heard) is a
- * normal row.
+ * retries), and a later look that reads bytes settles it. A zero-byte file nobody wrote to (no `MODIFY` heard) is
+ * not that failure; since §42.1 (Rule A, the floor) it is not «complete» either: the neutral row `read_empty`
+ * ([EmptyReadFloorTest]).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -271,12 +273,12 @@ class ModifyReadsEmptyTest {
     }
 
     @Test
-    fun a_zero_byte_file_nobody_wrote_to_is_a_normal_row() {
+    fun a_zero_byte_file_nobody_wrote_to_is_the_neutral_row_not_a_failure() {
         val f = File(root, "Download/.nomedia").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
 
         scan(f)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertNeutralRow(f)
     }
 
     /**
@@ -344,6 +346,14 @@ class ModifyReadsEmptyTest {
         looks = gate,
         later = { _, block -> block() },
     )
+
+    /** §42.1, Rule A: not step 1's failure, and never «complete»: no match, partial, `read_empty` alone. */
+    private fun assertNeutralRow(f: File) {
+        val row = results.rows.value.getValue(f.path)
+        assertEquals(FileVerdict.NO_MATCH, row.verdict)
+        assertEquals(FileStatus.PARTIAL, row.status)
+        assertEquals(listOf(READ_EMPTY), row.issues)
+    }
 
     private fun assertFailedRow(f: File) {
         val row = results.rows.value.getValue(f.path)
@@ -441,7 +451,7 @@ class ModifyReadsEmptyTest {
 
         scanWith(g, nomedia)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(nomedia.path).status)
+        assertNeutralRow(nomedia)
     }
 
     @Test
@@ -458,7 +468,7 @@ class ModifyReadsEmptyTest {
     }
 
     @Test
-    fun a_pushed_out_name_whose_delete_was_heard_then_a_new_empty_file_is_a_normal_row() {
+    fun a_pushed_out_name_whose_delete_was_heard_then_a_new_empty_file_is_the_neutral_row() {
         val f = File(root, "Download/again.com").apply { parentFile!!.mkdirs() }
         val g = gate()
         pushOut(g, f)
@@ -468,7 +478,7 @@ class ModifyReadsEmptyTest {
 
         scanWith(g, f)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertNeutralRow(f)
     }
 
     @Test
@@ -575,7 +585,7 @@ class ModifyReadsEmptyTest {
     }
 
     @Test
-    fun an_empty_file_known_unwritten_past_the_bound_is_still_a_normal_row() {
+    fun an_empty_file_known_unwritten_past_the_bound_is_still_the_neutral_row() {
         val f = emptyAt("unwritten.txt", NOW - TEN_S)
         val g = gate()
         g.event(f.path, LookGate.Seen.CREATED)
@@ -583,7 +593,7 @@ class ModifyReadsEmptyTest {
 
         scanWith(g, f)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertNeutralRow(f)
     }
 
     // ---- §36.2 (re-review I-2): a file that arrives by a move «may have been written»; no pairing ----
@@ -639,7 +649,7 @@ class ModifyReadsEmptyTest {
     }
 
     @Test
-    fun a_moved_in_file_read_with_bytes_is_normal_and_a_delete_then_an_empty_new_file_is_complete() {
+    fun a_moved_in_file_read_with_bytes_is_normal_and_a_delete_then_an_empty_new_file_is_the_neutral_row() {
         val (download, on, g) = watched()
         val f = File(download, "doc.pdf").apply { writeText("payload") }
         on(FileObserver.MOVED_TO, f.name)
@@ -653,7 +663,7 @@ class ModifyReadsEmptyTest {
         on(FileObserver.CLOSE_WRITE, f.name)
         scanWith(g, f)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertNeutralRow(f)
         assertEquals(0L, results.rows.value.getValue(f.path).size)
     }
 

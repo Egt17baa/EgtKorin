@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.files
 
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.AnalyzerCodes
 import io.github.egt17baa.egtkorin.data.MoveFailure
+import io.github.egt17baa.egtkorin.data.READ_EMPTY
+import io.github.egt17baa.egtkorin.ui.files.FileTexts
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -114,6 +118,29 @@ class FileStringsTest {
             val strings = fileStrings(dir)
             expected.forEach { assertTrue("$dir: missing $it", it in strings) }
         }
+    }
+
+    /** Every issue code of the table is shown by its text ([FileTexts.issueText]), never as the bare code. */
+    @Test
+    fun every_issue_code_is_shown_by_its_text() {
+        AnalyzerCodes.ISSUES.forEach { assertNotNull(it, FileTexts.issueText(it)) }
+        assertEquals(R.string.files_issue_read_empty, FileTexts.issueText(READ_EMPTY))
+    }
+
+    /**
+     * Director decisions-7 §42.1 (Rule A): what a file read empty says. It states what EgtKorin read, not that the
+     * file is empty or without matches.
+     */
+    @Test
+    fun a_file_read_empty_says_what_was_read() {
+        assertEquals(
+            "EgtKorin leyó este archivo vacío (0 bytes): no había contenido que analizar.",
+            all("values-es")["files_issue_read_empty"],
+        )
+        assertEquals(
+            "EgtKorin read this file as empty (0 bytes): there was no content to analyse.",
+            all("values")["files_issue_read_empty"],
+        )
     }
 
     /** Legal opinion 2026-12-11, §10 (A6): a failure EgtKorin cannot name has a text that names no cause. */

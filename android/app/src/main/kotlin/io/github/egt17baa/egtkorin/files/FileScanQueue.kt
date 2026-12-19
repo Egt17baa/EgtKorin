@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.data.EntryHashes
+import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -87,6 +88,11 @@ import java.nio.file.Paths
  *   `analyzer_unavailable`: such a file is put back, once, at the end of the pass, and if the analyzer is still not
  *   there it keeps its HASHED row (the next pass takes it again); it is never stored as «No se pudo analizar». A
  *   known match does not wait for the analyzer: its hash is the verdict, and it is moved.
+ * - **A read of 0 bytes** is never a result (director decisions-7 §42.1): through the mount an empty file and one
+ *   Android hands over empty cannot be told apart, and what the watch heard is in memory only. With a `MODIFY` or a
+ *   move known it is §33.2's failure row ([readEmptyAfterModify]); else it never improves a row ([emptyReadKeeps],
+ *   Rule B), and where it may write it is the neutral row `read_empty` (Rule A, the floor, in [FileVerdicts.decide]):
+ *   «Análisis parcial», a declared limit, never «Sin coincidencias».
  * - **Three analyzer deaths in a row**, on different files, stop the pass ([PassResult.stoppedForCrashes]) and set
  *   [analyzerUnstable] until the next pass; an answer of the analyzer sets the count back to 0.
  * - Alerts (spec §5.2 point 3): the row is stored, then [alerts] is told, then the mark is written; each of those runs
@@ -768,6 +774,32 @@ class FileScanQueue(
         return Outcome.WRITTEN
     }
 
+    /**
+     * Director decisions-7 §42.1, Rule B: this read of [path] found 0 bytes and no `MODIFY` is known (the gate is
+     * in-process memory: after a restart it has heard nothing). **An empty read never improves a row**: whether the
+     * row stored for it stays, which it does unless it is a no-match that holds nothing
+     * ([FileLimits.yieldsToEmptyRead]: complete, or cut by declared limits alone). A failure, an unscanned or cut row,
+     * a partial one that holds the module and bad news stay until a read with bytes, a heard end of the name or a
+     * listing without it. Step 1's own row (§19.1: there and not read) is counted as one more such read, so its
+     * retries keep the short-read bounds, as when the `MODIFY` is still known ([readEmptyAfterModify]).
+     *
+     * False: no row, or one that yields; the caller goes on and Rule A (the floor, [FileVerdicts.decide]) makes the
+     * read the neutral `read_empty` row, never «complete».
+     */
+    private suspend fun emptyReadKeeps(
+        pass: Pass,
+        path: String,
+        previous: FileScanResultEntity?,
+    ): Boolean {
+        val stored = results.get(path)
+        val rows = listOfNotNull(previous, stored)
+        if (rows.all(FileLimits::yieldsToEmptyRead)) return false
+        if (TestHooks.TRACING) TestHooks.trace("rt8 scan empty-read-keeps-row path=$path")
+        val notRead = stored?.takeIf { FileScanRules.shortRead(it) && rows.none { r -> r.verdict.badNews() } }
+        if (notRead != null) storeNotRead(pass, path, notRead)
+        return true
+    }
+
     /** §19.1: a file there and not read: a failure row of the existing unreadable class. */
     private suspend fun storeNotRead(
         pass: Pass,
@@ -830,6 +862,8 @@ class FileScanQueue(
         // §33.2: a MODIFY heard and 0 bytes read: never «complete».
         val contradiction = hash.sha256 != null && hash.size == 0L && heardWritten(path)
         if (contradiction) return readEmptyAfterModify(pass, path, previous)
+        // §42.1, Rule B: 0 bytes read, nothing heard (a new process has heard nothing): it never improves a row.
+        if (hash.sha256 != null && hash.size == 0L && emptyReadKeeps(pass, path, previous)) return Outcome.UNOPENED
         dropStaleRestore(path, file.identity)
         // Another file at the path (audit I3: deleted, then dropped again with the same bytes) is never the stored one.
         val another = FileIdentities.anotherFile(previous, file.identity)

@@ -11,6 +11,7 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.HASH_ONLY_FORMAT
+import io.github.egt17baa.egtkorin.data.READ_EMPTY
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -319,6 +320,34 @@ class FullScanRunnerTest {
             assertNotNull("$kind", results.rows.value[held.path])
             now += HOUR_MS
         }
+    }
+
+    /**
+     * Decisions-7 §42.1: a full pass over files read empty ends complete (the neutral row is no stop), stores no
+     * «Sin coincidencias» for them, and a later pass ends complete again.
+     */
+    @Test
+    fun a_full_pass_over_files_read_empty_ends_complete_and_stores_no_positive_for_them() {
+        file("a.txt")
+        val empties =
+            listOf("Download/e1.bin", "Download/e2.txt", "Pictures/.nomedia").map { rel ->
+                File(root, rel).apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+            }
+
+        for (kind in FullScanKind.entries) {
+            val outcome = runBlocking { runner().run(kind) }
+
+            assertTrue("$kind", outcome.completed)
+            assertEquals("$kind", 0, outcome.found)
+            for (f in empties) {
+                val row = results.rows.value.getValue(f.path)
+                assertEquals("$kind ${f.name}", FileStatus.PARTIAL, row.status)
+                assertEquals("$kind ${f.name}", listOf(READ_EMPTY), row.issues)
+                assertFalse("$kind ${f.name}", FileLimits.backsPositive(row))
+            }
+            now += HOUR_MS
+        }
+        assertNotNull("the first complete pass counts as done", cursor.value.initialDoneMs)
     }
 
     /**

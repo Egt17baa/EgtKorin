@@ -2290,6 +2290,20 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     mismo `lstat`, §26.6; el recorrido que inicia la vigilancia no vuelve a mirar al relistar lo que ya miró). El rastro
     de depuración y las pruebas siguen la misma regla. Lo que queda: un escritor que tarda más de X entre `creat` y la
     primera escritura.
+    Una lectura de 0 bytes nunca es un resultado (decisiones del director 7 §42.1, P-1). A través del montaje EgtKorin
+    no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, y lo que la vigilancia oyó
+    (`LookGate`) vive solo en memoria: un proceso nuevo no ha oído nada. Por eso hay un suelo que no depende de lo
+    oído, **regla A**: una lectura de 0 bytes nunca da «Sin coincidencias», en ningún proceso y por ningún camino
+    (`FileVerdicts.decide` añade `read_empty`, también para un archivo elegido o compartido). Si se oyó un `MODIFY`
+    o un movimiento, es la fila de fallo de §33.2 («No se pudo analizar», retiene el módulo); si no, es una fila
+    «Análisis parcial» con el límite declarado `read_empty` («EgtKorin leyó este archivo vacío (0 bytes): no había
+    contenido que analizar.»): se lista y se cuenta como parcial, no retiene el módulo, no avisa y no respalda ningún
+    positivo (`FileLimits.declaredOnly` sí, `FileLimits.backsPositive` no). **Regla B**: una lectura vacía nunca
+    mejora una fila; una fila fallida, sin analizar, parcial por un fallo o con mala noticia se queda como está
+    (`FileScanQueue.emptyReadKeeps`) hasta una lectura con bytes, un `DELETE` o `MOVED_FROM` oído, o un listado sin
+    ese nombre. Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
+    la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando Android lo entrega
+    entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis completo en las demás).
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la

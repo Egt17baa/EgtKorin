@@ -1431,7 +1431,7 @@ no da veredicto ni calcula el hash del archivo entero.
 Dos versiones, cuya única copia está en Rust:
 
 - `PROTOCOL_VERSION = 1`: la forma de la respuesta y del contrato AIDL del proceso aislado.
-- `ANALYZER_VERSION = 3`: las reglas y los límites del analizador. **Se sube con cada cambio que
+- `ANALYZER_VERSION = 4`: las reglas y los límites del analizador. **Se sube con cada cambio que
   pueda alterar un resultado**, para que la app vuelva a analizar lo que vio un analizador anterior.
   La app la lee con `nativeAnalyzerVersion()` [N8]. El 2 (Tarea 29, auditoría Rust I2): una respuesta de
   archivo de más de 256 KiB acorta rutas y conserva primero las entradas marcadas y ejecutables antes de
@@ -1442,13 +1442,15 @@ Dos versiones, cuya única copia está en Rust:
   arreglos de la revisión del motor, antes de publicarse): un `android:permission` de componente que no
   es una cadena simple y cualquier contenedor reconocido que el motor no abre dejan el resultado parcial;
   segunda ronda: un componente sin permiso toma el de la aplicación, las firmas cortas se comprueban con
-  su cabecera y se reconocen más contenedores e imágenes.
+  su cabecera y se reconocen más contenedores e imágenes. El 4 (decisiones-7 §42.1, P-1): el motor no cambia;
+  se sube porque la app ya no da «Sin coincidencias» a una lectura de 0 bytes (`read_empty`), y las filas
+  completas de tamaño 0 que guardó la versión 3 tienen que leerse otra vez.
 
 Respuesta de una app (`kind` `app`, la del paso de rastreadores), JSON compacto, con los campos en
 este orden:
 
 ```json
-{"v":1,"kind":"app","analyzer":3,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
+{"v":1,"kind":"app","analyzer":4,"trackers":["fake"],"issues":["not_zip"],"dex_bytes":1234}
 ```
 
 | Campo | Significado |
@@ -1464,7 +1466,7 @@ Respuesta de un archivo (`kind` `file`, la de `nativeAnalyzeFileFd`; Plan 5b, Ta
 compacto, con los campos en este orden:
 
 ```json
-{"v":1,"kind":"file","analyzer":3,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
+{"v":1,"kind":"file","analyzer":4,"format":"apk","findings":[{"code":"embedded_executable","path":"a.zip!/b"}],
  "entries":[{"path":"a.zip!/b","sha256":"<64 hex>"}],"apk":{"package":"com.example","permissions":["…"],
  "accessibility_service":false,"notification_listener":false,"device_admin":false,"launcher":null,"trackers":["fake"]},
  "issues":["launcher_unknown"]}
@@ -1583,6 +1585,7 @@ de textos exige un texto por código. Los `probe_*` del gancho de prueba no est�
 | `no_hash_list` | cola de la app (Tarea 16) | No hay lista `hashes` instalada: solo reglas. |
 | `engine_unavailable` | cola de la app (Tarea 16) | El motor nativo no está disponible. |
 | `size_unconfirmed` | cola de la app (Tarea 29, CRY-021) | Un archivo elegido o compartido sin tamaño declarado llegó por un descriptor que no es un archivo normal (una tubería): nada confirma que la copia sea el archivo entero. Una coincidencia de hash sigue valiendo. |
+| `read_empty` | cola de la app (decisiones-7 §42.1, regla A) | La lectura del archivo dio 0 bytes. A través del montaje EgtKorin no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido (R-106), así que una lectura vacía nunca es «Sin coincidencias»: es «Análisis parcial» con este código, un límite declarado como `hash_only_format` (se lista, no retiene el módulo, no avisa) que además no respalda ningún positivo. Lo añade `FileVerdicts.decide` para todo el que decide (la cola y un archivo elegido o compartido). |
 
 #### Códigos de hallazgos
 

@@ -46,25 +46,53 @@ data class EntryHashesUsage(
 )
 
 /**
- * The one issue of a **declared limit** (decisions-7 §5.2 b2, amended ruling m6): the file's whole hash was computed
+ * The first issue of a **declared limit** (decisions-7 §5.2 b2, amended ruling m6): the file's whole hash was computed
  * and compared, and the only thing not done is what the spec's «No objetivos» says the product never does: open this
  * format.
  */
 const val HASH_ONLY_FORMAT = "hash_only_format"
 
-/** The two classes of «not fully read» of a stored row (decisions-7 §5.2 b2). */
+/**
+ * The issue of a **read of 0 bytes** (decisions-7 §42.1, Rule A, the floor): through the mount EgtKorin cannot tell an
+ * empty file from one Android hands over empty although it has content (R-106), so an empty read is a record of what
+ * was read, never a result about the file. A declared limit: listed as «Análisis parcial», it does not hold the
+ * module and raises no alert; it backs no positive.
+ */
+const val READ_EMPTY = "read_empty"
+
+/** The two classes of «not fully read» of a stored row (decisions-7 §5.2 b2, §42.1). */
 object FileLimits {
+    /** The declared limits: every other code, a code this app does not know included, is a failure. */
+    private val DECLARED = setOf(HASH_ONLY_FORMAT, READ_EMPTY)
+
     /**
-     * Whether [issues] is a declared limit and nothing else: not empty, and every code is [HASH_ONLY_FORMAT]. Any
-     * other code, a code this app does not know included, is a failure.
+     * Whether [issues] is declared limits and nothing else: not empty, and every code is [HASH_ONLY_FORMAT] or
+     * [READ_EMPTY]. Such a row is listed as «Análisis parcial» and does not hold the module. Any other code, a code
+     * this app does not know included, is a failure.
      */
-    fun declaredOnly(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
+    fun declaredOnly(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it in DECLARED }
+
+    /**
+     * Whether [issues] says the file's whole content was hashed and compared and only its format was not opened: not
+     * empty, and every code is [HASH_ONLY_FORMAT]. Narrower than [declaredOnly]: a read of 0 bytes ([READ_EMPTY]) is
+     * a declared limit, but it says nothing about the file (decisions-7 §42.1).
+     */
+    fun comparedWhole(issues: List<String>): Boolean = issues.isNotEmpty() && issues.all { it == HASH_ONLY_FORMAT }
 
     /**
      * Whether [row] would back a positive (decisions-7 §17 V1): no match, and an analysis complete or cut only by a
-     * declared limit. Such a row backs it only at the current analyzer version; a failure row never does.
+     * format never opened ([comparedWhole]). Such a row backs it only at the current analyzer version; a failure row
+     * never does, and neither does a read of 0 bytes ([READ_EMPTY]): nothing unknown backs a positive.
      */
     fun backsPositive(row: FileScanResultEntity): Boolean =
+        row.verdict == FileVerdict.NO_MATCH && (row.status == FileStatus.COMPLETE || comparedWhole(row.issues))
+
+    /**
+     * Whether a read of 0 bytes may write over [row] (decisions-7 §42.1, Rule B: an empty read never improves a row):
+     * only a row with no match that holds nothing, complete or cut by declared limits alone. A failure, an unscanned or
+     * cut row, a partial one that holds the module and bad news stay as they are.
+     */
+    fun yieldsToEmptyRead(row: FileScanResultEntity): Boolean =
         row.verdict == FileVerdict.NO_MATCH && (row.status == FileStatus.COMPLETE || declaredOnly(row.issues))
 }
 
@@ -102,15 +130,15 @@ object EntryHashes {
 
     /**
      * Whether [row]'s analysis reported **every** entry, so its entry hashes may be stored (route S): a hash, and
-     * either [FileStatus.COMPLETE] with no issue, or [FileStatus.PARTIAL] with a declared limit alone
-     * ([FileLimits.declaredOnly]: an entry of a format only hashed is still hashed and listed). Anything else (a cut
-     * walk, `result_limit`, a time or size limit, no list to match, an unknown code) is not.
+     * either [FileStatus.COMPLETE] with no issue, or [FileStatus.PARTIAL] with a format never opened
+     * alone ([FileLimits.comparedWhole]: an entry of a format only hashed is still hashed and listed). Anything else
+     * (a cut walk, `result_limit`, a time or size limit, no list to match, a read of 0 bytes, an unknown code) is not.
      */
     fun storable(row: FileScanResultEntity): Boolean =
         row.sha256 != null &&
             when (row.status) {
                 FileStatus.COMPLETE -> row.issues.isEmpty()
-                FileStatus.PARTIAL -> FileLimits.declaredOnly(row.issues)
+                FileStatus.PARTIAL -> FileLimits.comparedWhole(row.issues)
                 FileStatus.FAILED, FileStatus.HASHED -> false
             }
 

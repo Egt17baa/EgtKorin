@@ -272,6 +272,35 @@ class FilesModuleStateTest {
         }
 
     /**
+     * Decisions-7 §42.1, Rule A: a file read empty (`read_empty` alone, a declared limit) is listed and counted as
+     * «Análisis parcial», never in «Sin coincidencias», backs no positive, and does not hold the module; mixed with a
+     * failure it holds it.
+     */
+    @Test
+    fun a_file_read_empty_is_partial_never_no_match_and_does_not_hold_the_module() =
+        runTest {
+            val seen = follow()
+            val empty = storedRow("/s/Download/e.bin", status = FileStatus.PARTIAL).copy(issues = listOf("read_empty"))
+            rows.value = listOf(empty)
+            runCurrent()
+            assertTrue("a file read empty held the module", seen.last().protects)
+            assertNull(seen.last().gap)
+            assertEquals("listed and counted as partial", 1, seen.last().partial)
+            assertEquals(0, seen.last().partialFailures)
+            assertEquals("never «Sin coincidencias»", 0, seen.last().noMatch)
+            assertEquals("it backs no positive", emptySet<Int>(), seen.last().positiveVersions)
+            assertEquals(R.string.files_verdict_partial, FileTexts.verdictTitle(empty.verdict, empty.status))
+            assertEquals(Shield.Protected, homeShield(seen.last()))
+
+            for (issue in listOf("time_limit", "unreadable", "a_code_this_app_does_not_know")) {
+                rows.value = listOf(empty.copy(issues = listOf("read_empty", issue)))
+                runCurrent()
+                assertFalse(issue, seen.last().protects)
+                assertEquals(issue, FilesGap.SOME_UNANALYSED, seen.last().gap)
+            }
+        }
+
+    /**
      * Decisions-7 §5.2 b2 (ruling m6 amended): a file whose only issue is `hash_only_format` (a declared limit: its
      * whole hash compared, its format never opened) stays «Análisis parcial» on the file, listed and counted, never
      * «Sin coincidencias», but does not hold the module. Any failure class, an unknown code, no issue at all on a

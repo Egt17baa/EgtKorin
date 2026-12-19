@@ -150,6 +150,27 @@ class FileVerdictsTest {
         assertEquals(listOf("hash_only_format"), d.issues)
     }
 
+    /** Decisions-7 §42.1, Rule A: a read of 0 bytes hashed whole is a record of what was read, never «complete». */
+    @Test
+    fun a_read_of_zero_bytes_is_never_complete() {
+        val empty = FileHash(true, sha, 0, null, false, 0, true)
+        val plain = ParsedAnalysis("other", emptyList(), emptyList(), null, emptyList())
+        val d = decide(outcome(hash = empty, analysis = plain))
+        assertEquals(FileVerdict.NO_MATCH, d.verdict)
+        assertEquals(FileStatus.PARTIAL, d.status)
+        assertEquals(listOf("read_empty"), d.issues)
+        // Bad news of an empty read is still bad news: the list knows its hash, or its name misleads.
+        val known = decide(outcome(hash = empty.copy(known = true), analysis = plain))
+        assertEquals(FileVerdict.KNOWN_MALWARE, known.verdict)
+        assertEquals(FileStatus.PARTIAL, known.status)
+        val named = decide(outcome(hash = empty.copy(nameFlags = 1), analysis = plain))
+        assertEquals(FileVerdict.RISK, named.verdict)
+        assertEquals(FileStatus.PARTIAL, named.status)
+        // A short read (no hash) is the failure it was: the floor adds nothing to it.
+        val short = decide(outcome(hash = hash(sha256 = null, issue = "unreadable"), analysis = null))
+        assertEquals(listOf("unreadable"), short.issues)
+    }
+
     @Test
     fun structure_over_256mib_is_partial() {
         val d = decide(outcome(analysis = analysis(format = "other", issues = listOf("structure_too_large"))))

@@ -6,6 +6,7 @@ import io.github.egt17baa.egtkorin.apps.RiskLevel
 import io.github.egt17baa.egtkorin.data.FileFinding
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.data.READ_EMPTY
 
 /**
  * What a file's scan decided: its [status], its [verdict], every finding ([findings]: the analyzer's, the name rule's
@@ -33,7 +34,10 @@ data class FileDecision(
  *    rule ran (spec §5.11: «Demasiado grande», partial). A hash step that could not read the whole file
  *    (`unreadable`, no hash: a short read) read nothing either, whatever the analysis says besides (round 4 of Tasks
  *    27+28, m-R3-1): what it saw is not the file that was opened;
- * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH];
+ * 5. no hash list, any issue, no hash or no analysis of the structure ⇒ [FileStatus.PARTIAL] / [FileVerdict.NO_MATCH].
+ *    A read of 0 bytes is always here or above (decisions-7 §42.1, Rule A, the floor): its hash step adds
+ *    [READ_EMPTY], for every caller (the queue, a picked or shared file), since through the mount an empty file and
+ *    one Android hands over empty cannot be told apart (R-106);
  * 6. otherwise [FileStatus.COMPLETE] / [FileVerdict.NO_MATCH].
  *
  * A known match or a risk with anything missing is [FileStatus.PARTIAL]. Nothing incomplete is ever «Sin
@@ -95,14 +99,7 @@ object FileVerdicts {
 
     /** Why the scan is incomplete, in order: the hash step's, the list's, the analysis's, then the analyzer's. */
     private fun issuesOf(scan: FileScanOutcome): List<String> {
-        val hash = scan.hash
-        val issues = linkedSetOf<String>()
-        hash.hashIssue?.let(issues::add)
-        if (!hash.nameRuleRan) issues += ENGINE_UNAVAILABLE
-        // Item 20: the name rule saw the name's tail only; the result was shortened.
-        if (hash.nameCut) issues += RESULT_LIMIT
-        // A hash step the engine could not run says nothing about the list: only a run without one is `no_hash_list`.
-        if (!hash.hashesLoaded && hash.hashIssue != ENGINE_UNAVAILABLE) issues += NO_HASH_LIST
+        val issues = hashIssuesOf(scan.hash)
         scan.analysis?.let { analysis ->
             issues += analysis.issues
             // The validator already requires it; an unknown launcher must never leave a complete result.
@@ -114,6 +111,20 @@ object FileVerdicts {
         }
         scan.analyzerFailure?.let(issues::add)
         return issues.toList()
+    }
+
+    /** The hash step's reasons, in order: its own issue, an empty read, the name rule's, then the list's. */
+    private fun hashIssuesOf(hash: FileHash): LinkedHashSet<String> {
+        val issues = linkedSetOf<String>()
+        hash.hashIssue?.let(issues::add)
+        // Decisions-7 §42.1, Rule A (the floor): 0 bytes hashed whole is a record of what was read, never a result.
+        if (hash.sha256 != null && hash.size == 0L) issues += READ_EMPTY
+        if (!hash.nameRuleRan) issues += ENGINE_UNAVAILABLE
+        // Item 20: the name rule saw the name's tail only; the result was shortened.
+        if (hash.nameCut) issues += RESULT_LIMIT
+        // A hash step the engine could not run says nothing about the list: only a run without one is `no_hash_list`.
+        if (!hash.hashesLoaded && hash.hashIssue != ENGINE_UNAVAILABLE) issues += NO_HASH_LIST
+        return issues
     }
 
     /** The analyzer's findings, then the file name's, then `apk_high_risk`; each once. */

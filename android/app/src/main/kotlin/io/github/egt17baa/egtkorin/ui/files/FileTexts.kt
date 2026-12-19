@@ -142,6 +142,7 @@ object FileTexts {
             "no_hash_list" -> R.string.files_issue_no_hash_list
             "engine_unavailable" -> R.string.files_issue_engine_unavailable
             "size_unconfirmed" -> R.string.files_issue_size_unconfirmed
+            "read_empty" -> R.string.files_issue_read_empty
             else -> null
         }
 

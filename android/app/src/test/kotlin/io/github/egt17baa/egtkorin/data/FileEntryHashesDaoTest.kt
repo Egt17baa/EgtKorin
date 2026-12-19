@@ -108,6 +108,9 @@ class FileEntryHashesDaoTest {
                     hashOnly.copy(issues = listOf("result_limit")),
                     hashOnly.copy(issues = listOf("hash_only_format", "no_hash_list")),
                     hashOnly.copy(issues = listOf("a_code_this_app_does_not_know")),
+                    // Decisions-7 §42.1: a read of 0 bytes reported nothing of the file.
+                    hashOnly.copy(issues = listOf("read_empty")),
+                    hashOnly.copy(issues = listOf("hash_only_format", "read_empty")),
                     hashOnly.copy(issues = emptyList()),
                     hashOnly.copy(status = FileStatus.FAILED),
                     hashOnly.copy(status = FileStatus.HASHED),
