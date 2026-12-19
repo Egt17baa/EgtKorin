@@ -76,7 +76,9 @@ class ManualChecklist(unittest.TestCase):
 # Every parked id of the three triage tables of the final review (final-review-ci/-core/-android.md), plus the
 # director's parked items (decisions 6 §19.2). Written from the tables, not from the file under test.
 HOMES = ("Plan 5c", "Plan (ii)", "Plan 6", "plan del aviso legal", "titular", "FIX-IN-5B (final wave)",
-         "Cerrado")
+         "Cerrado",
+         # decisions-7 §56.1: B-7 blocks the 5b close; its rows live in the b7-saveas round
+         "FIX-IN-5B (ronda B-7")
 EXPECTED_IDS = (
     # decisions 6 §19.2
     ["P6-0%d" % n for n in range(1, 8)] + ["5C-01", "5C-02", "II-01", "II-02", "LEG-01"]
@@ -109,6 +111,13 @@ EXPECTED_IDS = (
     + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
     # lane B review (decisions-7 §50.3, §50.5): the two texts that go back to the lawyer
     + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2"]
+    # lawyer packet gaps (decisions-7 §55.2, §55.3): the nine Minors of the 2026-12-12 opinion never applied and
+    # files_issue_manifest (§5.3), parked to the final legal batch in section 11 of the file
+    + ["DIC-M%d" % n for n in (1, 2, 3, 4, 5, 6, 8, 9, 10)] + ["LEG-S53"]
+    # orders table (decisions-7 §55.6): director orders with no commit and no row, section 12 of the file
+    + ["ORD-1703", "ORD-1904", "ORD-4405", "ORD-4605"]
+    # B-1 (decisions-7 §56.3): the privacy policy carries the README's two corrections before V1, section 13
+    + ["PRIV-1"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
@@ -116,7 +125,9 @@ FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
 # the final wave by the lane named in the row.
 RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
           "AST-M5": "carril del motor"}
-CLOSED = ("AND-P08", "CORE-P05")
+CLOSED = ("AND-P08", "CORE-P05", "P6-07")
+# decisions-7 §56.1: B-7 blocks the 5b close; exactly these rows are fixed in the b7-saveas round.
+B7 = ("DNH-M3", "DIC-M3")
 
 
 def rows(text):
@@ -172,6 +183,7 @@ class PendientesPlan5b(unittest.TestCase):
             self.assertTrue(found[i].startswith("FIX-IN-5B (final wave)"), (i, found[i]))
         for i in CLOSED:
             self.assertTrue(found[i].startswith("Cerrado"), (i, found[i]))
+        self.assertEqual(sorted(B7), sorted(i for i, h in found.items() if h.startswith("FIX-IN-5B (ronda B-7")))
 
     def test_invariant_rulings_raise_audit_minors(self):
         text = PENDIENTES.read_text(encoding="utf-8")
