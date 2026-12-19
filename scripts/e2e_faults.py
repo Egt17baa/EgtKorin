@@ -21,7 +21,9 @@ steps' windows follow each other, so the lines written between two steps are rea
   (`e2e-declared-fault process=<main|analyzer> kind=<crash|signal|anr|kill> count=<n> what=<text>`). Per process
   and kind, every fault found must come **after** a declaration with a count left (n-3, o-2), and every declared
   count must be used: an undeclared fault, a fault of another kind or process, a fault before its declaration, and
-  a declared fault that did not happen are all red;
+  a declared fault that did not happen are all red. A declaration may carry `min=<m>` (director decisions-7 §44.2:
+  a freshly written file that kills the analyzer is read once more when its first read fell in the racy window): then
+  at most `count` faults and at least `m` of them;
 - a run that did not pass is green only if it died by a declared `kill` of `main` (the kill between saving and
   alerting, Task 7), with no other fault;
 - **killed** (stress mode only) is a run whose instrumentation reports the process gone, with no fault, and with
@@ -76,7 +78,7 @@ GREEN, RED, KILLED = 0, 1, 3
 LISTED = 50
 KINDS = ("crash", "signal", "anr", "kill")
 MARKER = re.compile(r"EgtKorinE2E\s*:.*\be2e-declared-fault process=([a-z][a-z0-9_]*) kind=(crash|signal|anr|kill)"
-                    r" count=(\d+)\b")
+                    r" count=(\d+)\b(?: min=(\d+)\b)?")
 UNITS = {"b": 1, "kb": 1024, "kib": 1024, "mb": 1024**2, "mib": 1024**2, "gb": 1024**3, "gib": 1024**3}
 RING = re.compile(r"^\s*(\w+): ring buffer is ([\d.]+)\s*([KMG]?i?B|[KMG]?b)\b", re.IGNORECASE)
 
@@ -390,12 +392,15 @@ def kills(p, context, in_window, kernel_news, other):
 
 
 def declared(lines):
-    """The declarations in the lines, in order: (line index, process label, kind, count)."""
+    """The declarations in the lines, in order: (line index, process label, kind, count, min). Director decisions-7
+    §44.2: `min=` makes the count an upper bound (at most `count` faults, at least `min`); without it both are
+    `count`."""
     out = []
     for i, line in enumerate(lines):
         m = MARKER.search(line)
         if m:
-            out.append((i, m.group(1), m.group(2), int(m.group(3))))
+            count = int(m.group(3))
+            out.append((i, m.group(1), m.group(2), count, min(count, int(m.group(4))) if m.group(4) else count))
     return out
 
 
@@ -405,19 +410,20 @@ def match(found, declarations):
     problems, main_kills = [], 0
     keys = sorted({(f[0], f[1]) for f in found} | {(d[1], d[2]) for d in declarations})
     for process, kind in keys:
-        marks = sorted((d[0], d[3]) for d in declarations if (d[1], d[2]) == (process, kind))
-        left = [count for _, count in marks]
+        marks = sorted((d[0], d[3], d[4]) for d in declarations if (d[1], d[2]) == (process, kind))
+        left = [count for _, count, _ in marks]
         for fault in sorted((f for f in found if (f[0], f[1]) == (process, kind)), key=lambda f: f[3]):
             # The earliest declaration before the fault with a count left.
-            slot = next((j for j, (at, _) in enumerate(marks) if at < fault[3] and left[j] > 0), None)
+            slot = next((j for j, (at, _, _) in enumerate(marks) if at < fault[3] and left[j] > 0), None)
             if slot is None:
-                why = "before its declaration" if marks and any(at > fault[3] for at, _ in marks) else "undeclared"
+                why = "before its declaration" if marks and any(at > fault[3] for at, _, _ in marks) else "undeclared"
                 problems.append("process %s: %s fault %s (pid %s)" % (process, kind, why, fault[2]))
                 continue
             left[slot] -= 1
             if (process, kind) == ("main", "kill"):
                 main_kills += 1
-        missing = sum(left)
+        # §44.2: a declaration with `min=` needs only that many of its count used.
+        missing = sum(max(0, floor - (count - left[j])) for j, (_, count, floor) in enumerate(marks))
         if missing:
             problems.append("process %s: %d declared %s fault(s) did not happen" % (process, missing, kind))
     return problems, main_kills

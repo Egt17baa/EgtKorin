@@ -48,6 +48,9 @@ left_s() {
   local left=$((deadline - $(date +%s)))
   if [ "$left" -gt "$1" ]; then echo "$1"; elif [ "$left" -gt 0 ]; then echo "$left"; else echo 0; fi
 }
+# kv NAME LINE: NAME's value in LINE (`NAME=value`), empty when missing, never a failed pipeline (as `field`, which the
+# table defines for itself below).
+kv() { { grep -oE "(^| )$1=[^ ]*" <<<"$2" || true; } | head -n 1 | cut -d= -f2-; }
 # root_rm RELATIVE: removes RELATIVE (a shell glob, under the primary storage) on the lower file system as root, where the
 # mount may refuse it (a name that is not UTF-8); a no-op where `adb root` is refused.
 root_rm() {
@@ -403,6 +406,8 @@ fi
 # four configurations, T2, T3, T-evade, both non-UTF-8 probes), so each can fail the job; a case that could not run
 # logs `verdict=not_run` and its row fails.
 look_file="$out/look.txt"
+# Review hz I-2: the version, for look_rows.py (the stuck view heals before the listing on 37.x, H-B).
+echo "rt8 look sdk sdk=$sdk release=$release" | tee -a "$look_file"
 # Director decisions-7 §29.2 (review m-8): each case has its own wall-clock budget (case_s, seconds; the instrumented
 # run is cut there, and the script's deadline cuts it shorter). A case cut by it fails its JUnit check, and a case that
 # would start with less than two minutes left logs `verdict=not_run reason=budget`: both rows are red. Every case runs
@@ -411,12 +416,29 @@ declare -A case_s=(
   [isdir]=300 [burst]=2100 [burst_media]=1800 [burst_pending]=1800 [burst_download]=1500 [writers]=1200 [writers_media]=1200
   [writers_download]=1200 [fuse_mtime]=900 [modify]=1200 [never_closed]=900 [self_look]=900 [nonutf8]=1200
   [observers]=300 [dropper_late]=300 [dropper_append]=300 [held_empty]=300 [stuck_watched]=2400
-  [stuck_restart]=1500 [media_reads]=300
+  [stuck_restart]=1500 [media_reads]=300 [save_as]=900
 )
 stuck_dir=""
 stuck_pid=""
 : > "$look_file"
 here="$(cd "$(dirname "$0")" && pwd)"
+# case_buffers CASE CONFIG WHEN (director decisions-7 §44.5 H-A; facts run 093ad8b, API 34: the main buffer was 64M after
+# the reboot and 2 MiB at the first look case, what reset it not established, and stuck_watched's trace lost its head):
+# WHEN=before, the sizes as found, then the buffers set again and their sizes as set; WHEN=after, the sizes once the
+# case ended. So whatever resets them is seen between two lines.
+case_buffers() {
+  local main
+  if [ "$3" = before ]; then
+    echo "rt8 look buffers case=$1 config=$2 when=found sizes=$(adb logcat -g 2>&1 | tr -d '\r' | tr '\n ' '|_')" \
+      | tee -a "$look_file"
+    main="$({ buffers "before look $1 $2" || true; } | { grep -oE 'main=[^ ]+' || true; } | head -n 1)"
+    echo "rt8 look buffers case=$1 config=$2 when=set ${main:-main=unknown}" \
+      "sizes=$(adb logcat -g 2>&1 | tr -d '\r' | tr '\n ' '|_')" | tee -a "$look_file"
+  else
+    echo "rt8 look buffers case=$1 config=$2 when=after sizes=$(adb logcat -g 2>&1 | tr -d '\r' | tr '\n ' '|_')" \
+      | tee -a "$look_file"
+  fi
+}
 # listing WHERE DIR PREFIX: sizes and SHA-256 of DIR's files under WHERE (/sdcard or /data/media/0), into PREFIX.*.
 listing() {
   adb shell "cd $1 && find '$2' -type f -exec stat -c '%s %n' {} +" 2>/dev/null | tr -d '\r' > "$3.sizes" || true
@@ -484,7 +506,7 @@ oracle() {
 # whether the SHA-256 is the lower file system's; then a total.
 media_reads() {
   local last entry p status n=0 match=0 answered=0 errors=0 no_cursor=0 ids=0 apart=0 where sum want text line left
-  local push=0 app_asked answer rows
+  local push=0 app_asked answer rows control cline csum cwant cverdict=none read_failed=0
   local list="$1.media-paths" map="$1.media-map" got="$1.media-reads"
   last="$({ grep -E '^look case=stuck_watched config=both .*verdict=' "$look_file" || true; } | tail -n 1)"
   : > "$list"
@@ -512,15 +534,42 @@ media_reads() {
   # Review h42 m-7: the push's exit status is logged (`push=`), and the app's own count of the paths it was handed
   # (`app_asked=`); a failed push is red, named.
   adb shell run-as "$pkg" sh -c "'mkdir -p files/look && cat > files/look/media-paths.txt'" < "$list" || push=$?
+  # Director decisions-7 §44.5 (n-4): the control, a file of the case the oracle found not stuck (`control_path=`),
+  # asked first by the same process with the same query.
+  control="$(kv control_path "$last")"
+  if [ -n "$control" ] && [ "$control" != none ]; then
+    printf '%s\n' "$control" \
+      | adb shell run-as "$pkg" sh -c "'mkdir -p files/look && cat > files/look/media-control.txt'" || push=$?
+  else
+    adb shell run-as "$pkg" rm -f files/look/media-control.txt > /dev/null 2>&1 || true
+  fi
   adb shell run-as "$pkg" rm -f files/look/media-reads.txt > /dev/null 2>&1 || true
+  case_buffers media_reads - before
   adb logcat -c || true
   stops=$((stops + 1))
   text="$(timeout "$left" adb shell am instrument -w -e e2eLook media_reads \
     -e class "$pkg.files.LookOracleTest#media_reads" "$runner" 2>&1 || true)"
+  case_buffers media_reads - after
   printf -- '--- look media_reads\n%s\n' "$text" >> "$log"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$out/trace-look-media_reads.txt"
   adb shell run-as "$pkg" cat files/look/media-reads.txt 2>/dev/null | tr -d '\r' > "$got" || true
   app_asked="$({ grep -oE '^rt8 look media_reads asked=[0-9]+' "$got" || true; } | tail -n 1 | sed 's/.*asked=//')"
+  # The control passes only read whole: its row found, no error, and the lower file's SHA-256.
+  if [ -n "$control" ] && [ "$control" != none ]; then
+    cverdict=failed
+    cline="$({ grep -F "rt8 look media_control path=$control " "$got" || true; } | tail -n 1)"
+    csum="$(kv sha "$cline")"
+    cwant="$(awk -v p="$control" '$2 == p { print $1; exit }' "$1.lower.shas" 2>/dev/null || true)"
+    if [[ "$(kv query_rows "$cline")" =~ ^[1-9][0-9]*$ ]] && [[ "$(kv id "$cline")" =~ ^[0-9]+$ ]] \
+      && [ "$(kv error "$cline")" = - ] && [ -n "$cwant" ] && [ "$csum" = "$cwant" ]; then
+      cverdict=passed
+    fi
+    echo "rt8 look stuck_watched media_control path=$control ${cline#*"path=$control "}" \
+      "sha_match=$([ -n "$cwant" ] && [ "$csum" = "$cwant" ] && echo yes || echo no) control=$cverdict" \
+      | tee -a "$look_file"
+  else
+    echo "rt8 look stuck_watched media_control path=none control=none" | tee -a "$look_file"
+  fi
   while read -r p status where; do
     line="$({ grep -F "rt8 look media_read path=$p " "$got" || true; } | tail -n 1)"
     if [ -z "$line" ]; then
@@ -530,7 +579,11 @@ media_reads() {
     # Review h42 I-1: an answer has no error and a cursor (`query_rows=0`, MediaStore has no row, is one); a line
     # with an error or no cursor (`query_rows=-1`) is said and counted apart, never answered.
     rows="$({ grep -oE ' query_rows=-?[0-9]+' <<<"$line" || true; } | cut -d= -f2)"
-    if ! grep -qE ' error=-( |$)' <<<"$line"; then
+    if ! grep -qE ' error=-( |$)' <<<"$line" && grep -qE ' id=[0-9]+' <<<"$line"; then
+      # §44.5 (n-4): the row was found and the read failed, its error logged: a fact once the control passed.
+      answer=read_failed
+      read_failed=$((read_failed + 1))
+    elif ! grep -qE ' error=-( |$)' <<<"$line"; then
       answer=error
       errors=$((errors + 1))
     elif ! [[ "$rows" =~ ^[0-9]+$ ]]; then
@@ -549,7 +602,7 @@ media_reads() {
   done < "$map"
   echo "rt8 look stuck_watched media_reads=$answered asked=$n errors=$errors no_cursor=$no_cursor renamed=$apart" \
     "ids=$ids match=$match push=$push app_asked=${app_asked:-none}" \
-    "junit=$(clean "$text" && echo ok || echo failed)" | tee -a "$look_file"
+    "junit=$(clean "$text" && echo ok || echo failed) read_failed=$read_failed control=$cverdict" | tee -a "$look_file"
 }
 # outcome CASE TEXT TRACE (review h42 I-2): how the case's pass ended, as the test said it through mark()
 # (`rt8 look <case> settled=ok|timeout [periodic=…] …`): from the instrumentation's own stream (TEXT) first, which a
@@ -579,10 +632,12 @@ stuck_restart() {
     return
   fi
   adb shell am force-stop "$pkg" || true
+  case_buffers stuck_restart both before
   adb logcat -c || true
   stops=$((stops + 2))
   text="$(timeout "$left" adb shell am instrument -w -e e2eLook stuck_restart -e e2eLookTriggers both \
     -e e2eLookDir "$1" -e class "$pkg.files.LookOracleTest#stuck_restart" "$runner" 2>&1 || true)"
+  case_buffers stuck_restart both after
   printf -- '--- look stuck_restart both\n%s\n' "$text" >> "$log"
   trace="$out/trace-look-stuck_restart-both.txt"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
@@ -641,6 +696,86 @@ arrivals() {
   fi
   echo "rt8 look arrivals case=$1 config=$2 unexplained_events=$events stored_file=$stored" | tee -a "$look_file"
 }
+# modify_read_empty TRACE LOST (review hz I-2): stuck_watched's `rt8 scan modify-read-empty` lines, the fact its rows
+# carry where the view healed before the listing (37.x); none from a trace that lost its head.
+modify_read_empty() {
+  if [ "${2:-no}" = yes ]; then
+    echo "rt8 look stuck_watched modify_read_empty=unknown reason=log_lost" | tee -a "$look_file"
+    return
+  fi
+  echo "rt8 look stuck_watched modify_read_empty=$(grep -c 'rt8 scan modify-read-empty' "$1" || true)" \
+    | tee -a "$look_file"
+}
+# save_as_window TRACE LOST (director decisions-7 §53.2): save_as's files whose trace shows an EgtKorin look (`rt8
+# lookup`, `rt8 scan`, `rt8 rs`) between the writer's `rt8 save_as reopen` and `rt8 save_as write` lines for that file
+# (`in_window=`), the files the writer reopened (`files=`), and their `rt8 scan modify-read-empty` lines, a fact. Paths
+# are compared from `/Download/` on (the writer's and EgtKorin's roots may differ). No count without the whole trace or
+# without the writer's lines; look_rows.py's row `save-as` needs at least 60. hz fix 2 (Nm-1, Nm-4): also per pause
+# (the file name's `s<pause>-`), the files in the window and the mean ms from each reopen line to its write line, so a
+# run shows where EgtKorin's look falls and that the writer waited what it should. Nm-2, the count's edges: a lookup is
+# traced just before it is made, the writer logs `write` just before writing, and the two processes' lines are in
+# logd's order, so a file can be counted in or out wrongly within a few ms of its write; small against the 100 ms
+# around X and 2X and the gate of 60.
+save_as_window() {
+  local said hit files mre bypause gaps
+  if [ "${2:-no}" = yes ]; then
+    echo "rt8 look save_as in_window=unknown files=unknown modify_read_empty=unknown reason=log_lost" \
+      | tee -a "$look_file"
+    return
+  fi
+  said="$(awk '
+    function key(line, p, i) {
+      sub(/\r$/, "", line); p = line; sub(/.* path=/, "", p); i = index(p, "/Download/")
+      return i ? substr(p, i) : p
+    }
+    function ms(t, a) { split(t, a, ":"); return (a[1] * 3600 + a[2] * 60 + a[3]) * 1000 }
+    function pause(k, b) {
+      b = k; sub(/.*\//, "", b)
+      if (b !~ /^s[0-9]+-/) return "-"
+      sub(/^s/, "", b); sub(/-.*/, "", b); return b
+    }
+    /rt8 save_as reopen path=/ {
+      k = key($0); if (!(k in state)) files++; state[k] = 1; opened[k] = ms($2)
+      p = pause(k); if (!(p in seen)) { seen[p] = 1; order[++np] = p }
+      next
+    }
+    /rt8 save_as write path=/ {
+      k = key($0)
+      if ((k in state) && state[k] == 1) { state[k] = 2; p = pause(k); gap[p] += ms($2) - opened[k]; gaps[p]++ }
+      next
+    }
+    / rt8 (lookup|scan|rs) .* path=/ {
+      k = key($0)
+      if (k in state) {
+        if (state[k] == 1) hit[k] = 1
+        if ($0 ~ /rt8 scan modify-read-empty path=/) mre++
+      }
+    }
+    END {
+      n = 0
+      for (k in hit) { n++; byp[pause(k)]++ }
+      for (i = 2; i <= np; i++) {
+        v = order[i]; j = i - 1
+        while (j > 0 && order[j] + 0 > v + 0) { order[j + 1] = order[j]; j-- }
+        order[j + 1] = v
+      }
+      a = ""; g = ""
+      for (i = 1; i <= np; i++) {
+        p = order[i]
+        a = a (i > 1 ? "," : "") p ":" (byp[p] + 0)
+        g = g (i > 1 ? "," : "") p ":" (gaps[p] ? int(gap[p] / gaps[p] + 0.5) : "-")
+      }
+      printf "%d %d %d %s %s\n", n, files, mre, (a == "" ? "-" : a), (g == "" ? "-" : g)
+    }' "$1")"
+  read -r hit files mre bypause gaps <<<"$said"
+  if [ "${files:-0}" -eq 0 ]; then
+    echo "rt8 look save_as in_window=unknown files=0 modify_read_empty=${mre:-0} reason=no_writer_lines" \
+      | tee -a "$look_file"
+    return
+  fi
+  echo "rt8 look save_as in_window=$hit files=$files modify_read_empty=$mre in_window_by_pause=$bypause" \
+    "gap_ms_by_pause=$gaps" | tee -a "$look_file"
+}
 # held_empty_looks TRACE (§38.3 (a), §40.2): held_empty's judge. EgtKorin's lookups by path of the held file before the
 # first MODIFY heard on it (`rt8 ev`, bit 0x2), every kind (R-106: the harm is any lookup between create and first
 # write): `rt8 lookup <kind>` (stat, lstat, entry, type, deb, open (the queue's and, §41.2 m-5, the pending paths'
@@ -650,6 +785,12 @@ arrivals() {
 # look_rows.py's row `held-empty` reads the line.
 held_empty_looks() {
   local p line mask n=0 modify=no create=no
+  # §44.5 H-A: a trace that lost its head is no count of lookups.
+  if [ "${2:-no}" = yes ]; then
+    echo "rt8 look held_empty looks_before_modify=unknown modify_seen=unknown create_heard=unknown reason=log_lost" \
+      | tee -a "$look_file"
+    return
+  fi
   p="$({ grep -oE 'rt8 look held_empty path=[^ ]+' "$1" || true; } | tail -n 1 | sed 's/.* path=//')"
   if [ -z "$p" ]; then
     echo "rt8 look held_empty modify_seen=unknown reason=no_path" | tee -a "$look_file"
@@ -754,11 +895,13 @@ look_case() {
   fi
   if ! no_leftovers "$1" "$2"; then return; fi
   dir="Download/egtkorin-look-$1-$(stamp)"
+  case_buffers "$1" "$2" before
   adb logcat -c || true
   echo "--- look $1 $2"
   stops=$((stops + 1))
   text="$(timeout "$left" adb shell am instrument -w -e e2eLook "$1" -e e2eLookTriggers "$2" -e e2eLookDir "$dir" \
     -e class "$pkg.files.LookOracleTest#$1" "$runner" 2>&1 || true)"
+  case_buffers "$1" "$2" after
   printf -- '--- look %s %s\n%s\n' "$1" "$2" "$text" >> "$log"
   trace="$out/trace-look-$1-$2.txt"
   { adb logcat -d -v threadtime -s EgtKorinE2E:I || true; } > "$trace"
@@ -775,8 +918,13 @@ look_case() {
   observer_started "$1" "$2" "$trace"
   # isdir is no case of the watch (a test FileObserver in the app's own folder, no `rt8 look case=` line): no count.
   [ "$1" = isdir ] || arrivals "$1" "$2" "$trace"
-  if [ "$1" = held_empty ]; then held_empty_looks "$trace"; fi
+  if [ "$1" = held_empty ]; then held_empty_looks "$trace" "$lost"; fi
   if [ "$1" = stuck_watched ]; then outcome stuck_watched "$text" "$trace"; fi
+  if [ "$1" = stuck_watched ]; then modify_read_empty "$trace" "$lost"; fi
+  if [ "$1" = save_as ]; then
+    outcome save_as "$text" "$trace"
+    save_as_window "$trace" "$lost"
+  fi
   if ! clean "$text"; then
     echo "look case=$1 config=$2 junit=failed" | tee -a "$look_file"
   fi
@@ -786,14 +934,29 @@ look_case() {
     delete_case "$1" "$2" "$dir"
     return
   fi
+  # Director decisions-7 §44.5 H-A: with the case's own file saying it started and ended, a trace that lost its head
+  # deletes nothing: the dumps are pulled and the oracle judged; only what is read from the trace is «not judged»
+  # (arrivals, held_empty's lookups, self_look's shell read). Said by the stream alone, the case is not run, as before.
   if [ "$lost" = yes ]; then
-    echo "look case=$1 config=$2 verdict=not_run reason=log_lost" | tee -a "$look_file"
-    delete_case "$1" "$2" "$dir"
-    return
+    if [[ "$state" == started=yes\ ended=yes\ *by=file ]]; then
+      echo "rt8 look trace_parts case=$1 config=$2 judged=no reason=log_lost" | tee -a "$look_file"
+    else
+      echo "look case=$1 config=$2 verdict=not_run reason=log_lost" | tee -a "$look_file"
+      delete_case "$1" "$2" "$dir"
+      return
+    fi
   fi
   oracle "$1" "$2" "$dir" yes
+  # hz fix 2 (Nm-3): the rows of the case's own dump, which save_as's detection red needs (an empty dump is no row).
+  if [ "$1" = save_as ]; then
+    echo "rt8 look save_as dump_rows=$({ grep -c '^row ' "$out/look-save_as-both.rows" 2>/dev/null || true; } \
+      | head -n 1)" | tee -a "$look_file"
+  fi
+  if [ "$1" = self_look ] && [ "$lost" = yes ]; then
+    echo "rt8 look self_look shell_read=not_judged reason=log_lost" | tee -a "$look_file"
+  fi
   # §25.5.2 (self_look): MediaStore's descriptor read by the shell, another process.
-  if [ "$1" = self_look ]; then
+  if [ "$1" = self_look ] && [ "$lost" = no ]; then
     uri="$({ grep -oE 'media_uri=[^ ]+' "$trace" || true; } | tail -n 1 | cut -d= -f2-)"
     if [ -n "$uri" ] && [ "$uri" != null ]; then
       sum="$(adb shell content read --uri "$uri" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
@@ -901,6 +1064,11 @@ if grep -Eq 'rt8 look fuse_mtime writer=(media|download) .*moved=no' "$look_file
   echo "::warning::look on API $sdk: a folder's mtime read through the mount did not move for a file made by MediaStore" \
     "or DownloadManager (fuse_mtime lines in look.txt); the walks' folder check does not see such a write (review I-4)"
 fi
+# Director decisions-7 §48.4 (M-10): the «Guardar como» pattern (created and closed empty, opened later, a pause, then
+# written; pauses 0, 1, 2.9, 3.1, 5.9 and 6.1 s), three bursts, judged by the lower-layer oracle. A stuck file with
+# EgtKorin on is a product red (look_rows.py's `red=product-harm`), and §53.1 a row still not the lower file's bytes
+# with no stuck file another (`red=product-detection`): both to the director. §53.2: a green needs the window hit.
+look_case save_as both
 look_case never_closed both
 # Director decisions-7 §33.1.4: both droppers (wait, then write; append after the scan), no close, each within its bound.
 look_case dropper_late both
@@ -941,7 +1109,7 @@ observers_fact
 # pid and the judged line are also read from the instrumentation's own stream (this build has no `run-as`); a trace
 # without the case's first line is `log_lost=yes`, and the row says so.
 nonutf8_probe() {
-  local text trace dir pid_before pid_after jni left unread by first lost=no started
+  local text trace dir pid_before pid_after jni left unread by first lost=no started leftover gone
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=budget" | tee -a "$look_file"
@@ -952,10 +1120,12 @@ nonutf8_probe() {
     return
   fi
   dir="Download/egtkorin-look-nonutf8-$(stamp)"
+  case_buffers nonutf8 both before
   adb logcat -c || true
   stops=$((stops + 1))
   text="$(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTriggers both -e e2eLookDir "$dir" \
     -e class "$pkg.files.LookOracleTest#nonutf8" "$runner" 2>&1 || true)"
+  case_buffers nonutf8 both after
   printf -- '--- look nonutf8 %s\n%s\n' "$1" "$text" >> "$log"
   trace="$out/trace-look-nonutf8-$1.txt"
   { adb logcat -d -v threadtime -b main -b system -b crash || true; } > "$trace"
@@ -1006,6 +1176,14 @@ nonutf8_probe() {
     "junit=$(clean "$text" && echo ok || echo failed)" \
     "checkjni=$(adb shell getprop debug.checkjni | tr -d '\r')/$(adb shell getprop ro.kernel.android.checkjni \
     | tr -d '\r')" | tee -a "$look_file"
+  # §44.5 H-D: the twin-first folder's cleanup left an entry, so the test did not start the main phase.
+  leftover="$({ grep -oE 'rt8 look nonutf8 not_run reason=leftover.*' "$trace" || true; } | tail -n 1 | tr -d '\r')"
+  if [ -z "$leftover" ]; then
+    leftover="$({ grep -oE 'rt8 look nonutf8 not_run reason=leftover.*' <<<"$text" || true; } | tail -n 1)"
+  fi
+  if [ -n "$leftover" ]; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=leftover ${leftover#*reason=leftover }" | tee -a "$look_file"
+  fi
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
   # The judged line from the instrumentation's stream when the trace does not have it.
   if ! grep -q 'rt8 look nonutf8 shell=' "$trace"; then
@@ -1014,12 +1192,15 @@ nonutf8_probe() {
   { grep -F "$dir" "$trace" | grep -oE 'rt8 (ev|arrival|scan arrival-of-stored-file|deb gone|host recovery|rs unread|watch offer).*' || true; } \
     | sed "s/^/build=$1 /" >> "$look_file"
   { grep -oE 'rt8 host recovery .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
-  adb shell "rm -rf '/sdcard/$dir'" > /dev/null 2>&1 || true
-  # The non-UTF-8 name may not go through the mount (facts run ff1f9fd): removed on the lower file system too.
-  root_rm "$dir"
-  echo "rt8 look deleted case=nonutf8 config=both dir=$dir" \
-    "left=$([ -n "$(adb shell "ls -d '/sdcard/$dir' 2>/dev/null" 2>/dev/null | tr -d '\r')" ] && echo yes || echo no)" \
-    | tee -a "$look_file"
+  # The case's folder and, §44.5 H-D, the twin-first phase's own folder beside it.
+  for gone in "$dir" "$dir-tw"; do
+    adb shell "rm -rf '/sdcard/$gone'" > /dev/null 2>&1 || true
+    # The non-UTF-8 name may not go through the mount (facts run ff1f9fd): removed on the lower file system too.
+    root_rm "$gone"
+    echo "rt8 look deleted case=nonutf8 config=both dir=$gone" \
+      "left=$([ -n "$(adb shell "ls -d '/sdcard/$gone' 2>/dev/null" 2>/dev/null | tr -d '\r')" ] && echo yes || echo no)" \
+      | tee -a "$look_file"
+  done
 }
 
 # The rows' lines as the test also wrote them into the app's files (review m3: logcat may have dropped some).
@@ -1050,6 +1231,31 @@ if [ -n "$not_debuggable" ] && [ -f "$not_debuggable" ]; then
 else
   echo "look nonutf8 build=not-debuggable verdict=not_run reason=no_apk" | tee -a "$look_file"
 fi
+# Director decisions-7 §45.5, the gate on every version: over every rows dump of the run (`look-*.rows`), the COMPLETE
+# rows of size 0 (the director's count on 093ad8b: 0 in 171 290); look_rows.py's row `complete-empty`.
+complete_empty() {
+  local f n=0 rows=0 found=0 all="" p c empty=0 empties=""
+  for f in "$out"/look-*.rows; do
+    [ -e "$f" ] || continue
+    n=$((n + 1))
+    c="$(grep -c '^row ' "$f" || true)"
+    rows=$((rows + c))
+    # Review hz I-3: a dump with no rows (a failed `run-as` pull) is named; look_rows.py reads it as «not run».
+    if [ "$c" -eq 0 ]; then
+      empty=$((empty + 1))
+      empties="${empties:+$empties,}$(basename "$f")"
+    fi
+    while read -r p; do
+      found=$((found + 1))
+      all="${all:+$all,}$(basename "$f"):$p"
+    done < <({ grep -E '^row COMPLETE 0 ' "$f" || true; } | cut -d' ' -f5-)
+  done
+  p="rt8 look complete_empty dumps=$n rows=$rows complete_empty=$found empty_dumps=$empty"
+  if [ -n "$empties" ]; then p="$p empty_dumps_all=${empties:0:600}"; fi
+  if [ -n "$all" ]; then p="$p complete_empty_all=${all:0:600}"; fi
+  echo "$p" | tee -a "$look_file"
+}
+complete_empty
 # Review I-2: every look case as a row (scripts/look_rows.py reads look.txt as data).
 python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 
@@ -1060,7 +1266,7 @@ python3 -I "$here/look_rows.py" "$look_file" | tee -a "$rows_file"
 rows=(1 2 3 3b 4 5 6 7 8 t0 8c frozen-prefix isdir 8o 8o-fo 8o-ms 8o-walks 8o-media 8o-pending 8o-download t2 t2-media t2-download t3 self-look
   mtime-writes modify dropper-late dropper-append held-empty nonutf8-nd observers observers-paths
   premise-direct premise-media premise-pending premise-download arrivals stuck-watched stuck-renamed stuck-restart
-  media-reads 9 10 11 11b 12)
+  media-reads complete-empty save-as 9 10 11 11b 12)
 declare -A names=(
   [1]="direct write into Download" [2]="temporary name, then rename"
   [3]="DownloadManager download (loopback server)"
@@ -1070,7 +1276,9 @@ declare -A names=(
   [8]="burst of 5 000 files"
   [stuck-renamed]="the same for the stuck files of a folder renamed while watched: each has a row not COMPLETE (§42.1)"
   [stuck-restart]="the same again over the rows of a new EgtKorin process that started and passed (P-1, §42.1)"
-  [media-reads]="each stuck file read through MediaStore from inside an app: every path asked answered (a fact; §42.2)"
+  [media-reads]="each stuck file read through MediaStore from inside an app, with a control file not stuck read whole: every path asked answered (a fact; §42.2, §44.5)"
+  [save-as]="«Guardar como»: created and closed empty, opened later, a pause (0 to 6.1 s), then written; three bursts, by the lower-layer oracle (§48.4)"
+  [complete-empty]="every rows dump of the run: no COMPLETE row of size 0 (§45.5, the gate on every version)"
   [8c]="positive control: EgtKorin stopped, a looker in the other app at CREATE; the oracle must see stuck files (§27.3)"
   [frozen-prefix]="positive control, a second looker after the first of two writes: no size above 0 and below the lower one (§43.6)"
   [8o]="T1: burst of 5 000 files, both triggers, by the oracle (lower file system, FUSE, rows; §25.4)"
@@ -1115,6 +1323,7 @@ declare -A pending=(
   [t2-download]="as T2 (review m-1); to the director, never re-run"
   [self-look]="until the director rules §25.5 (b); a red goes to the director"
   [stuck-watched]="a red (a stuck file with a COMPLETE row, or none) goes to the director (§36.2); never re-run"
+  [save-as]="a stuck file is a PRODUCT red, to the director (§48.4); never re-run"
   [11]="until the watch lane's round 3 (§12.3: messaging folders watched)"
   [11b]="until the watch lane's round 3; red after it goes to the director (§15.3)"
 )
@@ -1130,22 +1339,42 @@ unpredicted=()
 # Director decisions-7 §30.2.1: a row `result=fact` (the first observer does not hear) is a fact for the director, marked
 # as such and named below; it does not turn the column red. Its controls failing, or the case not running, is a red.
 facts=()
+# Director decisions-7 §45.3, §45.5: a row `result=not_judged` (a harness or emulator cause, named in its reason) is
+# neither green nor red: marked, named below for the director to rule, and it does not turn the column red.
+not_judged=()
+# Director decisions-7 §48.4 (M-10), §53.1: a row `red=product-harm` (a stuck file with EgtKorin on) or
+# `red=product-detection` (a missed write) is a product red, named as such and named below for the director; the column
+# is red.
+product=()
 {
   echo "### Real-time proof matrix, API $sdk (Android $release) — director decisions 7 §12.2, R15"
   echo
   echo "| Row | Arrival | Result | Red | ms | Bound ms | Trigger (trace) | Trigger alone | Claims seen | May be red |"
   echo "|---|---|---|---|---|---|---|---|---|---|"
   for n in "${rows[@]}"; do
-    line="$({ grep -E "row=$n result=(pass|fail|owed|fact) .*triggers=both" "$rows_file" || true; } | tail -n 1)"
+    line="$({ grep -E "row=$n result=(pass|fail|owed|fact|not_judged) .*triggers=both" "$rows_file" || true; } \
+      | tail -n 1)"
     result="$(field result "$line")"
     [ -n "$result" ] || result="not run"
     red=""
     if [ "$result" = "fact" ]; then
       red="fact (decisions-7 §30.2)"
       facts+=("$n")
+    elif [ "$result" = "not_judged" ]; then
+      red="not judged (decisions-7 §45.3)"
+      not_judged+=("$n")
     elif [ "$result" != "pass" ]; then
       green=0
-      if [ "$(field red "$line")" = predicted ]; then
+      if [ "$(field red "$line")" = product-harm ]; then
+        red="PRODUCT red: harm (decisions-7 §48.4, §53.1)"
+        product+=("$n")
+      elif [ "$(field red "$line")" = product-detection ]; then
+        red="PRODUCT red: detection (decisions-7 §53.1)"
+        product+=("$n")
+      elif [ "$(field red "$line")" = product-harm-or-detection ]; then
+        red="PRODUCT red: harm or detection (decisions-7 §53.1)"
+        product+=("$n")
+      elif [ "$(field red "$line")" = predicted ]; then
         red="predicted (decisions-7 §29.1)"
       else
         red="not predicted"
@@ -1176,11 +1405,21 @@ facts=()
     echo "Reds not predicted (to the director by name, decisions-7 §29.1): ${unpredicted[*]}."
     echo
   fi
+  if [ "${#product[@]}" -gt 0 ]; then
+    echo "PRODUCT reds, to the director (decisions-7 §48.4, §53.1): ${product[*]}."
+    echo
+  fi
   if [ "${#facts[@]}" -gt 0 ]; then
     echo "Facts for the director (decisions-7 §30.2): ${facts[*]}."
     echo
   fi
-  if [ "$green" -eq 1 ]; then
+  if [ "${#not_judged[@]}" -gt 0 ]; then
+    echo "Not judged, for the director to rule (decisions-7 §45.3): ${not_judged[*]}."
+    echo
+  fi
+  if [ "$green" -eq 1 ] && [ "${#not_judged[@]}" -gt 0 ]; then
+    echo "Column green but for the rows not judged (${not_judged[*]}): the director rules them (decisions-7 §45.3)."
+  elif [ "$green" -eq 1 ]; then
     echo "Column green: «Tiempo real» may be claimed on API $sdk."
   else
     echo "Column NOT green: «Tiempo real» may not be claimed on API $sdk (a finding for the watch lane)."
@@ -1191,8 +1430,14 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$table" >> "$GITHUB_STEP_SUMMARY
 if [ "${#unpredicted[@]}" -gt 0 ]; then
   echo "::error::real-time matrix on API $sdk: reds not predicted (decisions-7 §29.1): ${unpredicted[*]}"
 fi
+if [ "${#product[@]}" -gt 0 ]; then
+  echo "::error::real-time matrix on API $sdk: PRODUCT reds, to the director (decisions-7 §48.4, §53.1): ${product[*]}"
+fi
 if [ "${#facts[@]}" -gt 0 ]; then
   echo "::warning::real-time matrix on API $sdk: facts for the director (decisions-7 §30.2): ${facts[*]}"
+fi
+if [ "${#not_judged[@]}" -gt 0 ]; then
+  echo "::warning::real-time matrix on API $sdk: rows not judged, for the director (decisions-7 §45.3): ${not_judged[*]}"
 fi
 if [ "$green" -ne 1 ]; then
   echo "::error::real-time matrix on API $sdk: not every row passed (table above; rows.txt and instrument.txt)"

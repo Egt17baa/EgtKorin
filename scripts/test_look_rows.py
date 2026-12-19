@@ -40,6 +40,7 @@ HELD_EMPTY = "rt8 look held_empty looks_before_modify=0 modify_seen=yes create_h
 def all_green():
     """A look.txt where every case passed."""
     lines = [
+        "rt8 look sdk sdk=36 release=16",
         "rt8 look t0 app_running=no",
         f"look case=t0 config=control {GREEN.replace('row_diff=0 ', 'row_diff=0 ')}",
         "rt8 look pc app_running=no looked=5000 prefix=files=500,stat=500,between=498,stat_zero=0,stat_first=498",
@@ -48,8 +49,22 @@ def all_green():
         "rt8 look case=isdir config=none dir=-",
     ]
     for case, config in lr.ORACLE_CASES.values():
+        if case == "save_as":
+            continue
         lines.append(f"rt8 look case={case} config={config} dir=Download/x")
         lines.append(f"look case={case} config={config} {GREEN}")
+    # Director decisions-7 §48.4 (M-10): the «Guardar como» pattern, three bursts of 6 pauses x 20 files.
+    lines.append("rt8 look case=save_as config=both dir=Download/x")
+    for burst in (1, 2, 3):
+        lines.append(f"rt8 look save_as burst={burst} written=120 pauses=0,1000,2900,3100,5900,6100 reopen_ms=500")
+    lines.append(f"look case=save_as config=both {GREEN.replace('files=5000', 'files=360')}")
+    # §53.2: the files whose trace shows an EgtKorin look between the reopen and the first write; the pass settled.
+    lines.append("rt8 look save_as in_window=60 files=360 modify_read_empty=0 in_window_by_pause=500:0,1000:0,"
+                 "2900:0,3100:20,5900:20,6100:20 gap_ms_by_pause=500:1,1000:501,2900:2401,3100:2601,5900:5401,"
+                 "6100:5601")
+    # hz fix 2 (Nm-3): the rows the case's own dump holds.
+    lines.append("rt8 look save_as dump_rows=360")
+    lines.append("rt8 look outcome case=save_as by=stream settled=ok watch=caught_up")
     # §42.1: §36.2 judged three times (the case folder, `renamed/`, and again by a new process), and the reads
     # through MediaStore asked from inside an app (§42.2).
     stuck = STUCK
@@ -64,8 +79,13 @@ def all_green():
     lines.append("rt8 look outcome case=stuck_restart by=stream settled=ok periodic=true stamped=yes access=yes "
                  "rescanned=7050 pid=911 rows=7050 complete_empty=0")
     # Review h42 I-1, m-7: answers only with no error and a cursor; the push of the paths and the app's own count.
+    # §44.5 n-4: the control query on a file that is not stuck, same process, same query, passed.
+    lines.append("rt8 look stuck_watched media_control path=d/ok.txt query_rows=1 id=3 media_size=32 bytes=32 "
+                 f"sha={'a' * 64} error=- sha_match=yes control=passed")
     lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
-                 "push=0 app_asked=40 junit=ok")
+                 "push=0 app_asked=40 junit=ok read_failed=0 control=passed")
+    # §45.5: 0 COMPLETE rows with size 0 in every rows dump of the run.
+    lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
@@ -110,8 +130,8 @@ class EveryRowTest(unittest.TestCase):
 class OracleCaseTest(unittest.TestCase):
     def test_a_red_oracle_line_fails_its_row(self):
         for rid, (case, config) in lr.ORACLE_CASES.items():
-            if case == "stuck_watched":
-                continue  # its own line and its own test, below
+            if case in ("stuck_watched", "save_as"):
+                continue  # its own line and its own test (below; test_save_as.py)
             text = all_green().replace(f"look case={case} config={config} {GREEN}",
                                        f"look case={case} config={config} {RED}")
             r = verdicts(text)[rid]
@@ -1322,7 +1342,10 @@ class TwinFirstByTest(unittest.TestCase):
         first = first[:first.index("\n    }\n")]
         self.assertIn('log("rt8 look nonutf8 twin_first_write triggers=$armed")\n'
                       "            val said = writeNonUtf8(tw)\n", first)
-        self.assertLess(first.index('log("rt8 look nonutf8 twin_first=$said'), first.index("} finally {"))
+        # §44.5 H-D: the twin-first folder is removed, and checked, by the caller after this phase's last line.
+        self.assertLess(first.index('log("rt8 look nonutf8 twin_first=$said'), first.rindex("return TwinFirst(said"))
+        self.assertLess(test.index("val first = twinFirst(dir, state, shown)"),
+                        test.index("val cleaned = cleanTwinFolder(twinFolder(dir))"))
 
 
 class ArrivalsRowTest(unittest.TestCase):

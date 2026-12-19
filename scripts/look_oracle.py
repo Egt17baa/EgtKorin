@@ -188,6 +188,11 @@ def stuck_line(case, config, r, s):
         f"apart_no_row={sum(1 for st in s.apart.values() if st == 'none')} apart_verdict={s.apart_verdict}",
         f"verdict={'green' if s.green else 'red'} proven={'yes' if s.judged else 'no'}",
     ]
+    # Director decisions-7 §44.5 (n-4): a file of the case that is not stuck (both listings have it with the same size
+    # and hash, not empty), the control of the reads through MediaStore.
+    parts.append("control_path=" + next(
+        (p for p in sorted(r.lower) if r.lower[p][0] > 0 and r.fuse.get(p) == r.lower[p]),
+        "none"))
     if s.judged:
         parts.append("stuck_all=" + listed(s.judged))
     if s.apart:
@@ -237,6 +242,10 @@ def line(case, config, r, expect_stuck=False):
     differing = sorted(set(r.stuck) | set(r.row_diff) | set(r.missing))
     if differing:
         parts.append("diff_all=" + (",".join(differing) if len(differing) <= DIFF_ALL_MAX else "over"))
+    if r.stuck:
+        # Director decisions-7 §48.4 (M-10): the stuck files that read empty through the mount while the lower file
+        # has bytes, the saved copy the user would find empty.
+        parts.append(f"stuck_empty={sum(1 for p in r.stuck if r.fuse[p][0] == 0 < r.lower[p][0])}")
     return " ".join(parts)
 
 

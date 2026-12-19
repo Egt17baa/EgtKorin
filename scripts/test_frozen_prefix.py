@@ -77,10 +77,13 @@ class RowTest(unittest.TestCase):
         «no frozen prefix» is as unestablished as before."""
         none = TRY.replace(",between=" + lr._field("prefix", TRY).split("between=")[1].split(",")[0], ",between=0")
         r = self.row(all_green().replace(TRY, none))
-        self.assertEqual("fail", r.result)
-        self.assertIn("nothing established", r.reason)
+        # Director decisions-7 §45.5: «not established» is «not judged», neither red nor green.
+        self.assertEqual("not_judged", r.result)
+        self.assertIn("not established", r.reason)
+        # Review hz M-3: no prefix= at all, the handshake never ran (§45.2): not run, red.
         r = self.row(all_green().replace(TRY, TRY.split(" prefix=")[0]))
         self.assertEqual("fail", r.result)
+        self.assertIn("not run", r.reason)
 
     def test_it_does_not_change_the_positive_controls_own_row(self):
         text = all_green().replace(PC, PC.replace(" frozen=0", " frozen=1") + " frozen_all=d/two/p-7.txt:20/40")
@@ -88,15 +91,15 @@ class RowTest(unittest.TestCase):
 
 
 class WriterTest(unittest.TestCase):
-    def test_a_second_looker_stats_at_the_first_modify_of_each_two_write_file(self):
-        looker = WRITER[WRITER.index("    private static final class PrefixLooker extends FileObserver {"):]
+    def test_a_second_looker_stats_each_two_write_file_between_its_writes(self):
+        """§44.5 H-C: no longer at its first MODIFY with a 200 ms wait; a handshake (test_hz_harness pins it)."""
+        looker = WRITER[WRITER.index("    private static final class PrefixLooker {"):]
         looker = looker[:looker.index("\n    }\n")]
-        self.assertIn("super(dir, MODIFY)", looker)
         self.assertIn("Os.stat(", looker)
         body = WRITER[WRITER.index("    private static String twoWrites("):]
         body = body[:body.index("\n    }\n")]
-        # The first part, the looker's stat awaited (bounded), then the rest, then the close.
-        order = [body.index(s) for s in ("stream.write(bytes, 0, half)", "looker.await(", "stream.write(bytes, half,")]
+        # The first part, the looker's answer awaited (bounded), then the rest, then the close.
+        order = [body.index(s) for s in ("stream.write(bytes, 0, half)", "looker.ask(", "stream.write(bytes, half,")]
         self.assertEqual(sorted(order), order)
         self.assertIn("pc-prefix.txt", WRITER)
         self.assertIn('out.putString("prefix", twoWrites(', WRITER)
