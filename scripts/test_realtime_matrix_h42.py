@@ -56,6 +56,11 @@ def outcome(case, pid):
         return (f"rt8 look stuck_restart settled={settled} periodic=true stamped=yes access=yes rescanned=3 pid={pid} "
                 "rows=4 complete_empty=1")
     return ""
+def nonutf8_end(pid):
+    """§44.5 H-D (FAKE_TWIN_LEFT): the twin-first folder's cleanup left an entry, and the main phase did not start."""
+    if os.environ.get("FAKE_TWIN_LEFT"):
+        return f"rt8 look nonutf8 not_run reason=leftover left=1 dir=yes twin_first=written pid_end={pid}"
+    return f"rt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}"
 def trace():
     case, config, d, pid = last()
     if not case or case in env("FAKE_DEAD"): return
@@ -67,7 +72,7 @@ def trace():
     print(P.format(s=1) + f"rt8 look case={case} config={config} dir={d} pid={pid}")
     sys.stdout.write("".join(P.format(s=2) + ln + "\n" for ln in extra.splitlines()))
     if case == "nonutf8":
-        print(P.format(s=8) + f"rt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}")
+        print(P.format(s=8) + nonutf8_end(pid))
     if outcome(case, pid): print(P.format(s=8) + outcome(case, pid))
     print(P.format(s=9) + f"rt8 look end case={case}")
 if line == "shell getprop ro.build.version.sdk": print(34)
@@ -100,7 +105,7 @@ elif "am instrument" in line:
     if case and case != "isdir" and case not in env("FAKE_NO_STREAM"):
         if case == "nonutf8":
             print(f"\nrt8 look nonutf8 pid={pid} debuggable=false")
-            print(f"\nrt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}")
+            print("\n" + nonutf8_end(pid))
         print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}")
         if outcome(case, pid): print("\n" + outcome(case, pid))
         print(f"\nrt8 look end case={case}")
@@ -114,6 +119,12 @@ elif line == f"shell run-as {PKG} cat files/look/rows.txt":
     sys.stdout.write(read("rows-" + case).replace("@D@", d))
 elif line == f"shell run-as {PKG} cat files/look/media-reads.txt":
     paths = read("media-paths").split()
+    control = read("media-control").strip()
+    if control and os.environ.get("FAKE_MEDIA_CONTROL_FAIL"):
+        print(f"rt8 look media_control path={control} query_rows=1 id=9 media_size=3 bytes=none sha=none "
+              "error=FileNotFoundException:x")
+    elif control:
+        print(f"rt8 look media_control path={control} query_rows=1 id=9 media_size=3 bytes=3 sha={sha('low')} error=-")
     if os.environ.get("FAKE_MEDIA_DROP"): paths = paths[:-1]
     for i, p in enumerate(paths):
         if os.environ.get("FAKE_MEDIA_MIX") and i == 0:
@@ -126,6 +137,8 @@ elif line == f"shell run-as {PKG} cat files/look/media-reads.txt":
         else:
             print(f"rt8 look media_read path={p} query_rows=1 id=7 media_size=0 bytes=3 sha={sha('low')} error=-")
     print(f"rt8 look media_reads asked={len(paths)}")
+elif line.startswith(f"shell run-as {PKG} sh -c") and "media-control.txt" in line:
+    (fake / "media-control").write_text(sys.stdin.read())
 elif line.startswith(f"shell run-as {PKG} sh -c") and "media-paths.txt" in line:
     if os.environ.get("FAKE_PUSH_FAIL"): print("run-as: package not debuggable"); sys.exit(1)
     (fake / "media-paths").write_text(sys.stdin.read())
@@ -425,11 +438,12 @@ class ReviewH42RunTest(unittest.TestCase):
 
     def test_i1_only_an_answer_with_no_error_and_a_cursor_counts(self):
         reads = [ln for ln in self.look.splitlines() if ln.startswith("rt8 look stuck_watched media_read path=")]
-        self.assertTrue(reads[0].endswith(" answer=error"), reads[0])
+        # §44.5 (n-4): an error after the row was found is `read_failed`, a fact with the control passing.
+        self.assertTrue(reads[0].endswith(" answer=read_failed"), reads[0])
         self.assertTrue(reads[1].endswith(" answer=no_cursor"), reads[1])
         self.assertTrue(reads[2].endswith(" answer=ok"), reads[2])
-        self.assertIn("rt8 look stuck_watched media_reads=1 asked=3 errors=1 no_cursor=1 ", self.look)
-        self.assertRegex(self.out["rows.txt"], r"LookOracleTest row=media-reads result=fail .*unknown: 2 paths with "
+        self.assertIn("rt8 look stuck_watched media_reads=1 asked=3 errors=0 no_cursor=1 ", self.look)
+        self.assertRegex(self.out["rows.txt"], r"LookOracleTest row=media-reads result=fail .*unknown: 1 paths with "
                                                r"an error or no cursor")
 
 

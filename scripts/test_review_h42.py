@@ -44,7 +44,10 @@ class MediaReadsAnswerTest(unittest.TestCase):
 
     def test_probe_p1_every_query_failed_is_not_green(self):
         """The reviewer's probe P1, on 7b489e7 `(True, '')`."""
-        text = (media_line("d/f-1.txt", -1, "none", "SecurityException:no_access") + "\n"
+        # §44.5 n-4: with the control passing (without it the row is «not established», not green either).
+        text = ("rt8 look stuck_watched media_control path=d/ok.txt query_rows=1 id=3 media_size=32 bytes=32 sha=a "
+                "error=- sha_match=yes control=passed\n"
+                + media_line("d/f-1.txt", -1, "none", "SecurityException:no_access") + "\n"
                 "rt8 look stuck_watched media_reads=1 asked=1 renamed=0 ids=0 match=0 junit=ok\n")
         ok, why = lr._media_reads(text)
         self.assertFalse(ok)
@@ -197,10 +200,11 @@ class TwoComparedTest(unittest.TestCase):
         f_only = ("look case=pc config=control files=5000 stuck=40 row_diff=0 missing=0 stuck_modify=0 "
                   "stuck_no_modify=40 stuck_no_events=0 verdict=green control=positive oracle=proven frozen=0")
         got = verdicts(all_green().replace(PC, f_only))
-        self.assertEqual("fail", got["frozen-prefix"].result)
+        self.assertEqual("not_judged", got["frozen-prefix"].result)
         self.assertEqual("fail", got["8c"].result)
         got = verdicts(all_green().replace(PC, f_only + " two_compared=0 stuck_two=0"))
-        self.assertEqual("fail", got["frozen-prefix"].result)
+        # Director decisions-7 §45.5: «not established» is «not judged», neither red nor green.
+        self.assertEqual("not_judged", got["frozen-prefix"].result)
         self.assertIn("two/ compared 0 of 500", got["frozen-prefix"].reason)
         # 8c rests on the f- files here: a stuck file is a stuck file.
         self.assertEqual("pass", got["8c"].result, got["8c"].reason)
@@ -208,16 +212,16 @@ class TwoComparedTest(unittest.TestCase):
     def test_two_compared_must_be_the_writers_files_on_every_try(self):
         short = PC.replace("two_compared=500", "two_compared=499")
         r = verdicts(all_green().replace(PC, short))["frozen-prefix"]
-        self.assertEqual("fail", r.result)
+        self.assertEqual("not_judged", r.result)
         self.assertIn("two/ compared 499 of 500", r.reason)
         # Try 1 whole, try 2 short: the second try established nothing.
         second = TRY.replace("app_running=no", "app_running=no try=2")
         text = all_green().replace(PC, PC + "\n" + second + "\n" + short)
-        self.assertEqual("fail", verdicts(text)["frozen-prefix"].result)
+        self.assertEqual("not_judged", verdicts(text)["frozen-prefix"].result)
         # The writer made none: nothing to compare.
         none = TRY.replace("prefix=files=500", "prefix=files=0")
         text = all_green().replace(TRY, none).replace(PC, PC.replace("two_compared=500", "two_compared=0"))
-        self.assertEqual("fail", verdicts(text)["frozen-prefix"].result)
+        self.assertEqual("not_judged", verdicts(text)["frozen-prefix"].result)
 
     def test_8c_proved_by_two_files_only_needs_them_all_compared(self):
         two_only = PC.replace("stuck_two=0", "stuck_two=12")

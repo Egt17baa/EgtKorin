@@ -31,6 +31,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * «The other app» of RealtimeMatrixTest (director decisions 7 §12.2): each {@link #call} method makes a file arrive
@@ -50,17 +56,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@code read_back} (extra {@code paths}; answers {@code lines}: each path's stat and bytes read, row 8's diagnostic),
  * {@code media_store_slow} (arg: display name; extras {@code relative}, {@code pauseMs}; answers {@code path}),
  * and director decisions-7 §25.4/§25.5's {@code writes} (arg: folder; extras {@code pausesMs}, {@code each},
- * {@code emptyFirst}; answers {@code count}), {@code hold} / {@code release} (arg: path), {@code hold_late} (arg:
- * path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path), {@code self_look} (arg: folder;
- * extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and {@code media_row} (arg: path;
- * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
- * {@code looked}; extra {@code prefixCount}: §43.6's two-write files under {@code two/} with a second looker, answers
- * {@code prefix}), and the looker's {@code looker_start} (arg: folder; extra {@code look}: §36.2, read each new name's
- * attributes at its CREATE), {@code looker_state} and {@code looker_stop} (arg: folder; answer its state, with
- * {@code looked}; extra {@code modifyByName}: also the MODIFY count of each name) and {@code looker_lines} (arg: folder;
- * extras {@code from}, {@code count}; answers {@code lines}, a piece of the names' events, and {@code total}). A
- * stopped looker still answers both until the next {@code looker_start} on its folder (director decisions-7 §42.2
- * H-2: one answer with every name was larger than a binder transaction).
+ * {@code emptyFirst}; answers {@code count}), §48.4's {@code save_as} (arg: folder; extras {@code pausesMs},
+ * {@code each}, {@code reopenMs}; answers {@code count}), {@code hold} / {@code release} (arg: path),
+ * {@code hold_late} (arg: path; extra {@code waitMs}), {@code hold_part} / {@code hold_rest} (arg: path),
+ * {@code self_look} (arg: folder; extra {@code tries}; answers {@code name}, {@code tries}, {@code stuck}) and
+ * {@code media_row} (arg: path; answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder;
+ * extra {@code count}; answers {@code looked}; extra {@code prefixCount}: §43.6's two-write files under {@code two/}
+ * with a second looker, answers {@code prefix}), and the looker's {@code looker_start} (arg: folder; extra
+ * {@code look}: §36.2, read each new name's attributes at its CREATE), {@code looker_state} and {@code looker_stop}
+ * (arg: folder; answer its state, with {@code looked}; extra {@code modifyByName}: also the MODIFY count of each name)
+ * and {@code looker_lines} (arg: folder; extras {@code from}, {@code count}; answers {@code lines}, a piece of the
+ * names' events, and {@code total}). A stopped looker still answers both until the next {@code looker_start} on its
+ * folder (director decisions-7 §42.2 H-2: one answer with every name was larger than a binder transaction).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
@@ -81,8 +88,11 @@ public final class WriterProvider extends ContentProvider {
     static final String PC_TIMING = "pc-timing.txt";
     /** §43.6: what the second looker read of each two-write file of the positive control. */
     static final String PC_PREFIX = "pc-prefix.txt";
-    /** §43.6: how long a two-write file's writer waits for the looker's stat before its second write. */
-    private static final long PREFIX_STAT_WAIT_MS = 200L;
+    /**
+     * Director decisions-7 §44.5 H-C: how long a two-write file's writer waits for the looker's answer (its stat of
+     * the file, asked after the first write) before its second write. A later answer is not «between the writes».
+     */
+    private static final long PREFIX_ANSWER_MS = 2_000L;
     /** §42.2 H-2: the most names one {@code looker_lines} answer carries (about 100 KB of a 1 MB transaction). */
     private static final int LOOKER_PAGE_MAX = 500;
     private static final String TAG = "EgtKorinE2E";
@@ -169,6 +179,10 @@ public final class WriterProvider extends ContentProvider {
             case "writes":
                 out.putInt("count", writes(file(arg), in.getLongArray("pausesMs"), in.getInt("each", 1),
                         in.getBoolean("emptyFirst")));
+                break;
+            case "save_as":
+                out.putInt("count", saveAs(file(arg), in.getLongArray("pausesMs"), in.getInt("each", 1),
+                        in.getLong("reopenMs")));
                 break;
             case "hold":
                 hold(file(arg));
@@ -420,10 +434,12 @@ public final class WriterProvider extends ContentProvider {
 
     /**
      * Director decisions-7 §43.6 («no frozen prefix» was never established; the positive control's looker reads at the
-     * CREATE, before any byte): [count] files written into [dir] (made first) in two parts by one open stream, while a
-     * second looker in this app stats each name at its first MODIFY, so after the first part. The writer waits for
-     * that stat (at most {@link #PREFIX_STAT_WAIT_MS}) before the second part, then closes. Measured afterwards by the
-     * host: a file whose size through the mount is above 0 and below its size on the lower file system. One line per
+     * CREATE, before any byte): [count] files written into [dir] (made first) in two parts by one open stream. §44.5
+     * H-C, a handshake (facts run 093ad8b: with a looker driven by MODIFY and a 200 ms wait, 0 to 31 of 500 stats came
+     * between the writes): after the first part the writer asks a second looker in this app to stat the name, waits
+     * for its answer (at most {@link #PREFIX_ANSWER_MS}), then writes the second part and closes. Measured afterwards
+     * by the host: a file whose size through the mount is above 0 and below its size on the lower file system. One
+     * line per
      * file into [file] ({@code p <name> first=<bytes> full=<bytes> stat_size=<n|none> stat_between=<yes|no>}); answers
      * the summary: files, names read, reads that came between the two writes, and reads that gave 0 or the first part.
      */
@@ -435,7 +451,6 @@ public final class WriterProvider extends ContentProvider {
         int between = 0;
         int zero = 0;
         int first = 0;
-        looker.startWatching();
         try (FileOutputStream out = new FileOutputStream(file)) {
             for (int i = 0; i < count; i++) {
                 String name = String.format(java.util.Locale.ROOT, "p-%05d.txt", i);
@@ -445,7 +460,7 @@ public final class WriterProvider extends ContentProvider {
                 boolean early;
                 try (FileOutputStream stream = new FileOutputStream(target)) {
                     stream.write(bytes, 0, half);
-                    early = looker.await(name, PREFIX_STAT_WAIT_MS);
+                    early = looker.ask(name, PREFIX_ANSWER_MS);
                     stream.write(bytes, half, bytes.length - half);
                 }
                 Long size = looker.size(name);
@@ -457,53 +472,64 @@ public final class WriterProvider extends ContentProvider {
                         + (size == null ? "none" : String.valueOf(size)) + " stat_between=" + (early ? "yes" : "no")
                         + "\n").getBytes(StandardCharsets.UTF_8));
             }
-            SystemClock.sleep(LOOKER_DRAIN_MS);
         } finally {
-            looker.stopWatching();
+            looker.stop(LOOKER_DRAIN_MS);
         }
         return "files=" + count + ",stat=" + stat + ",between=" + between + ",stat_zero=" + zero + ",stat_first="
                 + first;
     }
 
-    /** §43.6's second looker: each name's attributes read once, at its first MODIFY (after its first write). */
-    private static final class PrefixLooker extends FileObserver {
+    /**
+     * §43.6's second looker, §44.5 H-C: asked by the writer after a file's first write, it reads that name's attributes
+     * once, on its own thread, and answers; the writer's second write waits for the answer.
+     */
+    private static final class PrefixLooker {
         private final File dir;
         private final Map<String, Long> sizes = new java.util.HashMap<>();
+        private final ExecutorService thread = Executors.newSingleThreadExecutor();
 
         PrefixLooker(File dir) {
-            super(dir, MODIFY);
             this.dir = dir;
         }
 
-        @Override
-        public synchronized void onEvent(int event, String path) {
-            if (path == null || (event & ALL_EVENTS) != MODIFY || sizes.containsKey(path)) return;
+        /** Whether the looker read [name] and answered within [ms]; a later answer is still recorded. */
+        boolean ask(String name, long ms) {
+            Future<?> answer = thread.submit(() -> look(name));
             try {
-                sizes.put(path, Os.stat(new File(dir, path).getPath()).st_size);
-            } catch (ErrnoException e) {
-                sizes.put(path, -1L);
+                answer.get(ms, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (TimeoutException | ExecutionException e) {
+                return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
             }
-            notifyAll();
         }
 
-        /** Whether [name] was read within [ms]. */
-        synchronized boolean await(String name, long ms) {
-            long until = SystemClock.elapsedRealtime() + ms;
-            while (!sizes.containsKey(name)) {
-                long left = until - SystemClock.elapsedRealtime();
-                if (left <= 0) return false;
-                try {
-                    wait(left);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return false;
-                }
+        private void look(String name) {
+            long size;
+            try {
+                size = Os.stat(new File(dir, name).getPath()).st_size;
+            } catch (ErrnoException e) {
+                size = -1L;
             }
-            return true;
+            synchronized (this) {
+                sizes.put(name, size);
+            }
         }
 
         synchronized Long size(String name) {
             return sizes.get(name);
+        }
+
+        /** No more asks; the answers still owed get at most [ms]. */
+        void stop(long ms) {
+            thread.shutdown();
+            try {
+                thread.awaitTermination(ms, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -613,6 +639,52 @@ public final class WriterProvider extends ContentProvider {
                                 SystemClock.sleep(pause);
                                 stream.write(content(file, false));
                             }
+                        }
+                    } catch (IOException e) {
+                        failed.add(e);
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+        }
+        for (Thread t : threads) {
+            try {
+                t.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted");
+            }
+        }
+        if (!failed.isEmpty()) throw failed.get(0);
+        return threads.size();
+    }
+
+    /**
+     * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern: for each pause of [pausesMs] (each at most a
+     * minute), [each] writers into [dir] (made first), all at once, one thread each: a file created and closed empty,
+     * [reopenMs] later opened again, the pause with it open, its line of text written, closed
+     * ({@code s<pause>-<i>.txt}). Answers how many were written.
+     */
+    private static int saveAs(File dir, long[] pausesMs, int each, long reopenMs) throws IOException {
+        if (pausesMs == null || each < 1) throw new IllegalArgumentException("pausesMs and each");
+        if (reopenMs < 0 || reopenMs > MAX_PAUSE_MS) throw new IllegalArgumentException("reopenMs: " + reopenMs);
+        for (long p : pausesMs) {
+            if (p < 0 || p > MAX_PAUSE_MS) throw new IllegalArgumentException("pauseMs: " + p);
+        }
+        mkdirs(dir);
+        List<Thread> threads = new ArrayList<>();
+        List<IOException> failed = Collections.synchronizedList(new ArrayList<>());
+        for (long pause : pausesMs) {
+            for (int i = 0; i < each; i++) {
+                File file = new File(dir, "s" + pause + "-" + i + ".txt");
+                Thread t = new Thread(() -> {
+                    try {
+                        new FileOutputStream(file).close();
+                        SystemClock.sleep(reopenMs);
+                        try (FileOutputStream stream = new FileOutputStream(file)) {
+                            SystemClock.sleep(pause);
+                            stream.write(content(file, false));
                         }
                     } catch (IOException e) {
                         failed.add(e);

@@ -159,6 +159,32 @@ class LookOracleTest {
             }
         }
 
+    /**
+     * Director decisions-7 §48.4 (M-10), the «Guardar como» pattern (how many apps, and Clavero, save to `Download`):
+     * [SAVE_AS_BURSTS] bursts, each in a folder of its own, of [EACH] files per pause of [SAVE_AS_PAUSES], each
+     * created and closed empty, opened again [SAVE_AS_REOPEN_MS] later, the pause with it open, then written. The
+     * host's lower-layer oracle judges every file; a stuck one with EgtKorin on is a product red, to the director.
+     */
+    @Test
+    fun save_as() =
+        case("save_as") { relative ->
+            looked(relative) { looker ->
+                repeat(SAVE_AS_BURSTS) { b ->
+                    val written =
+                        call("save_as", "$relative/b${b + 1}") {
+                            putLongArray("pausesMs", SAVE_AS_PAUSES)
+                            putInt("each", EACH)
+                            putLong("reopenMs", SAVE_AS_REOPEN_MS)
+                        }.getInt("count")
+                    log(
+                        "rt8 look save_as burst=${b + 1} written=$written " +
+                            "pauses=${SAVE_AS_PAUSES.joinToString(",")} reopen_ms=$SAVE_AS_REOPEN_MS",
+                    )
+                }
+                settle()
+            }
+        }
+
     /** Review I-4, T1 by MediaStore: [MEDIA_BURST] files inserted and written by MediaStore's stream, one by one. */
     @Test
     fun burst_media() =
@@ -271,7 +297,9 @@ class LookOracleTest {
      * [MEDIA_PATHS_FILE] (the files `stuck_watched`'s oracle proved stuck, long closed by now), asked of MediaStore
      * from inside an app, this instrumentation in EgtKorin's process, as `self_look` does; in facts run b26a714 the
      * shell's query by `_data` found no row for any of them and nothing was read. One line per path, into the log and
-     * into [MEDIA_READS_FILE] (the script reads the file).
+     * into [MEDIA_READS_FILE] (the script reads the file). Director decisions-7 §44.5 (n-4): first the control, the
+     * path in [MEDIA_CONTROL_FILE] (a file of the case that is not stuck), read with the same query in this process;
+     * only with the control read whole is an outcome for a stuck file a fact.
      */
     @Test
     fun media_reads() {
@@ -279,7 +307,13 @@ class LookOracleTest {
         val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         val asked = File(out, MEDIA_PATHS_FILE)
         val paths = if (asked.exists()) asked.readLines().filter { it.isNotBlank() } else emptyList()
+        val control = File(out, MEDIA_CONTROL_FILE).let { if (it.exists()) it.readText().trim() else "" }
         val reads = File(out, MEDIA_READS_FILE).apply { writeText("") }
+        if (control.isNotEmpty()) {
+            val line = "rt8 look media_control path=$control ${mediaRead(File(storage, control))}"
+            reads.appendText("$line\n")
+            log(line)
+        }
         for (relative in paths) {
             val line = "rt8 look media_read path=$relative ${mediaRead(File(storage, relative))}"
             reads.appendText("$line\n")
@@ -705,6 +739,18 @@ class LookOracleTest {
                 startWatch("file-observer")
                 E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                 val first = twinFirst(dir, state, shown)
+                // §44.5 H-D (facts run 093ad8b, API 35: an entry of the twin-first phase left behind kept the watch
+                // behind, and «Tiempo real» never came back for the main phase): its folder's removal is checked; a
+                // leftover stops the case here, never a silent start of the main phase.
+                val cleaned = cleanTwinFolder(twinFolder(dir))
+                log("rt8 look nonutf8 twin_first_cleanup $cleaned")
+                if (cleaned != TWIN_CLEAN) {
+                    mark(
+                        "rt8 look nonutf8 not_run reason=leftover $cleaned twin_first=${first.twin} " +
+                            "pid_end=${android.os.Process.myPid()}",
+                    )
+                    return@case
+                }
                 startWatch(TRIGGERS_BOTH)
                 E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                 val before = claimShown(state)
@@ -807,13 +853,16 @@ class LookOracleTest {
         state: StateFlow<HomeState>,
         shown: ShownLog,
     ): TwinFirst {
-        val deep = File(dir, "stage/deep").apply { mkdirs() }
+        // §44.5 H-D: a folder of its own, beside the main phase's (removed and checked by [cleanTwinFolder]).
+        val base = twinFolder(dir).apply { mkdirs() }
+        E2e.waitUntil("$base watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(base) }
+        val deep = File(base, "stage/deep").apply { mkdirs() }
         val probe = writeNonUtf8(deep)
         val mangled = deep.list().orEmpty().firstOrNull { it.startsWith("x-") }
         shellScript("rm -f \"${deep.path}/$NONUTF8_NAME\"")
         val made = File(deep, "tw")
-        val tw = File(dir, "tw")
-        try {
+        val tw = File(base, "tw")
+        run {
             if (probe != "written" || mangled == null) return TwinFirst("none")
             made.mkdirs()
             File(made, mangled).writeText("clean\n")
@@ -842,12 +891,21 @@ class LookOracleTest {
             val twinFirst = shown.since()
             log("rt8 look nonutf8 twin_first=$said listed=${tw.list().orEmpty().count { it == mangled }}")
             return TwinFirst(said.ifEmpty { "-" }, before, twinFirst, armed)
-        } finally {
-            shellScript("rm -f \"${tw.path}/$NONUTF8_NAME\"")
-            tw.deleteRecursively()
-            File(dir, "stage").deleteRecursively()
         }
     }
+
+    /** §44.5 H-D: the twin-first phase's folder, beside the main phase's [dir] (the script removes both). */
+    private fun twinFolder(dir: File): File = File(dir.path + "-tw")
+
+    /**
+     * §44.5 H-D: [base] removed whole, and checked. The shell removes the unreadable name, then every entry by its own
+     * bytes (`find -delete`); an entry still listed is removed by its inode (`find -inum`), which reaches a name that
+     * cannot be typed. Answers `left=<entries still there> dir=<yes|no>`; [TWIN_CLEAN] when nothing is left.
+     */
+    private fun cleanTwinFolder(base: File): String =
+        shellScript(
+            TWIN_CLEANUP.replace("@D@", base.path).replace("@N@", NONUTF8_NAME),
+        ).trim().lines().lastOrNull { it.startsWith("left=") } ?: "left=unknown dir=unknown"
 
     /** Whether «Tiempo real» ([RealtimeMatrixTest.Claim]) was shown in any emission of [state] since the last ask. */
     private class ShownLog(
@@ -1386,6 +1444,9 @@ class LookOracleTest {
         /** §42.2: the paths `media_reads` is asked to read (the script writes it), and its lines (the script reads). */
         const val MEDIA_PATHS_FILE = "media-paths.txt"
         const val MEDIA_READS_FILE = "media-reads.txt"
+
+        /** §44.5 (n-4): the control path of `media_reads`, a file of the case not stuck (the script writes it). */
+        const val MEDIA_CONTROL_FILE = "media-control.txt"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
 
@@ -1416,6 +1477,13 @@ class LookOracleTest {
         val PAUSES = longArrayOf(0, 1, 10, 100, 1_000, LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
         val EMPTY_PAUSES = longArrayOf(100, LookGate.X_MS + 100)
         val TWO_PART_PAUSES = longArrayOf(LookGate.X_MS - 100, LookGate.X_MS, LookGate.X_MS + 100)
+
+        /** §48.4 (M-10): the director's pauses, X - 100 ms and X + 100 ms, 2X - 100 ms and 2X + 100 ms among them. */
+        val SAVE_AS_PAUSES = longArrayOf(0, 1_000, 2_900, 3_100, 5_900, 6_100)
+        const val SAVE_AS_BURSTS = 3
+
+        /** How long after the empty file's close the «Guardar como» writer opens it again. */
+        const val SAVE_AS_REOPEN_MS = 500L
 
         /** §25.3.2: offered X after its CREATE, then the queue's scan: a minute is far above it. */
         const val T3_BOUND_MS = 60_000L
@@ -1457,6 +1525,27 @@ class LookOracleTest {
         const val TWIN_NOT_JUDGED =
             "twin=- shown_twin_after=no shown_twin=no twin_deleted=- left_after_delete=-1 shown_twin_deleted=no " +
                 "full_completed=- shown_full=no"
+
+        /** §44.5 H-D: [cleanTwinFolder]'s answer when the twin-first folder is gone. */
+        const val TWIN_CLEAN = "left=0 dir=no"
+
+        /**
+         * §44.5 H-D: the twin-first folder's removal (`@D@`: the folder, `@N@`: [NONUTF8_NAME]); the last line says
+         * what is left. By inode: `ls -i` lists every entry's inode, and `find -inum` deletes the entry by the bytes it
+         * reads.
+         */
+        val TWIN_CLEANUP =
+            """
+            set -- "@D@"
+            rm -f "$1/tw/@N@" "$1/stage/deep/@N@"
+            find "$1" -depth -mindepth 1 -delete 2>/dev/null
+            ls -aRi "$1" 2>/dev/null \
+              | awk -v d="$1" '$1 ~ /^[0-9]+$/ && $2 != "." && $2 != ".." {
+                  print "find \"" d "\" -mindepth 1 -inum " $1 " -delete" }' \
+              | sh 2>/dev/null
+            rmdir "$1/tw" "$1/stage/deep" "$1/stage" "$1" 2>/dev/null
+            echo "left=$(find "$1" -mindepth 1 2>/dev/null | wc -l | tr -d ' ') dir=$([ -e "$1" ] && echo yes || echo no)"
+            """.trimIndent()
 
         /** The file whose name is not UTF-8, as the shell writes it (bytes 0xFF 0xFE). */
         const val NONUTF8_NAME = "x-$(printf '\\377\\376').txt"
