@@ -1340,6 +1340,203 @@ class FileScanQueueTest {
         assertEquals("RISK", row(f)?.alertedKind)
     }
 
+    // --- Director §48 (R14 GAP-1): bad news is never erased by a read of the same content that is not COMPLETE ---
+
+    /**
+     * [f]'s row after a read of its same bytes that was not complete: still the risk of the first read (its verdict,
+     * its finding, its alert mark), PARTIAL with this read's [issue], and nothing retracted or posted again.
+     */
+    private fun assertRiskKept(
+        f: File,
+        issue: String,
+    ) {
+        val r = row(f)!!
+        assertEquals(FileVerdict.RISK, r.verdict)
+        assertEquals(FileStatus.PARTIAL, r.status)
+        assertEquals(listOf(MACRO), r.findings)
+        assertTrue(r.issues.toString(), issue in r.issues)
+        assertEquals("RISK", r.alertedKind)
+        assertEquals("nothing retracted, nothing posted again: $published", 1, published.size)
+    }
+
+    /** [f] analysed as a risk (alerted), whose later reads answer [then]. */
+    private fun riskThen(
+        rel: String,
+        vararg then: Answer,
+    ): File {
+        val f = file(rel)
+        engine.script[f.name] = mutableListOf(Answer.Risky, *then)
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+        assertEquals("RISK", row(f)?.alertedKind)
+        return f
+    }
+
+    /** GAP-1 (a): a risk read in the racy window is read again; the analyzer dies on the same bytes. */
+    @Test
+    fun gap1_a_racy_re_read_whose_analyzer_dies_keeps_the_risk_and_its_alert() {
+        wall = System.currentTimeMillis()
+        val f = riskThen("Download/doc.docm", Answer.Fails("analyzer_died"))
+        assertFalse(row(f)!!.skippable)
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(2, engine.analyses.size)
+        assertRiskKept(f, "analyzer_died")
+    }
+
+    /** GAP-1 (b): a new analyzer version reads every risk again; that read fails on the same bytes. */
+    @Test
+    fun gap1_a_re_read_at_a_new_analyzer_version_that_fails_keeps_the_risk() {
+        val f = riskThen("Download/doc.docm", Answer.Fails("analyzer_died"))
+
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        assertRiskKept(f, "analyzer_died")
+        assertEquals(version, row(f)?.analyzerVersion)
+        // Within the limits that exist: a death is not read again until the file changes.
+        scan(f)
+        assertEquals(2, engine.analyses.size)
+    }
+
+    /** GAP-1 (c): a time limit with nothing found on the same bytes is no all-clear. */
+    @Test
+    fun gap1_a_time_limit_with_no_findings_on_the_same_content_keeps_the_risk() {
+        val f = riskThen("Download/doc.docm", Answer.ContainerOf(2, listOf("time_limit")))
+
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        assertRiskKept(f, "time_limit")
+    }
+
+    /** GAP-1: an APK of high risk keeps its level, reasons and trackers through a read that fails. */
+    @Test
+    fun gap1_a_high_risk_apk_keeps_its_level_through_a_read_that_fails() {
+        val f = file("Download/app.apk")
+        val risk = Risk(RiskLevel.HIGH, "H1", listOf(RiskReason.OVERLAY))
+        val apk = Answer.Apk(risk, listOf("com.example.ads"))
+        engine.script["app.apk"] = mutableListOf(apk, Answer.Fails("analyzer_died"))
+        scan(f)
+        assertEquals(FileVerdict.RISK, row(f)?.verdict)
+
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        val r = row(f)!!
+        assertEquals(FileVerdict.RISK, r.verdict)
+        assertEquals(FileStatus.PARTIAL, r.status)
+        assertEquals(listOf(FileFinding("apk_high_risk", null)), r.findings)
+        assertEquals("HIGH", r.apkRisk)
+        assertEquals(listOf("OVERLAY"), r.apkReasons)
+        assertEquals(listOf("com.example.ads"), r.apkTrackers)
+        assertEquals("RISK", r.alertedKind)
+        assertEquals(1, published.size)
+    }
+
+    /**
+     * GAP-1, across a process death: the process dies between step 1 and the final row (step 1's row stored), then a
+     * new queue reads the same bytes and the analysis fails. Neither the stored step-1 row nor the final row says less.
+     */
+    @Test
+    fun gap1_a_death_between_step_one_and_the_final_row_then_a_failed_analysis_keeps_the_risk() {
+        val f = riskThen("Download/doc.docm")
+        version += 1
+        now += MINUTE_MS
+        engine.during[f.name] = { throw Cut("analysis") }
+        try {
+            scan(f)
+            fail("the cut did not happen")
+        } catch (_: Cut) {
+            // The process "died".
+        }
+        val stepOne = row(f)!!
+        assertEquals(FileStatus.HASHED, stepOne.status)
+        assertEquals("step 1 wrote over the risk", FileVerdict.RISK, stepOne.verdict)
+        assertEquals(listOf(MACRO), stepOne.findings)
+        assertEquals("RISK", stepOne.alertedKind)
+
+        engine.during.remove(f.name)
+        engine.script[f.name] = mutableListOf(Answer.Fails("analyzer_died"))
+        now += MINUTE_MS
+        scan(f, q = queue())
+
+        assertRiskKept(f, "analyzer_died")
+    }
+
+    /**
+     * GAP-1 and the API 34 case (decisions-7 §44.2, H-E): a freshly written risk read again in the racy window kills
+     * the analyzer, and once more outside it (two deaths at most); the row is skippable then, and no third read comes.
+     */
+    @Test
+    fun gap1_two_deaths_for_a_fresh_risk_lose_no_bad_news_and_bring_no_third() {
+        wall = System.currentTimeMillis()
+        val f = riskThen("Download/doc.docm", Answer.Fails("analyzer_died"))
+
+        now += MINUTE_MS
+        scan(f)
+        assertRiskKept(f, "analyzer_died")
+        assertFalse(row(f)!!.skippable)
+
+        wall = System.currentTimeMillis() + HOUR_MS
+        now += MINUTE_MS
+        scan(f)
+        assertRiskKept(f, "analyzer_died")
+        assertTrue(row(f)!!.skippable)
+
+        now += MINUTE_MS
+        scan(f)
+        assertEquals("one risky read and two deaths, no third", 3, engine.analyses.size)
+        assertRiskKept(f, "analyzer_died")
+    }
+
+    /** GAP-1: a COMPLETE read of the same bytes with nothing found does withdraw the risk, and its alert retires. */
+    @Test
+    fun gap1_a_complete_re_read_with_no_findings_withdraws_the_risk_and_retires_its_alert() {
+        val f = riskThen("Download/doc.docm", Answer.Clean)
+        // The sink answers a withdrawal as one.
+        publishAnswer = Published.RETIRED
+
+        version += 1
+        now += MINUTE_MS
+        scan(f)
+
+        val r = row(f)!!
+        assertEquals(FileVerdict.NO_MATCH, r.verdict)
+        assertEquals(FileStatus.COMPLETE, r.status)
+        assertTrue(r.findings.isEmpty())
+        assertNull("the alert was not retired", r.alertedKind)
+        assertEquals(2, published.size)
+        assertEquals(FileVerdict.NO_MATCH, published.last().first?.verdict)
+    }
+
+    /** GAP-1: other bytes at the path are other content: a failed read of them is what it is, as before. */
+    @Test
+    fun gap1_other_content_after_a_risk_is_read_as_before() {
+        val f = riskThen("Download/doc.docm", Answer.Fails("analyzer_died"))
+        f.writeText("other bytes")
+        publishAnswer = Published.RETIRED
+        var stepOne: FileScanResultEntity? = null
+        engine.during[f.name] = { stepOne = results.get(f.path) }
+
+        now += MINUTE_MS
+        scan(f)
+
+        assertEquals(FileVerdict.UNSCANNED, stepOne?.verdict)
+        assertTrue(stepOne!!.findings.isEmpty())
+        val r = row(f)!!
+        assertEquals(sha(f), r.sha256)
+        assertEquals(FileVerdict.UNSCANNED, r.verdict)
+        assertEquals(FileStatus.FAILED, r.status)
+        assertTrue(r.findings.isEmpty())
+        assertNull("the alert of other content stayed", r.alertedKind)
+    }
+
     /** Seam I3: changed once while it was read, it is read again in the same pass and stored complete then. */
     @Test
     fun a_file_changed_once_while_it_was_read_is_read_again() {

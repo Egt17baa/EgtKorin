@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.files
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
 import io.github.egt17baa.egtkorin.apps.Published
+import io.github.egt17baa.egtkorin.apps.RiskLevel
 import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileLimits
@@ -927,7 +928,8 @@ class FileScanQueue(
         val newContent = FileScanRules.newContent(previous, hash.sha256, another)
         // Read before step 1 drops them: a final row kept as it was ([keepFinal]) stores its own list again.
         val previousEntries = carried ?: entriesKept(path, previous, hash.sha256)
-        val stepOne = hashedRow(pass, path, file, hash, listAt)
+        // §48 (GAP-1): step 1 keeps [previous]'s bad news about these bytes: a death before the final row loses none.
+        val stepOne = FileScanRules.carried(previous, hashedRow(pass, path, file, hash, listAt))
         val hashed = stepOne.copy(shortReads = FileScanRules.counted(stored, stepOne))
         store(hashed, alert = false)
         val outcome = engine.analyze(file, hash)
@@ -953,7 +955,9 @@ class FileScanQueue(
             if (retryChanged) return rescanChanged(pass, path, previous, previousEntries)
             return keepFinal(pass, previous, hashed, another, previousEntries)
         }
-        val row = finalRow(hashed, outcome, FileIdentities.skippable(file.identity, after, readStart))
+        // §48 (GAP-1): a read that is not COMPLETE never says less than [previous]'s bad news about the same bytes.
+        val clean = FileIdentities.skippable(file.identity, after, readStart)
+        val row = FileScanRules.carried(previous, finalRow(hashed, outcome, clean))
         val sha = row.sha256
         // Route S: the entries of this analysis, stored with its row when the list is complete (FileRows.write).
         val entries = outcome.analysis?.entries?.map { it.second }
@@ -1465,6 +1469,42 @@ internal object FileScanRules {
             skippable = false,
         )
     }
+
+    /**
+     * Director decisions-7 §48 (R14 GAP-1): [row], a read of a file that is not COMPLETE (step 1's HASHED row, or a
+     * final row of any other status), with the bad news of [previous] (a risk: its verdict or findings) carried over
+     * when both are about the same content (sha256): the findings of both, RISK (a known match stays one), the higher
+     * APK level with its reasons and trackers, and [row]'s own issues; a final row reads PARTIAL. Step 1's row carries
+     * it too, so a process death before the final row loses nothing. Else [row] as it is: a COMPLETE read decides
+     * alone (one with nothing found withdraws the risk), and other content, or no hash, carries nothing. A known match
+     * alone is the list's word, which each read's hash step says again: not carried. The alert mark is the stored one
+     * ([FileScanQueue] `store`). Nothing here makes a row more positive: it only adds bad news and lowers COMPLETE.
+     */
+    fun carried(
+        previous: FileScanResultEntity?,
+        row: FileScanResultEntity,
+    ): FileScanResultEntity {
+        val sha = row.sha256
+        val old =
+            previous?.takeIf {
+                row.status != FileStatus.COMPLETE &&
+                    sha != null &&
+                    sha.equals(it.sha256, ignoreCase = true) &&
+                    (it.verdict == FileVerdict.RISK || it.findings.isNotEmpty())
+            } ?: return row
+        val apk = if (apkRank(old.apkRisk) > apkRank(row.apkRisk)) old else row
+        return row.copy(
+            verdict = if (row.verdict == FileVerdict.KNOWN_MALWARE) row.verdict else FileVerdict.RISK,
+            status = if (row.status == FileStatus.HASHED) row.status else FileStatus.PARTIAL,
+            findings = (row.findings + old.findings).distinct(),
+            apkRisk = apk.apkRisk,
+            apkReasons = apk.apkReasons,
+            apkTrackers = apk.apkTrackers,
+        )
+    }
+
+    /** A stored APK level's rank (none or unknown: below every level). */
+    private fun apkRank(level: String?): Int = RiskLevel.entries.firstOrNull { it.name == level }?.ordinal ?: -1
 
     private val TEMP_SUFFIXES = listOf(".crdownload", ".part", ".partial", ".download", ".tmp")
     private val TEMP_PREFIXES = listOf(".pending-", ".trashed-")
