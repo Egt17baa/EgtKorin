@@ -62,7 +62,11 @@ import java.nio.file.Paths
  *   row the reader could not make sense of (an unknown verdict or status, Task 4 M3, [N19]), one whose failure may pass
  *   (`engine_unavailable`, `analyzer_unavailable`, and `no_hash_list` once there is a list) and a pending move [S9]
  *   (a known match with no `moveFailure` that the user did not restore). A FAILED row by `analyzer_died` (or
- *   `analyzer_timeout`) is retried only once the file or the analyzer changes: it would kill the analyzer again.
+ *   `analyzer_timeout`), and a RISK row kept through that death (PARTIAL: a re-read of the same bytes that was not
+ *   COMPLETE carries the old risk, director §48 GAP-1), is not read again until its bytes or the analyzer change,
+ *   since it would kill the analyzer again; but like any row it is skipped only when skippable, so a file first read
+ *   inside the racy window (written just before) is read once more, and may kill the analyzer once more: at most two
+ *   deaths for a fresh file, and no third once its row is skippable (director decisions-7 §44.2).
  * - **A short read** (Tasks 27+28 round 4): a row whose hash step could not read the whole file (no hash and
  *   `unreadable`: «No se pudo analizar») is read again at the same size and date, since a cache that served it short
  *   may serve it whole later, but bounded: on the next pass, then after 15 min, 1 h, 4 h and 16 h

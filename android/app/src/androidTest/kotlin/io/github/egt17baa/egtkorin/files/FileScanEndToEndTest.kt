@@ -86,6 +86,7 @@ import java.nio.ByteOrder
  * `FileScanEndToEndTest passed <name>:` line, and CI requires all of them (docs/android.md, «Pruebas en el emulador»).
  */
 @RunWith(AndroidJUnit4::class)
+@Suppress("LargeClass") // One test per end-to-end claim and the steps they share; split, they would share less.
 class FileScanEndToEndTest {
     @get:Rule
     val testName = TestName()
@@ -283,7 +284,10 @@ class FileScanEndToEndTest {
     /**
      * The analyzer aborts on a file (`EGTKORIN-TEST-HOOK:crash`) handed by the app's own queue while the real watch
      * runs: the file's row is FAILED, `UNSCANNED`, `analyzer_died`, **with its hash**; the app's process, its watch
-     * (the same mode, its service still running) and its queue (the next file is analysed) go on.
+     * (the same mode, its service still running) and its queue (the next file is analysed) go on. Director decisions-7
+     * §44.2 (facts run 093ad8b, API 34: two SIGABRTs on this file): a result read inside the racy window is not
+     * trusted, `analyzer_died` included, so the freshly written file may be read, and kill the analyzer, once more:
+     * at most 2 deaths, and no third read once its row may be skipped.
      */
     @Test
     fun analyzer_crash_leaves_file_unscanned_with_hash_and_watch_alive() {
@@ -301,9 +305,15 @@ class FileScanEndToEndTest {
         }
         val modeBefore = graph.fileWatch.mode.value
         val pid = Process.myPid()
-        // Declared before the file exists: the watch itself may hand it to the queue first (once: a FAILED row by
-        // analyzer_died is not retried for the same file).
-        E2e.declareFault("analyzer", FaultKind.SIGNAL, 1, "the crash file's hook aborts the analyzer")
+        // Declared before the file exists: the watch itself may hand it to the queue first. §44.2: at least one death,
+        // at most two (the first read inside the racy window is not trusted, and the file is read once more).
+        E2e.declareFault(
+            "analyzer",
+            FaultKind.SIGNAL,
+            2,
+            "the crash file's hook aborts the analyzer; once more if its first read fell in the racy window",
+            atLeast = 1,
+        )
         // Whole before its name appears (CI cycle 4): written under a temporary name the queue skips, synced, then
         // renamed, so the watch can never open it short. Its row is the crash's.
         val crash = writeDownloadWhole("egtkorin-e2e-crash.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
@@ -315,6 +325,13 @@ class FileScanEndToEndTest {
         assertEquals(FileStatus.FAILED, row.status)
         assertTrue("analyzer_died: ${row.issues}", "analyzer_died" in row.issues)
         assertEquals("the hash is kept", sha256Of(crash.readBytes()), row.sha256?.lowercase())
+        val kept = skippableCrashRow(crash)
+        // §44.2, no third: offered again once its row may be skipped, the file is not read again.
+        runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
+        val again = checkNotNull(fileRow(crash)) { "the crash file's row is gone" }
+        E2e.log("$TEST crash row once skippable, offered again: $again")
+        assertEquals("no third read once the row is skippable: $again", kept.scannedAtMs, again.scannedAtMs)
+        assertTrue("still analyzer_died: ${again.issues}", "analyzer_died" in again.issues)
         val clean = writeDownload("egtkorin-e2e-after-crash.txt", "EgtKorin e2e: plain text".toByteArray())
         runBlocking { graph.fileQueue.scanPaths(listOf(clean.path), ScanCause.WATCH) }
         val next = checkNotNull(fileRow(clean)) { "the queue did not analyse the next file" }
@@ -618,6 +635,27 @@ class FileScanEndToEndTest {
             .filter { it.originalName == name }
             .maxByOrNull { it.addedMs }
 
+    /**
+     * Director decisions-7 §44.2: the crash file's row once it may be skipped. A row read inside the racy window
+     * ([FileIdentities.RACY_WINDOW_NS] after the file's last change) is not; the file is offered again after the window
+     * (the watch may offer it too), and the read that follows kills the analyzer once more and stores a skippable row.
+     * At most [RACY_OFFERS] offers.
+     */
+    private fun skippableCrashRow(crash: File): FileScanResultEntity {
+        var row = checkNotNull(fileRow(crash)) { "no row for the crash file" }
+        var offers = 0
+        while (!row.skippable && offers < RACY_OFFERS) {
+            SystemClock.sleep(FileIdentities.RACY_WINDOW_NS / NS_PER_MS + RACY_MARGIN_MS)
+            runBlocking { graph.fileQueue.scanPaths(listOf(crash.path), ScanCause.WATCH) }
+            offers++
+            row = checkNotNull(fileRow(crash)) { "the crash file's row is gone" }
+            E2e.log("$TEST crash row after racy offer $offers: $row")
+        }
+        assertTrue("the crash file's row may be skipped after $offers offer(s): $row", row.skippable)
+        assertTrue("analyzer_died: ${row.issues}", "analyzer_died" in row.issues)
+        return row
+    }
+
     private fun fileRow(file: File): FileScanResultEntity? = runBlocking { graph.db.fileScans().get(file.path) }
 
     /** A [FileScanQueue] like the app's, on the app's database, quarantine and alerts, with the test's list. */
@@ -864,6 +902,11 @@ class FileScanEndToEndTest {
 
         /** §42.2 H-8: how long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
         const val MODE_BACK_MS = 30_000L
+
+        /** §44.2: offers of the crash file after the racy window, and the margin past the window. */
+        const val RACY_OFFERS = 2
+        const val RACY_MARGIN_MS = 500L
+        const val NS_PER_MS = 1_000_000L
         const val STUCK_BUDGET_MS = 3_000L
         const val STUCK_SLACK_MS = 5_000L
         const val LIST_TIME = 1_800_000_000L

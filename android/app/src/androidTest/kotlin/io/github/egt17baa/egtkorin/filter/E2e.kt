@@ -113,17 +113,21 @@ object E2e {
      * ANR or unexplained death of the app (`main`) or of its `analyzer` process in the step's logs and accepts exactly
      * the declared ones: per process and [kind], each fault must come after a declaration with a count left, and the
      * process instances that faulted must use the sum of [count]. An undeclared fault, one of another kind or
-     * process, one before its declaration, and a declared one that does not happen are all red.
+     * process, one before its declaration, and a declared one that does not happen are all red. Director decisions-7
+     * §44.2: with [atLeast] below [count], the count is an upper bound: at most [count] faults, at least [atLeast].
      */
     fun declareFault(
         process: String,
         kind: FaultKind,
         count: Int,
         what: String,
+        atLeast: Int = count,
     ) {
         require(process.matches(Regex("[a-z][a-z0-9_]*"))) { "process: main, analyzer or another suffix" }
         require(count > 0) { "count > 0" }
-        log("e2e-declared-fault process=$process kind=${kind.token} count=$count what=$what")
+        require(atLeast in 1..count) { "0 < atLeast <= count" }
+        val floor = if (atLeast < count) " min=$atLeast" else ""
+        log("e2e-declared-fault process=$process kind=${kind.token} count=$count$floor what=$what")
     }
 
     /** `ip` of the stub resolver, from `am instrument -e e2eStubResolver <ip>`; fails without it. */
