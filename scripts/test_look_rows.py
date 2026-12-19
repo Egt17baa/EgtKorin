@@ -84,8 +84,9 @@ def all_green():
                  f"sha={'a' * 64} error=- sha_match=yes control=passed")
     lines.append("rt8 look stuck_watched media_reads=40 asked=40 errors=0 no_cursor=0 renamed=3 ids=40 match=40 "
                  "push=0 app_asked=40 junit=ok read_failed=0 control=passed")
-    # §45.5: 0 COMPLETE rows with size 0 in every rows dump of the run.
-    lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0")
+    # §45.5: 0 COMPLETE rows with size 0 in every rows dump of the run; §57.3 H1: each dump as many rows as its case
+    # logged.
+    lines.append("rt8 look complete_empty dumps=19 rows=171290 complete_empty=0 empty_dumps=0 unproven_dumps=0")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
@@ -1220,7 +1221,9 @@ class NotRootedTest(unittest.TestCase):
 class NonUtf8PidTest(unittest.TestCase):
     """Facts run ff1f9fd: `am instrument -w` stops EgtKorin's process when the instrumentation ends («Killing …: stop
     … due to finished inst»), so a pid read after it is always none and the probe failed on all five versions with
-    the process alive. The pid compared is the one the test logs at its end, in the same process."""
+    the process alive. The pid compared is the one the test logs at its end, in the same process. Director decisions-7
+    §57.3 H4: the case is two runs (two processes), each compared with itself; the main run's pair is said, the
+    twin-first run's apart (`twin_pid_*`)."""
 
     def test_the_pid_after_is_the_one_logged_at_the_tests_end(self):
         import os
@@ -1234,7 +1237,11 @@ class NonUtf8PidTest(unittest.TestCase):
             logcat.write_text(
                 "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look case=nonutf8 config=both "
                 "dir=Download/egtkorin-look-nonutf8-7\n"
-                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look nonutf8 pid=411 debuggable=true\n"
+                "12-18 14:21:00.000   300   330 I EgtKorinE2E: rt8 look nonutf8 pid=300 debuggable=true "
+                "phase=twin_first\n"
+                "12-18 14:21:30.000   300   330 I EgtKorinE2E: rt8 look nonutf8 twin_first_done twin_first=none "
+                "pid_end=300\n"
+                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look nonutf8 pid=411 debuggable=true phase=main\n"
                 "12-18 14:22:03.000   411   431 I EgtKorinE2E: rt8 rs unread type=GONE "
                 "path=/storage/emulated/0/Download/egtkorin-look-nonutf8-7/x-\u00ff.txt\n"
                 "12-18 14:22:04.000   411   431 I EgtKorinE2E: rt8 rs unread type=DUPLICATE "
@@ -1245,7 +1252,7 @@ class NonUtf8PidTest(unittest.TestCase):
                 "alive=yes pid_end=411\n", encoding="utf-8")
             env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
                        FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())),
-                       LOOK_STAMP="7")
+                       LOOK_STAMP="7", FAKE_ROOT="1")
             env.pop("GITHUB_STEP_SUMMARY", None)
             nd = Path(d) / "nd.apk"
             nd.write_bytes(b"")
@@ -1254,6 +1261,7 @@ class NonUtf8PidTest(unittest.TestCase):
             look = (Path(d) / "out" / "look.txt").read_text(encoding="utf-8")
         line = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
         self.assertIn("pid_before=411 pid_after=411 ", line)
+        self.assertIn(" twin_pid_before=300 twin_pid_after=300", line)
         self.assertIn(" twin_first_by=none ", line)
         # §38.2: the `rt8 rs unread` lines that name the case's folder, counted (not another folder's).
         self.assertIn(" unread=2 ", line)
@@ -1344,8 +1352,9 @@ class TwinFirstByTest(unittest.TestCase):
                       "            val said = writeNonUtf8(tw)\n", first)
         # §44.5 H-D: the twin-first folder is removed, and checked, by the caller after this phase's last line.
         self.assertLess(first.index('log("rt8 look nonutf8 twin_first=$said'), first.rindex("return TwinFirst(said"))
+        # §57.3 H4: the shell's try is logged there; the script removes the folder as root after the run.
         self.assertLess(test.index("val first = twinFirst(dir, state, shown)"),
-                        test.index("val cleaned = cleanTwinFolder(twinFolder(dir))"))
+                        test.index("cleanTwinFolder(twinFolder(dir))"))
 
 
 class ArrivalsRowTest(unittest.TestCase):
@@ -1696,6 +1705,7 @@ def _stand_ins(d):
         '  "root") [ -n "${FAKE_ROOT_SAYS:-}" ] && echo "$FAKE_ROOT_SAYS" ;;\n'
         '  "devices") printf "List of devices attached\\nemulator-5554\\tdevice\\n" ;;\n'
         '  *egtkorin-nonutf8-*printf*) [ -n "${FAKE_NONUTF8:-}" ] && echo "$FAKE_NONUTF8" ;;\n'
+        '  *"echo \\"left="*/data/media/0/*) [ -n "${FAKE_ROOT:-}" ] && echo "left=0 dir=no" ;;\n'
         '  "logcat -d -v threadtime -b main -b system -b crash") [ -n "${FAKE_LOGCAT:-}" ] && cat "$FAKE_LOGCAT" ;;\n'
         '  "logcat -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_TRACE:-}" ] && cat "$FAKE_TRACE" ;;\n'
         '  "logcat -d -v threadtime -s EgtKorinE2E:I") [ -n "${FAKE_LOOK_TRACE:-}" ] && cat "$FAKE_LOOK_TRACE" ;;\n'

@@ -207,17 +207,20 @@ class CompleteEmptyTest(unittest.TestCase):
         self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
         self.assertIn("d/f.txt", r.reason)
 
-    def test_no_rows_or_an_empty_dump_is_not_run(self):
-        """Fix round 1 (review I-3): a dump with no rows (a failed run-as pull) is no evidence of 0."""
+    def test_no_rows_or_an_unproven_dump_is_not_run(self):
+        """Fix round 1 (review I-3): a failed run-as pull is no evidence of 0. Director decisions-7 §57.3 H1: the proof
+        is the count the case logged; an empty dump whose case logged more rows, or none, is not run (an empty dump
+        whose case logged 0 is run: test_hfix.H1DumpCountTest)."""
+        unproven = "unproven_dumps=1 unproven_dumps_all=look-writers-both.rows:logged=none/pulled=0"
         for bad in (self.LINE.replace("rows=171290", "rows=0"),
-                    self.LINE.replace("empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-writers-both.rows"),
-                    self.LINE.replace(" empty_dumps=0", "")):
-            r = self.row(all_green().replace(self.LINE, bad))
+                    self.LINE.replace("empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-writers-both.rows") + " "
+                    + unproven,
+                    self.LINE):
+            r = self.row(all_green().replace(self.LINE + " unproven_dumps=0", bad))
             self.assertEqual(("fail", "not_predicted"), (r.result, r.red), bad)
             self.assertIn("not run", r.reason)
-        r = self.row(all_green().replace(self.LINE, self.LINE.replace(
-            "empty_dumps=0", "empty_dumps=1 empty_dumps_all=look-writers-both.rows")))
-        self.assertIn("look-writers-both.rows", r.reason)
+        r = self.row(all_green().replace(self.LINE + " unproven_dumps=0", self.LINE + " " + unproven))
+        self.assertIn("look-writers-both.rows:logged=none/pulled=0", r.reason)
 
     def test_the_script_names_the_empty_dumps(self):
         import subprocess
@@ -237,7 +240,7 @@ class CompleteEmptyTest(unittest.TestCase):
     def test_no_dump_or_no_line_is_not_run(self):
         r = self.row(all_green().replace(self.LINE, self.LINE.replace("dumps=19", "dumps=0")))
         self.assertEqual("fail", r.result)
-        r = self.row(all_green().replace(self.LINE + "\n", ""))
+        r = self.row(all_green().replace(self.LINE + " unproven_dumps=0\n", ""))
         self.assertEqual("fail", r.result)
         self.assertIn("not run", r.reason)
 
@@ -341,19 +344,19 @@ class TwinFirstFolderTest(unittest.TestCase):
         self.assertRegex(LOOK, r'private fun twinFolder\(dir: File\): File = File\(dir\.path \+ "-tw"\)')
 
     def test_the_cleanup_is_checked_and_removes_by_inode(self):
+        """§57.3 H4: the shell's try stays (removal by inode) and is logged whole; the leftover is judged by the
+        script on what root sees (test_hfix.H4TwinCleanupRunTest), and the main phase is a run of its own."""
         clean = LOOK[LOOK.index("    private fun cleanTwinFolder("):LOOK.index("    private class ShownLog(")]
         self.assertIn("TWIN_CLEANUP", clean)
-        self.assertIn('startsWith("left=")', clean)
+        self.assertIn("twin_first_cleanup by=shell", clean)
         script = LOOK[LOOK.index("        val TWIN_CLEANUP ="):LOOK.index('""".trimIndent()')]
         self.assertIn("-inum", script)
         self.assertIn("ls -aRi", script)
         self.assertIn('echo "left=', script)
-        self.assertIn('const val TWIN_CLEAN = "left=0 dir=no"', LOOK)
         body = fun(LOOK, "    fun nonutf8() =")
         self.assertIn("cleanTwinFolder(", body)
-        left = body.index('"rt8 look nonutf8 not_run reason=leftover')
-        self.assertLess(left, body.index("startWatch(TRIGGERS_BOTH)"))
-        self.assertLess(body.index("cleanTwinFolder("), left)
+        self.assertLess(body.index("cleanTwinFolder("), body.index("return@case"))
+        self.assertLess(body.index("return@case"), body.index("startWatch(TRIGGERS_BOTH)"))
 
 
 class RacyRetryTest(unittest.TestCase):

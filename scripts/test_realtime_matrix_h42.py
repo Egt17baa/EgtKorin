@@ -46,7 +46,10 @@ def files(d):
         two = [(f"{d}/two/p-0.txt", "frozen" if os.environ.get("FAKE_FROZEN") else False), (f"{d}/two/p-1.txt", False)]
         return [(f"{d}/f-{i}.txt", i < n) for i in range(3)] + two
     if "stuck_watched" in d:
-        return [(f"{d}/f-0.txt", True), (f"{d}/f-1.txt", True), (f"{d}/renamed/f-9.txt", True), (f"{d}/f-2.txt", False)]
+        # §57.3 H2 (FAKE_NO_STUCK): the view healed before the listing (37.x, H-B), nothing reads empty.
+        stuck = not os.environ.get("FAKE_NO_STUCK")
+        return [(f"{d}/f-0.txt", stuck), (f"{d}/f-1.txt", stuck), (f"{d}/renamed/f-9.txt", stuck),
+                (f"{d}/f-2.txt", False)]
     return [(f"{d}/f-0.txt", False)]
 def outcome(case, pid):
     """Review h42 I-2: how the case's pass ended (FAKE_SETTLE_TIMEOUT: the cases whose settle timed out)."""
@@ -56,26 +59,30 @@ def outcome(case, pid):
         return (f"rt8 look stuck_restart settled={settled} periodic=true stamped=yes access=yes rescanned=3 pid={pid} "
                 "rows=4 complete_empty=1")
     return ""
-def nonutf8_end(pid):
-    """§44.5 H-D (FAKE_TWIN_LEFT): the twin-first folder's cleanup left an entry, and the main phase did not start."""
-    if os.environ.get("FAKE_TWIN_LEFT"):
-        return f"rt8 look nonutf8 not_run reason=leftover left=1 dir=yes twin_first=written pid_end={pid}"
-    return f"rt8 look nonutf8 shell=- alive=yes twin_first=none pid_end={pid}"
+def nonutf8_end(pid, phase):
+    """§57.3 H4: the twin-first run ends with its fields; the main run with the judged line (its twin-first fields as
+    the script handed them, `-e e2eLookFirst`)."""
+    if phase == "twin_first":
+        return (f"rt8 look nonutf8 twin_first_done twin_first=written first_triggers=file-observer "
+                f"shown_before_first=yes shown_twin_first=no pid_end={pid}")
+    first = read("nonutf8-first").replace(",", " ")
+    return f"rt8 look nonutf8 shell=- alive=yes {first} pid_end={pid}"
 def trace():
     case, config, d, pid = last()
     if not case or case in env("FAKE_DEAD"): return
     extra = read("trace-" + case).replace("@D@", d)
     if case in env("FAKE_LOST"):
         print(P.format(s=5) + "rt8 lookup lstat path=/storage/emulated/0/" + d + "/f-0.txt"); return
+    phase = read("nonutf8-phase")
     if case == "nonutf8":
-        print(P.format(s=0) + f"rt8 look nonutf8 pid={pid} debuggable=false")
+        print(P.format(s=0) + f"rt8 look nonutf8 pid={pid} debuggable=false phase={phase}")
     print(P.format(s=1) + f"rt8 look case={case} config={config} dir={d} pid={pid}")
     sys.stdout.write("".join(P.format(s=2) + ln + "\n" for ln in extra.splitlines()))
     if case == "nonutf8":
-        print(P.format(s=8) + nonutf8_end(pid))
+        print(P.format(s=8) + nonutf8_end(pid, phase))
     if outcome(case, pid): print(P.format(s=8) + outcome(case, pid))
     print(P.format(s=9) + f"rt8 look end case={case}")
-if line == "shell getprop ro.build.version.sdk": print(34)
+if line == "shell getprop ro.build.version.sdk": print(os.environ.get("FAKE_SDK", "34"))
 elif line == "shell getprop ro.build.version.release": print(14)
 elif line == "shell date +%s":
     import time; print(int(time.time()))
@@ -91,6 +98,9 @@ elif line == "unroot": (fake / "rooted").unlink(missing_ok=True)
 elif line == "shell id -u": print(0 if (fake / "rooted").exists() else 2000)
 elif line == "devices": print("List of devices attached\nemulator-5554\tdevice")
 elif "egtkorin-nonutf8-" in line and "printf" in line: print("refused: x left=0")
+elif args[:1] == ["shell"] and "echo \"left=" in line and "/data/media/0/" in line:
+    # §57.3 H4: what root sees of the twin-first folder after removing it (FAKE_TWIN_LEFT: an entry is still there).
+    print("left=1 dir=yes" if os.environ.get("FAKE_TWIN_LEFT") else "left=0 dir=no")
 elif line.startswith("shell am force-stop"): (fake / "stopped").write_text("1")
 elif line.startswith("shell am start"): (fake / "stopped").unlink(missing_ok=True)
 elif "am instrument" in line:
@@ -104,9 +114,16 @@ elif "am instrument" in line:
     if case in env("FAKE_DEAD"): print("INSTRUMENTATION_FAILED: " + case); sys.exit(0)
     if case and case != "isdir" and case not in env("FAKE_NO_STREAM"):
         if case == "nonutf8":
-            print(f"\nrt8 look nonutf8 pid={pid} debuggable=false")
-            print("\n" + nonutf8_end(pid))
+            phase = (re.search(r"-e e2eLookPhase (\S+)", line) or [None, "main"])[1]
+            (fake / "nonutf8-phase").write_text(phase)
+            (fake / "nonutf8-first").write_text((re.search(r"-e e2eLookFirst (\S+)", line) or [None, ""])[1])
+            print(f"\nrt8 look nonutf8 pid={pid} debuggable=false phase={phase}")
+            print("\n" + nonutf8_end(pid, phase))
         print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}")
+        if os.environ.get("FAKE_COUNT_ROWS"):
+            # §57.3 H1: the rows the case dumped, as it logs them (FAKE_COUNT_WRONG: the cases whose count is off).
+            n = sum(1 for ln in read("rows-" + case).splitlines() if ln.startswith("row "))
+            print(f"\nrt8 look rows_dumped rows={n + 2 if case in env('FAKE_COUNT_WRONG') else n}")
         if outcome(case, pid): print("\n" + outcome(case, pid))
         print(f"\nrt8 look end case={case}")
     print("\nOK (1 test)")

@@ -39,7 +39,9 @@ def with_mre(value):
 
 class HealedHarmTest(unittest.TestCase):
     def test_a_file_read_empty_during_the_case_is_harm(self):
-        r = row(with_mre("3"))
+        # Director decisions-7 §57.3 H5: harm when the empty read came after the file's write (stuck, then healed);
+        # the in-window reads before it are no harm by themselves (test_hfix.H5SaveAsEmptyReadsTest).
+        r = row(with_mre("3").replace("modify_read_empty=3", "modify_read_empty=3 modify_read_empty_after_write=3"))
         self.assertEqual(("fail", "product-harm"), (r.result, r.red))
         self.assertTrue(r.reason.startswith("PRODUCT red (harm)"), r.reason)
         self.assertIn("healed before the listing", r.reason)

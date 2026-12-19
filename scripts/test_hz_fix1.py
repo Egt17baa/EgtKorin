@@ -167,17 +167,23 @@ class HealedTest(unittest.TestCase):
             self.assertIn("healed before the listing", rows[rid].reason, rid)
             self.assertIn("modify_read_empty=12", rows[rid].reason, rid)
 
+    def assert_required(self, rows, why):
+        """The three stuck rows red; media-reads, never red (§53.3, §57.3 H3), «not judged» for nothing asked, not
+        «healed»."""
+        for rid in FOUR[:3]:
+            self.assertEqual("fail", rows[rid].result, (why, rid))
+        media = rows["media-reads"]
+        self.assertEqual(("not_judged", "not_judged"), (media.result, media.red), why)
+        self.assertIn("nothing asked", media.reason, why)
+        self.assertNotIn("healed", media.reason, why)
+
     def test_on_34_35_36_they_stay_required(self):
         for sdk in ("34", "35", "36"):
-            rows = verdicts(self.healed(sdk))
-            for rid in FOUR:
-                self.assertEqual("fail", rows[rid].result, (sdk, rid))
+            self.assert_required(verdicts(self.healed(sdk)), sdk)
 
     def test_with_the_oracle_unproven_they_stay_red(self):
         text = self.healed().replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
-        rows = verdicts(text)
-        for rid in FOUR:
-            self.assertEqual("fail", rows[rid].result, rid)
+        self.assert_required(verdicts(text), "unproven")
 
     def test_a_stuck_file_after_the_restart_with_a_complete_row_stays_red(self):
         bad = HEALED.replace("stuck=0 stuck_judged=0 stuck_complete=0", "stuck=1 stuck_judged=1 stuck_complete=1")
@@ -185,9 +191,7 @@ class HealedTest(unittest.TestCase):
         self.assertEqual("fail", rows["stuck-restart"].result)
 
     def test_no_sdk_line_keeps_them_required(self):
-        rows = verdicts(self.healed().replace("rt8 look sdk sdk=37 release=x\n", ""))
-        for rid in FOUR:
-            self.assertEqual("fail", rows[rid].result, rid)
+        self.assert_required(verdicts(self.healed().replace("rt8 look sdk sdk=37 release=x\n", "")), "no sdk")
 
     def test_the_script_logs_the_sdk_and_the_count(self):
         self.assertIn('echo "rt8 look sdk sdk=$sdk release=$release" | tee -a "$look_file"', SCRIPT)
