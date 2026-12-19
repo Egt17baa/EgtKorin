@@ -481,6 +481,8 @@
         <item quantity="one">%1$d file read as empty</item>
         <item quantity="other">%1$d files read as empty</item>
     </plurals>
+    <string name="files_results_read_empty_open">List open</string>
+    <string name="files_results_read_empty_closed">List closed</string>
     <string name="files_control_failed">The change could not be saved. Try again.</string>
     <string name="files_shield_open_list">See the files</string>
     <string name="files_detail_title">File details</string>

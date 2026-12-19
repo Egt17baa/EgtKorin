@@ -2301,10 +2301,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     `FileLimits.readEmpty`): nunca entre los fallos y nunca con el título «Análisis parcial». Su título es «Leído
     vacío» y su texto no pide nada («EgtKorin leyó este archivo vacío (0 bytes), así que no pudo analizar nada de
     él. No tienes que hacer nada.»); nada en EgtKorin sugiere borrarlo. En los resultados no está entre las filas
-    listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista; en la ficha y
-    en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No cuenta en
-    `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta no añade «Sin coincidencias» a secas
-    al último análisis completo: dice «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
+    listadas: una sola línea contada («N archivos leídos vacíos»), la última, abre y cierra su lista en el sitio (su
+    flecha apunta abajo o arriba, sin «›»; TalkBack oye «Lista abierta» o «Lista cerrada» y puede abrirla o cerrarla);
+    en la ficha y en un archivo elegido o compartido el texto va bajo el título, no bajo «Lo que no se pudo ver». No
+    cuenta en `partial` sino en `readEmpty`, y mientras haya alguno guardado la tarjeta no añade «Sin coincidencias»
+    a secas al último análisis completo: dice «Sin coincidencias en lo analizado · N archivos leídos vacíos». Una lectura
     vacía junto a otro código de fallo es ese fallo («Análisis parcial», retiene el módulo). **Regla B** (§43.2): una lectura vacía nunca
     sustituye a una fila que sabe más que una lectura vacía. Una fila sin mala noticia cede a la fila neutra en tres
     casos, y solo en esos (`FileScanQueue.emptyReadKeeps`, `FileScanRules.yieldsToEmptyRead`): (1) su hash es el de

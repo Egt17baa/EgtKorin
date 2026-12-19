@@ -486,6 +486,8 @@
         <item quantity="many">%1$d archivos leídos vacíos</item>
         <item quantity="other">%1$d archivos leídos vacíos</item>
     </plurals>
+    <string name="files_results_read_empty_open">Lista abierta</string>
+    <string name="files_results_read_empty_closed">Lista cerrada</string>
     <string name="files_control_failed">No se pudo guardar el cambio. Inténtalo de nuevo.</string>
     <string name="files_shield_open_list">Ver los archivos</string>
     <string name="files_detail_title">Detalles del archivo</string>

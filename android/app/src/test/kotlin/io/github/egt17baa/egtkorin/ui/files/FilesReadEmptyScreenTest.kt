@@ -5,7 +5,11 @@ package io.github.egt17baa.egtkorin.ui.files
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
@@ -104,6 +109,34 @@ class FilesReadEmptyScreenTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("2 archivos leídos vacíos", substring = true))
         rule.onNodeWithText("2 archivos leídos vacíos", substring = true).performClick()
         assertFalse("closed again", listed(".nomedia") || listed("vacio.bin"))
+    }
+
+    /**
+     * Re-review m-6 of §43: the counted line opens its list in place, so it says so: TalkBack hears whether the list
+     * is open (its state) and can open or close it (expand and collapse); no «›», which elsewhere opens a screen.
+     */
+    @Test
+    fun the_line_of_files_read_empty_says_whether_its_list_is_open_and_shows_no_chevron() {
+        val empties = listOf(".nomedia", "vacio.bin").map(::readEmptyRow)
+        rule.setContent { AuroraTheme { FilesScreen(FilesListState(true, readEmpty = empties)) } }
+        fun state(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
+        val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
+        val collapse = SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)
+        val label = "2 archivos leídos vacíos"
+
+        lazy(label, substring = true).assert(state("Lista cerrada")).assert(expand).assert(!collapse)
+        assertEquals("no chevron of another screen", 0, count("›"))
+        assertEquals("the glyph is not read out", 0, count("▾"))
+        rule.onNodeWithText(label, substring = true).performSemanticsAction(SemanticsActions.Expand)
+
+        lazy(label, substring = true).assert(state("Lista abierta")).assert(collapse).assert(!expand)
+        val row = hasContentDescription(".nomedia. Leído vacío. Download")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(row)
+        lazy(label, substring = true).performSemanticsAction(SemanticsActions.Collapse)
+
+        lazy(label, substring = true).assert(state("Lista cerrada"))
+        val listed = runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(row) }.isSuccess
+        assertFalse("closed again", listed)
     }
 
     /** Decisions-7 §43.4: one file read empty is counted in the singular; with none there is no line. */

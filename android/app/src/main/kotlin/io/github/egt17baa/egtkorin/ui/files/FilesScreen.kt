@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.files
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,17 +17,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
-import io.github.egt17baa.egtkorin.ui.LinkCard
 import io.github.egt17baa.egtkorin.ui.NoticeCard
 import io.github.egt17baa.egtkorin.ui.SubScreen
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -76,8 +81,55 @@ private fun LazyListScope.readEmptyItems(
 ) {
     if (rows.isEmpty()) return
     val count = rows.size
-    item { LinkCard(pluralStringResource(R.plurals.files_results_read_empty_count, count, count), onClick = onToggle) }
+    item { ReadEmptyLine(pluralStringResource(R.plurals.files_results_read_empty_count, count, count), open, onToggle) }
     if (open) items(rows, key = { it.path }) { row -> FileListRow(row) { onOpen(row.path) } }
+}
+
+/**
+ * Re-review m-6 of §43: the counted line opens its list in place, so it is no `LinkCard` (whose «›» opens another
+ * screen): its chevron points down or up and is not read out; TalkBack hears whether the list is [open] (its state)
+ * and may open or close it (expand, collapse), as a tap does ([onToggle]). One ≥ 56 dp target.
+ */
+@Composable
+private fun ReadEmptyLine(
+    label: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    val said =
+        stringResource(if (open) R.string.files_results_read_empty_open else R.string.files_results_read_empty_closed)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(GlassLevel.Medium)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .heightIn(min = 56.dp)
+            .padding(16.dp)
+            .semantics {
+                stateDescription = said
+                if (open) {
+                    collapse {
+                        onToggle()
+                        true
+                    }
+                } else {
+                    expand {
+                        onToggle()
+                        true
+                    }
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Text(
+            if (open) "▴" else "▾",
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
 }
 
 /** One file: its clean name, then its verdict and folder; announced as one button. */
