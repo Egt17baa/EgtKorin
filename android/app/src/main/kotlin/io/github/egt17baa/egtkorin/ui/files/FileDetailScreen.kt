@@ -51,6 +51,7 @@ fun FileDetailScreen(
                         state.trackers,
                         FileTexts.pendingAgain(row, state.analyzerVersion),
                         FileTexts.notRematched(row, state.hashListAt),
+                        noHashList = state.hashListAt == null,
                     )
                 }
             }
@@ -83,6 +84,8 @@ private fun Details(
      * not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
      */
     notRematched: Boolean,
+    /** No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2). */
+    noHashList: Boolean,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
@@ -94,7 +97,8 @@ private fun Details(
         if (pendingAgain) {
             VerdictTitle(stringResource(R.string.files_detail_pending_again), text)
         } else if (notRematched) {
-            VerdictTitle(stringResource(R.string.files_gap_not_rematched), text)
+            val gap = if (noHashList) R.string.files_gap_no_hash_list else R.string.files_gap_not_rematched
+            VerdictTitle(stringResource(gap), text)
         } else {
             VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status, readEmpty)), text)
             FileTexts

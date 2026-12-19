@@ -76,7 +76,8 @@ class FilesNotRematchedScreenTest {
     /**
      * GAP-2: the sheet of a «Sin coincidencias» compared with an older hash list than the one installed now, or with
      * none installed, never says «Sin coincidencias» nor the note that it is not in the list: its first heading is the
-     * existing text that files have not been compared with the installed list. An APK keeps its level (an analysis at
+     * existing text that files have not been compared with the installed list, or, with none installed (or none
+     * readable), the list screen's own text that there is no list (review m2). An APK keeps its level (an analysis at
      * the current version). Compared with the list installed now, it is «Sin coincidencias» again.
      */
     @Test
@@ -102,6 +103,7 @@ class FilesNotRematchedScreenTest {
         val noMatch = context.getString(R.string.files_verdict_no_match)
         val notInList = "EgtKorin no ha encontrado este archivo en su lista de malware conocido"
         val notRematched = context.getString(R.string.files_gap_not_rematched)
+        val noList = context.getString(R.string.files_gap_no_hash_list)
         val screen = context.getString(R.string.files_detail_title)
         for (row in listOf(plain, apk)) {
             shown = row
@@ -110,7 +112,8 @@ class FilesNotRematchedScreenTest {
                 rule.waitForIdle()
                 assertEquals("${row.path} $now", 0, count(noMatch))
                 assertEquals("${row.path} $now", 0, count(notInList))
-                assertEquals(listOf(screen, notRematched), rule.headings().take(2))
+                val heading = if (now == null) noList else notRematched
+                assertEquals("${row.path} $now", listOf(screen, heading), rule.headings().take(2))
             }
         }
         assertEquals(1, count(context.getString(R.string.apps_risk_low)))
