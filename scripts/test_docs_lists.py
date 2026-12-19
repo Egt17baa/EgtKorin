@@ -109,6 +109,13 @@ EXPECTED_IDS = (
     + ["TRK-M1", "TRK-M2", "DAP-N6", "DAP-M1", "GZIP-P1"]
     # lane B review (decisions-7 §50.3, §50.5): the two texts that go back to the lawyer
     + ["LEG-M3", "LEG-G2", "GAP1-M1", "GAP1-M2"]
+    # lawyer packet gaps (decisions-7 §55.2, §55.3): the nine Minors of the 2026-12-12 opinion never applied and
+    # files_issue_manifest (§5.3), parked to the final legal batch in section 11 of the file
+    + ["DIC-M%d" % n for n in (1, 2, 3, 4, 5, 6, 8, 9, 10)] + ["LEG-S53"]
+    # orders table (decisions-7 §55.6): director orders with no commit and no row, section 12 of the file
+    + ["ORD-1703", "ORD-1904", "ORD-4405", "ORD-4605"]
+    # B-1 (decisions-7 §56.3): the privacy policy carries the README's two corrections before V1, section 13
+    + ["PRIV-1"]
 )
 # Re-triage of 2026-12-17: rows raised to Important and fixed in the final wave, and rows closed by code in the tree.
 FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
@@ -116,7 +123,7 @@ FIX_IN_5B = ("AND-P03", "AND-P11", "AND-P12", "CORE-P25")
 # the final wave by the lane named in the row.
 RAISED = {"GAN-M1": "carril Android C", "GAN-M2": "carril Android C", "GAN-M3": "carril Android A",
           "AST-M5": "carril del motor"}
-CLOSED = ("AND-P08", "CORE-P05")
+CLOSED = ("AND-P08", "CORE-P05", "P6-07")
 
 
 def rows(text):
