@@ -1309,7 +1309,7 @@ class TwinFirstByTest(unittest.TestCase):
         return re.search(r" twin_first_by=(\S+)", line).group(1)
 
     def test_who_saw_the_twin_first(self):
-        tw = f"/storage/emulated/0/{self.D}/tw"
+        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # §61: the folder the device test writes (H-D)
         rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
         rule_a = f"rt8 arrival unexplained seen=CREATED path={tw}/x"
         listed = f"rt8 rs unread type=DUPLICATE path={tw}/x"
@@ -1323,6 +1323,10 @@ class TwinFirstByTest(unittest.TestCase):
         other = f"/storage/emulated/0/{self.D}"
         self.assertEqual("none", self._by([f"rt8 rs unread type=GONE path={other}/x",
                                            f"rt8 arrival unexplained seen=CREATED path={other}/stage/deep/tw/x"]))
+        # §61: the pre-H-D folder (`<dir>/tw`) and the twin-first folder's own stage are not the twin-first one.
+        self.assertEqual("none", self._by([f"rt8 arrival unexplained seen=CREATED path={other}/tw/x",
+                                           f"rt8 watch unread dir={other}/tw",
+                                           f"rt8 arrival unexplained seen=CREATED path={other}-tw/stage/deep/tw/x"]))
         # §41 minors m-A (3): `<dir>/tw/`, not the bare prefix.
         self.assertEqual("none", self._by([f"rt8 arrival unexplained seen=CREATED path={tw}x/x",
                                            f"rt8 watch unread dir={tw}x"]))
@@ -1332,7 +1336,7 @@ class TwinFirstByTest(unittest.TestCase):
         written) and the phase's end line (`rt8 look nonutf8 twin_first=`, logged before the clean-up) is read. The
         clean-up's own `DELETE` on a name a walk doubted traces `rt8 arrival unexplained seen=ENDED`: it is no rule
         seeing the twin."""
-        tw = f"/storage/emulated/0/{self.D}/tw"
+        tw = f"/storage/emulated/0/{self.D}-tw/tw"  # §61: the folder the device test writes (H-D)
         ended = f"rt8 arrival unexplained seen=ENDED path={tw}/x"
         rule_b = f"rt8 scan arrival-of-stored-file path={tw}/x"
         self.assertEqual("none", self._by([], after=[ended]))
@@ -1355,6 +1359,26 @@ class TwinFirstByTest(unittest.TestCase):
         # §57.3 H4: the shell's try is logged there; the script removes the folder as root after the run.
         self.assertLess(test.index("val first = twinFirst(dir, state, shown)"),
                         test.index("cleanTwinFolder(twinFolder(dir))"))
+
+    def test_the_script_reads_the_folder_the_test_writes(self):
+        """§61: the twin-first reader looks in the folder the device test writes the twin into. Since H-D the test
+        writes it into `File(twinFolder(dir), "tw")`, with `twinFolder(dir) = File(dir.path + "<suffix>")`; the
+        script's window must match that same `<dir><suffix>/tw`, or every run reads `twin_first_by=none`."""
+        root = Path(__file__).resolve().parent.parent
+        test = (root / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/"
+                "LookOracleTest.kt").read_text(encoding="utf-8")
+        suffix = re.search(r'private fun twinFolder\(dir: File\): File = File\(dir\.path \+ "([^"]*)"\)', test)
+        self.assertIsNotNone(suffix, "twinFolder(dir) no longer reads File(dir.path + \"...\")")
+        first = test[test.index("    private fun twinFirst("):]
+        first = first[:first.index("\n    }\n")]
+        self.assertRegex(first, r"val base = twinFolder\(dir\)")
+        child = re.search(r'val tw = File\(base, "([^"]+)"\)', first)
+        self.assertIsNotNone(child, "twinFirst() no longer writes the twin into File(base, \"...\")")
+        written = f"{suffix.group(1)}/{child.group(1)}"
+        script = (root / "scripts/realtime_matrix.sh").read_text(encoding="utf-8")
+        read = re.findall(r'awk -v a="\$dir([^"]*)/" -v b="\$dir([^"]*)"', script)
+        self.assertEqual(1, len(read), read)
+        self.assertEqual((written, written), read[0])
 
 
 class ArrivalsRowTest(unittest.TestCase):

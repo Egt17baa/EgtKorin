@@ -1206,16 +1206,17 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
   fi
   unread=0
   if [ "$lost" = no ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
-  # §41.1: who saw the twin first in the twin-first folder (<dir>/tw), by the trace's order: a §40 rule (`rule`) or a
-  # listing (`listing`); `none`: neither. Only the first line counts: once a listing doubted the name, every event on
-  # it traces `rt8 arrival unexplained` too. §41 (review m-A): only the judged window is read, from the test's marker
-  # (`twin_first_write`, logged just before the unreadable file is written) to the phase's end line (`twin_first=`,
-  # logged before the clean-up, whose own DELETE on a doubted name traces `rt8 arrival unexplained` too); no marker or
-  # no end line, nothing is read. The folder is matched as `<dir>/tw/` (a path in it) or a line ending in `<dir>/tw`
-  # (`rt8 watch unread dir=`), never as a bare prefix.
+  # §41.1: who saw the twin first in the twin-first folder (<dir>-tw/tw, §61: the folder the device test writes
+  # since H-D), by the trace's order: a §40 rule (`rule`) or a listing (`listing`); `none`: neither. Only the first
+  # line counts: once a listing doubted the name, every event on it traces `rt8 arrival unexplained` too. §41 (review
+  # m-A): only the judged window is read, from the test's marker (`twin_first_write`, logged just before the
+  # unreadable file is written) to the phase's end line (`twin_first=`, logged before the clean-up, whose own DELETE
+  # on a doubted name traces `rt8 arrival unexplained` too); no marker or no end line, nothing is read. The folder is
+  # matched as `<dir>-tw/tw/` (a path in it) or a line ending in `<dir>-tw/tw` (`rt8 watch unread dir=`), never as a
+  # bare prefix.
   by=none
   if [ "$lost" = no ]; then
-    first="$(awk -v a="$dir/tw/" -v b="$dir/tw" '
+    first="$(awk -v a="$dir-tw/tw/" -v b="$dir-tw/tw" '
       { sub(/\r$/, "") }
       !on && /rt8 look nonutf8 twin_first_write/ { on = 1; next }
       on && /rt8 look nonutf8 twin_first=/ { ended = 1; exit }
