@@ -3,12 +3,15 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.app.DownloadManager
+import android.app.Instrumentation
+import android.content.ContentUris
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.system.Os
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -113,22 +116,17 @@ class LookOracleTest {
     @Test
     fun burst() =
         case("burst") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 val ms = call("burst", relative) { putInt("count", BURST) }.getLong("ms")
                 log("rt8 look burst_written ms=$ms")
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
     @Test
     fun writers() =
         case("writers") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 call("writes", relative) {
                     putLongArray("pausesMs", PAUSES)
                     putInt("each", EACH)
@@ -145,9 +143,6 @@ class LookOracleTest {
                     }
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -155,14 +150,10 @@ class LookOracleTest {
     @Test
     fun burst_media() =
         case("burst_media") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 val ms = call("media_burst", relative) { putInt("count", MEDIA_BURST) }.getLong("ms")
                 log("rt8 look burst_media_written ms=$ms count=$MEDIA_BURST")
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -173,8 +164,7 @@ class LookOracleTest {
     @Test
     fun burst_pending() =
         case("burst_pending") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 val ms =
                     call("media_burst", relative) {
                         putInt("count", MEDIA_BURST)
@@ -183,9 +173,6 @@ class LookOracleTest {
                     }.getLong("ms")
                 log("rt8 look burst_pending_written ms=$ms count=$MEDIA_BURST")
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -200,8 +187,7 @@ class LookOracleTest {
     @Test
     fun stuck_watched() =
         case("stuck_watched") { relative ->
-            val looker = looker(relative, look = true)
-            try {
+            looked(relative, look = true) { looker ->
                 val ms = call("burst", relative) { putInt("count", BURST) }.getLong("ms")
                 val pendingMs =
                     call("media_burst", relative) {
@@ -223,25 +209,108 @@ class LookOracleTest {
                         "looked=${looker.looked()} sub_looked=${sub.looked()} renamed=sub->renamed",
                 )
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
+
+    /**
+     * Director decisions-7 §42.1, the device check for P-1 (`stuck_restart`): run by the script after `stuck_watched`,
+     * on the same folder (`-e e2eLookDir`), in a new EgtKorin process (each `am instrument` starts one; the script
+     * compares the pids). The watch starts, its first passes end, the 15-minute check runs once more, and the folder's
+     * rows are dumped again: the host's oracle requires, again, every file it proves stuck to have a row that is not
+     * COMPLETE (facts run b26a714, API 35: a FAILED row became «COMPLETE, size 0» in the next process).
+     */
+    @Test
+    fun stuck_restart() =
+        case("stuck_restart") { relative ->
+            val dir = File(storage, relative)
+            E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
+            settle()
+            SystemClock.sleep(LookGate.X_MS * 2)
+            val periodic = runBlocking { graph.periodicFileCheck() }
+            settle()
+            val rows = dumpRows(relative)
+            log(
+                "rt8 look stuck_restart pid=${android.os.Process.myPid()} periodic=$periodic rows=${rows.size} " +
+                    "complete_empty=${rows.count { it.status == FileStatus.COMPLETE && it.size == 0L }}",
+            )
+        }
+
+    /**
+     * Director decisions-7 §36.2, §42.2 (`media_reads`, a fact for §42.1's step 2): each path the script lists in
+     * [MEDIA_PATHS_FILE] (the files `stuck_watched`'s oracle proved stuck, long closed by now), asked of MediaStore
+     * from inside an app, this instrumentation in EgtKorin's process, as `self_look` does; in facts run b26a714 the
+     * shell's query by `_data` found no row for any of them and nothing was read. One line per path, into the log and
+     * into [MEDIA_READS_FILE] (the script reads the file).
+     */
+    @Test
+    fun media_reads() {
+        assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == "media_reads")
+        val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
+        val asked = File(out, MEDIA_PATHS_FILE)
+        val paths = if (asked.exists()) asked.readLines().filter { it.isNotBlank() } else emptyList()
+        val reads = File(out, MEDIA_READS_FILE).apply { writeText("") }
+        for (relative in paths) {
+            val line = "rt8 look media_read path=$relative ${mediaRead(File(storage, relative))}"
+            reads.appendText("$line\n")
+            log(line)
+        }
+        reads.appendText("rt8 look media_reads asked=${paths.size}\n")
+        mark("rt8 look media_reads asked=${paths.size}")
+    }
+
+    /**
+     * MediaStore's row for [file] by its path and what its descriptor gives: `query_rows=` (how many rows the query
+     * returned, `-1` when it returned no cursor), `id=`, `media_size=`, `bytes=` and `sha=` of what was read, and
+     * `error=` (the first failure, `-` when none), all on one line.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever the provider throws is the fact to log.
+    private fun mediaRead(file: File): String {
+        val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        var found = "query_rows=-1 id=none media_size=none"
+        var read = "bytes=none sha=none"
+        var error = "-"
+        try {
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.SIZE)
+            val where = "${MediaStore.MediaColumns.DATA}=?"
+            var id: Long? = null
+            context.contentResolver.query(files, columns, where, arrayOf(file.path), null)?.use { c ->
+                val first = c.moveToFirst()
+                if (first) id = c.getLong(0)
+                val size =
+                    when {
+                        !first -> "none"
+                        c.isNull(1) -> "-1"
+                        else -> c.getLong(1).toString()
+                    }
+                found = "query_rows=${c.count} id=${id ?: "none"} media_size=$size"
+            }
+            val bytes = id?.let { contentBytes(ContentUris.withAppendedId(files, it)) }
+            if (bytes != null) {
+                val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                read = "bytes=${bytes.size} sha=$sha"
+            } else if (id != null) {
+                error = "no_stream"
+            }
+        } catch (e: Exception) {
+            error = "${e.javaClass.simpleName}:${e.message}".replace(Regex("\\s+"), "_")
+        }
+        return "$found $read error=$error"
+    }
+
+    private fun contentBytes(uri: Uri): ByteArray? {
+        val stream = context.contentResolver.openInputStream(uri)
+        return stream?.use { it.readBytes() }
+    }
 
     /** Review I-4, T1 by DownloadManager: [DOWNLOAD_BURST] downloads from this test's loopback server, all at once. */
     @Test
     fun burst_download() =
         case("burst_download") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 LoopbackHttpServer(DOWNLOAD_BODY).use { server ->
                     downloads(server, relative, "d", DOWNLOAD_BURST)
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -252,8 +321,7 @@ class LookOracleTest {
     @Test
     fun writers_media() =
         case("writers_media") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 for (openFirst in listOf(true, false)) {
                     call("media_writes", relative) {
                         putLongArray("pausesMs", PAUSES)
@@ -262,9 +330,6 @@ class LookOracleTest {
                     }
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -275,8 +340,7 @@ class LookOracleTest {
     @Test
     fun writers_download() =
         case("writers_download") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 val servers = DOWNLOAD_PAUSES.map { LoopbackHttpServer(DOWNLOAD_BODY, pauseAfterHalfMs = it) }
                 try {
                     val ids =
@@ -289,9 +353,6 @@ class LookOracleTest {
                     servers.forEach { it.close() }
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -304,10 +365,9 @@ class LookOracleTest {
     @Test
     fun fuse_mtime() =
         case("fuse_mtime") { relative ->
-            val looker = looker(relative)
             val dir = File(storage, relative)
             val gate = LookGate(eventsWait = false)
-            try {
+            looked(relative) { _ ->
                 LoopbackHttpServer(DOWNLOAD_BODY).use { server ->
                     for (i in 0 until MTIME_REPEAT) {
                         for (writer in listOf("direct", "media", "download")) {
@@ -342,9 +402,6 @@ class LookOracleTest {
                     }
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -356,8 +413,7 @@ class LookOracleTest {
     @Test
     fun modify() =
         case("modify") { relative ->
-            val looker = looker(relative)
-            try {
+            looked(relative) { looker ->
                 for (files in 1..2) {
                     val events = looker.events
                     val modifies = looker.modifyTotal()
@@ -379,9 +435,6 @@ class LookOracleTest {
                     )
                 }
                 settle()
-            } finally {
-                looker.stopWatching()
-                dump(relative, looker)
             }
         }
 
@@ -422,7 +475,7 @@ class LookOracleTest {
                         "outcome_bound_ms=$T3_OUTCOME_MS x_ms=${LookGate.X_MS} " +
                         "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
                         "move_failure=${row?.moveFailure} alerted=${row?.alertedKind} " +
-                        "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
+                        "alert=${yesNo(fileAlertPosted(path))} held=${yesNo(held(path))}",
                 )
                 expect(seenMs >= 0) { "T3: EICAR kept open not analysed whole within $T3_BOUND_MS ms" }
                 expect(outcomeMs >= 0) { "T3: EICAR kept open neither quarantined nor detected and alerted" }
@@ -515,26 +568,42 @@ class LookOracleTest {
                 t3Outcome(path).also { if (it) outcomeMs = SystemClock.elapsedRealtime() - writtenAt }
             }
         }
+        // §42.2 H-1 (facts run b26a714): the queue stores the row with its match before it moves the file, so the
+        // outcome above is true about 250 ms before the move ends, and `held=` read at that instant said `no` for a
+        // file that was then moved. The move is waited for, bounded, before `held=` is logged; no move in that time is
+        // not a failure (§33.5: detected and alerted is an outcome too).
+        val heldFrom = SystemClock.elapsedRealtime()
+        if (outcomeMs >= 0) runCatching { E2e.waitUntil("$key: the move ended", HELD_WAIT_MS, POLL_MS) { held(path) } }
+        val heldWaitMs = SystemClock.elapsedRealtime() - heldFrom
         val row = runBlocking { graph.db.fileScans().get(path) }
         log(
             "rt8 look $key outcome_ms=$outcomeMs bound_ms=$DROPPER_BOUND_MS x_ms=${LookGate.X_MS} " +
                 "row=${row?.status}/${row?.size}/${row?.sha256 == EICAR_SHA} verdict=${row?.verdict} " +
-                "alert=${yesNo(fileAlertPosted())} held=${yesNo(held(path))}",
+                "alert=${yesNo(fileAlertPosted(path))} held_wait_ms=$heldWaitMs held=${yesNo(held(path))}",
         )
         expect(outcomeMs >= 0) { "$key: EICAR kept open neither quarantined nor detected within $DROPPER_BOUND_MS ms" }
     }
 
-    /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with the alert posted. */
+    /** §33.5's outcome for the EICAR file at [path]: held, or its row a match with its own alert posted. */
     private fun t3Outcome(path: String): Boolean =
         held(path) ||
-            (runBlocking { graph.db.fileScans().get(path) }?.verdict == FileVerdict.KNOWN_MALWARE && fileAlertPosted())
+            (
+                runBlocking { graph.db.fileScans().get(path) }?.verdict == FileVerdict.KNOWN_MALWARE &&
+                    fileAlertPosted(path)
+            )
 
-    /** Whether EgtKorin has a file alert posted now (its channel, [FileAlerts.CHANNEL]). */
-    private fun fileAlertPosted(): Boolean =
-        context
+    /**
+     * Whether EgtKorin has the alert of the file at [path] posted now (§42.2 H-1: that file's, not any alert on the
+     * channel): its row's ([FileAlerts.pathTag]) or its quarantine row's ([FileAlerts.quarantineTag]).
+     */
+    private fun fileAlertPosted(path: String): Boolean {
+        val tags =
+            quarantined(path).map { FileAlerts.quarantineTag(it.id) }.toSet() + FileAlerts.pathTag(path)
+        return context
             .getSystemService(android.app.NotificationManager::class.java)
             .activeNotifications
-            .any { it.notification.channelId == FileAlerts.CHANNEL }
+            .any { it.notification.channelId == FileAlerts.CHANNEL && it.tag in tags }
+    }
 
     /**
      * §25.5.2 as director decisions-7 §33.2 rules it: the other app writes EICAR files, each read by itself once
@@ -596,7 +665,7 @@ class LookOracleTest {
             call("mkdirs", relative)
             E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            log("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
+            mark("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
             val state = home()
             val shown = ShownLog(state)
             try {
@@ -618,7 +687,7 @@ class LookOracleTest {
                 val twin = if (said == "written") twinAfter(dir, listed, shown) else TWIN_NOT_JUDGED
                 // pid_end: the script compares it with pid= (the process `am instrument` stops at the end is no
                 // evidence).
-                log(
+                mark(
                     "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
                         "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
                         "twin_first=${first.twin} first_triggers=${first.triggers} " +
@@ -925,19 +994,39 @@ class LookOracleTest {
     ) {
         assumeTrue("only when CI names it", args.getString(CASE_ARGUMENT) == name)
         // Facts run ff1f9fd: a case that dumped nothing was judged on the case before it's rows (`row_diff=1`).
-        File(File(context.filesDir, OUT_DIR), "rows.txt").delete()
-        File(File(context.filesDir, OUT_DIR), "events.txt").delete()
+        val out = File(context.filesDir, OUT_DIR).apply { mkdirs() }
+        File(out, "rows.txt").delete()
+        File(out, "events.txt").delete()
+        // §42.2 H-3 (facts run b26a714): the script names the folder, so it can delete it whatever happens here (a
+        // case's leftover folder flooded every case after it on 35 and 37.2); without it, as before, a name of its own.
+        val relative = args.getString(DIR_ARGUMENT) ?: "Download/egtkorin-look-$name-${System.nanoTime()}"
+        assertTrue("-e $DIR_ARGUMENT: a case folder, not $relative", relative.startsWith("Download/egtkorin-look-"))
         val config = args.getString(TRIGGERS_ARGUMENT) ?: TRIGGERS_BOTH
+        // The case's first and last lines also go into the app's own file and the instrumentation's stream: the log
+        // stream lost its head on 35 and 37.2, and with it the folder's name.
+        val file = File(out, CASE_FILE)
+        file.writeText("case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}\n")
         startWatch(config)
         if (eicar) log("rt8 look eicar_list hashes=${eicarList.install(EICAR_SHA)}")
-        val relative = "Download/egtkorin-look-$name-${System.nanoTime()}"
-        log("rt8 look case=$name config=$config dir=$relative")
+        mark("rt8 look case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}")
         body(relative)
         // Director decisions-7 §35.1: closes whose look read bytes with no MODIFY and no gap, in this case's folder.
         val broken = LookGate.process.premiseBrokenUnder(File(storage, relative).path)
         log("rt8 look premise case=$name broken=$broken")
-        log("rt8 look end case=$name")
+        file.appendText("end case=$name\n")
+        mark("rt8 look end case=$name")
         assertTrue("$name: ${failures.joinToString("; ")}", failures.isEmpty())
+    }
+
+    /**
+     * [line] into the log and into the instrumentation's own stream (`am instrument -w` prints it): the lines the
+     * script cannot do without do not depend on the log buffer alone (§42.2 H-3; the build that is not debuggable has
+     * no `run-as`, so the app's file cannot be read there).
+     */
+    private fun mark(line: String) {
+        log(line)
+        val stream = Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$line\n") }
+        instrumentation.sendStatus(0, stream)
     }
 
     /** Records a failure of the case unless [ok]; asserted at the case's end, once its rows are dumped. */
@@ -995,7 +1084,10 @@ class LookOracleTest {
         relative: String,
         looker: Looker,
     ) {
+        // §42.2 H-2: the rows first, so that a looker that does not answer cannot cost them (§36.2 was not judged on
+        // any version for it); then the looker stops; then its lines, in pieces.
         val rows = dumpRows(relative)
+        looker.stopWatching()
         File(File(context.filesDir, OUT_DIR), "events.txt").writeText(looker.lines().joinToString("") { "$it\n" })
         log(
             "rt8 look dumped rows=${rows.size} events=${looker.names()} looker_events=${looker.events} " +
@@ -1037,6 +1129,32 @@ class LookOracleTest {
     }
 
     /**
+     * [body] with a looker on [relative]; then, whatever [body] threw, the rows and the looker's events are dumped
+     * ([dump]). §42.2 H-2: the first failure is the one that surfaces; a failure of the dump is added to it, and is
+     * thrown only when [body] did not fail.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever the body threw is kept and thrown again, never swallowed.
+    private fun looked(
+        relative: String,
+        look: Boolean = false,
+        body: (Looker) -> Unit,
+    ) {
+        val looker = looker(relative, look)
+        var first: Throwable? = null
+        try {
+            body(looker)
+        } catch (t: Throwable) {
+            first = t
+        }
+        try {
+            dump(relative, looker)
+        } catch (t: Throwable) {
+            first?.addSuppressed(t) ?: run { first = t }
+        }
+        first?.let { throw it }
+    }
+
+    /**
      * The test looker on [relative], in the other app's process (it makes the folder first); with [look] (§36.2) it
      * reads each new name's attributes at its CREATE, as the positive control's looker does.
      */
@@ -1060,6 +1178,7 @@ class LookOracleTest {
             if (stopped == null) stopped = call("looker_stop", relative)
         }
 
+        /** The counts only (§42.2 H-2: the names come in pieces, [lines]); a stopped looker's are kept. */
         private fun state(): Bundle = stopped ?: call("looker_state", relative)
 
         /** §28.1.2: every event heard, the MODIFY events (by name), and when (elapsed ms) the last one came. */
@@ -1068,13 +1187,33 @@ class LookOracleTest {
 
         fun modifyTotal(): Int = state().getInt("modify")
 
-        fun modifyByName(): String = state().getString("modifyByName").orEmpty()
+        /** The MODIFY count of each name: asked for apart, for a case with a few names. */
+        fun modifyByName(): String {
+            val state = call("looker_state", relative) { putBoolean("modifyByName", true) }
+            return state.getString("modifyByName").orEmpty()
+        }
 
         fun names(): Int = state().getInt("names")
 
         fun looked(): Int = state().getInt("looked")
 
-        fun lines(): List<String> = state().getStringArray("lines")?.toList().orEmpty()
+        /**
+         * Every name's events, [LOOKER_PAGE] names a call (§42.2 H-2: one answer with 6 050 names was about 1 150 KB,
+         * over a binder transaction's limit, and came back null). The other app answers a stopped looker too.
+         */
+        fun lines(): List<String> {
+            val all = mutableListOf<String>()
+            while (true) {
+                val piece =
+                    call("looker_lines", relative) {
+                        putInt("from", all.size)
+                        putInt("count", LOOKER_PAGE)
+                    }
+                val lines = piece.getStringArray("lines").orEmpty()
+                all += lines
+                if (lines.isEmpty() || all.size >= piece.getInt("total")) return all
+            }
+        }
     }
 
     private fun call(
@@ -1116,8 +1255,11 @@ class LookOracleTest {
     private fun log(line: String) = E2e.log(line)
 
     /** Whether EgtKorin moved the EICAR file at [path] into the quarantine (its original is then gone). */
-    private fun held(path: String): Boolean =
-        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.any {
+    private fun held(path: String): Boolean = quarantined(path).isNotEmpty()
+
+    /** The quarantine rows of the EICAR file that was at [path] (by its folder and its hash). */
+    private fun quarantined(path: String) =
+        runBlocking { graph.db.quarantine().inState(QuarantineState.entries) }.filter {
             it.originalDir == File(path).parent && it.sha256 == EICAR_SHA
         }
 
@@ -1190,6 +1332,16 @@ class LookOracleTest {
         const val ONLY_MEDIA_STORE = "watch-only-media-store"
         val TRIGGER_FLAGS = listOf(ONLY_FILE_OBSERVER, ONLY_MEDIA_STORE)
         const val OUT_DIR = "look"
+
+        /** §42.2 H-3: the case's folder, named by the script (so it can always delete it). */
+        const val DIR_ARGUMENT = "e2eLookDir"
+
+        /** §42.2 H-3: the case's first line (case, config, folder, pid) and its end, in the app's own files. */
+        const val CASE_FILE = "case.txt"
+
+        /** §42.2: the paths `media_reads` is asked to read (the script writes it), and its lines (the script reads). */
+        const val MEDIA_PATHS_FILE = "media-paths.txt"
+        const val MEDIA_READS_FILE = "media-reads.txt"
         const val BURST = 5_000
         const val MEDIA_BURST = 1_000
 
@@ -1286,6 +1438,12 @@ class LookOracleTest {
         const val IDLE_MS = 30_000L
         const val STEP_TIMEOUT_MS = 60_000L
         const val POLL_MS = 500L
+
+        /** §42.2 H-2: the names one `looker_lines` call asks for (the other app caps it at the same number). */
+        const val LOOKER_PAGE = 500
+
+        /** §42.2 H-1: how long a dropper's outcome waits for the move into the quarantine before it logs `held=`. */
+        const val HELD_WAIT_MS = 10_000L
         val WRITER: Uri = Uri.parse("content://${E2eWriter.PACKAGE}")
         val EICAR_SHA: String = sha(E2eSamples.eicar())
         val EICAR_SIZE: Long = E2eSamples.eicar().size.toLong()

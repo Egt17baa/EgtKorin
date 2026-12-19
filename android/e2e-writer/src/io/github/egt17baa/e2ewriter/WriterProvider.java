@@ -18,6 +18,7 @@ import android.provider.MediaStore;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.StructStat;
+import android.util.Log;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -55,7 +56,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * answers {@code uri}, {@code size}), and §27.3's {@code looked_burst} (arg: folder; extra {@code count}; answers
  * {@code looked}), and the looker's {@code looker_start} (arg: folder; extra {@code look}: §36.2, read each new name's
  * attributes at its CREATE), {@code looker_state} and {@code looker_stop} (arg: folder; answer its state, with
- * {@code looked}).
+ * {@code looked}; extra {@code modifyByName}: also the MODIFY count of each name) and {@code looker_lines} (arg: folder;
+ * extras {@code from}, {@code count}; answers {@code lines}, a piece of the names' events, and {@code total}). A
+ * stopped looker still answers both until the next {@code looker_start} on its folder (director decisions-7 §42.2
+ * H-2: one answer with every name was larger than a binder transaction).
  */
 public final class WriterProvider extends ContentProvider {
     private static final long MAX_PAUSE_MS = 60_000L;
@@ -69,11 +73,21 @@ public final class WriterProvider extends ContentProvider {
      * read by the host as root, so the oracle tells a stuck file that showed MODIFY from one that did not.
      */
     static final String PC_EVENTS = "pc-events.txt";
+    /**
+     * Director decisions-7 §42.2 H-4: the positive control is a race; per name, the microseconds from just before
+     * its create to the looker's stat of it, and whether that stat ended before the file's close. This app's files.
+     */
+    static final String PC_TIMING = "pc-timing.txt";
+    /** §42.2 H-2: the most names one {@code looker_lines} answer carries (about 100 KB of a 1 MB transaction). */
+    private static final int LOOKER_PAGE_MAX = 500;
+    private static final String TAG = "EgtKorinE2E";
     /** §28.1.2: the size of each write of {@code big_writes}, and the largest file it writes. */
     private static final int BIG_CHUNK = 8 * 1024;
     private static final long BIG_MAX = 64L * 1024 * 1024;
     private static final Map<String, FileOutputStream> HELD = new ConcurrentHashMap<>();
     private static final Map<String, Looker> LOOKERS = new ConcurrentHashMap<>();
+    /** §42.2 H-2: the lookers stopped and not started again: their state is still read, in pieces. */
+    private static final Map<String, Looker> STOPPED = new ConcurrentHashMap<>();
     private static final List<String> CALLERS = Arrays.asList("io.github.egt17baa.egtkorin", "com.android.shell");
 
     @Override
@@ -126,7 +140,8 @@ public final class WriterProvider extends ContentProvider {
                 out.putLong("ms", burst(file(arg), in.getInt("count"), in.getBoolean("eicarLast")));
                 break;
             case "looked_burst":
-                out.putInt("looked", lookedBurst(arg, in.getInt("count"), new File(getContext().getFilesDir(), PC_EVENTS)));
+                out.putInt("looked", lookedBurst(arg, in.getInt("count"), new File(getContext().getFilesDir(), PC_EVENTS),
+                        new File(getContext().getFilesDir(), PC_TIMING), out));
                 break;
             case "media_store":
                 out.putString("path", mediaStore(arg, in.getString("relative"), in.getBoolean("eicar")));
@@ -180,10 +195,16 @@ public final class WriterProvider extends ContentProvider {
                 lookerStart(arg, in.getBoolean("look", false));
                 break;
             case "looker_state":
-                lookerState(arg, false, out);
+                lookerState(arg, false, in.getBoolean("modifyByName", false), out);
+                answered(method, arg, out);
                 break;
             case "looker_stop":
-                lookerState(arg, true, out);
+                lookerState(arg, true, in.getBoolean("modifyByName", false), out);
+                answered(method, arg, out);
+                break;
+            case "looker_lines":
+                lookerLines(arg, in.getInt("from", 0), in.getInt("count", LOOKER_PAGE_MAX), out);
+                answered(method, arg, out);
                 break;
             case "big_writes":
                 out.putLong("ms", bigWrites(file(arg), in.getInt("files", 1), in.getLong("bytes"),
@@ -305,11 +326,23 @@ public final class WriterProvider extends ContentProvider {
 
     /** [count] files written back to back into [dir] (made first), the EICAR one last when asked; the time taken. */
     private static long burst(File dir, int count, boolean eicarLast) throws IOException {
+        return burst(dir, count, eicarLast, null, null);
+    }
+
+    /**
+     * {@link #burst(File, int, boolean)}; with [createdNs] and [closedNs] (§42.2 H-4), each file's
+     * {@link System#nanoTime} just before its create and just after its close, by its number.
+     */
+    private static long burst(File dir, int count, boolean eicarLast, long[] createdNs, long[] closedNs)
+            throws IOException {
         mkdirs(dir);
         long start = SystemClock.elapsedRealtime();
         for (int i = 0; i < count; i++) {
             File file = new File(dir, String.format(java.util.Locale.ROOT, "f-%05d.txt", i));
-            writeBytes(file, content(file, false), false);
+            byte[] bytes = content(file, false);
+            if (createdNs != null) createdNs[i] = System.nanoTime();
+            writeBytes(file, bytes, false);
+            if (closedNs != null) closedNs[i] = System.nanoTime();
         }
         if (eicarLast) writeBytes(new File(dir, "f-last.com"), eicar(), true);
         return SystemClock.elapsedRealtime() - start;
@@ -323,23 +356,58 @@ public final class WriterProvider extends ContentProvider {
      * looker also records CREATE, MODIFY and CLOSE_WRITE by name (director decisions-7 §33.2: whether a stuck file
      * showed MODIFY, `stuck_modify`), written as the oracle's event lines into [events].
      */
-    private static int lookedBurst(String relative, int count, File events) throws IOException {
+    private static int lookedBurst(String relative, int count, File events, File timing, Bundle answer)
+            throws IOException {
         File dir = file(relative);
         mkdirs(dir);
         Looker observer = new Looker(dir, relative, true);
+        long[] createdNs = new long[count];
+        long[] closedNs = new long[count];
         observer.startWatching();
         try {
-            burst(dir, count, false);
+            burst(dir, count, false, createdNs, closedNs);
             SystemClock.sleep(LOOKER_DRAIN_MS);
         } finally {
             observer.stopWatching();
         }
-        Bundle state = new Bundle();
-        observer.state(state);
         try (FileOutputStream out = new FileOutputStream(events)) {
-            for (String line : state.getStringArray("lines")) out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            for (String line : observer.allLines()) out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
         }
+        answer.putString("timing", timing(observer, createdNs, closedNs, timing));
         return observer.looked();
+    }
+
+    /**
+     * §42.2 H-4: one line per file into [file] ({@code t <name> create_to_stat_us=<n> stat_before_close=<yes|no>}, or
+     * {@code stat=none} for a name the looker did not read), and the summary the script logs.
+     */
+    private static String timing(Looker observer, long[] createdNs, long[] closedNs, File file) throws IOException {
+        List<Long> micros = new ArrayList<>();
+        int beforeClose = 0;
+        int unread = 0;
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            for (int i = 0; i < createdNs.length; i++) {
+                String name = String.format(java.util.Locale.ROOT, "f-%05d.txt", i);
+                Long statNs = observer.statNs(name);
+                String line;
+                if (statNs == null) {
+                    unread++;
+                    line = "t " + name + " stat=none";
+                } else {
+                    long us = (statNs - createdNs[i]) / 1_000L;
+                    boolean early = statNs < closedNs[i];
+                    if (early) beforeClose++;
+                    micros.add(us);
+                    line = "t " + name + " create_to_stat_us=" + us + " stat_before_close=" + (early ? "yes" : "no");
+                }
+                out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        Collections.sort(micros);
+        if (micros.isEmpty()) return "timed=0,unread=" + unread;
+        return "timed=" + micros.size() + ",unread=" + unread + ",min_us=" + micros.get(0) + ",p50_us="
+                + micros.get(micros.size() / 2) + ",max_us=" + micros.get(micros.size() - 1) + ",before_close="
+                + beforeClose;
     }
 
     /** A file inserted through MediaStore's Downloads and written by its stream, as a pending item then published. */
@@ -731,6 +799,8 @@ public final class WriterProvider extends ContentProvider {
         private final File dir;
         /** The positive control (§27.3): each new name's attributes read once at its CREATE. */
         private final boolean statAtCreate;
+        /** §42.2 H-4: when ({@link System#nanoTime}) the stat of each name read at its CREATE returned. */
+        private final Map<String, Long> statNs = new java.util.HashMap<>();
         private int events;
         private int looked;
         private long lastAtMs;
@@ -756,6 +826,7 @@ public final class WriterProvider extends ContentProvider {
             if (statAtCreate && (event & ALL_EVENTS) == CREATE) {
                 try {
                     Os.stat(new File(dir, path).getPath());
+                    statNs.put(path, System.nanoTime());
                     looked++;
                 } catch (ErrnoException e) {
                     // Gone already: nothing was read.
@@ -782,26 +853,48 @@ public final class WriterProvider extends ContentProvider {
             }
         }
 
-        synchronized void state(Bundle out) {
+        synchronized Long statNs(String name) {
+            return statNs.get(name);
+        }
+
+        /**
+         * The counts. The names are not in it (§42.2 H-2: with one string per name the answer for 6 050 names was
+         * larger than a binder transaction): {@link #lines} hands them over in pieces; with [byName], the MODIFY count
+         * of each name (the case that asks for it has a few names).
+         */
+        synchronized void state(Bundle out, boolean byName) {
             int total = 0;
-            StringBuilder byName = new StringBuilder();
+            StringBuilder each = new StringBuilder();
             for (Map.Entry<String, Integer> e : modifies.entrySet()) {
                 total += e.getValue();
-                if (byName.length() > 0) byName.append(',');
-                byName.append(e.getKey()).append(':').append(e.getValue());
-            }
-            String[] lines = new String[kinds.size()];
-            int i = 0;
-            for (Map.Entry<String, StringBuilder> e : kinds.entrySet()) {
-                lines[i++] = "ev " + relative + "/" + e.getKey() + " " + e.getValue();
+                if (!byName) continue;
+                if (each.length() > 0) each.append(',');
+                each.append(e.getKey()).append(':').append(e.getValue());
             }
             out.putInt("events", events);
             out.putInt("modify", total);
-            out.putString("modifyByName", byName.toString());
+            if (byName) out.putString("modifyByName", each.toString());
             out.putLong("lastAtMs", lastAtMs);
             out.putInt("names", kinds.size());
-        out.putInt("looked", looked);
-            out.putStringArray("lines", lines);
+            out.putInt("looked", looked);
+        }
+
+        /** Every name's events, one line each, in the order the names were first heard. */
+        synchronized List<String> allLines() {
+            List<String> lines = new ArrayList<>(kinds.size());
+            for (Map.Entry<String, StringBuilder> e : kinds.entrySet()) {
+                lines.add("ev " + relative + "/" + e.getKey() + " " + e.getValue());
+            }
+            return lines;
+        }
+
+        /** §42.2 H-2: at most [count] of the names' lines from the [from]-th on, and how many there are. */
+        synchronized void lines(int from, int count, Bundle out) {
+            List<String> all = allLines();
+            int start = Math.max(0, Math.min(from, all.size()));
+            int end = Math.min(all.size(), start + Math.max(0, Math.min(count, LOOKER_PAGE_MAX)));
+            out.putStringArray("lines", all.subList(start, end).toArray(new String[0]));
+            out.putInt("total", all.size());
         }
     }
 
@@ -816,15 +909,47 @@ public final class WriterProvider extends ContentProvider {
         Looker looker = new Looker(dir, relative, look);
         Looker before = LOOKERS.put(relative, looker);
         if (before != null) before.stopWatching();
+        STOPPED.remove(relative);
         looker.startWatching();
     }
 
-    /** The looker's state on [relative]; with [stop], it stops and is forgotten. */
-    private static void lookerState(String relative, boolean stop, Bundle out) throws IOException {
+    /**
+     * The looker's counts on [relative]; with [stop], it stops. A stopped looker is kept until the next
+     * {@code looker_start} on its folder, so its counts and its lines are still read (§42.2 H-2).
+     */
+    private static void lookerState(String relative, boolean stop, boolean byName, Bundle out) throws IOException {
         Looker looker = stop ? LOOKERS.remove(relative) : LOOKERS.get(relative);
+        if (looker == null) looker = STOPPED.get(relative);
         if (looker == null) throw new IOException("no looker on " + relative);
-        if (stop) looker.stopWatching();
-        looker.state(out);
+        if (stop) {
+            looker.stopWatching();
+            STOPPED.put(relative, looker);
+        }
+        looker.state(out, byName);
+    }
+
+    /** §42.2 H-2: a piece of the lines of the looker on [relative], running or stopped. */
+    private static void lookerLines(String relative, int from, int count, Bundle out) throws IOException {
+        Looker looker = LOOKERS.get(relative);
+        if (looker == null) looker = STOPPED.get(relative);
+        if (looker == null) throw new IOException("no looker on " + relative);
+        looker.lines(from, count, out);
+    }
+
+    /**
+     * §42.2 H-2: the size of a looker's answer, logged before it leaves this process (a transaction too large gives
+     * the caller null and no reason): its lines and the characters of its strings.
+     */
+    private static void answered(String method, String relative, Bundle out) {
+        String[] lines = out.getStringArray("lines");
+        long chars = 0;
+        if (lines != null) {
+            for (String line : lines) chars += line.length();
+        }
+        String byName = out.getString("modifyByName");
+        if (byName != null) chars += byName.length();
+        Log.i(TAG, "rt8 look looker_answer method=" + method + " dir=" + relative + " lines="
+                + (lines == null ? 0 : lines.length) + " chars=" + chars);
     }
 
     /** MediaStore's row for [file] (by its path): {@code uri} and {@code size}, or {@code uri} null when it has none. */
