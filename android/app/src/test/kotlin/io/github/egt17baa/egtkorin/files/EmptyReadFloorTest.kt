@@ -640,6 +640,36 @@ class EmptyReadFloorTest {
         assertFalse("never skipped", row(f).skippable)
     }
 
+    /**
+     * Re-review m-3 of §43 (`keptFinal`): a final row of an earlier boot, kept by an unsteady read of the same bytes in
+     * this boot, is stamped by that read. Its content was read in this boot, so a later empty read in this boot (a
+     * stale view of the mount) does not find it «stored before this boot»: the row stays.
+     */
+    @Test
+    fun a_final_row_kept_by_an_unsteady_read_in_this_boot_is_not_from_before_this_boot() {
+        val f = empty("kept.zip").apply { writeText("payload") }
+        val sha = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+        val before =
+            stored(f, FileVerdict.NO_MATCH, FileStatus.PARTIAL, listOf("time_limit"))
+                .copy(sha256 = sha, scannedAtMs = NOW - 2 * TEN_S)
+                .also { runBlocking { results.upsert(it) } }
+        bootedAt = NOW - TEN_S
+        var touches = 0L
+        duringAnalysis = { assertTrue(it.setLastModified(it.lastModified() + TEN_S * ++touches)) }
+        scan(process(), f)
+        assertEquals("read twice", 2, hashed.size)
+        assertEquals("the same row, kept", before.issues, row(f).issues)
+        assertEquals("stamped by this boot's read", NOW, row(f).scannedAtMs)
+
+        duringAnalysis = null
+        f.writeBytes(ByteArray(0))
+        scan(process(), f)
+
+        assertEquals(FileStatus.PARTIAL, row(f).status)
+        assertEquals(listOf("time_limit"), row(f).issues)
+        assertEquals(sha, row(f).sha256)
+    }
+
     /** Case 3's clock: this boot started the time since boot ago; a time since boot that is none is unknown. */
     @Test
     fun the_boot_time_is_the_wall_clock_less_the_time_since_boot() {

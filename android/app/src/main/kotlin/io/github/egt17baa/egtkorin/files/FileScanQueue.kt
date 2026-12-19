@@ -1445,8 +1445,10 @@ internal object FileScanRules {
     }
 
     /**
-     * [previous] when it is a final row (not HASHED) of [hashed]'s content, now with [hashed]'s identity and never
-     * skippable: what a read that did not stay steady keeps (review F-I3). Null otherwise.
+     * [previous] when it is a final row (not HASHED) of [hashed]'s content, now with [hashed]'s identity and stamp and
+     * never skippable: what a read that did not stay steady keeps (review F-I3). Null otherwise. Stamped by this read
+     * (re-review m-3 of §43): its content was read now, so the row is never «stored before this boot» (Rule B, case
+     * 3) nor before the run that read it ([Absence.stampedBefore]).
      */
     fun keptFinal(
         previous: FileScanResultEntity?,
@@ -1459,6 +1461,7 @@ internal object FileScanRules {
             ino = hashed.ino,
             mtimeNs = hashed.mtimeNs,
             ctimeNs = hashed.ctimeNs,
+            scannedAtMs = hashed.scannedAtMs,
             skippable = false,
         )
     }

@@ -2317,6 +2317,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     el nombre ya no está; un `DELETE` oído no quita ninguna fila por sí solo. Lo que queda (§43.5): un archivo
     escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que tenga
     contenido, se borre o el teléfono se reinicie.
+    Límite declarado (§43.2, caso 3): «antes de este arranque» se mide con el reloj de pared (`BootTime`: la hora
+    de ahora menos el tiempo desde el arranque, `elapsedRealtime`); no se guarda ningún identificador del arranque.
+    Si el reloj se adelanta después de guardar una fila (un móvil que arranca con la hora mal y la corrige por red
+    minutos después, o un usuario que adelanta la hora), una fila de este arranque parece anterior a él y, si no
+    trae mala noticia, cede a la fila neutra en la siguiente lectura vacía: se pierde una alarma («No se pudo
+    analizar» pasa a «Leído vacío»), nunca se da un positivo. Si el reloj se atrasa, la fila se queda más tiempo.
+    Una fila final que una lectura inestable de los mismos bytes conserva (`FileScanRules.keptFinal`) lleva la hora
+    de esa lectura, no la de su análisis.
     Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
     la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando Android lo entrega
     entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis completo en las demás).
