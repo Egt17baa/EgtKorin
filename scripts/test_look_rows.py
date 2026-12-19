@@ -17,7 +17,7 @@ PROVEN = GREEN.replace("stuck=0", "stuck=12") + " control=positive oracle=proven
 UNPROVEN = GREEN.replace("verdict=green", "verdict=red") + " control=positive oracle=unproven"
 OBSERVERS = ("rt8 look observers paths={p} sdk=37 same_inode=yes alone=yes both_first=no both_second=yes "
              "after_stop_first={h} fresh=yes")
-NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 twin_first_by=rule "
+NONUTF8 = ("look nonutf8 build={b} pid_before=411 pid_after={a} jni_errors={j} unread=4 twin_first_by=rule log_lost=no "
            "crashed=no junit=ok checkjni=1/1")
 JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078002ddbbadfb400780074 alive=yes "
           "twin_first=written first_triggers=file-observer grace_first_ms=12000 shown_before_first=yes "
@@ -26,6 +26,10 @@ JUDGED = ("build=not-debuggable rt8 look nonutf8 shell=written listed_utf16=0078
           "twin_deleted=yes left_after_delete=1 shown_twin_deleted=no full_completed=no shown_full=no "
           "pid_end=411")
 
+# §36.2's line (look_oracle.py --stuck-not-complete --apart renamed), all green.
+STUCK = ("files=7050 stuck=40 stuck_judged=37 stuck_complete=0 stuck_no_row=0 missing=0 stuck_apart=3 "
+         "apart_complete=0 apart_no_row=0 apart_verdict=green verdict=green proven=yes "
+         "stuck_all=d/f-1.txt:0/32:FAILED apart_all=d/renamed/f-2.txt:0/32:FAILED")
 HELD_EMPTY = "rt8 look held_empty looks_before_modify=0 modify_seen=yes create_heard=yes"
 
 
@@ -42,6 +46,15 @@ def all_green():
     for case, config in lr.ORACLE_CASES.values():
         lines.append(f"rt8 look case={case} config={config} dir=Download/x")
         lines.append(f"look case={case} config={config} {GREEN}")
+    # §42.1: §36.2 judged three times (the case folder, `renamed/`, and again by a new process), and the reads
+    # through MediaStore asked from inside an app (§42.2).
+    stuck = STUCK
+    lines = [ln if not ln.startswith("look case=stuck_watched config=both ")
+             else f"look case=stuck_watched config=both {stuck}" for ln in lines]
+    lines.append("rt8 look stuck_restart state started=yes ended=yes pid=911 by=file pid_before=411 pid_after=911 "
+                 "new_process=yes")
+    lines.append(f"look case=stuck_restart config=both {stuck}")
+    lines.append("rt8 look stuck_watched media_reads=40 asked=40 renamed=3 ids=40 match=40 junit=ok")
     lines.append("rt8 look t3 seen_ms=3400 outcome_ms=4100 bound_ms=60000 x_ms=3000 row=COMPLETE/68/true "
                  "verdict=KNOWN_MALWARE alert=yes held=yes")
     lines.append("rt8 look self_look tries=37 stuck=yes stat_size=0 file=Download/x/self-look-36.com")
@@ -86,6 +99,8 @@ class EveryRowTest(unittest.TestCase):
 class OracleCaseTest(unittest.TestCase):
     def test_a_red_oracle_line_fails_its_row(self):
         for rid, (case, config) in lr.ORACLE_CASES.items():
+            if case == "stuck_watched":
+                continue  # its own line and its own test, below
             text = all_green().replace(f"look case={case} config={config} {GREEN}",
                                        f"look case={case} config={config} {RED}")
             r = verdicts(text)[rid]
@@ -136,16 +151,14 @@ class OracleCaseTest(unittest.TestCase):
     def test_stuck_watched_is_judged_by_its_rows_and_needs_the_positive_control(self):
         """§36.2: the looker while EgtKorin watches; a stuck file with a COMPLETE row (or none) is a red, not
         predicted; green only while 8c is proven."""
-        stuck_green = ("files=7050 stuck=40 stuck_judged=40 stuck_complete=0 stuck_no_row=0 missing=0 stuck_apart=3 "
-                       "apart_complete=3 verdict=green proven=yes stuck_all=d/f-1.txt:0/32:FAILED")
-        text = all_green().replace(f"look case=stuck_watched config=both {GREEN}",
-                                   f"look case=stuck_watched config=both {stuck_green}")
+        stuck_green = STUCK
+        text = all_green()
         self.assertEqual("pass", verdicts(text)["stuck-watched"].result)
         red = stuck_green.replace("stuck_complete=0", "stuck_complete=1").replace("verdict=green", "verdict=red")
         r = verdicts(text.replace(stuck_green, red))["stuck-watched"]
         self.assertEqual(("fail", "not_predicted"), (r.result, r.red))
         self.assertIn("stuck_complete=1", r.reason)
-        none = stuck_green.replace("stuck=40 stuck_judged=40", "stuck=3 stuck_judged=0") \
+        none = stuck_green.replace("stuck=40 stuck_judged=37", "stuck=3 stuck_judged=0") \
             .replace("verdict=green proven=yes", "verdict=red proven=no")
         self.assertEqual("fail", verdicts(text.replace(stuck_green, none))["stuck-watched"].result)
         unproven = text.replace(f"look case=pc config=control {PROVEN}", f"look case=pc config=control {UNPROVEN}")
@@ -172,32 +185,17 @@ class OracleCaseTest(unittest.TestCase):
         # §38.2: only the not-debuggable build's non-UTF-8 case is left after it; its budget is kept.
         self.assertRegex(script, r"\nlook_case stuck_watched both \$\(\(case_s\[nonutf8\] \+ \d+\)\)\n")
 
-    def test_media_reads_log_the_bytes_read_and_the_exit_status_next_to_the_sha_match(self):
-        """§37.4 m-2: step 2's fact is the bytes MediaStore's descriptor served and how the read ended."""
-        import hashlib
-        import re as _re
-        import subprocess
-        import tempfile
+    def test_media_reads_log_the_bytes_read_and_how_the_read_ended_next_to_the_sha_match(self):
+        """§37.4 m-2: step 2's fact is the bytes MediaStore's descriptor served and how the read ended. §42.2: asked
+        from inside an app now (the shell's read found no row for any path); the run is in test_realtime_matrix_h42."""
         script = (Path(__file__).resolve().parent / "realtime_matrix.sh").read_text(encoding="utf-8")
-        body = _re.search(r"^media_reads\(\) \{.*?^\}$", script, _re.M | _re.S).group(0)
-        want = hashlib.sha256(b"32 bytes of the file, just as is.").hexdigest()
-        with tempfile.TemporaryDirectory() as d:
-            look = Path(d) / "look.txt"
-            look.write_text("look case=stuck_watched config=both files=2 verdict=red proven=yes "
-                            "stuck_all=Download/a/f-1.txt:0/32:FAILED,Download/a/f-2.txt:0/32:COMPLETE\n",
-                            encoding="utf-8")
-            (Path(d) / "tag.lower.shas").write_text(f"{want}  Download/a/f-1.txt\n{'0' * 64}  Download/a/f-2.txt\n",
-                                                    encoding="utf-8")
-            stub = ("adb() { case \"$2\" in content*query*) echo 'Row: 0 _id=7' ;; "
-                    "content) case \"$5\" in */7) printf '32 bytes of the file, just as is.'; return 3 ;; esac ;; "
-                    "esac; }\n")
-            head = f"set -euo pipefail; look_file='{look}'\n"
-            done = subprocess.run(["bash", "-c", head + stub + body + f"\nmedia_reads '{d}/tag'\n"],
-                                  capture_output=True, text=True, check=False)
-        lines = [ln for ln in done.stdout.splitlines() if "media_read path=" in ln]
-        self.assertEqual(2, len(lines), done.stdout + done.stderr)
-        self.assertIn("path=Download/a/f-1.txt row=FAILED id=7 bytes=33 exit=3 sha_match=yes", lines[0])
-        self.assertIn("bytes=33 exit=3 sha_match=no", lines[1])
+        body = __import__("re").search(r"^media_reads\(\) \{.*?^\}$", script, __import__("re").M | __import__("re").S)
+        self.assertIn('"sha_match=$(', body.group(0))
+        test = (Path(__file__).resolve().parent.parent / "android/app/src/androidTest/kotlin/io/github/egt17baa/"
+                "egtkorin/files/LookOracleTest.kt").read_text(encoding="utf-8")
+        self.assertIn('"rt8 look media_read path=$relative ${mediaRead(', test)
+        for key in ("query_rows=", "media_size=", "bytes=", "sha=", "error="):
+            self.assertIn(key, test)
 
     def test_the_positive_control_needs_egtkorin_stopped(self):
         text = all_green().replace("rt8 look pc app_running=no", "rt8 look pc app_running=yes")
@@ -862,7 +860,8 @@ class BudgetTest(unittest.TestCase):
         self.assertIn('cap="${case_s[$1]:-1200}"', script)
         self.assertIn("JOB_START_EPOCH", script)
         self.assertNotIn("LOOK_OVERDUE", script)
-        self.assertEqual(5, script.count("verdict=not_run reason=budget\" | tee -a"))
+        # §42: stuck_restart, a look run of its own, is the sixth.
+        self.assertEqual(6, script.count("verdict=not_run reason=budget\" | tee -a"))
 
 
 class BudgetGuardRunTest(unittest.TestCase):
@@ -1214,7 +1213,8 @@ class NonUtf8PidTest(unittest.TestCase):
                 "12-18 14:22:05.000   411   430 I EgtKorinE2E: rt8 look nonutf8 shell=written listed_utf16=78 "
                 "alive=yes pid_end=411\n", encoding="utf-8")
             env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
-                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())),
+                       LOOK_STAMP="7")
             env.pop("GITHUB_STEP_SUMMARY", None)
             nd = Path(d) / "nd.apk"
             nd.write_bytes(b"")
@@ -1258,7 +1258,8 @@ class TwinFirstByTest(unittest.TestCase):
             logcat.write_text(head + "".join(self.P.format(s=min(i + 1, 8)) + ln + "\n"
                                              for i, ln in enumerate(lines)) + tail, encoding="utf-8")
             env = dict(os.environ, PATH=f"{d}/bin:{os.environ['PATH']}", FAKE_LOG=str(calls),
-                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())))
+                       FAKE_LOGCAT=str(logcat), JOB_LIMIT_MIN="240", JOB_START_EPOCH=str(int(time.time())),
+                       LOOK_STAMP="7")
             env.pop("GITHUB_STEP_SUMMARY", None)
             nd = Path(d) / "nd.apk"
             nd.write_bytes(b"")
@@ -1425,13 +1426,14 @@ class FreshRowsTest(unittest.TestCase):
         for case in judged:
             self.assertIn(case, cases)
             # §40.3 m-3: the cases that hold a file dump in their `finally` (dumpThenRelease).
-            self.assertRegex(cases[case], r"\bdump(Rows|ThenRelease)?\(", case)
+            # §42.2 H-2: a case with a looker dumps in `looked`, before the looker stops.
+            self.assertRegex(cases[case], r"\b(dump(Rows|ThenRelease)?|looked)\(", case)
 
     def test_a_case_starts_with_no_earlier_dump(self):
         test, _ = self._cases()
         start = test.index("    private fun case(")
         body = test[start:test.index("\n    }\n", start)]
-        self.assertIn('File(File(context.filesDir, OUT_DIR), "rows.txt").delete()', body)
+        self.assertIn('File(out, "rows.txt").delete()', body)
 
 
 class OverdueJobTest(unittest.TestCase):
