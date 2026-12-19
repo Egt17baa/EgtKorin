@@ -216,8 +216,9 @@ class Quarantine(
      * is opened for writing and once it is open (on [foreign]'s thread); if it throws, nothing is written.
      *
      * The caller deletes the document **only** if it was open for writing ([DocumentWrite.opened]) and the result
-     * is [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an exception: once the document
-     * reads back whole the copy may already be gone, and an exception says nothing about the document.
+     * is [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs]; never on [RestoreResult.Restored] and never on an
+     * exception: once the document reads back whole the copy may already be gone, and an exception says nothing about
+     * the document.
      */
     @Suppress("TooGenericExceptionCaught") // Settled in line, then rethrown if still pending (review I3).
     suspend fun restoreTo(

@@ -111,7 +111,10 @@ class FakeQuarantineFs(
     /** The failure of writing or committing a document, if any (after part of it was written). */
     var documentWriteFailure: FsFailure? = null
 
-    /** Set: writing a document blocks on it once it is open; [documentWriteEntered] is released once per write that blocks. */
+    /**
+     * Set: writing a document blocks on it once it is open; [documentWriteEntered] is released once per write that
+     * blocks.
+     */
     @Volatile
     var documentWriteHang: java.util.concurrent.CountDownLatch? = null
     val documentWriteEntered = java.util.concurrent.Semaphore(0)
