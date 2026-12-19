@@ -9,6 +9,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.RestoredFileEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -386,6 +387,45 @@ class RecoveryScanTest {
 
         extraNames[download] = listOf("unaddressable.apk", "unaddressable.apk")
         assertEquals("two equal names that do not open: one unread", 1, run().unread)
+    }
+
+    /**
+     * Director decisions-7 §43.6 (D-6): the doubt of a name listed twice lives in memory only (`Arrivals.doubted`,
+     * through the gate), and a process restart loses it. It is rebuilt, not lost: the recovery of the new process's
+     * start, with a gate that has heard and doubted nothing, lists the folder, finds the two equal names and counts
+     * the name unread again (so the watch stays delayed), although its file has a stored row and is not changed. The
+     * new gate doubts it from then on, and only a later listing that has it once settles it.
+     */
+    @Test
+    fun a_new_process_counts_a_folder_with_two_equal_names_unread_at_its_start() {
+        var now = 1_000L
+        val before = quietLooks { now }
+        gate = before
+        val real = file("real.apk")
+        stored(real)
+        extraNames[download] = listOf("real.apk")
+        assertEquals("listed twice", 1, run().unread)
+        assertTrue(before.arrivals.doubtful(real.path))
+
+        // The process restarts: a new gate, nothing heard, nothing doubted. The folder still lists the name twice.
+        now += 1
+        val after = quietLooks { now }
+        gate = after
+        assertFalse("a new process has doubted nothing yet", after.arrivals.doubtful(real.path))
+        val start = run()
+
+        assertEquals("the start's recovery counts it again", 1, start.unread)
+        assertTrue("the new gate doubts it from its own listing", after.arrivals.doubtful(real.path))
+        assertTrue("an unchanged file with a row is not offered; it is still counted", offered.isEmpty())
+        assertEquals("its row is kept", FileStatus.COMPLETE, row(real)?.status)
+
+        // Still listed twice: unread at every pass. Listed once by a later listing: settled.
+        now += 1
+        assertEquals(1, run().unread)
+        extraNames.clear()
+        now += 1
+        assertEquals("listed once, and it opened", 0, run().unread)
+        assertFalse(after.arrivals.doubtful(real.path))
     }
 
     /**
