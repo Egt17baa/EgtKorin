@@ -712,12 +712,32 @@ jobs:
           stream="$RUNNER_TEMP/logcat-stream.log"
           adb logcat -b main -b system -b crash -b events > "$stream" 2>/dev/null &
           stream_pid=$!
+          # Director decisions-7 §83.4 (run 50588155448, API 34): a failed check no longer ends the step. It is
+          # recorded here and the later checks still run; on_exit names every failed check and ends the step red. A
+          # failed check with a green step is the defect (scripts/test_smoke_failed_checks.py).
+          failed_checks=()
+          fail_check() {
+            failed_checks+=("$1")
+          }
+          # Every failed check, once, at the end: an error annotation and the job summary.
+          failed_checks_list() {
+            local n="${#failed_checks[@]}" joined
+            joined="$(printf '%s | ' "${failed_checks[@]}")"
+            joined="${joined% | }"
+            echo "::error::API ${sdk:-unknown}: $n failed check$([ "$n" -eq 1 ] || echo s): $joined"
+            echo "- failed checks, API ${sdk:-unknown} ($n): $joined" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          }
           # On every exit, green or red (review-mx2 m3: most red paths exit without dump_failure): the §18.3 count in
-          # the job summary (foreign_anr_summary, once; defined below, before any test runs), then the stub and the
-          # stream stopped. The script's rc is kept as it was.
+          # the job summary (foreign_anr_summary, once; defined below, before any test runs), then every failed check
+          # (§83.4), then the stub and the stream stopped. The script's rc is kept as it was, except that a failed
+          # check makes a green end red.
           on_exit() {
             local rc=$?
             if declare -F foreign_anr_summary > /dev/null; then foreign_anr_summary || true; fi
+            if [ -n "${failed_checks[*]:-}" ]; then
+              failed_checks_list || true
+              [ "$rc" -ne 0 ] || rc=1
+            fi
             sudo -n kill "$stub" 2>/dev/null || true
             kill "$stream_pid" 2>/dev/null || true
             exit "$rc"
@@ -946,7 +966,8 @@ jobs:
             grep -Eq '^OK \([1-9][0-9]* tests?\)' <<<"$1" \
               && ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_RESULT: shortMsg=|Process crashed' <<<"$1"
           }
-          # Prints the run's output and its measurements; fails the job (with the app's logs) unless it passed.
+          # Prints the run's output and its measurements; a failed check (with the app's logs) unless it passed
+          # (§83.4).
           check_run() {
             printf '%s\n' "$2"
             # Measurements of the end-to-end tests (attribution hit rate, soak counters, reply sizes).
@@ -955,10 +976,11 @@ jobs:
               echo "::error::$1 failed on the emulator"
               # The stack traces are in the instrument output above.
               dump_failure
-              exit 1
+              fail_check "$1"
             fi
           }
-          # check_run, then the fault lines of the step (director decisions 6 §4.2): red even if its tests passed.
+          # check_run, then the fault lines of the step (director decisions 6 §4.2): red even if its tests passed. The
+          # fault lines are read whatever the run said, so the next step's window starts where this one ended (§83.4).
           # $1 the step's name, $2 the snapshot before it, $3 its output.
           check_step() {
             check_run "$1" "$3"
@@ -967,7 +989,7 @@ jobs:
               echo "::error::$1: a crash, fatal signal, tombstone or ANR of the app or :analyzer not declared by a test" \
                 "(or a declared one missing, or short log buffers in the stress); lines above"
               dump_failure
-              exit 1
+              fail_check "$1: fault lines"
             fi
           }
           step_before="$RUNNER_TEMP/step-before.log"
@@ -1004,7 +1026,7 @@ jobs:
             notification_tap_reuses_the_open_activity second_known_match_during_a_batch_also_alerts; do
             if ! grep -q "AppScanEndToEndTest passed $t:" <<<"$passed"; then
               echo "::error::AppScanEndToEndTest.$t did not log that it passed (skipped or not run)"
-              exit 1
+              fail_check "AppScanEndToEndTest.$t"
             fi
           done
           # The target and its two hook variants (Plan 5b Task 7), readable by the shell user, which installs them.
@@ -1022,7 +1044,7 @@ jobs:
             for t in "$@"; do
               if ! grep -q "AnalyzerEndToEndTest passed $t:" <<<"$logged"; then
                 echo "::error::AnalyzerEndToEndTest.$t did not log that it passed (skipped or not run)"
-                exit 1
+                fail_check "AnalyzerEndToEndTest.$t"
               fi
             done
           }
@@ -1054,14 +1076,14 @@ jobs:
           if ! grep -qF 'Process crashed' <<<"$out" || ! grep -qF 'phase_a armed' <<<"$logged"; then
             echo "::error::kill between write and alert, phase a: the armed run did not end with the app's death"
             dump_failure
-            exit 1
+            fail_check "kill between write and alert, phase a"
           fi
           faults_verdict "$step_before" "$out" push
           if [ "$verdict" != "green" ]; then
             echo "::error::kill between write and alert, phase a: the death was not the declared kill of the main" \
               "process alone (lines above)"
             dump_failure
-            exit 1
+            fail_check "kill between write and alert, phase a: fault lines"
           fi
           clear_log
           prepare_step "$step_before"
@@ -1127,7 +1149,7 @@ jobs:
               install_while_the_filter_is_active_is_scanned_at_once; do
               if ! grep -q "AppScanWorkerEndToEndTest passed $t:" <<<"$passed"; then
                 echo "::error::AppScanWorkerEndToEndTest.$t did not log that it passed (skipped or not run)"
-                exit 1
+                fail_check "AppScanWorkerEndToEndTest.$t"
               fi
             done
           fi
@@ -1216,12 +1238,11 @@ jobs:
             fi
             if [ "$red" -ne 0 ]; then
               echo "::error::foreground stress: $red red of $total runs on API $sdk"
-              exit 1
-            fi
-            if [ "$killed" -ne 0 ]; then
+              fail_check "foreground stress: $red red"
+            elif [ "$killed" -ne 0 ]; then
               echo "::error::foreground stress NOT GREEN: $killed runs killed by the system on API $sdk, none red: to" \
                 "the director before the dispatch closes (director decisions 6 §4.1)"
-              exit 1
+              fail_check "foreground stress: $killed killed"
             fi
           fi
           clear_log
@@ -1246,7 +1267,7 @@ jobs:
             # A test skipped by an assumption also reports OK: require the line it logs when it passed.
             if ! adb logcat -d -s EgtKorinE2E:I | grep -q 'operator mode without ACCESS_LOCAL_NETWORK'; then
               echo "::error::the operator DNS test (final review I5) was skipped instead of run"
-              exit 1
+              fail_check "operator DNS without ACCESS_LOCAL_NETWORK: skipped"
             fi
           fi
           # Plan 5b Tasks 27 and 28: the file antimalware end to end (docs/android.md, «Pruebas en el emulador»).
@@ -1259,7 +1280,7 @@ jobs:
             for t in "$@"; do
               if ! grep -q "$cls passed $t:" <<<"$logged"; then
                 echo "::error::$cls.$t did not log that it passed (skipped or not run)"
-                exit 1
+                fail_check "$cls.$t"
               fi
             done
           }
@@ -1278,13 +1299,13 @@ jobs:
             if ! grep -qF 'Process crashed' <<<"$out" || ! grep -qF "$mark" <<<"$logged"; then
               echo "::error::$name: the armed run did not end with the app's death"
               dump_failure
-              exit 1
+              fail_check "$name"
             fi
             faults_verdict "$step_before" "$out" push
             if [ "$verdict" != "green" ]; then
               echo "::error::$name: the death was not the declared kill of the main process alone (lines above)"
               dump_failure
-              exit 1
+              fail_check "$name: fault lines"
             fi
           }
           # One run of the named tests ($2: class#test or class), its output checked as a step ($1 its name; the rest
@@ -1542,7 +1563,7 @@ jobs:
           if [ -n "$bg_fail" ]; then
             echo "::error::app scan replaced in the background (API $sdk): $bg_fail"
             dump_failure
-            exit 1
+            fail_check "app scan replaced in the background"
           fi
           # Task 28 (Task 19's device items): the module on, real time, the filter off (boot-prepare's settings), for
           # the sticky restart and then the boot.
@@ -1552,54 +1573,65 @@ jobs:
           # first); whether the service comes back in a new process is read here, then checked by its run.
           clear_log
           prepare_step "$step_before"
-          adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
-          sticky_up=0
-          for _ in $(seq 1 60); do
-            if watch_service_up; then sticky_up=1; break; fi
-            sleep 1
-          done
-          if [ "$sticky_up" -ne 1 ]; then
-            echo "::error::FileWatchService not in the foreground after the app opened (API $sdk)"
-            dump_failure
-            exit 1
-          fi
-          adb shell input keyevent KEYCODE_HOME
-          main_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
-          if ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
-            echo "::error::the app's main process is not one pid: '$main_pid'"
-            exit 1
-          fi
-          # One argument on the device: adb shell joins its words into a command line, and toybox log (API 37) takes
-          # an unquoted «-9» further on as an option (CI cycle 7: «log: Unknown option '9'»).
-          adb shell log -t EgtKorinE2E \
-            "'e2e-declared-fault process=main kind=kill count=1 what=sticky restart: kill -9 of the main process'"
-          if ! adb shell su 0 kill -9 "$main_pid"; then
-            echo "::error::su 0 kill -9 failed on API $sdk: the sticky restart cannot be checked"
-            exit 1
-          fi
-          sticky_service=absent
-          sticky_seconds=none
-          for i in $(seq 1 180); do
-            now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
-            if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
-              sticky_service=running
-              sticky_seconds="$i"
-              break
+          # §83.4: only the kill and its check need the service up and one pid; without them both are skipped (a failed
+          # check) and the later batches run.
+          sticky_restart() {
+            adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+            sticky_up=0
+            for _ in $(seq 1 60); do
+              if watch_service_up; then sticky_up=1; break; fi
+              sleep 1
+            done
+            if [ "$sticky_up" -ne 1 ]; then
+              echo "::error::FileWatchService not in the foreground after the app opened (API $sdk)"
+              dump_failure
+              fail_check "sticky restart: FileWatchService not in the foreground after the app opened"
+              return 0
             fi
-            sleep 1
-          done
-          echo "file watch after a kill of the main process on API $sdk: FileWatchService $sticky_service" \
-            "(${sticky_seconds}s after the kill)"
-          adb shell dumpsys activity services "$pkg" | head -n 40 || true
-          faults_verdict "$step_before" "" push
-          if [ "$verdict" != "green" ]; then
-            echo "::error::sticky restart: the death was not the declared kill of the main process alone (lines above)"
-            dump_failure
-            exit 1
-          fi
-          e2e_run "sticky restart, check (Plan 5b Task 28)" "$watch_test#sticky_restart_brings_the_watch_service_back" \
-            -e e2eWatchPhase sticky-check -e e2eStickyService "$sticky_service" -e e2eStickySeconds "$sticky_seconds"
-          require_passed WatchEndToEndTest sticky_restart_brings_the_watch_service_back
+            adb shell input keyevent KEYCODE_HOME
+            main_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+            if ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
+              echo "::error::the app's main process is not one pid: '$main_pid'"
+              fail_check "sticky restart: the app's main process is not one pid"
+              return 0
+            fi
+            # One argument on the device: adb shell joins its words into a command line, and toybox log (API 37) takes
+            # an unquoted «-9» further on as an option (CI cycle 7: «log: Unknown option '9'»).
+            adb shell log -t EgtKorinE2E \
+              "'e2e-declared-fault process=main kind=kill count=1 what=sticky restart: kill -9 of the main process'"
+            if ! adb shell su 0 kill -9 "$main_pid"; then
+              echo "::error::su 0 kill -9 failed on API $sdk: the sticky restart cannot be checked"
+              fail_check "sticky restart: su 0 kill -9 failed"
+              # The kill was declared and never came: this window is read here (the classifier prints it), so that
+              # the next step's check does not take the missing kill for its own.
+              faults_verdict "$step_before" "" push
+              return 0
+            fi
+            sticky_service=absent
+            sticky_seconds=none
+            for i in $(seq 1 180); do
+              now_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
+              if [ -n "$now_pid" ] && [ "$now_pid" != "$main_pid" ] && watch_service_up; then
+                sticky_service=running
+                sticky_seconds="$i"
+                break
+              fi
+              sleep 1
+            done
+            echo "file watch after a kill of the main process on API $sdk: FileWatchService $sticky_service" \
+              "(${sticky_seconds}s after the kill)"
+            adb shell dumpsys activity services "$pkg" | head -n 40 || true
+            faults_verdict "$step_before" "" push
+            if [ "$verdict" != "green" ]; then
+              echo "::error::sticky restart: the death was not the declared kill of the main process alone (lines above)"
+              dump_failure
+              fail_check "sticky restart: fault lines"
+            fi
+            e2e_run "sticky restart, check (Plan 5b Task 28)" "$watch_test#sticky_restart_brings_the_watch_service_back" \
+              -e e2eWatchPhase sticky-check -e e2eStickyService "$sticky_service" -e e2eStickySeconds "$sticky_seconds"
+            require_passed WatchEndToEndTest sticky_restart_brings_the_watch_service_back
+          }
+          sticky_restart
           # Task 28 (Task 19's device items): after a reboot the boot receiver starts FileWatchService in the boot
           # window. am instrument stops the app first, so whether it runs is read here, before the check's run. The
           # streamed log ends with the device's adb connection: the reader is synced first (its lines up to here are
@@ -1686,7 +1718,7 @@ jobs:
           if [ -n "$vpn_fail" ]; then
             echo "::error::app scan in the background without the VPN consent (API $sdk): $vpn_fail"
             dump_failure
-            exit 1
+            fail_check "app scan in the background without the VPN consent"
           fi
           # Task 7 (o-3): the lines after the last step are read too (no run: any fault there is red). Not a step:
           # its cost is left out of the largest one.
@@ -1700,7 +1732,7 @@ jobs:
           if [ "$verdict" != "green" ]; then
             echo "::error::a fault of the app or :analyzer after the last step (lines above)"
             dump_failure
-            exit 1
+            fail_check "a fault of the app or :analyzer after the last step"
           fi
           echo "fault check on API $sdk: largest cost $check_cost_max % of a step"
           if [ "$check_cost_warns" -gt 0 ]; then
