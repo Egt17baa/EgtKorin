@@ -962,6 +962,9 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
     Cisco Talos y Echap»), no la de cada hash: KHS1 no guarda de qué fuente viene cada uno, así que no puede decir
     «figura en Cisco Talos IOCs» de un hash concreto (dictamen de 2026-12-09, M2). Sin logotipos ni
     marca de Cisco/Talos fuera de la atribución, y sin presentarlos como socios.
+    Desde la Tarea 23b del Plan 5c (R-144), la app nombra las fuentes que el manifiesto firmado da para la lista
+    `hashes`: los `name` de las `sources` de esa lista en el manifiesto instalado y verificado, en su orden; sin
+    fuentes legibles, la frase va sin el paréntesis. Nunca una lista fija de nombres.
   - (c) Exclusión manual de hashes que resulten ser de binarios legítimos: se añaden a
     `data/hashes-allow.txt` (un SHA-256 en minúsculas por línea, con un comentario que diga el
     fichero y el motivo), que `korin lists build --hashes-allow` resta de la lista `hashes` tras
@@ -1104,6 +1107,9 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     neutro que atribuye el bloqueo a «una lista» de su categoría («de phishing» o «de malware conocido»), sin
     nombrar la fuente ni el *stalkerware*. No se enlaza el recurso para víctimas en la
     ficha de la app ni del archivo. Nunca se nombra una conducta ni a una persona.
+    Desde la Tarea 23b del Plan 5c (R-144), la app nombra las fuentes que el manifiesto firmado da para la lista
+    `hashes`: los `name` de las `sources` de esa lista en el manifiesto instalado y verificado, en su orden; sin
+    fuentes legibles, la frase va sin el paréntesis. Nunca una lista fija de nombres.
   - (e) El cauce «App marcada por error» (§4.7 de `fuentes-de-datos.md`) añade Echap a las fuentes
     a las que se remite al desarrollador (*issues* de GitHub o `contact AT echap.eu.org`).
   - (f) Sin condiciones añadidas ni medidas técnicas que impidan reutilizar las listas
