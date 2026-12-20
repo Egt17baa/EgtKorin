@@ -63,8 +63,8 @@
           "end": "material.</p>"
         },
         "sha256": "2aced58348c009376bc2df654162ff535240b2c7521e6f0a8360b4e722d13a62",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "easyprivacy": [
@@ -75,8 +75,8 @@
           "end": "material.</p>"
         },
         "sha256": "2aced58348c009376bc2df654162ff535240b2c7521e6f0a8360b4e722d13a62",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "adguard-base-adservers": [
@@ -84,8 +84,8 @@
         "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
         "extract": "whole",
         "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "adguard-mobile-adservers": [
@@ -93,8 +93,8 @@
         "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
         "extract": "whole",
         "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "adguard-spanish-adservers": [
@@ -102,8 +102,8 @@
         "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
         "extract": "whole",
         "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "adguard-tracking-servers": [
@@ -111,8 +111,8 @@
         "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
         "extract": "whole",
         "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "adguard-mobile-tracking": [
@@ -120,8 +120,8 @@
         "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
         "extract": "whole",
         "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "notrack-trackers": [
@@ -129,8 +129,8 @@
         "url": "https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/LICENSE",
         "extract": "whole",
         "sha256": "89efe162747b957c10b9ec97c96a8a9857b1d8bd1e5678312eb7b99987b8217c",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "cert-polska": [
@@ -200,8 +200,8 @@
         "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
         "extract": "whole",
         "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "peterdavehello-shorteners": [
@@ -209,8 +209,8 @@
         "url": "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/LICENSE",
         "extract": "whole",
         "sha256": "2003829cf643d61b00a76088dd31bb11b8029546f24c56b39fd492adb9281483",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       },
       {
         "url": "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/README.md",
@@ -219,8 +219,8 @@
           "end": "4.0/)."
         },
         "sha256": "0353f514624510e0d826b36eaa07484cb8d6f196a24035bb49ce91cad3b84104",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "shadowwhisperer-dynamic": [
@@ -228,8 +228,8 @@
         "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
         "extract": "whole",
         "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "shadowwhisperer-free": [
@@ -237,8 +237,8 @@
         "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
         "extract": "whole",
         "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
-        "approved": null,
-        "by": "pending: counsel"
+        "approved": "2026-12-20",
+        "by": "counsel, lote 5c cierre (2026-12-20), punto 2"
       }
     ],
     "publicsuffix-list": [
