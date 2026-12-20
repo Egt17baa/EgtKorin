@@ -12,8 +12,10 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.LuminanceSource
 import com.google.zxing.NotFoundException
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.multi.qrcode.QRCodeMultiReader
+import com.google.zxing.multi.qrcode.detector.MultiDetector
+import com.google.zxing.qrcode.decoder.Decoder
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -47,10 +49,20 @@ object QrReply {
  *   [QrReply.TOO_LARGE] without decoding.
  * - Android decodes the image ([ImageDecoder]: software allocator, low-RAM policy, no partial image), scaled **while
  *   decoding** so that its longer side is at most [MAX_SIDE] (spec §5: before ZXing sees it).
- * - [QRCodeMultiReader] (`TRY_HARDER`, QR codes only) in two passes within the one budget (C3): the image, then the
- *   image inverted (light codes on a dark screen; ZXing's `ALSO_INVERTED` is ignored by the multi reader). Distinct
- *   texts of **both** passes are counted: one ⇒ [QrReply.TEXT], more ⇒ [QrReply.SEVERAL] (never guessed), none ⇒
- *   [QrReply.NONE]. An empty text carries nothing to check and is not counted.
+ * - ZXing's two public steps of its multi-QR reader, [MultiDetector] then the QR [Decoder] for each symbol found
+ *   (`TRY_HARDER`), in two passes within the one budget (C3): the image, then the image inverted (light codes on a dark
+ *   screen). Its `QRCodeMultiReader` is not used: it drops every symbol it found but could not read, so a code ZXing
+ *   sees and cannot read would look like no code at all (Task 21 review I-1, INVARIANT #1).
+ * - Per pass: were finder patterns found, which symbols were detected, which of them read to a non-empty text. A
+ *   symbol detected but not read, read to an empty text or part of a structured append (only part of the content)
+ *   ⇒ [QrReply.UNREADABLE], even next to a code that was read: a partial read is never one clean text. With no text
+ *   read, finder patterns found in either pass ⇒ [QrReply.UNREADABLE] too: [QrReply.NONE] only when neither pass
+ *   found any. Otherwise the distinct texts of **both** passes are counted: one ⇒ [QrReply.TEXT], more ⇒
+ *   [QrReply.SEVERAL] (never guessed).
+ * - What stays unseen (docs/android.md, «QR de una imagen»): next to a code that is read, a second one whose finder
+ *   patterns ZXing does not find, or finds but cannot sample into a grid (the detector drops those without a trace,
+ *   which is also why a pass with patterns and no symbol does not override a text the other pass read), still gives
+ *   the first one's text; Micro QR and rMQR are not read (ZXing has neither).
  * - The clock is read after each pass: the deadline reached after the first, or before the second ends ⇒
  *   [QrReply.TIMED_OUT], never the first pass's text alone.
  * - Any exception, and any [OutOfMemoryError], ⇒ [QrReply.UNREADABLE]: nothing here throws.
@@ -94,12 +106,11 @@ class QrImageDecoder(
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             bitmap.recycle()
             val source: LuminanceSource = RGBLuminanceSource(width, height, pixels)
-            val texts = LinkedHashSet<String>()
-            texts += pass(source)
+            val normal = pass(source)
             if (nowMs() >= deadlineMs) return@safely byteArrayOf(QrReply.TIMED_OUT)
-            texts += pass(source.invert())
+            val inverted = pass(source.invert())
             if (nowMs() >= deadlineMs) return@safely byteArrayOf(QrReply.TIMED_OUT)
-            reply(texts)
+            reply(listOf(normal, inverted))
         }
 
     /** The image, decoded by Android in software, its longer side scaled to at most [MAX_SIDE]. */
@@ -122,19 +133,49 @@ class QrImageDecoder(
         }
     }
 
-    /** The texts ZXing finds in one pass over [source]; none found is empty, not an error. */
-    private fun pass(source: LuminanceSource): List<String> =
-        try {
-            QRCodeMultiReader().decodeMultiple(BinaryBitmap(HybridBinarizer(source)), HINTS).mapNotNull { it.text }
-        } catch (_: NotFoundException) {
-            emptyList()
-        }
+    /** What one pass saw: whether ZXing found finder patterns, whether a detected symbol failed, the texts it read. */
+    private class Pass(
+        val patterns: Boolean,
+        val failed: Boolean,
+        val texts: List<String>,
+    )
 
-    private fun reply(found: Set<String>): ByteArray {
-        val texts = found.filter { it.isNotEmpty() }
+    /** One pass over [source]: detect every symbol, then decode each one, counting the ones that do not read. */
+    private fun pass(source: LuminanceSource): Pass {
+        val symbols =
+            try {
+                MultiDetector(BinaryBitmap(HybridBinarizer(source)).blackMatrix).detectMulti(HINTS)
+            } catch (_: NotFoundException) {
+                return Pass(patterns = false, failed = false, texts = emptyList())
+            }
+        val texts = mutableListOf<String>()
+        var failed = false
+        for (symbol in symbols) {
+            val decoded =
+                try {
+                    Decoder().decode(symbol.bits, HINTS)
+                } catch (_: ReaderException) {
+                    null
+                }
+            val text = decoded?.text
+            when {
+                decoded == null || text.isNullOrEmpty() || decoded.hasStructuredAppend() -> failed = true
+                else -> texts += text
+            }
+        }
+        return Pass(patterns = true, failed = failed, texts = texts)
+    }
+
+    private fun reply(passes: List<Pass>): ByteArray {
+        val texts = passes.flatMap { it.texts }.distinct()
         return when {
+            passes.any { it.failed } -> {
+                byteArrayOf(QrReply.UNREADABLE)
+            }
+
             texts.isEmpty() -> {
-                byteArrayOf(QrReply.NONE)
+                // Finder patterns that gave no text are something ZXing saw and could not read, never «no code».
+                byteArrayOf(if (passes.any { it.patterns }) QrReply.UNREADABLE else QrReply.NONE)
             }
 
             texts.size > 1 -> {

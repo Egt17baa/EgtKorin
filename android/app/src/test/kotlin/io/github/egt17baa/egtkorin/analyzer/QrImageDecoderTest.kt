@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.os.ParcelFileDescriptor
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
+import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import org.junit.After
@@ -118,6 +119,40 @@ class QrImageDecoderTest {
         assertArrayEquals(byteArrayOf(QrReply.SEVERAL, 2), decode(png(image)))
     }
 
+    // ---- Task 21 review I-1 (INVARIANT #1): a code ZXing sees but cannot read is never «no code» or clean ----
+
+    @Test
+    fun damaged_qr_is_unreadable_not_no_code() {
+        // Finder patterns intact, a block of data modules flipped past the error correction (version 2, level L).
+        val damaged = qr("https://malo.example/x", scale = 8, alter = ::flipDataBlock)
+
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), decode(png(onWhite(damaged))))
+        // The same image on a dark screen (the second pass sees it): the same.
+        val dark = screen(damaged.width + 80, damaged.height + 80, Color.BLACK)
+        val light = qr("https://malo.example/x", scale = 8, inverted = true, alter = ::flipDataBlock)
+        Canvas(dark).drawBitmap(light, 40f, 40f, null)
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), decode(png(dark)))
+    }
+
+    @Test
+    fun readable_and_damaged_qr_is_never_one_text() {
+        val image = screen(1400, 700, Color.WHITE)
+        Canvas(image).apply {
+            drawBitmap(qr("https://benigno.example/", scale = 8), 40f, 120f, null)
+            drawBitmap(qr("https://malo.example/x", scale = 8, alter = ::flipDataBlock), 760f, 120f, null)
+        }
+
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), decode(png(image)))
+    }
+
+    @Test
+    fun finder_patterns_without_a_code_are_unreadable() {
+        // Only the three finder patterns of a code (everything else light): patterns seen, nothing read.
+        val bare = qr("https://vacio.example/", scale = 8, alter = ::keepOnlyFinderPatterns)
+
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), decode(png(onWhite(bare))))
+    }
+
     @Test
     fun huge_dimensions_are_downscaled_not_oom() {
         val huge = blackPng(20_000, 20_000)
@@ -205,11 +240,30 @@ class QrImageDecoderTest {
         }
     }
 
+    /** An 8 x 7 block of data modules of a version 2 code (25 modules, plus the 4-module margin), flipped. */
+    private fun flipDataBlock(matrix: BitMatrix) {
+        assertEquals("a version 2 code", 25 + 8, matrix.width)
+        for (y in 13 until 20) for (x in 12 until 20) matrix.flip(x, y)
+    }
+
+    /** Every module light except the three finder patterns (7 x 7 each, inside the 4-module margin). */
+    private fun keepOnlyFinderPatterns(matrix: BitMatrix) {
+        val n = matrix.width
+        val finders = listOf(4 to 4, n - 11 to 4, 4 to n - 11)
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                val inFinder = finders.any { (fx, fy) -> x in fx until fx + 7 && y in fy until fy + 7 }
+                if (!inFinder) matrix.unset(x, y)
+            }
+        }
+    }
+
     /** [text] as a QR code made by ZXing itself, [scale] pixels a module, with its 4-module quiet zone. */
     private fun qr(
         text: String,
         scale: Int,
         inverted: Boolean = false,
+        alter: (BitMatrix) -> Unit = {},
     ): Bitmap {
         val hints =
             mapOf(
@@ -217,7 +271,7 @@ class QrImageDecoderTest {
                 EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
                 EncodeHintType.MARGIN to 4,
             )
-        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints).also(alter)
         val dark = if (inverted) Color.WHITE else Color.BLACK
         val light = if (inverted) Color.BLACK else Color.WHITE
         val side = matrix.width * scale
