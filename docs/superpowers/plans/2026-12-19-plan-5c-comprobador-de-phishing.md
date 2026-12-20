@@ -184,6 +184,18 @@ resultado nunca es el limpio (Tareas 9, 10, 19, 20, 22); (3) cámara por fila: 3
 `virtualscene`, 36 `none`, en su propio commit (Tarea 24 Paso 0b). Decisiones (s)–(w) confirmadas; (x) aceptada.
 Las Notas al director dicen dónde quedó cada punto.
 
+**Enmienda 72 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §90, a la orden del titular del
+2026-12-20 de agilizar el proceso agrupando tareas. Cambian **solo** el párrafo «Orden de ejecución y dependencias» y
+el Plan de subidas; **ninguna tarea cambia de contenido**. Resultado: cuatro carriles en paralelo, R (Rust), S
+(scripts, datos, CI y documentos), C (Android) y L (abogado, sin código), cada uno con su orden de tareas; la **Tarea
+12 pasa detrás de FP-3**; la Tarea 11 la lleva el carril R, con un segundo commit de la app en el carril C; la ruta
+crítica; las dependencias del plan, ninguna saltable; los lotes aceptados y rechazados; tres guardas para los carriles
+en paralelo (puerta local completa sobre la cabeza integrada antes de cada subida, un titular por fichero común,
+revisión contra la cabeza donde aterriza); y la política de subidas: **una subida lleva todo lo revisado en todos los
+carriles en ese momento** y solo se hace cuando una tarea necesita evidencia que solo da la CI, o en un hito. El
+diff de esta enmienda va al director; lo que no es ambiguo empieza ya (R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L).
+Las Notas al director dicen dónde quedó cada punto.
+
 ## Restricciones globales (Global Constraints)
 
 - **Invariante 1 (titular, 2026-12-17), literal:** «Ningún resultado desconocido, antiguo, incompleto o no
@@ -736,6 +748,13 @@ Tarea 1b commit 1; (7) pasada del §76 por personas y proyectos → Tarea 25 Pas
   (`apps/AppScanner.kt:380, :538`) → lista R, Tarea 25 Paso 4.
 - **Fuera de este plan:** el pliegue al director del diff de la enmienda (lo lleva el coordinador).
 
+**Dictamen §90 (enmienda 72, carriles en paralelo)** y su sitio: §90.1 (carriles R, S, C y L, su orden, la Tarea
+11 repartida, la 12 detrás de FP-3, 24 y 25 al final y solas; ruta crítica) → «Orden de ejecución y dependencias»;
+§90.2 (dependencias) → el mismo párrafo, con las del orden anterior que siguen pendientes; §90.3 (lotes) → el mismo
+párrafo; §90.4 (guardas) → el mismo párrafo y el Plan de subidas (puerta local en la cabeza integrada); §90.5
+(subidas) → Plan de subidas. Ninguna tarea cambia. **Fuera de este plan:** la lista de quién tiene cada fichero común
+y la integración de los carriles en `plan-5c` (las lleva el coordinador); el pliegue del diff al director.
+
 **Dictámenes §82.2, §85, §86.3 y §88 (pliegues de la enmienda 71)** y su sitio: §82.2 (sin `upload-artifact`; «como
 `lists.yml`» = todo paso y bandera) → **Tarea 0e, registrado y hecho**; §85.4 → Tarea 25 Paso 3; §85.1–§85.3 (el commit
 de `progress.md`, hecho en 4ade6ba) → ninguna tarea; §86.3 → Restricciones globales (`fuzz-smoke`), Plan de subidas,
@@ -781,6 +800,7 @@ existe, el informe del Paso 0 lo dice y el director decide qué afirma `camera_h
 | **Titular** | elemento de la puerta de la V1: dice que vio el mensaje de prueba (FP-6 Paso 5) | — |
 | **Director, comprobación previa de la dependencia** (enmienda 71, §87.3) | todo el código de la Tarea 21b (su Paso 0 va antes y se para) | el resto del plan no espera |
 | **Director, diff de la enmienda 71** | el merge de la enmienda | las Tareas 9 a 20 no esperan |
+| **Director, diff de la enmienda 72** (§90) | el merge de la enmienda | los carriles no esperan: R 10, S 13, C 21 y el Paso 0 de la 21b, L |
 | **Abogado** (Tarea 19, enmienda 71) | la **subida** de los textos del permiso, las dos frases de caída y la de privacidad (`README.md`) | el commit local no espera |
 
 Q1, Q2, Q3, Q4, P1 y la ronda 3 del abogado ya no esperan: contestadas o cerradas (arriba).
@@ -820,6 +840,8 @@ abiertas 2–10 y 21, y la **Tarea 1b** puede empezar ya (su commit 1 va en la s
 siguiente tarea de datos**, y FP-R, 11–18, FP-1 a FP-6, 19 y 23b esperan al merge de esta enmienda. **§81:** la
 Tarea 0e va antes de FP-R. **Enmienda 71:** la Tarea 0e está hecha (a3f5f79..03f7dff) y su primera ejecución
 aceptada (§88.1, R-146 cerrado); la **21b** va entre la 21 y la 22 y su Paso 0 espera la palabra del director.
+**Enmienda 72 (§90; sustituye a lo anterior donde choque):** el arranque y el orden son los de los carriles del
+párrafo «Orden de ejecución y dependencias»; empiezan ya R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L.
 
 ---
 
@@ -3794,39 +3816,75 @@ su evidencia), `scripts/test_docs_lists.py`.
 Después de la Tarea 25: revisión final de la rama, una ola de correcciones y re-revisión; el director escribe las
 listas F y R (funcionamiento y resistencia) con su evidencia. **Sin menú de ramas ni PR.**
 
-**Orden de ejecución y dependencias.** En serie por defecto: 0 → 0b → 0c → 0d → FP-R → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10
-→ 11 → 12 → 13 → 14 → FP-1 → FP-2 → FP-3 → FP-4 → FP-5a → FP-5b → FP-5c → FP-5d → FP-6 → FP-7 → 15 → 16 → 17 → 18 →
-19 → 20 → 21 → 21b → 22 → 23 → 24 → 25.
-**Enmienda 70 (§80.4):** hechas 0, 0b, 0c, 0d, 0d-bis y 1; la **1b** va en el carril de documentos y puede empezar
-ya (su commit 1, en la siguiente subida); **la 0e va antes de FP-R** y su primera ejecución, antes del Paso 4 de FP-R
-(§81.3.5); **FP-R es la siguiente tarea de datos** (tras el merge de esta enmienda);
-la **23b** va entre 23 y 24. 1b antes de 19 (el abogado lee el §4.8 y la cita de M-17); FP-R antes de 13 (paso
-Echap); FP-5d no se cierra sin la definición de reclamación formal del abogado.
-**Arranque (enmienda 66; §69.5, §70):** 0, 0b, 0d, 1, 2–14, 21, FP-1 a FP-5d (con FP-2 Paso 6) y FP-7 pueden
-empezar. **En espera** (tabla «Qué espera a quién» de las Notas): 0c (merge del PR #4) y FP-R detrás de ella; FP-6
-Pasos 1–4 (valores del director tras FP-0b) y Paso 5 (tras FP-2 Paso 6); `et-open-phishing` (15) se mide con la
-línea del abogado sobre Tranco (dada; seis condiciones); 15 y 16 esperan el ensayo de FP-6 Paso 3. **Enmienda 70:**
-lo que espera al merge de esta enmienda, en el párrafo de arriba. Dos carriles posibles
-sin ficheros comunes: carril A (motor) 2–10 y después 11–12; carril B FP-R, 1, 13, 14 (en ese orden; tocan
-`scripts/`, `data/`, `NOTICE`, `docs/legal/`). Dependencias que el
-orden respeta: 0b antes de cualquier otro commit de documentos o del arnés del 5c; 0c antes de FP-R (§70.1); FP-3
-antes de FP-7 (campo `withheld`); FP-7 antes de 20 y 22 (`absent_by_manifest`, `notes`); 3 antes de 5 y 7; 6 antes de 7–10;
-10 antes de 11 (los dos tocan `korin-jni`); 11 antes de 12 y 18 (`build.rs`); 1 (con su Paso 0, la §10 de `fuentes-de-datos.md` en el repositorio)
-antes de 13–17, de FP-1 y de **toda** entrada nueva de `data/sources.json`; 3, 11, 13 y 14 antes de FP-1 (PSL, tipo
-`psl`, licencia `MPL-2.0` solo en `psl`, `marcas.json` y alojamientos); FP-1 a FP-4 antes de 15–17
-(`cross_check_sources.py`, grupo (c)); FP-3 antes de 18 (`--hold`, suelo);
-FP-6 Paso 3 antes de la fuente nueva de peligro de 15; FP-1 antes de FP-5c (formato de la regla 7); FP-5a antes
-de 19 y 22 (`fp_report_where`); FP-7 antes de 19 (`shield_detail_no_list`); 17 antes de 24 (tamaño de `ads`/`trackers`);
-7 antes de 19 (códigos fijos); 10, 11, 14 y 19
-antes de 20; 0 antes de 21; **enmienda 71:** 19 y 21 antes de 21b (textos de la cámara; pin de `core` y
-`QrImageDecoder` para la paridad), y el Paso 0 de la 21b (informe al director) antes de cualquier código suyo; 19, 20,
-21 y 21b antes de 22; 22 antes de 23; 19 antes de 23b; 15, 21b, 23 y 23b antes de 24.
+**Orden de ejecución y dependencias (enmienda 72, §90; sustituye al orden en serie, al «Arranque» de las enmiendas
+66 y 70 y a los dos carriles A y B).** Hechas: 0, 0b, 0c, 0d, 0d-bis, 0e, 1, FP-R y 2–8; la 9 y la 1b terminan su
+ronda en su sitio. Lo que queda va en **cuatro carriles en paralelo**, cada uno en su propio worktree y con **un solo
+implementador a la vez** por carril:
+- **R (Rust: `korin-core`, `korin-jni`, `korin-cli`):** 10 → 11 (su commit Rust) → FP-1 → FP-2 → FP-3 → FP-5c → 12.
+  FP-1, FP-2, FP-3 y FP-5c escriben `korin-cli/src/{fp,build,main}.rs` (FP-3 también `korin-core/src/manifest.rs`),
+  los mismos ficheros que la 11 y la 12; por eso van en R. **La 12 pasa detrás de FP-3:** solo la necesitan 15 a 17,
+  y todo lo de la app espera a FP-3 (a través de FP-7).
+- **S (scripts, datos, CI y documentos; nada de Rust):** 13 → 14 **ya** (FP-1 necesita las dos) → FP-5a → FP-5b →
+  FP-4 (tras FP-3) → 18 (tras 11 y FP-3) → FP-6 → 15, 16, 17 → FP-5d cuando exista la definición del abogado.
+- **C (Android):** 21 **ya**; el Paso 0 de la 21b **ya** (solo informa); el commit de la app de la Tarea 11; FP-7
+  (tras FP-3); 19 + 23b; 20; 21b; 22; 23.
+- **L (abogado, sin código), ya:** la definición de «reclamación formal», la respuesta fija y los textos de la
+  revisión mensual; todo texto que leerá la Tarea 19 (los del comprobador, los de la cámara, la frase de la contraseña
+  wifi del §89.3, los de FP-7 y los de la 23b), para que la 19 sea corta cuando le toque. **La Tarea 19 está en la
+  ruta crítica.**
+- **Tarea 11:** la lleva el carril R; su parte de la app es un segundo commit del carril C; **una sola revisión sobre
+  los dos**; se cierra con la búsqueda de toda cuenta de listas y toda espera de «todas las listas» en las pruebas de
+  dispositivo y en los scripts (la lección del §78.5).
+- **24 y 25, al final y solas.**
+
+**Ruta crítica:** 10 → 11 → FP-1 → FP-2 → FP-3 → FP-7 → 19 → 20 → 22 → 23 → 24 → 25 (13 y 14 hechas antes de FP-1;
+21 y 21b a su lado). La velocidad sale de que el carril R nunca esté parado y la Tarea 19 esté preparada, no del
+número de carriles. **Arranque:** R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L.
+
+**Dependencias (todas del plan; ninguna se salta, §90.2):** 3, 11, 13 y 14 antes de FP-1 (PSL, tipo `psl`, licencia
+`MPL-2.0` solo en `psl`, `marcas.json` y alojamientos); FP-1 antes de FP-5c (formato de la regla 7); FP-1 a FP-4
+antes de 15–17 (`cross_check_sources.py`, grupo (c)); 11 antes de 12 y 18 (`build.rs`); FP-3 antes de FP-7 (campo
+`withheld`) y de 18 (`--hold`, suelo); FP-6 Paso 3 antes de la fuente nueva de peligro de 15 y antes de 16; FP-5a y
+FP-7 antes de 19 (`fp_report_where`, `shield_detail_no_list`); FP-7 antes de 20 y 22 (`absent_by_manifest`,
+`notes`); 10, 11, 14 y 19 antes de 20; 19 y 21 antes de 21b (textos de la cámara; pin de `core` y `QrImageDecoder`
+para la paridad), y su Paso 0 (informe al director) antes de cualquier código suyo; 19, 20, 21 y 21b antes de 22; 22
+antes de 23; 19 antes de 23b; 15, 17, 21b, 23 y 23b antes de 24 (17: tamaño de `ads`/`trackers`); FP-5d no se cierra
+sin la definición de reclamación formal del abogado. Del orden anterior siguen además: 1b antes de 19 (el abogado
+lee el §4.8 y la cita de M-17); FP-5a antes de 22; 10 antes de 11 (los dos tocan `korin-jni`); toda entrada nueva de
+`data/sources.json` después de la Tarea 1 (hecha).
+
+**Lotes (§90.3).** **Aceptados:** 15 + 16 + 17 (un implementador, **tres commits**, una revisión; se para a esperar
+los valores del director antes de la fuente de peligro y antes del tope de AdGuard); 19 + 23b (textos, dos
+commits); FP-5a + FP-5d si la definición del abogado está, si no FP-5a sola; 13 y después 14 por el mismo
+implementador, **cada una con su revisión** (la 13 lleva la oferta de fuente, R-145). **Rechazados:** 12 + 13
+(carriles distintos; la 12 escribe `build.rs`); FP-5a a FP-5d como una sola (la 5c es Rust y necesita FP-1; **la 5b
+lee texto público de avisos dentro de un flujo, así que va sola y con revisión Opus, esfuerzo alto**: la inyección
+es su punto de revisión); 22 + 23 + 23b bajo una sola revisión (22 y 23 con el mismo implementador, sí, pero **la 23
+es la superficie exportada: su propio commit y su propia revisión de esfuerzo alto**; la 23b va con la 19). Dentro
+de todo lote, un elemento por commit.
+
+**Guardas de los carriles en paralelo (§90.4):** (1) **la puerta local completa corre sobre la cabeza integrada
+antes de cada subida**, no solo por carril; (2) **un fichero que escriben dos carriles tiene un solo titular a la
+vez** (`NOTICE`, `docs/formats.md`, `data/sources.json`, `strings.xml`, `AndroidManifest.xml`, `android.yml`,
+`fuentes-de-datos.md`, `scripts/test_data_files.py`, `scripts/test_docs_lists.py`): el coordinador lleva la lista
+de quién tiene qué; la otra tarea espera o su cambio va el último (el m1 de FP-R fue esto); (3) una revisión lee el
+diff contra la cabeza donde va a aterrizar; un carril que se rebasa sobre el commit de otro vuelve a correr su puerta.
+*Hasta la enmienda 72: en serie por defecto (0 → … → 11 → 12 → 13 → … → 25), con dos carriles posibles, A (motor)
+y B (datos).*
 
 ## Plan de subidas (§63.6: el menor número de ejecuciones de la matriz)
 
 Push solo lo hace el controlador. Cada subida arranca `core`, `scripts`/listas y `android` (cinco versiones); una
 subida que **no** toca `android/`, `core/` ni un activo que la app copia (`data/never-block.txt`, `data/marcas.json`,
 `data/parametros-de-rastreo.txt`) cancela por id su ejecución de `android` y lo dice en el registro.
+**Enmienda 72 (§90.5; sustituye a lo anterior donde choque):** **no hay una subida por lote de carril. Una subida
+lleva todo lo revisado en todos los carriles en ese momento** (integrado en `plan-5c`) y se hace solo cuando una
+tarea necesita evidencia que solo da la CI (la prueba de listas en seco para FP-1 a FP-4 y FP-6; las pruebas con el
+AAR para la 21b; el emulador para la 24) o en un hito. Antes de cada subida, **la puerta local completa sobre la
+cabeza integrada** (§90.4). La ejecución de `android` se cancela por id **solo** con la regla de arriba (nada bajo
+`android/`, `core/` ni un activo que la app copia); si no, corre y se lee con la lista del §84.3. Las Subidas 3 a 5
+de la tabla ya no fijan qué lleva cada subida: dicen qué puerta se lee en la primera subida que lleve cada tarea
+(FP-1 a FP-7 y 15–18: la de la fila 3; 19–24, 21b y 23b: la de la fila 4; 25: la de la fila 5).
 
 | Subida | Contenido | Matriz | Puerta |
 |---|---|---|---|
@@ -3931,6 +3989,8 @@ anterior: una fila que llega a menos comprobaciones, o 34/35 sin el pase real de
   subidas, T25 Paso 1; §88.1 → T0e, FP-R Paso 4, FP-6 Paso 5, Plan de subidas; §88.2 → Restricciones globales; §88.4 →
   FP-7, FP-6 Paso 5; revisión de la Tarea 9 (coordinador) → T9 (contraseña wifi en toda la salida; campos repetidos),
   T10 y T20 (`fields` como listas).
+- **Dictamen §90 (enmienda 72):** §90.1, §90.2, §90.3 y §90.4 → orden; §90.4 (1) y §90.5 → Plan de subidas; ninguna
+  tarea cambia de contenido.
 - **Tipos (enmienda 71):** `IssueCode::WifiPasswordHoldsAddress` (T9, §89.3) en T10, T19, T20, T22; `classify_qr` con
   `psl` (T9) en T10; `LiveQrResult`/`LiveQrScan`/`LIVE_QR_MAX_BYTES`/`liveQrResultOf` (T21b) en T22;
   `ScanCaptureActivity` y sus `RESULT_*` (T21b) en T22 (prueba), T23 (prueba), T24; `processNameCheck` (T21b) en
