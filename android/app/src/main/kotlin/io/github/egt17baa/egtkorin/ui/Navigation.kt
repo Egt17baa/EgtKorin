@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.scan.LiveQrScan
 import io.github.egt17baa.egtkorin.ui.allow.AllowListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppDetailViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
+import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesViewModel
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
@@ -29,7 +31,8 @@ import java.util.Base64
  * The app's screens. [Apps] is the app list (the Apps tab is a tab of [Home]); [AppDetail] needs a package. [Files] is
  * the file results (the Files tab is a tab of [Home]); [FileDetail] needs a path ([FileDetailArg]); [Quarantine] may
  * name the held file an alert asked for ([QuarantineArg]). [PickedResult] is the one-off result of «Analizar archivo»
- * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty.
+ * (spec Plan 5b §5.8): held by its view model only, so after a process death it opens empty. [Check] is «Comprobar
+ * enlace, mensaje o QR» (Plan 5c Task 22), in memory only too.
  */
 enum class Route {
     Home,
@@ -44,6 +47,7 @@ enum class Route {
     FileDetail,
     Quarantine,
     PickedResult,
+    Check,
 }
 
 /**
@@ -194,4 +198,7 @@ class ScreenModels(
     val fileDetail: () -> FileDetailViewModel = { error("no file details screen") },
     val quarantine: () -> QuarantineViewModel = { error("no quarantine screen") },
     val picked: () -> PickedResultViewModel = { error("no picked result screen") },
+    val check: () -> CheckViewModel = { error("no check screen") },
+    /** The live camera scan (Plan 5c Task 21b), started only by the check screen's «Escanear QR». */
+    val liveQrScan: () -> LiveQrScan = { error("no live scan") },
 )

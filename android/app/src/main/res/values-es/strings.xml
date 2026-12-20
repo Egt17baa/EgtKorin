@@ -703,4 +703,6 @@
     <string name="check_qr_unavailable">Ahora no se puede leer el QR. Inténtalo en un momento.</string>
     <string name="check_qr_busy">No se ha podido leer el QR ahora porque EgtKorin está analizando un archivo. Inténtalo en un momento.</string>
     <string name="check_qr_photo_tips">Para que se lea mejor: usa una captura de pantalla si puedes; si es una foto, que el código salga entero, recto, enfocado y con buena luz, sin reflejos.</string>
+    <!-- Plan 5c Task 22 (amendment 66, §94.1): the line under every result heading with the note no_list:malware, as counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
+    <string name="shield_detail_no_list">Sin lista disponible: %1$s</string>
 </resources>

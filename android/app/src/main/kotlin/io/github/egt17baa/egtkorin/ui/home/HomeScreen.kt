@@ -197,6 +197,8 @@ private fun HomeContent(
         filesBusy = state.filesBusy,
         onToggle = actions.onModule,
     )
+    // Plan 5c Task 22: beside the Antiphishing module (a switch), the checker is a screen of its own.
+    LinkCard(stringResource(R.string.check_title)) { actions.onOpen(Route.Check) }
 }
 
 private fun filesTab(state: HomeState): FilesTabState {

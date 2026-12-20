@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.ui.check
+
+import android.net.Uri
+import io.github.egt17baa.egtkorin.check.CheckLevel
+import io.github.egt17baa.egtkorin.check.CheckResult
+import io.github.egt17baa.egtkorin.check.CheckSignal
+import io.github.egt17baa.egtkorin.check.QrRead
+import io.github.egt17baa.egtkorin.check.Refusal
+import io.github.egt17baa.egtkorin.check.Severity
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.scan.LiveQrResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** The check screen's view model (Plan 5c Task 22): what each input gives, and what it never gives. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class CheckViewModelTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val fakes = CheckFakes()
+
+    @Test
+    fun check_text_shows_the_result_and_keeps_only_memory() {
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        val vm = fakes.vm()
+
+        vm.setText("mira https://ejemplo.test/a")
+        vm.checkText(vm.state.value.text)
+
+        assertEquals(listOf("text:mira https://ejemplo.test/a"), fakes.calls)
+        val view = vm.state.value.view as CheckView.Result
+        assertEquals(CheckLevel.NO_MATCH, view.outcome.level)
+        assertNull(view.content)
+    }
+
+    @Test
+    fun refusal_is_shown_as_a_refusal_never_a_result() {
+        fakes.textResult = CheckResult.Refused(Refusal.TOO_LONG)
+        val vm = fakes.vm()
+
+        vm.checkText("x")
+
+        assertEquals(CheckView.Refused(Refusal.TOO_LONG), vm.state.value.view)
+    }
+
+    @Test
+    fun live_text_goes_to_check_qr_like_image_text() {
+        val payload = "  https://ejemplo.test/a?b=\u202Ec  "
+        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.CAUTION), null)
+        fakes.read = QrRead.Text(payload)
+        val live = fakes.vm()
+        val image = fakes.vm()
+
+        live.onLiveScan(LiveQrResult.Text(payload))
+        image.checkImage(Uri.parse("content://media/picked/1"))
+
+        assertEquals(listOf("qr:$payload", "read:content://media/picked/1", "qr:$payload"), fakes.calls)
+        assertEquals(image.state.value, live.state.value)
+        assertEquals(payload, (live.state.value.view as CheckView.Result).content)
+    }
+
+    @Test
+    fun every_non_text_live_result_is_not_read_never_a_result() {
+        val results =
+            listOf(
+                LiveQrResult.Cancelled,
+                LiveQrResult.NoPermission,
+                LiveQrResult.NoCamera,
+                LiveQrResult.CameraError,
+                LiveQrResult.TooLarge,
+            )
+        for (result in results) {
+            val vm = fakes.vm()
+            fakes.qrResult = CheckResult.Done(outcome(CheckLevel.DANGER), null)
+            vm.checkText("x") // an earlier result is not left on the screen
+            vm.onLiveScan(result)
+
+            assertEquals(result.toString(), CheckView.LiveNotRead(result), vm.state.value.view)
+        }
+        assertTrue(fakes.calls.toString(), fakes.calls.none { it.startsWith("qr:") })
+    }
+
+    @Test
+    fun image_that_is_not_read_says_so_never_a_result() {
+        for (read in listOf(QrRead.NoCode, QrRead.Several(2), QrRead.Unreadable, QrRead.TooLarge, QrRead.Busy)) {
+            fakes.read = read
+            val vm = fakes.vm()
+
+            vm.checkImage(Uri.parse("content://media/picked/1"))
+
+            assertEquals(CheckView.ImageNotRead(read), vm.state.value.view)
+        }
+        assertTrue(fakes.calls.none { it.startsWith("qr:") })
+    }
+
+    @Test
+    fun denied_camera_falls_back_and_remembers_not_to_ask() {
+        val vm = fakes.vm()
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        vm.checkText("x")
+
+        vm.onCameraPermission(granted = false, askAgainAllowed = true)
+        assertEquals(CheckView.CameraDenied, vm.state.value.view)
+        assertTrue(vm.state.value.cameraAskAgain)
+
+        vm.onCameraPermission(granted = false, askAgainAllowed = false)
+        assertFalse(vm.state.value.cameraAskAgain)
+
+        vm.onCameraPermission(granted = true, askAgainAllowed = true)
+        assertNull(vm.state.value.view)
+        assertTrue(vm.state.value.cameraAskAgain)
+    }
+
+    @Test
+    fun danger_sources_come_from_the_generation_the_check_used() {
+        val checked = lists(tmp.newFolder("g1"), 1_000L)
+        val other = lists(tmp.newFolder("g2"), 2_000L)
+        val danger = outcome(CheckLevel.DANGER, signals = listOf(CheckSignal("list_phishing", Severity.DANGER, "")))
+        fakes.textResult = CheckResult.Done(danger, checked)
+
+        fakes.installed = checked
+        val same = fakes.vm().also { it.checkText("x") }
+        fakes.installed = other
+        val newer = fakes.vm().also { it.checkText("x") }
+        fakes.installed = null
+        val none = fakes.vm().also { it.checkText("x") }
+
+        assertEquals(ListSources(mapOf("phishing" to listOf("CERT Polska")), 1_000L), sources(same))
+        // Another generation installed since, or none: the form without sources, with the check's own date.
+        assertEquals(ListSources(emptyMap(), 1_000L), sources(newer))
+        assertEquals(ListSources(emptyMap(), 1_000L), sources(none))
+    }
+
+    @Test
+    fun copy_clean_copies_only_a_link_that_shows_the_button() {
+        val copied = mutableListOf<String>()
+        val clean = link(cleanStatus = "cleaned", cleanUrl = "https://ejemplo.test/a", removed = listOf("utm_source"))
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(clean)), null)
+        val vm = fakes.vm(copy = { copied += it })
+        vm.checkText("x")
+
+        vm.copyClean(clean)
+        assertEquals(listOf("https://ejemplo.test/a"), copied)
+        assertTrue(vm.state.value.copied)
+
+        val danger = clean.copy(level = CheckLevel.DANGER)
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER, links = listOf(danger)), null)
+        vm.checkText("y")
+        vm.copyClean(danger)
+        assertEquals(1, copied.size)
+        assertFalse(vm.state.value.copied)
+    }
+
+    @Test
+    fun a_late_result_of_an_earlier_check_changes_nothing() {
+        val first = CompletableDeferred<CheckResult>()
+        val vm =
+            CheckViewModel(
+                checkTextCall = { if (it == "a") first.await() else CheckResult.Refused(Refusal.FAILED) },
+                checkQrCall = { error("no qr") },
+                readQr = { error("no image") },
+                dispatcher = Dispatchers.Unconfined,
+                io = Dispatchers.Unconfined,
+            )
+
+        vm.checkText("a")
+        assertTrue(vm.state.value.busy)
+        vm.checkText("b")
+        first.complete(CheckResult.Done(outcome(CheckLevel.NO_MATCH), null))
+
+        assertEquals(CheckView.Refused(Refusal.FAILED), vm.state.value.view)
+        assertFalse(vm.state.value.busy)
+    }
+
+    @Test
+    fun state_is_not_saved() {
+        // No SavedStateHandle: a new view model (the one after a process death) starts empty.
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        fakes.vm().apply {
+            setText("https://ejemplo.test")
+            checkText("https://ejemplo.test")
+        }
+
+        assertEquals(CheckUiState(), fakes.vm().state.value)
+        val sources = File("src/main/kotlin/io/github/egt17baa/egtkorin/ui/check")
+        val text = sources.listFiles().orEmpty().joinToString("\n") { it.readText() }
+        assertTrue(text.isNotEmpty())
+        for (word in listOf("SavedStateHandle", "rememberSaveable", "safeLog(", "Log.")) {
+            assertFalse("ui/check uses $word", word in text)
+        }
+    }
+
+    private fun sources(vm: CheckViewModel): ListSources = (vm.state.value.view as CheckView.Result).sources
+
+    /** A generation in [dir] whose signed manifest names CERT Polska as the source of its phishing list. */
+    private fun lists(
+        dir: File,
+        at: Long,
+    ): ActiveLists {
+        val phishing = File(dir, "phishing.kfl").apply { writeText("x") }
+        File(dir, "manifest.json").writeText(
+            """{"lists":[{"kind":"phishing","file":"phishing.kfl","sources":[{"name":"CERT Polska"}]}]}""",
+        )
+        return ActiveLists(at, mapOf("phishing" to phishing))
+    }
+}
+
+/** The view model's doubles: every call recorded, in order. */
+internal class CheckFakes {
+    val calls = mutableListOf<String>()
+    var textResult: CheckResult = CheckResult.Refused(Refusal.FAILED)
+    var qrResult: CheckResult = CheckResult.Refused(Refusal.FAILED)
+    var read: QrRead = QrRead.NoCode
+    var installed: ActiveLists? = null
+
+    fun vm(copy: (String) -> Unit = {}): CheckViewModel =
+        CheckViewModel(
+            checkTextCall = {
+                calls += "text:$it"
+                textResult
+            },
+            checkQrCall = {
+                calls += "qr:$it"
+                qrResult
+            },
+            readQr = {
+                calls += "read:$it"
+                read
+            },
+            installed = { installed },
+            copy = copy,
+            dispatcher = Dispatchers.Unconfined,
+            io = Dispatchers.Unconfined,
+        )
+}

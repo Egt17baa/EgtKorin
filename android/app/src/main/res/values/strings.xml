@@ -697,4 +697,6 @@
     <string name="check_qr_unavailable">The QR code cannot be read right now. Try again in a moment.</string>
     <string name="check_qr_busy">The QR code could not be read now because EgtKorin is analysing a file. Try again in a moment.</string>
     <string name="check_qr_photo_tips">To read it better: use a screenshot if you can; if it is a photo, make sure the code is whole, straight, in focus and well lit, without reflections.</string>
+    <!-- Plan 5c Task 22 (amendment 66, §94.1): the line under every result heading with the note no_list:malware, as counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
+    <string name="shield_detail_no_list">No list available: %1$s</string>
 </resources>

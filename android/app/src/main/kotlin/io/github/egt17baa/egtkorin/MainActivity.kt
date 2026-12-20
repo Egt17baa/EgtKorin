@@ -26,6 +26,8 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
 import io.github.egt17baa.egtkorin.lists.hashSources
+import io.github.egt17baa.egtkorin.scan.LiveQrScan
+import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
 import io.github.egt17baa.egtkorin.ui.SystemIntents
@@ -37,6 +39,8 @@ import io.github.egt17baa.egtkorin.ui.apps.AppListViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppScanAccess
 import io.github.egt17baa.egtkorin.ui.apps.AppScanSettingsViewModel
 import io.github.egt17baa.egtkorin.ui.apps.AppsSources
+import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
+import io.github.egt17baa.egtkorin.ui.check.clipboardCopier
 import io.github.egt17baa.egtkorin.ui.files.FileDetailSources
 import io.github.egt17baa.egtkorin.ui.files.FileDetailViewModel
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
@@ -166,6 +170,19 @@ class MainActivity :
             }
         }, graph::knownMatchSources)
     }
+
+    /** The live camera scan (Plan 5c Task 21b): one implementation, started only by «Escanear QR». */
+    private val liveQrScan: LiveQrScan = ZxingLiveQrScan()
+
+    /** «Comprobar enlace, mensaje o QR» (Plan 5c Task 22): its state lives only in this view model, in memory. */
+    private val check by viewModels<CheckViewModel> {
+        CheckViewModel.factory(
+            checker = { graph.linkChecker },
+            qr = { graph.qrReader },
+            installed = graph.listsStore::active,
+            copy = clipboardCopier(applicationContext),
+        )
+    }
     private val switchMemory by viewModels<SwitchMemory>()
 
     /** Every system screen goes through here: resolved to a system app off the main thread (CRY-017). */
@@ -233,6 +250,8 @@ class MainActivity :
                 fileDetail = { fileDetail },
                 quarantine = { quarantine },
                 picked = { picked },
+                check = { check },
+                liveQrScan = { liveQrScan },
             )
         setContent {
             AppContent(

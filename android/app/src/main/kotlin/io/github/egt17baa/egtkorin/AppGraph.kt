@@ -14,7 +14,6 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
-import io.github.egt17baa.egtkorin.analyzer.Analyzer
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
 import io.github.egt17baa.egtkorin.apps.AlertSweeper
@@ -42,6 +41,8 @@ import io.github.egt17baa.egtkorin.apps.sweepsOnPermissionRead
 import io.github.egt17baa.egtkorin.apps.untrustWithoutAlert
 import io.github.egt17baa.egtkorin.check.ApkCheckerAssets
 import io.github.egt17baa.egtkorin.check.LinkChecker
+import io.github.egt17baa.egtkorin.check.QrReader
+import io.github.egt17baa.egtkorin.check.ownProviderCheck
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -342,7 +343,15 @@ class AppGraph(
      * The isolated analyzer (Plan 5b, `FileAnalyzerService` in `:analyzer`): the process's only client, so that calls
      * are one at a time and its binding is one. Bound on the first call; the queues call `release()` when idle.
      */
-    val analyzer: Analyzer by lazy { AnalyzerClient(ServiceAnalyzerBinder(appContext)) }
+    val analyzer: AnalyzerClient by lazy { AnalyzerClient(ServiceAnalyzerBinder(appContext)) }
+
+    /**
+     * Reads the QR of a picked or shared image (Plan 5c Task 21): opened through [providerGate], decoded only in the
+     * isolated [analyzer], never in the app.
+     */
+    val qrReader: QrReader by lazy {
+        QrReader(analyzer, appContext.contentResolver, providerGate, ownProviderCheck(appContext))
+    }
 
     /**
      * The process's only file scan engine (Plan 5b Task 14): its own scan context, with the active `hashes` list if
