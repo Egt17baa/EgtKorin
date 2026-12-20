@@ -13,12 +13,20 @@ fn psl() -> PublicSuffixes {
     PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
 }
 
+/// `extract` with the test PSL. Every text a test passes through here is also checked against the
+/// reference extractor (see `assert_hosts_covered`).
 fn run(text: &str) -> Extracted {
-    extract(text, Some(&psl()), &CheckLimits::default())
+    let psl = psl();
+    let got = extract(text, Some(&psl), &CheckLimits::default());
+    assert_hosts_covered(text, Some(&psl), &got);
+    got
 }
 
+/// `extract` without a PSL, checked against the reference extractor too.
 fn run_without_psl(text: &str) -> Extracted {
-    extract(text, None, &CheckLimits::default())
+    let got = extract(text, None, &CheckLimits::default());
+    assert_hosts_covered(text, None, &got);
+    got
 }
 
 fn item(text: &str, source: ItemSource) -> RawItem {
@@ -38,6 +46,15 @@ fn domain(text: &str) -> RawItem {
 
 fn email(text: &str) -> RawItem {
     item(text, ItemSource::Email)
+}
+
+/// The link items of `got`, in order.
+fn links_of(got: &Extracted) -> Vec<RawItem> {
+    got.items
+        .iter()
+        .filter(|it| it.source == ItemSource::Link)
+        .cloned()
+        .collect()
 }
 
 fn host_of(link: &str) -> String {
@@ -103,9 +120,14 @@ fn markdown_bracket_before_userinfo_keeps_the_real_host() {
         "[https://paypal.com](@evil.example/login",
     ] {
         for got in [run(text), run_without_psl(text)] {
+            // The link as written first, then its leading name (a reader that knows no userinfo
+            // stops there); with a PSL, what follows the name is searched for bare domains too.
             assert_eq!(
-                got.items,
-                vec![link("https://paypal.com](@evil.example/login")],
+                links_of(&got),
+                vec![
+                    link("https://paypal.com](@evil.example/login"),
+                    link("https://paypal.com")
+                ],
                 "{text}"
             );
             assert_eq!(host_of(&got.items[0].text), "evil.example", "{text}");
@@ -130,11 +152,12 @@ fn end_character_before_userinfo_at_keeps_the_host_after_it() {
         ("www.paypal.com\"@evil.example/x", "http://www.paypal.com"),
     ] {
         for got in [run(text), run_without_psl(text)] {
-            assert_eq!(got.items.len(), 2, "{text}: {:?}", got.items);
-            assert_eq!(got.items[0], link(first), "{text}");
-            assert_eq!(got.items[1].source, ItemSource::Link, "{text}");
-            assert_eq!(host_of(&got.items[1].text), "evil.example", "{text}");
-            assert!(got.items[1].text.ends_with("evil.example/x"), "{text}");
+            // (With a PSL, the text after the cut is searched for bare domains as well.)
+            let got = links_of(&got);
+            assert_eq!(got.len(), 2, "{text}: {got:?}");
+            assert_eq!(got[0], link(first), "{text}");
+            assert_eq!(host_of(&got[1].text), "evil.example", "{text}");
+            assert!(got[1].text.ends_with("evil.example/x"), "{text}");
         }
     }
     // After the authority (a path), the `@` is not userinfo.
@@ -229,7 +252,7 @@ fn chained_cuts_before_at_keep_the_last_host() {
         ),
     ] {
         for got in [run(text), run_without_psl(text)] {
-            assert_eq!(got.items, vec![link(first), link(last)], "{text}");
+            assert_eq!(links_of(&got), vec![link(first), link(last)], "{text}");
             assert_eq!(host_of(last), "evil.example");
         }
     }
@@ -760,6 +783,25 @@ fn text_of_64_kib_runs_under_200_ms() {
         format!("{}@x", "https:a」".repeat(limits.text_bytes / 12)),
         "https:a」@".repeat(limits.text_bytes / 12),
         format!("https://a{}", "」@".repeat(limits.text_bytes / 7)),
+        // Links that start inside the host part of a link (the scan goes on after a leading name).
+        "https://a,".repeat(limits.text_bytes / 10),
+        "http:a,".repeat(limits.text_bytes / 7),
+        "www.a,".repeat(limits.text_bytes / 6),
+        "https://a@".repeat(limits.text_bytes / 10),
+        "https://a,@x/".repeat(limits.text_bytes / 13),
+        "https://a.b,@x.y".repeat(limits.text_bytes / 16),
+        "http:a.b;".repeat(limits.text_bytes / 9),
+        "https://a:".repeat(limits.text_bytes / 10),
+        "https://a,中".repeat(limits.text_bytes / 13),
+        "https://a,b中@c".repeat(limits.text_bytes / 16),
+        format!(
+            "{}@{}",
+            "http:a,".repeat(n / 2),
+            "b".repeat(limits.text_bytes / 2)
+        ),
+        format!("{}\"@x", "https://a,".repeat(limits.text_bytes / 10 - 1)),
+        "https://a\"\n".repeat(limits.text_bytes / 11) + "x@y.z",
+        "a..b@".repeat(limits.text_bytes / 5),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);
@@ -805,4 +847,1002 @@ fn check_extract_fuzz_seed_covers_every_source() {
         ]
     );
     assert_eq!(got.more, 0);
+}
+
+/// R4-1: the host after the last `@` of a cut host part is an extra item; the scan goes on at
+/// the end of the cut link, so every link, domain and e-mail between the cut and that `@` is
+/// still an item, with or without a PSL.
+#[test]
+fn items_between_a_cut_link_and_a_later_at_are_kept() {
+    for (text, between) in [
+        (
+            "Pulsa \"https://banco.example\"\nwww.evil.example\ninfo@x.example",
+            "www.evil.example",
+        ),
+        (
+            "<https://banco.example>,www.evil.example,a@b.example",
+            "www.evil.example",
+        ),
+        (
+            "访问https://paypal.com，或点击www.evil.example，联系a@b.example",
+            "www.evil.example",
+        ),
+        (
+            "https://banco.example\"\nhttps://evil.example\na@b.example",
+            "evil.example",
+        ),
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert!(has_link_host(&got, between), "{text}: {:?}", got.items);
+            assert_eq!(got.more, 0, "{text}");
+        }
+    }
+    // The e-mail between the cut and the last `@` is an item too.
+    let text = "\"https://banco.example\"\nsoporte@evil.example\ninfo@x.example";
+    for got in [run(text), run_without_psl(text)] {
+        assert!(
+            got.items.contains(&email("evil.example")),
+            "{:?}",
+            got.items
+        );
+        assert!(got.items.contains(&email("x.example")), "{:?}", got.items);
+    }
+    // A bare domain between them is found with a PSL (bare domains need one).
+    let text = "https://paypal.com」evil.example，客服a@b.example";
+    let got = run(text);
+    assert!(
+        got.items.contains(&domain("evil.example")),
+        "{:?}",
+        got.items
+    );
+    assert!(got.items.contains(&email("b.example")), "{:?}", got.items);
+    assert!(!run_without_psl(text).bare_domains_searched);
+    // A dangerous scheme between them is an item.
+    let text = "https://a.example\",javascript:alert(1),a@b.example";
+    for got in [run(text), run_without_psl(text)] {
+        assert!(
+            got.items
+                .iter()
+                .any(|it| it.source == ItemSource::Link && it.text.starts_with("javascript:")),
+            "{:?}",
+            got.items
+        );
+    }
+    // The host after the last `@` is still an item (the browser's reading of the whole text).
+    let got = run_without_psl("https://paypal.com\"x,www.evil.example,@real.example/");
+    assert!(has_link_host(&got, "www.evil.example"), "{:?}", got.items);
+    assert!(has_link_host(&got, "real.example"), "{:?}", got.items);
+}
+
+/// The extra item for the host after the last `@` is written `http://` or `https://` whatever the
+/// letter case and slashes of the cut link, so one `@` gives at most two such items.
+#[test]
+fn host_after_the_last_at_has_a_plain_scheme() {
+    let got =
+        run_without_psl("HtTpS:\\\\paypal.com\"@evil.example/x hTTp:/paypal.com\"@evil.example/x");
+    assert!(
+        got.items.contains(&link("https://evil.example/x")),
+        "{:?}",
+        got.items
+    );
+    assert!(
+        got.items.contains(&link("http://evil.example/x")),
+        "{:?}",
+        got.items
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Differential test: a naive reference extractor against `extract`.
+//
+// The reference shares no code with `extract` and keeps no scan state beyond «this link was read
+// up to here». It reads the text as pieces between white space, the end characters, Chinese and
+// Japanese letters and punctuation, and collects every host it can see: after a link prefix,
+// after the last `@` of a host part (in the cut reading, the uncut reading and the reading on to
+// the end of the host part), after `www.`, after an e-mail's `@`, and bare `label.label`.
+//
+// It is conservative: it finds a subset of the hosts of a text. It gives up on a candidate
+// that touches a character it does not model (a letter outside ASCII, Chinese, Japanese, Korean
+// and Thai, a combining mark, `_`, `%`), on a bare name right before `@` (a local part), and on
+// a name whose last dot is followed by a Chinese or Japanese letter (the start of a longer
+// name). What is inside a link after its host part is the link's own text, never a candidate.
+//
+// The property (`assert_hosts_covered`): every host the reference finds is
+//   (a) the host of an item, a suffix of one at a label boundary, or a name with the same
+//       registrable domain as one under the PSL; or
+//   (b) excused because `more > 0` (the result says it is incomplete); or
+//   (c) a bare name (or an e-mail domain without a known suffix) that the rules only search with
+//       a PSL, when `bare_domains_searched == false` or its suffix is not known; or
+//   (d) part of the text of a link item that has no host to analyse (a dangerous scheme, or a
+//       link `parse_url` refuses), which the caller reports as dangerous or as not checkable,
+//       never as clean.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Class {
+    /// Unicode white space.
+    Space,
+    /// One of the brief's end characters `<>"'«»“”`.
+    End,
+    /// An ASCII letter or digit, or `-`.
+    Host,
+    /// `.` or `．`.
+    Dot,
+    /// `。` or `｡`.
+    Stop,
+    At,
+    /// Any other ASCII character.
+    Punct,
+    /// A Chinese, Japanese, Korean or Thai letter.
+    CjkLetter,
+    /// Chinese and Japanese punctuation.
+    CjkPunct,
+    /// A character the reference does not model.
+    Opaque,
+}
+
+fn class(c: char) -> Class {
+    match c {
+        _ if c.is_whitespace() => Class::Space,
+        '<' | '>' | '"' | '\'' | '«' | '»' | '“' | '”' => Class::End,
+        '.' | '．' => Class::Dot,
+        '。' | '｡' => Class::Stop,
+        '@' => Class::At,
+        '_' | '%' => Class::Opaque,
+        _ if c.is_ascii_alphanumeric() || c == '-' => Class::Host,
+        _ if c.is_ascii() => Class::Punct,
+        '\u{0E01}'..='\u{0E30}'
+        | '々'..='〇'
+        | '\u{3041}'..='\u{3096}'
+        | '\u{30A1}'..='\u{30FA}'
+        | '\u{3400}'..='\u{4DBF}'
+        | '\u{4E00}'..='\u{9FFF}'
+        | '\u{AC00}'..='\u{D7A3}' => Class::CjkLetter,
+        '、'
+        | '〈'..='】'
+        | '〔'..='〟'
+        | '！'..='－'
+        | '／'
+        | '：'..='＠'
+        | '［'..='｀'
+        | '｛'..='～'
+        | '｢'..='･' => Class::CjkPunct,
+        _ => Class::Opaque,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RefKind {
+    /// The host of a link in one of its readings: an item with or without a PSL.
+    Link,
+    /// The domain of an e-mail: an item without a PSL, and with one if its suffix is known.
+    Email,
+    /// A bare name: only searched with a PSL, an item if its suffix is known.
+    Bare,
+    /// A dangerous scheme (`javascript:` and the like), lower case.
+    Scheme,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct RefHost {
+    /// Lower case, with `。．｡` written as `.` and no outer dots.
+    name: String,
+    kind: RefKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefPrefix {
+    Http,
+    Www,
+    Word(&'static str),
+}
+
+const REF_WORDS: [&str; 4] = ["javascript:", "data:", "intent:", "file:"];
+
+fn ref_starts_with(t: &[char], at: usize, word: &str) -> bool {
+    (at..)
+        .zip(word.chars())
+        .all(|(k, w)| t.get(k).is_some_and(|c| c.eq_ignore_ascii_case(&w)))
+}
+
+/// The link prefix at `t[at..]` and its length in characters.
+fn ref_prefix(t: &[char], at: usize) -> Option<(RefPrefix, usize)> {
+    let prev = at.checked_sub(1).and_then(|p| t.get(p)).copied();
+    let boundary = prev.is_none_or(|p| match class(p) {
+        Class::Host | Class::Dot => false,
+        Class::Opaque => !(p.is_alphanumeric() || p == '_'),
+        _ => true,
+    });
+    for scheme in ["https:", "http:"] {
+        if ref_starts_with(t, at, scheme) {
+            let after = at + scheme.len();
+            let slashes = t
+                .get(after..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|&&c| c == '/' || c == '\\')
+                .count();
+            if slashes > 0 || boundary {
+                return Some((RefPrefix::Http, scheme.len() + slashes));
+            }
+            return None;
+        }
+    }
+    if !boundary {
+        return None;
+    }
+    if ref_starts_with(t, at, "www.") {
+        return Some((RefPrefix::Www, 4));
+    }
+    REF_WORDS
+        .iter()
+        .find(|w| ref_starts_with(t, at, w))
+        .map(|w| (RefPrefix::Word(w), w.len()))
+}
+
+/// Where the link that starts at `t[start..]` ends: at white space, an end character, Chinese or
+/// Japanese punctuation, or `](` before a link. With `cut`, also at a Chinese or Japanese letter
+/// right after an ASCII letter, digit or `-` (or `。` after one).
+fn ref_link_end(t: &[char], start: usize, cut: bool) -> usize {
+    let mut spaced = false;
+    for k in start..t.len() {
+        let c = t[k];
+        let kind = class(c);
+        let markdown = c == ']' && t.get(k + 1) == Some(&'(') && ref_prefix_after_paren(t, k + 2);
+        if matches!(kind, Class::Space | Class::End | Class::CjkPunct) || markdown {
+            return k;
+        }
+        if cut && spaced && kind == Class::CjkLetter {
+            return k;
+        }
+        if kind != Class::Stop {
+            spaced =
+                kind == Class::Host || (kind == Class::Opaque && (c.is_alphanumeric() || c == '_'));
+        }
+    }
+    t.len()
+}
+
+/// `http:` or `https:` and a slash start at `t[at..]`.
+fn ref_http_with_slash(t: &[char], at: usize) -> bool {
+    ["https:", "http:"].iter().any(|scheme| {
+        ref_starts_with(t, at, scheme)
+            && t.get(at + scheme.len())
+                .is_some_and(|&c| c == '/' || c == '\\')
+    })
+}
+
+/// A character the reference does not model, which may be part of a name.
+fn is_opaque_label(c: char) -> bool {
+    class(c) == Class::Opaque && (c.is_alphanumeric() || c == '_')
+}
+
+fn ref_prefix_after_paren(t: &[char], at: usize) -> bool {
+    // After `(` every prefix is at a boundary.
+    ref_prefix(t, at).is_some()
+}
+
+fn is_separator(c: char) -> bool {
+    matches!(c, '/' | '?' | '#' | '\\')
+}
+
+/// The host in `t[from..to]` (a host part): after its last `@`, the leading run of name
+/// characters. `None` if there is none, or the run touches a character the reference does not
+/// model.
+fn ref_host_in(t: &[char], from: usize, to: usize, cut_reading: bool) -> Option<String> {
+    let part = t.get(from..to)?;
+    let start = part.iter().rposition(|&c| c == '@').map_or(0, |p| p + 1);
+    // (The leading name of a cut link goes up to an `http://` inside it, which starts a link of
+    // its own; after an `@` a browser's host does not stop there.)
+    let leading_name = cut_reading && start == 0;
+    let run: Vec<char> = (from + start..to)
+        .take_while(|&k| {
+            matches!(
+                class(t[k]),
+                Class::Host | Class::Dot | Class::Stop | Class::CjkLetter
+            ) && !(leading_name && ref_http_with_slash(t, k))
+        })
+        .map(|k| t[k])
+        .collect();
+    let next = t.get(from + start + run.len()).copied();
+    if next.is_some_and(|c| class(c) == Class::Opaque) {
+        return None;
+    }
+    ref_name(&run)
+}
+
+/// A run of name characters as a name: lower case, dots as `.`, no outer dots. `None` without an
+/// inner dot or with two dots in a row.
+fn ref_name(run: &[char]) -> Option<String> {
+    let name: String = run
+        .iter()
+        .map(|&c| match class(c) {
+            Class::Dot | Class::Stop => '.',
+            _ => c.to_ascii_lowercase(),
+        })
+        .collect();
+    let name = name.trim_matches('.');
+    (name.contains('.') && !name.contains("..")).then(|| name.to_string())
+}
+
+/// The hosts and dangerous schemes the reference sees in `text`.
+fn reference_hosts(text: &str) -> Vec<RefHost> {
+    let t: Vec<char> = text.chars().collect();
+    let mut out: Vec<RefHost> = Vec::new();
+    let mut push = |name: Option<String>, kind: RefKind| {
+        if let Some(name) = name {
+            let host = RefHost { name, kind };
+            if !out.contains(&host) {
+                out.push(host);
+            }
+        }
+    };
+    let mut i = 0usize;
+    while i < t.len() {
+        if let Some((prefix, len)) = ref_prefix(&t, i) {
+            let body = i + len;
+            // The host of a `www.` link starts at its `www.`.
+            let host_from = if prefix == RefPrefix::Www { i } else { body };
+            let mut end = ref_link_end(&t, i, true);
+            if let RefPrefix::Word(word) = prefix {
+                if end == body && t.get(end).is_some_and(|&c| class(c) == Class::End) {
+                    // `javascript:'';…` runs to the next white space.
+                    end = (end..t.len())
+                        .find(|&k| class(t[k]) == Class::Space)
+                        .unwrap_or(t.len());
+                }
+                // With nothing after the scheme there is no item (`data: 5 GB`).
+                if (body..end).any(|k| !matches!(t[k], '.' | ',' | ';' | ':' | '!' | '?')) {
+                    push(Some(word.to_string()), RefKind::Scheme);
+                }
+                i = end.max(body);
+                continue;
+            }
+            let separator = |to: usize| (body..to).find(|&k| is_separator(t[k])).unwrap_or(to);
+            // The cut reading: what a message app makes a link of.
+            let host_end = separator(end);
+            push(ref_host_in(&t, host_from, host_end, true), RefKind::Link);
+            // The leading name of the host part. When something other than a port follows it
+            // inside the host part (`www.evil.example,a@b.example`), it is a host for a reader
+            // that stops there, and what follows it is read again as text.
+            let mut name_end = host_from;
+            while name_end < host_end
+                && (matches!(
+                    class(t[name_end]),
+                    Class::Host | Class::Dot | Class::Stop | Class::CjkLetter
+                ) || is_opaque_label(t[name_end]))
+                && !ref_http_with_slash(&t, name_end)
+            {
+                name_end += 1;
+            }
+            let plain_host = name_end == host_end
+                || (t[name_end] == ':'
+                    && t[name_end + 1..host_end].iter().all(char::is_ascii_digit));
+            if !plain_host
+                && !t[host_from..=name_end]
+                    .iter()
+                    .any(|&c| class(c) == Class::Opaque)
+            {
+                push(ref_name(&t[host_from..name_end]), RefKind::Link);
+            }
+            if host_end == end {
+                // The link was cut inside its host part. The uncut reading goes through Chinese
+                // and Japanese letters.
+                let uncut_end = ref_link_end(&t, i, false);
+                let uncut_host_end = separator(uncut_end);
+                push(
+                    ref_host_in(&t, host_from, uncut_host_end, false),
+                    RefKind::Link,
+                );
+                if uncut_host_end == uncut_end {
+                    // A browser given the whole text reads on to the end of the host part and
+                    // opens the host after its last `@`.
+                    let stop = (uncut_end..t.len())
+                        .find(|&k| {
+                            is_separator(t[k])
+                                || (class(t[k]) == Class::Space
+                                    && !matches!(t[k], '\t' | '\n' | '\r'))
+                        })
+                        .unwrap_or(t.len());
+                    if let Some(at) = (uncut_end..stop).rev().find(|&k| t[k] == '@') {
+                        let host_end = ref_link_end(&t, at + 1, false);
+                        let host_end = (at + 1..host_end)
+                            .find(|&k| is_separator(t[k]))
+                            .unwrap_or(host_end);
+                        push(ref_host_in(&t, at + 1, host_end, false), RefKind::Link);
+                    }
+                }
+            }
+            i = if plain_host { end } else { name_end }.max(body);
+            continue;
+        }
+        if class(t[i]) != Class::Host {
+            i += 1;
+            continue;
+        }
+        // A run of name characters outside a link; an `http://` inside it starts a link.
+        let mut j = i;
+        while j < t.len()
+            && matches!(class(t[j]), Class::Host | Class::Dot | Class::Stop)
+            && !(j > i && ref_http_with_slash(&t, j))
+        {
+            j += 1;
+        }
+        if j == i {
+            // A link prefix the boundary rule refused: not modelled.
+            i += 1;
+            continue;
+        }
+        let before = i.checked_sub(1).map(|p| t[p]);
+        let after = t.get(j).copied();
+        let opaque = |c: Option<char>| c.is_some_and(|c| class(c) == Class::Opaque);
+        let local_part = after == Some('@');
+        let email = before == Some('@')
+            && class(t[i]) == Class::Host
+            && i.checked_sub(2)
+                .is_some_and(|p| t[p].is_ascii_alphanumeric());
+        if !opaque(before) && !opaque(after) && !local_part {
+            let run: String = t[i..j]
+                .iter()
+                .map(|&c| match class(c) {
+                    Class::Dot | Class::Stop => '.',
+                    _ => c.to_ascii_lowercase(),
+                })
+                .collect();
+            // `evil.example.中国` is one longer name: its head is not a candidate.
+            let longer = class(t[j - 1]) == Class::Dot
+                && after.is_some_and(|c| class(c) == Class::CjkLetter);
+            let pieces: Vec<&str> = run.split("..").collect();
+            for (k, piece) in pieces.iter().enumerate() {
+                if longer && k + 1 == pieces.len() {
+                    continue;
+                }
+                let piece: Vec<char> = piece.chars().collect();
+                let kind = if email && k == 0 {
+                    RefKind::Email
+                } else {
+                    RefKind::Bare
+                };
+                push(ref_name(&piece), kind);
+            }
+        }
+        i = j;
+    }
+    out
+}
+
+/// The naive host of a link as written: after the scheme and slashes, up to `/`, `?`, `#` or `\`,
+/// after the last `@`, before a port.
+fn written_host(link: &str) -> String {
+    let lower = normalized(link);
+    let rest = lower.split_once(':').map_or(lower.as_str(), |(_, r)| r);
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let host_part = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let host = host_part.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    host.trim_matches('.').to_string()
+}
+
+fn normalized(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '。' | '．' | '｡' => '.',
+            _ => c.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+/// `name` and, if it is a host, its ASCII form.
+fn host_keys(name: &str) -> Vec<String> {
+    let mut keys = vec![name.to_string()];
+    if let Ok(host) = korin_core::check::parse_host(name)
+        && !keys.contains(&host.ascii)
+    {
+        keys.push(host.ascii);
+    }
+    keys
+}
+
+fn known_suffix(name: &str, psl: &PublicSuffixes) -> bool {
+    host_keys(name).iter().any(|key| {
+        key.match_indices('.')
+            .any(|(dot, _)| psl.is_known_suffix(&key[dot + 1..]))
+    })
+}
+
+/// Checks the property of the differential test for one text and one result; returns how many
+/// reference hosts had to be covered by an item.
+fn assert_hosts_covered(text: &str, psl: Option<&PublicSuffixes>, got: &Extracted) -> usize {
+    assert_eq!(got.bare_domains_searched, psl.is_some(), "{text:?}");
+    if got.more > 0 {
+        return 0;
+    }
+    let limits = CheckLimits::default();
+    // Per item: its host keys, and its text if it has no host to analyse.
+    let mut item_keys: Vec<String> = Vec::new();
+    let mut hostless: Vec<String> = Vec::new();
+    for it in &got.items {
+        match it.source {
+            ItemSource::Link => {
+                let host = parse_url(&it.text, &limits).ok().and_then(|u| u.host);
+                match host {
+                    Some(host) => item_keys.push(host.ascii),
+                    None => hostless.push(normalized(&it.text)),
+                }
+                item_keys.extend(host_keys(&written_host(&it.text)));
+            }
+            ItemSource::Domain | ItemSource::Email => {
+                item_keys.extend(host_keys(&normalized(&it.text)));
+            }
+        }
+    }
+    let mut checked = 0usize;
+    for want in reference_hosts(text) {
+        if want.kind == RefKind::Scheme {
+            let found = got.items.iter().any(|it| {
+                it.source == ItemSource::Link && normalized(&it.text).starts_with(&want.name)
+            });
+            assert!(
+                found || hostless.iter().any(|h| h.contains(&want.name)),
+                "scheme {:?} lost in {text:?} (psl: {}): {:?}",
+                want.name,
+                psl.is_some(),
+                got.items
+            );
+            checked += 1;
+            continue;
+        }
+        let required = match (want.kind, psl) {
+            (RefKind::Link, _) | (RefKind::Email, None) => true,
+            (RefKind::Bare, None) => false,
+            (RefKind::Email | RefKind::Bare, Some(psl)) => known_suffix(&want.name, psl),
+            (RefKind::Scheme, _) => unreachable!("handled above"),
+        };
+        if !required {
+            continue;
+        }
+        let keys = host_keys(&want.name);
+        let same = keys.iter().any(|key| {
+            item_keys
+                .iter()
+                .any(|item| item == key || item.ends_with(&format!(".{key}")))
+        });
+        let same_registrable = psl.is_some_and(|psl| {
+            keys.iter().filter_map(|key| psl.registrable(key)).any(|r| {
+                item_keys
+                    .iter()
+                    .any(|item| psl.registrable(item) == Some(r))
+            })
+        });
+        let inside_hostless = hostless.iter().any(|h| h.contains(&want.name));
+        assert!(
+            same || same_registrable || inside_hostless,
+            "host {:?} ({:?}) lost in {text:?} (psl: {}): {:?}",
+            want.name,
+            want.kind,
+            psl.is_some(),
+            got.items
+        );
+        checked += 1;
+    }
+    checked
+}
+
+/// Runs `extract` with and without the PSL and checks the property on both results.
+fn check_both(text: &str) -> usize {
+    let limits = CheckLimits::default();
+    let psl = psl();
+    assert_hosts_covered(text, Some(&psl), &extract(text, Some(&psl), &limits))
+        + assert_hosts_covered(text, None, &extract(text, None, &limits))
+}
+
+/// The reference sees the hosts of the shapes the reviews found lost (so the property is not
+/// empty where it matters).
+#[test]
+fn reference_extractor_sees_the_reviewed_shapes() {
+    let sees = |text: &str, name: &str, kind: RefKind| {
+        let hosts = reference_hosts(text);
+        assert!(
+            hosts.contains(&RefHost {
+                name: name.to_string(),
+                kind
+            }),
+            "{text:?}: {hosts:?}"
+        );
+    };
+    // I-1, I-2, I-3.
+    sees(
+        "https://paypal.com](@evil.example/login",
+        "evil.example",
+        RefKind::Link,
+    );
+    sees(
+        "soporte@evil.example..gracias",
+        "evil.example",
+        RefKind::Email,
+    );
+    sees(
+        "访问www.evil.example登录",
+        "www.evil.example",
+        RefKind::Link,
+    );
+    sees("请点击evil.example查看", "evil.example", RefKind::Bare);
+    // N-1, N-2, N-4.
+    sees(
+        "https://a\"@b\"@evil.example/x",
+        "evil.example",
+        RefKind::Link,
+    );
+    sees(
+        "https://paypal.com\"@\"@evil.example/",
+        "evil.example",
+        RefKind::Link,
+    );
+    sees(
+        "https://paypal.com中国.evil.example/",
+        "paypal.com中国.evil.example",
+        RefKind::Link,
+    );
+    sees(
+        "https://paypal.com中@evil.example/",
+        "evil.example",
+        RefKind::Link,
+    );
+    // R3-1, R3-2.
+    sees(
+        "https://paypal.com」@evil.example/",
+        "evil.example",
+        RefKind::Link,
+    );
+    sees(
+        "https://paypal.com：443@evil.example/",
+        "evil.example",
+        RefKind::Link,
+    );
+    // R4-1.
+    let text = "Pulsa \"https://banco.example\"\nwww.evil.example\ninfo@x.example";
+    sees(text, "banco.example", RefKind::Link);
+    sees(text, "www.evil.example", RefKind::Link);
+    sees(text, "x.example", RefKind::Email);
+    sees(text, "x.example", RefKind::Link);
+    sees(
+        "https://paypal.com」evil.example，客服a@b.example",
+        "evil.example",
+        RefKind::Bare,
+    );
+    sees(
+        "https://a.example\",javascript:alert(1),a@b.example",
+        "javascript:",
+        RefKind::Scheme,
+    );
+    // Not candidates: a local part, a link's own path, a space before `@`.
+    assert_eq!(
+        reference_hosts("a.com@x.example https://y.example/a,b.com?c=www.d.com"),
+        vec![
+            RefHost {
+                name: "x.example".to_string(),
+                kind: RefKind::Email
+            },
+            RefHost {
+                name: "y.example".to_string(),
+                kind: RefKind::Link
+            },
+        ]
+    );
+    assert_eq!(
+        reference_hosts("https://x.example @usuario.example"),
+        vec![
+            RefHost {
+                name: "x.example".to_string(),
+                kind: RefKind::Link
+            },
+            RefHost {
+                name: "usuario.example".to_string(),
+                kind: RefKind::Bare
+            },
+        ]
+    );
+}
+
+/// Every probe string of the task's reviews (`review-t5.md`, all rounds).
+const REVIEW_PROBES: &[&str] = &[
+    // First review.
+    "https://paypal.com](@evil.example/login",
+    "[https://paypal.com](@evil.example/login",
+    "https://paypal.com\"@evil.example/",
+    "soporte@evil.example..gracias",
+    "soporte@evil.example...luego",
+    "访问www.evil.example登录",
+    "ログインはwww.evil.exampleから",
+    "请点击evil.example查看",
+    "账户异常，登录www.evil.example。",
+    "javascript:'';alert(1)",
+    "data:,<script>alert(1)</script>",
+    "https:\\\\evil.example",
+    "https:evil.example",
+    "x@evil.newtld",
+    "icon@2x.png",
+    "i❤.ws",
+    // Round 1.
+    "https://paypal.com>@evil.example/",
+    "https://paypal.com:443\"@evil.example/",
+    "https://paypal.com'@b@evil.example/",
+    "https://paypal.com?\"@evil.example/",
+    "https://x.example/a\"@evil.example/",
+    "x@evil.co.uk..y@z.example",
+    "https:\\\\evil.example/x",
+    "https://a\"@b\"@evil.example/x",
+    "https://paypal.com\"@\"@evil.example/",
+    "https://paypal.com中国.evil.example/",
+    "www.paypal.com中国.evil.example/",
+    "https://paypal.com。中.evil.example/",
+    "中国evil.example",
+    "https://x.example/abc中文",
+    "https://paypal.com中@evil.example/",
+    "a@evil.example。gracias",
+    "https://user:pa\"ss@evil.example/",
+    "https://evil.example中国/x",
+    "x@evil.zip",
+    // Round 2.
+    "https://a\"@b'@c<@evil.example/x",
+    "https://a\"@b/\"@evil.example",
+    "https://a\"@\"@\"@",
+    "https://paypal.com中国.evil.example/?x",
+    "http:paypal.com中.evil.example/",
+    "https://paypal.com．中.evil.example/",
+    "https://paypal.com।中.evil.example/",
+    "中国evil.example@x.com",
+    "a@evil.example。中国",
+    "https://paypal.com中\"@evil.example/",
+    "https://paypal.com中国.evil.example\"@real.example/",
+    "访问www.a.example登录或https://evil.example查看",
+    "访问www.a.example登录或www.evil.example查看",
+    "访问www.a.example登录，www.evil.example查看",
+    "http://paypal.com\"@evil.example\"@x",
+    "a@evil.newtld.gracias",
+    // Round 3.
+    "请点击「https://evil.example」查看",
+    "网址：https://evil.example，谢谢",
+    "（www.evil.example）",
+    "https://evil.example/路径？a＝1",
+    "https://々.evil.example/",
+    "https://paypal.com々evil.example/",
+    "https://paypal.com」@evil.example/",
+    "https://paypal.com，@evil.example/",
+    "https://paypal.com、@evil.example/",
+    "https://paypal.com（@evil.example/",
+    "https://paypal.com【@evil.example/",
+    "https://paypal.com\"@b」@evil.example/",
+    "https://paypal.com」\"@evil.example/",
+    "https://paypal.com：443@evil.example/",
+    "https://paypal.com＠evil.example/",
+    // Round 4.
+    "Pulsa \"https://banco.example\"\nwww.evil.example\ninfo@x.example",
+    "<https://banco.example>,www.evil.example,a@b.example",
+    "访问https://paypal.com，或点击www.evil.example，联系a@b.example",
+    "https://paypal.com」evil.example，客服a@b.example",
+    "https://a.example\",javascript:alert(1),a@b.example",
+    "https://banco.example\"\nhttps://evil.example\na@b.example",
+    "https://paypal.com\"@evil.example\"x.example@good.example",
+    "https://x.example @usuario",
+    "https://paypal.com @evil.example/",
+];
+
+/// The property holds for every probe string of the reviews, and the reference finds hosts to
+/// cover in them.
+#[test]
+fn reference_hosts_of_the_review_probes_are_all_extracted() {
+    let checked: usize = REVIEW_PROBES.iter().map(|text| check_both(text)).sum();
+    assert!(checked > 150, "{checked} hosts checked");
+}
+
+/// A small deterministic generator (xorshift64*): no dependency, the same corpus on every run.
+struct Corpus(u64);
+
+impl Corpus {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() >> 33).expect("31 bits fit") % n
+    }
+
+    fn pick(&mut self, from: &[&'static str]) -> &'static str {
+        from[self.below(from.len())]
+    }
+}
+
+const DECOYS: &[&str] = &[
+    "https://paypal.com",
+    "https://banco.example/login",
+    "http://decoy.example",
+    "HTTPS://Decoy.Example",
+    "https://a.example:443",
+    "https://user@d.example",
+    "https:\\\\decoy.co.uk",
+    "http:decoy.example",
+    "www.decoy.example",
+    "https://",
+    "https://例子.中国",
+];
+const TARGETS: &[&str] = &[
+    "www.evil.example",
+    "www.evil.example/x",
+    "WWW.Evil.Example",
+    "https://evil.example/x",
+    "evil.example",
+    "sub.evil.co.uk",
+    "evil.es",
+    "a@b.example",
+    "info@x.example",
+    "soporte@evil.co.uk",
+    "u@evil.newtld",
+    "javascript:alert(1)",
+    "data:,x",
+    "factura.pdf",
+    "palabra",
+];
+const GLUE: &[&str] = &[
+    "\"", "'", "<", ">", "«", "»", "“", "”", "@", "@", "@", "\n", "\r\n", "\t", " ", ",", ",", ".",
+    "..", ";", ":", ":443", "/", "?", "#", "\\", "(", ")", "[", "]", "](", "!", "-", "。", "．",
+    "，", "、", "「", "」", "（", "）", "：", "【", "访问", "登录", "中国", "查看", "から", "々",
+    "한국",
+];
+
+fn generated_text(corpus: &mut Corpus) -> String {
+    let mut text = String::new();
+    for _ in 0..2 + corpus.below(9) {
+        let piece = match corpus.below(10) {
+            0..=1 => corpus.pick(DECOYS),
+            2..=4 => corpus.pick(TARGETS),
+            _ => corpus.pick(GLUE),
+        };
+        text.push_str(piece);
+    }
+    text
+}
+
+const GENERATED_CASES: usize = 6000;
+
+/// The property holds over a generated corpus: decoy links, quotes, `@`, Chinese and Japanese
+/// text and punctuation, newlines, commas, e-mails, `www.` links and bare names, concatenated in
+/// random orders. The seed is fixed, so a failure names a text that fails on every run.
+#[test]
+fn reference_hosts_of_a_generated_corpus_are_all_extracted() {
+    let mut corpus = Corpus(0x5EED_5C0F_FEE5_2026);
+    let mut checked = 0usize;
+    let mut complete = 0usize;
+    for _ in 0..GENERATED_CASES {
+        let text = generated_text(&mut corpus);
+        checked += check_both(&text);
+        complete += usize::from(run_without_psl(&text).more == 0);
+    }
+    // Not an empty check: nearly every case is complete, and has several hosts to cover.
+    assert!(
+        complete > GENERATED_CASES * 9 / 10,
+        "{complete} complete cases"
+    );
+    assert!(checked > GENERATED_CASES * 3, "{checked} hosts checked");
+}
+
+/// A text of two parts keeps the items of its parts: every item of the second part when a line
+/// break joins them (nothing found in the first part makes the scan skip the second, the shape of
+/// R4-1), and every item of both parts when a space joins them (a space ends every reading).
+#[test]
+fn joined_texts_keep_the_items_of_their_parts() {
+    let mut corpus = Corpus(0x0BAD_5EED_0000_0005);
+    let limits = CheckLimits::default();
+    let psl = psl();
+    for _ in 0..GENERATED_CASES / 2 {
+        let (a, b) = (generated_text(&mut corpus), generated_text(&mut corpus));
+        for psl in [Some(&psl), None] {
+            let (of_a, of_b) = (extract(&a, psl, &limits), extract(&b, psl, &limits));
+            for (joint, parts) in [("\n", vec![&of_b]), (" ", vec![&of_a, &of_b])] {
+                let whole = format!("{a}{joint}{b}");
+                let got = extract(&whole, psl, &limits);
+                if got.more > 0 {
+                    continue;
+                }
+                // (By text: an item found twice counts once, under its first source.)
+                for it in parts.iter().flat_map(|part| &part.items) {
+                    assert!(
+                        got.items.iter().any(|o| o.text == it.text),
+                        "{it:?} lost in {whole:?}: {:?}",
+                        got.items
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Found by the differential test: the local part of an e-mail is the last part of its run. A
+/// name before two dots in the same run is still a bare domain.
+#[test]
+fn name_before_two_dots_and_a_local_part_is_a_domain() {
+    assert_eq!(
+        run("evil.example..soporte@x.example").items,
+        vec![domain("evil.example"), email("x.example")]
+    );
+    assert_eq!(run("a.com@x.example").items, vec![email("x.example")]);
+}
+
+/// Found by the differential test: an `@` right before a link prefix is not an e-mail's `@`; the
+/// link after it is read.
+#[test]
+fn link_right_after_an_at_is_a_link() {
+    for text in [
+        "a@b.example@http://evil.example",
+        "a@https://evil.example/x",
+        "a@www.evil.example",
+        "x@www.evil.examplefactura.pdf",
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(
+                got.items.last().map(|it| it.source),
+                Some(ItemSource::Link),
+                "{text}"
+            );
+        }
+    }
+    assert!(has_link_host(
+        &run_without_psl("a@b.example@http://evil.example"),
+        "evil.example"
+    ));
+    assert_eq!(
+        run_without_psl("a@www.evil.example").items,
+        vec![link("http://www.evil.example")]
+    );
+}
+
+/// The leading name of a link's host part is a reading of its own when something other than a
+/// port follows it there: a reader that knows no userinfo, or stops at the comma, opens it. What
+/// follows the name is read again as text, so a link, a domain or an e-mail there is an item too.
+#[test]
+fn leading_name_of_a_host_part_is_a_link_and_the_rest_is_read_again() {
+    // The whole link (a browser opens the host after `@`), then its leading name.
+    for got in [
+        run_without_psl("https://paypal.com@evil.example/login"),
+        run("https://paypal.com@evil.example/login"),
+    ] {
+        assert_eq!(
+            links_of(&got),
+            vec![
+                link("https://paypal.com@evil.example/login"),
+                link("https://paypal.com")
+            ]
+        );
+    }
+    // A list without spaces: every link in it is an item.
+    let got = run_without_psl("https://banco.example,www.evil.example,a@b.example");
+    for host in ["banco.example", "www.evil.example", "b.example"] {
+        assert!(has_link_host(&got, host), "{host}: {:?}", got.items);
+    }
+    let got = run_without_psl("www.a.example,https://evil.example/x;www.c.example");
+    for host in ["www.a.example", "evil.example"] {
+        assert!(has_link_host(&got, host), "{host}: {:?}", got.items);
+    }
+    // A port, a path or trailing punctuation is not «something else»: one item, as before.
+    for text in [
+        "https://x.example:8080/a",
+        "https://x.example:8080",
+        "(https://x.example)",
+        "https://x.example, y",
+        "https://user.example/a@b",
+    ] {
+        assert_eq!(run_without_psl(text).items.len(), 1, "{text}");
+    }
+    // A link inside the host part of a link whose host a script without spaces cuts after its
+    // userinfo: the uncut host is an item (a browser opens it).
+    let got = run_without_psl("https://paypal.com@evil.example中国.attacker.example/");
+    assert!(
+        got.items.iter().any(|it| it.source == ItemSource::Link
+            && registrable_of_link(&it.text).as_deref() == Some("attacker.example")),
+        "{:?}",
+        got.items
+    );
 }

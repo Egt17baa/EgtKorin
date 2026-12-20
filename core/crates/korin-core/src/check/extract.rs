@@ -16,21 +16,42 @@
 //!   with no partner inside the link, until neither applies. A link with nothing after its prefix
 //!   is not an item, except a dangerous scheme whose body starts with an end character: it runs to
 //!   the next white space instead.
+//! - The **host part** of an `http`/`www.` link runs from its prefix to the first `/`, `?`, `#` or
+//!   `\`, and its **leading name** is the run of label characters and dots that starts it (up to an
+//!   `http:` or `https:` and a slash, which starts a link of its own). When something other than a
+//!   port follows the leading name inside the host part (`https://paypal.com@evil.example/`,
+//!   `www.evil.example,a@b.example`, `https://a.example;x`), the link has more than one reading and
+//!   each is an item: the link as the rules above end it (a browser opens the host after its last
+//!   `@`); the link up to the end of its leading name, if the name has a dot (a reader that knows
+//!   no userinfo, or stops at the comma, opens that); and what follows the leading name is read
+//!   again as text, so a link, a domain or an e-mail in the rest of the host part is an item too.
+//!   A link that starts inside the host part of such a link is not written whole a second time:
+//!   its leading name, the host after the last `@` of its host part (written with `http://` or
+//!   `https://`) and what follows are its items. So the search never goes on past the end of a
+//!   link, and inside a host part never past its leading name.
 //! - When anything other than a script written without spaces ends an `http`/`www.` link inside its
 //!   authority (no `/`, `?`, `#` or `\` yet: an end character, CJK punctuation, `]` before a link),
 //!   a browser given the whole text reads on to the end of the authority: the first `/`, `?`, `#`,
 //!   `\` or white space other than tab, line feed and carriage return (which a browser strips). If
 //!   there is an `@` in that stretch, the host after the last one (up to the next end of a link) is
-//!   a link item too, written with the link's scheme, with or without a PSL:
+//!   a link item too, written with `http://` or `https://` as the link has, with or without a PSL:
 //!   `https://paypal.com"@b」@evil.example/x` and `https://paypal.com：443@evil.example/` give
 //!   `https://evil.example/…`. White space ends the URL itself, so `https://x.example @usuario`
-//!   gives no such item.
+//!   gives no such item. That item is one more reading, never a jump: the search goes on at the
+//!   end of the cut link, so every link, domain and e-mail between the cut and that `@` is an item
+//!   as well.
 //! - When a script written without spaces cuts an `http`/`www.` link inside its authority, the uncut
 //!   reading (up to the end characters) is a link item too, up to the end of its authority and at
 //!   most one byte over [`CheckLimits::link_bytes`]: `https://paypal.com中国.evil.example/` gives
 //!   `https://paypal.com` and `https://paypal.com中国.evil.example`.
+//!   When the cut link has something after its leading name, the item is the uncut host after the
+//!   last `@` of the host part: `https://paypal.com@evil.example中国.x.example/` gives
+//!   `https://evil.example中国.x.example`.
 //! - An **e-mail** `local@domain` gives its domain ([`ItemSource::Email`]), up to two or more dots
-//!   in a row. The local part is never a domain of its own. With a PSL, the domain needs a known
+//!   in a row. The local part is never a domain of its own; it is the last part of its run, so in
+//!   `evil.example..soporte@x.example` the name before the two dots is still a bare domain. An `@`
+//!   right before a link prefix is not an e-mail's: `a@www.evil.example` gives the link
+//!   `http://www.evil.example`. With a PSL, the domain needs a known
 //!   suffix, or a last label that looks like a top-level domain (letters only, at least two, not a
 //!   common file extension), so that a TLD newer than the PSL is still reported. When only that
 //!   rule kept the domain, or its last dot is `。`/`｡`, the name before its last dot is an item too
@@ -128,23 +149,26 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
                 joined_until = i + run_len(rest, true);
                 let joined = text.get(i..joined_until).unwrap_or_default();
                 let local_part = text.get(joined_until..).is_some_and(starts_email_domain);
-                if let (Some(psl), true, false) = (psl, end < joined_until, local_part) {
-                    for part in normalize_dots(joined).split("..") {
-                        push_bare_domain(part, psl, &mut out);
-                    }
+                if let (Some(psl), true) = (psl, end < joined_until) {
+                    push_bare_domains(joined, local_part, psl, &mut out);
                 }
             }
             let run = text.get(i..end).unwrap_or_default();
             // A run before an e-mail's `@` is a local part, never a domain.
             let local_part = text.get(end..).is_some_and(starts_email_domain);
-            if let (Some(psl), false) = (psl, local_part) {
-                for part in normalize_dots(run).split("..") {
-                    push_bare_domain(part, psl, &mut out);
-                }
+            if let Some(psl) = psl {
+                push_bare_domains(run, local_part, psl, &mut out);
             }
             prev = run.chars().next_back();
             i = end;
-        } else if prev.is_some_and(is_local_char) && starts_email_domain(rest) {
+        } else if prev.is_some_and(is_local_char)
+            && starts_email_domain(rest)
+            && rest
+                .get(1..)
+                .is_none_or(|after| link_prefix(after, Some('@')).is_none())
+        {
+            // (An `@` right before a link prefix is not an e-mail's: the link after it is read,
+            // so `a@www.evil.example` gives the link `http://www.evil.example`.)
             let start = i + 1;
             let end = start + text.get(start..).map_or(0, |r| run_len(r, false));
             let run = text.get(start..end).unwrap_or_default();
@@ -207,23 +231,85 @@ impl Collector {
     }
 }
 
-/// Where the next end of an uncut link and the next `/`, `?`, `#` or `\` are, from the last
-/// position asked. Link starts only grow, so these scans stay linear over the text.
+/// Answers about the text ahead of a link, each kept from the last position asked. None of them
+/// depends on where the link starts, and link starts only grow, so each scan reads a stretch of
+/// the text once however many links start inside it: the work stays linear over the text.
 #[derive(Default)]
 struct Ahead {
+    cut_from: usize,
+    cut_end: Option<usize>,
     uncut_from: usize,
     uncut_end: Option<usize>,
     separator_from: usize,
     separator_at: Option<usize>,
     stop_from: usize,
     stop_at: Option<usize>,
-    /// The last `@` in `[at_from, at_end)`, if any.
-    at_from: usize,
-    at_end: Option<usize>,
-    at_found: Option<usize>,
+    /// The last `@` of the host part of a cut link.
+    host_at: LastAt,
+    /// The last `@` of the host part of an uncut link.
+    uncut_host_at: LastAt,
+    /// The last `@` of a host part read on past its cut.
+    read_on_at: LastAt,
+    /// The end of the last link written whole whose host part is not a plain name: the links that
+    /// start inside it are not written whole again.
+    whole_until: usize,
+    /// The end of the last host written with its path after a read-on `@`, and that `@`.
+    piece_until: usize,
+    piece_at: Option<usize>,
+}
+
+/// The last `@` of a stretch of text, and whether its host was already written as an item.
+#[derive(Default)]
+struct LastAt {
+    from: usize,
+    end: Option<usize>,
+    found: Option<usize>,
+    written_at: Option<usize>,
+    written: [bool; 2],
+}
+
+impl LastAt {
+    /// The last `@` in `text[at..end]`. For one `end`, the text is read once for growing `at`:
+    /// the last `@` from an earlier `at` is still the last one, if it is not before `at`.
+    fn find(&mut self, text: &str, at: usize, end: usize) -> Option<usize> {
+        if self.end == Some(end) && self.from <= at {
+            return self.found.filter(|&found| found >= at);
+        }
+        let found = text.get(at..end).and_then(|r| r.rfind('@')).map(|i| at + i);
+        self.from = at;
+        self.end = Some(end);
+        self.found = found;
+        found
+    }
+
+    /// The host after the `@` at `at` was not yet written with this scheme (`http` or `https`);
+    /// it counts as written from now on. Many links can share one last `@`: its host is read and
+    /// pushed once per scheme, not once per link.
+    fn first_for_scheme(&mut self, at: usize, secure: bool) -> bool {
+        if self.written_at != Some(at) {
+            self.written_at = Some(at);
+            self.written = [false; 2];
+        }
+        !std::mem::replace(&mut self.written[usize::from(secure)], true)
+    }
 }
 
 impl Ahead {
+    /// The end of the link that starts at `text[at..]` (see [`link_len`]), as an offset in
+    /// `text`. `at` is the first letter of a link prefix, so from there on the cut before a script
+    /// written without spaces depends only on the characters before it, not on `at`.
+    fn cut_end(&mut self, text: &str, at: usize) -> usize {
+        match self.cut_end {
+            Some(end) if self.cut_from <= at && at < end => end,
+            _ => {
+                let end = at + text.get(at..).map_or(0, |r| link_len(r, true));
+                self.cut_from = at;
+                self.cut_end = Some(end);
+                end
+            }
+        }
+    }
+
     /// The end of the uncut link that starts at `text[at..]` (see [`link_len`]), as an offset in
     /// `text`. It does not depend on where the link starts, only on the first end after `at`.
     fn uncut_end(&mut self, text: &str, at: usize) -> usize {
@@ -238,10 +324,10 @@ impl Ahead {
         }
     }
 
-    /// The end of an authority read on past an end character: the first `/`, `?`, `#`, `\` or
+    /// The end of a host part read on past an end character: the first `/`, `?`, `#`, `\` or
     /// white space other than tab, line feed and carriage return (which a browser strips from a
     /// URL) at or after `at`, or the end of the text.
-    fn authority_stop(&mut self, text: &str, at: usize) -> usize {
+    fn host_part_stop(&mut self, text: &str, at: usize) -> usize {
         match self.stop_at {
             Some(stop) if self.stop_from <= at && at <= stop => stop,
             _ => {
@@ -250,7 +336,7 @@ impl Ahead {
                         .get(at..)
                         .and_then(|r| {
                             r.find(|c: char| {
-                                matches!(c, '/' | '?' | '#' | '\\')
+                                is_separator(c)
                                     || (c.is_whitespace() && !matches!(c, '\t' | '\n' | '\r'))
                             })
                         })
@@ -262,19 +348,6 @@ impl Ahead {
         }
     }
 
-    /// The last `@` in `text[at..end]`. For one `end`, asked with growing `at`, the text is read
-    /// once: the last `@` from an earlier `at` is still the last one, if it is not before `at`.
-    fn last_at(&mut self, text: &str, at: usize, end: usize) -> Option<usize> {
-        if self.at_end == Some(end) && self.at_from <= at {
-            return self.at_found.filter(|&found| found >= at);
-        }
-        let found = text.get(at..end).and_then(|r| r.rfind('@')).map(|i| at + i);
-        self.at_from = at;
-        self.at_end = Some(end);
-        self.at_found = found;
-        found
-    }
-
     /// The first `/`, `?`, `#` or `\` at or after `at`, or the end of the text.
     fn separator(&mut self, text: &str, at: usize) -> usize {
         match self.separator_at {
@@ -283,7 +356,7 @@ impl Ahead {
                 let sep = at
                     + text
                         .get(at..)
-                        .and_then(|r| r.find(['/', '?', '#', '\\']))
+                        .and_then(|r| r.find(is_separator))
                         .unwrap_or_else(|| text.len().saturating_sub(at));
                 self.separator_from = at;
                 self.separator_at = Some(sep);
@@ -291,6 +364,11 @@ impl Ahead {
             }
         }
     }
+}
+
+/// `/`, `?`, `#` or `\`: the end of the host part of a link.
+fn is_separator(c: char) -> bool {
+    matches!(c, '/' | '?' | '#' | '\\')
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -309,10 +387,13 @@ struct Prefix {
     kind: PrefixKind,
 }
 
-/// Takes the link that starts at `text[start..]` (it starts with `prefix`): its cut reading, its
-/// uncut reading when a script written without spaces cuts it inside the authority, and the host
-/// after a chain of end characters and `@` in the authority (see the module documentation).
-/// Returns where the scan goes on and the character before that point.
+/// Takes the link that starts at `text[start..]` (it starts with `prefix`) and pushes each of its
+/// readings (see the module documentation). Returns where the scan goes on and the character
+/// before that point.
+///
+/// The scan goes on at the end of the link when its host part is a plain name (with or without a
+/// port), and right after the leading name of the host part otherwise. It never goes on past the
+/// end of the link: no reading added here makes the scan skip text.
 fn take_link(
     text: &str,
     start: usize,
@@ -322,80 +403,198 @@ fn take_link(
     out: &mut Collector,
 ) -> (usize, Option<char>) {
     let rest = text.get(start..).unwrap_or_default();
-    let uncut_len = ahead.uncut_end(text, start).saturating_sub(start);
-    let mut len = link_len(rest, true);
-    let mut link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
-    let cut_at = |at: usize| {
-        rest.get(at..)
+    let mut len = ahead.cut_end(text, start).saturating_sub(start);
+    if prefix.kind == PrefixKind::Word {
+        let mut link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
+        let cut_by_end_char = rest
+            .get(len..)
             .and_then(|r| r.chars().next())
-            .filter(|&c| is_end_char(c) && !c.is_whitespace())
-    };
-    if link.is_none() && prefix.kind == PrefixKind::Word && cut_at(len).is_some() {
-        // `javascript:'';…`: the scheme is the signal, so the body runs to the next white space.
-        len = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
+            .is_some_and(|c| is_end_char(c) && !c.is_whitespace());
+        if link.is_none() && cut_by_end_char {
+            // `javascript:'';…`: the scheme is the signal, so the body runs to the next white
+            // space.
+            len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
+        }
+        if let Some(link) = link {
+            out.push(Cow::Borrowed(link), ItemSource::Link);
+        }
+        let raw = rest.get(..len).unwrap_or_default();
+        return (start + len, raw.chars().next_back());
     }
     let raw = rest.get(..len).unwrap_or_default();
-    let scheme = match prefix.kind {
-        PrefixKind::Www => "http://",
-        _ => raw.get(..prefix.len).unwrap_or_default(),
-    };
-    let with_scheme = |link: &'_ str| -> String {
-        match prefix.kind {
-            PrefixKind::Www => format!("{scheme}{link}"),
-            _ => link.to_string(),
-        }
-    };
-    if let Some(link) = link {
-        out.push(Cow::Owned(with_scheme(link)), ItemSource::Link);
-    }
-    let mut end = start + len;
-    if prefix.kind == PrefixKind::Word {
-        return (end, raw.chars().next_back());
-    }
-    // The authority ends at the first `/`, `?`, `#` or `\` after the prefix.
-    let authority_end = ahead
+    let secure = starts_with_ignore_case(raw, "https:");
+    let plain_scheme = if secure { "https://" } else { "http://" };
+    let kind = prefix.kind;
+    // The host part ends at the first `/`, `?`, `#` or `\` after the prefix, or with the link.
+    let separator = ahead
         .separator(text, start + prefix.len)
         .saturating_sub(start);
-    let uncut = rest.get(..uncut_len).unwrap_or_default();
-    if len < uncut_len && len <= authority_end {
-        // `https://paypal.com中国.evil.example/`: a browser given the whole text opens the uncut
-        // host. Only its host matters here, so the item is the link up to the end of its authority,
-        // and at most one byte over `link_bytes` (then `parse_url` refuses it as too long): the copy
-        // stays bounded when many links share one long uncut reading.
-        let keep = uncut_len.min(authority_end).min(limits.link_bytes + 1);
-        let keep = (0..=keep)
-            .rev()
-            .find(|&k| uncut.is_char_boundary(k))
-            .unwrap_or(0);
-        let head = uncut.get(..keep).unwrap_or_default();
-        let link = if keep < uncut_len.min(authority_end) {
-            Some(head)
-        } else {
-            trim_link(head, prefix.len)
-        };
-        if let Some(link) = link.filter(|l| l.len() > prefix.len) {
-            out.push(Cow::Owned(with_scheme(link)), ItemSource::Link);
-        }
+    let host_end = separator.min(len);
+    // The leading name of the host part: what a message app that knows no userinfo, or a reader,
+    // takes as the host. A `www.` link's name starts at its `www.`.
+    let name_from = match prefix.kind {
+        PrefixKind::Www => 0,
+        _ => prefix.len,
+    };
+    let name_end = leading_name_end(raw, name_from, host_end);
+    let after_name = raw.get(name_end..host_end).unwrap_or_default();
+    let plain_host = after_name.is_empty()
+        || after_name
+            .strip_prefix(':')
+            .is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit()));
+    // The link as the brief ends it. When its host part is not a plain name, the links that start
+    // inside it are read on their own, and are not written whole a second time (each would run to
+    // the same end, and the copies would add up to quadratic work).
+    let whole = plain_host || start >= ahead.whole_until;
+    if whole && let Some(link) = trim_link(raw, prefix.len) {
+        out.push(as_written(kind, link), ItemSource::Link);
     }
-    if uncut_len <= authority_end {
+    let uncut_len = ahead.uncut_end(text, start).saturating_sub(start);
+    // A script written without spaces cut the link inside its host part.
+    let cut_in_host = len < uncut_len && len <= separator;
+    if uncut_len <= separator {
         // `https://paypal.com"@evil.example/`, `」@`, `：443@`, chained (`"@b"@`, `"@"@`): whatever
-        // ended the uncut link inside its authority, a browser given the whole text reads on to the
-        // end of the authority (`/`, `?`, `#`, `\`, or a space, which ends the URL itself) and opens
-        // the host after its last `@`. Both searches are cached, so they stay linear.
-        let uncut_end = start + uncut_len;
-        let span_end = ahead.authority_stop(text, uncut_end);
-        if let Some(at) = ahead.last_at(text, uncut_end, span_end) {
-            let host_start = at + 1;
-            let after = text.get(host_start..).unwrap_or_default();
-            let piece = after.get(..link_len(after, false)).unwrap_or_default();
-            if let Some(body) = trim_link(piece, 0) {
-                out.push(Cow::Owned(format!("{scheme}{body}")), ItemSource::Link);
+        // ended the uncut link inside its host part, a browser given the whole text reads on.
+        push_read_on_host(text, start + uncut_len, plain_scheme, secure, ahead, out);
+    }
+    if plain_host {
+        if cut_in_host {
+            // `https://paypal.com中国.evil.example/`: a browser given the whole text opens the uncut
+            // host. Only its host matters here, so the item is the link up to the end of its host
+            // part, and at most one byte over `link_bytes` (then `parse_url` refuses it as too
+            // long): the copy stays bounded when many links share one long uncut reading.
+            let uncut = rest.get(..uncut_len).unwrap_or_default();
+            let keep = uncut_len.min(separator).min(limits.link_bytes + 1);
+            let keep = (0..=keep)
+                .rev()
+                .find(|&k| uncut.is_char_boundary(k))
+                .unwrap_or(0);
+            let head = uncut.get(..keep).unwrap_or_default();
+            let link = if keep < uncut_len.min(separator) {
+                Some(head)
+            } else {
+                trim_link(head, prefix.len)
+            };
+            if let Some(link) = link.filter(|l| l.len() > prefix.len) {
+                out.push(as_written(kind, link), ItemSource::Link);
             }
-            end = host_start + piece.len();
+        }
+        return (start + len, raw.chars().next_back());
+    }
+    // `www.evil.example,a@b.example`, `https://paypal.com@evil.example/`, `https://a.example;x`:
+    // something other than a port follows the leading name inside the host part.
+    ahead.whole_until = ahead.whole_until.max(start + len);
+    // The leading name is a host of its own for a reader that stops there.
+    if let Some(head) = trim_link(raw.get(..name_end).unwrap_or_default(), prefix.len)
+        && head
+            .get(name_from..)
+            .is_some_and(|name| name.trim_start_matches(is_dot).contains(is_dot))
+    {
+        out.push(as_written(kind, head), ItemSource::Link);
+    }
+    // The host a browser opens for the link as cut: after the last `@` of its host part. The link
+    // written whole carries it already.
+    let name_end_at = start + name_end;
+    let host_part_end = start + host_end;
+    if let Some(at) = ahead.host_at.find(text, name_end_at, host_part_end) {
+        let first = ahead.host_at.first_for_scheme(at, secure);
+        if whole {
+            ahead.host_at.written = [true; 2];
+        } else if first {
+            push_host_after(text, at, host_part_end, plain_scheme, out);
         }
     }
-    (end, text.get(..end).and_then(|t| t.chars().next_back()))
+    // And for the uncut link, when a script written without spaces cut it inside its host part:
+    // `https://paypal.com@evil.example中国.x.example/`.
+    let uncut_host_end = start + uncut_len.min(separator);
+    if cut_in_host
+        && let Some(at) = ahead.uncut_host_at.find(text, name_end_at, uncut_host_end)
+        && ahead.uncut_host_at.first_for_scheme(at, secure)
+    {
+        push_host_after(text, at, uncut_host_end, plain_scheme, out);
+    }
+    // What follows the leading name is read again as text: a link, a domain or an e-mail in the
+    // rest of the host part is an item too.
+    let next = start + name_end.max(prefix.len);
+    (next, text.get(..next).and_then(|t| t.chars().next_back()))
+}
+
+/// Pushes the host after the `@` at `text[at]`, up to `end`, as a link with `plain_scheme`.
+fn push_host_after(text: &str, at: usize, end: usize, plain_scheme: &str, out: &mut Collector) {
+    if let Some(host) = text.get(at + 1..end).and_then(|piece| trim_link(piece, 0)) {
+        out.push(
+            Cow::Owned(format!("{plain_scheme}{host}")),
+            ItemSource::Link,
+        );
+    }
+}
+
+/// A link item as written; a `www.` link gets `http://` before it.
+fn as_written(kind: PrefixKind, link: &str) -> Cow<'_, str> {
+    match kind {
+        PrefixKind::Www => Cow::Owned(format!("http://{link}")),
+        _ => Cow::Borrowed(link),
+    }
+}
+
+/// Pushes the host a browser opens when it reads a host part on past its cut at `text[from..]`: up
+/// to the first `/`, `?`, `#`, `\` or space, the host after the last `@`, written with
+/// `plain_scheme`. One `@` is written once per scheme, and both searches are cached.
+fn push_read_on_host(
+    text: &str,
+    from: usize,
+    plain_scheme: &str,
+    secure: bool,
+    ahead: &mut Ahead,
+    out: &mut Collector,
+) {
+    let stop = ahead.host_part_stop(text, from);
+    let Some(at) = ahead.read_on_at.find(text, from, stop) else {
+        return;
+    };
+    if !ahead.read_on_at.first_for_scheme(at, secure) {
+        return;
+    }
+    // The item keeps its path, unless it starts inside the last one that did: then only its host
+    // part is new, and the copies stay linear.
+    let limit = if at < ahead.piece_until && ahead.piece_at != Some(at) {
+        stop
+    } else {
+        text.len()
+    };
+    let after = text.get(at + 1..limit).unwrap_or_default();
+    let piece = after.get(..link_len(after, false)).unwrap_or_default();
+    if limit == text.len() {
+        ahead.piece_until = at + 1 + piece.len();
+        ahead.piece_at = Some(at);
+    }
+    if let Some(body) = trim_link(piece, 0) {
+        out.push(
+            Cow::Owned(format!("{plain_scheme}{body}")),
+            ItemSource::Link,
+        );
+    }
+}
+
+/// The end of the leading name of the host part `raw[from..host_end]`: its label characters and
+/// dots, up to an `http:` or `https:` and a slash, which starts a link of its own.
+fn leading_name_end(raw: &str, from: usize, host_end: usize) -> usize {
+    let part = raw.get(from..host_end).unwrap_or_default();
+    for (at, c) in part.char_indices() {
+        if !(is_label_char(c) || is_dot(c)) {
+            return from + at;
+        }
+        if matches!(c, 'h' | 'H')
+            && raw
+                .get(from + at..)
+                .and_then(|r| http_prefix_len(r, false))
+                .is_some()
+        {
+            return from + at;
+        }
+    }
+    from + part.len()
 }
 
 /// The link prefix that starts `rest`, if any. `prev` is the character before `rest`.
@@ -551,6 +750,19 @@ fn run_len(rest: &str, join_adjacent: bool) -> usize {
         stop = false;
     }
     rest.len()
+}
+
+/// Pushes the parts of a run (between two or more dots) that are bare domains. When the run is the
+/// local part of an e-mail, its last part is the local part and never a domain; the parts before
+/// it still are (`evil.example..soporte@x.example`).
+fn push_bare_domains(run: &str, local_part: bool, psl: &PublicSuffixes, out: &mut Collector) {
+    let normal = normalize_dots(run);
+    let mut parts = normal.split("..").peekable();
+    while let Some(part) = parts.next() {
+        if !(local_part && parts.peek().is_none()) {
+            push_bare_domain(part, psl, out);
+        }
+    }
 }
 
 /// Pushes one part of a run (between two or more dots) as a bare domain, without its outer dots,

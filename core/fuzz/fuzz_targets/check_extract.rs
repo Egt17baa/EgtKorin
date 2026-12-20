@@ -8,6 +8,12 @@
 //! `link_bytes` bytes or `parse_url` refuses it as `TooLong`, and a domain or e-mail item is at most
 //! 4 096 bytes or `parse_host` refuses it as `TooLong` (Task 10 reports both); the items found
 //! with a PSL include every link and e-mail found without one, in order.
+//!
+//! Nothing found in one part of a text hides what is in another (the false clean of review R4-1):
+//! the text is split in two at a point the input chooses, and joined again by a space and by a
+//! line break. A space ends every reading of a link, so the joined text keeps every item of both
+//! parts. A line break does not end a host part read on to its last `@`, so that item of the
+//! first part may change, but every item of the second part is still there.
 use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
 use korin_core::check::{
     CheckLimits, ItemSource, PublicSuffixes, UrlError, extract, parse_host, parse_url,
@@ -61,5 +67,25 @@ fuzz_target!(|data: &[u8]| {
                 .collect()
         };
         assert_eq!(links(&with), links(&without));
+    }
+    // Split at a character boundary chosen by the first byte.
+    let cut = text.len() * usize::from(data.first().copied().unwrap_or(0)) / 256;
+    let cut = (0..=cut).rev().find(|&k| text.is_char_boundary(k)).unwrap_or(0);
+    let (first, second) = text.split_at(cut);
+    for psl in [Some(&psl), None] {
+        let of_first = extract(first, psl, &limits);
+        let of_second = extract(second, psl, &limits);
+        for (joint, parts) in [(" ", vec![&of_first, &of_second]), ("\n", vec![&of_second])] {
+            let joined = extract(&format!("{first}{joint}{second}"), psl, &limits);
+            if joined.more > 0 {
+                continue;
+            }
+            for item in parts.iter().flat_map(|part| &part.items) {
+                assert!(
+                    joined.items.iter().any(|j| j.text == item.text),
+                    "{item:?} of a part is lost when the parts are joined by {joint:?}"
+                );
+            }
+        }
     }
 });
