@@ -580,6 +580,140 @@ fn signals_are_unique_and_capped() {
     );
 }
 
+// --- Fix round 1: a wifi password inside any other form ----------------------------------------
+
+/// C1: a `WIFI:` text carried by another form never brings its password out.
+#[test]
+fn embedded_wifi_password_never_leaves() {
+    let secret = "secret.example";
+    for payload in [
+        // vCard URL.
+        "BEGIN:VCARD\nVERSION:3.0\nFN:x\nURL:WIFI:S:net;T:WPA;P:secret.example;;\nEND:VCARD",
+        // MECARD URL, escaped.
+        r"MECARD:N:x;URL:WIFI\:S\:n\;T\:WPA\;P\:secret.example\;\;;;",
+        // SMS bodies.
+        "sms:+34806123456?body=WIFI:S:n;P:secret.example;;",
+        "sms:600111222?body=WIFI%3AS%3An%3BP%3Asecret.example%3B%3B",
+        "SMSTO:600111222:WIFI:S:n;T:WPA;P:secret.example;;",
+        // mailto subject and body.
+        "mailto:a@b.example?subject=WIFI:S:n;P:secret.example;;",
+        "mailto:a@b.example?body=WIFI%3AS%3An%3BP%3Asecret.example",
+        // geo `q`.
+        "geo:1,2?q=WIFI:S:n;P:secret.example;;",
+        // A payment's query values.
+        "bitcoin:bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?label=WIFI:S:n;P:secret.example;;",
+        // Text: an invisible character first, a space before the colon, words first.
+        "\u{200b}WIFI:S:net;T:WPA;P:secret.example;;",
+        "W\u{200b}IFI:S:net;T:WPA;P:secret.example;;",
+        "WIFI :S:net;T:WPA;P:secret.example;;",
+        "Wifi del bar: WIFI:S:net;T:WPA;P:secret.example;;",
+        "wifi:S:net;T:WPA;\u{2060}P\u{200b}:secret.example;;",
+        // A link carrying it.
+        "https://shop.example/x?WIFI:S:net;P:secret.example;;",
+    ] {
+        let s = qr(payload);
+        assert_no_secret(&s, secret);
+    }
+}
+
+/// A parser's own separator can split a `P` key from its password: the `:` of a vCard property
+/// (`URL;P:secret`), the `=` of a query parameter (`P:=secret`). With a `WIFI` marker in the
+/// content, that value is dropped.
+#[test]
+fn password_split_off_by_a_parser_never_leaves() {
+    for payload in [
+        "BEGIN:VCARD\nNOTE:WIFI:S:n;T:WPA\nURL;P:secret.example;x\nEND:VCARD",
+        "BEGIN:VCARD\nNOTE:WIFI:S:n\nitem1.URL;TYPE=x;P\\:secret.example\nEND:VCARD",
+        "bitcoin:bc1q?label=WIFI:S:n&P:=secret.example",
+        "ethereum:0xab?label=WIFI%3AS%3An&xP%3A=secret.example",
+    ] {
+        assert_no_secret(&qr(payload), "secret.example");
+    }
+    // A line break is not skipped: `P` and `:` on two lines are no key, and no marker either.
+    let s = qr("BEGIN:VCARD\nNOTE:x\nURL;TYPE=voip:https://shop.example\nEND:VCARD");
+    assert_eq!(all(&s, "url"), vec!["https://shop.example"]);
+}
+
+/// The redaction keeps what is not a password: the SSID, the host of a link, a link after the
+/// wifi text.
+#[test]
+fn embedded_wifi_redaction_keeps_links() {
+    let s = qr("Wifi del bar: WIFI:S:Bar;T:WPA;P:pw-zz9;; carta en http://carta.example/menu");
+    assert_eq!(s.kind, QrKind::Text);
+    assert_no_secret(&s, "pw-zz9");
+    assert!(s.text_for_links.contains("http://carta.example/menu"));
+    assert!(s.text_for_links.contains("S:Bar"));
+    // `wifi:` in the userinfo of a link is not a wifi text with a password: the host stays.
+    let s = qr("https://wifi:pass@evil.example/login");
+    assert_eq!(s.kind, QrKind::Url);
+    assert_eq!(s.text_for_links, "https://wifi:pass@evil.example/login");
+    let s = qr("https://shop.example/x?WIFI:S:net;P:pw-zz9;;");
+    assert!(
+        s.text_for_links
+            .starts_with("https://shop.example/x?WIFI:S:net;")
+    );
+    assert_no_secret(&s, "pw-zz9");
+}
+
+/// I1: the malformed-WIFI fallback keeps only the leading `S`, `T` and `H` segments.
+#[test]
+fn malformed_wifi_fallback_keeps_only_leading_s_t_h() {
+    for payload in [
+        r"WIFI:S:net;T:WPA;\P:secret;;",
+        r"WIFI:S:net;T:WPA;P\:secret;;",
+        "WIFI:S:net;T:WPA;XP:secret;;",
+        "WIFI:S:net;T:WPA;\u{200b}P:secret;Z:1;;",
+        "WIFI:S:net;T:WPA;P;secret;Z:1;;",
+        "WIFI:S:net;T:WPA;PASS:secret;;",
+        "WIFI:S:net;T:WPA;P=secret;;",
+    ] {
+        let s = qr(payload);
+        assert_eq!(s.kind, QrKind::Text, "{payload}");
+        assert_eq!(s.text_for_links, "S:net\nT:WPA", "{payload}");
+        assert_no_secret(&s, "secret");
+    }
+}
+
+/// M3: what comes after the `;;` that ends a wifi leaves it a wifi, and goes to the links.
+#[test]
+fn content_after_wifi_terminator_goes_to_links() {
+    let s = qr("WIFI:S:n;T:WPA;P:pw-zz9;;https://evil.example");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(field(&s, "ssid"), Some("n"));
+    assert_eq!(s.text_for_links, "n\nhttps://evil.example");
+    assert_no_secret(&s, "pw-zz9");
+    // A password after the terminator is still a password.
+    let s = qr("WIFI:S:n;T:WPA;;P:pw-zz9;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_no_secret(&s, "pw-zz9");
+}
+
+/// M1: an escaped `;` makes `P:…` part of the SSID text, not a key; the parse reads it so (still
+/// a wifi), and the redaction still keeps it out of the output.
+#[test]
+fn escaped_semicolon_in_ssid_is_ssid_text_but_never_shown() {
+    let s = qr(r"WIFI:S:net\;P:pw-zz9;T:WPA;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(field(&s, "ssid"), Some("net;"));
+    assert_no_secret(&s, "pw-zz9");
+}
+
+/// A `P:` inside an SSID, where a substring reader finds a password, is cut too, even if that
+/// cuts an SSID like `AP:Office`: removing too much is accepted.
+#[test]
+fn p_key_inside_ssid_is_cut() {
+    let s = qr("WIFI:S:abcXP:pw-zz9;T:WPA;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_no_secret(&s, "pw-zz9");
+    assert_eq!(field(&s, "ssid"), Some("abcX"));
+    assert_eq!(field(&qr("WIFI:S:AP:Office;T:WPA;;"), "ssid"), Some("A"));
+    // A link's scheme is not a key.
+    assert_eq!(
+        field(&qr("WIFI:S:http://x.example;T:WPA;;"), "ssid"),
+        Some("http://x.example")
+    );
+}
+
 // --- Fuzz seeds -------------------------------------------------------------------------------
 
 /// The committed fuzz seeds of `check_qr` (`core/fuzz/seeds/check_qr/`) stay what they are meant
@@ -657,6 +791,24 @@ proptest! {
                 other => prop_assert!(false, "unexpected {:?}", other),
             }
         }
+    }
+
+    /// Any form carrying a `WIFI` marker (in any spelling a reader may accept) and a password
+    /// segment after it: the password appears nowhere in the summary.
+    #[test]
+    fn embedded_wifi_password_never_leaks(
+        prefix in prop::sample::select(PREFIXES.to_vec()),
+        a in "[a-z;:&?=%@,./\\\n ]{0,30}",
+        marker in prop::sample::select(vec![
+            "WIFI:", "wifi:", "WIFI :", "\u{200b}WIFI:", "W\u{200b}IFI:", "WIFI\\:", "Wi\u{feff}Fi\u{2060}:",
+        ]),
+        b in "[a-z;:&?=%@,./\\\n ]{0,30}",
+        key in prop::sample::select(vec!["P:", "p:", "\\P:", "P\\:", "XP:", " P :", "\u{200b}P:"]),
+        c in "[a-z;:&?=%@,./\\\n ]{0,30}",
+    ) {
+        let payload = format!("{prefix}{a}{marker}{b}{key}{SENTINEL};{c}");
+        let s = classify_qr(&payload, &CheckLimits::default()).expect("within the limit");
+        assert_no_secret(&s, SENTINEL);
     }
 
     /// A wifi-like text with a password segment, well formed or not: the password never appears.
