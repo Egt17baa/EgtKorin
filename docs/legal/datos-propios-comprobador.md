@@ -1,0 +1,192 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
+# Registro de los datos propios del comprobador (Plan 5c)
+
+- **Qué es:** el registro por entrada de los datos que el proyecto escribe para el comprobador de enlaces, mensajes y
+  QR: `data/marcas.json`, `data/acortadores.txt`, `data/alojamientos.txt`, `data/alojamientos-exactos.txt`,
+  `data/no-precaucion.txt` y `data/parametros-de-rastreo.txt`. Para cada entrada, la página consultada (URL) y la
+  fecha de consulta, como pide el método del §12 de `docs/legal/fuentes-de-datos.md`.
+- **Licencia:** los seis ficheros son datos propios del proyecto bajo la licencia Apache-2.0
+  (`LICENSES/Apache-2.0.txt`), no bajo la GPL. Los cinco de texto llevan la cabecera
+  `SPDX-License-Identifier: Apache-2.0`; `data/marcas.json`, que no admite comentarios, declara su licencia aquí y en
+  `NOTICE`.
+- **Prueba automática:** `scripts/test_data_files.py` (`CheckerOwnData`) comprueba que cada marca y dominio de
+  `data/marcas.json` y cada entrada de los ficheros de texto tienen aquí su fila con página `https://` y fecha, y que
+  los ficheros siguen las reglas del motor; `core/crates/korin-core/tests/check_brands_data.rs` comprueba que ningún
+  dominio oficial da una señal de marca.
+
+## Método
+
+1. **Cada entrada se comprueba en la web del propio titular** (la marca, el servicio o el proveedor). Sin esa
+   comprobación, la entrada no entra. El dato final es del proyecto.
+   - **Dominio oficial de una marca:** el dominio sirve la web de la propia marca (página de inicio, acceso a la
+     cuenta o web corporativa, con la marca en el título), o redirige a esa web, o, cuando la página de inicio pide
+     una verificación anti-bots, sirve en `/.well-known/security.txt` o `/robots.txt` un fichero propio del titular.
+   - **Acortador, alojamiento o sitio exacto:** una página del propio proveedor que muestra el nombre como
+     acortador, como dominio de subdominios gratuitos o como host donde cualquiera publica páginas o ficheros.
+   - **Parámetro de rastreo:** la documentación del propio fabricante que lo describe como identificador de campaña
+     o de clic añadido a los enlaces.
+2. **No se ha consultado Wikidata** para esta versión: cada dominio se tomó de la web del titular.
+3. **Nada se copia de listas ajenas**: ni de ClearURLs, ni de AdGuard URL Tracking, ni de ninguna otra lista de
+   acortadores, alojamientos, marcas o parámetros, ni siquiera de una fuente aprobada para el canal.
+4. **Solo datos de hecho**: nombres de dominio, nombres de parámetros y los nombres con los que se escribe una marca
+   en un mensaje; sin logotipos, colores ni descripciones. Las marcas se nombran solo para decir qué marca puede
+   suplantarse (uso referencial, art. 37.1.c) y 37.2 de la Ley 17/2001); ninguna marca ha participado en esta lista
+   ni la respalda.
+5. **Nombres (`names`, `names_cased`):** un nombre que también es una palabra corriente o un lugar va solo en
+   `names_cased` (casa solo escrito con mayúscula inicial); un nombre de cuatro letras o menos va solo en
+   `names_cased` y en mayúsculas.
+6. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
+   versión siguiente.
+
+## Marcas (`data/marcas.json`)
+
+| Marca (`id`) | Dominio oficial | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|---|
+| `correos` | `correos.es` | <https://www.correos.es/es/es/particulares> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `correos` | `correos.com` | <https://www.correos.com/> | 2026-12-20 | web corporativa del grupo (sala de prensa, transparencia), enlaza a correos.es |
+| `correos-express` | `correosexpress.es` | <https://www.correosexpress.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `correos-express` | `correosexpress.com` | <https://www.correosexpress.com/> | 2026-12-20 | redirige a www.correosexpress.es |
+| `seur` | `seur.com` | <https://www.seur.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «Copyright © SEUR» |
+| `mrw` | `mrw.es` | <https://www.mrw.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html |
+| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/ecommerce/home.html (DHL eCommerce España) |
+| `fedex` | `fedex.com` | <https://www.fedex.com/global/choose-location.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `amazon` | `amazon.es` | <https://www.amazon.es/robots.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el robots.txt del dominio lleva las reglas propias de Amazon (AmazonMusicUnlimited, EtaoSpider), las mismas que amazon.com |
+| `amazon` | `amazon.com` | <https://www.amazon.com/.well-known/security.txt> | 2026-12-20 | security.txt del dominio: programa de seguridad de Amazon (amazonvrp) y empleo en amazon.jobs |
+| `amazon` | `amazon.de` | <https://www.amazon.de/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
+| `amazon` | `amazon.fr` | <https://www.amazon.fr/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
+| `amazon` | `amazon.it` | <https://www.amazon.it/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
+| `amazon` | `amazon.co.uk` | <https://www.amazon.co.uk/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
+| `shein` | `shein.com` | <https://www.shein.com/> | 2026-12-20 | redirige a us.shein.com, tienda con la marca en el título |
+| `temu` | `temu.com` | <https://www.temu.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `wallapop` | `wallapop.com` | <https://www.wallapop.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `vinted` | `vinted.es` | <https://www.vinted.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `vinted` | `vinted.com` | <https://www.vinted.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bbva` | `bbva.es` | <https://www.bbva.es/personas.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bbva` | `bbva.com` | <https://www.bbva.com/en/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `santander` | `bancosantander.es` | <https://www.bancosantander.es/particulares/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `santander` | `santander.com` | <https://www.santander.com/es/home> | 2026-12-20 | web corporativa del grupo, con la marca en el título |
+| `caixabank` | `caixabank.es` | <https://www.caixabank.es/index_es.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; datos estructurados con el nombre legal CaixaBank, S.A. |
+| `caixabank` | `caixabank.com` | <https://www.caixabank.com/home_es.html> | 2026-12-20 | portal corporativo, con la marca en el título |
+| `sabadell` | `bancsabadell.com` | <https://www.bancsabadell.com/bsnacional/es/> | 2026-12-20 | página de inicio de la banca del titular |
+| `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `unicaja` | `unicaja.es` | <https://www.unicaja.es/> | 2026-12-20 | redirige a www.unicajabanco.es/es/particulares |
+| `kutxabank` | `kutxabank.es` | <https://portal.kutxabank.es/> | 2026-12-20 | selector de idioma del portal, con la marca en el título |
+| `abanca` | `abanca.com` | <https://www.abanca.com/es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `ibercaja` | `ibercaja.es` | <https://www.ibercaja.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `openbank` | `openbank.es` | <https://www.openbank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `cajamar` | `cajamar.es` | <https://www.cajamar.es/es/comun/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bizum` | `bizum.com` | <https://bizum.com/es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-20 | redirige a bizum.com/es/ |
+| `paypal` | `paypal.com` | <https://www.paypal.com/es/home> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `paypal` | `paypal.es` | <https://paypal.es/> | 2026-12-20 | redirige a www.paypal.com/es/home |
+| `revolut` | `revolut.com` | <https://www.revolut.com/.well-known/security.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el security.txt del dominio remite al programa de divulgación de Revolut |
+| `apple` | `apple.com` | <https://www.apple.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `apple` | `icloud.com` | <https://www.icloud.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `microsoft` | `microsoft.com` | <https://www.microsoft.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `microsoft` | `live.com` | <https://outlook.live.com/mail/> | 2026-12-20 | live.com redirige a outlook.live.com, acceso a Outlook |
+| `microsoft` | `outlook.com` | <https://outlook.com/> | 2026-12-20 | redirige a outlook.live.com/mail/ |
+| `microsoft` | `hotmail.com` | <https://hotmail.com/> | 2026-12-20 | redirige a outlook.live.com/mail/ |
+| `microsoft` | `office.com` | <https://office.com/> | 2026-12-20 | redirige a m365.cloud.microsoft (Microsoft 365) |
+| `microsoft` | `microsoft365.com` | <https://microsoft365.com/> | 2026-12-20 | redirige a m365.cloud.microsoft (Microsoft 365) |
+| `microsoft` | `cloud.microsoft` | <https://m365.cloud.microsoft/> | 2026-12-20 | destino de office.com y microsoft365.com, inicio de sesión de Microsoft 365 |
+| `microsoft` | `microsoftonline.com` | <https://login.microsoftonline.com/> | 2026-12-20 | inicio de sesión de cuentas de Microsoft, con retorno a office.com |
+| `google` | `google.com` | <https://www.google.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `google` | `google.es` | <https://google.es/> | 2026-12-20 | redirige a www.google.com |
+| `google` | `gmail.com` | <https://gmail.com/> | 2026-12-20 | redirige al inicio de sesión de Gmail en accounts.google.com |
+| `netflix` | `netflix.com` | <https://www.netflix.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `spotify` | `spotify.com` | <https://spotify.com/> | 2026-12-20 | redirige a open.spotify.com, reproductor web con la marca en el título |
+| `facebook` | `facebook.com` | <https://www.facebook.com/> | 2026-12-20 | página de acceso «Facebook - log in or sign up» |
+| `instagram` | `instagram.com` | <https://www.instagram.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `whatsapp` | `whatsapp.com` | <https://www.whatsapp.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «© WhatsApp LLC» |
+| `tiktok` | `tiktok.com` | <https://www.tiktok.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `x` | `x.com` | <https://x.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `x` | `twitter.com` | <https://twitter.com/> | 2026-12-20 | redirige a x.com |
+| `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el security.txt del dominio remite al programa de seguridad de Booking.com |
+| `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-20 | redirige a es.airbnb.com |
+| `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
+
+## Acortadores (`data/acortadores.txt`)
+
+| Acortador | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|
+| `bit.ly` | <https://dev.bitly.com/docs/tutorials/shorten-customize-links/> | 2026-12-20 | Bitly: «the resulting short link will default to bit.ly» |
+| `tinyurl.com` | <https://tinyurl.com/> | 2026-12-20 | página del servicio TinyURL (título «URL Shortener, Branded Short Links & Analytics», logotipo de TinyURL) |
+| `t.co` | <https://help.x.com/en/using-x/url-shortener> | 2026-12-20 | X, «About X's link service (http://t.co)»; acceso directo denegado (403), página localizada por buscador |
+| `goo.gl` | <https://developers.googleblog.com/en/google-url-shortener-links-will-no-longer-be-available/> | 2026-12-20 | Google: los enlaces goo.gl con actividad se conservan y siguen funcionando |
+| `ow.ly` | <https://hootsuite.com/pages/owly> | 2026-12-20 | Hootsuite: «Ow.ly is Hootsuite's built-in URL shortener» |
+| `is.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: sección de desarrolladores de sus acortadores is.gd y v.gd |
+| `v.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: v.gd e is.gd comparten servicio y API |
+| `cutt.ly` | <https://cutt.ly/> | 2026-12-20 | página del servicio Cuttly («Cuttly - URL Shortener») |
+| `rebrand.ly` | <https://support.rebrandly.com/en/articles/758665-why-can-t-i-use-rebrand-ly-in-more-than-one-workspace> | 2026-12-20 | Rebrandly: «The rebrand.ly domain is the free, shared domain…» |
+| `t.ly` | <https://t.ly/help/tools/developer-tools> | 2026-12-20 | T.LY, herramientas del acortador; acceso directo bloqueado por verificación anti-bots, página localizada por buscador |
+| `tr.ee` | <https://linktr.ee/help/en/articles/8133719-how-to-shorten-and-share-links-with-tr-ee-links> | 2026-12-20 | Linktree: «Create a tr.ee short link…» |
+
+## Alojamientos (`data/alojamientos.txt`)
+
+| Alojamiento (sufijo) | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|
+| `github.io` | <https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages> | 2026-12-20 | GitHub Pages: sitios en <owner>.github.io |
+| `netlify.app` | <https://docs.netlify.com/manage/domains/get-started-with-domains/> | 2026-12-20 | Netlify: cada sitio en site-name.netlify.app |
+| `vercel.app` | <https://vercel.com/docs/domains/working-with-domains> | 2026-12-20 | Vercel: dominio asignado que termina en .vercel.app |
+| `pages.dev` | <https://developers.cloudflare.com/pages/configuration/custom-domains/> | 2026-12-20 | Cloudflare Pages: subdominio *.pages.dev |
+| `workers.dev` | <https://developers.cloudflare.com/workers/configuration/routing/workers-dev/> | 2026-12-20 | Cloudflare Workers: <subdominio>.workers.dev |
+| `web.app` | <https://firebase.google.com/docs/hosting> | 2026-12-20 | Firebase Hosting: subdominios sin coste en web.app y firebaseapp.com |
+| `firebaseapp.com` | <https://firebase.google.com/docs/hosting> | 2026-12-20 | Firebase Hosting: subdominios sin coste en web.app y firebaseapp.com |
+| `appspot.com` | <https://cloud.google.com/appengine/docs/standard/how-requests-are-routed> | 2026-12-20 | App Engine: aplicaciones en *.appspot.com |
+| `blogspot.com` | <https://support.google.com/blogger/answer/1233387> | 2026-12-20 | Blogger: dirección «blogspot.com» de cada blog |
+| `wixsite.com` | <https://support.wix.com/en/article/keeping-the-free-wix-url> | 2026-12-20 | Wix: URL gratuita accountname.wixsite.com/siteaddress |
+| `notion.site` | <https://www.notion.com/help/public-pages-and-web-publishing> | 2026-12-20 | Notion: páginas publicadas en un dominio notion.site |
+| `herokuapp.com` | <https://devcenter.heroku.com/articles/custom-domains> | 2026-12-20 | Heroku: APPNAME-IDENTIFIER.herokuapp.com |
+| `onrender.com` | <https://render.com/docs/web-services> | 2026-12-20 | Render: subdominio onrender.com de cada servicio |
+| `azurewebsites.net` | <https://learn.microsoft.com/en-us/azure/app-service/overview-custom-domains> | 2026-12-20 | Azure App Service: myapp-00000.westus.azurewebsites.net |
+| `sharepoint.com` | <https://learn.microsoft.com/en-us/sharepoint/change-your-sharepoint-domain-name> | 2026-12-20 | SharePoint: contoso.sharepoint.com por organización |
+| `ngrok-free.app` | <https://ngrok.com/docs/universal-gateway/domains/> | 2026-12-20 | ngrok: ngrok-free.app, usado por las cuentas gratuitas |
+| `ngrok-free.dev` | <https://ngrok.com/docs/universal-gateway/domains/> | 2026-12-20 | ngrok: ngrok-free.dev, usado por las cuentas gratuitas |
+| `duckdns.org` | <https://www.duckdns.org/about.jsp> | 2026-12-20 | Duck DNS: DNS dinámico gratuito en subdominios de duckdns.org |
+
+## Sitios exactos (`data/alojamientos-exactos.txt`)
+
+| Host exacto | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|
+| `sites.google.com` | <https://support.google.com/a/users/answer/9310269?hl=en> | 2026-12-20 | Google Sites: dirección sites.google.com/domain/sitename |
+| `docs.google.com` | <https://support.google.com/docs/answer/183965?hl=en> | 2026-12-20 | Docs Editors: publicar un archivo de Docs y enviar la URL a cualquiera |
+| `drive.google.com` | <https://support.google.com/drive/answer/2494822?hl=en> | 2026-12-20 | Drive: compartir con «Anyone with the link» |
+| `script.google.com` | <https://developers.google.com/apps-script/guides/web?hl=en> | 2026-12-20 | Apps Script: aplicaciones web en https://script.google.com/.../exec |
+| `storage.googleapis.com` | <https://docs.cloud.google.com/storage/docs/request-endpoints?hl=en> | 2026-12-20 | Cloud Storage: storage.googleapis.com/BUCKET_NAME/OBJECT_NAME, anónimo para objetos públicos |
+| `raw.githubusercontent.com` | <https://docs.github.com/en/rest/repos/contents> | 2026-12-20 | GitHub: download_url https://raw.githubusercontent.com/<propietario>/<repo>/… |
+| `gist.github.com` | <https://docs.github.com/en/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists> | 2026-12-20 | GitHub Gist: gists en gist.github.com |
+| `gist.githubusercontent.com` | <https://docs.github.com/en/rest/gists/gists> | 2026-12-20 | GitHub: raw_url https://gist.githubusercontent.com/<usuario>/… |
+| `1drv.ms` | <https://support.microsoft.com/en-us/office/share-onedrive-files-and-folders-9fcc2f7d-de0c-4cec-93b0-a82024800c07> | 2026-12-20 | OneDrive: «https://1drv.ms is the shortened URL for OneDrive» |
+
+## Exclusiones de «Precaución» (`data/no-precaucion.txt`)
+
+Sin entradas: el comprobador no usa todavía ninguna fuente ajena de acortadores o alojamientos.
+
+## Parámetros de rastreo (`data/parametros-de-rastreo.txt`)
+
+| Parámetro | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|
+| `utm_*` | <https://support.google.com/analytics/answer/10917952?hl=en> | 2026-12-20 | Google Analytics: parámetros de campaña utm_source, utm_medium, utm_campaign… |
+| `gclid` | <https://support.google.com/google-ads/answer/9744275?hl=en> | 2026-12-20 | Google Ads: Google Click Identifier (GCLID) |
+| `gbraid` | <https://developers.google.com/google-ads/api/docs/conversions/upload-clicks> | 2026-12-20 | Google Ads API: identificadores de clic gclid / gbraid / wbraid |
+| `wbraid` | <https://developers.google.com/google-ads/api/docs/conversions/upload-clicks> | 2026-12-20 | Google Ads API: identificadores de clic gclid / gbraid / wbraid |
+| `dclid` | <https://support.google.com/campaignmanager/answer/9182069?hl=en> | 2026-12-20 | Campaign Manager 360: DCLID añadido al final de la URL de destino |
+| `srsltid` | <https://support.google.com/merchants/answer/11127659?hl=en> | 2026-12-20 | Merchant Center: www.example.com/?srsltid=… |
+| `fbclid` | <https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc/> | 2026-12-20 | Meta: parámetro de consulta fbclid de la URL |
+| `msclkid` | <https://learn.microsoft.com/en-us/advertising/campaign-management-service/accountproperty> | 2026-12-20 | Microsoft Advertising: autoetiquetado del parámetro MSCLKID |
+| `mc_cid` | <https://mailchimp.com/developer/marketing/docs/e-commerce/> | 2026-12-20 | Mailchimp: «Campaign ID tracking parameter» |
+| `mc_eid` | <https://mailchimp.com/developer/marketing/docs/e-commerce/> | 2026-12-20 | Mailchimp: «Email ID tracking parameter» |
+| `yclid` | <https://yandex.com/support/direct/en/statistics/url-tags> | 2026-12-20 | Yandex Direct: etiqueta yclid |
+| `ttclid` | <https://ads.tiktok.com/help/article/tiktok-click-id?lang=en> | 2026-12-20 | TikTok: «TikTok Click ID (TTCLID) is a tracking parameter appended to a landing page URL» |
+| `twclid` | <https://docs.x.com/x-ads-api/measurement/web-conversions> | 2026-12-20 | X Ads: Click ID (twclid) |
+| `li_fat_id` | <https://learn.microsoft.com/en-us/linkedin/marketing/conversions/enabling-first-party-cookies> | 2026-12-20 | LinkedIn: li_fat_id de las URL de destino de los anuncios |
+
+

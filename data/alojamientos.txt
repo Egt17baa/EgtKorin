@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin own list: free hosting and dynamic DNS (checker, «Caution» list `hosting`)
+# Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
+# not copied from any other list.
+# Inclusion criterion: a domain under which the provider's own page shows that anyone gets a free
+# subdomain (a site, an app or a dynamic DNS name).
+# Format: one domain per line; the signal applies to its subdomains only; '#' starts a comment.
+github.io
+netlify.app
+vercel.app
+pages.dev
+workers.dev
+web.app
+firebaseapp.com
+appspot.com
+blogspot.com
+wixsite.com
+notion.site
+herokuapp.com
+onrender.com
+azurewebsites.net
+sharepoint.com
+ngrok-free.app
+ngrok-free.dev
+duckdns.org

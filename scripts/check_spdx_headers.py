@@ -24,6 +24,11 @@ SOURCE_SUFFIXES = (".kt", ".kts", ".rs", ".py", ".sh", ".yml", ".yaml", ".toml",
 # path -> the header it must have instead (None: no header required, and any header is left alone).
 EXCEPTIONS = {
     "data/hashes-allow.txt": "Apache-2.0",  # own data: Apache-2.0 (owner decision 2026-12-11, option A)
+    "data/acortadores.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/alojamientos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/alojamientos-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/no-precaucion.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/parametros-de-rastreo.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "android/gradlew": None,  # Gradle's files, Apache-2.0, not relicensed
     "android/gradlew.bat": None,
     "android/gradle/wrapper/gradle-wrapper.properties": None,

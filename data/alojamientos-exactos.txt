@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin own list: exact hosts of user content (checker, `hosting`, exact entries)
+# Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
+# not copied from any other list.
+# Inclusion criterion: a host of a large platform where anyone can publish pages or files under a path,
+# as the provider's own page shows. A host that is also the brand's main site is never listed here.
+# Format: one host per line, matched as the name itself, never its parent or its subdomains; '#' starts a comment.
+sites.google.com
+docs.google.com
+drive.google.com
+script.google.com
+storage.googleapis.com
+raw.githubusercontent.com
+gist.github.com
+gist.githubusercontent.com
+1drv.ms

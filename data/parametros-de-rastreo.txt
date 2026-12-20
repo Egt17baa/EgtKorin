@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin own list: tracking parameters removed by «Copiar enlace limpio»
+# Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
+# not copied from any other list.
+# Inclusion criterion: a parameter that its own vendor's documentation describes as a campaign or click
+# identifier added to links.
+# Format: one parameter name per line, or a prefix ended by '*'; '#' starts a comment.
+utm_*
+gclid
+gbraid
+wbraid
+dclid
+srsltid
+fbclid
+msclkid
+mc_cid
+mc_eid
+yclid
+ttclid
+twclid
+li_fat_id

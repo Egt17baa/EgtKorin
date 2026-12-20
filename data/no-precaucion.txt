@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin own list: removals from third-party «Caution» lists
+# Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
+# not copied from any other list.
+# A line removes an entry that a third-party source brings by mistake to `shorteners` or `hosting`.
+# No entry yet: no third-party «Caution» source is in use.
+# Format: '<kind> <domain>' per line, kind one of shorteners, hosting; '#' starts a comment.

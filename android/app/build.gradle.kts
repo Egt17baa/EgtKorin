@@ -531,6 +531,47 @@ val copyTrackers =
         outputDir.set(layout.buildDirectory.dir("generated/assets/trackers"))
     }
 
+// The link checker's own data (Plan 5c Task 14) ships as assets, byte for byte, like trackers.json: `marcas.json`
+// (data/marcas.json, the brands and their official domains) and `parametros-de-rastreo.txt`
+// (data/parametros-de-rastreo.txt, the tracking parameters «Copiar enlace limpio» removes). The engine validates both
+// when a checker context is opened (Task 20) and treats a file that fails as unreadable, never as empty.
+abstract class CopyCheckerData : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:Input
+    abstract val assetName: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.listFiles()?.forEach { it.deleteRecursively() }
+        source.get().asFile.copyTo(out.resolve(assetName.get()))
+    }
+}
+
+val copyBrands =
+    tasks.register<CopyCheckerData>("copyBrands") {
+        group = "build"
+        description = "Copies data/marcas.json into the app assets."
+        source.set(rootDir.resolve("../data/marcas.json").canonicalFile)
+        assetName.set("marcas.json")
+        outputDir.set(layout.buildDirectory.dir("generated/assets/brands"))
+    }
+
+val copyTrackingParams =
+    tasks.register<CopyCheckerData>("copyTrackingParams") {
+        group = "build"
+        description = "Copies data/parametros-de-rastreo.txt into the app assets."
+        source.set(rootDir.resolve("../data/parametros-de-rastreo.txt").canonicalFile)
+        assetName.set("parametros-de-rastreo.txt")
+        outputDir.set(layout.buildDirectory.dir("generated/assets/trackingParams"))
+    }
+
 // The repository's legal texts ship as assets, byte for byte, in every build type, and CI compares each one with `cmp`:
 // `NOTICE` (Plan 5b Task 7b), `LICENSE` (the GNU GPL v3 text: GPLv3 sections 4 and 6 ask for a copy with the program)
 // and LICENSES/: the Apache License 2.0 text and the generated third-party licence texts of the Rust engine and of the
@@ -671,6 +712,8 @@ extensions.getByType<ApplicationAndroidComponentsExtension>().onVariants { varia
     variant.sources.assets?.addGeneratedSourceDirectory(fetchListsSnapshot, FetchListsSnapshot::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(copyNeverBlock, CopyNeverBlock::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(copyNotice, CopyNotice::outputDir)
+    variant.sources.assets?.addGeneratedSourceDirectory(copyBrands, CopyCheckerData::outputDir)
+    variant.sources.assets?.addGeneratedSourceDirectory(copyTrackingParams, CopyCheckerData::outputDir)
     if (variant.buildType == "debug") {
         variant.sources.assets?.addGeneratedSourceDirectory(mergeDebugTrackers, MergeDebugTrackers::outputDir)
     } else {

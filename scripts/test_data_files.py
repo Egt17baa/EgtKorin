@@ -816,5 +816,298 @@ class DomainFiles(unittest.TestCase):
             self.assertIn("Inclusion criterion", head)
 
 
+# --- Plan 5c Task 14: the checker's own data (docs/legal/datos-propios-comprobador.md) -----------------------------
+
+CHECKER_REGISTER = ROOT / "docs" / "legal" / "datos-propios-comprobador.md"
+# The five own text files of the checker, Apache-2.0 with an SPDX header (data/marcas.json admits no comment).
+CHECKER_TEXT_FILES = ("acortadores.txt", "alojamientos.txt", "alojamientos-exactos.txt", "no-precaucion.txt",
+                      "parametros-de-rastreo.txt")
+# Neutral list of brand ids the file must carry, each with a name (director §96.1.1; Task 10b checks the same ids).
+MUST_HAVE_BRANDS = ("correos", "seur", "mrw", "dhl", "bbva", "santander", "caixabank")
+# FP-4 (amendment 73, §93.1): the output gate fails without any of these in the compiled `shorteners` list.
+MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly",
+                        "tr.ee")
+# The limits of korin-core check::limits and check::data, copied.
+MAX_BRANDS_JSON_BYTES, MAX_BRANDS, MAX_BRAND_TOKENS, MAX_BRAND_DOMAINS, MAX_BRAND_ID_BYTES = 256 * 1024, 500, 32, 64, 64
+MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 4, 63
+MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS, SHORT_NAME_CHARS = 16, 64, 4, 3, 4
+MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64
+CAUTION_KINDS = ("shorteners", "hosting")
+
+
+def _name_alnum(c):
+    return c.isalpha() or c in "0123456789"
+
+
+def brand_name_shape_ok(name):
+    """The rules every name follows, in `names` or `names_cased` (check::data::valid_name_shape)."""
+    words = name.split(" ")
+    return (len(name.encode("utf-8")) <= MAX_BRAND_NAME_BYTES and len(words) <= MAX_BRAND_NAME_WORDS
+            and all(words) and all(_name_alnum(c) or c in " -'.&" for c in name)
+            and sum(map(_name_alnum, name)) >= MIN_BRAND_NAME_CHARS)
+
+
+def _short_name(name):
+    return sum(map(_name_alnum, name)) <= SHORT_NAME_CHARS
+
+
+def brand_names_error(names, names_cased):
+    """None if `names` and `names_cased` of one brand follow check::data::valid_names, else the reason."""
+    if len(names) > MAX_BRAND_NAMES or len(names_cased) > MAX_BRAND_NAMES:
+        return "more than %d names in one list" % MAX_BRAND_NAMES
+    seen = set()
+    for n in list(names) + list(names_cased):
+        if not isinstance(n, str) or not brand_name_shape_ok(n):
+            return "bad name %r" % n
+        if n.lower() in seen:
+            return "repeated name %r" % n
+        seen.add(n.lower())
+    for n in names:
+        if _short_name(n):
+            return "%r: a name of %d letters or digits or fewer goes in names_cased" % (n, SHORT_NAME_CHARS)
+    for n in names_cased:
+        if not n[0].isupper():
+            return "%r: a names_cased name starts with an uppercase letter" % n
+        if _short_name(n) and not all(c.isupper() for c in n if c.isalpha()):
+            return "%r: a short names_cased name is all in capitals" % n
+    return None
+
+
+def _normalised_domain(d):
+    """`d` as crate::domain::normalize leaves it: lowercase ASCII labels, two or more, not an IPv4 literal."""
+    return (isinstance(d, str) and d.isascii() and d == d.lower() and "." in d and DOMAIN.match(d) is not None
+            and not all(label.isdigit() for label in d.split(".")))
+
+
+def check_brands_doc(raw):
+    """data/marcas.json read with the rules of check::data::parse_brands. ValueError on the first one broken."""
+    if len(raw) > MAX_BRANDS_JSON_BYTES:
+        raise ValueError("larger than %d bytes" % MAX_BRANDS_JSON_BYTES)
+    doc = strict_json(raw)
+    if not isinstance(doc, dict) or set(doc) != {"version", "brands"}:
+        raise ValueError("root: an object with exactly version, brands")
+    if not _int(doc["version"]) or doc["version"] != 1:
+        raise ValueError("version: the integer 1")
+    brands = doc["brands"]
+    if not isinstance(brands, list) or not 1 <= len(brands) <= MAX_BRANDS:
+        raise ValueError("brands: an array of 1 to %d" % MAX_BRANDS)
+    ids = set()
+    for i, b in enumerate(brands):
+        if not isinstance(b, dict) or not {"id", "tokens", "domains"} <= set(b) <= {
+                "id", "tokens", "domains", "names", "names_cased"}:
+            raise ValueError("brand %d: id, tokens, domains and optional names, names_cased" % i)
+        bid = b["id"]
+        if (not isinstance(bid, str) or not 1 <= len(bid) <= MAX_BRAND_ID_BYTES
+                or not re.fullmatch(r"[a-z0-9-]+", bid) or bid in ids):
+            raise ValueError("brand %d: bad or repeated id" % i)
+        ids.add(bid)
+        for field, cap, ok in (
+                ("tokens", MAX_BRAND_TOKENS, lambda t: isinstance(t, str) and re.fullmatch(
+                    r"[a-z0-9]{%d,%d}" % (MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES), t)),
+                ("domains", MAX_BRAND_DOMAINS, _normalised_domain)):
+            items = b[field]
+            if (not isinstance(items, list) or not 1 <= len(items) <= cap or not all(map(ok, items))
+                    or len(set(items)) != len(items)):
+                raise ValueError("brand %s: bad %s" % (bid, field))
+        names, cased = b.get("names", []), b.get("names_cased", [])
+        if not isinstance(names, list) or not isinstance(cased, list):
+            raise ValueError("brand %s: names and names_cased are arrays" % bid)
+        why = brand_names_error(names, cased)
+        if why:
+            raise ValueError("brand %s: %s" % (bid, why))
+    return doc
+
+
+def check_params_text(text):
+    """A tracking parameter list read with the rules of check::data::parse_tracking_params: the entries, in order.
+    ValueError on the first rule broken."""
+    if len(text.encode("utf-8")) > MAX_PARAMS_BYTES:
+        raise ValueError("larger than %d bytes" % MAX_PARAMS_BYTES)
+    entries, seen = [], set()
+    for n, raw in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
+        if n > MAX_PARAMS_LINES:
+            raise ValueError("more than %d lines" % MAX_PARAMS_LINES)
+        entry = raw.split("#", 1)[0].strip(" \t\r\f")
+        if not entry:
+            continue
+        name = entry[:-1] if entry.endswith("*") else entry
+        if not re.fullmatch(r"[a-z0-9_.-]{1,%d}" % MAX_PARAM_BYTES, name):
+            raise ValueError("line %d: bad parameter" % n)
+        if entry in seen:
+            raise ValueError("line %d: repeated parameter" % n)
+        seen.add(entry)
+        entries.append(entry)
+    if not entries:
+        raise ValueError("no entry")
+    return entries
+
+
+def register_rows(section):
+    """The rows of one `## ` section of datos-propios-comprobador.md: every cell of each table row whose first cell
+    is a backticked value."""
+    text = CHECKER_REGISTER.read_text(encoding="utf-8")
+    start = text.index("\n## " + section)
+    end = text.find("\n## ", start + 1)
+    rows = []
+    for line in text[start:end if end != -1 else len(text)].splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and re.fullmatch(r"`[^`]+`", cells[0]):
+            rows.append([c.strip("`") if re.fullmatch(r"`[^`]+`", c) else c for c in cells])
+    return rows
+
+
+def assert_checked(test, url, date, what):
+    test.assertRegex(url, r"^<https://[^ <>]+>$", what)
+    test.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$", what)
+
+
+class CheckerOwnData(unittest.TestCase):
+    """Plan 5c Task 14: data/marcas.json, data/acortadores.txt, data/alojamientos.txt, data/alojamientos-exactos.txt,
+    data/no-precaucion.txt and data/parametros-de-rastreo.txt, each entry checked on its owner's own web page."""
+
+    def brands(self):
+        return check_brands_doc((ROOT / "data" / "marcas.json").read_bytes())["brands"]
+
+    def own(self, name):
+        return [d for _, d in domains(ROOT / "data" / name)]
+
+    def test_brands_validate_with_core_rules(self):
+        self.brands()
+        # The checker itself: a file outside any rule is refused whole.
+        good = b'{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}'
+        check_brands_doc(good)
+        for bad in (good.replace(b'"ejemplo"]', b'"ejm"]', 1), good.replace(b"ejemplo.test", b"Ejemplo.test"),
+                    good.replace(b'"version":1', b'"version":2'), good.replace(b'"id"', b'"logo":"x","id"'),
+                    good.replace(b'"brands":[{', b'"brands":[{"id":"ejemplo","tokens":["ejemplo"],'
+                                 b'"domains":["ejemplo.test"]},{')):
+            with self.assertRaises(ValueError, msg=bad):
+                check_brands_doc(bad)
+
+    def test_brands_names_follow_core_rules(self):
+        # The rules of names / names_cased (Task 10b, check::data::valid_names), copied.
+        for names, cased in ((["Ejemplo"], []), ([], ["EJM"]), (["Banco Ejemplo"], ["Ejemplo"]),
+                             (["eJemplo", "Paquetix Express"], ["Ejemplo & Co."]), ([], ["EJM."])):
+            self.assertIsNone(brand_names_error(names, cased), (names, cased))
+        for names, cased in ((["EJM"], []), ([], ["Ejm"]), ([], ["ejemplo"]), (["Ejemplo", "ejemplo"], []),
+                             (["Ejemplo"], ["EJEMPLO"]), (["Ejemplo  Uno"], []), ([" Ejemplo"], []),
+                             (["Uno Dos Tres Cuatro Cinco"], []), (["Ejemplo!"], []), (["a" * 65], []),
+                             (["Ejemplo%d" % i for i in range(17)], [])):
+            self.assertIsNotNone(brand_names_error(names, cased), (names, cased))
+        for b in self.brands():
+            self.assertIsNone(brand_names_error(b.get("names", []), b.get("names_cased", [])), b["id"])
+
+    def test_must_have_brands_have_names(self):
+        by_id = {b["id"]: b for b in self.brands()}
+        for bid in MUST_HAVE_BRANDS:
+            self.assertIn(bid, by_id)
+            self.assertTrue(by_id[bid].get("names") or by_id[bid].get("names_cased"), bid)
+
+    def test_every_brand_entry_has_a_checked_source(self):
+        rows = {}
+        for cells in register_rows("Marcas"):
+            self.assertEqual(len(cells), 5, cells)
+            bid, domain, url, date, _ = cells
+            self.assertNotIn((bid, domain), rows, "listed twice")
+            rows[(bid, domain)] = (url, date)
+            assert_checked(self, url, date, domain)
+        pairs = {(b["id"], d) for b in self.brands() for d in b["domains"]}
+        self.assertEqual(set(rows), pairs)
+
+    def test_own_lists_are_normalised_domains(self):
+        for name in ("acortadores.txt", "alojamientos.txt", "alojamientos-exactos.txt"):
+            entries = self.own(name)
+            self.assertTrue(entries, name)
+            self.assertEqual(len(entries), len(set(entries)), name)
+            for d in entries:
+                self.assertTrue(_normalised_domain(d), "%s: %s" % (name, d))
+        seen = set()
+        for n, line in domains(ROOT / "data" / "no-precaucion.txt"):
+            kind, _, d = line.partition(" ")
+            self.assertIn(kind, CAUTION_KINDS, "no-precaucion.txt:%d" % n)
+            self.assertTrue(_normalised_domain(d), "no-precaucion.txt:%d" % n)
+            self.assertNotIn(line, seen, "no-precaucion.txt:%d" % n)
+            seen.add(line)
+        # Two lists, two meanings: the same name never in both.
+        self.assertFalse(set(self.own("alojamientos.txt")) & set(self.own("alojamientos-exactos.txt")))
+
+    def test_own_list_entries_have_provider_pages(self):
+        for section, name in (("Acortadores", "acortadores.txt"), ("Alojamientos", "alojamientos.txt")):
+            rows = register_rows(section)
+            for cells in rows:
+                self.assertEqual(len(cells), 4, cells)
+                assert_checked(self, cells[1], cells[2], cells[0])
+            self.assertEqual([c[0] for c in rows], self.own(name), section)
+
+    def test_every_exact_hosting_entry_has_a_provider_page(self):
+        rows = register_rows("Sitios exactos")
+        for cells in rows:
+            self.assertEqual(len(cells), 4, cells)
+            assert_checked(self, cells[1], cells[2], cells[0])
+        self.assertEqual([c[0] for c in rows], self.own("alojamientos-exactos.txt"))
+
+    def test_must_have_shorteners_are_in_own_list(self):
+        own = self.own("acortadores.txt")
+        paged = {c[0] for c in register_rows("Acortadores")}
+        for name in MUST_HAVE_SHORTENERS:
+            self.assertIn(name, own)
+            self.assertIn(name, paged)
+
+    def test_params_have_vendor_sources(self):
+        entries = check_params_text((ROOT / "data" / "parametros-de-rastreo.txt").read_text(encoding="utf-8"))
+        rows = register_rows("Parámetros de rastreo")
+        for cells in rows:
+            self.assertEqual(len(cells), 4, cells)
+            assert_checked(self, cells[1], cells[2], cells[0])
+        self.assertEqual([c[0] for c in rows], entries)
+        # The checker of the list itself.
+        self.assertEqual(check_params_text("# c\nutm_*\n fbclid \n"), ["utm_*", "fbclid"])
+        for bad in ("UTM_*\n", "a b\n", "fbclid\nfbclid\n", "# only a comment\n", "x" * 65 + "\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                check_params_text(bad)
+
+    def test_own_data_has_apache_header(self):
+        import check_spdx_headers
+        for name in CHECKER_TEXT_FILES:
+            path = "data/" + name
+            self.assertEqual(check_spdx_headers.EXCEPTIONS.get(path), "Apache-2.0", path)
+            text = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn("# SPDX-License-Identifier: Apache-2.0", text.splitlines()[:3], path)
+            self.assertEqual(check_spdx_headers.problems(path, text), [], path)
+        # marcas.json admits no comment: its licence is stated in NOTICE and in its register.
+        self.assertNotIn("data/marcas.json", check_spdx_headers.EXCEPTIONS)
+        notice = flat((ROOT / "NOTICE").read_text(encoding="utf-8"))
+        self.assertTrue("data/*.txt, data/marcas.json" in notice, "NOTICE names data/marcas.json as own data")
+        self.assertIn("Apache-2.0", CHECKER_REGISTER.read_text(encoding="utf-8"))
+
+    def test_brand_domain_is_not_a_shortener_or_hosting_entry(self):
+        # §96.1.5: an official domain in one of these lists would never count as official.
+        listed = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt")) | set(
+            self.own("alojamientos-exactos.txt"))
+        suffixes = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt"))
+        for b in self.brands():
+            for d in b["domains"]:
+                self.assertNotIn(d, listed, b["id"])
+                labels = d.split(".")
+                for i in range(1, len(labels) - 1):
+                    self.assertNotIn(".".join(labels[i:]), suffixes, "%s: %s" % (b["id"], d))
+
+    def test_no_brand_domain_is_in_a_bundled_danger_list(self):
+        # The lists the repository bundles (data/lists/*.txt) and the never-block companion: an official domain is
+        # never one of their entries, nor under one (the build would otherwise drop protection or block it).
+        bundled = set()
+        for path in sorted((ROOT / "data" / "lists").glob("*.txt")):
+            bundled |= {d for _, d in domains(path)}
+        for b in self.brands():
+            for d in b["domains"]:
+                labels = d.split(".")
+                for i in range(len(labels) - 1):
+                    self.assertNotIn(".".join(labels[i:]), bundled, "%s: %s" % (b["id"], d))
+
+    def test_register_states_the_method(self):
+        text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
+        for words in ("web del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata"):
+            self.assertIn(words, text)
+
+
 if __name__ == "__main__":
     unittest.main()
