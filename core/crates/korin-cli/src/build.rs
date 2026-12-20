@@ -908,6 +908,14 @@ fn read_never_block(path: &Path) -> Result<HashSet<String>, BuildError> {
             report.skipped
         )));
     }
+    // An empty file would turn every protection off without a word, rule 3 of the false-positive
+    // control included (review FP-1, I-1).
+    if report.domains.is_empty() {
+        return Err(input(format!(
+            "{}: no protected name: refusing to build without never-block",
+            path.display()
+        )));
+    }
     Ok(report.domains.into_iter().map(|(d, _)| d).collect())
 }
 
@@ -1435,6 +1443,10 @@ fn apply_fp(
                     let r = parse_list(t, ListFormat::Domains);
                     if r.skipped > 0 {
                         return Err(format!("{} invalid line(s)", r.skipped));
+                    }
+                    // An empty file would turn rule 2 off without a word (review FP-1, I-1).
+                    if r.domains.is_empty() {
+                        return Err("no host: refusing to build without rule 2".into());
                     }
                     Ok(r.domains.into_iter().map(|(d, _)| d).collect())
                 },

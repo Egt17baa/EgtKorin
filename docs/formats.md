@@ -1188,10 +1188,12 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     separados por comas>`; el nombre se compara normalizado —mayúsculas, punto final, Unicode o `xn--`—; una
     línea que es un sufijo público, sin fecha, con otra referencia o sin el cuarto campo invalida el fichero; el
     cuarto campo no hace caducar la línea), `--exact-user-content` (`data/alojamientos-exactos.txt`, formato
-    `domains`), `--brands` (`data/marcas.json`, leído con las reglas del comprobador; solo sus `domains`
+    `domains`, al menos un *host*), `--brands` (`data/marcas.json`, leído con las reglas del comprobador; solo sus `domains`
     oficiales, **nunca** sus `homonyms`) y `--tenancy` (`data/plataformas-multiusuario.txt`, **solo de
     compilación, nunca un activo de la app**: `<apex>\t<URL https de la página propia de la plataforma>\t<AAAA-MM-DD>`,
-    sin comodines; cada línea, el nombre más estrecho cuyos hijos son clientes distintos).
+    sin comodines; cada línea, el nombre más estrecho cuyos hijos son clientes distintos; al menos una línea).
+    Un fichero sin ninguna línea de datos (vacío o solo con comentarios) es error 1, como el de never-block:
+    apagaría su regla en silencio.
   - **PSL:** la de la fuente `psl` de la misma compilación. Sin una PSL legible y con alguna fuente de peligro o
     del grupo (c), la compilación falla con 2 (`fp_psl_missing`); una compilación sin fuentes que controlar no
     la necesita.
@@ -1225,7 +1227,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2), `.khs` (KHS1 para `hashes`) o `.kps`
   (KPS1 para `psl`).
 - **Never-block.** Cada línea del fichero debe ser un dominio válido (una línea inválida es un error,
-  para que una errata no anule una protección). Tras normalizar y deduplicar, se elimina toda entrada
+  para que una errata no anule una protección), y debe haber al menos uno: un fichero vacío o solo con
+  comentarios es error 1 (apagaría toda protección, también la regla 3 del control de falsos positivos). Tras normalizar y deduplicar, se elimina toda entrada
   (exacta o sufijo) cuyo nombre esté protegido y toda entrada de **sufijo** que sea padre de un
   nombre protegido: la regla `||example.com^` desaparece entera si `www.example.com` está protegido,
   así que `other.example.com` solo queda bloqueado si alguna fuente lo lista por sí mismo. No se

@@ -760,13 +760,17 @@ const FP_FILES: [(&str, &str, &str); 4] = [
          # La referencia tiene siempre la forma retirada:<AAAA-MM-DD>-<n> y no dice el motivo. Una línea no es una\n\
          # valoración del dominio. Sin datos personales.\n",
     ),
-    ("--exact-user-content", "exactos.txt", "# none\n"),
+    ("--exact-user-content", "exactos.txt", "sitio-exacto.test\n"),
     (
         "--brands",
         "marcas.json",
         r#"{"version":1,"brands":[{"id":"prueba","tokens":["prueba"],"domains":["marca-de-prueba.test"]}]}"#,
     ),
-    ("--tenancy", "multiusuario.txt", "# none\n"),
+    (
+        "--tenancy",
+        "multiusuario.txt",
+        "plataforma.test\thttps://plataforma.test/docs\t2026-12-20\n",
+    ),
 ];
 
 /// The PSL of a fixture's automatic `psl` source (ten rules).
@@ -782,7 +786,11 @@ impl BuildFixture {
         for sub in ["downloads", "own", "out"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        std::fs::write(dir.join("never-block.txt"), "# none\n").unwrap();
+        std::fs::write(
+            dir.join("never-block.txt"),
+            "# a fixture name\nprotegido.test\n",
+        )
+        .unwrap();
         for (_, name, content) in FP_FILES {
             std::fs::write(dir.join(name), content).unwrap();
         }
@@ -1816,7 +1824,10 @@ fn never_block_drops_bare_platform_domain_keeps_subdomain() {
     assert!(!set.matches("firebaseio.com"));
     assert!(!set.matches("y.firebaseio.com"));
     // Without the tenancy line the tenant is a subdomain of the protected name: out by rule 3.
-    f.file("multiusuario.txt", "# none\n");
+    f.file(
+        "multiusuario.txt",
+        "otra-plataforma.test\thttps://otra-plataforma.test/docs\t2026-12-20\n",
+    );
     f.source("m2", "malware", "domains", "kept.example\n");
     let out = assert_ok(&f.run(&[]));
     assert!(out.contains("\nfp m rule=3 removed=2\n"), "{out}");
@@ -3520,6 +3531,18 @@ fn fp_files_are_required_and_fail_closed() {
     }
     let res = f.run(&["--restricted", &f.file("restringidos.txt", "# none\n")]);
     assert_eq!(res.status.code(), Some(1), "{res:?}");
+    // Review FP-1, I-1: a file with no data line (empty or only comments) would turn its rule off: refused too.
+    for name in ["exactos.txt", "multiusuario.txt", "never-block.txt"] {
+        for empty in ["", "# only a comment\n"] {
+            let saved = std::fs::read_to_string(f.dir.join(name)).unwrap();
+            f.file(name, empty);
+            let res = f.run(&[]);
+            assert_eq!(res.status.code(), Some(1), "{name} {empty:?}: {res:?}");
+            assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0, "{name}");
+            f.file(name, &saved);
+        }
+    }
+    assert_ok(&f.run(&[]));
 }
 
 #[test]

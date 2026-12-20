@@ -424,7 +424,7 @@ pub fn read_false_positives(text: &str, psl: &PublicSuffixes) -> Result<HashSet<
 }
 
 /// `data/plataformas-multiusuario.txt` (§66.2, build-only):
-/// `<apex>\t<https URL of the platform's own page>\t<YYYY-MM-DD>`; no wildcard line.
+/// `<apex>\t<https URL of the platform's own page>\t<YYYY-MM-DD>`; no wildcard line; at least one line.
 pub fn read_tenancy(text: &str) -> Result<HashSet<String>, String> {
     let mut out = HashSet::new();
     for (n, line) in data_lines(text) {
@@ -448,6 +448,10 @@ pub fn read_tenancy(text: &str) -> Result<HashSet<String>, String> {
         if !out.insert((*apex).to_owned()) {
             return Err(format!("line {n}: {apex:?} given twice"));
         }
+    }
+    // An empty file would turn the tenancy set off without a word (review FP-1, I-1).
+    if out.is_empty() {
+        return Err("no line: refusing to build without the tenancy set".into());
     }
     Ok(out)
 }
@@ -822,6 +826,9 @@ mod tests {
     fn tenancy_file_rules() {
         let ok = "# c\nfirebaseio.com\thttps://firebase.example/docs\t2026-12-20\n";
         assert_eq!(read_tenancy(ok).unwrap(), set(&["firebaseio.com"]));
+        // No line at all would turn the set off (review FP-1, I-1).
+        assert!(read_tenancy("").is_err());
+        assert!(read_tenancy("# only a comment\n").is_err());
         for bad in [
             "*.azurefd.net\thttps://a.example/\t2026-12-20",
             "com\thttps://a.example/\t2026-12-20",
