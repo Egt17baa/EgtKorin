@@ -540,6 +540,12 @@ HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
+# Plan 5c Task FP-5c (docs/formats.md, «Recuentos de la regla 7»; shared vectors scripts/testdata/retirada_counts.tsv):
+# the three rule-7 lines of the build's report, written at the first level of source-counts.json. Totals and one
+# date, never a name (R-143).
+RETIRADA_FIELDS = ("retirada_lines", "retirada_relisted", "retirada_relisted_since")
+RETIRADA_LINE = re.compile(r"(retirada_lines|retirada_relisted) (0|[1-9][0-9]{0,9})|"
+                           r"(retirada_relisted_since) (none|[0-9]{4}-[0-9]{2}-[0-9]{2})")
 NO_GROWTH_BASELINE = "growth-baseline none"
 
 
@@ -849,7 +855,41 @@ def load_source_counts(directory, manifest, build_out=None):
     for m in map(HELD_BASELINE_LINE.fullmatch, lines):
         if m and m.group(1) in held:
             rows.setdefault(m.group(1), {})["entries"] = int(m.group(2))
-    return (json.dumps({"version": 1, "sources": rows}, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    doc = {"version": 1, "sources": rows}
+    doc.update(retirada_counts(lines))
+    return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def retirada_counts(lines):
+    """The rule-7 counts of the build's report lines (Plan 5c Task FP-5c): {"retirada_lines": n, "retirada_relisted":
+    n, "retirada_relisted_since": "YYYY-MM-DD" | None}. PublishError (nothing published) unless each of the three
+    lines is there once and well formed, and they agree (a date exactly when some name is re-listed, never more
+    re-listed names than lines): a build that did not count is never published as if nothing were re-listed."""
+    found = {}
+    for line in lines:
+        if not line.startswith("retirada_"):
+            continue
+        m = RETIRADA_LINE.fullmatch(line)
+        if not m:
+            raise PublishError("build.out has a malformed retirada line; nothing published")
+        key, value = (m.group(1), int(m.group(2))) if m.group(1) else (m.group(3), m.group(4))
+        if key in found:
+            raise PublishError("build.out gives %s twice; nothing published" % key)
+        if value == "none":
+            value = None
+        elif isinstance(value, str):
+            try:
+                datetime.date.fromisoformat(value)
+            except ValueError:
+                raise PublishError("build.out has a retirada_relisted_since that is not a date; nothing published")
+        found[key] = value
+    missing = [k for k in RETIRADA_FIELDS if k not in found]
+    if missing:
+        raise PublishError("build.out lacks %s (the rule-7 counts); nothing published" % ", ".join(missing))
+    relisted, since = found["retirada_relisted"], found["retirada_relisted_since"]
+    if (relisted > 0) != (since is not None) or relisted > found["retirada_lines"]:
+        raise PublishError("build.out's retirada counts disagree; nothing published")
+    return found
 
 
 def load_sources_assets(directory, rows):

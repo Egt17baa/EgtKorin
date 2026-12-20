@@ -974,7 +974,7 @@ fn build_unions_sources_and_own_lists() {
     let kinds: Vec<&str> = out
         .lines()
         .filter(|l| {
-            !["source ", "psl ", "popularity", "publishable "]
+            !["source ", "psl ", "popularity", "publishable ", "retirada_"]
                 .iter()
                 .any(|p| l.starts_with(p))
         })
@@ -1652,10 +1652,19 @@ fn build_prints_one_line_per_source() {
             "source psl entries=10 skipped=0",
         ]
     );
-    // Then how rule 5 ran (here: pending) and the last line, `publishable` (plan 5c Task FP-2).
-    assert_eq!(lines.len(), 9, "{out}");
+    // Then the three rule-7 counts (plan 5c Task FP-5c), how rule 5 ran (here: pending) and the last line,
+    // `publishable` (plan 5c Task FP-2).
+    assert_eq!(lines.len(), 12, "{out}");
     assert_eq!(
-        lines[7..],
+        lines[7..10],
+        [
+            "retirada_lines 0",
+            "retirada_relisted 0",
+            "retirada_relisted_since none"
+        ]
+    );
+    assert_eq!(
+        lines[10..],
         [
             "popularity pending: rule 5 did not run; this build is never published",
             "publishable false"
@@ -2185,8 +2194,8 @@ fn exclude_kind_is_never_published() {
         .exclude("a", &["b"]);
     let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // One list line and one source line, and those of the fixture's `psl`: nothing for the kind "exclude" source.
-    // Then the popularity line and `publishable` (plan 5c Task FP-2).
-    assert_eq!(out.lines().count(), 6, "{out}");
+    // Then the three rule-7 counts (plan 5c Task FP-5c), the popularity line and `publishable` (plan 5c Task FP-2).
+    assert_eq!(out.lines().count(), 9, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
     let m = f.manifest();
     assert_eq!(m.lists.len(), 2);
@@ -5373,4 +5382,192 @@ fn korin_verify_check_and_previous_accept_withheld() {
         [korin_core::manifest::ListKind::Phishing]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Plan 5c Task FP-5c: rule-7 lines never lapse; re-listings are counted, never named in the output
+// ---------------------------------------------------------------------------
+
+/// Writes the fixture's `falsos-positivos.txt`: the literal header, then `lines`.
+fn rule7_file(f: &BuildFixture, lines: &[&str]) {
+    let mut text = FP_FILES[0].2.to_owned();
+    for l in lines {
+        text.push_str(l);
+        text.push('\n');
+    }
+    std::fs::write(f.dir.join("falsos-positivos.txt"), text).unwrap();
+}
+
+fn retirada_lines(out: &str) -> Vec<&str> {
+    lines_with(out, "retirada_")
+}
+
+#[test]
+fn fp5c_rule7_line_holds_against_a_new_source() {
+    let mut f = BuildFixture::new("fp5c-holds");
+    f.source("cert", "phishing", "domains", "empresa.test\nestafa.test\n")
+        .source(
+            "nueva",
+            "phishing",
+            "domains",
+            "empresa.test\nwww.empresa.test\notra-estafa.test\n",
+        );
+    rule7_file(
+        &f,
+        &["empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    assert_ok(&f.run(&[]));
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("empresa.test"));
+    assert!(!set.matches("www.empresa.test"));
+    assert!(set.matches("estafa.test") && set.matches("otra-estafa.test"));
+}
+
+#[test]
+fn fp5c_new_source_listing_a_rule7_name_is_counted_as_relisted() {
+    let mut f = BuildFixture::new("fp5c-relisted");
+    f.source("cert", "phishing", "domains", "empresa.test\ntienda.test\n")
+        .source(
+            "nueva",
+            "phishing",
+            "domains",
+            "login.empresa.test\nestafa.test\n",
+        );
+    rule7_file(
+        &f,
+        &[
+            "empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert",
+            "tienda.test\t2026-12-01\tretirada:2026-12-01-2\tcert",
+            "vieja.test\t2026-11-01\tretirada:2026-11-01-1\tcert",
+        ],
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        retirada_lines(&out),
+        [
+            "retirada_lines 3",
+            "retirada_relisted 1",
+            &format!("retirada_relisted_since {}", &GEN_AT[..10]),
+        ]
+    );
+}
+
+/// R-143: the build's output (printed in the public log, published as `build.out`) carries the
+/// totals only; the re-listed names and their sources are only in the local `--fp-report`.
+#[test]
+fn fp5c_relisted_names_never_in_ci_output() {
+    let mut f = BuildFixture::new("fp5c-no-names");
+    f.source("cert", "phishing", "domains", "empresa.test\n")
+        .source(
+            "nueva",
+            "phishing",
+            "domains",
+            "empresa.test\nestafa.test\n",
+        );
+    rule7_file(
+        &f,
+        &["empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let res = f.run(&["--fp-report", report.to_str().unwrap()]);
+    let out = assert_ok(&res);
+    assert!(
+        retirada_lines(&out).contains(&"retirada_relisted 1"),
+        "{out}"
+    );
+    for public in [out.as_str(), &stderr_of(&res)] {
+        assert!(!public.contains("empresa.test"), "{public}");
+        assert!(!public.contains("retirada:2026"), "{public}");
+    }
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        tsv.contains("\nname\tretirada_relisted_by\nempresa.test\tnueva\n"),
+        "{tsv}"
+    );
+}
+
+#[test]
+fn fp5c_run_summary_counts_rule7_lines() {
+    let mut f = BuildFixture::new("fp5c-lines");
+    f.source("cert", "phishing", "domains", "estafa.test\n");
+    rule7_file(
+        &f,
+        &[
+            "empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert",
+            "tienda.test\t2026-12-01\tretirada:2026-12-01-2\tcert",
+        ],
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        retirada_lines(&out),
+        [
+            "retirada_lines 2",
+            "retirada_relisted 0",
+            "retirada_relisted_since none"
+        ]
+    );
+    // Before `publishable`, the last line.
+    assert!(
+        out.ends_with("publishable false\n")
+            && !out.lines().last().unwrap().starts_with("retirada"),
+        "{out}"
+    );
+}
+
+#[test]
+fn fp5c_override_on_platform_or_protected_name_is_refused() {
+    for name in ["plataforma.test", "protegido.test", "marca-de-prueba.test"] {
+        let mut f = BuildFixture::new("fp5c-refused");
+        f.source("cert", "phishing", "domains", "estafa.test\n");
+        rule7_file(
+            &f,
+            &[&format!("{name}\t2026-12-01\tretirada:2026-12-01-1\tcert")],
+        );
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{name}: {res:?}");
+        assert!(stderr_of(&res).contains("--false-positives"), "{res:?}");
+        assert!(out_is_empty(&f), "{name}: a refused build writes nothing");
+    }
+}
+
+#[test]
+fn fp5c_relisted_since_is_carried_while_total_is_positive() {
+    let mut f = BuildFixture::new("fp5c-since");
+    f.source("cert", "phishing", "domains", "empresa.test\n")
+        .source(
+            "nueva",
+            "phishing",
+            "domains",
+            "empresa.test\nestafa.test\n",
+        );
+    rule7_file(
+        &f,
+        &["empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    let counts = f.dir.join("source-counts.json");
+    let write = |relisted: u64, since: serde_json::Value| {
+        let doc = serde_json::json!({"version": 1, "sources": {}, "retirada_lines": 1,
+            "retirada_relisted": relisted, "retirada_relisted_since": since});
+        std::fs::write(&counts, doc.to_string()).unwrap();
+    };
+    let since = |out: &str| lines_with(out, "retirada_relisted_since ")[0].to_owned();
+    let path = counts.to_str().unwrap();
+    write(2, "2026-11-20".into());
+    let out = assert_ok(&f.run(&["--previous-counts", path]));
+    assert_eq!(since(&out), "retirada_relisted_since 2026-11-20");
+    // The previous run had ended (total 0): a new run starts on this build's day.
+    write(0, serde_json::Value::Null);
+    let out = assert_ok(&f.run(&["--previous-counts", path]));
+    assert_eq!(
+        since(&out),
+        format!("retirada_relisted_since {}", &GEN_AT[..10])
+    );
+    // Total 0 today: none, whatever the previous run.
+    rule7_file(
+        &f,
+        &["empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert,nueva"],
+    );
+    write(2, "2026-11-20".into());
+    let out = assert_ok(&f.run(&["--previous-counts", path]));
+    assert_eq!(since(&out), "retirada_relisted_since none");
 }

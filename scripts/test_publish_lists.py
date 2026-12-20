@@ -63,7 +63,9 @@ def echap_sources():
 
 
 # The report of a build that ran every rule (Plan 5c Task FP-2: its last line).
-REPORT = "source a entries=3 skipped=0\npublishable true\n"
+# Plan 5c Task FP-5c: the three rule-7 counts every build that ran the control writes.
+RETIRADA = "retirada_lines 0\nretirada_relisted 0\nretirada_relisted_since none\n"
+REPORT = "source a entries=3 skipped=0\n" + RETIRADA + "publishable true\n"
 
 
 # fetch_sources.py --upstream-out (lists.yml copies it to the output; publish_lists.py requires it).
@@ -739,10 +741,10 @@ class PublishTests(unittest.TestCase):
     def test_popularity_pending_build_is_never_published(self):
         # Plan 5c Task FP-2, decision (a): a build without rule 5 ends `publishable false`; a real run publishes
         # nothing (no API write at all), and neither does a report without the line. A dry run says so and goes on.
-        pending = "source a entries=3 skipped=0\npopularity pending: rule 5 did not run; this build is never " \
-                  "published\npublishable false\n"
-        for report in (pending, "source a entries=3 skipped=0\n",
-                       "source a entries=3 skipped=0\npublishable true\npublishable false\n"):
+        pending = "source a entries=3 skipped=0\n" + RETIRADA + "popularity pending: rule 5 did not run; this build " \
+                  "is never published\npublishable false\n"
+        for report in (pending, "source a entries=3 skipped=0\n" + RETIRADA,
+                       "source a entries=3 skipped=0\n" + RETIRADA + "publishable true\npublishable false\n"):
             with tempfile.TemporaryDirectory() as tmp:
                 d = make_dir(tmp, self.files)
                 (d / "build.out").write_text(pp.stamp(report, (d / "manifest.json").read_bytes()), encoding="utf-8")
@@ -770,7 +772,9 @@ class PublishTests(unittest.TestCase):
         # Plan 5c Task FP-3: each source line of build.out adds its entries (the next run's growth baseline).
         self.assertEqual(json.loads(api.store["source-counts.json"]), {"version": 1, "sources": {
             "a": {"entries": 3}, "cert-polska": {"upstream_changed_at": "2026-12-20"},
-            "otra": {"upstream_changed_at": "no_date"}}})
+            "otra": {"upstream_changed_at": "no_date"}},
+            # Plan 5c Task FP-5c: the rule-7 counts, at the first level (scripts/test_retirada_counts.py).
+            "retirada_lines": 0, "retirada_relisted": 0, "retirada_relisted_since": None})
         # Unchanged: kept.
         code, out, _ = self.go(api)
         self.assertIn("keep source-counts.json (unchanged)", out)
@@ -798,7 +802,7 @@ class PublishTests(unittest.TestCase):
         doc = json.loads((self.dir / "manifest.json").read_bytes())
         day1 = ("source a1 entries=2 skipped=0\nsource a2 entries=3 skipped=0\nsource a3 entries=7 skipped=0\n"
                 "held a2\nheld a3\nheld a4\nheld-baseline a2 entries=1\n"
-                "held-baseline a4 entries=9\npublishable true\n")
+                "held-baseline a4 entries=9\n" + RETIRADA + "publishable true\n")
         rows = json.loads(pl.load_source_counts(self.dir, doc, day1.encode()))["sources"]
         self.assertEqual(rows["a1"], {"entries": 2})
         self.assertEqual(rows["a2"], {"entries": 1})
@@ -806,7 +810,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(rows["a4"], {"entries": 9})  # --hold: not read, its baseline still carried
         # A held-baseline of a source that is not held is ignored.
         rows = json.loads(pl.load_source_counts(
-            self.dir, doc, b"source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n"))["sources"]
+            self.dir, doc, ("source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n" + RETIRADA).encode()))["sources"]
         self.assertEqual(rows["a1"], {"entries": 2})
 
     def withheld_run(self, **api_kw):

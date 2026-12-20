@@ -17,7 +17,7 @@ use korin_core::hashset::{
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -163,6 +163,10 @@ pub struct BuildOutput {
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
     /// attribution, or that it is pending (plan 5c Task FP-2).
     pub popularity: Vec<String>,
+    /// Plan 5c Task FP-5c: `retirada_lines <n>`, `retirada_relisted <n>` and
+    /// `retirada_relisted_since <YYYY-MM-DD>|none` ([`fp::RetiradaCounts`]); totals and one date,
+    /// never a name (R-143). Empty when the control did not run.
+    pub retirada: Vec<String>,
     /// `false` for a build without rule 5 (`--popularity-pending`): `publish_lists.py` never
     /// publishes it (the report's last line, `publishable false`).
     pub publishable: bool,
@@ -2048,6 +2052,9 @@ struct FpRun {
     popularity: Vec<String>,
     runs: BTreeMap<String, SourceRun>,
     holds: BTreeMap<String, &'static str>,
+    /// Plan 5c Task FP-5c: the lines of rule 7 and the names of them that a danger source outside
+    /// the line's fourth field lists today (with those sources); `None` when the control did not run.
+    rule7: Option<(usize, BTreeMap<String, BTreeSet<String>>)>,
 }
 
 /// Runs the false-positive control on the upstream sources of the danger kinds and group (c),
@@ -2168,6 +2175,13 @@ fn apply_fp(
                 fp::read_false_positives(t, &psl)
             })?,
         };
+        // Plan 5c Task FP-5c: a line of rule 7 on a platform or a protected name invalidates the file.
+        fp::check_rule7_names(&data).map_err(|e| {
+            input(format!(
+                "--false-positives {}: {e}",
+                files.false_positives.display()
+            ))
+        })?;
         let mut ctx = fp::FpContext::new(psl, data);
         popularity_lines = load_popularity(&mut ctx, popularity, today)?;
         Some(ctx)
@@ -2281,6 +2295,21 @@ fn apply_fp(
         }
         holds.extend(new_holds);
     }
+    // Plan 5c Task FP-5c (amendment 73): the lines hold against every source; the danger sources
+    // the control ran on today (not held) that list a line's name outside its fourth field are
+    // counted. A held source is not read today, or is not trusted today: it re-lists nothing.
+    let rule7 = ctx.as_ref().map(|c| {
+        let all_holds = |id: &str| held.contains_key(id) || holds.contains_key(id);
+        let today: Vec<(&str, &[fp::Entry])> = KINDS
+            .into_iter()
+            .filter(|k| is_danger(*k))
+            .flat_map(|k| inputs.get(&k).into_iter().flat_map(|i| &i.foreign))
+            .filter(|(id, _)| !all_holds(id))
+            .map(|(id, entries)| (id.as_str(), entries.as_slice()))
+            .collect();
+        let lines = c.false_positives();
+        (lines.len(), fp::rule7_relisted(lines, &today))
+    });
     let mut reports = Vec::new();
     for (id, run) in &runs {
         let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -2313,6 +2342,7 @@ fn apply_fp(
         popularity: popularity_lines,
         runs,
         holds,
+        rule7,
     })
 }
 
@@ -2925,6 +2955,27 @@ fn read_previous_counts(path: &Path) -> Option<HashMap<String, usize>> {
     Some(out)
 }
 
+/// What the previous release's `source-counts.json` says of rule 7 (plan 5c Task FP-5c): its
+/// `retirada_relisted` and `retirada_relisted_since` (a date or `null`). Absent, unreadable or
+/// malformed: `None`, and a run of re-listings starts on this build's day.
+fn read_previous_retirada(path: &Path) -> Option<fp::PreviousRetirada> {
+    let bytes = read_capped(path, LOCAL_MAX_BYTES).ok()?;
+    let doc = korin_core::strict_json::value(&bytes).ok()?;
+    if doc.get("version").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let relisted = doc.get("retirada_relisted")?.as_u64()?;
+    let relisted_since = match doc.get("retirada_relisted_since")? {
+        Value::Null => None,
+        Value::String(d) => Some(d.clone()),
+        _ => return None,
+    };
+    Some(fp::PreviousRetirada {
+        relisted,
+        relisted_since,
+    })
+}
+
 /// The alarm of one `growth_alarm` group and its members' `(id, entries)`.
 type GrowthGroup<'a> = (&'a GrowthAlarm, Vec<(&'a str, usize)>);
 
@@ -2982,6 +3033,7 @@ fn write_fp_report(
     runs: &BTreeMap<String, SourceRun>,
     excluded_apps: &BTreeMap<String, BTreeMap<String, usize>>,
     holds: &BTreeMap<String, &'static str>,
+    relisted: Option<&BTreeMap<String, BTreeSet<String>>>,
 ) -> Result<(), BuildError> {
     let mut rows: Vec<&RemovedRow> = runs.values().flat_map(|r| &r.rows).collect();
     rows.sort();
@@ -3029,6 +3081,15 @@ fn write_fp_report(
         out.push_str("\nsource\theld\n");
         for (id, reason) in holds {
             out.push_str(&format!("{id}\t{reason}\n"));
+        }
+    }
+    // Plan 5c Task FP-5c: the names of rule 7 that a source outside the line's fourth field lists
+    // today, with those sources; only here, never in the build's output (R-143).
+    if let Some(relisted) = relisted.filter(|r| !r.is_empty()) {
+        out.push_str("\nname\tretirada_relisted_by\n");
+        for (name, ids) in relisted {
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            out.push_str(&format!("{name}\t{}\n", ids.join(",")));
         }
     }
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -3187,8 +3248,29 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     )?;
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
+    // Plan 5c Task FP-5c (§96.1.2–3): the rule-7 counts, with the first day of the current run
+    // of builds that re-list a name carried from the previous `source-counts.json`.
+    let today = a.generated_at.get(..10).unwrap_or_default();
+    let retirada = fp_run
+        .rule7
+        .as_ref()
+        .map(|(lines, relisted)| {
+            let previous = a
+                .previous_counts
+                .as_deref()
+                .and_then(read_previous_retirada);
+            fp::RetiradaCounts {
+                lines: *lines,
+                relisted: relisted.len(),
+                relisted_since: fp::relisted_since(relisted.len(), today, previous.as_ref()),
+            }
+            .report_lines()
+            .to_vec()
+        })
+        .unwrap_or_default();
     if let Some(report) = &a.fp_report {
-        write_fp_report(report, &fp_run.runs, &excluded_apps, &holds)?;
+        let relisted = fp_run.rule7.as_ref().map(|(_, r)| r);
+        write_fp_report(report, &fp_run.runs, &excluded_apps, &holds, relisted)?;
     }
     // A held source leaves its kind's manifest entry.
     for input in inputs.values_mut() {
@@ -3365,6 +3447,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         fp: fp_run.reports,
         holds: hold_lines,
         popularity: fp_run.popularity,
+        retirada,
         publishable: !matches!(a.popularity, PopularityArg::Pending),
     })
 }

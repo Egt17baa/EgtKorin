@@ -1634,6 +1634,31 @@ class FalsePositiveControlData(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 check_tenancy_text(bad)
 
+    def test_rule7_lines_name_no_platform_or_protected_name(self):
+        """Plan 5c Task FP-5c (korin-cli fp.rs check_rule7_names): a line of rule 7 never names an own platform
+        (data/alojamientos.txt, data/plataformas-multiusuario.txt) nor a protected name (data/never-block.txt, the
+        official domains of data/marcas.json); the build refuses the file otherwise. Upstream `hosting` apexes are
+        the build's to check."""
+        def names(name):
+            return {l.strip() for l in self.text(name).splitlines() if l.strip() and not l.lstrip().startswith("#")}
+        forbidden = names("alojamientos.txt") | names("never-block.txt")
+        forbidden |= set(check_tenancy_text(self.text("plataformas-multiusuario.txt")))
+        brands = _strict_json.loads(self.text("marcas.json").encode("utf-8"))["brands"]
+        forbidden |= {d for b in brands for d in b.get("domains", [])}
+        self.assertGreater(len(forbidden), 10)
+        lines = check_false_positives_text(self.text("falsos-positivos.txt"))
+        self.assertEqual(sorted(set(lines) & forbidden), [])
+
+    def test_rule7_reference_has_the_one_neutral_form(self):
+        # Amendment 73 (§94.5): one form for every withdrawal, whatever its cause; any other form, a section or a
+        # word that would say the cause, invalidates the file.
+        line = "empresa.test\t2026-12-20\t%s\tcert-polska\n"
+        self.assertEqual(check_false_positives_text(FP_HEADER + line % "retirada:2026-12-20-12"), ["empresa.test"])
+        for bad in ("revision-mensual:2026-12-20-1", "retirada:2026-12-20", "retirada:2026-12-20-1-reclamacion",
+                    "Retirada:2026-12-20-1", "retirada:2026-12-20-01", "§65.3", "aviso:17"):
+            with self.assertRaises(ValueError, msg=bad):
+                check_false_positives_text(FP_HEADER + line % bad)
+
     def test_fp_files_have_apache_header(self):
         import check_spdx_headers
         for name in FP_FILES:

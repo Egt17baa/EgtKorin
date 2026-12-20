@@ -13,7 +13,7 @@
 use korin_core::check::{HostKind, PublicSuffixes, parse_brands, parse_host};
 use korin_core::domain::normalize;
 use korin_core::filter::MatchKind;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// One entry of a source, already normalised (ASCII, lowercase, no final dot).
 pub type Entry = (String, MatchKind);
@@ -118,8 +118,8 @@ pub struct FpData {
     /// `data/alojamientos-exactos.txt`.
     pub exact_user_content: HashSet<String>,
     pub restricted: Restricted,
-    /// `data/falsos-positivos.txt`.
-    pub false_positives: HashSet<String>,
+    /// `data/falsos-positivos.txt`: each line's name and the source ids of its fourth field.
+    pub false_positives: Rule7,
 }
 
 /// Rule 5's names: every host of the popularity list and its registrable domain `R(host)`, with
@@ -191,6 +191,11 @@ impl FpContext {
 
     pub fn popular(&self) -> &Popular {
         &self.popular
+    }
+
+    /// The lines of rule 7 (plan 5c Task FP-5c).
+    pub fn false_positives(&self) -> &Rule7 {
+        &self.data.false_positives
     }
 
     fn platform_apex(&self, name: &str) -> bool {
@@ -341,7 +346,7 @@ pub fn danger_removal(
     }
     if let Some(fp) = std::iter::once(name)
         .chain(proper_parents(name))
-        .find(|n| ctx.data.false_positives.contains(*n))
+        .find(|n| ctx.data.false_positives.contains_key(*n))
     {
         return removal(FpRule::FalsePositive, fp, chain_rank);
     }
@@ -564,15 +569,21 @@ fn valid_source_ids(field: &str) -> bool {
             .all(|id| id.len() <= 32 && valid_label(id) && seen.insert(id))
 }
 
+/// The lines of rule 7 (`data/falsos-positivos.txt`): each name, normalised, with the source ids
+/// of its fourth field (the sources that listed it when the line was written).
+pub type Rule7 = HashMap<String, HashSet<String>>;
+
 /// `data/falsos-positivos.txt` (§65.3.5, enmienda 73): the header, then
 /// `<name>\t<YYYY-MM-DD>\tretirada:<YYYY-MM-DD>-<n>\t<source ids, comma-separated>`. A line that
 /// is a public suffix, or lacks a field, invalidates the whole file. The file may have no line.
-pub fn read_false_positives(text: &str, psl: &PublicSuffixes) -> Result<HashSet<String>, String> {
+/// The fourth field never makes a line lapse (amendment 73): it only tells which sources are new
+/// ([`rule7_relisted`]).
+pub fn read_false_positives(text: &str, psl: &PublicSuffixes) -> Result<Rule7, String> {
     let header = FALSE_POSITIVES_HEADER.join("\n") + "\n";
     if !text.replace("\r\n", "\n").contains(&header) {
         return Err("the three header lines of rule 7 are missing or changed".into());
     }
-    let mut out = HashSet::new();
+    let mut out = Rule7::new();
     for (n, line) in data_lines(text) {
         let fields: Vec<&str> = line.split('\t').collect();
         let [name, date, reference, sources] = fields.as_slice() else {
@@ -597,11 +608,123 @@ pub fn read_false_positives(text: &str, psl: &PublicSuffixes) -> Result<HashSet<
                 "line {n}: the fourth field must name the sources that listed it (ids, comma-separated)"
             ));
         }
-        if !out.insert(name.clone()) {
+        if out.contains_key(&name) {
             return Err(format!("line {n}: {name:?} given twice"));
         }
+        out.insert(name, sources.split(',').map(str::to_owned).collect());
     }
     Ok(out)
+}
+
+/// Plan 5c Task FP-5c (§65.3.5, amendment 73): a line of rule 7 that names a platform (an apex of
+/// the build's `hosting` set or of the tenancy file) or a protected name (never-block or an
+/// official brand domain) invalidates the file, as one that names a public suffix does: it would
+/// take a whole platform out, or say of a protected name what rule 3 already does.
+pub fn check_rule7_names(data: &FpData) -> Result<(), String> {
+    let mut names: Vec<&String> = data.false_positives.keys().collect();
+    names.sort();
+    for name in names {
+        if data.hosting.contains(name) || data.tenancy.contains(name) {
+            return Err(format!(
+                "{name:?}: a line of rule 7 may not name a platform"
+            ));
+        }
+        if data.never_block.contains(name) || data.brand_official.contains(name) {
+            return Err(format!(
+                "{name:?}: a line of rule 7 may not name a protected name"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The names of rule 7 that a source outside the line's fourth field lists today (amendment 73,
+/// §95.4: the line holds, and the build counts it). A source lists a line's name when one of its
+/// entries is that name, is under it, or is a suffix entry above it. `sources` are the danger
+/// sources the control ran on today (`(id, entries)`). Name → the ids that re-list it: the names
+/// go only to the local report (R-143); the build's output carries the total.
+pub fn rule7_relisted(
+    lines: &Rule7,
+    sources: &[(&str, &[Entry])],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (id, entries) in sources {
+        let new_for = |line: &str| lines.get(line).is_some_and(|ids| !ids.contains(*id));
+        let mut suffixes = HashSet::new();
+        for (name, kind) in entries.iter() {
+            if *kind == MatchKind::Suffix {
+                suffixes.insert(name.as_str());
+            }
+            for n in std::iter::once(name.as_str()).chain(proper_parents(name)) {
+                if new_for(n) {
+                    out.entry(n.to_owned())
+                        .or_default()
+                        .insert((*id).to_owned());
+                }
+            }
+        }
+        for line in lines.keys() {
+            if new_for(line) && proper_parents(line).any(|p| suffixes.contains(p)) {
+                out.entry(line.clone())
+                    .or_default()
+                    .insert((*id).to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The rule-7 counts of a build (plan 5c Task FP-5c; §96.1.2–3), written as three lines of its
+/// report and, by `publish_lists.py`, at the first level of `source-counts.json`. Totals and one
+/// date: never a name (R-143).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiradaCounts {
+    /// Lines of `data/falsos-positivos.txt`.
+    pub lines: usize,
+    /// Names of those lines that a source outside the line's fourth field lists today.
+    pub relisted: usize,
+    /// The first day of the current unbroken run of builds with `relisted > 0`; `None` with 0.
+    pub relisted_since: Option<String>,
+}
+
+impl RetiradaCounts {
+    /// `retirada_lines <n>`, `retirada_relisted <n>`, `retirada_relisted_since <YYYY-MM-DD>|none`.
+    pub fn report_lines(&self) -> [String; 3] {
+        [
+            format!("retirada_lines {}", self.lines),
+            format!("retirada_relisted {}", self.relisted),
+            format!(
+                "retirada_relisted_since {}",
+                self.relisted_since.as_deref().unwrap_or("none")
+            ),
+        ]
+    }
+}
+
+/// What the previous publication's `source-counts.json` says of rule 7.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviousRetirada {
+    pub relisted: u64,
+    pub relisted_since: Option<String>,
+}
+
+/// `retirada_relisted_since` of a build of day `today` (`YYYY-MM-DD`) with `relisted` names
+/// re-listed: `None` with 0; the previous publication's date while its total was positive too (the
+/// run goes on); otherwise `today`. A previous date that is absent, not a real date or after
+/// `today` cannot be the start of this run: the run starts today.
+pub fn relisted_since(
+    relisted: usize,
+    today: &str,
+    previous: Option<&PreviousRetirada>,
+) -> Option<String> {
+    if relisted == 0 {
+        return None;
+    }
+    let carried = previous
+        .filter(|p| p.relisted > 0)
+        .and_then(|p| p.relisted_since.as_deref())
+        .filter(|d| valid_date(d) && *d <= today);
+    Some(carried.unwrap_or(today).to_owned())
 }
 
 /// `data/plataformas-multiusuario.txt` (§66.2, build-only):
@@ -1034,7 +1157,10 @@ mod tests {
             + "Empresa.COM.\t2026-12-20\tretirada:2026-12-20-1\tx\n"
             + "bücher.test\t2026-12-20\tretirada:2026-12-20-2\tx\n";
         let fps = read_false_positives(&text, &psl()).unwrap();
-        assert_eq!(fps, set(&["empresa.com", "xn--bcher-kva.test"]));
+        assert_eq!(
+            fps.keys().cloned().collect::<HashSet<_>>(),
+            set(&["empresa.com", "xn--bcher-kva.test"])
+        );
         let c = ctx(|d| d.false_positives = fps);
         // Source entries arrive normalised by the list parser: case and final dot folded.
         let parsed = korin_core::lists::parse_list(
@@ -1500,5 +1626,231 @@ mod tests {
         ] {
             assert!(!valid_date(bad), "{bad}");
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Plan 5c Task FP-5c (amendment 73, §95.4, §96.1.2–3): rule-7 lines never lapse; a source
+    // outside the fourth field that lists the name is counted, never named outside a local run.
+    // -----------------------------------------------------------------------------------------
+
+    fn rule7(lines: &[(&str, &[&str])]) -> Rule7 {
+        lines
+            .iter()
+            .map(|(n, ids)| ((*n).to_owned(), set(ids)))
+            .collect()
+    }
+
+    #[test]
+    fn false_positive_lines_keep_their_fourth_field() {
+        let text = header()
+            + "empresa.test\t2026-12-20\tretirada:2026-12-20-1\tcert-polska,otra\n"
+            + "tienda.test\t2026-12-21\tretirada:2026-12-21-1\tcert-polska\n";
+        let fps = read_false_positives(&text, &psl()).unwrap();
+        assert_eq!(
+            fps,
+            rule7(&[
+                ("empresa.test", &["cert-polska", "otra"]),
+                ("tienda.test", &["cert-polska"])
+            ])
+        );
+    }
+
+    #[test]
+    fn rule7_line_holds_against_a_new_source() {
+        // The line names only `cert-polska`; any other source, present or future, is removed too:
+        // no line lapses (amendment 73 removed `override_lapsed`).
+        let c = ctx(|d| d.false_positives = rule7(&[("empresa.test", &["cert-polska"])]));
+        for name in ["empresa.test", "www.empresa.test"] {
+            assert_eq!(
+                danger_rule(&c, &exact(name), None),
+                Some(FpRule::FalsePositive),
+                "{name}"
+            );
+            assert_eq!(
+                danger_rule(&c, &suffix(name), None),
+                Some(FpRule::FalsePositive),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_source_listing_a_rule7_name_is_counted_as_relisted() {
+        let lines = rule7(&[
+            ("empresa.test", &["cert-polska"]),
+            ("tienda.test", &["cert-polska"]),
+            ("otra.test", &["cert-polska"]),
+            ("cuarta.test", &["nueva"]),
+        ]);
+        let cert = [exact("empresa.test"), exact("tienda.test")];
+        // `nueva` lists empresa.test itself, a name under tienda.test and a suffix entry above
+        // otra.test (which would block it); cuarta.test names `nueva` in its fourth field.
+        let nueva = [
+            exact("empresa.test"),
+            exact("login.tienda.test"),
+            suffix("otra.test"),
+            exact("cuarta.test"),
+            exact("ajeno.test"),
+        ];
+        let got = rule7_relisted(&lines, &[("cert-polska", &cert[..]), ("nueva", &nueva[..])]);
+        let want: BTreeMap<String, BTreeSet<String>> = ["empresa.test", "otra.test", "tienda.test"]
+            .iter()
+            .map(|n| ((*n).to_owned(), ["nueva".to_owned()].into()))
+            .collect();
+        assert_eq!(got, want);
+        // A source in the fourth field re-listing its own name is not counted.
+        assert!(rule7_relisted(&lines, &[("cert-polska", &cert[..])]).is_empty());
+        // A name entry above the line's name lists a different name: not counted.
+        let sub = rule7(&[("login.banco.test", &["c"])]);
+        let name_above = [exact("banco.test")];
+        assert!(rule7_relisted(&sub, &[("x", &name_above[..])]).is_empty());
+        let suffix_above = [suffix("banco.test")];
+        assert_eq!(rule7_relisted(&sub, &[("x", &suffix_above[..])]).len(), 1);
+    }
+
+    #[test]
+    fn reference_has_the_fixed_form() {
+        for bad in [
+            "revision-mensual:2026-12-20-1",
+            "retirada:2026-12-20",
+            "retirada:2026-12-20-1-reclamacion",
+            "retirada:2026-12-20-1 reclamación",
+            "Retirada:2026-12-20-1",
+            "retirada:20261220-1",
+            "§65.3",
+            "aviso:17",
+        ] {
+            let line = format!("empresa.test\t2026-12-20\t{bad}\tcert-polska\n");
+            assert!(
+                read_false_positives(&(header() + &line), &psl()).is_err(),
+                "{bad}"
+            );
+        }
+        let ok = "empresa.test\t2026-12-20\tretirada:2026-12-20-12\tcert-polska\n";
+        assert!(read_false_positives(&(header() + ok), &psl()).is_ok());
+    }
+
+    #[test]
+    fn override_on_platform_or_protected_name_is_refused() {
+        let base = |d: &mut FpData| {
+            d.hosting = set(&["pages.dev"]);
+            d.tenancy = set(&["plataforma.test"]);
+            d.never_block = set(&["protegido.test"]);
+            d.brand_official = set(&["marca.test"]);
+        };
+        for name in [
+            "pages.dev",
+            "plataforma.test",
+            "protegido.test",
+            "marca.test",
+        ] {
+            let mut d = FpData::default();
+            base(&mut d);
+            d.false_positives = rule7(&[(name, &["x"])]);
+            assert!(check_rule7_names(&d).is_err(), "{name}");
+        }
+        // A name under a platform (its own registrable domain) or any other name is accepted.
+        let mut d = FpData::default();
+        base(&mut d);
+        d.false_positives = rule7(&[("algo.pages.dev", &["x"]), ("empresa.test", &["x"])]);
+        assert!(check_rule7_names(&d).is_ok());
+    }
+
+    #[test]
+    fn run_summary_counts_rule7_lines() {
+        let counts = RetiradaCounts {
+            lines: 3,
+            relisted: 1,
+            relisted_since: Some("2026-12-18".into()),
+        };
+        assert_eq!(
+            counts.report_lines(),
+            [
+                "retirada_lines 3",
+                "retirada_relisted 1",
+                "retirada_relisted_since 2026-12-18"
+            ]
+        );
+        let none = RetiradaCounts {
+            lines: 0,
+            relisted: 0,
+            relisted_since: None,
+        };
+        assert_eq!(
+            none.report_lines(),
+            [
+                "retirada_lines 0",
+                "retirada_relisted 0",
+                "retirada_relisted_since none"
+            ]
+        );
+    }
+
+    #[test]
+    fn relisted_since_is_carried_while_total_is_positive() {
+        let prev = |n: u64, since: Option<&str>| PreviousRetirada {
+            relisted: n,
+            relisted_since: since.map(str::to_owned),
+        };
+        let today = "2026-12-20";
+        // Total 0: null, whatever came before.
+        assert_eq!(
+            relisted_since(0, today, Some(&prev(4, Some("2026-12-01")))),
+            None
+        );
+        // A run that goes on keeps its first day.
+        assert_eq!(
+            relisted_since(2, today, Some(&prev(4, Some("2026-12-01")))).as_deref(),
+            Some("2026-12-01")
+        );
+        // A new run (previous total 0, or no previous counts) starts today.
+        assert_eq!(
+            relisted_since(2, today, Some(&prev(0, None))).as_deref(),
+            Some(today)
+        );
+        assert_eq!(relisted_since(2, today, None).as_deref(), Some(today));
+        // A previous date that cannot be the start of this run (absent, not a date, after today)
+        // is not carried: the run starts today.
+        for bad in [None, Some("2026-13-01"), Some("2026-12-21"), Some("ayer")] {
+            assert_eq!(
+                relisted_since(2, today, Some(&prev(4, bad))).as_deref(),
+                Some(today),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// The shared format of the three rule-7 lines of `build.out` (`scripts/testdata/
+    /// retirada_counts.tsv`), also read by `publish_lists.py` (which writes them into
+    /// `source-counts.json`) and `fp_triage.py`'s reader (`scripts/test_retirada_counts.py`).
+    #[test]
+    fn retirada_counts_tsv_agrees() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../scripts/testdata/retirada_counts.tsv"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut seen = 0;
+        for line in text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.is_empty())
+        {
+            let [verdict, lines, relisted, since, report] =
+                line.split('\t').collect::<Vec<_>>()[..]
+            else {
+                panic!("bad line {line:?}");
+            };
+            if verdict != "ok" {
+                continue;
+            }
+            let counts = RetiradaCounts {
+                lines: lines.parse().unwrap(),
+                relisted: relisted.parse().unwrap(),
+                relisted_since: (since != "null").then(|| since.to_owned()),
+            };
+            assert_eq!(counts.report_lines().join(" | "), report, "{line}");
+            seen += 1;
+        }
+        assert!(seen >= 3, "only {seen} ok cases");
     }
 }

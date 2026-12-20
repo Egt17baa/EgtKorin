@@ -1401,8 +1401,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     menos una), `--false-positives` (`data/falsos-positivos.txt`: las tres líneas de cabecera literales de la
     enmienda 73 y, por línea, `<nombre>\t<AAAA-MM-DD>\tretirada:<AAAA-MM-DD>-<n>\t<ids de las fuentes,
     separados por comas>`; el nombre se compara normalizado —mayúsculas, punto final, Unicode o `xn--`—; una
-    línea que es un sufijo público, sin fecha, con otra referencia o sin el cuarto campo invalida el fichero; el
-    cuarto campo no hace caducar la línea), `--exact-user-content` (`data/alojamientos-exactos.txt`, formato
+    línea que es un sufijo público, el apex de una plataforma (del conjunto `hosting` de la compilación o de
+    `--tenancy`) o un nombre protegido (nunca bloquear u oficial de `marcas.json`), sin fecha, con otra referencia
+    o sin el cuarto campo invalida el fichero (error 1); el cuarto campo no hace caducar la línea: solo dice qué
+    fuentes son nuevas para los «Recuentos de la regla 7», abajo), `--exact-user-content` (`data/alojamientos-exactos.txt`, formato
     `domains`, al menos un *host*), `--brands` (`data/marcas.json`, leído con las reglas del comprobador; solo sus `domains`
     oficiales, **nunca** sus `homonyms`) y `--tenancy` (`data/plataformas-multiusuario.txt`, **solo de
     compilación, nunca un activo de la app**: `<apex>\t<URL https de la página propia de la plataforma>\t<AAAA-MM-DD>`,
@@ -1565,6 +1567,23 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
   entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
   (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente.
+- **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73, decisiones-7 §95.4 y §96.1.2–3). Una línea
+  de `data/falsos-positivos.txt` vale contra **toda** fuente, presente o futura, y **no caduca**. Si una fuente de
+  peligro de la compilación (no retenida) que **no** está en el cuarto campo de la línea lista su nombre —una
+  entrada que es el nombre, que está bajo él, o una entrada de sufijo por encima de él—, la línea se mantiene y la
+  compilación lo cuenta. Tres líneas, después de las de las retenciones y antes de las de popularidad, solo
+  totales y una fecha, **nunca** un nombre (R-143; los nombres solo en la sección
+  `name\tretirada_relisted_by` del `--fp-report` local):
+  - `retirada_lines <n>`: líneas de `data/falsos-positivos.txt`;
+  - `retirada_relisted <n>`: nombres de esas líneas que alguna fuente nueva para ellos lista hoy;
+  - `retirada_relisted_since <AAAA-MM-DD>|none`: con `retirada_relisted` > 0, el primer día de la racha actual de
+    compilaciones con total > 0, sin cortes: el `retirada_relisted_since` de `--previous-counts` si su
+    `retirada_relisted` era > 0 y la fecha es real y no posterior a hoy; si no (racha nueva, recuentos anteriores
+    ausentes, ilegibles o sin esos campos), el día de `--generated-at`. Con total 0, `none`.
+
+  Sin control de falsos positivos (ninguna fuente que controlar y `--popularity-pending`) no se escriben, y esa
+  compilación nunca se publica. `publish_lists.py` los escribe en el primer nivel de `source-counts.json`
+  («Publicación», abajo).
 - **Guarda de alojamiento** (revisión de FP-1, m-4): una entrada de una fuente ajena de `hosting` que es un
   nombre protegido (nunca bloquear u oficial de `marcas.json`) o un padre de uno, y que no es un sufijo
   público, no cuenta como plataforma para el control de falsos positivos (la regla 3 sigue protegiendo sus
@@ -1579,7 +1598,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   cadena o la línea que la quitó), ordenadas; una línea vacía y una fila por fuente
   `source\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share`; una línea vacía y las filas
   `source\tapp\tremoved` de `exclude_apps`; una línea vacía y las filas `source\theld` (id y motivo) de las
-  fuentes retenidas.
+  fuentes retenidas; y, si alguna, una línea vacía y las filas `name\tretirada_relisted_by` (el nombre de una
+  línea de la regla 7 y los ids, separados por comas, de las fuentes que hoy lo vuelven a listar; Tarea FP-5c).
 - **Líneas de las retenciones** (después de las `fp`, solo ids, tipos y recuentos, nunca un nombre ni el
   **motivo** de una retención: textos del abogado para FP-3, T-HOLD-RAW y condición (a); el motivo solo está
   dentro de la ejecución y en la sección `source\theld` del `--fp-report` local): `fp-guard …`, `held <id>` por
@@ -1643,7 +1663,27 @@ fuentes adjuntas, `list-licences.json` (abajo) y `source-counts.json`, hecho del
 salida de `fetch_sources.py --upstream-out`), justo después de `list-licences.json` (se conserva si no cambia; un
 `upstream.json` ausente o mal formado, sin ninguna fuente fechada o sin la fecha de alguna fuente de `phishing` o
 `malware` que el manifiesto nombra por su `url` es error 1 sin tocar nada: nunca se publica un
-`source-counts.json` vacío ni cojo; revisión de FP-2, r1-m3); los bytes subidos son los ya validados. Un
+`source-counts.json` vacío ni cojo; revisión de FP-2, r1-m3); los bytes subidos son los ya validados.
+
+**Recuentos de la regla 7 en `source-counts.json`** (Plan 5c, Tarea FP-5c; contrato fijo, vectores compartidos
+`scripts/testdata/retirada_counts.tsv`, que leen `korin-cli` y `scripts/test_retirada_counts.py`). Además de
+`version` y `sources`, el fichero lleva en su **primer nivel**:
+
+```json
+{"version": 1, "sources": {"…": {"…": "…"}},
+ "retirada_lines": 5, "retirada_relisted": 2, "retirada_relisted_since": "2026-12-18"}
+```
+
+- `retirada_lines`, `retirada_relisted`: enteros ≥ 0, `retirada_relisted` ≤ `retirada_lines`;
+- `retirada_relisted_since`: `"AAAA-MM-DD"` cuando `retirada_relisted` > 0, `null` cuando es 0.
+
+Salen de las tres líneas `retirada_*` de `build.out` («Recuentos de la regla 7», arriba). Si falta alguna, se
+repite, está mal formada o no concuerdan (una fecha sin nombres vueltos a listar, un total positivo sin fecha, más
+nombres que líneas), es error 1 y no se publica nada: una compilación que no contó nunca se publica como si no
+hubiera nombres vueltos a listar (Invariante 1). Los leen `scripts/fp_triage.py` (`read_release`, el vigilante de
+nombres vueltos a listar y la relación mensual: un valor ausente o fuera de esa forma da «no se pudieron leer los
+recuentos», nunca silencio) y la compilación siguiente (`--previous-counts`, para arrastrar
+`retirada_relisted_since`). Nunca llevan un nombre, una referencia `retirada:` ni el motivo de una línea. Un
 `entries-<kind>.txt` suelto en `--dir` nunca se sube.
 
 **Licencia de cada lista** (Plan 5c, tarea 13; dictamen `2026-12-11-ampliacion-de-fuentes`, §5; `fuentes-de-datos.md`

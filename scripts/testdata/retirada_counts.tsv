@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# Shared format of the rule-7 counts (plan 5c Task FP-5c; docs/formats.md, «Recuentos de la regla 7»): the three
+# lines `korin lists build` writes (korin-cli fp.rs, retirada_counts_tsv_agrees), what publish_lists.py writes at
+# the first level of source-counts.json, and what fp_triage.py reads back (scripts/test_retirada_counts.py).
+# Columns: <verdict><TAB><retirada_lines><TAB><retirada_relisted><TAB><retirada_relisted_since or null><TAB><the
+# report lines, joined by " | ">. Verdict `ok`: the lines are korin's for those values and publish_lists.py
+# writes those values. Verdict `refused`: publish_lists.py refuses the report (nothing published); korin never
+# writes it. Totals and one date only: never a name (R-143).
+ok	0	0	null	retirada_lines 0 | retirada_relisted 0 | retirada_relisted_since none
+ok	5	0	null	retirada_lines 5 | retirada_relisted 0 | retirada_relisted_since none
+ok	5	2	2026-12-18	retirada_lines 5 | retirada_relisted 2 | retirada_relisted_since 2026-12-18
+ok	1	1	2024-02-29	retirada_lines 1 | retirada_relisted 1 | retirada_relisted_since 2024-02-29
+refused	-	-	-	retirada_lines 5 | retirada_relisted 0
+refused	-	-	-	retirada_relisted 0 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5 | retirada_lines 5 | retirada_relisted 0 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5 | retirada_relisted 2 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5 | retirada_relisted 0 | retirada_relisted_since 2026-12-18
+refused	-	-	-	retirada_lines 1 | retirada_relisted 2 | retirada_relisted_since 2026-12-18
+refused	-	-	-	retirada_lines 5 | retirada_relisted 2 | retirada_relisted_since 2026-02-30
+refused	-	-	-	retirada_lines -1 | retirada_relisted 0 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 05 | retirada_relisted 0 | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5 | retirada_relisted 0 | retirada_relisted_since null
+refused	-	-	-	retirada_lines 5 | retirada_relisted x | retirada_relisted_since none
+refused	-	-	-	retirada_lines 5  | retirada_relisted 0 | retirada_relisted_since none

@@ -48,6 +48,9 @@ fn main() -> ExitCode {
                     for line in output.holds {
                         println!("{line}");
                     }
+                    for line in output.retirada {
+                        println!("{line}");
+                    }
                     for line in output.popularity {
                         println!("{line}");
                     }
