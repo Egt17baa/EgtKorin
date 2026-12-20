@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+#
+# Automatic triage of false-positive reports (Plan 5c Task FP-5b; counsel's round 3, C1 to C7). It reads text
+# written by strangers, so it is built as a target:
+# - the token can write issues and nothing else; no secret; no action at all (the checkout is git by hand,
+#   anonymous, of the default branch only: nothing from the report is ever checked out or run);
+# - the report is read by scripts/fp_triage.py from the event file, never interpolated into a run: block;
+# - it has no power over the lists: it reads the public lists-current release and answers with fixed texts
+#   (docs/legal/textos-avisos.md); no AI.
+# Triggers: a new issue, and once a day after lists.yml (04:41 UTC) for the looks of the open reports, the
+# monthly relation (day 1) and the watchdogs. Issue workflows run only from main: first real run after the V1
+# merge (FP-6 Step 5).
+name: fp-triage
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  issues: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      issues: write
+    steps:
+      # The repository uses git's SHA-256 object format (see lists.yml); the default branch, anonymously.
+      - name: checkout of the default branch
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch -q --depth=1 origin HEAD
+          git checkout -q --detach FETCH_HEAD
+      - name: triage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/fp_triage.py

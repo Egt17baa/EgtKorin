@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests of scripts/fp_triage.py and .github/workflows/fp-triage.yml (Plan 5c Task FP-5b; counsel's round 3).
+Standard library only; nothing here talks to the network."""
+import datetime
+import hashlib
+import json
+import re
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fp_triage as fp  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = ROOT / ".github" / "workflows" / "fp-triage.yml"
+ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+VECTORS = Path(__file__).resolve().parent / "testdata" / "kfl2_lookup.tsv"
+NOW = datetime.datetime(2026, 12, 20, 6, 0, tzinfo=datetime.timezone.utc)
+KEY = bytes(range(16))
+SOURCE = "CERT Polska Warning List (NASK-PIB)"
+VIAS = {SOURCE: "https://cert.pl/en/warning-list/"}
+REMOVE = "Que se quite de las listas / Remove it from the lists"
+ADD = "Que se añada a las listas / Add it to the lists"
+TICK = ("- [X] Entiendo que este aviso es público, que la respuesta es automática y que un aviso no retira por sí solo "
+        "ningún dominio / I understand that this report is public, that the reply is automatic and that a report "
+        "alone never removes a domain")
+
+
+def kfl(entries, key=KEY):
+    """A KFL2 set of [(name, suffix)] (docs/formats.md), for the tests."""
+    values = sorted({(fp.siphash24(key, n.encode()) & ~1 & (2 ** 64 - 1)) | (1 if s else 0) for n, s in entries})
+    labels = max((n.count(".") + 1 for n, _ in entries), default=0)
+    return (b"KFL2" + struct.pack("<HHI", 2, 0, len(values)) + key + bytes([labels]) + bytes(7)
+            + b"".join(struct.pack("<Q", v) for v in values))
+
+
+def body(domain="ejemplo.com", ask=REMOVE, where="Bloqueado por el filtro / Blocked by the filter", tick=TICK):
+    return ("### Dominio / Domain\n\n%s\n\n### ¿Dónde lo ves? / Where do you see it?\n\n%s\n\n"
+            "### ¿Qué pides? / What are you asking for?\n\n%s\n\n### Entiendo / I understand\n\n%s\n"
+            % (domain, where, ask, tick))
+
+
+def event(text, number=7, author="alguien", created=NOW):
+    return {"action": "opened", "issue": {"number": number, "title": "x", "body": text, "user": {"login": author},
+                                          "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}}
+
+
+def release_dir(lists=None, generated="2026-12-19T04:41:00Z", counts=None, manifest_extra=None, tamper=None):
+    """A temporary release directory: manifest.json, the lists and source-counts.json."""
+    d = Path(tempfile.mkdtemp())
+    lists = {"phishing": [("listado.test", False), ("padre.test", True)]} if lists is None else lists
+    rows = []
+    for kind, entries in lists.items():
+        data = entries if isinstance(entries, bytes) else kfl(entries)
+        name = "%s.kfl" % kind
+        (d / name).write_bytes(data)
+        rows.append({"id": kind, "kind": kind, "file": name, "sha256": hashlib.sha256(data).hexdigest(),
+                     "size": len(data), "sources": [{"name": SOURCE, "url": "https://hole.cert.pl/x", "license": "x"}]})
+    manifest = {"format": 1, "generated_at": generated, "lists": rows}
+    manifest.update(manifest_extra or {})
+    (d / "manifest.json").write_text(json.dumps(manifest))
+    counts = {"version": 1, "sources": {}, "retirada_relisted": 0, "retirada_lines": 0,
+              "retirada_relisted_since": None} if counts is None else counts
+    if counts != "missing":
+        (d / "source-counts.json").write_text(json.dumps(counts))
+    if tamper:
+        tamper(d)
+    return d
+
+
+def release(**kw):
+    return fp.read_release(release_dir(**kw))
+
+
+def report(name="listado.test", ask="remove", author="alguien", number=7, created=NOW):
+    return fp.Report(number=number, author=author, created_at=created, name=name, ask=ask)
+
+
+def state_of(action):
+    return fp.read_marker(action.comment)
+
+
+class Vectors(unittest.TestCase):
+    def test_kfl_contains_agrees_with_korin_cli_vectors(self):
+        sets, rows = {}, 0
+        for line in VECTORS.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            f = line.split("\t")
+            if f[0] == "kfl":
+                sets[f[1]] = bytes.fromhex(f[2])
+                continue
+            data, name = sets[f[1]], f[2]
+            self.assertEqual(fp.kfl_contains(data, name), f[3] != "0", line)
+            self.assertEqual(fp.kfl_parent_any(data, name) is not None, f[4] != "0", line)
+            self.assertEqual(fp.kfl_exact_entry(data, name), f[5] == "true", line)
+            rows += 1
+        self.assertGreater(rows, 40)
+
+    def test_siphash_reference_vector(self):
+        # SipHash-2-4 paper, appendix A: key 00..0f, message 00..0e.
+        self.assertEqual(fp.siphash24(KEY, bytes(range(15))), 0xa129ca6149be45e5)
+
+
+class Parse(unittest.TestCase):
+    def test_form_report_is_read(self):
+        r = fp.parse_report(event(body("Ejemplo.COM.")))
+        self.assertEqual((r.number, r.author, r.name, r.ask), (7, "alguien", "ejemplo.com", "remove"))
+
+    def test_issue_without_the_form_is_ignored(self):
+        self.assertIs(fp.parse_report(event("### Fuente\n\nalgo")), fp.IGNORE)
+        self.assertIs(fp.parse_report(event(None)), fp.IGNORE)
+
+    def test_shell_characters_in_report_are_inert(self):
+        for bad in ("$(id).com", "`id`.com", "a.com; rm -rf /", "a.com\"", "a'.com", "a.com\nb.com", "a.com|x"):
+            r = fp.parse_report(event(body(bad)))
+            self.assertIsInstance(r, fp.Refusal, bad)
+            a = fp.triage(r, release(), VIAS, [], NOW)
+            for piece in ("$(", "`id`", "rm -rf", "|", "a'.com"):
+                self.assertNotIn(piece, a.comment + a.title, bad)
+            self.assertTrue(a.close)
+        r = fp.parse_report(event(body("ok.test", where="$(id) \"; `x`")))
+        self.assertIsInstance(r, fp.Refusal)
+
+    def test_one_mib_body_is_refused_as_malformed(self):
+        r = fp.parse_report(event(body("ejemplo.com") + "x" * (1 << 20)))
+        self.assertIsInstance(r, fp.Refusal)
+        self.assertEqual(fp.triage(r, release(), VIAS, [], NOW).text_id, "malformed")
+
+    def test_missing_tick_or_unknown_option_is_malformed(self):
+        self.assertIsInstance(fp.parse_report(event(body(tick="- [ ] Entiendo"))), fp.Refusal)
+        self.assertIsInstance(fp.parse_report(event(body(ask="Otra cosa"))), fp.Refusal)
+        self.assertIsInstance(fp.parse_report(event(body("_No response_"))), fp.Refusal)
+
+    def test_homoglyph_name_is_normalised(self):
+        self.assertEqual(fp.normalise("pаypal.com"), "xn--pypal-4ve.com")  # Cyrillic а
+        self.assertEqual(fp.normalise("ＥＪＥＭＰＬＯ.com"), "ejemplo.com")
+        self.assertEqual(fp.normalise("Sub.Ejemplo.com."), "sub.ejemplo.com")
+        for bad in ("com", "https://a.com", "a.com/x", "a..com", "1.2.3.4", "", "a" * 64 + ".com", "a b.com",
+                    "user@a.com", "a.com:80", "-" * 300):
+            self.assertIsNone(fp.normalise(bad), bad)
+
+
+class Triage(unittest.TestCase):
+    def test_add_request_is_closed_with_fixed_text(self):
+        a = fp.triage(report(ask="add"), release(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "add_request")
+        self.assertTrue(a.close and a.lock)
+        self.assertIn("EgtKorin no añade dominios a sus listas por avisos", a.comment)
+
+    def test_name_not_in_lists_is_closed_at_once(self):
+        a = fp.triage(report("otro.test"), release(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "not_listed")
+        self.assertTrue(a.close and a.lock)
+        self.assertIn("`otro.test` no figura en las listas publicadas por EgtKorin el 2026-12-19", a.comment)
+
+    def test_listed_parent_gets_the_parents_facts(self):
+        a = fp.triage(report("x.padre.test"), release(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "listed_facts")
+        self.assertIn("`padre.test` figura en la lista de phishing", a.comment)
+
+    def test_listed_name_gets_facts_and_daily_look_for_14_days(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "listed_facts")
+        self.assertFalse(a.close)
+        self.assertIn("**%s**" % SOURCE, a.comment)
+        self.assertIn(VIAS[SOURCE], a.comment)
+        self.assertIn("«Permitir este dominio»", a.comment)
+        comments = [{"author": fp.BOT, "body": a.comment}]
+        issue = {"number": 7, "created_at": NOW}
+        for day in range(1, fp.LOOK_DAYS):
+            self.assertIsNone(fp.daily_look(issue, comments, release(), VIAS, NOW + datetime.timedelta(days=day)))
+        end = fp.daily_look(issue, comments, release(), VIAS, NOW + datetime.timedelta(days=fp.LOOK_DAYS))
+        self.assertEqual(end.text_id, "still_listed_closed")
+        self.assertTrue(end.close and end.lock)
+
+    def test_left_lists_is_closed_with_build_date(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        later = release(lists={"phishing": [("otro.test", False)]}, generated="2026-12-22T04:41:00Z")
+        b = fp.daily_look({"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}], later, VIAS,
+                          NOW + datetime.timedelta(days=3))
+        self.assertEqual(b.text_id, "left_lists")
+        self.assertTrue(b.close and b.lock)
+        self.assertIn("desde la publicación del 2026-12-22", b.comment)
+
+    def test_issue_title_is_fixed_with_normalised_name(self):
+        r = fp.parse_report(event(body("LISTADO.test.")))
+        self.assertEqual(fp.triage(r, release(), VIAS, [], NOW).title, "Aviso de falso positivo: listado.test")
+        bad = fp.parse_report(event(body("$(id)")))
+        self.assertEqual(fp.triage(bad, release(), VIAS, [], NOW).title, "Aviso de falso positivo")
+
+    def test_closed_report_is_locked_as_resolved(self):
+        a = fp.triage(report("otro.test"), release(), VIAS, [], NOW)
+        self.assertTrue(a.close and a.lock)
+        self.assertEqual(fp.LOCK_REASON, "resolved")
+
+    def test_still_listed_close_adds_review_label(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        end = fp.daily_look({"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}], release(),
+                            VIAS, NOW + datetime.timedelta(days=15))
+        self.assertEqual(end.add_labels, ("sigue-listado",))
+        self.assertEqual(a.add_labels, ())
+
+    def test_duplicate_is_closed_with_its_number(self):
+        others = [{"number": 3, "author": "otra", "created_at": NOW - datetime.timedelta(days=2), "open": True,
+                   "name": "listado.test"}]
+        a = fp.triage(report(), release(), VIAS, others, NOW)
+        self.assertEqual(a.text_id, "duplicate")
+        self.assertIn("#3", a.comment)
+        self.assertTrue(a.close)
+
+    def test_flood_over_three_per_account_or_twenty_open_is_closed(self):
+        mine = [{"number": i, "author": "alguien", "created_at": NOW - datetime.timedelta(hours=i), "open": False,
+                 "name": None} for i in range(1, 4)]
+        self.assertEqual(fp.triage(report(), release(), VIAS, mine, NOW).text_id, "over_limit")
+        self.assertNotEqual(fp.triage(report(), release(), VIAS, mine[:2], NOW).text_id, "over_limit")
+        old = [dict(m, created_at=NOW - datetime.timedelta(days=2)) for m in mine]
+        self.assertNotEqual(fp.triage(report(), release(), VIAS, old, NOW).text_id, "over_limit")
+        many = [{"number": 100 + i, "author": "u%d" % i, "created_at": NOW - datetime.timedelta(days=3), "open": True,
+                 "name": "n%d.test" % i} for i in range(20)]
+        a = fp.triage(report(), release(), VIAS, many, NOW)
+        self.assertEqual(a.text_id, "over_limit")
+        self.assertTrue(a.close and a.lock)
+
+    def test_no_reply_contains_reporter_text(self):
+        marker = "ZQXJ-secreto"
+        ev = event(body("listado.test"), author="persona-" + marker)
+        ev["issue"]["title"] = marker
+        r = fp.parse_report(ev)
+        self.assertIsInstance(r, fp.Report)
+        for rel in (release(), release(lists={"phishing": [("otro.test", False)]})):
+            for a in (fp.triage(r, rel, VIAS, [], NOW), fp.triage(fp.Refusal(7, "p" + marker, NOW), rel, VIAS, [], NOW)):
+                self.assertNotIn(marker, a.comment)
+                self.assertNotIn(marker, a.title)
+
+    def test_every_report_ends_closed_by_the_workflow(self):
+        issue = {"number": 7, "created_at": NOW}
+        cases = [(report(), release()), (report(), fp.Unreadable("x")), (report("otro.test"), release()),
+                 (report(ask="add"), release())]
+        for rep, rel in cases:
+            a = fp.triage(rep, rel, VIAS, [], NOW)
+            comments = [{"author": fp.BOT, "body": a.comment}]
+            day = 0
+            while not a.close:
+                day += 1
+                self.assertLessEqual(day, fp.LOOK_DAYS, rep)
+                b = fp.daily_look(issue, comments, rel, VIAS, NOW + datetime.timedelta(days=day))
+                if b is not None:
+                    a = b
+                    comments.append({"author": fp.BOT, "body": b.comment})
+            self.assertTrue(a.lock)
+
+    def test_body_edited_after_first_look_changes_nothing(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        issue = {"number": 7, "created_at": NOW, "body": body("otro.test")}
+        b = fp.daily_look(issue, [{"author": fp.BOT, "body": a.comment}], release(), VIAS,
+                          NOW + datetime.timedelta(days=15))
+        self.assertIn("`listado.test` sigue figurando", b.comment)
+
+    def test_first_comment_from_another_author_is_ignored(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        forged = [{"author": "alguien", "body": a.comment.replace("listado.test", "otro.test")}]
+        self.assertIsNone(fp.daily_look({"number": 7, "created_at": NOW}, forged, release(), VIAS,
+                                        NOW + datetime.timedelta(days=20)))
+        mixed = forged + [{"author": fp.BOT, "body": a.comment}]
+        b = fp.daily_look({"number": 7, "created_at": NOW}, mixed, release(), VIAS, NOW + datetime.timedelta(days=20))
+        self.assertIn("`listado.test`", b.comment)
+
+
+class Unreadable(unittest.TestCase):
+    def assertT9(self, rel):
+        self.assertIsInstance(rel, fp.Unreadable)
+        a = fp.triage(report(), rel, VIAS, [], NOW)
+        self.assertEqual(a.text_id, "lists_unreadable")
+        self.assertFalse(a.close)
+
+    def test_list_sha256_mismatch_replies_t9(self):
+        self.assertT9(release(tamper=lambda d: (d / "phishing.kfl").write_bytes(kfl([("otro.test", False)]))))
+
+    def test_unknown_list_format_replies_t9(self):
+        self.assertT9(release(lists={"phishing": b"KFL3" + bytes(40)}))
+
+    def test_missing_manifest_or_list_replies_t9(self):
+        self.assertT9(release(tamper=lambda d: (d / "manifest.json").unlink()))
+        self.assertT9(release(tamper=lambda d: (d / "phishing.kfl").unlink()))
+        self.assertT9(release(tamper=lambda d: (d / "manifest.json").write_text('{"format": 1, "format": 1}')))
+        self.assertT9(release(manifest_extra={"extra": 1}))
+
+    def test_unreadable_release_replies_t9_never_listed_or_not(self):
+        a = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        for claim in ("figura en la lista", "no figura en las listas", "sigue figurando", "ya no figura",
+                      "is in the", "is not in the lists", "is still in", "is no longer in"):
+            self.assertNotIn(claim, a.comment)
+        self.assertIn("no podemos decir si `listado.test` figura en ellas", " ".join(a.comment.split()))
+
+    def test_read_release_accepts_withheld_manifest(self):
+        rel = release(manifest_extra={"withheld": ["malware"]})
+        self.assertIsInstance(rel, fp.Release)
+        self.assertEqual(fp.triage(report(), rel, VIAS, [], NOW).text_id, "listed_facts")
+
+    def test_t9_closes_after_14_days_with_second_paragraph(self):
+        a = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        issue = {"number": 7, "created_at": NOW}
+        comments = [{"author": fp.BOT, "body": a.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, fp.Unreadable("x"), VIAS, NOW + datetime.timedelta(days=5)))
+        end = fp.daily_look(issue, comments, fp.Unreadable("x"), VIAS, NOW + datetime.timedelta(days=14))
+        self.assertEqual(end.text_id, "lists_unreadable_closed")
+        self.assertTrue(end.close and end.lock)
+        self.assertIn("No ha sido posible consultar las listas durante el periodo de comprobación", end.comment)
+
+    def test_t9_then_readable_answers_once(self):
+        a = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        issue = {"number": 7, "created_at": NOW}
+        comments = [{"author": fp.BOT, "body": a.comment}]
+        b = fp.daily_look(issue, comments, release(), VIAS, NOW + datetime.timedelta(days=2))
+        self.assertEqual(b.text_id, "listed_facts")
+        comments.append({"author": fp.BOT, "body": b.comment})
+        self.assertIsNone(fp.daily_look(issue, comments, release(), VIAS, NOW + datetime.timedelta(days=3)))
+
+    def test_read_release_reads_retirada_fields(self):
+        rel = release(counts={"version": 1, "sources": {}, "retirada_relisted": 4, "retirada_lines": 9,
+                              "retirada_relisted_since": "2026-12-10"})
+        self.assertEqual(rel.counts, {"retirada_relisted": 4, "retirada_lines": 9,
+                                      "retirada_relisted_since": datetime.date(2026, 12, 10)})
+        self.assertIsNone(release(counts="missing").counts)
+        self.assertIsNone(release(counts={"version": 1, "sources": {}}).counts)
+        self.assertIsNone(release(counts={"version": 1, "sources": {}, "retirada_relisted": -1, "retirada_lines": 0,
+                                          "retirada_relisted_since": None}).counts)
+
+
+class Texts(unittest.TestCase):
+    def test_nine_texts_match_counsels_round3(self):
+        text = ROUND3.read_text(encoding="utf-8")
+        section = text[text.index("### 4.3 Respuestas"):text.index("### 4.4 ")]
+        quotes, cur = [], None
+        for line in section.splitlines() + [""]:
+            if line.startswith(">"):
+                cur = (cur or []) + [line[2:] if line.startswith("> ") else ""]
+            elif cur is not None:
+                quotes.append(cur)
+                cur = None
+        ids = fp.TEXTS + ("lists_unreadable_closed",)
+        self.assertEqual(len(quotes), len(ids))
+        texts = fp.load_texts()
+        for tid, quote in zip(ids, quotes):
+            want = " ".join(" ".join(quote).replace("`<via-formal>`", fp.FORMAL_ROUTE).split())
+            got = " ".join((" ".join(texts[tid]["es"].splitlines()) + " " + " ".join(texts[tid]["en"].splitlines()))
+                           .split())
+            self.assertEqual(got, want, tid)
+
+    def test_no_pending_lawyer_text_in_triage_texts(self):
+        raw = fp.TEXTS_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("PENDIENTE-ABOGADO", raw)
+        self.assertNotIn("<via-formal>", raw)
+        for tid in fp.TEXTS + fp.OTHER_TEXTS:
+            self.assertIn(tid, fp.load_texts())
+
+    def test_every_t_reply_ends_with_the_automatic_line(self):
+        a = fp.triage(report("otro.test"), release(), VIAS, [], NOW)
+        es, en = a.comment.split("\n\n" + fp.CLOSING["es"] + "\n\n")
+        self.assertTrue(a.comment.rstrip().endswith(fp.CLOSING["en"]))
+        self.assertIn("is not in the lists published by EgtKorin", en)
+
+
+class Monthly(unittest.TestCase):
+    def labelled(self):
+        return [{"number": 12, "name": "listado.test"}, {"number": 31, "name": "ido.test"}]
+
+    def test_monthly_relation_lists_still_listed_reports_by_number(self):
+        rel = fp.monthly_relation(self.labelled(), release(), NOW)
+        self.assertEqual(rel.still, [12])
+        self.assertIn("Avisos que siguen listados: 1 (#12).", rel.text)
+        self.assertIn("ha salido de las listas desde la relación anterior: 1.", rel.text)
+        self.assertNotIn("Se les ha respondido", rel.text)
+
+    def test_monthly_reread_left_lists_gets_t7(self):
+        rel = fp.monthly_relation(self.labelled(), release(), NOW)
+        self.assertEqual([(a.number, a.text_id) for a in rel.actions], [(31, "left_lists")])
+        self.assertEqual(rel.actions[0].remove_labels, ("sigue-listado",))
+        self.assertIn("`ido.test` ya no figura", rel.actions[0].comment)
+
+    def test_monthly_relation_empty_and_unreadable(self):
+        self.assertIn("no hay avisos que sigan listados", fp.monthly_relation([], release(), NOW).text)
+        r = fp.monthly_relation(self.labelled(), fp.Unreadable("x"), NOW)
+        self.assertEqual((r.still, r.actions), ([12, 31], []))
+        self.assertIn("no ha podido consultar las listas publicadas", r.text)
+
+    def test_relation_names_no_domain(self):
+        for rel in (release(), fp.Unreadable("x")):
+            r = fp.monthly_relation(self.labelled(), rel, NOW)
+            for t in (r.text, fp.watchdog(r, None, NOW) or ""):
+                self.assertNotIn("listado.test", t)
+                self.assertNotIn("ido.test", t)
+
+    def test_watchdog_posts_fixed_text_after_45_days_without_record(self):
+        r = fp.monthly_relation(self.labelled(), release(), NOW)
+        t = fp.watchdog(r, NOW.date() - datetime.timedelta(days=46), NOW)
+        self.assertIn("Hay 1 avisos en la relación y no consta ninguna revisión", t)
+        self.assertIn("(última anotada: 2026-11-04)", t)
+        self.assertIn("(last recorded: none)", fp.watchdog(r, None, NOW))
+
+    def test_watchdog_silent_with_recent_record_or_empty_relation(self):
+        r = fp.monthly_relation(self.labelled(), release(), NOW)
+        self.assertIsNone(fp.watchdog(r, NOW.date() - datetime.timedelta(days=10), NOW))
+        self.assertIsNone(fp.watchdog(fp.monthly_relation([], release(), NOW), None, NOW))
+
+    def test_review_dates_are_read_from_the_record(self):
+        text = ("# x\n\n- 2026-11-02 · relación del 2026-11-01 · avisos en la relación: 2 · revisados: 2\n"
+                "- 2026-12-03 · nombres vueltos a listar: 1 · revisados: 1\n")
+        self.assertEqual(fp.last_review(text), datetime.date(2026, 11, 2))
+        self.assertEqual(fp.last_relisted_look(text), datetime.date(2026, 12, 3))
+        self.assertIsNone(fp.last_review(""))
+
+
+class Relisted(unittest.TestCase):
+    def rel(self, n, since):
+        return release(counts={"version": 1, "sources": {}, "retirada_relisted": n, "retirada_lines": 5,
+                               "retirada_relisted_since": since})
+
+    def test_watchdog_relisted_posts_after_7_days_without_a_look(self):
+        t = fp.watchdog_relisted(self.rel(3, "2026-12-10"), None, NOW)
+        self.assertIn("Hay 3 nombres retirados que una fuente ha vuelto a listar", t)
+        t = fp.watchdog_relisted(self.rel(3, "2026-12-01"), datetime.date(2026, 12, 12), NOW)
+        self.assertIsNotNone(t)
+
+    def test_watchdog_relisted_silent_on_zero_or_recent_look(self):
+        self.assertIsNone(fp.watchdog_relisted(self.rel(0, None), None, NOW))
+        self.assertIsNone(fp.watchdog_relisted(self.rel(3, "2026-12-16"), None, NOW))
+        self.assertIsNone(fp.watchdog_relisted(self.rel(3, "2026-12-01"), datetime.date(2026, 12, 15), NOW))
+        self.assertIsNone(fp.watchdog_relisted(self.rel(3, "2026-12-01"), None, NOW,
+                                               last_posted=datetime.date(2026, 12, 17)))
+
+    def test_watchdog_relisted_text_has_the_count_only(self):
+        t = fp.watchdog_relisted(self.rel(3, "2026-12-01"), None, NOW)
+        self.assertEqual(re.findall(r"\d+", t), ["3", "3"])
+        self.assertNotIn("listado.test", t)
+
+    def test_watchdog_relisted_unreadable_release_posts_could_not_read(self):
+        for rel in (fp.Unreadable("x"), release(counts="missing")):
+            t = fp.watchdog_relisted(rel, None, NOW)
+            self.assertIn("no ha podido leer los recuentos de la publicación vigente", t)
+
+
+class Workflow(unittest.TestCase):
+    def text(self):
+        return WORKFLOW.read_text(encoding="utf-8")
+
+    def test_fp_triage_workflow_writes_only_issues_and_never_interpolates_issue_text(self):
+        t = self.text()
+        perms = re.findall(r"^([ \t]*)permissions:[ \t]*(.*)$", t, re.M)
+        self.assertTrue(perms)
+        for indent, value in perms:
+            self.assertIn(value.strip(), ("", "{issues: write}"))
+        lines = t.splitlines()
+        for i, line in enumerate(lines):
+            if line.strip() == "permissions:":
+                block = []
+                for nxt in lines[i + 1:]:
+                    if len(nxt) - len(nxt.lstrip()) <= len(line) - len(line.lstrip()):
+                        break
+                    block.append(nxt.strip())
+                self.assertEqual(block, ["issues: write"])
+        self.assertNotIn("secrets.", t)
+        self.assertNotIn("github.event.issue", t)
+        self.assertNotIn("github.event.comment", t)
+        self.assertNotIn("pull_request", t)
+        for uses in re.findall(r"uses:\s*(\S+)", t):
+            self.assertRegex(uses, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+        self.assertRegex(t, r"(?m)^\s*timeout-minutes: 2$")
+        self.assertRegex(t, r"(?m)^\s*runs-on: ubuntu-latest$")
+        on = t[t.index("\non:"):t.index("\npermissions:")]
+        self.assertIn("issues:\n    types: [opened]", on)
+        self.assertIn("schedule:", on)
+        self.assertNotIn("issue_comment", on)
+        self.assertNotIn("workflow_run", on)
+
+    def test_fp_triage_runs_after_lists_yml(self):
+        lists = (ROOT / ".github" / "workflows" / "lists.yml").read_text(encoding="utf-8")
+        hour = lambda s: tuple(int(x) for x in re.search(r"cron: '(\d+) (\d+) \* \* \*'", s).groups()[::-1])
+        self.assertGreater(hour(self.text()), hour(lists))
+
+    def test_fp_triage_uses_no_ai_and_no_secret(self):
+        code = (ROOT / "scripts" / "fp_triage.py").read_text(encoding="utf-8").lower()
+        for t in (code, self.text().lower()):
+            for word in ("openai", "anthropic", "claude", "gemini", "gpt", "llm", "secrets.", "huggingface"):
+                self.assertIsNone(re.search(r"\b%s" % re.escape(word), t), word)
+        hosts = set(re.findall(r"https://([a-z0-9.-]+)", code))
+        self.assertLessEqual(hosts, {"api.github.com", "github.com"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,849 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""Automatic triage of false-positive reports (Plan 5c Tasks FP-5a and FP-5b; counsel's round 3)."""
+"""Automatic triage of false-positive reports (Plan 5c Tasks FP-5a and FP-5b; counsel's round 3, C1 to C7).
+
+Run by .github/workflows/fp-triage.yml with a token that can only write issues. It has no power over the lists: it
+reads the current `lists-current` publication (manifest.json, the domain lists, source-counts.json), answers each
+report opened with the «Falso positivo» form with the fixed texts of docs/legal/textos-avisos.md, looks again every
+day for 14 days, and on day 1 of each month re-reads the reports closed still listed (label `sigue-listado`).
+
+Rules this file keeps (the tests in scripts/test_fp_triage.py check them):
+- the report is read from the event file only, once; nothing the reporter wrote is ever written back but the
+  validated name (A-label, [a-z0-9_-] labels), always between backticks so it is never a link;
+- the daily look reads the domain from the workflow's own first comment (author checked), never the issue body;
+- a publication that cannot be read (missing file, SHA-256 or size that does not match the manifest, a list that is
+  not KFL2) is T9: nothing says «figura» or «no figura» (C6, Invariant 1);
+- no AI, no secret, no shell: standard library only; GitHub's REST API and the public release downloads.
+"""
+import array
+import bisect
+import dataclasses
+import datetime
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+TEXTS_FILE = ROOT / "docs" / "legal" / "textos-avisos.md"
+REVIEW_FILE = ROOT / "docs" / "legal" / "revision-mensual.md"
+SOURCES_FILE = ROOT / "data" / "sources.json"
 
 # The formal route (counsel's round 3, C7 and P1; the owner's address, 2026-12-20): the only source of it. Every
 # published file that needs it writes it exactly like this (scripts/test_data_files.py checks it).
 FORMAL_ROUTE = "seguridad.egt17baa@gmail.com"
+
+# T1..T9 of counsel's round 3, §4.3, in order; the texts themselves are read from docs/legal/textos-avisos.md.
+TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "listed_facts", "left_lists",
+         "still_listed_closed", "lists_unreadable")
+# T9's closing paragraph and counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
+OTHER_TEXTS = ("lists_unreadable_closed", "tracking_title", "tracking_body", "relation", "relation_empty",
+               "relation_unreadable", "watchdog", "watchdog_relisted", "watchdog_relisted_unreadable")
+CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply from EgtKorin."}  # rule 4.1.5
+
+MAX_PER_ACCOUNT_24H = 3
+MAX_OPEN = 20
+LOOK_DAYS = 14
+REVIEW_DAYS = 45
+RELISTED_DAYS = 7
+MAX_BODY = 8192  # bytes: the form's own text is far below; anything longer is not the form (§65.4)
+MAX_SMALL = 1 << 20  # manifest.json and source-counts.json
+MAX_LIST = 64 << 20
+
+BOT = "github-actions[bot]"
+TITLE_PREFIX = "Aviso de falso positivo"  # C3: «Aviso de falso positivo: <dominio>»
+LABEL_STILL = "sigue-listado"  # C5
+LOCK_REASON = "resolved"  # C4
+RELEASE_TAG = "lists-current"
+
+# The form (.github/ISSUE_TEMPLATE/falso-positivo.yml), as GitHub writes it in the issue body.
+H_DOMAIN = "### Dominio / Domain"
+H_WHERE = "### ¿Dónde lo ves? / Where do you see it?"
+H_ASK = "### ¿Qué pides? / What are you asking for?"
+H_TICK = "### Entiendo / I understand"
+WHERE = ("Bloqueado por el filtro / Blocked by the filter", "Aviso del comprobador de enlaces / Link checker warning",
+         "Otro / Other")
+ASK = {"Que se quite de las listas / Remove it from the lists": "remove",
+       "Que se añada a las listas / Add it to the lists": "add"}
+TICK = ("Entiendo que este aviso es público, que la respuesta es automática y que un aviso no retira por sí solo "
+        "ningún dominio / I understand that this report is public, that the reply is automatic and that a report "
+        "alone never removes a domain")
+
+# The lists a report is looked up in, in this order, and `<lista>` for each (rule 4.1.1's fixed table).
+LIST_NAMES = {"phishing": ("phishing", "phishing"), "malware": ("malware", "malware"),
+              "ads": ("anuncios", "ads"), "trackers": ("rastreadores", "trackers")}
+MANIFEST_KEYS = {"format", "generated_at", "lists"}
+MANIFEST_OPTIONAL = {"withheld"}
+LIST_KEYS = {"id", "kind", "file", "sha256", "size", "sources"}
+FILE_NAME = re.compile(r"^(?!\.)[A-Za-z0-9._-]{1,128}$")
+MARK = re.compile(r"^<!-- egtkorin-fp (\{[^<>]*\}) -->")
+RELISTED_MARK = "<!-- egtkorin-fp-relisted -->"
+MASK = (1 << 64) - 1
+
+
+# --- Values ----------------------------------------------------------------------------------------------------------
+
+@dataclasses.dataclass(frozen=True)
+class Report:
+    number: int
+    author: str
+    created_at: datetime.datetime
+    name: str
+    ask: str  # "remove" or "add"
+
+
+@dataclasses.dataclass(frozen=True)
+class Refusal:
+    """A form report that cannot be read (T1)."""
+    number: int
+    author: str
+    created_at: datetime.datetime
+
+
+IGNORE = object()  # an issue that is not a false-positive report: the workflow leaves it alone
+
+
+@dataclasses.dataclass(frozen=True)
+class Unreadable:
+    reason: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Release:
+    date: str  # YYYY-MM-DD of the manifest's generated_at
+    lists: dict  # kind -> (KFL2 bytes, ((source name, source url), ...))
+    counts: object  # {"retirada_relisted", "retirada_lines", "retirada_relisted_since"} or None (unreadable)
+
+
+@dataclasses.dataclass(frozen=True)
+class Action:
+    number: int
+    text_id: str
+    comment: str
+    close: bool = False
+    lock: bool = False
+    title: str = None
+    add_labels: tuple = ()
+    remove_labels: tuple = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class Relation:
+    still: list  # issue numbers still listed
+    actions: list  # T7 for those that left
+    text: str
+
+
+# --- KFL2 (docs/formats.md) ------------------------------------------------------------------------------------------
+
+def _rotl(x, b):
+    return ((x << b) | (x >> (64 - b))) & MASK
+
+
+def siphash24(key, msg):
+    """SipHash-2-4 with a 16-byte key, 64-bit output (the reference implementation)."""
+    k0, k1 = struct.unpack("<QQ", key)
+    v0, v1, v2, v3 = k0 ^ 0x736f6d6570736575, k1 ^ 0x646f72616e646f6d, k0 ^ 0x6c7967656e657261, k1 ^ 0x7465646279746573
+
+    def rounds(n):
+        nonlocal v0, v1, v2, v3
+        for _ in range(n):
+            v0 = (v0 + v1) & MASK
+            v1 = _rotl(v1, 13) ^ v0
+            v0 = _rotl(v0, 32)
+            v2 = (v2 + v3) & MASK
+            v3 = _rotl(v3, 16) ^ v2
+            v0 = (v0 + v3) & MASK
+            v3 = _rotl(v3, 21) ^ v0
+            v2 = (v2 + v1) & MASK
+            v1 = _rotl(v1, 17) ^ v2
+            v2 = _rotl(v2, 32)
+
+    tail = len(msg) % 8
+    for (m,) in struct.iter_unpack("<Q", msg[:len(msg) - tail]):
+        v3 ^= m
+        rounds(2)
+        v0 ^= m
+    m = (len(msg) & 0xff) << 56 | int.from_bytes(msg[len(msg) - tail:], "little")
+    v3 ^= m
+    rounds(2)
+    v0 ^= m
+    v2 ^= 0xff
+    rounds(4)
+    return v0 ^ v1 ^ v2 ^ v3
+
+
+def _kfl(data):
+    """(key, max_labels, sorted values) of a KFL2 blob; ValueError for anything korin-core rejects."""
+    if len(data) < 36 or data[:4] != b"KFL2" or struct.unpack("<H", data[4:6])[0] != 2:
+        raise ValueError("not KFL2")
+    if data[6:8] != b"\0\0" or data[29:36] != bytes(7):
+        raise ValueError("reserved bytes")
+    count = struct.unpack("<I", data[8:12])[0]
+    max_labels = data[28]
+    if len(data) != 36 + 8 * count or (max_labels == 0 and count > 0):
+        raise ValueError("bad length or max_labels")
+    values = array.array("Q")
+    values.frombytes(data[36:])
+    if sys.byteorder == "big":
+        values.byteswap()
+    if any(values[i] >= values[i + 1] for i in range(len(values) - 1)):
+        raise ValueError("not sorted")
+    return data[12:28], max_labels, values
+
+
+def _has(values, v):
+    i = bisect.bisect_left(values, v)
+    return i < len(values) and values[i] == v
+
+
+def _parents(q):
+    """The proper parents of q with at least two labels, most specific first, with their label counts."""
+    labels = q.split(".")
+    return [(".".join(labels[i:]), len(labels) - i) for i in range(1, len(labels) - 1)]
+
+
+def kfl_contains(kfl, name):
+    """The engine's match (DomainSet::matches_normalized): the name itself as an exact or suffix entry, or a proper
+    parent with 2 to max_labels labels as a suffix entry. `name` is already normalised."""
+    key, max_labels, values = _kfl(kfl)
+    if not values:
+        return False
+    h = siphash24(key, name.encode())
+    if _has(values, h | 1) or _has(values, h & ~1 & MASK):
+        return True
+    return any(_has(values, siphash24(key, p.encode()) | 1) for p, n in _parents(name) if n <= max_labels)
+
+
+def kfl_parent_any(kfl, name):
+    """The most specific proper parent (2 to max_labels labels) that is an entry of either kind
+    (DomainSet::matches_proper_parent), or None."""
+    key, max_labels, values = _kfl(kfl)
+    for p, n in _parents(name):
+        if n <= max_labels:
+            h = siphash24(key, p.encode()) & ~1 & MASK
+            if _has(values, h) or _has(values, h | 1):
+                return p
+    return None
+
+
+def kfl_exact_entry(kfl, name):
+    """Whether the name itself is an exact entry (DomainSet::matches_exact_entry)."""
+    key, _, values = _kfl(kfl)
+    return _has(values, siphash24(key, name.encode()) & ~1 & MASK)
+
+
+def kfl_listed_name(kfl, name):
+    """The entry the list holds for `name`: itself if it is an entry, else its most specific listed parent (T5's «ni
+    tampoco sus dominios superiores»: a parent listed even as an exact entry is answered with T6), else None."""
+    key, _, values = _kfl(kfl)
+    h = siphash24(key, name.encode())
+    if _has(values, h | 1) or _has(values, h & ~1 & MASK):
+        return name
+    return kfl_parent_any(kfl, name)
+
+
+# --- The report ------------------------------------------------------------------------------------------------------
+
+def normalise(name):
+    """The name as an A-label: IDNA (homoglyphs become their punycode form), lowercase, one trailing dot dropped;
+    KFL2's rules on labels and length; at least two labels, the last not all digits. None ⇒ malformed (T1)."""
+    if not isinstance(name, str) or not name or len(name) > 300:
+        return None
+    if name.endswith("."):
+        name = name[:-1]
+    out = []
+    for label in name.split("."):
+        if not label.isascii():
+            try:
+                label = label.encode("idna").decode("ascii")
+            except UnicodeError:
+                return None
+        label = label.lower()
+        if not re.fullmatch(r"[a-z0-9_-]{1,63}", label):
+            return None
+        out.append(label)
+    result = ".".join(out)
+    if len(out) < 2 or len(result) > 253 or out[-1].isdigit():
+        return None
+    return result
+
+
+def _time(value):
+    return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+
+
+def parse_report(event):
+    """The report of an `issues: opened` event (the event file only). IGNORE if the issue is not a false-positive
+    form; Refusal if it is and cannot be read. The name is taken once, here."""
+    issue = event.get("issue") if isinstance(event, dict) else None
+    if not isinstance(issue, dict):
+        return IGNORE
+    body = issue.get("body")
+    try:
+        number, author = issue["number"], issue["user"]["login"]
+        created = _time(issue["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return IGNORE
+    if not isinstance(body, str) or not isinstance(number, int) or not isinstance(author, str):
+        return IGNORE
+    if H_DOMAIN not in body:
+        return IGNORE
+    refusal = Refusal(number, author, created)
+    if len(body.encode("utf-8", "replace")) > MAX_BODY:
+        return refusal
+    sections, current = {}, None
+    for line in body.splitlines():
+        if line.startswith("### "):
+            current = line.strip()
+            if current in sections or current not in (H_DOMAIN, H_WHERE, H_ASK, H_TICK):
+                return refusal
+            sections[current] = []
+        elif current is None:
+            if line.strip():
+                return refusal
+        else:
+            sections[current].append(line)
+    if set(sections) != {H_DOMAIN, H_WHERE, H_ASK, H_TICK}:
+        return refusal
+    value = {k: "\n".join(v).strip() for k, v in sections.items()}
+    name = normalise(value[H_DOMAIN]) if "\n" not in value[H_DOMAIN] else None
+    if name is None or value[H_WHERE] not in WHERE or value[H_ASK] not in ASK:
+        return refusal
+    if value[H_TICK] not in ("- [X] " + TICK, "- [x] " + TICK):
+        return refusal
+    return Report(number, author, created, name, ASK[value[H_ASK]])
+
+
+# --- The publication -------------------------------------------------------------------------------------------------
+
+def _read_counts(path):
+    """source-counts.json's retirada_relisted, retirada_lines and retirada_relisted_since, or None."""
+    try:
+        raw = path.read_bytes()
+        if len(raw) > MAX_SMALL:
+            return None
+        doc = strict_json.loads(raw)
+        relisted, lines, since = doc["retirada_relisted"], doc["retirada_lines"], doc["retirada_relisted_since"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    for n in (relisted, lines):
+        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+            return None
+    if since is not None:
+        if not (isinstance(since, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", since)):
+            return None
+        try:
+            since = datetime.date.fromisoformat(since)
+        except ValueError:
+            return None
+    return {"retirada_relisted": relisted, "retirada_lines": lines, "retirada_relisted_since": since}
+
+
+def read_release(release_dir):
+    """The current publication from a directory with its assets, or Unreadable (decision (j); C6): manifest.json
+    strict, every domain list present with the manifest's size and SHA-256 and a valid KFL2. A manifest with
+    `withheld` is read (amendment 67). source-counts.json is read apart: unreadable counts leave `counts` None."""
+    d = Path(release_dir)
+    try:
+        raw = (d / "manifest.json").read_bytes()
+        if len(raw) > MAX_SMALL:
+            return Unreadable("manifest too large")
+        manifest = strict_json.load_manifest(raw)
+    except (OSError, ValueError):
+        return Unreadable("manifest unreadable")
+    if not isinstance(manifest, dict) or not MANIFEST_KEYS <= set(manifest) <= MANIFEST_KEYS | MANIFEST_OPTIONAL:
+        return Unreadable("manifest fields")
+    at = manifest["generated_at"]
+    if manifest["format"] != 1 or not isinstance(at, str) or not isinstance(manifest["lists"], list):
+        return Unreadable("manifest format")
+    try:
+        _time(at)
+    except ValueError:
+        return Unreadable("generated_at")
+    withheld = manifest.get("withheld", [])
+    if not isinstance(withheld, list) or not all(isinstance(k, str) for k in withheld):
+        return Unreadable("withheld")
+    lists = {}
+    for item in manifest["lists"]:
+        if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
+            return Unreadable("list entry")
+        kind = item["kind"]
+        if kind not in LIST_NAMES:
+            continue
+        if set(item) != LIST_KEYS or kind in lists:
+            return Unreadable("list fields")
+        name, sha, size, sources = item["file"], item["sha256"], item["size"], item["sources"]
+        if not (isinstance(name, str) and FILE_NAME.match(name) and isinstance(sha, str)
+                and re.fullmatch(r"[0-9a-f]{64}", sha) and isinstance(size, int) and isinstance(sources, list)):
+            return Unreadable("list fields")
+        named = []
+        for s in sources:
+            if not (isinstance(s, dict) and isinstance(s.get("name"), str) and isinstance(s.get("url"), str)):
+                return Unreadable("sources")
+            named.append((s["name"], s["url"]))
+        try:
+            data = (d / name).read_bytes()
+        except OSError:
+            return Unreadable("list missing")
+        if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
+            return Unreadable("list does not match the manifest")
+        try:
+            _kfl(data)
+        except ValueError:
+            return Unreadable("list is not KFL2")
+        lists[kind] = (data, tuple(named))
+    return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"))
+
+
+def via_for(url, attribution_url=None):
+    """`<via-fuente>` (rule 4.1.1): a GitHub-hosted source's issues page; else its attribution page; else its home."""
+    parts = urllib.parse.urlsplit(url)
+    path = [p for p in parts.path.split("/") if p]
+    if parts.hostname in ("github.com", "raw.githubusercontent.com") and len(path) >= 2:
+        return "https://github.com/%s/%s/issues" % (path[0], path[1])
+    if attribution_url:
+        return attribution_url
+    return "https://%s/" % parts.hostname
+
+
+def vias_from_sources(doc):
+    """{source name: `<via-fuente>`}: the fixed table, from data/sources.json."""
+    return {s["name"]: via_for(s["url"], s.get("attribution_url")) for s in doc["sources"]}
+
+
+def lookup(release, name, vias):
+    """[(kind, listed name, source name, via)] for every list and source of the publication that lists `name`."""
+    found = []
+    for kind in LIST_NAMES:
+        if kind not in release.lists:
+            continue
+        data, sources = release.lists[kind]
+        listed = kfl_listed_name(data, name)
+        if listed:
+            found.extend((kind, listed, s, vias.get(s) or via_for(u)) for s, u in sources)
+    return found
+
+
+# --- Texts -----------------------------------------------------------------------------------------------------------
+
+def load_texts(path=TEXTS_FILE):
+    """{text id: {"es": text, "en": text}} from docs/legal/textos-avisos.md (`## ... · `id`` then the quoted
+    «Español» and «English» blocks)."""
+    texts, tid, lang = {}, None, None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^## .* · `([a-z_]+)`$", line)
+        if m:
+            tid, lang = m.group(1), None
+            texts[tid] = {"es": [], "en": []}
+        elif line in ("**Español:**", "**English:**"):
+            lang = "es" if line == "**Español:**" else "en"
+        elif tid and lang and line.startswith(">"):
+            texts[tid][lang].append(line[2:] if line.startswith("> ") else "")
+    return {k: {lg: "\n".join(v[lg]) for lg in v} for k, v in texts.items()}
+
+
+_TEXTS = None
+PLACEHOLDER = re.compile(r"<(dominio|lista|fuente|via-fuente|fecha|numero|fecha-hoy|n|m|numeros|ultima|via-formal)>")
+
+
+def text(tid, lang):
+    global _TEXTS
+    if _TEXTS is None:
+        _TEXTS = load_texts()
+    return _TEXTS[tid][lang]
+
+
+def fill(template, values):
+    """A fixed text with its markers replaced by the workflow's own data: `` `<x>` `` (or `<x>`) becomes the value.
+    The domain is given between backticks by the caller, so it is code, never a link."""
+    for key, value in values.items():
+        template = template.replace("`<%s>`" % key, value).replace("<%s>" % key, value)
+    if PLACEHOLDER.search(template):
+        raise ValueError("a marker was left in a fixed text")
+    return template
+
+
+def marker(state):
+    """The hidden first line of the workflow's comments: its own record of the report (no hyphen, so no `-->`)."""
+    return "<!-- egtkorin-fp %s -->" % json.dumps(state, sort_keys=True, ensure_ascii=True).replace("-", "\\u002d")
+
+
+def read_marker(comment):
+    """The record in one of the workflow's comments, or None."""
+    m = MARK.match(comment or "")
+    if not m:
+        return None
+    try:
+        state = json.loads(m.group(1))
+    except ValueError:
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("name"), str) or normalise(state["name"]) != state["name"]:
+        return None
+    return state
+
+
+def reply(tid, values, pairs=(), state=None):
+    """A T text: Spanish, its automatic line, English, its automatic line (rules 4.1.5 and 4.1.7). With pairs, the
+    text is repeated for each list and source (rule 4.1.3)."""
+    out = [] if state is None else [marker(state)]
+    for lang in ("es", "en"):
+        rows = pairs or [None]
+        for pair in rows:
+            v = dict(values)
+            if pair is not None:
+                kind, listed, source, via = pair
+                v.update({"dominio": "`%s`" % listed, "lista": LIST_NAMES[kind][0 if lang == "es" else 1],
+                          "fuente": source, "via-fuente": via})
+            out.append(fill(text(tid, lang), v))
+        out.append(CLOSING[lang])
+    return "\n\n".join(out) + "\n"
+
+
+def _title(name=None):
+    return TITLE_PREFIX if name is None else "%s: %s" % (TITLE_PREFIX, name)
+
+
+def _closed(number, tid, comment, title=None, labels=()):
+    return Action(number, tid, comment, close=True, lock=True, title=title, add_labels=labels)
+
+
+# --- Decisions -------------------------------------------------------------------------------------------------------
+
+def triage(report, release, vias, others, now):
+    """The answer to a report just opened. `others`: the other false-positive reports ({number, author,
+    created_at, open, name}). Flood (T3), malformed (T1), add (T4), duplicate (T2): closed at once. Then the
+    publication: unreadable (T9, open), listed (T6, open), not listed (T5, closed)."""
+    n = report.number
+    recent = [o for o in others if o["number"] != n and o["author"] == report.author
+              and now - o["created_at"] < datetime.timedelta(hours=24)]
+    still_open = [o for o in others if o["number"] != n and o.get("open")]
+    if len(recent) + 1 > MAX_PER_ACCOUNT_24H or len(still_open) + 1 > MAX_OPEN:
+        return _closed(n, "over_limit", reply("over_limit", {}),
+                       _title())
+    if isinstance(report, Refusal):
+        return _closed(n, "malformed", reply("malformed", {}),
+                       _title())
+    name = report.name
+    base = {"dominio": "`%s`" % name}
+    if report.ask == "add":
+        return _closed(n, "add_request", reply("add_request", base, state={"name": name, "state": "closed"}),
+                       _title(name))
+    twins = sorted(o["number"] for o in still_open if o.get("name") == name)
+    if twins:
+        return _closed(n, "duplicate", reply("duplicate", dict(base, numero=str(twins[0])),
+                                             state={"name": name, "state": "closed"}), _title(name))
+    if isinstance(release, Unreadable):
+        return Action(n, "lists_unreadable", reply("lists_unreadable", base, state={"name": name, "state": "pending"}),
+                      title=_title(name))
+    pairs = lookup(release, name, vias)
+    if not pairs:
+        return _closed(n, "not_listed", reply("not_listed", dict(base, fecha=release.date),
+                                              state={"name": name, "state": "closed"}), _title(name))
+    state = {"name": name, "state": "listed", "date": release.date, "pairs": [list(p) for p in pairs]}
+    return Action(n, "listed_facts", reply("listed_facts", {"fecha": release.date}, pairs, state), title=_title(name))
+
+
+def _own_records(comments):
+    return [s for s in (read_marker(c.get("body")) for c in comments if c.get("author") == BOT) if s]
+
+
+def daily_look(issue, comments, release, vias, now):
+    """The look at an open report: the name from the workflow's own first comment, the state from its last one.
+    Never reads the issue body. None: nothing to do today."""
+    records = _own_records(comments)
+    if not records:
+        return None
+    name, last, n = records[0]["name"], records[-1], issue["number"]
+    if last.get("state") not in ("pending", "listed"):
+        return None
+    expired = now - issue["created_at"] >= datetime.timedelta(days=LOOK_DAYS)
+    done = {"name": name, "state": "closed"}
+    if isinstance(release, Unreadable):
+        if not expired:
+            return None
+        if last["state"] == "listed" and last.get("pairs") and last.get("date"):
+            pairs = [tuple(p) for p in last["pairs"]]
+            return _closed(n, "still_listed_closed", reply("still_listed_closed", {"fecha": last["date"]}, pairs, done),
+                           labels=(LABEL_STILL,))
+        return _closed(n, "lists_unreadable_closed", reply("lists_unreadable_closed", {}, state=done))
+    pairs = lookup(release, name, vias)
+    base = {"dominio": "`%s`" % name, "fecha": release.date}
+    if not pairs:
+        tid = "not_listed" if last["state"] == "pending" else "left_lists"
+        return _closed(n, tid, reply(tid, base, state=done))
+    if expired:
+        return _closed(n, "still_listed_closed", reply("still_listed_closed", {"fecha": release.date}, pairs, done),
+                       labels=(LABEL_STILL,))
+    if last["state"] == "pending":
+        state = {"name": name, "state": "listed", "date": release.date, "pairs": [list(p) for p in pairs]}
+        return Action(n, "listed_facts", reply("listed_facts", {"fecha": release.date}, pairs, state))
+    return None
+
+
+def _both(tid, values_es, values_en=None):
+    return fill(text(tid, "es"), values_es) + "\n\n" + fill(text(tid, "en"), values_en or values_es) + "\n"
+
+
+def monthly_relation(labelled, release, now):
+    """Day 1 of each month (C5, amendment 70): the reports closed still listed (label `sigue-listado`;
+    {number, name}) re-read against the current publication. Numbers only, never a domain."""
+    today = now.date().isoformat()
+    numbers = sorted(r["number"] for r in labelled)
+    if isinstance(release, Unreadable):
+        return Relation(numbers, [], _both("relation_unreadable", {"fecha-hoy": today}))
+    still, actions = [], []
+    for r in sorted(labelled, key=lambda r: r["number"]):
+        if lookup(release, r["name"], {}):
+            still.append(r["number"])
+        else:
+            actions.append(Action(r["number"], "left_lists",
+                                  reply("left_lists", {"dominio": "`%s`" % r["name"], "fecha": release.date},
+                                        state={"name": r["name"], "state": "closed"}),
+                                  remove_labels=(LABEL_STILL,)))
+    if not still and not actions:
+        return Relation([], [], _both("relation_empty", {"fecha-hoy": today}))
+    values = {"fecha-hoy": today, "fecha": release.date, "n": str(len(still)), "m": str(len(actions)),
+              "numeros": ", ".join("#%d" % k for k in still) or "—"}
+    return Relation(still, actions, _both("relation", values))
+
+
+def watchdog(relation, last_record, now):
+    """R5: reports in the relation and no review recorded in docs/legal/revision-mensual.md for 45 days."""
+    if not relation.still:
+        return None
+    if last_record is not None and (now.date() - last_record).days <= REVIEW_DAYS:
+        return None
+    n = str(len(relation.still))
+    last = last_record.isoformat() if last_record else None
+    return _both("watchdog", {"n": n, "ultima": last or "ninguna"}, {"n": n, "ultima": last or "none"})
+
+
+def watchdog_relisted(release, last_look, now, last_posted=None):
+    """R9′ (amendment 73): retirada_relisted > 0 and 7 days since the later of retirada_relisted_since and the last
+    look recorded; the count only. R10 if the counts cannot be read, never silence. At most once every 7 days."""
+    if last_posted is not None and (now.date() - last_posted).days < RELISTED_DAYS:
+        return None
+    if isinstance(release, Unreadable) or release.counts is None:
+        return RELISTED_MARK + "\n" + _both("watchdog_relisted_unreadable", {})
+    n = release.counts["retirada_relisted"]
+    if n == 0:
+        return None
+    dates = [d for d in (release.counts["retirada_relisted_since"], last_look) if d is not None]
+    if dates and (now.date() - max(dates)).days < RELISTED_DAYS:
+        return None
+    return RELISTED_MARK + "\n" + _both("watchdog_relisted", {"n": str(n)})
+
+
+def _record_dates(text, pattern):
+    dates = []
+    for line in text.splitlines():
+        m = re.match(pattern, line)
+        if m:
+            try:
+                dates.append(datetime.date.fromisoformat(m.group(1)))
+            except ValueError:
+                pass
+    return max(dates) if dates else None
+
+
+def last_review(text):
+    """The date of the last monthly review line (R7) of docs/legal/revision-mensual.md, or None."""
+    return _record_dates(text, r"^- (\d{4}-\d{2}-\d{2}) · relación del \d{4}-\d{2}-\d{2} · ")
+
+
+def last_relisted_look(text):
+    """The date of the last look at the relisted names (R8) of docs/legal/revision-mensual.md, or None."""
+    return _record_dates(text, r"^- (\d{4}-\d{2}-\d{2}) · nombres vueltos a listar: \d+ · revisados: \d+$")
+
+
+# --- GitHub ----------------------------------------------------------------------------------------------------------
+
+class Api:
+    """GitHub's REST API with the workflow's token (issues: write and nothing else)."""
+
+    def __init__(self, repo, token):
+        self.base = "https://api.github.com/repos/%s" % repo
+        self.token = token
+
+    def call(self, method, path, payload=None):
+        data = None if payload is None else json.dumps(payload).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
+            "Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "egtkorin-fp-triage"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read(8 << 20)
+        return json.loads(raw) if raw else None
+
+    def pages(self, path, limit=10):
+        out = []
+        sep = "&" if "?" in path else "?"
+        for page in range(1, limit + 1):
+            got = self.call("GET", "%s%sper_page=100&page=%d" % (path, sep, page))
+            out.extend(got)
+            if len(got) < 100:
+                break
+        return out
+
+    def comments(self, number):
+        return [{"author": c["user"]["login"], "body": c.get("body") or "", "created_at": c["created_at"]}
+                for c in self.pages("/issues/%d/comments" % number)]
+
+    def apply(self, action):
+        n = action.number
+        if action.title is not None:
+            self.call("PATCH", "/issues/%d" % n, {"title": action.title})
+        if action.comment:
+            self.call("POST", "/issues/%d/comments" % n, {"body": action.comment})
+        if action.add_labels:
+            self.call("POST", "/issues/%d/labels" % n, {"labels": list(action.add_labels)})
+        for label in action.remove_labels:
+            self.call("DELETE", "/issues/%d/labels/%s" % (n, urllib.parse.quote(label)))
+        if action.close:
+            self.call("PATCH", "/issues/%d" % n, {"state": "closed", "state_reason": "completed"})
+        if action.lock:
+            self.call("PUT", "/issues/%d/lock" % n, {"lock_reason": LOCK_REASON})
+
+
+def download_release(repo, directory):
+    """The publication's assets from the public release (no token): manifest.json, source-counts.json and the
+    domain lists the manifest names. A failed download leaves the file out: read_release then answers Unreadable."""
+    def get(name, cap):
+        url = "https://github.com/%s/releases/download/%s/%s" % (repo, RELEASE_TAG, urllib.parse.quote(name))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "egtkorin-fp-triage"}),
+                                        timeout=30) as r:
+                data = r.read(cap + 1)
+        except (urllib.error.URLError, OSError):
+            return
+        if len(data) <= cap:
+            (Path(directory) / name).write_bytes(data)
+
+    get("manifest.json", MAX_SMALL)
+    get("source-counts.json", MAX_SMALL)
+    try:
+        manifest = strict_json.load_manifest((Path(directory) / "manifest.json").read_bytes())
+        names = [i["file"] for i in manifest["lists"] if isinstance(i, dict) and i.get("kind") in LIST_NAMES]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    for name in names:
+        if isinstance(name, str) and FILE_NAME.match(name) and name not in ("manifest.json", "source-counts.json"):
+            get(name, MAX_LIST)
+
+
+def _is_report(issue):
+    return "pull_request" not in issue and H_DOMAIN in (issue.get("body") or "")
+
+
+def _record_name(api, number):
+    records = _own_records(api.comments(number))
+    return records[0]["name"] if records else None
+
+
+def on_opened(api, event, release, vias, now):
+    report = parse_report(event)
+    if report is IGNORE:
+        return
+    since = (now - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    others = {}
+    for i in api.pages("/issues?state=all&since=%s&creator=%s" % (since, urllib.parse.quote(report.author)), 3):
+        if _is_report(i):
+            others[i["number"]] = {"number": i["number"], "author": i["user"]["login"],
+                                   "created_at": _time(i["created_at"]), "open": i["state"] == "open", "name": None}
+    opened = [i for i in api.pages("/issues?state=open", 5) if _is_report(i)]
+    for i in opened:
+        others[i["number"]] = {"number": i["number"], "author": i["user"]["login"],
+                               "created_at": _time(i["created_at"]), "open": True, "name": None}
+    if len(opened) <= MAX_OPEN:
+        for i in opened:
+            if i["number"] != report.number:
+                others[i["number"]]["name"] = _record_name(api, i["number"])
+    api.apply(triage(report, release, vias, list(others.values()), now))
+
+
+def _tracking_issue(api, create):
+    title = fill(text("tracking_title", "es"), {}) + " / " + fill(text("tracking_title", "en"), {})
+    for i in api.pages("/issues?state=open", 5):
+        if i.get("title") == title and i["user"]["login"] == BOT and "pull_request" not in i:
+            return i["number"]
+    if not create:
+        return None
+    number = api.call("POST", "/issues", {"title": title, "body": _both("tracking_body", {})})["number"]
+    api.call("PUT", "/issues/%d/lock" % number, {"lock_reason": LOCK_REASON})
+    return number
+
+
+def on_schedule(api, release, vias, now):
+    for i in api.pages("/issues?state=open", 5):
+        if _is_report(i):
+            action = daily_look({"number": i["number"], "created_at": _time(i["created_at"])},
+                                api.comments(i["number"]), release, vias, now)
+            if action is not None:
+                api.apply(action)
+    try:
+        record = REVIEW_FILE.read_text(encoding="utf-8")
+    except OSError:
+        record = ""
+    if now.day == 1:
+        labelled = []
+        for i in api.pages("/issues?state=closed&labels=%s" % LABEL_STILL, 20):
+            name = _record_name(api, i["number"])
+            if name:
+                labelled.append({"number": i["number"], "name": name})
+        relation = monthly_relation(labelled, release, now)
+        for action in relation.actions:
+            try:  # amendment 73: a comment on a closed, locked report is not yet seen to work
+                api.call("POST", "/issues/%d/comments" % action.number, {"body": action.comment})
+            except (urllib.error.URLError, OSError) as e:
+                print("fp-triage: no T7 on #%d (%s)" % (action.number, e))
+            api.call("DELETE", "/issues/%d/labels/%s" % (action.number, LABEL_STILL))
+        tracking = _tracking_issue(api, create=True)
+        api.call("POST", "/issues/%d/comments" % tracking, {"body": relation.text})
+        warning = watchdog(relation, last_review(record), now)
+        if warning:
+            api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+    tracking = _tracking_issue(api, create=False)
+    posted = None
+    if tracking is not None:
+        dates = [_time(c["created_at"]).date() for c in api.comments(tracking)
+                 if c["author"] == BOT and c["body"].startswith(RELISTED_MARK)]
+        posted = max(dates) if dates else None
+    warning = watchdog_relisted(release, last_relisted_look(record), now, posted)
+    if warning:
+        tracking = tracking or _tracking_issue(api, create=True)
+        api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+
+
+def main():
+    env = os.environ
+    api = Api(env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    vias = vias_from_sources(strict_json.loads(SOURCES_FILE.read_bytes()))
+    with tempfile.TemporaryDirectory() as d:
+        download_release(env["GITHUB_REPOSITORY"], d)
+        release = read_release(d)
+    if isinstance(release, Unreadable):
+        print("fp-triage: the publication cannot be read (%s)" % release.reason)
+    if env.get("GITHUB_EVENT_NAME") == "issues":
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+            event = json.load(f)
+        if event.get("action") == "opened":
+            on_opened(api, event, release, vias, now)
+    elif env.get("GITHUB_EVENT_NAME") == "schedule":
+        on_schedule(api, release, vias, now)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
