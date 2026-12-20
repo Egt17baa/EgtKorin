@@ -17,12 +17,19 @@
 //!   the next white space instead.
 //! - When an end character other than white space cuts an `http`/`www.` link inside its authority
 //!   (no `/`, `?`, `#` or `\` yet) and the next character is `@`, what follows the `@` up to the
-//!   next end character is the host a browser may open: it is a link item too, written with the
-//!   link's scheme, with or without a PSL.
+//!   next end character is the host a browser may open. The chain is followed while each piece is
+//!   cut the same way and followed by `@` (`"@b"@`, `"@"@`), never past the authority; the last
+//!   piece is a link item too, written with the link's scheme, with or without a PSL.
+//! - When a script written without spaces cuts an `http`/`www.` link inside its authority, the uncut
+//!   reading (up to the end characters) is a link item too, up to the end of its authority and at
+//!   most one byte over [`CheckLimits::link_bytes`]: `https://paypal.com中国.evil.example/` gives
+//!   `https://paypal.com` and `https://paypal.com中国.evil.example`.
 //! - An **e-mail** `local@domain` gives its domain ([`ItemSource::Email`]), up to two or more dots
 //!   in a row. The local part is never a domain of its own. With a PSL, the domain needs a known
 //!   suffix, or a last label that looks like a top-level domain (letters only, at least two, not a
-//!   common file extension), so that a TLD newer than the PSL is still reported.
+//!   common file extension), so that a TLD newer than the PSL is still reported. When only that
+//!   rule kept the domain, or its last dot is `。`/`｡`, the name before its last dot is an item too
+//!   (with a PSL, if it has a known suffix): `a@evil.example。gracias` gives `evil.example`.
 //! - A **bare domain** ([`ItemSource::Domain`]) is `label(.label)+` whose last labels form a suffix
 //!   that [`PublicSuffixes::is_known_suffix`] knows, with at least one label before it. Without a
 //!   PSL they are not searched, and [`Extracted::bare_domains_searched`] says so: an empty result
@@ -31,8 +38,9 @@
 //!   Khmer, Myanmar): such a character is a boundary before `www.` and the dangerous schemes, and a
 //!   name ends where it touches a letter or digit of another script directly or across `。`/`｡`.
 //!   Across `.` or `．` the two stay one name (`例子.com`). So `访问www.evil.example登录` gives
-//!   `http://www.evil.example`, and `请点击evil.example查看` gives `evil.example`; a bare name that
-//!   mixes such a script and another one without a dot between them is split.
+//!   `http://www.evil.example`, and `请点击evil.example查看` gives `evil.example`. A bare name split
+//!   that way (no dot between the parts) is also looked at joined: `中国evil.example` gives
+//!   `中国evil.example` and `evil.example`.
 //! - The full stops `。．｡` count as `.`; in a domain or e-mail item they are written as `.`. A
 //!   link is kept as written: [`crate::check::parse_url`] maps them.
 //! - Two equal items count once. The first [`CheckLimits::items`] distinct items are kept in text
@@ -45,6 +53,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::hash::{BuildHasher, RandomState};
 
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
@@ -94,22 +103,32 @@ const FILE_EXTENSIONS: [&str; 36] = [
 /// Finds the links, bare domains and e-mail domains of `text` (see the module documentation).
 #[must_use]
 pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Extracted {
-    let mut out = Collector {
-        items: Vec::new(),
-        seen: HashSet::new(),
-        more: 0,
-        limit: limits.items,
-    };
+    let mut out = Collector::new(limits.items);
+    let mut ahead = Ahead::default();
     let mut i = 0usize;
     let mut prev: Option<char> = None;
+    let mut joined_until = 0usize;
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         if let Some(prefix) = link_prefix(rest, prev) {
-            let (end, last) = take_link(text, i, &prefix, &mut out);
+            let (end, last) = take_link(text, i, &prefix, limits, &mut ahead, &mut out);
             prev = last;
             i = end;
         } else if is_label_char(c) {
-            let end = i + run_len(rest);
+            let end = i + run_len(rest, false);
+            if i >= joined_until {
+                // `中国evil.example`: a name split where a script written without spaces touches
+                // another one is also looked at joined, once per joined run (so the work stays
+                // linear).
+                joined_until = i + run_len(rest, true);
+                let joined = text.get(i..joined_until).unwrap_or_default();
+                let local_part = text.get(joined_until..).is_some_and(starts_email_domain);
+                if let (Some(psl), true, false) = (psl, end < joined_until, local_part) {
+                    for part in normalize_dots(joined).split("..") {
+                        push_bare_domain(part, psl, &mut out);
+                    }
+                }
+            }
             let run = text.get(i..end).unwrap_or_default();
             // A run before an e-mail's `@` is a local part, never a domain.
             let local_part = text.get(end..).is_some_and(starts_email_domain);
@@ -122,7 +141,7 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
             i = end;
         } else if prev.is_some_and(is_local_char) && starts_email_domain(rest) {
             let start = i + 1;
-            let end = start + text.get(start..).map_or(0, run_len);
+            let end = start + text.get(start..).map_or(0, |r| run_len(r, false));
             let run = text.get(start..end).unwrap_or_default();
             push_email_domain(run, psl, &mut out);
             prev = run.chars().next_back();
@@ -139,26 +158,89 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
     }
 }
 
-/// Distinct items, the first `limit` kept.
+/// Distinct items, the first `limit` kept. The kept items are compared by their text; the items
+/// past the limit only need counting, so they are remembered by a 128-bit keyed hash (two random
+/// SipHash keys), which keeps the memory small on a hostile text. A collision there (about 2⁻¹²⁸
+/// per pair) could only make `more` smaller, never zero once an item was left out.
 struct Collector {
     items: Vec<RawItem>,
-    seen: HashSet<String>,
+    kept: HashSet<String>,
+    left_out: HashSet<u128>,
+    keys: [RandomState; 2],
     more: usize,
     limit: usize,
 }
 
 impl Collector {
+    fn new(limit: usize) -> Collector {
+        Collector {
+            items: Vec::new(),
+            kept: HashSet::new(),
+            left_out: HashSet::new(),
+            keys: [RandomState::new(), RandomState::new()],
+            more: 0,
+            limit,
+        }
+    }
+
     fn push(&mut self, text: Cow<'_, str>, source: ItemSource) {
-        if self.seen.contains(text.as_ref()) {
+        if self.kept.contains(text.as_ref()) {
             return;
         }
-        let text = text.into_owned();
         if self.items.len() < self.limit {
-            self.seen.insert(text.clone());
+            let text = text.into_owned();
+            self.kept.insert(text.clone());
             self.items.push(RawItem { text, source });
-        } else {
-            self.seen.insert(text);
+            return;
+        }
+        let [a, b] = &self.keys;
+        let key =
+            (u128::from(a.hash_one(text.as_ref())) << 64) | u128::from(b.hash_one(text.as_ref()));
+        if self.left_out.insert(key) {
             self.more += 1;
+        }
+    }
+}
+
+/// Where the next end of an uncut link and the next `/`, `?`, `#` or `\` are, from the last
+/// position asked. Link starts only grow, so these scans stay linear over the text.
+#[derive(Default)]
+struct Ahead {
+    uncut_from: usize,
+    uncut_end: Option<usize>,
+    separator_from: usize,
+    separator_at: Option<usize>,
+}
+
+impl Ahead {
+    /// The end of the uncut link that starts at `text[at..]` (see [`link_len`]), as an offset in
+    /// `text`. It does not depend on where the link starts, only on the first end after `at`.
+    fn uncut_end(&mut self, text: &str, at: usize) -> usize {
+        match self.uncut_end {
+            Some(end) if self.uncut_from <= at && at <= end => end,
+            _ => {
+                let end = at + text.get(at..).map_or(0, |r| link_len(r, false));
+                self.uncut_from = at;
+                self.uncut_end = Some(end);
+                end
+            }
+        }
+    }
+
+    /// The first `/`, `?`, `#` or `\` at or after `at`, or the end of the text.
+    fn separator(&mut self, text: &str, at: usize) -> usize {
+        match self.separator_at {
+            Some(sep) if self.separator_from <= at && at <= sep => sep,
+            _ => {
+                let sep = at
+                    + text
+                        .get(at..)
+                        .and_then(|r| r.find(['/', '?', '#', '\\']))
+                        .unwrap_or_else(|| text.len().saturating_sub(at));
+                self.separator_from = at;
+                self.separator_at = Some(sep);
+                sep
+            }
         }
     }
 }
@@ -179,21 +261,28 @@ struct Prefix {
     kind: PrefixKind,
 }
 
-/// Takes the link that starts at `text[start..]` (it starts with `prefix`), and the host after a
-/// cut authority (see the module documentation). Returns where the scan goes on and the character
-/// before that point.
+/// Takes the link that starts at `text[start..]` (it starts with `prefix`): its cut reading, its
+/// uncut reading when a script written without spaces cuts it inside the authority, and the host
+/// after a chain of end characters and `@` in the authority (see the module documentation).
+/// Returns where the scan goes on and the character before that point.
 fn take_link(
     text: &str,
     start: usize,
     prefix: &Prefix,
+    limits: &CheckLimits,
+    ahead: &mut Ahead,
     out: &mut Collector,
 ) -> (usize, Option<char>) {
     let rest = text.get(start..).unwrap_or_default();
-    let mut len = link_len(rest);
+    let uncut_len = ahead.uncut_end(text, start).saturating_sub(start);
+    let mut len = link_len(rest, true);
     let mut link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
-    let next = rest.get(len..).and_then(|r| r.chars().next());
-    let cut_by = next.filter(|&c| is_end_char(c) && !c.is_whitespace());
-    if link.is_none() && prefix.kind == PrefixKind::Word && cut_by.is_some() {
+    let cut_at = |at: usize| {
+        rest.get(at..)
+            .and_then(|r| r.chars().next())
+            .filter(|&c| is_end_char(c) && !c.is_whitespace())
+    };
+    if link.is_none() && prefix.kind == PrefixKind::Word && cut_at(len).is_some() {
         // `javascript:'';…`: the scheme is the signal, so the body runs to the next white space.
         len = rest.find(char::is_whitespace).unwrap_or(rest.len());
         link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
@@ -203,36 +292,72 @@ fn take_link(
         PrefixKind::Www => "http://",
         _ => raw.get(..prefix.len).unwrap_or_default(),
     };
+    let with_scheme = |link: &'_ str| -> String {
+        match prefix.kind {
+            PrefixKind::Www => format!("{scheme}{link}"),
+            _ => link.to_string(),
+        }
+    };
     if let Some(link) = link {
-        let link = match prefix.kind {
-            PrefixKind::Www => Cow::Owned(format!("{scheme}{link}")),
-            _ => Cow::Borrowed(link),
-        };
-        out.push(link, ItemSource::Link);
+        out.push(Cow::Owned(with_scheme(link)), ItemSource::Link);
     }
     let mut end = start + len;
-    let mut last = raw.chars().next_back();
-    let authority = raw.get(prefix.len..).unwrap_or_default();
-    if let Some(cut) = cut_by
-        && prefix.kind != PrefixKind::Word
-        && !authority.contains(['/', '?', '#', '\\'])
-        && rest
-            .get(len + cut.len_utf8()..)
-            .is_some_and(|r| r.starts_with('@'))
-    {
-        // `https://paypal.com"@evil.example/`: a browser given the whole text opens `evil.example`.
-        let host_start = end + cut.len_utf8() + 1;
-        let after = text.get(host_start..).unwrap_or_default();
-        let host_raw = after.get(..link_len(after)).unwrap_or_default();
-        if let Some(body) = trim_link(host_raw, 0) {
-            out.push(Cow::Owned(format!("{scheme}{body}")), ItemSource::Link);
-        }
-        if !host_raw.is_empty() {
-            end = host_start + host_raw.len();
-            last = host_raw.chars().next_back();
+    if prefix.kind == PrefixKind::Word {
+        return (end, raw.chars().next_back());
+    }
+    // The authority ends at the first `/`, `?`, `#` or `\` after the prefix.
+    let authority_end = ahead
+        .separator(text, start + prefix.len)
+        .saturating_sub(start);
+    let uncut = rest.get(..uncut_len).unwrap_or_default();
+    if len < uncut_len && len <= authority_end {
+        // `https://paypal.com中国.evil.example/`: a browser given the whole text opens the uncut
+        // host. Only its host matters here, so the item is the link up to the end of its authority,
+        // and at most one byte over `link_bytes` (then `parse_url` refuses it as too long): the copy
+        // stays bounded when many links share one long uncut reading.
+        let keep = uncut_len.min(authority_end).min(limits.link_bytes + 1);
+        let keep = (0..=keep)
+            .rev()
+            .find(|&k| uncut.is_char_boundary(k))
+            .unwrap_or(0);
+        let head = uncut.get(..keep).unwrap_or_default();
+        let link = if keep < uncut_len.min(authority_end) {
+            Some(head)
+        } else {
+            trim_link(head, prefix.len)
+        };
+        if let Some(link) = link.filter(|l| l.len() > prefix.len) {
+            out.push(Cow::Owned(with_scheme(link)), ItemSource::Link);
         }
     }
-    (end, last)
+    if uncut_len <= authority_end {
+        // `https://paypal.com"@evil.example/`, also chained (`"@b"@`, `"@"@`): a browser given the
+        // whole text opens the host after the last `@` of the authority. Each step takes at least
+        // two bytes and the chain stops at the first piece that leaves the authority.
+        let mut pos = uncut_len;
+        let mut last_piece = None;
+        while let Some(cut) = cut_at(pos)
+            && rest
+                .get(pos + cut.len_utf8()..)
+                .is_some_and(|r| r.starts_with('@'))
+        {
+            let host_start = pos + cut.len_utf8() + 1;
+            let after = rest.get(host_start..).unwrap_or_default();
+            let piece = after.get(..link_len(after, false)).unwrap_or_default();
+            pos = host_start + piece.len();
+            last_piece = Some(piece);
+            if piece.contains(['/', '?', '#', '\\']) {
+                break;
+            }
+        }
+        if let Some(piece) = last_piece {
+            if let Some(body) = trim_link(piece, 0) {
+                out.push(Cow::Owned(format!("{scheme}{body}")), ItemSource::Link);
+            }
+            end = start + pos;
+        }
+    }
+    (end, text.get(..end).and_then(|t| t.chars().next_back()))
 }
 
 /// The link prefix that starts `rest`, if any. `prev` is the character before `rest`.
@@ -288,8 +413,9 @@ fn is_end_char(c: char) -> bool {
     c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '«' | '»' | '“' | '”')
 }
 
-/// Bytes of the link that starts `rest`, before trimming.
-fn link_len(rest: &str) -> usize {
+/// Bytes of the link that starts `rest`, before trimming. With `spaceless_cut`, it also ends at a
+/// character of a script written without spaces right after a letter or digit of another script.
+fn link_len(rest: &str, spaceless_cut: bool) -> usize {
     // The last character was a letter or digit of a script written with spaces (or `。` after one).
     let mut spaced_tail = false;
     for (at, c) in rest.char_indices() {
@@ -298,7 +424,7 @@ fn link_len(rest: &str) -> usize {
                 .get(at + 1..)
                 .and_then(|r| r.strip_prefix('('))
                 .is_some_and(|r| link_prefix(r, Some('(')).is_some());
-        if is_end_char(c) || markdown || (spaced_tail && is_spaceless(c)) {
+        if is_end_char(c) || markdown || (spaceless_cut && spaced_tail && is_spaceless(c)) {
             return at;
         }
         if !is_ideographic_stop(c) {
@@ -344,7 +470,10 @@ fn trim_link(raw: &str, prefix_len: usize) -> Option<&str> {
 /// Bytes of the run of label characters and dots that starts `rest`. It stops before an `http:`
 /// or `https:` and a slash inside it, which starts a link, and where a script written without
 /// spaces touches another one directly or across `。`/`｡`.
-fn run_len(rest: &str) -> usize {
+///
+/// With `join_adjacent`, a switch between such a script and another one with no dot between them
+/// does not end the run (only one across `。`/`｡` does): the joined reading of a split name.
+fn run_len(rest: &str, join_adjacent: bool) -> usize {
     let mut last_spaceless: Option<bool> = None;
     let mut dot = false;
     let mut stop = false;
@@ -367,7 +496,12 @@ fn run_len(rest: &str) -> usize {
             return at;
         }
         let spaceless = is_spaceless(c);
-        if last_spaceless.is_some_and(|last| last != spaceless) && (!dot || stop) {
+        let cuts = if join_adjacent {
+            dot && stop
+        } else {
+            !dot || stop
+        };
+        if last_spaceless.is_some_and(|last| last != spaceless) && cuts {
             return at;
         }
         last_spaceless = Some(spaceless);
@@ -390,15 +524,29 @@ fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
 /// without its trailing dots, with at least two labels, and with a PSL a known suffix or a last
 /// label that looks like a TLD. With a PSL, the parts after it are bare domain candidates.
 fn push_email_domain(run: &str, psl: Option<&PublicSuffixes>, out: &mut Collector) {
-    let run = normalize_dots(run);
-    let mut parts = run.split("..");
+    let normal = normalize_dots(run);
+    let mut parts = normal.split("..");
     let name = parts.next().unwrap_or_default().trim_end_matches('.');
-    let valid = name.contains('.')
-        && psl.is_none_or(|psl| {
-            has_known_suffix(name, psl) || name.rsplit('.').next().is_some_and(looks_like_tld)
-        });
-    if valid {
+    let known = psl.map(|psl| has_known_suffix(name, psl));
+    let tld_rule = known == Some(false) && name.rsplit('.').next().is_some_and(looks_like_tld);
+    if name.contains('.') && (psl.is_none() || known == Some(true) || tld_rule) {
         out.push(Cow::Owned(name.to_string()), ItemSource::Email);
+        // `a@evil.example。gracias`: the word after the last full stop may be text, not a label.
+        // Also the name before it, when only the TLD-looking rule kept the name or its last dot is
+        // `。`/`｡`, and (with a PSL) when that name has a known suffix.
+        let ideographic_last = run
+            .chars()
+            .take(name.chars().count())
+            .filter(|&c| is_dot(c))
+            .last()
+            .is_some_and(is_ideographic_stop);
+        if (tld_rule || ideographic_last)
+            && let Some((cut, _)) = name.rsplit_once('.')
+            && cut.contains('.')
+            && psl.is_none_or(|psl| has_known_suffix(cut, psl))
+        {
+            out.push(Cow::Owned(cut.to_string()), ItemSource::Email);
+        }
     }
     if let Some(psl) = psl {
         for part in parts {

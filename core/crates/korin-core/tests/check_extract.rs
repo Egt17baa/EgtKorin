@@ -148,15 +148,42 @@ fn end_character_before_userinfo_at_keeps_the_host_after_it() {
 /// `www.` links and bare domains.
 #[test]
 fn spaceless_scripts_are_boundaries() {
-    for text in [
-        "访问www.evil.example登录",
-        "ログインはwww.evil.exampleから",
-        "账户异常，登录www.evil.example。",
-        "계정확인www.evil.example에서",
-        "เข้าสู่www.evil.exampleทันที",
+    // The cut reading first; when the cut falls inside the authority, the uncut reading too
+    // (review N-2), since a browser may open either.
+    let www = "http://www.evil.example";
+    for (text, uncut) in [
+        (
+            "访问www.evil.example登录",
+            Some("http://www.evil.example登录"),
+        ),
+        (
+            "ログインはwww.evil.exampleから",
+            Some("http://www.evil.exampleから"),
+        ),
+        ("账户异常，登录www.evil.example。", None),
+        (
+            "계정확인www.evil.example에서",
+            Some("http://www.evil.example에서"),
+        ),
+        (
+            "เข้าสู่www.evil.exampleทันที",
+            Some("http://www.evil.exampleทันที"),
+        ),
     ] {
-        for got in [run(text), run_without_psl(text)] {
-            assert_eq!(got.items, vec![link("http://www.evil.example")], "{text}");
+        let mut want = vec![link(www)];
+        want.extend(uncut.map(link));
+        assert_eq!(run_without_psl(text).items, want, "{text}");
+        // With a PSL, a joined reading with a known suffix is a bare domain too (review N-3):
+        // `登录www.evil.example`, whose registrable domain is still `evil.example`.
+        let with = run(text).items;
+        if text.starts_with("账户") {
+            assert_eq!(
+                with,
+                vec![domain("登录www.evil.example"), link(www)],
+                "{text}"
+            );
+        } else {
+            assert_eq!(with, want, "{text}");
         }
     }
     assert_eq!(
@@ -165,11 +192,121 @@ fn spaceless_scripts_are_boundaries() {
     );
     assert_eq!(
         run("请点击https://evil.example查看").items,
-        vec![link("https://evil.example")]
+        vec![
+            link("https://evil.example"),
+            link("https://evil.example查看")
+        ]
+    );
+    // After the authority, the cut only shortens the path: no second reading.
+    assert_eq!(
+        run_without_psl("请点击https://evil.example/abc查看").items,
+        vec![link("https://evil.example/abc")]
     );
     // A name all in such a script, or joined to an ASCII label across a dot, is still a name.
     assert_eq!(run("访问 例子.中国 吧").items, vec![domain("例子.中国")]);
     assert_eq!(run("例子.com").items, vec![domain("例子.com")]);
+}
+
+/// Re-review N-1: chained cuts before `@` are followed to the last `@` of the authority, whose
+/// host a browser opens.
+#[test]
+fn chained_cuts_before_at_keep_the_last_host() {
+    for (text, first, last) in [
+        (
+            "https://a\"@b\"@evil.example/x",
+            "https://a",
+            "https://evil.example/x",
+        ),
+        (
+            "https://paypal.com\"@\"@evil.example/",
+            "https://paypal.com",
+            "https://evil.example/",
+        ),
+        (
+            "https://a'@b<@c«@evil.example",
+            "https://a",
+            "https://evil.example",
+        ),
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(got.items, vec![link(first), link(last)], "{text}");
+            assert_eq!(host_of(last), "evil.example");
+        }
+    }
+}
+
+fn registrable_of_link(link: &str) -> Option<String> {
+    let host = host_of(link);
+    psl().registrable(&host).map(str::to_string)
+}
+
+/// Re-review N-2 and N-4: a cut before a character of a script written without spaces that falls
+/// inside the authority gives the uncut link too, whose host is the one a browser opens.
+#[test]
+fn spaceless_cut_inside_authority_keeps_the_uncut_link() {
+    for (text, cut) in [
+        ("https://paypal.com中国.evil.example/", "https://paypal.com"),
+        ("www.paypal.com中国.evil.example/", "http://www.paypal.com"),
+        ("https://paypal.com。中.evil.example/", "https://paypal.com"),
+        ("https://paypal.com中@evil.example/", "https://paypal.com"),
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(got.items.first(), Some(&link(cut)), "{text}");
+            let uncut = got.items.get(1).expect("the uncut link");
+            assert_eq!(uncut.source, ItemSource::Link, "{text}");
+            assert_eq!(
+                registrable_of_link(&uncut.text).as_deref(),
+                Some("evil.example"),
+                "{text}: {uncut:?}"
+            );
+        }
+    }
+}
+
+/// Re-review N-3: a bare name split where a script written without spaces touches another one
+/// also gives the joined name, when it has a known suffix.
+#[test]
+fn split_bare_name_gives_the_joined_name_too() {
+    assert_eq!(
+        run("中国evil.example").items,
+        vec![domain("中国evil.example"), domain("evil.example")]
+    );
+    // Across `。` the parts are two names, not one.
+    assert_eq!(
+        run("登录。evil.example").items,
+        vec![domain("evil.example")]
+    );
+}
+
+/// Re-review N-5: an e-mail domain kept only because its last label looks like a TLD also gives
+/// the name before its last dot; so does one whose last dot is `。`, with or without a PSL.
+#[test]
+fn email_domain_before_a_word_after_a_full_stop_is_kept() {
+    for got in [
+        run("a@evil.example。gracias"),
+        run_without_psl("a@evil.example。gracias"),
+    ] {
+        assert!(
+            got.items.contains(&email("evil.example")),
+            "{:?}",
+            got.items
+        );
+    }
+    assert!(
+        run("a@evil.example.gracias")
+            .items
+            .contains(&email("evil.example"))
+    );
+    // Not when the cut has no known suffix: `mail.evil` is not a name to look up.
+    assert_eq!(
+        run("x@mail.evil.newtld").items,
+        vec![email("mail.evil.newtld")]
+    );
+    // Not without a PSL when the last dot is `.`.
+    assert_eq!(
+        run_without_psl("x@mail.evil.newtld").items,
+        vec![email("mail.evil.newtld")]
+    );
 }
 
 /// Review I-3: an explicit link to an IDN host in such a script keeps its host.
@@ -493,6 +630,12 @@ fn text_of_64_kib_runs_under_200_ms() {
         "访问www.a.example登录".repeat(limits.text_bytes / 32),
         "x@a.b..".repeat(limits.text_bytes / 7),
         "data:'".repeat(limits.text_bytes / 6),
+        "https:a中".repeat(limits.text_bytes / 10),
+        "https://a中".repeat(limits.text_bytes / 12),
+        "www.a中".repeat(limits.text_bytes / 7),
+        format!("https://a{}", "\"@b".repeat(limits.text_bytes / 4 - 4)),
+        "中a".repeat(limits.text_bytes / 4),
+        "a@b.c。d".repeat(limits.text_bytes / 9),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);
