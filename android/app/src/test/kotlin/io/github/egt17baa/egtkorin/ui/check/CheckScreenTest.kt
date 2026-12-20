@@ -55,6 +55,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -419,6 +420,8 @@ class CheckScreenTest {
         val camera = arrayOf(Manifest.permission.CAMERA)
         @Suppress("DEPRECATION") // ComponentActivity hands it to the activity result registry.
         activity.onRequestPermissionsResult(request!!.requestCode, camera, intArrayOf(result))
+        // What Android's own dispatch does after an answer: without it, the next request is answered at once, empty.
+        ReflectionHelpers.setField(activity, "mHasCurrentPermissionsRequest", false)
         rule.waitForIdle()
     }
 
@@ -520,6 +523,11 @@ class CheckScreenTest {
         withCamera(true)
         route(fakes.vm())
         rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        answerCamera(granted = false, askAgain = true)
+        // Asked again after the explanation, and refused for good: Android no longer asks to explain.
+        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        rule.onNodeWithText(str(R.string.check_camera_rationale_continue)).performClick()
+        rule.waitForIdle()
         answerCamera(granted = false, askAgain = false)
         val first = shadowOf(activity).lastRequestedPermission
 
@@ -528,6 +536,25 @@ class CheckScreenTest {
 
         assertSame(first, shadowOf(activity).lastRequestedPermission)
         assertShown(str(R.string.check_qr_no_camera_permission))
+        assertFalse(scanStarted())
+    }
+
+    /** Review of Task 22, M-2: the system dialog closed without a choice: the button asks again, once per tap. */
+    @Test
+    fun dismissed_permission_dialog_can_be_asked_again_from_the_button() {
+        withCamera(true)
+        route(fakes.vm())
+        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        answerCamera(granted = false, askAgain = false)
+        val first = shadowOf(activity).lastRequestedPermission
+        assertShown(str(R.string.check_qr_no_camera_permission))
+
+        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
+        rule.waitForIdle()
+
+        val second = shadowOf(activity).lastRequestedPermission
+        assertNotNull(second)
+        assertTrue(first !== second)
         assertFalse(scanStarted())
     }
 

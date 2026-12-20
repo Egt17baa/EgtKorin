@@ -430,9 +430,13 @@ fun CheckRoute(
     val scanner = rememberLauncherForActivityResult(liveScan.contract, vm::onLiveScan)
     val startScan = { launched({ scanner.launch(Unit) }) { vm.onLiveScan(LiveQrResult.CameraError) } }
     val askAgain = { activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true }
+    // Whether this request followed Android's own wish to explain. Only then does a refusal with no wish to explain
+    // left mean «never ask again»; without it, the dialog may have been closed without a choice (review of Task 22,
+    // M-2), and the button may ask again: once per tap, never in a loop.
+    var afterRationale by remember { mutableStateOf(false) }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            vm.onCameraPermission(granted, askAgain())
+            vm.onCameraPermission(granted, askAgainAllowed = askAgain() || !afterRationale)
             if (granted) startScan()
         }
     var explaining by remember { mutableStateOf(false) }
@@ -440,6 +444,7 @@ fun CheckRoute(
         CameraRationale(
             onContinue = {
                 explaining = false
+                afterRationale = true
                 permission.launch(Manifest.permission.CAMERA)
             },
             onNotNow = {
@@ -456,7 +461,10 @@ fun CheckRoute(
             granted -> startScan()
             !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
             askAgain() -> explaining = true
-            else -> permission.launch(Manifest.permission.CAMERA)
+            else -> {
+                afterRationale = false
+                permission.launch(Manifest.permission.CAMERA)
+            }
         }
     }
     val actions =
