@@ -13,19 +13,28 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.BlockEventEntity
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
+import io.github.egt17baa.egtkorin.lists.ListsKeys
+import io.github.egt17baa.egtkorin.lists.SignedManifest
+import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Upstream
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.net.InetAddress
 
 /**
@@ -236,6 +245,18 @@ class FilterEndToEndTest {
         }
     }
 
+    /**
+     * Control of [expectedMissing], with no filter start: the five kinds leave nothing missing, no `malware` leaves
+     * MALWARE missing, no `phishing` fails the guard.
+     */
+    @Test
+    fun expected_missing_follows_the_kinds_the_manifest_names() {
+        val five = setOf("ads", "trackers", "phishing", "malware", "hashes")
+        assertEquals(emptySet<FilterCategory>(), expectedMissing(five))
+        assertEquals(setOf(FilterCategory.MALWARE), expectedMissing(five - "malware"))
+        assertThrows(AssertionError::class.java) { expectedMissing(five - "phishing") }
+    }
+
     /** The DNS servers of the default network as a default network callback delivers them (5 s at most). */
     private fun callbackDns(): String {
         val seen = java.util.concurrent.LinkedBlockingQueue<String>()
@@ -275,16 +296,29 @@ class FilterEndToEndTest {
     }
 
     /**
-     * Turns the filter on and waits until it filters with every category's list installed, then until the
-     * shell's queries reach it. Android may still send a query issued right after the VPN came up through
-     * the previous default network (seen on API 37: a real address while the VPN network was listed), so
-     * a warm-up name is resolved until ping gets the sinkhole and the filter has stored the name's event.
+     * Turns the filter on and waits until it filters with the list of every category the signed manifest names, then
+     * until the shell's queries reach it. Android may still send a query issued right after the VPN came up through
+     * the previous default network (seen on API 37: a real address while the VPN network was listed), so a warm-up
+     * name is resolved until ping gets the sinkhole and the filter has stored the name's event.
+     *
+     * The wait is for `missing` to equal what the manifest leaves out ([expectedMissing]), read from the installed
+     * signed manifest on every poll (the periodic update may install a newer generation during the run), never from
+     * the filter's own state. FP-7 rewrites this wait on its own state; this replaces none of FP-7's seven tests.
      */
     private fun startFilter() {
+        // The bundled snapshot is the floor of what is installed: its guard fails at once, before any wait.
+        val bundled = expectedMissing(bundledKinds())
         filterStartMs = System.currentTimeMillis()
         graph.filter.start()
-        waitForState("filter active with every list", START_TIMEOUT_MS) {
-            it is FilterState.Active && it.missing.isEmpty()
+        var expected: Set<FilterCategory>? = null
+        E2e.waitUntil(
+            "filter active, missing exactly the categories the signed manifest names no list for",
+            START_TIMEOUT_MS,
+            diagnose = { "expected missing=$expected (bundled: $bundled)\n${diagnostics()}" },
+        ) {
+            expected = installedKinds()?.let(::expectedMissing)
+            val state = graph.filterStatus.state.value
+            state is FilterState.Active && state.missing == expected
         }
         var out = ""
         E2e.waitUntil("the shell's queries reach the filter", EVENTS_TIMEOUT_MS, pollMs = 500, diagnose = {
@@ -308,6 +342,46 @@ class FilterEndToEndTest {
             "${eventsOf(listOf(name))}\n${diagnostics()}"
         }) { hasEvent(name) }
         return out
+    }
+
+    /** The kinds the signed manifest bundled in the APK names, verified as [EngineSmokeTest] does. */
+    private fun bundledKinds(): Set<String> {
+        val assets = AndroidAssetSource(context.assets)
+        val manifest = checkNotNull(assets.readListAsset(MANIFEST, MAX_MANIFEST)) { "no bundled manifest" }
+        val sig = checkNotNull(assets.readListAsset(SIGNATURE, SIGNATURE_BYTES)) { "no bundled signature" }
+        return verifiedKinds(manifest, sig)
+    }
+
+    /**
+     * The kinds the signed manifest of the installed generation names, verified again here; null while nothing is
+     * installed. The store is asked only where that generation is (every list file of it lies in its directory, next
+     * to `manifest.json` and `manifest.sig`): the kinds come from the manifest, not from the store's map.
+     */
+    private fun installedKinds(): Set<String>? {
+        val dir = graph.listsStore.active()?.let { generationDir(it) }
+        val manifest = File(dir, MANIFEST)
+        val sig = File(dir, SIGNATURE)
+        // No generation, or switched to another one meanwhile: the next poll reads that one.
+        val present = dir != null && manifest.isFile && sig.isFile
+        return if (present) verifiedKinds(manifest.readBytes(), sig.readBytes()) else null
+    }
+
+    private fun generationDir(active: ActiveLists): File? =
+        active.files.values
+            .firstOrNull()
+            ?.parentFile
+
+    private fun verifiedKinds(
+        manifest: ByteArray,
+        sig: ByteArray,
+    ): Set<String> {
+        assertTrue("the engine did not load", KorinNative.loader.ensureLoaded().isSuccess)
+        val keys = ListsKeys.PUBLIC_KEYS_HEX.toTypedArray()
+        return SignedManifest
+            .parse(KorinNative.nativeVerifyManifest(keys, sig, manifest))
+            .lists
+            .map { it.kind }
+            .toSet()
     }
 
     private fun hasEvent(name: String): Boolean = blockEvents(filterStartMs).any { it.domain == name }
@@ -366,6 +440,27 @@ class FilterEndToEndTest {
 
     private companion object {
         const val ALLOWED = "example.com"
+        const val MANIFEST = "manifest.json"
+        const val SIGNATURE = "manifest.sig"
+        const val MAX_MANIFEST = 1 shl 20
+        const val SIGNATURE_BYTES = 64
+
+        /** The only category whose list may be absent from the signed manifest (malware, withdrawn). */
+        val TOLERATED_MISSING = setOf(FilterCategory.MALWARE)
+
+        /**
+         * The categories the filter reports missing when the signed manifest names the kinds [named] and every
+         * category is switched on (the default): those whose kind ([EngineConfig.kindOf], the product's mapping) is
+         * not named. Fails unless that is within [TOLERATED_MISSING]: an unnamed `ads`, `trackers` or `phishing`
+         * list is never waited for.
+         */
+        fun expectedMissing(named: Set<String>): Set<FilterCategory> {
+            val missing = FilterCategory.entries.filter { EngineConfig.kindOf(it) !in named }.toSet()
+            if (!TOLERATED_MISSING.containsAll(missing)) {
+                fail("the signed manifest names no list for ${missing - TOLERATED_MISSING} (kinds named: $named)")
+            }
+            return missing
+        }
 
         /** Real names in no bundled list, for the «Operador» test (one per attempt). */
         val OPERATOR_NAMES =
