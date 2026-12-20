@@ -117,6 +117,13 @@ FILE_READERS = [
      'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
     # Plan 5c Task FP-4: reads the live release and the day's references; prints (and writes to the summary) only
     # «live-release …» lines: kind, rule and the first 12 hex of a name's SHA-256, never a name (R-143).
+    # Plan 5c Task 18: reads the release's asset list (names, states and sizes), prints nothing.
+    ('previous manifest',
+     'if [ "$state" != none ] && python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "licence-check.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
+    # Plan 5c Task 18: fetches the licence documents and prints only totals (no id, no reason: counsel's T-HOLD (a));
+    # the holds go to holds.txt, which nothing prints (test_licence_watch.test_ci_output_names_no_source_nor_reason).
+    ('licence watch',
+     'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --check-out "$RUNNER_TEMP/licence-check.json" --publish "$PUBLISH" ${PREVIOUS_LICENCE_CHECK:+--previous-check "$PREVIOUS_LICENCE_CHECK"}'),
     ('live release check',
      'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending'),
     ('build lists',

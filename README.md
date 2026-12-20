@@ -24,6 +24,11 @@ Fuentes de las listas que piden atribución en este README (las demás, con su l
 
 - Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`.
 
+Las licencias de las fuentes se vigilan cada semana (flujo `licence-watch` de GitHub Actions; detalles en el §4.3 de
+[fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)). Cuando una necesita revisión, esa ejecución sale en rojo y se
+abre o actualiza una incidencia del repositorio. Para recibir los avisos: en GitHub, **Watch** → **Custom** →
+**Issues** en este repositorio (las ejecuciones en rojo se notifican además a quien mantiene el proyecto).
+
 ## Límites conocidos del antivirus de apps
 
 **Origen de las apps: qué comprueba EgtKorin y qué no.** Cuando puede, EgtKorin comprueba qué

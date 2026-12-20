@@ -74,6 +74,9 @@ LIST_LICENCES = "list-licences.json"
 # upstream.json) is published as source-counts.json; the next run reads it when a date lookup fails (decision (d)).
 UPSTREAM = "upstream.json"
 SOURCE_COUNTS = "source-counts.json"
+# Plan 5c Task 18: the last good licence check of each source (licence_watch.py gate --check-out, copied into --dir),
+# published as it is; the next run reads it for the days of grace of a network failure (scripts/licence_watch.py).
+LICENCE_CHECK = "licence-check.json"
 DANGER_KINDS = ("phishing", "malware")  # the kinds whose sources fetch_sources.py dates (--upstream-out)
 # The last line of `korin lists build`'s report: only a build that ran every rule of the false-positive control says
 # `publishable true` (a --popularity-pending build says `publishable false`; decision (a) of the plan's notes).
@@ -883,6 +886,29 @@ def load_source_counts(directory, manifest, build_out=None):
     return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
+def load_licence_check(directory):
+    """--dir/licence-check.json ({"version": 1, "last_verified": {id: "YYYY-MM-DD"}}, licence_watch.py), its bytes.
+    Publishes nothing when it is missing or malformed: a release without it would leave the next run without its
+    days of grace, and one with a malformed file would make every source count as never verified."""
+    path = Path(directory) / LICENCE_CHECK
+    if not path.exists():
+        raise PublishError("%s is missing; nothing published" % LICENCE_CHECK)
+    try:
+        raw = path.read_bytes()
+        doc = strict_json.loads(raw, allow_bool=False)
+        if not isinstance(doc, dict) or set(doc) != {"version", "last_verified"} or doc["version"] != 1 \
+                or not isinstance(doc["last_verified"], dict) or len(raw) > (1 << 20):
+            raise ValueError
+        for sid, day in doc["last_verified"].items():
+            if not re.match(r"^[a-z0-9-]{1,32}$", sid) or not isinstance(day, str) \
+                    or not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                raise ValueError
+            datetime.date.fromisoformat(day)
+    except (OSError, ValueError, TypeError):
+        raise PublishError("%s is unreadable or malformed; nothing published" % LICENCE_CHECK)
+    return raw
+
+
 def retirada_counts(lines):
     """The rule-7 counts of the build's report lines (Plan 5c Task FP-5c): {"retirada_lines": n, "retirada_relisted":
     n, "retirada_relisted_since": "YYYY-MM-DD" | None}. PublishError (nothing published) unless each of the three
@@ -1081,6 +1107,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     body = release_notes(repo, doc, build_out)
     rows = list_rows(doc)
     source_counts = load_source_counts(directory, doc, build_out)
+    licence_check = load_licence_check(directory)
     withheld = manifest_withheld(doc)
     bundles = load_sources_assets(directory, rows)
     new_names = set(files)
@@ -1190,12 +1217,13 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     else:
         delete(LIST_LICENCES)
         upload(LIST_LICENCES, licences_json)
-    old_counts = by_name.get(SOURCE_COUNTS, [])
-    if len(old_counts) == 1 and intact(old_counts[0], source_counts):
-        out("keep %s (unchanged)" % SOURCE_COUNTS)
-    else:
-        delete(SOURCE_COUNTS)
-        upload(SOURCE_COUNTS, source_counts)
+    for name, data in ((SOURCE_COUNTS, source_counts), (LICENCE_CHECK, licence_check)):
+        old = by_name.get(name, [])
+        if len(old) == 1 and intact(old[0], data):
+            out("keep %s (unchanged)" % name)
+        else:
+            delete(name)
+            upload(name, data)
     if notes_stale:
         out("%supdate release notes" % verb)
         if not dry_run:

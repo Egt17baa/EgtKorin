@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "sources": {
+    "shadowwhisperer-ads": [
+      {
+        "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
+        "extract": "whole",
+        "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "anudeep-adservers": [
+      {
+        "url": "https://raw.githubusercontent.com/anudeepND/blacklist/master/LICENSE",
+        "extract": "whole",
+        "sha256": "83db4f05b33afcaadfe74ded81e6db851e2b518a9ba33b86350b85dbf73f5635",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "shadowwhisperer-tracking": [
+      {
+        "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
+        "extract": "whole",
+        "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "perflyst-android-tracking": [
+      {
+        "url": "https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/LICENSE",
+        "extract": "whole",
+        "sha256": "4c5d863d629f320c7f57f2172155b3f648eb303bea3c88a44a28dc77a2289d92",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "perflyst-session-replay": [
+      {
+        "url": "https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/LICENSE",
+        "extract": "whole",
+        "sha256": "4c5d863d629f320c7f57f2172155b3f648eb303bea3c88a44a28dc77a2289d92",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-cname-trackers": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/LICENSE",
+        "extract": "whole",
+        "sha256": "5a4f4472889c8824b7497b3e50fe29d044d3140b96612bf0aba447e6a70922e6",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "cert-polska": [
+      {
+        "url": "https://cert.pl/en/warning-list/",
+        "extract": {
+          "start": "<h2>Data usage policy</h2>",
+          "end": "<h2>Legal basis</h2>"
+        },
+        "sha256": "a1efe8584da3624479135c3ab57dd0a71c4140c52e730eacdb17ec56b4715230",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "eset-malware-ioc": [
+      {
+        "url": "https://raw.githubusercontent.com/eset/malware-ioc/master/LICENSE",
+        "extract": "whole",
+        "sha256": "995182e185856186fbbe49f150409ae026aa4cda7e94f83c6ed737cbb77fa9c7",
+        "approved": null,
+        "by": "pending: counsel"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/eset/malware-ioc/master/README.adoc",
+        "extract": {
+          "start": "These are licensed under",
+          "end": "rude to do so."
+        },
+        "sha256": "1dd2b4afed1c25ccb46305c4b4000eaa920519b815724ec6be0a6dda253bb07e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "talos-iocs": [
+      {
+        "url": "https://raw.githubusercontent.com/Cisco-Talos/IOCs/main/LICENSE",
+        "extract": "whole",
+        "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "echap-stalkerware-hashes": [
+      {
+        "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/README.md",
+        "extract": {
+          "start": "## License",
+          "end": "there is no guarantee that it is accurate."
+        },
+        "sha256": "d8e47725e8464b90264b494d0f9b9cf6cb56f3277b7f7e89a2e326d3ccc5f0fc",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "publicsuffix-list": [
+      {
+        "url": "https://publicsuffix.org/list/public_suffix_list.dat",
+        "extract": {
+          "start": "// This Source Code Form is subject to",
+          "end": "Pulling from any other URL is not guaranteed to be supported."
+        },
+        "sha256": "5fdced565c3c8c880a11e0ee49ef6f65224f2710785fa228e11b66ffc6360143",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ]
+  }
+}

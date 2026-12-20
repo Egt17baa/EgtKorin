@@ -73,6 +73,10 @@ UPSTREAM_DOC = json.dumps({"version": 1, "upstream_changed_at": {"cert-polska": 
                            "url": {"cert-polska": "https://hole.cert.pl/domains/v2/domains.txt"}}) + "\n"
 
 
+# scripts/licence_watch.py gate --check-out (lists.yml copies it to the output; publish_lists.py requires it).
+LICENCE_CHECK_DOC = json.dumps({"version": 1, "last_verified": {"cert-polska": "2026-12-20"}}) + "\n"
+
+
 def make_dir(root, files, sig=b"s" * 64):
     d = Path(root)
     for n, data in files.items():
@@ -81,6 +85,7 @@ def make_dir(root, files, sig=b"s" * 64):
     (d / "manifest.sig").write_bytes(sig)
     (d / "build.out").write_text(pp.stamp(REPORT, manifest_for(files)), encoding="utf-8")
     (d / "upstream.json").write_text(UPSTREAM_DOC, encoding="utf-8")
+    (d / "licence-check.json").write_text(LICENCE_CHECK_DOC, encoding="utf-8")
     return d
 
 
@@ -213,7 +218,8 @@ class PublishTests(unittest.TestCase):
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
             ("upload", "NOTICE.txt"),
             ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json"),
-            ("upload", "list-licences.json"), ("upload", "source-counts.json")])
+            ("upload", "list-licences.json"), ("upload", "source-counts.json"),
+            ("upload", "licence-check.json")])
 
     def test_release_is_prerelease_not_latest(self):
         seen = {}
@@ -274,7 +280,7 @@ class PublishTests(unittest.TestCase):
             ("upload", "build.out"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
-            ("upload", "list-licences.json"), ("upload", "source-counts.json"),
+            ("upload", "list-licences.json"), ("upload", "source-counts.json"), ("upload", "licence-check.json"),
             ("delete", "trackers-2222222222222222.kfl")])
         self.assertIn("ads-1111111111111111.kfl", api.store)
         self.assertNotIn("trackers-2222222222222222.kfl", api.store)
@@ -494,8 +500,8 @@ class PublishTests(unittest.TestCase):
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
         self.assertEqual(self.go(api)[0], 0)
-        self.assertEqual(api.ops()[-3:], [("upload", "manifest.json"), ("upload", "list-licences.json"),
-                                          ("upload", "source-counts.json")])
+        self.assertEqual(api.ops()[-4:], [("upload", "manifest.json"), ("upload", "list-licences.json"),
+                                          ("upload", "source-counts.json"), ("upload", "licence-check.json")])
 
     def test_upload_422_without_matching_asset_fails(self):
         class A(FakeApi):
@@ -768,7 +774,8 @@ class PublishTests(unittest.TestCase):
         api = FakeApi(release=False)
         self.assertEqual(self.go(api)[0], 0)
         ops = api.ops()
-        self.assertEqual(ops[-2:], [("upload", "list-licences.json"), ("upload", "source-counts.json")])
+        self.assertEqual(ops[-3:], [("upload", "list-licences.json"), ("upload", "source-counts.json"),
+                                    ("upload", "licence-check.json")])
         # Plan 5c Task FP-3: each source line of build.out adds its entries (the next run's growth baseline).
         self.assertEqual(json.loads(api.store["source-counts.json"]), {"version": 1, "sources": {
             "a": {"entries": 3}, "cert-polska": {"upstream_changed_at": "2026-12-20"},
@@ -791,6 +798,28 @@ class PublishTests(unittest.TestCase):
             code, _, err = self.go(api)
             self.assertEqual(code, 1, bad)
             self.assertIn("upstream.json", err)
+            self.assertEqual(api.ops(), [])
+
+    def test_licence_check_published_and_required(self):
+        # Plan 5c Task 18: licence_watch.py's licence-check.json is published as it is, after source-counts.json, and
+        # kept while unchanged; missing or malformed, nothing is published (the next run would count every source as
+        # never verified).
+        api = FakeApi(release=False)
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.store["licence-check.json"], LICENCE_CHECK_DOC.encode())
+        self.assertIn("keep licence-check.json (unchanged)", self.go(api)[1])
+        for bad in (None, "{", {"version": 2, "last_verified": {}}, {"version": 1, "last_verified": {"a": "x"}},
+                    {"version": 1, "last_verified": {"a": "2026-02-30"}}, {"version": 1, "last_verified": []},
+                    {"version": 1, "last_verified": {"A B": "2026-12-20"}}, {"version": 1}):
+            path = self.dir / "licence-check.json"
+            if bad is None:
+                path.unlink()
+            else:
+                path.write_text(bad if isinstance(bad, str) else json.dumps(bad))
+            api = FakeApi(release=False)
+            code, _, err = self.go(api)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("licence-check.json", err)
             self.assertEqual(api.ops(), [])
 
     def test_held_source_keeps_its_previous_growth_baseline(self):
@@ -1748,7 +1777,7 @@ class HttpTests(unittest.TestCase):
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
                          ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig",
-                          "manifest.json", "list-licences.json", "source-counts.json"])
+                          "manifest.json", "list-licences.json", "source-counts.json", "licence-check.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 
