@@ -1093,7 +1093,7 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     `NOTICE.txt`).
   - (b) **Antes de la primera publicación**, `publish_lists.py` añade a las notas de la release la
     frase de modificación del §4.2.1 del dictamen de ampliación.
-  - (c) Se usan **solo** `samples.csv` (columna `SHA256`) y `generated/hosts`. Nunca
+  - (c) Se usa **solo** `samples.csv` (columna `SHA256`); `generated/hosts` ya no se usa (§10.3). Nunca
     `hosts_full`, `watchware.yaml`, los paquetes ni los certificados (el motor no los admite y el
     *watchware* no es malware).
   - (d) Mensaje neutro y propio de la categoría: en «Apps», «coincide con una lista pública de
@@ -1103,13 +1103,17 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     víctimas que cita Echap (`https://stopstalkerware.org/information-for-survivors/`).
   - **(d) cerrada** (dictamen `docs/legal/dictamenes/2026-12-11-textos-del-antimalware-de-archivos.md`, §5.1).
     Como las listas no guardan la fuente de cada entrada, no hay mensaje por fuente ni por categoría: en «Apps» y en
-    «Archivos» vale la frase conjunta («fuentes de la lista: ESET, Cisco Talos y Echap») y, en el filtro, un título
-    neutro que atribuye el bloqueo a «una lista» de su categoría («de phishing» o «de malware conocido»), sin
-    nombrar la fuente ni el *stalkerware*. No se enlaza el recurso para víctimas en la
-    ficha de la app ni del archivo. Nunca se nombra una conducta ni a una persona.
-    Desde la Tarea 23b del Plan 5c (R-144), la app nombra las fuentes que el manifiesto firmado da para la lista
-    `hashes`: los `name` de las `sources` de esa lista en el manifiesto instalado y verificado, en su orden; sin
-    fuentes legibles, la frase va sin el paréntesis. Nunca una lista fija de nombres.
+    «Archivos» vale la frase conjunta con las fuentes de la lista y, en el filtro, un título neutro que atribuye el
+    bloqueo a «una lista» de su categoría («de phishing» o «de malware conocido»), sin nombrar la fuente ni el
+    *stalkerware*. No se enlaza el recurso para víctimas en la ficha de la app ni del archivo. Nunca se nombra una
+    conducta ni a una persona.
+    Desde la Tarea 23b del Plan 5c, la app nombra las fuentes que el manifiesto firmado da para la lista `hashes`:
+    los `name` de las `sources` de esa lista en el manifiesto instalado y verificado, en su orden; sin fuentes
+    legibles, la frase va sin el paréntesis. Nunca una lista fija de nombres.
+    Desde la Tarea 23c, el aviso del filtro lleva, después de su texto y no en el título, la línea «Fuentes de la
+    lista: … · listas del …» con las fuentes que el manifiesto firmado da para la lista de su tipo, o «Listas del …»
+    si no hay fuentes legibles (dictamen `dictamenes/2026-12-20-textos-del-comprobador.md`, §5). Los datos de Echap
+    no llegan al filtro: `echap-stalkerware-domains` está fuera de toda lista (§10.3).
   - (e) El cauce «App marcada por error» (§4.7 de `fuentes-de-datos.md`) añade Echap a las fuentes
     a las que se remite al desarrollador (*issues* de GitHub o `contact AT echap.eu.org`).
   - (f) Sin condiciones añadidas ni medidas técnicas que impidan reutilizar las listas
@@ -1380,8 +1384,12 @@ medidos no se publican.
 | `echap-stalkerware-domains` | **fuera de toda lista** | §10.3. Coste: ningún servidor de Echap se bloquea en la V1 (929 nombres hoy). |
 | `et-open-phishing` | **espera su medición** | Grupo b; se mide con CrUX y, para nombres que no son webs, con la referencia del §10.6, antes de activarla. |
 
-`shadowwhisperer-urlshortener`, `-dynamic` y `-free`: el grupo de C0.2 de los textos de `hosting` (que mencionan
-estafas) lo fija el abogado en su lectura de los textos por tipo (Plan 5c, tarea 19).
+`shadowwhisperer-urlshortener`, `-dynamic` y `-free`: **grupo c** de C0.2. Ningún texto de `shorteners` ni de
+`hosting` menciona estafas. El de `hosting` es «El enlace usa un subdominio de un servicio de alojamiento gratuito o
+de DNS dinámico, donde cualquiera puede crear páginas o nombres.» y sustituye a los textos de la condición (c) de
+`shadowwhisperer-dynamic` y `shadowwhisperer-free`. Siguen sus condiciones (a) (solo «Precaución», nunca en el
+filtro) y (b) (solo subdominios del dominio listado, nunca el dominio exacto). Dictamen
+`dictamenes/2026-12-20-textos-del-comprobador.md`, §4.3 y §4.4.
 
 ### 10.6 Medición de admisión con Tranco, fuera de línea
 
@@ -1602,9 +1610,9 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   - (c) Texto: «el enlace usa un subdominio de un servicio de DNS dinámico, muy usado en
     estafas; eso no significa que sea una estafa».
   - (d) Condiciones (a)–(e) de ShadowWhisperer y canal de corrección.
-- **Nota (2026-12-20):** el texto de (c) menciona estafas; el grupo de C0.2 (§10.1, b o c) lo fija el abogado en su
-  lectura de los textos por tipo (Plan 5c, tarea 19). La señal describe el servicio y nunca se aplica al dominio
-  listado. `kind: "hosting"`.
+- **Nota (2026-12-20):** el texto de (c) queda sustituido por el texto neutro del tipo `hosting` (§10.5), sin
+  mención de estafas; grupo c de C0.2. La señal describe el servicio y nunca se aplica al dominio listado.
+  `kind: "hosting"`.
 - **Lista de control:** como `shadowwhisperer-urlshortener`; 6 contenido: posibles dominios de
   particulares ⚠ (condición b) · 7 2026-11-18 ✔.
 - **Atribución.** La misma línea de `NOTICE`. Manifiesto:
