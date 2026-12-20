@@ -10,7 +10,8 @@ Inputs (each read as data, never run; paths relative to the storage root):
 - `--rows`: lines `row <status> <size> <sha256|-> <path>` (LookOracleTest's dump of `file_scan_results`);
 - `--events` (optional): lines `ev <path> <C,M,W,...>` (the test looker's CREATE, MODIFY and CLOSE_WRITE, §25.5.1).
 
-Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`.
+Prints one line: `look case=… config=… files=N stuck=K row_diff=M missing=J stuck_modify=… verdict=green|red …`;
+for an EICAR case, `judged_by=row:<id>` after the verdict (§98 (2)): that row, not this line, is its judge.
 With `--expect-stuck` (the positive control, director decisions-7 §27.3) the verdict is green only when K > 0.
 With `--stuck-not-complete` (director decisions-7 §36.2, the looker while EgtKorin watches) the verdict is green only
 when the oracle proves some file stuck and every stuck file has a row that is not COMPLETE; files under a folder named
@@ -30,6 +31,11 @@ SHOWN = 5
 DIFF_ALL_MAX = 300
 # Director decisions-7 §43.6: the positive control's two-write files are under this folder of the case's.
 TWO = "two"
+# Director decisions-7 §98 (2): the EICAR cases' file is quarantined, so their folder (files=0) reads `verdict=red` by
+# design; the summary line names the look_rows.py row that judges the case, `judged_by=row:<id>`. Never read this line
+# as the verdict: the judge is the `row=` table.
+JUDGED_BY_ROW = {"never_closed": "t3", "self_look": "self-look", "dropper_late": "dropper-late",
+                 "dropper_append": "dropper-append", "held_empty": "held-empty"}
 _LISTING = re.compile(r"^(\d+) ([0-9a-f]{64}) (.+)$")
 _ROW = re.compile(r"^row (\S+) (-?\d+) ([0-9a-f]{64}|-) (.+)$")
 _EVENT = re.compile(r"^ev (.+) ([A-Z](?:,[A-Z])*)$")
@@ -219,6 +225,8 @@ def line(case, config, r, expect_stuck=False):
         f"stuck_modify={r.stuck_modify} stuck_no_modify={r.stuck_no_modify} stuck_no_events={r.stuck_no_events}",
         f"verdict={'green' if green else 'red'}",
     ]
+    if case in JUDGED_BY_ROW:
+        parts.append(f"judged_by=row:{JUDGED_BY_ROW[case]}")
     if expect_stuck:
         parts.append("control=positive oracle=" + ("proven" if green else "unproven"))
         # §43.6: logged with both sizes; look_rows.py's row `frozen-prefix` is red at one, to the director.

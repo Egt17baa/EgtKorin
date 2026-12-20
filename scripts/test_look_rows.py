@@ -669,13 +669,41 @@ class NonUtf8Test(unittest.TestCase):
                       script)
 
     def test_where_the_shell_cannot_write_the_name_there_is_nothing_to_judge(self):
-        """36 and later: the mount refuses the name (`shell=-`)."""
+        """36 and later: the mount refuses the name (`shell=-`). Director decisions-7 §98 (1): nothing to judge is not a
+        pass; the row reads «not judged» (`result=not_judged red=not_judged`), never green, never red."""
         refused = ("build=not-debuggable rt8 look nonutf8 shell=- listed_utf16= alive=yes shown_before=yes "
                    "grace_ms=6000 shown_watch=no full_completed=- shown_full=no twin=- shown_twin=no pid_end=411")
         text = all_green().replace(JUDGED, refused).replace(self.ND, self.ND.replace("unread=4", "unread=0"))
         r = self._nd(text)
-        self.assertEqual("pass", r.result)
+        self.assertEqual(lr.NOT_JUDGED, r.result)
+        self.assertEqual(lr.NOT_JUDGED, r.red)
         self.assertIn("could not write", r.reason)
+
+
+class JudgedByRowTest(unittest.TestCase):
+    """Director decisions-7 §98 (2): an EICAR case's folder-oracle summary line (its file quarantined, so `files=0
+    verdict=red` by design) names the row that judges it, `judged_by=row:<id>`; the judge is the `row=` table."""
+
+    def test_every_eicar_case_names_its_row_and_no_other_case_does(self):
+        import look_oracle as lo
+        want = {lr.ORACLE_CASES[rid][0]: rid for rid in lr.MOVED_CASES}
+        self.assertEqual(want, lo.JUDGED_BY_ROW)
+        empty = lo.compare({}, {}, {}, {}, want_rows=True)
+        for case, rid in want.items():
+            line = lo.line(case, "both", empty)
+            self.assertIn("verdict=red", line)
+            self.assertIn(f"judged_by=row:{rid}", line)
+        for case in ("writers", "pc", "t0"):
+            self.assertNotIn("judged_by=", lo.line(case, "both", empty))
+
+    def test_the_rows_read_the_same_with_the_field(self):
+        text = all_green()
+        marked = text
+        for case, rid in ((lr.ORACLE_CASES[r][0], r) for r in lr.MOVED_CASES):
+            marked = re.sub(rf"^(look case={case} config=both .*)$", rf"\1 judged_by=row:{rid}", marked,
+                            flags=re.MULTILINE)
+        self.assertNotEqual(text, marked)
+        self.assertEqual(verdicts(text), verdicts(marked))
 
 
 class PremiseTest(unittest.TestCase):

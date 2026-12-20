@@ -369,13 +369,14 @@ def _nonutf8_unread(text, build, probe):
     after the 4X grace; the twin stored and the claim shown before, else not judged; and a §40 rule saw it before any
     listing, `twin_first_by=rule` in the probe's line), made after (from its creation on, and
     after the 15-minute check) and deleted while the unreadable file exists (one entry left). Where the shell could
-    not write the name (36 and later), nothing to judge."""
+    not write the name (36 and later), nothing to judge: «not judged» (§98 (1))."""
     lines = [ln for ln in _lines(text, f"build={build} rt8 look nonutf8 shell=")]
     if not lines:
         return False, "no judged line (rt8 look nonutf8 shell=…)"
     judged = lines[-1]
     if _field("shell", judged) != "written":
-        return True, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
+        # Director decisions-7 §98 (1): nothing to judge is no pass; the row is «not judged», never green, never red.
+        return None, f"the shell could not write the name here (shell={_field('shell', judged)}): nothing to judge"
     problems = []
     # §41.1: rule (b) acts at the close + the debounce's two quiet times + the queue: judged from 4X after the write.
     grace = _field("grace_first_ms", judged)
