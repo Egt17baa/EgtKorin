@@ -821,7 +821,8 @@ class AppNames(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual((d / "e.apps").read_text(), "AppUno\nApp Uno Plus\nAppDos\n")
         self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
-        self.assertIn("e app names=3", out)
+        # Director §120: the log says the same whether the names file was read or the source is held.
+        self.assertNotIn("app names", out + err)
 
     def test_unreadable_or_empty_names_file_holds_the_source(self):
         for status, body in ((404, b""), (200, b"# nada\n"), (200, b"\xff\xfe")):
@@ -836,7 +837,7 @@ class AppNames(Base):
             # counsel's T-HOLD-LOG, the same whatever the reason); never why either.
             self.assertNotIn("source e:", out + err)
             self.assertNotIn("not used in this publication", out + err)
-            for word in ("exclude_unreadable", "unreadable", "app names unreadable", "404"):
+            for word in ("exclude_unreadable", "unreadable", "app names", "404"):
                 self.assertNotIn(word, out + err)
         # Without --holds-out the run fails: nothing is built with a source it cannot filter.
         for f in (self.tmpdir / "out").glob("*"):

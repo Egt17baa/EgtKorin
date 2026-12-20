@@ -700,8 +700,8 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                     continue
                 current = s.id + " app names"
                 try:
-                    names = fetch_app_names(s, out, opener, sleep=sleep, deadline=deadline)
-                    print("%s app names=%d" % (s.id, len(names)))
+                    # Director §120: no line about the names file, read or not, so the log never tells a hold apart.
+                    fetch_app_names(s, out, opener, sleep=sleep, deadline=deadline)
                 except FetchError as e:
                     if not args.holds_out:
                         raise
