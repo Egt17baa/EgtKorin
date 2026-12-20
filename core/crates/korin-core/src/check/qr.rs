@@ -28,7 +28,9 @@
 //!   kind ends it. One with no segment of a wifi key (`Wifi: gratis…`) is a plain text.
 //! - When the content holds a `WIFI` marker (`wifi:` in any letter case, with spaces, backslashes
 //!   and invisible characters anywhere in it, after any words), each `P` key ([`redact`]) loses
-//!   its segment, up to the `;` that ends it or the end. The cut is made on each value as its
+//!   its segment, up to the `;` that ends it or the end. A key starts a segment, or, only inside a
+//!   wifi text ([`wifi_runs`]), is an upper-case `P:` anywhere: outside one, `APP:` or
+//!   `TIENDA.SHOP:` is ordinary text. The cut is made on each value as its
 //!   form's parser has it, before that parser unescapes or decodes it, so an escaped `;` stays
 //!   inside the password; and once more on every value that leaves [`classify_qr`]. This narrows
 //!   the plan's «Text: whole content to the links» (plan 5c amendment of Task 9, fix round 1):
@@ -36,9 +38,13 @@
 //! - The redaction never takes a link's user info or port for a key, never a vCard phone type
 //!   (`TYPE=voip`) and never a premium-rate signal: a phone number dropped as a possible password
 //!   still raises it, with no part.
-//! - What is left out because it may be a password is still searched with [`extract`]: a link, a
-//!   domain or an e-mail address in it raises [`IssueCode::WifiPasswordHoldsAddress`], with no
-//!   content, so that the level is never «Sin coincidencias» (plan 5c amendment 71, §89).
+//! - What is left out because it may be a password is still searched with [`extract`] (the whole
+//!   word, when a cut starts inside one): a link, a domain or an e-mail address in it raises
+//!   [`IssueCode::WifiPasswordHoldsAddress`], with no content, so that the level is never «Sin
+//!   coincidencias» (plan 5c amendment 71, §89). A link or domain of the content is either still in
+//!   the text for links or raises it.
+//! - When ZXing's own reading of a `WIFI:` content (`S:` and `T:` found anywhere) is an open or WEP
+//!   network, its signal is raised with no part and the content is a wifi ([`zxing_wifi_signal`]).
 //!
 //! Values are kept as written (after their own escapes): they can hold bidirectional or control
 //! characters, and whoever shows them must escape or isolate them.
@@ -181,10 +187,13 @@ pub fn classify_qr(
     }
     let body = payload.trim().trim_start_matches('\u{feff}').trim_start();
     let mut out = Out::new(limits, has_wifi_marker(payload));
+    out.whole_run =
+        strip_prefix_ci(body, "WIFI:").is_some_and(|rest| zxing_field(rest, "S:").is_some());
     let read = if let Some(rest) = strip_prefix_ci(body, "WIFI:") {
         match wifi(rest, &mut out) {
             WifiRead::Wifi => Some(QrKind::Wifi),
-            WifiRead::Malformed => return Ok(out.finish(QrKind::Text, payload, psl)),
+            // A text, with the links `wifi` left.
+            WifiRead::Malformed => Some(QrKind::Text),
             WifiRead::NotWifi => None,
         }
     } else if let Some(rest) = strip_prefix_ci(body, "MECARD:") {
@@ -221,18 +230,55 @@ pub fn classify_qr(
     } else {
         None
     };
-    let kind = if let Some(kind) = read {
+    let mut kind = if let Some(kind) = read {
         kind
     } else {
         // What a reader collected before it gave up is dropped, but not what it hid.
         let mut text = Out::new(limits, out.armed);
+        text.whole_run = out.whole_run;
         text.hidden = std::mem::take(&mut out.hidden);
         let link = text.clean(payload, End::Exact);
         text.link(&link);
         out = text;
         QrKind::Text
     };
+    if let Some(code) = strip_prefix_ci(body, "WIFI:").and_then(zxing_wifi_signal) {
+        if !out.signals.iter().any(|(c, _)| *c == code) {
+            out.signal(code, "");
+        }
+        kind = QrKind::Wifi;
+    }
     Ok(out.finish(kind, payload, psl))
+}
+
+/// The signal of an open or WEP network as ZXing reads a `WIFI:` content (`rest`, after the
+/// prefix): the first non-empty `S:` and `T:` found anywhere, each up to its next unescaped `;`
+/// (`WifiResultParser`, `matchSinglePrefixedField`); no `S:` is no wifi, no `T:` is `nopass`. Its
+/// part is empty: the SSID it reads may be inside the password.
+fn zxing_wifi_signal(rest: &str) -> Option<SignalCode> {
+    zxing_field(rest, "S:")?;
+    match zxing_field(rest, "T:") {
+        None => Some(SignalCode::QrWifiOpen),
+        Some(t) if t.eq_ignore_ascii_case("nopass") => Some(SignalCode::QrWifiOpen),
+        Some(t) if t.eq_ignore_ascii_case("WEP") => Some(SignalCode::QrWifiWeak),
+        Some(_) => None,
+    }
+}
+
+/// ZXing's first non-empty value of `prefix` in `text`: each match runs to the next unescaped `;`
+/// (or the end), is unescaped, and the search goes on after it.
+fn zxing_field(text: &str, prefix: &str) -> Option<String> {
+    let mut from = 0;
+    while let Some(i) = text.get(from..).and_then(|rest| rest.find(prefix)) {
+        let start = from + i + prefix.len();
+        let end = next_unescaped(text, start, ';').unwrap_or(text.len());
+        let value = unescape(text.get(start..end).unwrap_or_default());
+        if !value.is_empty() {
+            return Some(value);
+        }
+        from = end + 1;
+    }
+    None
 }
 
 /// What a reader collects, as read: fields, signals and the parts for the links, each already
@@ -242,6 +288,9 @@ struct Out<'l> {
     limits: &'l CheckLimits,
     /// Whether the content holds a `WIFI` marker: then [`Out::clean`] cuts every `P` key.
     armed: bool,
+    /// Whether the whole content is a wifi text: a `WIFI:` content that ZXing reads as a wifi
+    /// (it has an `S:`), where it finds a `P:` anywhere, after the `;;` too.
+    whole_run: bool,
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
     links: Vec<String>,
@@ -255,6 +304,7 @@ impl<'l> Out<'l> {
         Out {
             limits,
             armed,
+            whole_run: false,
             fields: Vec::new(),
             signals: Vec::new(),
             links: Vec::new(),
@@ -270,13 +320,26 @@ impl<'l> Out<'l> {
 
     /// `raw`, a value as its form's parser has it before unescaping or decoding it, without the
     /// segment of each `P` key when the content holds a `WIFI` marker ([`redact`], ending each
-    /// segment as `end` says). What is cut is hidden.
+    /// segment as `end` says, with the wifi texts of `raw` itself). What is cut is hidden.
     fn clean<'s>(&mut self, raw: &'s str, end: End) -> Cow<'s, str> {
+        let runs = if self.whole_run {
+            vec![(0, raw.len())]
+        } else if self.armed {
+            wifi_runs(raw)
+        } else {
+            Vec::new()
+        };
+        self.clean_in(raw, end, &runs)
+    }
+
+    /// [`Out::clean`], with the wifi texts given (byte ranges of `raw`): a `WIFI:` segment is
+    /// wholly inside one, a MECARD segment inside the ones of the whole card.
+    fn clean_in<'s>(&mut self, raw: &'s str, end: End, runs: &[(usize, usize)]) -> Cow<'s, str> {
         if !self.armed {
             return Cow::Borrowed(raw);
         }
         let mut removed = Vec::new();
-        let kept = redact(raw, end, &mut removed);
+        let kept = redact(raw, end, runs, &mut removed);
         for piece in &removed {
             self.hide(piece);
         }
@@ -323,7 +386,8 @@ impl<'l> Out<'l> {
     /// only once decoded), every value is redacted, wherever the marker is: the parse may have
     /// split the wifi text into several values. Each line of the content is redacted the same way,
     /// only to collect what is left out: a password segment that no parsed value kept (a MECARD
-    /// segment with no key) is searched too, unless the text for links holds it as it is.
+    /// segment with no key) is searched too, unless every address [`extract`] finds in it is one
+    /// it finds in the text for links.
     fn finish(mut self, kind: QrKind, payload: &str, psl: Option<&PublicSuffixes>) -> QrSummary {
         let part = self.limits.part_bytes;
         let armed = self.armed
@@ -333,7 +397,7 @@ impl<'l> Out<'l> {
         let mut hidden = std::mem::take(&mut self.hidden);
         let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
             if armed {
-                redact(v, End::Exact, hidden).into_owned()
+                redact(v, End::Exact, &wifi_runs(v), hidden).into_owned()
             } else {
                 v.to_string()
             }
@@ -360,17 +424,20 @@ impl<'l> Out<'l> {
         if armed {
             let mut raw = Vec::new();
             for line in payload.lines() {
-                let _ = redact(line, End::Wide, &mut raw);
+                let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
+            let shown = extract(&text_for_links, psl, self.limits);
             for piece in &raw {
                 let mut variants = Vec::new();
                 hide_into(&mut variants, piece);
-                // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already.
-                hidden.extend(
-                    variants
-                        .into_iter()
-                        .filter(|v| !text_for_links.contains(v.as_str())),
-                );
+                // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already:
+                // every address in it is one the links show.
+                hidden.extend(variants.into_iter().filter(|v| {
+                    let found = extract(v, psl, self.limits);
+                    found.items.is_empty()
+                        || found.more > 0
+                        || !found.items.iter().all(|i| shown.items.contains(i))
+                }));
             }
         }
         let issues = if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
@@ -524,9 +591,69 @@ fn has_wifi_marker(s: &str) -> bool {
     marker_end(&skeleton(s)).is_some()
 }
 
-/// Whether `s` holds a `P` key ([`redact`]).
-fn has_p_key(s: &str) -> bool {
-    matches!(redact(s, End::Exact, &mut Vec::new()), Cow::Owned(_))
+/// Whether `s` holds a `P` key ([`redact`]); `in_run` when the whole of `s` is inside a wifi
+/// text.
+fn has_p_key(s: &str, in_run: bool) -> bool {
+    let runs = if in_run {
+        vec![(0, s.len())]
+    } else {
+        wifi_runs(s)
+    };
+    matches!(redact(s, End::Exact, &runs, &mut Vec::new()), Cow::Owned(_))
+}
+
+/// The wifi texts of `s`, as byte ranges: each starts right after a `WIFI` marker and runs over
+/// the segments that follow it (split at each unescaped `;`), up to the first empty one (the `;;`
+/// that ends a wifi), a line break or the end; it counts only if one of those segments has a wifi
+/// key ([`segment_has_wifi_key`]). There a reader of the wifi text, like ZXing's, finds a `P:`
+/// anywhere; outside, `Wifi: gratis, descarga la APP: …` is ordinary text.
+fn wifi_runs(s: &str) -> Vec<(usize, usize)> {
+    let sk = skeleton(s);
+    let mut runs = Vec::new();
+    for (w, window) in sk.windows(5).enumerate() {
+        if !window.iter().map(|&(_, c)| c).eq("wifi:".chars()) {
+            continue;
+        }
+        let Some(&(colon, _)) = sk.get(w + 4) else {
+            continue;
+        };
+        let start = colon + 1;
+        let rest = s.get(start..).unwrap_or_default();
+        let line = rest.find(['\n', '\r']).unwrap_or(rest.len());
+        let region = rest.get(..line).unwrap_or_default();
+        let mut end = start;
+        let mut keyed = false;
+        for (a, b) in split_ranges(region, ';') {
+            if a == b {
+                break;
+            }
+            keyed |= segment_has_wifi_key(region.get(a..b).unwrap_or_default());
+            end = start + b;
+        }
+        if keyed {
+            runs.push((start, end));
+        }
+    }
+    runs
+}
+
+/// Whether a segment starts with a wifi key and its `:` ([`WIFI_KEYS`], letter case and the
+/// characters [`is_skipped`] ignores ignored, so `S\:n` counts).
+fn segment_has_wifi_key(segment: &str) -> bool {
+    let sk: String = skeleton(segment).into_iter().map(|(_, c)| c).collect();
+    sk.split_once(':')
+        .is_some_and(|(key, _)| WIFI_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key)))
+}
+
+/// The runs of `runs` (byte ranges of a text) inside its sub-range `from..to`, as ranges of that
+/// sub-range.
+fn runs_within(runs: &[(usize, usize)], from: usize, to: usize) -> Vec<(usize, usize)> {
+    runs.iter()
+        .filter_map(|&(a, b)| {
+            let (a, b) = (a.max(from), b.min(to));
+            (a < b).then(|| (a - from, b - from))
+        })
+        .collect()
 }
 
 /// Whether a vCard property's head ends with the `P` of a key whose `:` the vCard took as the
@@ -568,35 +695,89 @@ fn link_authorities(s: &str) -> Vec<(usize, usize, usize)> {
 
 /// Whether the `p` at byte `p` and the `:` at byte `colon` of `s` belong to a link's authority:
 /// the `p` is in its user info (`https://wifi:p:@host`), or the `:` starts its port
-/// (`https://evil.shop:443`). A link's own user info and port are not a wifi password.
+/// (`https://evil.shop:443`). A link's own user info and port are not a wifi password. A host with
+/// no scheme and its port (`WWW.EVIL.SHOP:8080/login`) is such an authority too
+/// ([`host_and_port`]).
 fn in_link_authority(
     authorities: &[(usize, usize, usize)],
     s: &str,
     p: usize,
     colon: usize,
 ) -> bool {
-    authorities.iter().any(|&(start, user_end, end)| {
-        (start..user_end).contains(&p)
-            || ((start..end).contains(&p)
-                && colon < end
-                && s.get(colon + 1..end)
-                    .is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit())))
-    })
+    host_and_port(s, p, colon)
+        || authorities.iter().any(|&(start, user_end, end)| {
+            (start..user_end).contains(&p)
+                || ((start..end).contains(&p)
+                    && colon < end
+                    && s.get(colon + 1..end)
+                        .is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit())))
+        })
+}
+
+/// Whether the host name that ends with the `p` at byte `p` (the ASCII letters, digits, `-` and
+/// dots right before it, with a dot, the last label of two or more letters) is followed, at the
+/// `:` right after it, by a port: one to five digits, then the end, white space, `/`, `?`, `#`, `\`
+/// or `;`.
+fn host_and_port(s: &str, p: usize, colon: usize) -> bool {
+    if colon != p + 1 {
+        return false;
+    }
+    let before = s.get(..=p).unwrap_or_default();
+    let host_len = before
+        .bytes()
+        .rev()
+        .take_while(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        .count();
+    let host = before.get(before.len() - host_len..).unwrap_or_default();
+    let shaped = host.contains('.')
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()));
+    let after = s.get(colon + 1..).unwrap_or_default();
+    let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+    let boundary = after.get(digits..).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '\\' | ';'))
+    });
+    shaped && (1..=5).contains(&digits) && boundary
+}
+
+/// The byte offset where the word holding byte `at` of `s` starts: after the last white space,
+/// `;` or line break before it, or 0.
+fn word_start(s: &str, at: usize) -> usize {
+    s.get(..at)
+        .and_then(|before| {
+            before
+                .char_indices()
+                .rev()
+                .find(|&(_, c)| c.is_whitespace() || c == ';')
+                .map(|(i, c)| i + c.len_utf8())
+        })
+        .unwrap_or(0)
 }
 
 /// `s` without the segment of each `P` key in it: from the `p` to the `;` that ends the segment
 /// (kept), as `end` says, or the end of `s`. Each removed value (what follows the key's `:`) is
-/// appended to `removed`.
+/// appended to `removed`; when the key starts inside a word, the whole word up to the cut's end
+/// is appended too, so that the address check sees a host the cut split (`TIENDA.SHOP: x`).
 ///
 /// A `P` key is a `p` and a `:`, with only characters that [`is_skipped`] ignores between them,
 /// letter case ignored, that starts a segment: first in `s`, or right after a `;`, a `:` or a line
-/// break (those characters ignored too, so `\P:` and `P\:` after a `;` are keys). An upper-case
-/// `P` right before a `:` is a key anywhere (`XP:`, `AP:Office`), as ZXing's reader, which looks
-/// for the text `P:` anywhere, finds it; but not when `//` follows and it starts no segment
-/// (`HTTP://`, and so `XP://…`: a password that starts with `//` there is kept), nor when it is in
-/// a link's authority ([`in_link_authority`]). A lower-case `p:` inside a word (`help:`, `shop:`)
-/// is no key.
-fn redact<'s>(s: &'s str, end: End, removed: &mut Vec<String>) -> Cow<'s, str> {
+/// break (those characters ignored too, so `\P:` and `P\:` after a `;` are keys). Inside a wifi
+/// text (`runs`, byte ranges of `s`: [`wifi_runs`]) an upper-case `P` right before a `:` is a key
+/// anywhere (`XP:`, `AP:Office`), as ZXing's reader, which looks for the text `P:` anywhere, finds
+/// it; but not when `//` follows and it starts no segment (`HTTP://`, and so `XP://…`: a password
+/// that starts with `//` there is kept). Outside a wifi text, a word that ends in `P` before a `:`
+/// (`APP:`, `TIENDA.SHOP:`) is ordinary text. No key is ever in a link's authority
+/// ([`in_link_authority`]). A lower-case `p:` inside a word (`help:`, `shop:`) is no key.
+fn redact<'s>(
+    s: &'s str,
+    end: End,
+    runs: &[(usize, usize)],
+    removed: &mut Vec<String>,
+) -> Cow<'s, str> {
     let sk = skeleton(s);
     let authorities = link_authorities(s);
     let ch = |j: usize| sk.get(j).map(|&(_, c)| c);
@@ -609,7 +790,8 @@ fn redact<'s>(s: &'s str, end: End, removed: &mut Vec<String>) -> Cow<'s, str> {
             let segment_start = j
                 .checked_sub(1)
                 .is_none_or(|k| matches!(ch(k), Some(';' | ':' | '\n' | '\r')));
-            let literal = s.get(p..).is_some_and(|rest| rest.starts_with("P:"));
+            let literal = s.get(p..).is_some_and(|rest| rest.starts_with("P:"))
+                && runs.iter().any(|&(a, b)| (a..b).contains(&p));
             let scheme = ch(j + 2) == Some('/') && ch(j + 3) == Some('/');
             if (segment_start || (literal && !scheme))
                 && !in_link_authority(&authorities, s, p, colon)
@@ -618,6 +800,10 @@ fn redact<'s>(s: &'s str, end: End, removed: &mut Vec<String>) -> Cow<'s, str> {
                 let to = end.find(s, colon_end).unwrap_or(s.len());
                 if let Some(value) = s.get(colon_end..to).filter(|v| !v.is_empty()) {
                     removed.push(value.to_string());
+                }
+                let word = word_start(s, p);
+                if !segment_start && word < p {
+                    removed.extend(s.get(word..to).map(str::to_string));
                 }
                 cuts.push((p, to));
                 while sk.get(j).is_some_and(|&(i, _)| i < to) {
@@ -718,7 +904,7 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
         if key == "P" {
             out.hide(value);
         } else {
-            let value = unescape(&out.clean(value, End::Exact));
+            let value = unescape(&out.clean_in(value, End::Exact, &[(0, value.len())]));
             match key.as_str() {
                 "S" => ssid = Some(value),
                 "T" => security = Some(value),
@@ -734,7 +920,7 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
             let kept = wifi_fallback(&body);
             let text: Vec<String> = kept
                 .iter()
-                .map(|segment| unescape(&out.clean(segment, End::Exact)))
+                .map(|segment| unescape(&out.clean_in(segment, End::Exact, &[(0, segment.len())])))
                 .collect();
             out.link(&text.join("\n"));
             for segment in body.iter().skip(kept.len()) {
@@ -845,14 +1031,23 @@ impl Contact {
 }
 
 /// `MECARD:`: `KEY:VALUE` segments separated by `;`, escaped like `WIFI:`. `N` (the first one),
-/// `TEL`, `EMAIL` and `URL` are read; every other key, and a segment with no key, is skipped.
+/// `TEL`, `EMAIL` and `URL` are read; every other key, and a segment with no key, is skipped. Each
+/// segment is redacted whole (a `P:` MECARD key included) before it is split and unescaped.
 fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let mut contact = Contact::default();
-    for segment in split_unescaped(rest, ';') {
-        let Some((key, value)) = split_key(segment) else {
+    // A wifi text in a value goes on over the card's next segments, as a reader of the card sees it.
+    let runs = if out.armed {
+        wifi_runs(rest)
+    } else {
+        Vec::new()
+    };
+    for (a, b) in split_ranges(rest, ';') {
+        let segment = rest.get(a..b).unwrap_or_default();
+        let segment = out.clean_in(segment, End::Exact, &runs_within(&runs, a, b));
+        let Some((key, value)) = split_key(&segment) else {
             continue;
         };
-        let value = unescape(&out.clean(value, End::Exact));
+        let value = unescape(value);
         match key.to_ascii_uppercase().as_str() {
             "N" if contact.name.is_none() && !value.trim().is_empty() => {
                 contact.name = Some(value.trim().to_string());
@@ -1315,8 +1510,9 @@ fn query_links(query: &str, out: &mut Out<'_>) {
         || pairs
             .iter()
             .any(|(k, v)| has_wifi_marker(k) || has_wifi_marker(v));
+    let in_run = !wifi_runs(&percent_decode(query)).is_empty();
     for (name, value) in &pairs {
-        if armed && has_p_key(name) {
+        if armed && has_p_key(name, in_run) {
             out.hide(value);
         } else {
             out.link(value);

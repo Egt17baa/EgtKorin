@@ -6,7 +6,7 @@
 
 use korin_core::check::{
     CheckLimits, IssueCode, Level, PublicSuffixes, QrError, QrKind, QrSummary, Signal, SignalCode,
-    classify_qr, level_of,
+    classify_qr, extract, level_of,
 };
 use proptest::prelude::*;
 
@@ -282,7 +282,20 @@ fn malformed_wifi_never_leaks_the_password() {
         format!("WIFI:S:a;S:b;P:{secret}\\"),
     ] {
         let s = qr(&payload);
-        assert_eq!(s.kind, QrKind::Text, "{payload}");
+        // A text; or, when ZXing would read an open network in it (an `S:`, no `T:`), a wifi with
+        // no field and only that signal, with no part.
+        match s.kind {
+            QrKind::Text => {}
+            QrKind::Wifi => {
+                assert!(s.fields.is_empty(), "{payload}");
+                assert_eq!(
+                    s.signals,
+                    vec![Signal::new(SignalCode::QrWifiOpen, "")],
+                    "{payload}"
+                );
+            }
+            other => panic!("{payload}: {other:?}"),
+        }
         assert_no_secret(&s, secret);
     }
 }
@@ -290,7 +303,9 @@ fn malformed_wifi_never_leaks_the_password() {
 #[test]
 fn malformed_wifi_keeps_what_comes_before_the_password() {
     let s = qr("WIFI:S:visit login.example;garbage;P:pw;S:later.example;;");
-    assert_eq!(s.kind, QrKind::Text);
+    // ZXing reads an open network here (`S:` and no `T:`).
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert!(s.fields.is_empty());
     assert!(s.text_for_links.contains("login.example"));
     // After the password nothing is kept: it may be part of the password.
     assert!(!s.text_for_links.contains("later.example"));
@@ -966,6 +981,176 @@ fn ideographic_dots_shape_a_domain_without_psl() {
     }
 }
 
+// --- Fix round 3 -------------------------------------------------------------------------------
+
+/// The test PSL with `shop`, for the hosts of round 3.
+const SHOP_KPS1: &str = "KPS1\nco.uk\ncom\ncom.es\nes\nexample\ngoogle\nno\nshop\nstore\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
+
+fn shop_psl() -> PublicSuffixes {
+    PublicSuffixes::from_kps1(SHOP_KPS1.as_bytes()).expect("the shop KPS1 loads")
+}
+
+/// Whether the result can never be «Sin coincidencias» for a listed `host`: either the text for
+/// links still shows it to the list check, or the issue is raised.
+fn host_reaches_the_lists(s: &QrSummary, psl: &PublicSuffixes, host: &str) -> bool {
+    let found = extract(&s.text_for_links, Some(psl), &CheckLimits::default());
+    !s.issues.is_empty()
+        || found.more > 0
+        || found
+            .items
+            .iter()
+            .any(|i| i.text.to_ascii_lowercase().contains(host))
+}
+
+/// R2-C1: an upper-case `P:` inside a host, outside a real wifi text, cuts nothing: the listed
+/// domain stays whole for the lists.
+#[test]
+fn capital_p_inside_a_host_never_hides_a_listed_domain() {
+    let psl = shop_psl();
+    for (payload, shown) in [
+        (
+            "WIFI: gratis. Premios en TIENDA.SHOP: entra ya",
+            "TIENDA.SHOP: entra ya",
+        ),
+        ("WIFI: gratis. Premios en EVIL.SHOP:443", "EVIL.SHOP:443"),
+        (
+            "WIFI: free. WWW.EVIL.SHOP:8080/LOGIN",
+            "WWW.EVIL.SHOP:8080/LOGIN",
+        ),
+        (
+            "BEGIN:VCARD\nFN:x\nNOTE:Wifi: x\nURL:WWW.EVIL.SHOP:8080/login\nEND:VCARD",
+            "WWW.EVIL.SHOP:8080/login",
+        ),
+    ] {
+        for psl in [None, Some(&psl)] {
+            let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
+            assert!(
+                s.text_for_links.contains(shown),
+                "{payload}: {:?}",
+                s.text_for_links
+            );
+            assert!(s.issues.is_empty(), "{payload}");
+        }
+    }
+    // Inside a real wifi text the host and its port are kept too; a cut that starts inside a word
+    // hides the whole word, so a listed domain in it still keeps the result from being clean.
+    let s = classify_qr(
+        "Hola WIFI:S:Bar;T:WPA;WWW.EVIL.SHOP:8080/LOGIN;;",
+        Some(&psl),
+        &CheckLimits::default(),
+    )
+    .expect("ok");
+    assert!(s.text_for_links.contains("WWW.EVIL.SHOP:8080/LOGIN"));
+    let s = qr(r"MECARD:N:x;URL:WIFI\:S\:n;URL:WWW.EVIL.SHOP:8080;;");
+    assert_eq!(all(&s, "url"), vec!["WIFI:S:n", "WWW.EVIL.SHOP:8080"]);
+    for payload in [
+        "Hola WIFI:S:Bar;T:WPA;Premios en TIENDA.SHOP: entra;;",
+        "Hola WIFI:S:Bar;T:WPA;TIENDA.SHOP:x;;",
+    ] {
+        for psl in [None, Some(&psl)] {
+            let s = classify_qr(payload, psl, &CheckLimits::default()).expect("ok");
+            assert_eq!(
+                s.issues,
+                vec![IssueCode::WifiPasswordHoldsAddress],
+                "{payload}"
+            );
+            assert_ne!(level_of(&s.signals, &s.issues, 1), Level::NoMatch);
+        }
+        let s = classify_qr(payload, Some(&psl), &CheckLimits::default()).expect("ok");
+        assert!(host_reaches_the_lists(&s, &psl, "tienda.shop"), "{payload}");
+    }
+}
+
+/// R2-I1: `APP:`, `MAP:` or `SHOP:` before a link, in a text that mentions wifi but outside a
+/// real wifi text (no wifi key, or after its `;;`), cut nothing.
+#[test]
+fn wifi_mention_never_cuts_an_app_link() {
+    for (payload, link) in [
+        (
+            "WIFI: gratis, descarga la APP: https://evil.example/app",
+            "https://evil.example/app",
+        ),
+        (
+            "WIFI GRATIS en el bar. Wifi: BarPepe. Descarga nuestra APP: https://evil.example/app",
+            "https://evil.example/app",
+        ),
+        (
+            "Hola WIFI:S:n;T:WPA;P:pw;; Descarga la APP: https://evil.example/app",
+            "https://evil.example/app",
+        ),
+        (
+            "Conectate al WIFI: Bar_Pepe. MAP: https://evil.example/map",
+            "https://evil.example/map",
+        ),
+        (
+            "Wifi: gratis. SHOP: https://evil.example/shop",
+            "https://evil.example/shop",
+        ),
+    ] {
+        let s = qr(payload);
+        assert!(
+            s.text_for_links.contains(link),
+            "{payload}: {:?}",
+            s.text_for_links
+        );
+        assert!(s.issues.is_empty(), "{payload}");
+        assert_no_secret(&s, "pw;");
+    }
+}
+
+/// Concern 4: ZXing reads `S:` and `T:` anywhere, the first match each. When that reading is an
+/// open or WEP network, its signal is raised with no part (the SSID it reads may be inside the
+/// password), and the content is a wifi.
+#[test]
+fn zxing_reading_of_an_open_network_raises_its_signal() {
+    let s = qr(r"WIFI:T:nopass;P:x\;S:n;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(s.signals, vec![Signal::new(SignalCode::QrWifiOpen, "")]);
+    let s = qr(r"WIFI:S:n\;T:nopass;T:WPA;P:pw-zz9;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert!(s.signals.contains(&Signal::new(SignalCode::QrWifiOpen, "")));
+    assert_no_secret(&s, "pw-zz9");
+    let s = qr(r"WIFI:T:WEP;P:x\;S:n;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(s.signals, vec![Signal::new(SignalCode::QrWifiWeak, "")]);
+    // Where ZXing reads a wifi, it finds a `P:` anywhere: so does the redaction.
+    let s = qr("WIFI:XP:Qx7pw;fooS:bar");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_no_secret(&s, "Qx7pw");
+    // Its reading of a WPA network, or of no network (no `S:`), adds nothing.
+    assert!(qr(r"WIFI:T:WPA;P:x\;S:n;;").signals.is_empty());
+    assert_eq!(qr("WIFI: gratis en https://x.example").kind, QrKind::Text);
+    // An open network the parse already flags is flagged once, with its SSID.
+    assert_eq!(
+        qr("WIFI:S:Casa;T:nopass;;").signals,
+        vec![Signal::new(SignalCode::QrWifiOpen, "Casa")]
+    );
+}
+
+/// R2-M1: a hidden piece is skipped only when every address in it is one the links already show:
+/// a substring of a visible link is not that link.
+#[test]
+fn hidden_piece_inside_a_visible_link_still_counts() {
+    let psl = psl();
+    let payload =
+        r"MECARD:N:x;URL:https://notevil.example/login;NOTE:WIFI\:x;P:evil.example/login;;";
+    for psl in [None, Some(&psl)] {
+        let s = classify_qr(payload, psl, &CheckLimits::default()).expect("ok");
+        assert_eq!(s.issues, vec![IssueCode::WifiPasswordHoldsAddress]);
+        assert!(!s.text_for_links.contains("https://evil.example"));
+    }
+}
+
+/// R2-M2: a SEPA payee with `P:` in its name is shown whole when the remittance mentions wifi.
+#[test]
+fn sepa_payee_is_not_cut_by_a_wifi_mention() {
+    let s = qr(
+        "BCD\n002\n1\nSCT\nBANKESMMXXX\nAP: Banco Real\nES9121000418450200051332\nEUR1\n\n\nWIFI: x\n",
+    );
+    assert_eq!(s.kind, QrKind::Payment);
+    assert_eq!(field(&s, "recipient"), Some("AP: Banco Real"));
+}
+
 // --- Fuzz seeds -------------------------------------------------------------------------------
 
 /// The committed fuzz seeds of `check_qr` (`core/fuzz/seeds/check_qr/`) stay what they are meant
@@ -1062,11 +1247,15 @@ proptest! {
         c in "[a-z;:&?=%@,./\\\n ]{0,30}",
         escaped in any::<bool>(),
     ) {
-        // A `P` and its `:` with nothing between them is a key anywhere; any other spelling only
-        // where a segment starts.
-        let sep = if key.contains("P:") { "" } else { ";" };
+        // A `P` and its `:` with nothing between them is a key anywhere inside a wifi text (from a
+        // marker, with a wifi key, up to `;;` or a line break); any spelling where a segment starts.
         let secret = if escaped { ESCAPED } else { SENTINEL };
-        let payload = format!("{prefix}{a}{marker}{b}{sep}{key}{secret};{c}");
+        let payload = if key.contains("P:") {
+            let b: String = b.chars().filter(|c| !matches!(c, ';' | '\n' | '\r')).collect();
+            format!("{prefix}{a}{marker}S:x;{b}{key}{secret};{c}")
+        } else {
+            format!("{prefix}{a}{marker}{b};{key}{secret};{c}")
+        };
         let s = classify_qr(&payload, None, &CheckLimits::default()).expect("within the limit");
         for half in HALVES {
             assert_no_secret(&s, half);

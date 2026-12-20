@@ -10,11 +10,14 @@
 //! a `WIFI` marker (spaces and invisible characters included) embedded in any form, with and
 //! without a PSL: no byte of the password appears in the summary's `Debug` output; a password
 //! holding a link raises `wifi_password_holds_address`, so the level is never `nomatch`; a
-//! premium-rate phone in a vCard that mentions wifi keeps its signal; and a link whose user info
-//! looks like a wifi key stays whole in the text for links.
+//! premium-rate phone in a vCard that mentions wifi keeps its signal; a link whose user info
+//! looks like a wifi key stays whole in the text for links; and a listed domain (`evil.shop`, in
+//! any letter case, with a port, a path, a `P:` right after it or after `APP:`) written after a
+//! wifi mention either reaches the list check (`extract` finds it in the text for links) or
+//! raises the issue: never «Sin coincidencias».
 use korin_core::check::{
-    CheckLimits, IssueCode, Level, PublicSuffixes, QrError, QrKind, SignalCode, classify_qr,
-    level_of,
+    CheckLimits, IssueCode, Level, PublicSuffixes, QrError, QrKind, QrSummary, SignalCode,
+    classify_qr, extract, level_of,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -22,7 +25,7 @@ const SENTINEL: &str = "Qx7SENTINELpw";
 /// The sentinel with an escaped `;` in the middle, and its two halves.
 const ESCAPED: &str = r"Qx7SEN\;TINELpw";
 const HALVES: [&str; 2] = ["Qx7SEN", "TINELpw"];
-const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
+const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\nshop\ntest\nuk\nxn--p1ai\n";
 const LINK: &str = "https://wifi:p:@evil.example:8080/login";
 
 fn check(payload: &str, limits: &CheckLimits) {
@@ -71,6 +74,18 @@ fn no_password(payload: &str, psl: Option<&PublicSuffixes>) {
     }
 }
 
+/// Whether a listed `evil.shop` can never come out «Sin coincidencias»: the issue is raised, or the
+/// text for links still shows it to the list check.
+fn reaches_the_lists(s: &QrSummary, psl: &PublicSuffixes) -> bool {
+    let found = extract(&s.text_for_links, Some(psl), &CheckLimits::default());
+    !s.issues.is_empty()
+        || found.more > 0
+        || found
+            .items
+            .iter()
+            .any(|i| i.text.to_ascii_lowercase().contains("evil.shop"))
+}
+
 /// A password that is a link: never shown, and never a clean result.
 fn hidden_link(payload: &str, psl: Option<&PublicSuffixes>) {
     let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
@@ -106,28 +121,32 @@ fuzz_target!(|data: &[u8]| {
     if text.len() > 1000 || HALVES.iter().any(|h| bare.contains(h)) {
         return;
     }
-    let psl = PublicSuffixes::from_kps1(KPS1.as_bytes()).expect("the fuzz KPS1 loads");
+    let shop = PublicSuffixes::from_kps1(KPS1.as_bytes()).expect("the fuzz KPS1 loads");
+    let psl = &shop;
     let pick = |i: usize, options: &[&'static str]| {
         let b = data.get(i).copied().unwrap_or_default();
         options[usize::from(b) % options.len()]
     };
     let with_psl = data.get(4).is_some_and(|b| b % 2 == 1);
-    let psl = with_psl.then_some(&psl);
+    let psl = with_psl.then_some(psl);
     let key = pick(
         0,
         &["P:", "p:", "\\P:", "P\\:", "XP:", " P :", "\u{200b}P:"],
     );
-    // A `P` right before its `:` is a key anywhere; any other spelling only where a segment starts.
-    let glue = if key.contains("P:") { "" } else { ";" };
+    // A `P` right before its `:` is a key anywhere inside a wifi text (from a marker, with a wifi
+    // key, up to `;;` or a line break; a whole `WIFI:` content ZXing reads as a wifi); any
+    // spelling where a segment starts. `XP:` starts no segment.
+    let literal = key.contains("P:");
+    let head = if key == "XP:" { "S:x;" } else { "" };
     let secret = if data.get(5).is_some_and(|b| b % 2 == 1) {
         ESCAPED
     } else {
         SENTINEL
     };
-    no_password(&format!("WIFI:{key}{secret};{text}"), psl);
+    no_password(&format!("WIFI:{head}{key}{secret};{text}"), psl);
     let before = text.trim_end_matches('\\');
-    no_password(&format!("WIFI:{before};{key}{secret};{before}"), psl);
-    no_password(&format!("WIFI:{before};{key}{secret}"), psl);
+    no_password(&format!("WIFI:{head}{before};{key}{secret};{before}"), psl);
+    no_password(&format!("WIFI:{head}{before};{key}{secret}"), psl);
 
     // A `WIFI` marker embedded in any form, the password segment somewhere after it.
     let (prefix, suffix) = [
@@ -169,18 +188,27 @@ fuzz_target!(|data: &[u8]| {
     }
     let (a, b) = text.split_at(at);
     let b = b.trim_end_matches('\\');
-    no_password(
-        &format!("{prefix}{a}{marker}{b};{key}{secret};{a}{suffix}"),
-        psl,
-    );
+    // `b` inside a wifi text: no `;` or line break to end it.
+    let run_b: String = b
+        .chars()
+        .filter(|c| !matches!(c, ';' | '\n' | '\r'))
+        .collect();
+    let lead = if key == "XP:" {
+        format!("{marker}S:x;{run_b}")
+    } else {
+        format!("{marker}{b};")
+    };
+    no_password(&format!("{prefix}{a}{lead}{key}{secret};{a}{suffix}"), psl);
     hidden_link(
-        &format!("{prefix}{a}{marker}{b};{key}https://{SENTINEL}.example/x;{a}{suffix}"),
+        &format!("{prefix}{a}{lead}{key}https://{SENTINEL}.example/x;{a}{suffix}"),
         psl,
     );
-    no_password(
-        &format!("{prefix}{marker}{b}{glue}{key}{secret}{suffix}"),
-        psl,
-    );
+    let glued = if literal {
+        format!("{marker}S:x;{run_b}")
+    } else {
+        format!("{marker}{b};")
+    };
+    no_password(&format!("{prefix}{glued}{key}{secret}{suffix}"), psl);
 
     // No lost signal: a premium-rate phone in a vCard that mentions wifi.
     let line = |t: &str| t.replace(['\n', '\r'], " ");
@@ -219,4 +247,26 @@ fuzz_target!(|data: &[u8]| {
     let s = classify_qr(&note, psl, &CheckLimits::default()).expect("within the limit");
     assert!(s.text_for_links.contains(LINK), "{note:?}: {s:?}");
     assert!(s.issues.is_empty(), "{note:?}: {s:?}");
+
+    // No listed domain below the list check: written after a wifi mention, in any shape.
+    let listed = pick(
+        7,
+        &[
+            "EVIL.SHOP",
+            "evil.shop",
+            "EVIL.SHOP:443",
+            "WWW.EVIL.SHOP:8080/LOGIN",
+            "EVIL.SHOP: entra ya",
+            "EVIL.SHOP:x",
+            "APP: https://evil.shop/app",
+            "HTTPS://EVIL.SHOP:443/X",
+        ],
+    );
+    for payload in [
+        format!("Wifi del bar: {a}{marker}{b} {listed}"),
+        format!("Hola {marker}S:x;{run_b} {listed}"),
+    ] {
+        let s = classify_qr(&payload, Some(&shop), &CheckLimits::default()).expect("within");
+        assert!(reaches_the_lists(&s, &shop), "{payload:?}: {s:?}");
+    }
 });
