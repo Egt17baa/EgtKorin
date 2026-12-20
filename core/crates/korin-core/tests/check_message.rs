@@ -1489,3 +1489,162 @@ fn holder_users_pages_host_keeps_brand_in_path() {
     assert_eq!(part(i, SignalCode::BrandInPath), "pppagix");
     assert!(!has(i, SignalCode::BrandNamedElsewhere));
 }
+
+// --- Round 1 of the review of commit 3 -------------------------------------------------------
+
+/// Default-ignorable code points no Android text view draws (review I-1), beyond those of UTS-46
+/// and the bidirectional controls: the invisible operators, the deprecated format characters, the
+/// tags (and the variation selectors supplement inside that block), the shorthand format controls
+/// and the Khmer inherent vowels.
+const MORE_INVISIBLES: [char; 23] = [
+    '\u{2061}',
+    '\u{2062}',
+    '\u{2063}',
+    '\u{2064}',
+    '\u{206A}',
+    '\u{206B}',
+    '\u{206C}',
+    '\u{206D}',
+    '\u{206E}',
+    '\u{206F}',
+    '\u{E0000}',
+    '\u{E0001}',
+    '\u{E0020}',
+    '\u{E007F}',
+    '\u{E0100}',
+    '\u{E01EF}',
+    '\u{E0FFF}',
+    '\u{1BCA0}',
+    '\u{1BCA1}',
+    '\u{1BCA2}',
+    '\u{1BCA3}',
+    '\u{17B4}',
+    '\u{17B5}',
+];
+
+/// The hangul fillers: letters that show as blank (review I-1); the folding drops them.
+const HANGUL_FILLERS: [char; 4] = ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'];
+
+/// Review I-1: a character that does not show, inside a word of column A or B, never hides the ask.
+#[test]
+fn invisible_code_points_never_hide_an_ask_word() {
+    for c in MORE_INVISIBLES.iter().chain(&HANGUL_FILLERS) {
+        for (text, class) in [
+            (
+                format!("Su paq{c}uete está retenido https://otra.test/x"),
+                "delivery",
+            ),
+            (
+                format!("Su paquete está rete{c}nido https://otra.test/x"),
+                "delivery",
+            ),
+            (
+                format!("Tiene una mul{c}ta pendi{c}ente https://otra.test/x"),
+                "money",
+            ),
+            (
+                format!("Su cuenta ha sido bloquea{c}da https://otra.test/x"),
+                "account",
+            ),
+        ] {
+            let report = check_default(&text);
+            assert_eq!(
+                ask(&report, "otra.test").as_deref(),
+                Some(class),
+                "{text:?}"
+            );
+        }
+    }
+}
+
+/// Review I-1: the same characters inside a brand name never hide the name.
+#[test]
+fn invisible_code_points_never_hide_a_brand_name() {
+    for c in MORE_INVISIBLES.iter().chain(&HANGUL_FILLERS) {
+        let name = format!("Paque{c}tix");
+        assert_eq!(fold_for_match(&name), fold_for_match("paquetix"), "{c:?}");
+        let text = format!("{name}: su envio sale hoy https://otra.test/p");
+        let report = check_default(&text);
+        let i = item(&report, "otra.test");
+        assert_eq!(
+            fold_for_match(part(i, SignalCode::BrandNamedElsewhere)),
+            "paquetix",
+            "{text:?}"
+        );
+    }
+}
+
+/// Review I-2(a): a `.` between two digits (the Spanish thousands separator) does not end the
+/// sentence; one with no digit on either side still does.
+#[test]
+fn a_dot_between_digits_does_not_end_the_sentence() {
+    for text in [
+        "Tiene una multa de 1.500 EUR pendiente https://otra.test/x",
+        "Su multa de tráfico de 1.200 EUR sigue pendiente. Pague: https://otra.test/x",
+        "Deuda de 12.345.678 EUR pendiente https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("money"),
+            "{text}"
+        );
+    }
+    for text in [
+        "Multa de 1. Pendiente de nada https://otra.test/x",
+        "Multa 1.a pendiente https://otra.test/x",
+        "Multa a.5 pendiente https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text}");
+    }
+}
+
+/// Review m-3: the words of the asks fold like the names: a zero-width or bidirectional control,
+/// a look-alike of another script or a full-width form inside a word of column A or B.
+#[test]
+fn ask_words_fold_like_names() {
+    for text in [
+        "Su paque\u{200B}te está retenido https://otra.test/x",
+        "Su paquete está rete\u{202E}nido https://otra.test/x",
+        "Su p\u{430}quete está retenid\u{43E} https://otra.test/x",
+        "Su \u{FF50}\u{FF41}\u{FF51}\u{FF55}\u{FF45}\u{FF54}\u{FF45} está retenido https://otra.test/x",
+        "Su PÁQUETE está RETENIDO https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("delivery"),
+            "{text:?}"
+        );
+    }
+}
+
+/// Review m-3: `asks_action` also on an IP host (the brand signals only on a domain host).
+#[test]
+fn asks_action_on_an_ip_host() {
+    let report = check_default("Su paquete está retenido http://10.0.0.1/pago");
+    let i = item(&report, "10.0.0.1");
+    assert_eq!(ask(&report, "10.0.0.1").as_deref(), Some("delivery"));
+    assert!(has(i, SignalCode::IpHost));
+    assert_eq!(report.level, Level::Caution);
+}
+
+/// Review m-1: §112 takes the homonym itself only, never a host under it: an exact user-content
+/// entry below a holder's homonym is not the holder's own users' pages.
+#[test]
+fn holder_users_pages_rule_needs_the_homonym_itself() {
+    let mut data = paginas();
+    data.hosting = kfl(&[
+        ("alojado.test", Suffix),
+        ("pagame.test", Exact),
+        ("sitios.pagame.test", Exact),
+    ]);
+    let report = check(
+        "Pagix: verifique sus datos en https://sitios.pagame.test/acceso",
+        &data.load(),
+    );
+    let i = item(&report, "sitios.pagame.test");
+    assert!(has(i, SignalCode::UserContentHost), "{i:?}");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Pagix");
+}

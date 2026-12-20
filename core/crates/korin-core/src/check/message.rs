@@ -62,7 +62,7 @@ use super::fold::{fold_for_match, is_combining_accent, is_invisible_in_text};
 use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
 use super::run::parse_item;
-use super::signals::{CheckedItem, Findings, SignalCode, is_homonym, is_official, token_skeleton};
+use super::signals::{CheckedItem, Findings, SignalCode, is_official, token_skeleton};
 use super::url::HostKind;
 
 /// Words before the first `:` of the first line, at most, for a name among them to be in the
@@ -323,9 +323,21 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
     out
 });
 
-/// What ends a sentence for the asks: `.`, `!`, `?`, `¿`, `¡` and a line break.
-fn ends_sentence(c: char) -> bool {
-    matches!(c, '.' | '!' | '?' | '\u{BF}' | '\u{A1}' | '\n')
+/// What ends a sentence for the asks: `.`, `!`, `?`, `¿`, `¡` and a line break; a `.` between two
+/// ASCII digits does not (the thousands separator of «1.500 EUR»: review I-2(a) of Task 10b
+/// commit 3). `i` is the byte index of `c` in `s`.
+fn ends_sentence(s: &str, i: usize, c: char) -> bool {
+    match c {
+        '.' => {
+            let digit = |j: Option<usize>| {
+                j.and_then(|j| s.as_bytes().get(j))
+                    .is_some_and(u8::is_ascii_digit)
+            };
+            !(digit(i.checked_sub(1)) && digit(i.checked_add(1)))
+        }
+        '!' | '?' | '\u{BF}' | '\u{A1}' | '\n' => true,
+        _ => false,
+    }
 }
 
 /// The classes asked in the masked text (see [`AskClass`]): a sentence holds a word of column A
@@ -340,7 +352,7 @@ fn asks_of(
     // The sentence of each word: how many sentence ends come before it.
     let ends: Vec<usize> = masked
         .char_indices()
-        .filter(|&(_, c)| ends_sentence(c))
+        .filter(|&(i, c)| ends_sentence(masked, i, c))
         .map(|(i, _)| i)
         .collect();
     let mut seen = 0;
@@ -901,7 +913,8 @@ impl MessageAnalyzer for BrandNamedElsewhere {
         if out.missing(lists, ListSlot::Brands) {
             return;
         }
-        // Director §112: a brand whose homonym this host is under, when this same item got
+        // Director §112: a brand one of whose homonyms is this very host (the exact match of
+        // §112, never a host under it: review m-1 of commit 3), when this same item got
         // `user_content_host` (the exact entry match of the hosting analyzer, read from `out`, not
         // a second lookup), is not «named elsewhere» here: the link is the holder's own users'
         // pages. Without the hosting list there is no such match, and the signal stays.
@@ -917,7 +930,7 @@ impl MessageAnalyzer for BrandNamedElsewhere {
                 .filter(|&b| {
                     brands
                         .get(b)
-                        .is_some_and(|brand| is_homonym(brand, &host.ascii, lists.psl()))
+                        .is_some_and(|brand| brand.homonyms.contains(&host.ascii))
                 })
                 .collect(),
             _ => Vec::new(),
