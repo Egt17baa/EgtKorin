@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The message signals (Task 10b, director §93): what the text of a message says about its links.
+//! Two signals, both [`Severity::Caution`](super::Severity::Caution), per link or domain item of
+//! [`check_text`](super::check_text), never of an e-mail item and never in
+//! [`check_qr`](super::check_qr):
+//!
+//! - [`SignalCode::BrandNamedElsewhere`]: the message names a brand of `marcas.json`, the item's
+//!   host is not official of **any** brand it names, and either a named brand is in the sender
+//!   position or the host is in the shortener, hosting or user content lists. `part` is the name
+//!   as written: the sender's, otherwise the first in the text.
+//! - [`SignalCode::BrandInPath`]: only on a host of those lists, a piece of the path is a brand
+//!   token: equal, equal after [`skeleton`], or equal once repeated letters are collapsed on both
+//!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal (director §100.2).
+//!   `part` is the piece as written.
+//!
+//! **Matching a name** ([`message_context`], one pass): the text with the item spans of
+//! [`item_spans`](super::item_spans) masked; its words are the maximal runs of letters (Unicode
+//! alphabetic) and ASCII digits, running across the characters that do not show
+//! ([`is_zero_width`]) and combining accents; each word is compared by [`fold_for_match`]. A name
+//! of `n` words matches `n` words in a row whose folded forms are its own (whole words, never a
+//! substring). A `names_cased` name also needs its first word to start with a capital or be all
+//! in capitals; one written all in capitals matches only words all in capitals. An index of
+//! first folded words keeps the pass linear in the text for a given `marcas.json`.
+//!
+//! **Sender position:** the first line with something on it (after masking), trimmed, is exactly
+//! a name of the brand; or it has a `:` and the words before its first `:` are at most four and
+//! one of them starts a name of the brand.
+//!
+//! **Official of a named brand:** the host is one of the brand's `domains` or under one (never
+//! its `homonyms`: [`is_official`]), and it is in none of the shortener, hosting or user content
+//! lists (§96.1.5). With either list missing, no host is official: a missing list never makes a
+//! link look like the brand's own.
+//!
+//! Without `marcas.json`, or with it unreadable, the analyzers add its issue and no signal; a
+//! missing shortener or hosting list is named the same way.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use super::confusables::skeleton;
+use super::data::{Brand, is_name_alnum};
+use super::fold::{fold_for_match, is_combining_accent, is_zero_width};
+use super::limits::MIN_LOOKALIKE_TOKEN_CHARS;
+use super::lists::{CheckLists, ListSlot};
+use super::signals::{CheckedItem, Findings, SignalCode, is_official, token_skeleton};
+
+/// Words before the first `:` of the first line, at most, for a name among them to be in the
+/// sender position.
+const SENDER_WORDS: usize = 4;
+
+/// One name of a brand, compiled for matching.
+#[derive(Debug)]
+struct CompiledName {
+    /// Index of the brand in `marcas.json`.
+    brand: usize,
+    /// The name's words, folded.
+    words: Vec<String>,
+    /// From `names_cased`: the first word needs a capital.
+    cased: bool,
+    /// From `names_cased` and written all in capitals: every word all in capitals.
+    all_caps: bool,
+}
+
+/// The names and tokens of every brand, compiled once when `marcas.json` loads
+/// ([`CheckLists::load`]).
+#[derive(Debug, Default)]
+pub(crate) struct BrandNames {
+    names: Vec<CompiledName>,
+    /// First folded word ⇒ indices in `names`.
+    by_first: HashMap<String, Vec<usize>>,
+    /// Every token.
+    tokens: HashSet<String>,
+    /// [`token_skeleton`] of every token of at least [`MIN_LOOKALIKE_TOKEN_CHARS`].
+    skeletons: HashSet<String>,
+    /// [`collapse`] of every token of at least [`MIN_LOOKALIKE_TOKEN_CHARS`].
+    collapsed: HashSet<String>,
+}
+
+impl BrandNames {
+    pub(crate) fn compile(brands: &[Brand]) -> BrandNames {
+        let mut out = BrandNames::default();
+        for (brand, b) in brands.iter().enumerate() {
+            let lists = [(&b.names, false), (&b.names_cased, true)];
+            for (list, cased) in lists {
+                for name in list {
+                    let words: Vec<String> = words(name)
+                        .map(|r| fold_for_match(name.get(r).unwrap_or_default()))
+                        .collect();
+                    let Some(first) = words.first().cloned() else {
+                        continue;
+                    };
+                    out.by_first.entry(first).or_default().push(out.names.len());
+                    out.names.push(CompiledName {
+                        brand,
+                        words,
+                        cased,
+                        all_caps: cased && is_all_caps(name),
+                    });
+                }
+            }
+            for t in &b.tokens {
+                out.tokens.insert(t.clone());
+                if t.len() >= MIN_LOOKALIKE_TOKEN_CHARS {
+                    out.skeletons.insert(token_skeleton(t));
+                    out.collapsed.insert(collapse(t));
+                }
+            }
+        }
+        out
+    }
+
+    /// A piece of a path is a token, or written like one (see the [module](self)).
+    fn path_part_matches(&self, part: &str) -> bool {
+        let lower = part.to_ascii_lowercase();
+        self.tokens.contains(&lower)
+            || self.skeletons.contains(&skeleton(&lower))
+            || self.collapsed.contains(&collapse(&lower))
+    }
+}
+
+/// `s` with every run of one repeated character written once (`pppaquetix` ⇒ `paquetix`).
+fn collapse(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last = None;
+    for c in s.chars() {
+        if last != Some(c) {
+            out.push(c);
+        }
+        last = Some(c);
+    }
+    out
+}
+
+/// Some letter in capitals and none in lower case.
+fn is_all_caps(s: &str) -> bool {
+    s.chars().any(char::is_uppercase) && !s.chars().any(char::is_lowercase)
+}
+
+/// The byte ranges of the words of `s` (see the [module](self)): a word starts at a letter or an
+/// ASCII digit and runs over letters, digits, characters that do not show and combining accents.
+fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut chars = s.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let start = loop {
+            let (i, c) = chars.next()?;
+            if is_name_alnum(c) {
+                break i;
+            }
+        };
+        let mut end = s.len();
+        while let Some(&(i, c)) = chars.peek() {
+            if is_name_alnum(c) || is_zero_width(c) || is_combining_accent(c) {
+                chars.next();
+            } else {
+                end = i;
+                break;
+            }
+        }
+        Some(start..end)
+    })
+}
+
+/// What the text of a message says, for the [`MessageAnalyzer`]s: the brands it names and the
+/// name to show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessageContext {
+    /// Indices in `marcas.json` of the brands the message names, each once, in ascending order.
+    named: Vec<usize>,
+    /// A named brand is in the sender position.
+    sender: bool,
+    /// The name to show, as written: the first one in the sender position, otherwise the first one
+    /// in the text.
+    part: Option<String>,
+}
+
+impl MessageContext {
+    /// Indices in `marcas.json` of the brands the message names, ascending.
+    #[must_use]
+    pub fn named_brands(&self) -> &[usize] {
+        &self.named
+    }
+
+    /// A named brand is in the sender position.
+    #[must_use]
+    pub fn has_sender(&self) -> bool {
+        self.sender
+    }
+
+    /// The name to show, as written (see [`MessageContext`]).
+    #[must_use]
+    pub fn part(&self) -> Option<&str> {
+        self.part.as_deref()
+    }
+
+    /// `host` (ASCII) is official of a brand the message names (see the [module](self)).
+    #[must_use]
+    pub fn is_official_of_named(&self, host: &str, lists: &CheckLists) -> bool {
+        let (Some(brands), Some(shorteners), Some(hosting)) =
+            (lists.brands(), lists.shorteners(), lists.hosting())
+        else {
+            return false;
+        };
+        if shorteners.matches_normalized(host).is_some()
+            || hosting.matches_proper_parent(host).is_some()
+            || hosting.matches_exact_entry(host)
+        {
+            return false;
+        }
+        self.named
+            .iter()
+            .filter_map(|&b| brands.get(b))
+            .any(|brand| is_official(brand, host, lists.psl()))
+    }
+}
+
+/// One name found in the text: its brand and its byte range (first word to last).
+struct Found {
+    brand: usize,
+    range: Range<usize>,
+}
+
+/// The context of `text` with the item `spans` of [`item_spans`](super::item_spans) masked (see
+/// the [module](self)). Empty without `marcas.json`.
+#[must_use]
+pub fn message_context(text: &str, spans: &[Range<usize>], lists: &CheckLists) -> MessageContext {
+    let Some(names) = lists.brand_names() else {
+        return MessageContext::default();
+    };
+    let masked = mask(text, spans);
+    let ranges: Vec<Range<usize>> = words(&masked).collect();
+    let folded: Vec<String> = ranges
+        .iter()
+        .map(|r| fold_for_match(masked.get(r.clone()).unwrap_or_default()))
+        .collect();
+    let word = |i: usize| masked.get(ranges[i].clone()).unwrap_or_default();
+    let mut found = Vec::new();
+    for (i, first) in folded.iter().enumerate() {
+        let Some(candidates) = names.by_first.get(first) else {
+            continue;
+        };
+        for &n in candidates {
+            let name = &names.names[n];
+            let len = name.words.len();
+            let Some(window) = folded.get(i..i + len) else {
+                continue;
+            };
+            if window != name.words.as_slice() {
+                continue;
+            }
+            if name.cased {
+                let w = word(i);
+                if !(w.chars().next().is_some_and(char::is_uppercase) || is_all_caps(w)) {
+                    continue;
+                }
+            }
+            if name.all_caps && (i..i + len).any(|k| word(k).chars().any(char::is_lowercase)) {
+                continue;
+            }
+            found.push(Found {
+                brand: name.brand,
+                range: ranges[i].start..ranges[i + len - 1].end,
+            });
+        }
+    }
+    let sender = sender_of(&masked, &ranges, &found);
+    let shown = sender.or_else(|| found.iter().min_by_key(|f| f.range.start));
+    let mut named: Vec<usize> = found.iter().map(|f| f.brand).collect();
+    named.sort_unstable();
+    named.dedup();
+    MessageContext {
+        named,
+        sender: sender.is_some(),
+        part: shown
+            .and_then(|f| text.get(f.range.clone()))
+            .map(str::to_string),
+    }
+}
+
+/// `text` with each span replaced by as many spaces (byte offsets kept).
+fn mask(text: &str, spans: &[Range<usize>]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for span in spans {
+        let (start, end) = (span.start.max(at), span.end.min(text.len()));
+        if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            continue;
+        }
+        out.push_str(text.get(at..start).unwrap_or_default());
+        out.extend(std::iter::repeat_n(' ', end - start));
+        at = end;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    out
+}
+
+/// The first name found in the sender position (see the [module](self)), if any.
+fn sender_of<'f>(masked: &str, words: &[Range<usize>], found: &'f [Found]) -> Option<&'f Found> {
+    let mut start = 0;
+    let line = masked
+        .split('\n')
+        .map(|l| {
+            let range = start..start + l.len();
+            start += l.len() + 1;
+            range
+        })
+        .find(|r| !masked.get(r.clone()).unwrap_or_default().trim().is_empty())?;
+    let text = masked.get(line.clone()).unwrap_or_default();
+    let lead = text.len() - text.trim_start().len();
+    let trimmed = line.start + lead..line.start + text.trim_end().len();
+    let in_order = |f: &&Found| f.range.start;
+    if let Some(f) = found
+        .iter()
+        .filter(|f| f.range == trimmed)
+        .min_by_key(in_order)
+    {
+        return Some(f);
+    }
+    let colon = line.start + text.find(':')?;
+    let before = words
+        .iter()
+        .filter(|w| w.start >= line.start && w.start < colon)
+        .count();
+    if before > SENDER_WORDS {
+        return None;
+    }
+    found
+        .iter()
+        .filter(|f| f.range.start >= line.start && f.range.start < colon)
+        .min_by_key(in_order)
+}
+
+/// One family of message signals. Like an [`Analyzer`](super::Analyzer), it only **appends** to
+/// `out`, and adds at most one signal of each of its codes.
+pub trait MessageAnalyzer: Send + Sync {
+    /// A stable, unique name, in snake case.
+    fn id(&self) -> &'static str;
+
+    /// Appends to `out` what this analyzer finds for `item` in the message `msg`.
+    fn analyze(
+        &self,
+        msg: &MessageContext,
+        item: &CheckedItem,
+        lists: &CheckLists,
+        out: &mut Findings,
+    );
+}
+
+static MESSAGE_ANALYZERS: [&dyn MessageAnalyzer; 2] = [&BrandNamedElsewhere, &BrandInPath];
+
+/// The message analyzers, in the order they run: `brand_named_elsewhere`, `brand_in_path`.
+#[must_use]
+pub fn message_analyzers() -> &'static [&'static dyn MessageAnalyzer] {
+    &MESSAGE_ANALYZERS
+}
+
+/// The host (ASCII) is in the shortener list, or a subdomain of a hosting entry, or an exact
+/// user content entry. Each missing list is named in `out`.
+fn listed(host: &str, lists: &CheckLists, out: &mut Findings) -> bool {
+    let mut listed = false;
+    if !out.missing(lists, ListSlot::Shorteners) {
+        listed |= lists
+            .shorteners()
+            .is_some_and(|s| s.matches_normalized(host).is_some());
+    }
+    if !out.missing(lists, ListSlot::Hosting) {
+        listed |= lists.hosting().is_some_and(|h| {
+            h.matches_proper_parent(host).is_some() || h.matches_exact_entry(host)
+        });
+    }
+    listed
+}
+
+/// [`SignalCode::BrandNamedElsewhere`] (see the [module](self)).
+struct BrandNamedElsewhere;
+
+impl MessageAnalyzer for BrandNamedElsewhere {
+    fn id(&self) -> &'static str {
+        "brand_named_elsewhere"
+    }
+
+    fn analyze(
+        &self,
+        msg: &MessageContext,
+        item: &CheckedItem,
+        lists: &CheckLists,
+        out: &mut Findings,
+    ) {
+        let Some(host) = item.domain() else {
+            return;
+        };
+        if out.missing(lists, ListSlot::Brands) {
+            return;
+        }
+        let Some(part) = msg.part() else {
+            return;
+        };
+        let listed = listed(&host.ascii, lists, out);
+        if msg.is_official_of_named(&host.ascii, lists) {
+            return;
+        }
+        if msg.has_sender() || listed {
+            out.signal(SignalCode::BrandNamedElsewhere, part);
+        }
+    }
+}
+
+/// [`SignalCode::BrandInPath`] (see the [module](self)).
+struct BrandInPath;
+
+impl MessageAnalyzer for BrandInPath {
+    fn id(&self) -> &'static str {
+        "brand_in_path"
+    }
+
+    fn analyze(
+        &self,
+        _msg: &MessageContext,
+        item: &CheckedItem,
+        lists: &CheckLists,
+        out: &mut Findings,
+    ) {
+        let Some(host) = item.domain() else {
+            return;
+        };
+        if out.missing(lists, ListSlot::Brands) {
+            return;
+        }
+        let Some(names) = lists.brand_names() else {
+            return;
+        };
+        if !listed(&host.ascii, lists, out) {
+            return;
+        }
+        for piece in item
+            .url
+            .path()
+            .split(['/', '\\'])
+            .flat_map(|p| p.split('.'))
+        {
+            let parts =
+                std::iter::once(piece).chain(piece.split('-').filter(|_| piece.contains('-')));
+            if let Some(part) = parts
+                .filter(|p| !p.is_empty())
+                .find(|p| names.path_part_matches(p))
+            {
+                out.signal(SignalCode::BrandInPath, part);
+                return;
+            }
+        }
+    }
+}

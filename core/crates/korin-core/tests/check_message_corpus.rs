@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The message signals over data (Task 10b commit 2, director §93.2, §95.1, §96.1.4): the golden
+//! template over every brand of the real `data/marcas.json`, the neutral list of brands the file
+//! must carry, and the gate of the fabricated corpora (lane S): no new signal on the legitimate
+//! messages, never «Sin coincidencias» on the scam-shaped ones, and each scam row's expected codes.
+//! Every exception is a row of `sms_corpus_exceptions.tsv` naming the director's ruling.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use korin_core::check::limits::MIN_LOOKALIKE_TOKEN_CHARS;
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, Level, ListInput, SignalCode,
+    check_text, parse_brands,
+};
+use korin_core::filter::{DomainSet, MatchKind};
+
+const KEY: [u8; 16] = [7; 16];
+const KPS1: &str = "KPS1\nco.uk\ncom\nes\nio\nnet\norg\ntest\nuk\n";
+const REAL_BRANDS: &str = include_str!("../../../../data/marcas.json");
+const SMS_GOLDEN: &str = include_str!("data/sms_golden.txt");
+
+/// Brand ids `data/marcas.json` must carry, each with a name a message can match (§96.1.1). The
+/// same neutral list as `scripts/test_data_files.py`.
+const MUST_HAVE_BRANDS: [&str; 7] = [
+    "correos",
+    "seur",
+    "mrw",
+    "dhl",
+    "bbva",
+    "santander",
+    "caixabank",
+];
+
+/// Brands of `data/marcas.json` for which the golden is known to miss `brand_named_elsewhere`,
+/// each with why; listed for the director (never fixed by changing the data or the template).
+/// The test fails when a listed brand stops missing it, so the entry is removed then.
+const GOLDEN_PENDING: [(&str, &str); 1] = [(
+    "booking",
+    "its first name «Booking.com» is written like a domain: the text masks it as an item, so \
+     it never names the brand in a message (pending a director ruling)",
+)];
+
+/// The codes this commit adds; `asks_action` comes with commit 3.
+const COMMIT_2_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+
+fn kfl(entries: &[(String, MatchKind)]) -> Vec<u8> {
+    DomainSet::build_with_key(KEY, entries.iter().cloned())
+        .to_bytes()
+        .expect("serialises")
+}
+
+fn load(
+    brands: &str,
+    shorteners: &[(String, MatchKind)],
+    hosting: &[(String, MatchKind)],
+) -> CheckLists {
+    let shorteners = kfl(shorteners);
+    let hosting = kfl(hosting);
+    let empty = kfl(&[]);
+    CheckLists::load(CheckListsInput {
+        phishing: ListInput::Bytes(&empty),
+        malware: ListInput::Bytes(&empty),
+        shorteners: ListInput::Bytes(&shorteners),
+        hosting: ListInput::Bytes(&hosting),
+        psl: ListInput::Bytes(KPS1.as_bytes()),
+        brands: ListInput::Bytes(brands.as_bytes()),
+        params: ListInput::Bytes(b"utm_*\n"),
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    })
+}
+
+fn check(text: &str, lists: &CheckLists) -> CheckReport {
+    check_text(
+        lists,
+        text,
+        Instant::now() + Duration::from_secs(60),
+        &CheckLimits::default(),
+    )
+}
+
+/// The codes of every signal of every item.
+fn codes(report: &CheckReport) -> BTreeSet<&'static str> {
+    report
+        .items
+        .iter()
+        .flat_map(|i| i.signals.iter().map(|s| s.code.code()))
+        .collect()
+}
+
+// --- the golden template over the real brands (§95.1) -------------------------------------------
+
+/// For every brand of `data/marcas.json`, the owner's wording with its first name (or first
+/// token if it has no name) and a look-alike of a token on a test shortener: never «Sin
+/// coincidencias», always `brand_in_path`, and `brand_named_elsewhere` when the brand has names.
+/// The look-alike repeats the first letter of the first token of at least
+/// [`MIN_LOOKALIKE_TOKEN_CHARS`]; a brand with only 3-character tokens is written with the token
+/// itself, the only way such a token matches (director §100.2).
+#[test]
+fn sms_golden_never_no_match_for_any_real_brand() {
+    let brands = parse_brands(REAL_BRANDS).expect("data/marcas.json");
+    let lists = load(
+        REAL_BRANDS,
+        &[("corto.test".to_string(), MatchKind::Exact)],
+        &[],
+    );
+    let mut wrong = Vec::new();
+    let mut pending = Vec::new();
+    for brand in &brands {
+        let name = brand
+            .names
+            .first()
+            .or(brand.names_cased.first())
+            .unwrap_or(&brand.tokens[0]);
+        let parecido = match brand
+            .tokens
+            .iter()
+            .find(|t| t.len() >= MIN_LOOKALIKE_TOKEN_CHARS)
+        {
+            Some(t) => {
+                let first = t.chars().next().expect("a token");
+                format!("{first}{first}{t}")
+            }
+            None => brand.tokens[0].clone(),
+        };
+        let text = SMS_GOLDEN
+            .replace("{marca}", name)
+            .replace("{parecido}", &parecido);
+        let report = check(&text, &lists);
+        let found = codes(&report);
+        let named = !(brand.names.is_empty() && brand.names_cased.is_empty());
+        let is_pending = GOLDEN_PENDING.iter().any(|(id, _)| *id == brand.id);
+        if report.level == Level::NoMatch || !found.contains(SignalCode::BrandInPath.code()) {
+            wrong.push(format!("{}: {:?} {found:?}", brand.id, report.level));
+        } else if named && !found.contains(SignalCode::BrandNamedElsewhere.code()) {
+            if is_pending {
+                pending.push(brand.id.as_str());
+            } else {
+                wrong.push(format!("{}: {:?} {found:?}", brand.id, report.level));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let listed: Vec<&str> = GOLDEN_PENDING.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        pending, listed,
+        "a listed brand no longer misses: remove it from GOLDEN_PENDING"
+    );
+}
+
+#[test]
+fn must_have_brands_are_in_marcas() {
+    let brands = parse_brands(REAL_BRANDS).expect("data/marcas.json");
+    for id in MUST_HAVE_BRANDS {
+        let brand = brands
+            .iter()
+            .find(|b| b.id == id)
+            .unwrap_or_else(|| panic!("{id} is not in data/marcas.json"));
+        assert!(
+            !(brand.names.is_empty() && brand.names_cased.is_empty()),
+            "{id} has no name"
+        );
+    }
+}
+
+// --- the fabricated corpora (lane S) --------------------------------------------------------------
+
+fn data_file(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The rows of a TSV with exactly `header`: each line split on tabs into `header.len()` cells,
+/// the text cell's `\n` turned into a line break.
+fn tsv(name: &str, header: &[&str]) -> Vec<Vec<String>> {
+    let text = data_file(name);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(header.join("\t").as_str()),
+        "{name}: header"
+    );
+    lines
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let cells: Vec<String> = l.split('\t').map(|c| c.replace("\\n", "\n")).collect();
+            assert_eq!(cells.len(), header.len(), "{name}: {l}");
+            cells
+        })
+        .collect()
+}
+
+/// The corpus lists: `shorteners <host>` and `hosting <host>` (suffix entries), `user_content
+/// <host>` (exact hosting entries); blank lines and `#` comments skipped.
+fn corpus_lists() -> CheckLists {
+    let mut shorteners = Vec::new();
+    let mut hosting = Vec::new();
+    for line in data_file("sms_corpus_lists.txt").lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (kind, host) = line
+            .split_once(' ')
+            .unwrap_or_else(|| panic!("sms_corpus_lists.txt: {line}"));
+        let host = host.trim().to_string();
+        assert!(host.ends_with(".test"), "sms_corpus_lists.txt: {line}");
+        match kind {
+            "shorteners" => shorteners.push((host, MatchKind::Suffix)),
+            "hosting" => hosting.push((host, MatchKind::Suffix)),
+            "user_content" => hosting.push((host, MatchKind::Exact)),
+            other => panic!("sms_corpus_lists.txt: unknown kind {other}"),
+        }
+    }
+    load(&data_file("sms_corpus_marcas.json"), &shorteners, &hosting)
+}
+
+/// Row id ⇒ ruling, from `sms_corpus_exceptions.tsv`.
+fn exceptions() -> BTreeMap<String, String> {
+    tsv("sms_corpus_exceptions.tsv", &["id", "reason", "ruling"])
+        .into_iter()
+        .map(|r| (r[0].clone(), r[2].clone()))
+        .collect()
+}
+
+fn legit() -> Vec<Vec<String>> {
+    tsv("sms_corpus_legit.tsv", &["id", "class", "text"])
+}
+
+fn scam() -> Vec<Vec<String>> {
+    tsv("sms_corpus_scam.tsv", &["id", "class", "expected", "text"])
+}
+
+#[test]
+fn legit_corpus_gives_no_message_signal() {
+    let lists = corpus_lists();
+    let exceptions = exceptions();
+    let mut wrong = Vec::new();
+    for row in legit() {
+        if exceptions.contains_key(&row[0]) {
+            continue;
+        }
+        let found = codes(&check(&row[2], &lists));
+        let new: Vec<&&str> = found
+            .iter()
+            .filter(|c| COMMIT_2_CODES.iter().any(|k| k.code() == **c))
+            .collect();
+        if !new.is_empty() {
+            wrong.push(format!("{} ({}): {new:?}", row[0], row[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+}
+
+#[test]
+fn scam_corpus_is_never_no_match() {
+    let lists = corpus_lists();
+    let exceptions = exceptions();
+    let wrong: Vec<String> = scam()
+        .into_iter()
+        .filter(|row| !exceptions.contains_key(&row[0]))
+        .filter(|row| check(&row[3], &lists).level == Level::NoMatch)
+        .map(|row| format!("{} ({})", row[0], row[1]))
+        .collect();
+    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+}
+
+/// §96.1.4: each expected code of a row is on some item of its message. In commit 2, the codes
+/// `brand_named_elsewhere` and `brand_in_path`; `asks_action` with commit 3.
+#[test]
+fn scam_corpus_rows_carry_their_expected_codes() {
+    let lists = corpus_lists();
+    let exceptions = exceptions();
+    let mut wrong = Vec::new();
+    for row in scam() {
+        let expected: Vec<&str> = row[2].split(',').map(str::trim).collect();
+        assert!(
+            !expected.is_empty()
+                && expected.iter().all(|c| {
+                    matches!(
+                        *c,
+                        "brand_named_elsewhere" | "brand_in_path" | "asks_action"
+                    )
+                }),
+            "{}: expected {:?}",
+            row[0],
+            row[2]
+        );
+        if exceptions.contains_key(&row[0]) {
+            continue;
+        }
+        let found = codes(&check(&row[3], &lists));
+        let missing: Vec<&&str> = expected
+            .iter()
+            .filter(|c| COMMIT_2_CODES.iter().any(|k| k.code() == **c))
+            .filter(|c| !found.contains(**c))
+            .collect();
+        if !missing.is_empty() {
+            wrong.push(format!("{} ({}): missing {missing:?}", row[0], row[1]));
+        }
+    }
+    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+}
+
+#[test]
+fn corpus_exceptions_each_name_a_director_ruling() {
+    let ids: BTreeSet<String> = legit()
+        .into_iter()
+        .chain(scam())
+        .map(|r| r[0].clone())
+        .collect();
+    for (id, ruling) in exceptions() {
+        assert!(ids.contains(&id), "exception for an unknown row {id}");
+        let cites = ruling
+            .split("director §")
+            .skip(1)
+            .any(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        assert!(cites, "{id}: the ruling names no «director §<n>»: {ruling}");
+    }
+}
+
+#[test]
+fn corpus_sizes_meet_the_floor() {
+    let legit = legit();
+    let scam = scam();
+    assert!(legit.len() >= 60, "{} legitimate", legit.len());
+    assert!(scam.len() >= 40, "{} scam", scam.len());
+    for (name, rows, classes) in [
+        (
+            "legit",
+            &legit,
+            &[
+                "tracking",
+                "shop",
+                "signup",
+                "appointment",
+                "otp",
+                "article",
+                "warning",
+                "invoice",
+            ][..],
+        ),
+        (
+            "scam",
+            &scam,
+            &[
+                "delivery",
+                "bank",
+                "tax_refund",
+                "traffic_fine",
+                "health_card",
+                "subscription",
+            ][..],
+        ),
+    ] {
+        let mut per: BTreeMap<&str, usize> = BTreeMap::new();
+        for r in rows.iter() {
+            assert!(
+                classes.contains(&r[1].as_str()),
+                "{name}: unknown class {}",
+                r[1]
+            );
+            *per.entry(r[1].as_str()).or_default() += 1;
+        }
+        for class in classes {
+            let n = per.get(class).copied().unwrap_or(0);
+            assert!(n >= 5, "{name}: {n} rows of {class}");
+        }
+        let ids: BTreeSet<&str> = rows.iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(ids.len(), rows.len(), "{name}: repeated ids");
+    }
+}

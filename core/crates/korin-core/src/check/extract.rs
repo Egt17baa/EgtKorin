@@ -94,6 +94,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
+use std::ops::Range;
 
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
@@ -171,6 +172,59 @@ const FILE_EXTENSIONS: [&str; 36] = [
 /// Finds the links, bare domains and e-mail domains of `text` (see the module documentation).
 #[must_use]
 pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Extracted {
+    scan(text, psl, limits, None)
+}
+
+/// The byte ranges of `text` written as a link, a bare domain or an e-mail address, by the same
+/// scanner as [`extract`], **all** of them (also those past [`CheckLimits::items`]), in order and
+/// without overlapping (touching or overlapping ranges are merged). The message signals read the
+/// text with these ranges masked (Task 10b), so a name written inside an address is not a name in
+/// the message. A range covers:
+/// - a link from its prefix to its end as cut, before its trailing punctuation is removed (so it
+///   may hold a final `.` or `)`);
+/// - a run of label characters and dots that gave a bare domain, whole;
+/// - an e-mail address from the first character of its local part (the characters before the
+///   `@` that can end one) to the end of its domain's run.
+///
+/// Text that gave no item (`http://` alone, a name without a known suffix) is in no range.
+#[must_use]
+pub fn item_spans(
+    text: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+) -> Vec<Range<usize>> {
+    extract_with_spans(text, psl, limits).1
+}
+
+/// [`extract`] and [`item_spans`] in one pass.
+pub(crate) fn extract_with_spans(
+    text: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+) -> (Extracted, Vec<Range<usize>>) {
+    let mut spans = Vec::new();
+    let extracted = scan(text, psl, limits, Some(&mut spans));
+    (extracted, spans)
+}
+
+/// Appends `range` to `spans`, merged with the last one if they touch or overlap.
+fn push_span(spans: &mut Vec<Range<usize>>, range: Range<usize>) {
+    if range.is_empty() {
+        return;
+    }
+    match spans.last_mut() {
+        Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+        _ => spans.push(range),
+    }
+}
+
+/// The scan of [`extract`]; with `spans`, also the ranges of [`item_spans`].
+fn scan(
+    text: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    mut spans: Option<&mut Vec<Range<usize>>>,
+) -> Extracted {
     let mut out = Collector::new(limits.items);
     let mut ahead = Ahead::default();
     let mut i = 0usize;
@@ -178,8 +232,17 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
     let mut joined_until = 0usize;
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
+        let pushes = out.pushes;
         if let Some(prefix) = link_prefix(rest, prev) {
             let (end, last) = take_link(text, i, &prefix, psl, limits, &mut ahead, &mut out);
+            if let Some(spans) = spans.as_deref_mut()
+                && out.pushes > pushes
+            {
+                // The link as cut (`take_link` may go on inside its host part), or past it when a
+                // dangerous scheme's body ran to the next white space.
+                let cut = ahead.cut_end(text, i);
+                push_span(spans, i..end.max(cut));
+            }
             prev = last;
             i = end;
         } else if is_label_char(c) {
@@ -201,6 +264,12 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
             if let Some(psl) = psl {
                 push_bare_domains(run, local_part, psl, &mut out);
             }
+            if let Some(spans) = spans.as_deref_mut()
+                && out.pushes > pushes
+            {
+                // The joined run, when it gave the item, is longer than the run.
+                push_span(spans, i..end.max(joined_until));
+            }
             prev = run.chars().next_back();
             i = end;
         } else if prev.is_some_and(is_local_char)
@@ -215,6 +284,21 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
             let end = start + text.get(start..).map_or(0, |r| run_len(r, false));
             let run = text.get(start..end).unwrap_or_default();
             push_email_domain(run, psl, &mut out);
+            if let Some(spans) = spans.as_deref_mut()
+                && out.pushes > pushes
+            {
+                // Back over the local part: the characters before the `@` that can end one, up
+                // to the previous `@` at most, so each character is read back once.
+                let local = text.get(..i).map_or(0, |before| {
+                    before
+                        .char_indices()
+                        .rev()
+                        .take_while(|&(_, c)| is_local_char(c))
+                        .last()
+                        .map_or(i, |(at, _)| at)
+                });
+                push_span(spans, local..end);
+            }
             prev = run.chars().next_back();
             i = end;
         } else {
@@ -234,6 +318,9 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
 /// SipHash keys), which keeps the memory small on a hostile text. A collision there (about 2⁻¹²⁸
 /// per pair) could only make `more` smaller, never zero once an item was left out.
 struct Collector {
+    /// Every call of [`Collector::push`], kept, repeated or left out: whether a stretch of the
+    /// text gave an item ([`item_spans`]).
+    pushes: usize,
     items: Vec<RawItem>,
     kept: HashSet<String>,
     left_out: HashSet<u128>,
@@ -245,6 +332,7 @@ struct Collector {
 impl Collector {
     fn new(limit: usize) -> Collector {
         Collector {
+            pushes: 0,
             items: Vec::new(),
             kept: HashSet::new(),
             left_out: HashSet::new(),
@@ -255,6 +343,7 @@ impl Collector {
     }
 
     fn push(&mut self, text: Cow<'_, str>, source: ItemSource) {
+        self.pushes += 1;
         if self.kept.contains(text.as_ref()) {
             return;
         }
@@ -1105,15 +1194,11 @@ fn is_mark(c: char) -> bool {
         || (matches!(c, '\u{0900}'..='\u{0DFF}') && !matches!(c, '\u{0964}' | '\u{0965}'))
 }
 
+/// A character that does not show, ignored inside a link: the list of
+/// [`is_zero_width`](super::fold::is_zero_width), shared with the message matcher (review m1 of
+/// the reader change).
 fn is_ignored(c: char) -> bool {
-    matches!(c,
-        '\u{00AD}'
-        | '\u{034F}'
-        | '\u{180B}'..='\u{180F}'
-        | '\u{200B}'..='\u{200D}'
-        | '\u{2060}'
-        | '\u{FE00}'..='\u{FE0F}'
-        | '\u{FEFF}')
+    super::fold::is_zero_width(c)
 }
 
 /// `rest` is an `@` followed by a label character.

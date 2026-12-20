@@ -15,6 +15,8 @@
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`lists`]: the lists one check reads, with the DNS filter's own matching rules
 //!   ([`CheckLists`]).
+//! - [`message`]: what the text of a message says about its links ([`message_context`],
+//!   [`message_analyzers`]).
 //! - [`psl`]: the Public Suffix List in the KPS1 format ([`PublicSuffixes`],
 //!   [`kps1_from_psl_dat`]).
 //! - [`qr`]: the content of a QR code once read, with the wifi password never returned
@@ -35,6 +37,7 @@ pub mod extract;
 pub mod fold;
 pub mod limits;
 pub mod lists;
+pub mod message;
 pub mod psl;
 pub mod qr;
 pub mod run;
@@ -46,12 +49,13 @@ pub mod verdict;
 pub use clean::{CleanOutcome, clean_url};
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
-pub use extract::{Extracted, ItemSource, RawItem, extract};
+pub use extract::{Extracted, ItemSource, RawItem, extract, item_spans};
 pub use fold::fold_for_match;
 pub use limits::CheckLimits;
 pub use lists::{
     CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,
 };
+pub use message::{MessageAnalyzer, MessageContext, message_analyzers, message_context};
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use qr::{QrError, QrKind, QrSummary, classify_qr};
 pub use run::{

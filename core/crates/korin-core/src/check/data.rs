@@ -170,7 +170,7 @@ fn valid_domain(domain: &str) -> bool {
 }
 
 /// A character of a name that counts as a letter or a digit.
-fn is_name_alnum(c: char) -> bool {
+pub(crate) fn is_name_alnum(c: char) -> bool {
     c.is_alphabetic() || c.is_ascii_digit()
 }
 

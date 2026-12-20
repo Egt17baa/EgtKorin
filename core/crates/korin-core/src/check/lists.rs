@@ -29,6 +29,7 @@ use std::collections::HashSet;
 
 use super::data::{Brand, TrackingParams, parse_brands, parse_tracking_params};
 use super::limits::{NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES};
+use super::message::BrandNames;
 use super::psl::PublicSuffixes;
 use crate::dns::{AllowEntry, BlockMode, Category, DnsEngine};
 use crate::domain::normalize;
@@ -135,6 +136,8 @@ pub struct CheckLists {
     hosting: Option<DomainSet>,
     psl: Option<PublicSuffixes>,
     brands: Option<Vec<Brand>>,
+    /// The names and tokens of `brands`, compiled for the message signals.
+    brand_names: Option<BrandNames>,
     params: Option<TrackingParams>,
     missing: Vec<(ListSlot, MissingWhy)>,
 }
@@ -239,6 +242,7 @@ impl CheckLists {
         let mut user = DnsEngine::new(BlockMode::NxDomain);
         user.set_allow_entries(input.allow);
 
+        let brand_names = brands.as_deref().map(BrandNames::compile);
         CheckLists {
             danger,
             user,
@@ -246,6 +250,7 @@ impl CheckLists {
             hosting,
             psl,
             brands,
+            brand_names,
             params,
             missing,
         }
@@ -307,6 +312,11 @@ impl CheckLists {
     #[must_use]
     pub fn brands(&self) -> Option<&[Brand]> {
         self.brands.as_deref()
+    }
+
+    /// The compiled names and tokens of the brands, unless `marcas.json` is missing.
+    pub(crate) fn brand_names(&self) -> Option<&BrandNames> {
+        self.brand_names.as_ref()
     }
 
     /// The tracking parameters, unless missing.

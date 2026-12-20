@@ -6,11 +6,11 @@
 
 use super::confusables::skeleton;
 
-/// The characters that do not show and are dropped before comparing: the soft hyphen, the
-/// combining grapheme joiner, the Mongolian free variation selectors, the zero-width space,
-/// non-joiner and joiner, the word joiner, the variation selectors and the BOM. The same set the
-/// extractor ignores inside a link (`check::extract`).
-fn is_zero_width(c: char) -> bool {
+/// The characters that do not show: the soft hyphen, the combining grapheme joiner, the Mongolian
+/// free variation selectors, the zero-width space, non-joiner and joiner, the word joiner, the
+/// variation selectors and the BOM. [`fold_for_match`] drops them, the message's words run across
+/// them, and the extractor ignores them inside a link (`check::extract`): one list for all three.
+pub(crate) fn is_zero_width(c: char) -> bool {
     matches!(c,
         '\u{00AD}'
         | '\u{034F}'
@@ -21,19 +21,24 @@ fn is_zero_width(c: char) -> bool {
         | '\u{FEFF}')
 }
 
+/// A combining diacritical mark of U+0300–U+036F: the accents of text written decomposed (`a`
+/// followed by U+0301). [`fold_for_match`] drops them, and the message's words run across them.
+pub(crate) fn is_combining_accent(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}')
+}
+
 /// `s` folded for matching: lowercase, without the zero-width characters of
-/// [`is_zero_width`], without the diacritics of the Latin letters of U+00C0–U+017F (`á` → `a`,
+/// [`is_zero_width`] and the combining accents of [`is_combining_accent`], without the diacritics of the Latin letters of U+00C0–U+017F (`á` → `a`,
 /// `ñ` → `n`, `ü` → `u`: the fixed table of [`skeleton`]), through [`skeleton`] (look-alikes of
 /// other scripts and widths become their prototype) and lowercase again. Two names that fold the
 /// same are the same name for the matcher. For comparing only, never for showing.
 ///
-/// `s` is text in NFC (a letter followed by a combining accent is not folded). Linear in `s`, the
-/// output bounded as [`skeleton`]'s; callers bound the input.
+/// Linear in `s`, the output bounded as [`skeleton`]'s; callers bound the input.
 #[must_use]
 pub fn fold_for_match(s: &str) -> String {
     let lower: String = s
         .chars()
-        .filter(|&c| !is_zero_width(c))
+        .filter(|&c| !is_zero_width(c) && !is_combining_accent(c))
         .flat_map(char::to_lowercase)
         .collect();
     skeleton(&lower).to_lowercase()
@@ -53,6 +58,7 @@ mod tests {
             "\u{FF30}\u{FF21}\u{FF31}\u{FF35}\u{FF25}\u{FF34}\u{FF29}\u{FF38}",
             "Paque\u{200B}tix",
             "Paque\u{AD}tix\u{FE0F}",
+            "Pa\u{301}quetix",
         ] {
             assert_eq!(fold_for_match(s), fold_for_match("paquetix"), "{s:?}");
         }

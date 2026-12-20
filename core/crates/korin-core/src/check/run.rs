@@ -35,9 +35,10 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::clean::{CleanOutcome, clean_url};
-use super::extract::{Extracted, ItemSource, RawItem, extract};
+use super::extract::{Extracted, ItemSource, RawItem, extract, extract_with_spans};
 use super::limits::CheckLimits;
 use super::lists::CheckLists;
+use super::message::{MessageContext, message_analyzers, message_context};
 use super::qr::{QrError, QrKind, classify_qr};
 use super::signals::{CheckedItem, IssueCode, Severity, Signal, analyze, cut};
 use super::url::{HostKind, ParsedUrl, Scheme, UrlError, parse_host, parse_url};
@@ -119,8 +120,9 @@ pub fn check_text(
     if text.len() > limits.text_bytes {
         return assemble(Vec::new(), &[], 0, None, vec![IssueCode::TextTooLong]);
     }
-    let extracted = extract(text, lists.psl(), limits);
-    run(lists, text, extracted, deadline, limits, None, Vec::new())
+    let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
+    let msg = message_context(text, &spans, lists);
+    run(lists, text, extracted, deadline, limits, Source::Text(&msg))
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -148,9 +150,16 @@ pub fn check_qr(
         extracted,
         deadline,
         limits,
-        Some(qr),
-        summary.issues,
+        Source::Qr(qr, summary.issues),
     ))
+}
+
+/// Where the text of a check comes from.
+enum Source<'m> {
+    /// A message: its context, for the message analyzers.
+    Text(&'m MessageContext),
+    /// A QR code's content: its report and issues. No message analyzer runs.
+    Qr(QrReport, Vec<IssueCode>),
 }
 
 /// The items of `extracted` checked, then the report.
@@ -160,9 +169,12 @@ fn run(
     extracted: Extracted,
     deadline: Instant,
     limits: &CheckLimits,
-    qr: Option<QrReport>,
-    qr_issues: Vec<IssueCode>,
+    source: Source<'_>,
 ) -> CheckReport {
+    let (msg, qr, qr_issues) = match source {
+        Source::Text(msg) => (Some(msg), None, Vec::new()),
+        Source::Qr(qr, issues) => (None, Some(qr), issues),
+    };
     let mut issues = Vec::new();
     // Nothing can be missed in a text with nothing in it.
     if !extracted.bare_domains_searched && !text.trim().is_empty() {
@@ -179,7 +191,7 @@ fn run(
         let (item, all) = if timed_out {
             (unchecked(&raw, IssueCode::TimeLimit, limits), Vec::new())
         } else {
-            check_item(&raw, lists, limits)
+            check_item(&raw, lists, limits, msg)
         };
         signals.extend(all);
         items.push(item);
@@ -219,11 +231,13 @@ fn assemble(
     }
 }
 
-/// Checks one item; returns its report and its signals before any cut.
+/// Checks one item; returns its report and its signals before any cut. With the context of the
+/// message (`check_text` only), the message analyzers then append to a link or domain item.
 fn check_item(
     raw: &RawItem,
     lists: &CheckLists,
     limits: &CheckLimits,
+    msg: Option<&MessageContext>,
 ) -> (ItemReport, Vec<Signal>) {
     let parsed = match raw.source {
         ItemSource::Link => parse_url(&raw.text, limits),
@@ -249,7 +263,14 @@ fn check_item(
         }
     };
     let item = CheckedItem::new(url, lists);
-    let findings = analyze(&item, lists);
+    let mut findings = analyze(&item, lists);
+    if let Some(msg) = msg
+        && matches!(raw.source, ItemSource::Link | ItemSource::Domain)
+    {
+        for analyzer in message_analyzers() {
+            analyzer.analyze(msg, &item, lists, &mut findings);
+        }
+    }
     let domain = item
         .url
         .host

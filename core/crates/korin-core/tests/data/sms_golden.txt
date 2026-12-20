@@ -1,0 +1,2 @@
+{marca}
+Incidencia en la entrega de su paquete por falta de datos. Actualice para poder realizar el reenvio: https://corto.test/{parecido}-ejemplo

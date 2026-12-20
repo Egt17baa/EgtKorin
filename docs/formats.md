@@ -508,9 +508,54 @@ en este orden:
 - **`part`** es el fragmento al que se refiere la señal, a lo sumo **256** bytes
   (`CheckLimits::part_bytes`), cortado en un límite de carácter: el esquema (`scheme_*`, `http`), el
   puerto (`port`), el host ASCII (`ip_host`, `punycode`, `long_host`), la etiqueta tal como se muestra
-  (`mixed_script`, `confusable_brand`, `brand_in_domain`) o el host tal como se
+  (`mixed_script`, `confusable_brand`, `brand_in_domain`), el nombre de la marca tal como está escrito
+  en el mensaje (`brand_named_elsewhere`), la pieza de la ruta tal como está escrita (`brand_in_path`)
+  o el host tal como se
   muestra (las demás; en `userinfo`, el host de verdad, el que va tras la última `@`, nunca lo que va
   antes, que puede llevar una contraseña).
+
+### Señales del mensaje (`check::message`, Tarea 10b)
+
+Solo en `check_text`, nunca en `check_qr`: después de los analizadores de cada elemento, los
+analizadores del mensaje (`check::message_analyzers()`: `brand_named_elsewhere`, `brand_in_path`, en
+ese orden) **añaden** a cada elemento enlace o dominio con host de tipo dominio (nunca a un correo),
+como mucho una señal de cada código. Ninguna es `danger` y ninguna combinación da «Peligro» (§93.1).
+
+- **El texto del mensaje.** `check::item_spans(text, psl, limits)` da los intervalos en bytes de
+  **todos** los enlaces, dominios y correos escritos (también los que pasan de `items`), con el mismo
+  escáner que `extract`, en orden y sin solaparse: un enlace desde su prefijo hasta su corte (antes de
+  quitar la puntuación final), la tira de un dominio suelto entera, un correo desde su parte local.
+  Esos intervalos se tapan; un nombre escrito dentro de una dirección no nombra la marca.
+- **Palabras:** secuencias máximas de letras (alfabéticas Unicode) y dígitos `0-9`, que siguen a
+  través de los caracteres que no se ven (los de `extract`: `U+00AD`, `U+034F`, `U+180B`–`U+180F`,
+  `U+200B`–`U+200D`, `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`) y de los acentos combinantes
+  `U+0300`–`U+036F`. Se comparan con `check::fold_for_match` (sin esos caracteres, minúsculas, sin
+  acentos latinos, `skeleton`, minúsculas). Un nombre de `n` palabras casa con `n` palabras seguidas
+  iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
+  empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
+  palabras en el texto tienen que estarlo.
+- **Posición de remitente:** la primera línea con algo (ya tapada), recortada, es exactamente un
+  nombre de la marca; o tiene `:` y antes del primer `:` hay como mucho 4 palabras y una de ellas
+  abre un nombre de la marca.
+- **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada o cuelga
+  de él (nunca sus `homonyms`) y no está en `shorteners` (`matches_normalized`) ni en `hosting`
+  (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
+  oficial (y el elemento lleva el problema de la lista).
+- **`brand_named_elsewhere`:** el mensaje nombra una marca, el host no es oficial de **ninguna**
+  marca nombrada, y hay una marca nombrada en posición de remitente o el host está en `shorteners`
+  o `hosting` (subdominio o entrada exacta). `part`: el nombre tal como está escrito, el de la
+  posición de remitente si lo hay, si no el primero del texto.
+- **`brand_in_path`:** solo si el host está en `shorteners` o `hosting` (subdominio o entrada
+  exacta). La ruta (sin consulta ni fragmento) se parte por `/` y `\`, cada trozo por `.`; cada pieza,
+  y si tiene `-` cada parte entre guiones, se compara en minúsculas ASCII con todos los `tokens` de
+  todas las marcas: igual; o igual tras `skeleton`; o igual tras quitar letras repetidas seguidas a los
+  dos lados (`pppaquetix` ⇒ `paquetix`). Un token de 3 caracteres solo casa igual. `part`: la primera
+  pieza o parte que casa, tal como está escrita.
+- **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal; sin
+  `shorteners` o `hosting`, su problema.
+
+Límite conocido (pendiente del director): un nombre escrito como un dominio (`Booking.com`) se tapa
+como elemento y no nombra la marca en el mensaje.
 
 ### Señales
 
@@ -538,6 +583,8 @@ La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
 | `qr_wifi_open` | `caution` | QR: una red wifi abierta (Tarea 9) |
 | `qr_wifi_weak` | `caution` | QR: una red wifi con WEP (Tarea 9) |
 | `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9) |
+| `brand_named_elsewhere` | `caution` | el mensaje nombra una marca y el enlace no va a su web oficial (Tarea 10b) |
+| `brand_in_path` | `caution` | la ruta de un acortador o alojamiento es el nombre de una marca o se escribe como él (Tarea 10b) |
 
 ### Problemas
 
@@ -911,6 +958,8 @@ exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_
 | `signals[].code` | `qr_wifi_open` |
 | `signals[].code` | `qr_wifi_weak` |
 | `signals[].code` | `qr_premium_number` |
+| `signals[].code` | `brand_named_elsewhere` |
+| `signals[].code` | `brand_in_path` |
 | `issues[]` | `list_missing:phishing` |
 | `issues[]` | `list_missing:malware` |
 | `issues[]` | `list_missing:shorteners` |

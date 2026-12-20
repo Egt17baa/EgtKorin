@@ -172,6 +172,12 @@ fn signal_codes_are_snake_case_unique_and_fixed_severity() {
             "qr_premium_number",
             Severity::Caution,
         ),
+        (
+            SignalCode::BrandNamedElsewhere,
+            "brand_named_elsewhere",
+            Severity::Caution,
+        ),
+        (SignalCode::BrandInPath, "brand_in_path", Severity::Caution),
     ];
     assert_eq!(SignalCode::ALL.len(), expected.len());
     for ((code, text, severity), listed) in expected.iter().zip(SignalCode::ALL) {

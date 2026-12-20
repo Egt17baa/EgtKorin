@@ -1,0 +1,787 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The message signals (`check::message`, Task 10b commit 2): `brand_named_elsewhere` and
+//! `brand_in_path`, the item spans they mask, the folding they compare with, and the template of
+//! the owner's wording as the golden test (director §93.2, §95.1). Only invented brands and hosts
+//! under `.test`: no committed file writes a real entity's name inside a scam message.
+
+use std::time::{Duration, Instant};
+
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, CheckedItem, Findings, IssueCode,
+    ItemReport, ItemSource, Level, ListInput, ListSlot, MissingWhy, PublicSuffixes, Severity,
+    Signal, SignalCode, analyze, check_text, extract, fold_for_match, item_spans, level_of,
+    message_analyzers, message_context, parse_url,
+};
+use korin_core::filter::{DomainSet, MatchKind};
+
+use MatchKind::{Exact, Suffix};
+
+const KEY: [u8; 16] = [7; 16];
+const KPS1: &str = "KPS1\nco.uk\ncom\nes\nio\ntest\nuk\n";
+/// `paquetix` (`names`) and `ejemplo` (`names_cased`), both invented.
+const MARCAS_PRUEBA: &str = include_str!("data/marcas-prueba.json");
+/// The owner's wording as a template: `{marca}` and `{parecido}` are filled by each test.
+const SMS_GOLDEN: &str = include_str!("data/sms_golden.txt");
+const PARAMS: &str = "utm_*\n";
+
+/// The codes this commit adds.
+const MESSAGE_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+
+fn kfl(entries: &[(&str, MatchKind)]) -> Vec<u8> {
+    DomainSet::build_with_key(KEY, entries.iter().map(|(n, k)| (n.to_string(), *k)))
+        .to_bytes()
+        .expect("serialises")
+}
+
+fn psl() -> PublicSuffixes {
+    PublicSuffixes::from_kps1(KPS1.as_bytes()).expect("KPS1")
+}
+
+/// The owned bytes of every slot, so that a test changes one thing and loads.
+struct Data {
+    shorteners: Vec<u8>,
+    hosting: Vec<u8>,
+    brands: Vec<u8>,
+    absent: Vec<(ListSlot, MissingWhy)>,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        Data {
+            shorteners: kfl(&[("corto.test", Exact), ("bit.ly", Exact)]),
+            hosting: kfl(&[("alojado.test", Suffix), ("sitios.test", Exact)]),
+            brands: MARCAS_PRUEBA.as_bytes().to_vec(),
+            absent: Vec::new(),
+        }
+    }
+}
+
+impl Data {
+    fn brands(brands: &str) -> Data {
+        Data {
+            brands: brands.as_bytes().to_vec(),
+            ..Data::default()
+        }
+    }
+
+    fn without(mut self, slot: ListSlot, why: MissingWhy) -> Self {
+        self.absent.push((slot, why));
+        self
+    }
+
+    fn input<'a>(&self, slot: ListSlot, bytes: &'a [u8]) -> ListInput<'a> {
+        match self.absent.iter().find(|(s, _)| *s == slot) {
+            Some((_, MissingWhy::NotGiven)) => ListInput::NotGiven,
+            Some((_, MissingWhy::Unreadable)) => ListInput::Unreadable,
+            None => ListInput::Bytes(bytes),
+        }
+    }
+
+    fn load(&self) -> CheckLists {
+        let phishing = kfl(&[("phish.test", Suffix)]);
+        let malware = kfl(&[("malware.test", Suffix)]);
+        CheckLists::load(CheckListsInput {
+            phishing: self.input(ListSlot::Phishing, &phishing),
+            malware: self.input(ListSlot::Malware, &malware),
+            shorteners: self.input(ListSlot::Shorteners, &self.shorteners),
+            hosting: self.input(ListSlot::Hosting, &self.hosting),
+            psl: self.input(ListSlot::Psl, KPS1.as_bytes()),
+            brands: self.input(ListSlot::Brands, &self.brands),
+            params: self.input(ListSlot::Params, PARAMS.as_bytes()),
+            allow: Vec::new(),
+            never_block: Vec::new(),
+        })
+    }
+}
+
+fn check(text: &str, lists: &CheckLists) -> CheckReport {
+    check_text(
+        lists,
+        text,
+        Instant::now() + Duration::from_secs(60),
+        &CheckLimits::default(),
+    )
+}
+
+fn check_default(text: &str) -> CheckReport {
+    check(text, &Data::default().load())
+}
+
+/// The item whose shown host is `host`.
+fn item<'a>(report: &'a CheckReport, host: &str) -> &'a ItemReport {
+    report
+        .items
+        .iter()
+        .find(|i| i.host_unicode.as_deref() == Some(host))
+        .unwrap_or_else(|| panic!("no item for {host} in {report:#?}"))
+}
+
+fn has(item: &ItemReport, code: SignalCode) -> bool {
+    item.signals.iter().any(|s| s.code == code)
+}
+
+fn part(item: &ItemReport, code: SignalCode) -> &str {
+    &item
+        .signals
+        .iter()
+        .find(|s| s.code == code)
+        .unwrap_or_else(|| panic!("no {code:?} in {item:?}"))
+        .part
+}
+
+/// The message codes of every item.
+fn message_codes(report: &CheckReport) -> Vec<(String, SignalCode)> {
+    report
+        .items
+        .iter()
+        .flat_map(|i| {
+            i.signals
+                .iter()
+                .filter(|s| MESSAGE_CODES.contains(&s.code))
+                .map(|s| (i.text.clone(), s.code))
+        })
+        .collect()
+}
+
+/// The golden template with `{marca}` and `{parecido}` filled.
+fn golden(marca: &str, parecido: &str) -> String {
+    SMS_GOLDEN
+        .replace("{marca}", marca)
+        .replace("{parecido}", parecido)
+}
+
+/// The look-alike of a token: its first letter written three times (`paquetix` ⇒ `pppaquetix`).
+fn lookalike(token: &str) -> String {
+    let first = token.chars().next().expect("a token");
+    format!("{first}{first}{token}")
+}
+
+/// The look-alike of the middle (§96.1.9): the letter at `len / 2` (from 0) written three times.
+fn lookalike_middle(token: &str) -> String {
+    let (head, tail) = token.split_at(token.len() / 2);
+    let mid = tail.chars().next().expect("a middle letter");
+    format!("{head}{mid}{mid}{tail}")
+}
+
+// --- spans and folding -----------------------------------------------------------------------
+
+#[test]
+fn item_spans_cover_every_link_domain_and_email() {
+    let limits = CheckLimits::default();
+    let psl = psl();
+    let mut text = String::from("Paquetix dice: ");
+    for i in 0..25 {
+        text.push_str(&format!("https://l{i}.test/x?y=Paquetix y "));
+    }
+    text.push_str(
+        "visita tienda.paquetix.es o escribe a soporte.Paquetix@correo.test. Fin Paquetix",
+    );
+    let spans = item_spans(&text, Some(&psl), &limits);
+    // In order and without overlapping.
+    assert!(
+        spans.windows(2).all(|w| w[0].end <= w[1].start),
+        "{spans:?}"
+    );
+    let covered = |needle: &str| {
+        let at = text.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        spans
+            .iter()
+            .any(|s| s.start <= at && at + needle.len() <= s.end)
+    };
+    // Every link, past the 20 items a check keeps too.
+    assert!(extract(&text, Some(&psl), &limits).more > 0);
+    for i in 0..25 {
+        assert!(
+            covered(&format!("https://l{i}.test/x?y=Paquetix")),
+            "link {i}"
+        );
+    }
+    assert!(covered("tienda.paquetix.es"));
+    assert!(covered("soporte.Paquetix@correo.test"));
+    // The words of the message are not in any span.
+    for word in ["Paquetix dice", "Fin Paquetix", "visita", "escribe"] {
+        assert!(!covered(word), "{word}");
+    }
+    // Without a PSL bare domains are not searched; links and e-mails still are.
+    let spans = item_spans(&text, None, &limits);
+    assert!(spans.iter().all(|s| text.get(s.clone()).is_some()));
+    assert!(!spans.is_empty());
+}
+
+#[test]
+fn fold_for_match_strips_case_accents_and_zero_width() {
+    for s in [
+        "\u{FF30}\u{FF21}\u{FF31}\u{FF35}\u{FF25}\u{FF34}\u{FF29}\u{FF38}",
+        "Páquetix",
+        "Paque\u{200B}tix",
+        "PAQUETIX",
+        "Pa\u{301}quetix",
+    ] {
+        assert_eq!(fold_for_match(s), fold_for_match("paquetix"), "{s:?}");
+    }
+}
+
+// --- brand_named_elsewhere --------------------------------------------------------------------
+
+#[test]
+fn brand_named_in_sender_line_with_foreign_link() {
+    let report = check_default("Paquetix\nSu envio esta en https://otro.test/x");
+    let i = item(&report, "otro.test");
+    assert!(has(i, SignalCode::BrandNamedElsewhere), "{i:?}");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
+    assert_eq!(report.level, Level::Caution);
+    // The name as written, with its own capitals and accents.
+    let report = check_default("  PÁQUETIX  \n\nSu envio esta en https://otro.test/x");
+    assert_eq!(
+        part(item(&report, "otro.test"), SignalCode::BrandNamedElsewhere),
+        "PÁQUETIX"
+    );
+}
+
+#[test]
+fn brand_named_before_colon_with_foreign_link() {
+    let report = check_default("Aviso de Paquetix: su envio https://otro.test/x");
+    let i = item(&report, "otro.test");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
+    // More than four words before the colon: not the sender position.
+    let report = check_default("Hoy te cuento que en Paquetix: nada https://otro.test/x");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    // The colon only counts on the first line.
+    let report = check_default("Hola\nPaquetix: su envio https://otro.test/x");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+#[test]
+fn brand_named_with_shortener_link() {
+    for link in [
+        "https://corto.test/abc",
+        "https://x.alojado.test/abc",
+        "https://sitios.test/abc",
+    ] {
+        let report = check_default(&format!("Tu envio de Paquetix va bien {link}"));
+        assert_eq!(
+            message_codes(&report),
+            [(link.to_string(), SignalCode::BrandNamedElsewhere)],
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn article_about_a_brand_with_news_link_is_silent() {
+    let report = check_default(
+        "Mira este articulo sobre Ejemplo y sus cuentas https://periodico.test/noticia",
+    );
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    assert_eq!(report.level, Level::NoMatch);
+}
+
+#[test]
+fn official_link_of_a_named_brand_is_silent() {
+    for text in [
+        "Paquetix\nSigue tu envio en https://www.paquetix.test/seguimiento",
+        "Paquetix: su envio https://paquetix.test/x",
+        "Paquetix\nEntra en paquetix.test",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        assert_eq!(report.level, Level::NoMatch, "{text}");
+    }
+    // Official of another brand named in the message also counts as official.
+    let report = check_default("Paquetix\nPaga en Ejemplo https://ejemplo.test/x");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    // But not the official domain of a brand that is not named.
+    let report = check_default("Paquetix\nPaga en https://ejemplo.test/x");
+    assert!(has(
+        item(&report, "ejemplo.test"),
+        SignalCode::BrandNamedElsewhere
+    ));
+}
+
+#[test]
+fn hosting_host_under_official_domain_is_never_official() {
+    let data = Data {
+        hosting: kfl(&[
+            ("pages.paquetix.test", Suffix),
+            ("paginas.paquetix.test", Exact),
+        ]),
+        ..Data::default()
+    };
+    let lists = data.load();
+    for host in ["x.pages.paquetix.test", "paginas.paquetix.test"] {
+        let report = check(&format!("Paquetix\nEntra en https://{host}/a"), &lists);
+        assert!(
+            has(item(&report, host), SignalCode::BrandNamedElsewhere),
+            "{host}: {report:#?}"
+        );
+    }
+}
+
+/// §96.1.5: a host of the shortener list under an official domain of a named brand is not official.
+#[test]
+fn shortener_host_is_never_official() {
+    let data = Data {
+        shorteners: kfl(&[("ir.paquetix.test", Exact)]),
+        ..Data::default()
+    };
+    let report = check(
+        "Paquetix\nEntra en https://ir.paquetix.test/a",
+        &data.load(),
+    );
+    let i = item(&report, "ir.paquetix.test");
+    assert!(has(i, SignalCode::BrandNamedElsewhere), "{i:?}");
+}
+
+/// §100.3: a homonym is never «the link goes to the official site» of a named brand.
+#[test]
+fn homonym_never_makes_a_link_official_of_a_named_brand() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":["ejemplo-ciudad.test"],"names_cased":["Ejemplo"]}]}"#;
+    let report = check(
+        "Ejemplo\nTu cita en https://www.ejemplo-ciudad.test/a",
+        &Data::brands(brands).load(),
+    );
+    let i = item(&report, "www.ejemplo-ciudad.test");
+    assert!(has(i, SignalCode::BrandNamedElsewhere), "{i:?}");
+    // The homonym still silences the host signal of that brand.
+    assert!(!has(i, SignalCode::BrandInDomain), "{i:?}");
+}
+
+#[test]
+fn names_cased_needs_capital_or_all_caps() {
+    for (first, signal) in [
+        ("Ejemplo", true),
+        ("EJEMPLO", true),
+        ("ejemplo", false),
+        ("eJEMPLO", false),
+    ] {
+        let report = check_default(&format!("{first}\nSu cuenta https://otro.test/x"));
+        assert_eq!(
+            has(item(&report, "otro.test"), SignalCode::BrandNamedElsewhere),
+            signal,
+            "{first}"
+        );
+    }
+}
+
+/// §96.1.6, kept by §100.2: an all-capitals `names_cased` entry matches only all capitals.
+#[test]
+fn names_cased_all_capitals_matches_only_all_capitals() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"],"names_cased":["EJM","Ejemplo Norte"]}]}"#;
+    let lists = Data::brands(brands).load();
+    for (first, signal) in [
+        ("EJM", true),
+        ("Ejm", false),
+        ("ejm", false),
+        ("Ejemplo Norte", true),
+        ("Ejemplo norte", true),
+        ("EJEMPLO NORTE", true),
+        ("ejemplo Norte", false),
+    ] {
+        let report = check(&format!("{first}: su envio https://otro.test/x"), &lists);
+        assert_eq!(
+            has(item(&report, "otro.test"), SignalCode::BrandNamedElsewhere),
+            signal,
+            "{first}"
+        );
+    }
+}
+
+/// §100.2: a name of 4 letters in `names` matches in any case (here the invented «Ejem»).
+#[test]
+fn short_name_in_names_matches_in_any_case() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejem","tokens":["ejem"],"domains":["ejem.test"],"names":["Ejem"]}]}"#;
+    let lists = Data::brands(brands).load();
+    for first in ["Ejem", "EJEM", "ejem", "eJeM"] {
+        let report = check(&format!("{first}: su paquete https://otro.test/x"), &lists);
+        let i = item(&report, "otro.test");
+        assert_eq!(part(i, SignalCode::BrandNamedElsewhere), first, "{first}");
+    }
+}
+
+#[test]
+fn name_matches_whole_words_only() {
+    for text in [
+        "Paquetixs\nSu envio https://otro.test/x",
+        "SuperPaquetix\nSu envio https://otro.test/x",
+        "Paquetix2\nSu envio https://otro.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+    }
+    // Punctuation and a zero-width character are not part of a word.
+    for text in [
+        "¡Paquetix!: su envio https://otro.test/x",
+        "Paque\u{200B}tix\nSu envio https://otro.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(
+            has(item(&report, "otro.test"), SignalCode::BrandNamedElsewhere),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn multi_word_name_needs_its_words_in_a_row() {
+    let brands = r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"],"names":["Paquetix Envios Rapidos"]}]}"#;
+    let lists = Data::brands(brands).load();
+    let report = check(
+        "Paquetix Envíos Rápidos\nSu envio https://otro.test/x",
+        &lists,
+    );
+    assert_eq!(
+        part(item(&report, "otro.test"), SignalCode::BrandNamedElsewhere),
+        "Paquetix Envíos Rápidos"
+    );
+    for text in [
+        "Paquetix Envios\nSu envio https://otro.test/x",
+        "Paquetix y Envios Rapidos\nSu envio https://otro.test/x",
+    ] {
+        assert!(message_codes(&check(text, &lists)).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn brand_without_names_is_not_matched_in_text() {
+    let brands = r#"{"version":1,"brands":[{"id":"otramarca","tokens":["otramarca"],"domains":["otramarca.test"]}]}"#;
+    let report = check(
+        "Otramarca\nSu envio https://otro.test/x",
+        &Data::brands(brands).load(),
+    );
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+/// A name written inside a link is not a name in the message.
+#[test]
+fn a_name_inside_a_link_is_not_named() {
+    let report = check_default("https://otro.test/Paquetix\nhttps://otro2.test/?q=Paquetix");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+#[test]
+fn part_is_the_sender_name_or_the_first_one() {
+    let report = check_default("Hola, Ejemplo te escribe\nPaquetix: https://corto.test/a");
+    // No sender (the first line has no colon): the first name in the text.
+    assert_eq!(
+        part(item(&report, "corto.test"), SignalCode::BrandNamedElsewhere),
+        "Ejemplo"
+    );
+    let report = check_default("Paquetix: hola, Ejemplo y Paquetix https://corto.test/a");
+    assert_eq!(
+        part(item(&report, "corto.test"), SignalCode::BrandNamedElsewhere),
+        "Paquetix"
+    );
+    let report = check_default("Aviso de Ejemplo: Paquetix https://corto.test/a");
+    assert_eq!(
+        part(item(&report, "corto.test"), SignalCode::BrandNamedElsewhere),
+        "Ejemplo"
+    );
+}
+
+// --- brand_in_path ------------------------------------------------------------------------------
+
+#[test]
+fn brand_in_path_on_shortener() {
+    let report = check_default("https://corto.test/pppaquetix-ejemplo");
+    let i = item(&report, "corto.test");
+    assert_eq!(part(i, SignalCode::BrandInPath), "pppaquetix");
+    assert!(has(i, SignalCode::Shortener));
+    // Exact, any piece between `/` and `.`, in any ASCII case; also on hosting and user content.
+    for link in [
+        "https://corto.test/a/Paquetix",
+        "https://corto.test/a.paquetix.b",
+        "https://x.alojado.test/paquetix/",
+        "https://sitios.test/u/PAQUETIX-pago",
+    ] {
+        let report = check_default(link);
+        assert!(
+            has(&report.items[0], SignalCode::BrandInPath),
+            "{link}: {report:#?}"
+        );
+    }
+    // Never in the query or the fragment.
+    for link in [
+        "https://corto.test/a?paquetix",
+        "https://corto.test/a#paquetix",
+    ] {
+        let report = check_default(link);
+        assert!(!has(&report.items[0], SignalCode::BrandInPath), "{link}");
+    }
+}
+
+#[test]
+fn brand_in_path_after_skeleton() {
+    // The skeleton of `m` is `rn`, and `í` folds to `i`.
+    for (link, piece) in [
+        ("https://corto.test/ejernplo", "ejernplo"),
+        ("https://corto.test/x/paquet\u{ed}x", "paquet\u{ed}x"),
+    ] {
+        let report = check_default(link);
+        assert_eq!(part(&report.items[0], SignalCode::BrandInPath), piece);
+    }
+}
+
+#[test]
+fn brand_in_path_with_repeated_letters() {
+    for piece in ["pppaquetix", "paqueeetix", "ppaaqquueettiixx", "eejjemmplo"] {
+        let report = check_default(&format!("https://corto.test/{piece}"));
+        assert_eq!(part(&report.items[0], SignalCode::BrandInPath), piece);
+    }
+    for piece in ["paquetixs", "paquetis", "paquet", "ejemplos"] {
+        let report = check_default(&format!("https://corto.test/{piece}"));
+        assert!(!has(&report.items[0], SignalCode::BrandInPath), "{piece}");
+    }
+}
+
+/// §100.2: a 3-character token matches a path part only exactly.
+#[test]
+fn brand_in_path_three_letter_token_is_exact_only() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"]}]}"#;
+    let lists = Data::brands(brands).load();
+    for piece in ["ejm", "EJM", "ejm-pago", "a.ejm"] {
+        let report = check(&format!("https://corto.test/{piece}"), &lists);
+        assert!(has(&report.items[0], SignalCode::BrandInPath), "{piece}");
+    }
+    for piece in ["eejm", "ejjm", "ejmm", "ejrn", "\u{435}jm", "ejmx"] {
+        let report = check(&format!("https://corto.test/{piece}"), &lists);
+        assert!(!has(&report.items[0], SignalCode::BrandInPath), "{piece}");
+    }
+}
+
+#[test]
+fn brand_in_path_never_on_other_hosts() {
+    for link in [
+        "https://periodico.test/paquetix",
+        "https://paquetix.test/paquetix",
+        "https://alojado.test/paquetix",
+    ] {
+        let report = check_default(link);
+        assert!(message_codes(&report).is_empty(), "{link}: {report:#?}");
+    }
+}
+
+// --- where they run and what they never do ------------------------------------------------------
+
+#[test]
+fn email_item_gets_no_message_signal() {
+    let report = check_default("Paquetix\nEscribe a soporte@otro.test o a soporte@corto.test");
+    assert_eq!(report.items.len(), 2, "{report:#?}");
+    assert!(report.items.iter().all(|i| i.source == ItemSource::Email));
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+#[test]
+fn domain_item_gets_message_signals() {
+    let report = check_default("Paquetix\nEntra en otro.test");
+    let i = item(&report, "otro.test");
+    assert_eq!(i.source, ItemSource::Domain);
+    assert!(has(i, SignalCode::BrandNamedElsewhere));
+}
+
+#[test]
+fn missing_brands_is_an_issue_never_silence() {
+    for why in [MissingWhy::NotGiven, MissingWhy::Unreadable] {
+        let lists = Data::default().without(ListSlot::Brands, why).load();
+        let report = check(&golden("Paquetix", "pppaquetix"), &lists);
+        assert!(message_codes(&report).is_empty());
+        let i = item(&report, "corto.test");
+        assert!(
+            i.issues
+                .contains(&IssueCode::missing(ListSlot::Brands, why))
+        );
+        assert_ne!(report.level, Level::NoMatch);
+    }
+    // And a missing shortener list is named, never read as «not a shortener».
+    let lists = Data::default()
+        .without(ListSlot::Shorteners, MissingWhy::NotGiven)
+        .load();
+    let report = check("Tu envio de Paquetix https://corto.test/pppaquetix", &lists);
+    let i = item(&report, "corto.test");
+    assert!(
+        i.issues
+            .contains(&IssueCode::ListMissing(ListSlot::Shorteners))
+    );
+    assert_ne!(report.level, Level::NoMatch);
+}
+
+#[test]
+fn message_signals_are_caution_never_danger() {
+    for code in MESSAGE_CODES {
+        assert_eq!(code.severity(), Severity::Caution, "{code:?}");
+    }
+    assert_eq!(
+        SignalCode::BrandNamedElsewhere.code(),
+        "brand_named_elsewhere"
+    );
+    assert_eq!(SignalCode::BrandInPath.code(), "brand_in_path");
+    let only: Vec<Signal> = MESSAGE_CODES.iter().map(|&c| Signal::new(c, "x")).collect();
+    assert_eq!(level_of(&only, &[], 1), Level::Caution);
+    let report = check_default(&golden("Paquetix", "pppaquetix"));
+    assert_eq!(report.level, Level::Caution);
+}
+
+#[test]
+fn message_analyzers_only_append() {
+    let lists = Data::default().load();
+    let text = golden("Paquetix", "pppaquetix");
+    let report = check(&text, &lists);
+    let link = "https://corto.test/pppaquetix-ejemplo";
+    let before = analyze(
+        &CheckedItem::new(
+            parse_url(link, &CheckLimits::default()).expect("url"),
+            &lists,
+        ),
+        &lists,
+    );
+    let i = item(&report, "corto.test");
+    assert!(i.signals.len() > before.signals.len());
+    assert_eq!(i.signals[..before.signals.len()], before.signals[..]);
+    assert_eq!(i.issues, before.issues);
+
+    // Directly: what is in `out` before stays as it was, in its order.
+    let limits = CheckLimits::default();
+    let spans = item_spans(&text, lists.psl(), &limits);
+    let msg = message_context(&text, &spans, &lists);
+    let checked = CheckedItem::new(parse_url(link, &limits).expect("url"), &lists);
+    let mut out = Findings::default();
+    out.signal(SignalCode::Http, "uno");
+    out.issue(IssueCode::TimeLimit);
+    let first = out.clone();
+    assert_eq!(message_analyzers().len(), 2);
+    for a in message_analyzers() {
+        a.analyze(&msg, &checked, &lists, &mut out);
+    }
+    assert_eq!(out.signals[..1], first.signals[..]);
+    assert_eq!(out.issues[..1], first.issues[..]);
+    let codes: Vec<SignalCode> = out.signals[1..].iter().map(|s| s.code).collect();
+    assert_eq!(codes, MESSAGE_CODES);
+    let ids: Vec<&str> = message_analyzers().iter().map(|a| a.id()).collect();
+    assert_eq!(ids, ["brand_named_elsewhere", "brand_in_path"]);
+}
+
+#[test]
+fn at_most_one_signal_of_each_code_per_item() {
+    let report = check_default(
+        "Paquetix: Ejemplo, Paquetix y Ejemplo https://corto.test/pppaquetix/ejemplo/paquetix-ejemplo",
+    );
+    let i = item(&report, "corto.test");
+    for code in MESSAGE_CODES {
+        assert_eq!(
+            i.signals.iter().filter(|s| s.code == code).count(),
+            1,
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn qr_content_gets_no_message_signal() {
+    let lists = Data::default().load();
+    let report = korin_core::check::check_qr(
+        &lists,
+        &golden("Paquetix", "pppaquetix"),
+        Instant::now() + Duration::from_secs(60),
+        &CheckLimits::default(),
+    )
+    .expect("fits");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+// --- the golden test (§93.2, §95.1, §96.1.9) ----------------------------------------------------
+
+#[test]
+fn sms_golden_template_is_the_owners_wording() {
+    assert_eq!(SMS_GOLDEN.lines().count(), 2);
+    assert!(SMS_GOLDEN.ends_with('\n'));
+    assert_eq!(SMS_GOLDEN.lines().next(), Some("{marca}"));
+    assert!(SMS_GOLDEN.contains("https://corto.test/{parecido}-ejemplo"));
+}
+
+#[test]
+fn sms_golden_is_caution_with_brand_and_path() {
+    let report = check_default(&golden("Paquetix", &lookalike("paquetix")));
+    assert_eq!(report.level, Level::Caution);
+    let i = item(&report, "corto.test");
+    assert!(has(i, SignalCode::Shortener));
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
+    assert_eq!(part(i, SignalCode::BrandInPath), "pppaquetix");
+}
+
+#[test]
+fn sms_golden_middle_letter_repeated_gives_brand_in_path() {
+    let parecido = lookalike_middle("paquetix");
+    assert_eq!(parecido, "paqueeetix");
+    let report = check_default(&golden("Paquetix", &parecido));
+    assert_eq!(report.level, Level::Caution);
+    let i = item(&report, "corto.test");
+    assert_eq!(part(i, SignalCode::BrandInPath), "paqueeetix");
+    assert!(has(i, SignalCode::BrandNamedElsewhere));
+}
+
+#[test]
+fn sms_golden_without_the_shortener_in_lists_is_still_caution() {
+    let data = Data {
+        shorteners: kfl(&[("bit.ly", Exact)]),
+        ..Data::default()
+    };
+    let report = check(&golden("Paquetix", &lookalike("paquetix")), &data.load());
+    assert_eq!(report.level, Level::Caution);
+    let i = item(&report, "corto.test");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
+    assert!(!has(i, SignalCode::Shortener));
+}
+
+/// The real `marcas.json`, 64 KiB of names and links: the whole check stays fast.
+/// Run in CI with `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "timing test: run in release"]
+fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
+    let real = include_str!("../../../../data/marcas.json");
+    let brands = korin_core::check::parse_brands(real).expect("data/marcas.json");
+    let names: Vec<&str> = brands
+        .iter()
+        .flat_map(|b| b.names.iter().chain(&b.names_cased))
+        .map(String::as_str)
+        .collect();
+    assert!(names.len() >= 40);
+    let limits = CheckLimits::default();
+    let mut text = String::new();
+    let mut i = 0usize;
+    while text.len() < limits.text_bytes - 256 {
+        let name = names[i % names.len()];
+        let piece = match i % 4 {
+            0 => format!("{name}: su paquete https://corto.test/{i}{name} "),
+            1 => format!("Banco de {name} y {name} Norte ejemplo{i}.test "),
+            2 => format!("incidencia con su cuenta de {name}. "),
+            _ => format!("{name} {name} {name} {name} "),
+        };
+        text.push_str(&piece);
+        i += 1;
+    }
+    assert!(text.len() <= limits.text_bytes);
+    let lists = Data::brands(real).load();
+    let start = Instant::now();
+    let report = check(&text, &lists);
+    let took = start.elapsed();
+    assert!(!report.items.is_empty());
+    assert!(took < Duration::from_millis(200), "{took:?}");
+}
+
+/// The committed seeds of the `check_message` fuzz target (`core/fuzz/seeds/check_message`):
+/// `brands` is a `marcas.json` with a 3-letter token, a NUL and a message that gives both signals;
+/// `golden` is the template filled for the target's own invented brands.
+#[test]
+fn fuzz_seeds_load_and_give_the_signals() {
+    let seed = include_str!("../../../fuzz/seeds/check_message/brands");
+    let (json, text) = seed.split_once('\0').expect("a NUL");
+    let lists = Data::brands(json).load();
+    let report = check(text, &lists);
+    let i = item(&report, "corto.test");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "EJM");
+    assert_eq!(part(i, SignalCode::BrandInPath), "ejm");
+    let seed_golden = include_str!("../../../fuzz/seeds/check_message/golden");
+    let filled = golden("Paquetix", "pppaquetix");
+    assert!(seed_golden.starts_with(filled.trim_end()), "{seed_golden}");
+    assert!(seed_golden.contains("https://corto.test/pppaquetix-ejemplo"));
+}

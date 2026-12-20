@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+#![no_main]
+//! The message signals (Task 10b) over arbitrary text (bytes read as lossy UTF-8). The input is
+//! `<marcas.json>\0<message>` when the part before the first NUL is a `marcas.json` that
+//! `parse_brands` accepts, otherwise the whole input is the message and the brands are two
+//! invented ones. `check_text` never panics; the item spans are in order, without overlapping, on
+//! character boundaries and inside the text; a message signal is only on a link or domain item
+//! (never an e-mail), never `brand_named_elsewhere` on a host official of a brand the message names,
+//! at most one of each code per item; every `part` within `part_bytes`.
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckListsInput, ItemSource, ListInput, SignalCode, check_text,
+    item_spans, message_context, parse_brands,
+};
+use korin_core::filter::{DomainSet, MatchKind};
+use libfuzzer_sys::fuzz_target;
+
+const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
+const BRANDS: &str = r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix","pqx"],"domains":["paquetix.test"],"homonyms":["paquetix-ciudad.test"],"names":["Paquetix","Ejem"]},{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"names_cased":["Ejemplo","EJM"]}]}"#;
+const MESSAGE_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+
+fn kfl(entries: &[(&str, MatchKind)]) -> Vec<u8> {
+    DomainSet::build_with_key([7; 16], entries.iter().map(|(n, k)| (n.to_string(), *k)))
+        .to_bytes()
+        .expect("serialises")
+}
+
+static SHORTENERS: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    kfl(&[
+        ("corto.test", MatchKind::Exact),
+        ("ir.paquetix.test", MatchKind::Exact),
+    ])
+});
+static HOSTING: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    kfl(&[
+        ("alojado.test", MatchKind::Suffix),
+        ("sitios.ejemplo.test", MatchKind::Exact),
+    ])
+});
+static EMPTY: LazyLock<Vec<u8>> = LazyLock::new(|| kfl(&[]));
+
+fuzz_target!(|data: &[u8]| {
+    let input = String::from_utf8_lossy(data);
+    let (brands, text) = match input.split_once('\0') {
+        Some((json, text)) if parse_brands(json).is_ok() => (json, text),
+        _ => (BRANDS, input.as_ref()),
+    };
+    let lists = CheckLists::load(CheckListsInput {
+        phishing: ListInput::Bytes(&EMPTY),
+        malware: ListInput::Bytes(&EMPTY),
+        shorteners: ListInput::Bytes(&SHORTENERS),
+        hosting: ListInput::Bytes(&HOSTING),
+        psl: ListInput::Bytes(KPS1.as_bytes()),
+        brands: ListInput::Bytes(brands.as_bytes()),
+        params: ListInput::Bytes(b"utm_*\n"),
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    });
+    let limits = CheckLimits::default();
+    if text.len() > limits.text_bytes {
+        return;
+    }
+    let spans = item_spans(text, lists.psl(), &limits);
+    for s in &spans {
+        assert!(s.start < s.end && s.end <= text.len());
+        assert!(text.is_char_boundary(s.start) && text.is_char_boundary(s.end));
+    }
+    assert!(spans.windows(2).all(|w| w[0].end < w[1].start));
+    let msg = message_context(text, &spans, &lists);
+    let report = check_text(
+        &lists,
+        text,
+        Instant::now() + Duration::from_secs(3600),
+        &limits,
+    );
+    for item in &report.items {
+        for code in MESSAGE_CODES {
+            let n = item.signals.iter().filter(|s| s.code == code).count();
+            assert!(n <= 1, "{code:?} twice");
+            if n == 1 {
+                assert!(matches!(item.source, ItemSource::Link | ItemSource::Domain));
+                assert!(!msg.named_brands().is_empty() || code == SignalCode::BrandInPath);
+            }
+        }
+        assert!(
+            item.signals
+                .iter()
+                .all(|s| s.part.len() <= limits.part_bytes)
+        );
+        if let Some(host) = &item.host
+            && msg.is_official_of_named(host, &lists)
+        {
+            assert!(
+                !item
+                    .signals
+                    .iter()
+                    .any(|s| s.code == SignalCode::BrandNamedElsewhere),
+                "brand_named_elsewhere on an official host of a named brand: {host}"
+            );
+        }
+    }
+});

@@ -213,6 +213,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "check_message"
+path = "fuzz_targets/check_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "check_clean"
 path = "fuzz_targets/check_clean.rs"
 test = false

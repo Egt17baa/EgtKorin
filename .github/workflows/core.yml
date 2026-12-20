@@ -94,6 +94,16 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/extract-timing.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/extract-timing.log" \
             || { echo "::error::text_of_64_kib_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
+      # Wall-clock guard of the message signals (check_text over 64 KiB of brand names and links with the
+      # real data/marcas.json): ignored in debug builds; the step requires the one test to have run and passed.
+      - name: message signals timing (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_message -- --ignored --exact message_of_64_kib_with_real_brands_runs_under_200_ms \
+            2>&1 | tee "$RUNNER_TEMP/message-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/message-timing.log" \
+            || { echo "::error::message_of_64_kib_with_real_brands_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the
@@ -301,7 +311,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data check_clean check_qr; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data check_clean check_qr check_message; do
             case "$t" in
               # The committed seeds (forwarder_ops: cap_crossing_ops, checked by tunnel_props.rs; hash_csv: a
               # quoted "x",SHA256 header and an Echap-shaped CRLF file; tracker_db: the top-level array of
@@ -313,9 +323,10 @@ jobs:
               # every parameter goes, checked by check_clean.rs; check_qr: a wifi with escapes and a password, a folded
               # vCard and a SEPA payment, checked by check_qr.rs; manifest_verify: manifests with the caution kinds
               # and with an unknown kind, checked by manifest.rs; build_sources: a sources.json with the psl format
-              # and the caution kinds, checked by build.rs) as a second corpus directory;
+              # and the caution kinds, checked by build.rs; check_message: the golden template and a brand with a
+              # 3-letter token, checked by check_message.rs) as a second corpus directory;
               # libFuzzer writes to the first, which must exist.
-              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load|check_extract|check_data|check_clean|check_qr|manifest_verify|build_sources)
+              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load|check_extract|check_data|check_clean|check_qr|manifest_verify|build_sources|check_message)
                 mkdir -p "corpus/$t"
                 cargo "+$NIGHTLY" fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time="$FUZZ_SECONDS" ;;
               *) cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS" ;;

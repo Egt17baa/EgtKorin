@@ -124,6 +124,28 @@ pub struct ParsedUrl {
     pub input: String,
 }
 
+impl ParsedUrl {
+    /// The path of a link with a host, as written in [`ParsedUrl::input`]: from the end of the
+    /// authority (the first `/`, `\`, `?` or `#` after the scheme's slashes) to the first `?` or
+    /// `#`. Empty for a link without a host, and for a domain item (its input has no scheme).
+    #[must_use]
+    pub fn path(&self) -> &str {
+        if self.host.is_none() {
+            return "";
+        }
+        let Some(colon) = scheme_end(&self.input) else {
+            return "";
+        };
+        let tail = self.input.get(colon + 1..).unwrap_or_default();
+        let auth = tail.trim_start_matches(['/', '\\']);
+        let rest = auth
+            .find(['/', '\\', '?', '#'])
+            .map_or("", |i| auth.get(i..).unwrap_or_default());
+        rest.find(['?', '#'])
+            .map_or(rest, |i| rest.get(..i).unwrap_or_default())
+    }
+}
+
 /// Why a link or host was not parsed. The messages never include the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum UrlError {

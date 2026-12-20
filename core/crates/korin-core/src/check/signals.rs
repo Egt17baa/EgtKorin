@@ -105,11 +105,17 @@ pub enum SignalCode {
     QrWifiWeak,
     /// QR: an SMS or call to a premium-rate number (Task 9).
     QrPremiumNumber,
+    /// The message names a brand of `marcas.json`, and this link does not go to an official
+    /// domain of a brand it names (Task 10b; [`crate::check::message`]).
+    BrandNamedElsewhere,
+    /// The path of a link on a shortener, hosting or user content host is a brand's token, or
+    /// written like one (Task 10b; [`crate::check::message`]).
+    BrandInPath,
 }
 
 impl SignalCode {
     /// Every code, in declaration order.
-    pub const ALL: [SignalCode; 20] = [
+    pub const ALL: [SignalCode; 22] = [
         SignalCode::ListPhishing,
         SignalCode::ListMalware,
         SignalCode::SchemeDangerous,
@@ -130,6 +136,8 @@ impl SignalCode {
         SignalCode::QrWifiOpen,
         SignalCode::QrWifiWeak,
         SignalCode::QrPremiumNumber,
+        SignalCode::BrandNamedElsewhere,
+        SignalCode::BrandInPath,
     ];
 
     /// The signal's code in the report, in snake case.
@@ -156,6 +164,8 @@ impl SignalCode {
             SignalCode::QrWifiOpen => "qr_wifi_open",
             SignalCode::QrWifiWeak => "qr_wifi_weak",
             SignalCode::QrPremiumNumber => "qr_premium_number",
+            SignalCode::BrandNamedElsewhere => "brand_named_elsewhere",
+            SignalCode::BrandInPath => "brand_in_path",
         }
     }
 
@@ -181,7 +191,9 @@ impl SignalCode {
             | SignalCode::LongHost
             | SignalCode::QrWifiOpen
             | SignalCode::QrWifiWeak
-            | SignalCode::QrPremiumNumber => Severity::Caution,
+            | SignalCode::QrPremiumNumber
+            | SignalCode::BrandNamedElsewhere
+            | SignalCode::BrandInPath => Severity::Caution,
         }
     }
 }
@@ -386,7 +398,8 @@ impl CheckedItem {
     }
 
     /// The host, if it is a domain.
-    fn domain(&self) -> Option<&Host> {
+    #[must_use]
+    pub fn domain(&self) -> Option<&Host> {
         self.url
             .host
             .as_ref()
@@ -608,7 +621,7 @@ static ASCII_SKELETONS: LazyLock<Vec<String>> = LazyLock::new(|| {
 /// [`skeleton`] of a token. [`skeleton`] maps each character on its own, so the skeleton of an
 /// ASCII token is the skeletons of its characters joined, read from a table instead of the whole
 /// confusables table per token: up to 500 brands × 32 tokens per link.
-fn token_skeleton(token: &str) -> String {
+pub(crate) fn token_skeleton(token: &str) -> String {
     let table = &*ASCII_SKELETONS;
     let mut out = String::with_capacity(token.len());
     for b in token.bytes() {
