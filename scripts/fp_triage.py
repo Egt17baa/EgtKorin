@@ -93,7 +93,7 @@ TICK = ("Entiendo que este aviso es público, que la respuesta es automática y 
 LIST_NAMES = {"phishing": ("phishing", "phishing"), "malware": ("malware", "malware"),
               "ads": ("anuncios", "ads"), "trackers": ("rastreadores", "trackers")}
 # Danger kinds name the one source that lists a name; a second source in them needs the publication to say which
-# source lists each name (director §114.1, condition (A)): until then, a danger kind with several sources is T9.
+# source lists each name (director §114.1, condition (A)): until then, a danger kind with several sources is T9b.
 DANGER_KINDS = ("phishing", "malware")
 # The project's own list of a kind, as `korin lists build` writes it in the manifest (docs/formats.md): known by
 # this fixed URL, never by a name. In `<fuentes>` it is counsel's fixed line, with no route.
@@ -101,7 +101,7 @@ OWN_URL = "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/%s.txt"
 OWN_LINE = {"es": "- **lista del propio proyecto**: se tiene en cuenta en la revisión periódica de las listas",
             "en": "- **the project's own list**: taken into account in the periodic review of the lists"}
 # The published «Precaución» lists of the link checker (docs/formats.md): a name in them is in a published list, so
-# it is never «no figura»; there is no text yet to say it is in one, so the answer is T9 (review FP-5b, I1).
+# it is never «no figura»; there is no text yet to say it is in one, so the answer is T9b (review FP-5b, I1).
 CAUTION_KINDS = ("shorteners", "hosting")
 READ_KINDS = tuple(LIST_NAMES) + CAUTION_KINDS
 MANIFEST_KEYS = {"format", "generated_at", "lists"}
@@ -133,7 +133,7 @@ class Refusal:
 
 
 IGNORE = object()  # an issue that is not a false-positive report: the workflow leaves it alone
-UNKNOWN = object()  # the publication cannot tell whether a name is listed: treated as T9 (C6, Invariant 1)
+UNKNOWN = object()  # the publication, read, cannot tell whether a name is listed: T9b, never T5 or T7 (Invariant 1)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -592,7 +592,8 @@ def _closed(number, tid, comment, title=None, labels=()):
 def triage(report, release, vias, others, now):
     """The answer to a report just opened. `others`: the other false-positive reports ({number, author,
     created_at, open, name}). Flood (T3), malformed (T1), add (T4), duplicate (T2): closed at once. Then the
-    publication: unreadable (T9, open), listed (T6, open), not listed (T5, closed)."""
+    publication: unreadable (T9, open), read but unable to answer (T9b, open), listed (T6, open), not listed (T5,
+    closed)."""
     n = report.number
     recent = [o for o in others if o["number"] != n and o["author"] == report.author
               and now - o["created_at"] < datetime.timedelta(hours=24)]
@@ -612,16 +613,27 @@ def triage(report, release, vias, others, now):
     if twins:
         return _closed(n, "duplicate", reply("duplicate", dict(base, numero=str(twins[0])),
                                              state={"name": name, "state": "closed"}), _title(name))
-    pairs = UNKNOWN if isinstance(release, Unreadable) else lookup(release, name, vias)
-    if pairs is UNKNOWN:
+    if isinstance(release, Unreadable):
         return Action(n, "lists_unreadable", reply("lists_unreadable", base, state={"name": name, "state": "pending"}),
                       title=_title(name))
+    pairs = lookup(release, name, vias)
+    if pairs is UNKNOWN:
+        return _inconclusive(n, name, release, _title(name))
     if not pairs:
         return _closed(n, "not_listed", reply("not_listed", dict(base, fecha=release.date),
                                               state={"name": name, "state": "closed"}), _title(name))
     state = {"name": name, "state": "listed", "date": release.date, "pairs": [list(p) for p in pairs]}
     return Action(n, _multi("listed_facts", pairs), reply("listed_facts", {"fecha": release.date}, pairs, state),
                   title=_title(name))
+
+
+def _inconclusive(number, name, release, title=None):
+    """T9b: the publication of `release` was read and cannot answer about `name` (a withheld kind, a name only in a
+    «Precaución» list, several sources in a danger kind). The record says so, for the closing (T9b's, not T9's)."""
+    state = {"name": name, "state": "pending", "why": "inconclusive"}
+    return Action(number, "lists_inconclusive",
+                  reply("lists_inconclusive", {"dominio": "`%s`" % name, "fecha": release.date}, state=state),
+                  title=title)
 
 
 def _own_records(comments):
@@ -640,17 +652,29 @@ def daily_look(issue, comments, release, vias, now):
     expired = now - issue["created_at"] >= datetime.timedelta(days=LOOK_DAYS)
     done = {"name": name, "state": "closed"}
     # A publication older than the one the record was made with (a release put back by hand) says nothing new.
-    older = not isinstance(release, Unreadable) and release.date < last.get("date", "")
-    pairs = UNKNOWN if isinstance(release, Unreadable) or older else lookup(release, name, vias)
+    unreadable = isinstance(release, Unreadable)
+    older = not unreadable and release.date < last.get("date", "")
+    pairs = UNKNOWN if unreadable or older else lookup(release, name, vias)
     if pairs is UNKNOWN:
-        if not expired:
-            return None
+        # Read and unable to answer (not T9's «cannot read»): said once, so that the closing can be T9's only when
+        # no publication of the period was read.
+        read = not unreadable and not older
+        said = any(r.get("why") == "inconclusive" for r in records)
         if last["state"] == "listed" and last.get("pairs") and last.get("date"):
+            if not expired:
+                return None
             pairs = [tuple(p) for p in last["pairs"]]
             return _closed(n, _multi("still_listed_closed", pairs),
                            reply("still_listed_closed", {"fecha": last["date"]}, pairs, done),
                            labels=(LABEL_STILL,))
-        return _closed(n, "lists_unreadable_closed", reply("lists_unreadable_closed", {}, state=done))
+        if expired and (said or read):
+            return _closed(n, "lists_inconclusive_closed",
+                           reply("lists_inconclusive_closed", {"dominio": "`%s`" % name}, state=done))
+        if expired:
+            return _closed(n, "lists_unreadable_closed", reply("lists_unreadable_closed", {}, state=done))
+        if read and not said:
+            return _inconclusive(n, name, release)
+        return None
     base = {"dominio": "`%s`" % name, "fecha": release.date}
     if not pairs:
         tid = "not_listed" if last["state"] == "pending" else "left_lists"

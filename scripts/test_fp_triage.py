@@ -445,7 +445,7 @@ class Unreadable(unittest.TestCase):
 
     def test_withheld_kind_never_gives_not_listed(self):
         a = fp.triage(report("listado.test"), self.withheld(), VIAS, [], NOW)
-        self.assertEqual(a.text_id, "lists_unreadable")
+        self.assertEqual(a.text_id, "lists_inconclusive")
         self.assertFalse(a.close)
 
     def test_withheld_kind_never_gives_left_lists(self):
@@ -458,7 +458,7 @@ class Unreadable(unittest.TestCase):
         pending = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
         b = fp.daily_look(issue, [{"author": fp.BOT, "body": pending.comment}], self.withheld(), VIAS,
                           NOW + datetime.timedelta(days=3))
-        self.assertIsNone(b)
+        self.assertEqual(b.text_id, "lists_inconclusive")
 
     def test_withheld_kind_keeps_the_report_in_the_relation(self):
         r = fp.monthly_relation([{"number": 12, "name": "listado.test"}], self.withheld(), NOW)
@@ -475,7 +475,7 @@ class Unreadable(unittest.TestCase):
     def test_name_only_in_a_caution_list_is_never_not_listed(self):
         for name in ("corto.test", "x.aloja.test", "aloja.test", "exacto.aloja2.test"):
             a = fp.triage(report(name), self.caution(), VIAS, [], NOW)
-            self.assertEqual(a.text_id, "lists_unreadable", name)
+            self.assertEqual(a.text_id, "lists_inconclusive", name)
         self.assertEqual(fp.triage(report("otro.test"), self.caution(), VIAS, [], NOW).text_id, "not_listed")
         a = fp.triage(report(), release(), VIAS, [], NOW)
         issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
@@ -507,6 +507,50 @@ class Unreadable(unittest.TestCase):
         self.assertEqual(b.text_id, "listed_facts")
         comments.append({"author": fp.BOT, "body": b.comment})
         self.assertIsNone(fp.daily_look(issue, comments, release(), VIAS, NOW + datetime.timedelta(days=3)))
+
+    def test_a_publication_read_that_cannot_answer_is_t9b_never_t9(self):
+        a = fp.triage(report(), self.withheld(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "lists_inconclusive")
+        self.assertEqual(state_of(a)["state"], "pending")
+        flat = " ".join(a.comment.split())
+        self.assertIn("Con las listas publicadas por EgtKorin el 2026-12-19 no podemos darte una respuesta sobre "
+                      "`listado.test`.", flat)
+        self.assertIn("With the lists published by EgtKorin on 2026-12-19 we cannot give you an answer about "
+                      "`listado.test`.", flat)
+        for t9 in ("no puede consultar", "cannot read"):
+            self.assertNotIn(t9, flat)
+        self.assertTrue(a.comment.rstrip().endswith(fp.CLOSING["en"]))
+
+    def test_t9_then_a_publication_that_cannot_answer_says_t9b_once(self):
+        a = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
+        b = fp.daily_look(issue, comments, self.withheld(), VIAS, NOW + datetime.timedelta(days=3))
+        self.assertEqual(b.text_id, "lists_inconclusive")
+        self.assertFalse(b.close)
+        comments.append({"author": fp.BOT, "body": b.comment})
+        self.assertIsNone(fp.daily_look(issue, comments, self.withheld(), VIAS, NOW + datetime.timedelta(days=4)))
+        end = fp.daily_look(issue, comments, fp.Unreadable("x"), VIAS, NOW + datetime.timedelta(days=14))
+        self.assertEqual(end.text_id, "lists_inconclusive_closed")
+        self.assertTrue(end.close and end.lock)
+        self.assertNotIn("No ha sido posible consultar", end.comment)
+
+    def test_t9b_closes_after_14_days_with_its_own_closing(self):
+        a = fp.triage(report(), self.withheld(), VIAS, [], NOW)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, self.withheld(), VIAS, NOW + datetime.timedelta(days=5)))
+        for rel in (self.withheld(), fp.Unreadable("x")):
+            end = fp.daily_look(issue, comments, rel, VIAS, NOW + datetime.timedelta(days=14))
+            self.assertEqual(end.text_id, "lists_inconclusive_closed")
+            self.assertTrue(end.close and end.lock)
+            self.assertEqual(end.add_labels, ())
+            flat = " ".join(end.comment.split())
+            self.assertIn("no ha sido posible darte una respuesta sobre `listado.test`. Este aviso se cierra sin "
+                          "resultado.", flat)
+            self.assertIn("it was not possible to give you an answer about `listado.test`.", flat)
+        t9 = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        end = fp.daily_look(issue, [{"author": fp.BOT, "body": t9.comment}], self.withheld(), VIAS,
+                            NOW + datetime.timedelta(days=14))
+        self.assertEqual(end.text_id, "lists_inconclusive_closed")
 
     def test_read_release_reads_retirada_fields(self):
         rel = release(counts={"version": 1, "sources": {}, "retirada_relisted": 4, "retirada_lines": 9,
@@ -583,7 +627,7 @@ class Multi(unittest.TestCase):
         for kind in ("phishing", "malware"):
             rel = release(lists={kind: [("listado.test", False)]}, sources={kind: two})
             a = fp.triage(report(), rel, VIAS, [], NOW)
-            self.assertEqual(a.text_id, "lists_unreadable", kind)
+            self.assertEqual(a.text_id, "lists_inconclusive", kind)
             first = fp.triage(report(), release(), VIAS, [], NOW)
             end = fp.daily_look({"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": first.comment}], rel,
                                 VIAS, NOW + datetime.timedelta(days=14))
