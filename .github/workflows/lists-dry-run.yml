@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+#
+# Dry run of lists.yml for a working branch (Plan 5c Task 0e, R-146). lists.yml is disabled on GitHub so that
+# main does not publish, and that also stopped the push-triggered dry runs it used to make on every branch. This
+# workflow makes them again and can do nothing else:
+# - no secret and a read-only token; one job, no sign or publish job, no environment;
+# - nothing leaves the run: no artifact, cache or release upload, and no action at all (director §82: before the
+#   source clean-up the build uses sources without the false-positive control, so nothing built here is shared);
+# - the build job's steps are those of lists.yml's build job that run in a dry run, copied line for line (the
+#   steps that only run when signing or publishing, the artifact uploads among them, are left out), and
+#   scripts/test_lists_workflow.py fails as soon as the two diverge. Change a step in lists.yml, change it here.
+# - plan_publish.py is always asked about a push (EVENT: push, ON_MAIN: 'false'), whatever started the run, so
+#   it answers SIGN=false and PUBLISH=false: sign and verify use the throwaway key, publish_lists.py --dry-run
+#   only reads the live release.
+name: lists-dry-run
+on:
+  # Same paths as lists.yml's push trigger, plus this file. A workflow_dispatch can only run once this file is on
+  # the default branch; on a working branch the push is what starts it.
+  push:
+    paths:
+      - '.github/workflows/lists.yml'
+      - 'scripts/**'
+      - 'data/**'
+      - 'core/**'
+      - '.github/workflows/lists-dry-run.yml'
+  workflow_dispatch:
+# One group per ref, never lists.yml's 'publish' group nor its 'lists-dry-<ref>' groups.
+concurrency:
+  group: lists-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      KORIN: ${{ github.workspace }}/core/target/release/korin
+    steps:
+      # The repository uses git's SHA-256 object format, which actions/checkout
+      # cannot fetch (it initialises a SHA-1 repository). Check out manually.
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      # Only sources approved in docs/legal/fuentes-de-datos.md may be built:
+      # this check runs here too, so a failing core.yml cannot be bypassed.
+      # It also fails when no test ran (an empty or renamed module): unittest
+      # writes «Ran N tests» to stderr, so the output is kept with 2>&1 and
+      # must show N >= 1, whatever the runner's Python version does with zero.
+      - name: check data files (approved sources only)
+        run: |
+          set -eu
+          log="$RUNNER_TEMP/test_data_files.log"
+          status=0
+          python3 -m unittest scripts/test_data_files.py >"$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if ! grep -Eq '^Ran [1-9][0-9]* tests?' "$log"; then
+            echo "::error::scripts/test_data_files.py ran no test"
+            exit 1
+          fi
+      # Plain rustup (preinstalled on ubuntu-latest): no third-party action.
+      - name: rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
+      - name: build korin
+        run: cd core && cargo build --locked --release -p korin-cli
+      # Decide what this run may do. The production key is used only on main,
+      # outside push events, and with data/keys/lists.pub present (the sign job
+      # verifies with it). Publishing also needs no dry_run. Whether the secret
+      # exists is only known in the sign job (it lives in the `lists` environment).
+      - name: plan
+        id: plan
+        env:
+          EVENT: push
+          INPUT_DRY_RUN: 'true'
+          ON_MAIN: 'false'
+        run: |
+          set -eu
+          has_pub=false
+          if [ -f data/keys/lists.pub ]; then has_pub=true; fi
+          python3 -I scripts/plan_publish.py plan --event "$EVENT" --on-main "$ON_MAIN" --has-pub "$has_pub" \
+            --dry-run "${INPUT_DRY_RUN:-}" > "$RUNNER_TEMP/plan.env"
+          cat "$RUNNER_TEMP/plan.env"
+          cat "$RUNNER_TEMP/plan.env" >> "$GITHUB_ENV"
+          sed -n 's/^SIGN=/sign=/p; s/^PUBLISH=/publish=/p' "$RUNNER_TEMP/plan.env" >> "$GITHUB_OUTPUT"
+      # Chooses --previous (read-only token). States of the lists-current release:
+      # - no release ("none"), or no manifest.json, manifest.sig nor list file
+      #   ("first"), or exactly one of manifest.json/manifest.sig, or only list
+      #   files ("incomplete": an interrupted publish, assets removed by hand):
+      #   there is no baseline. A run that would publish fails here (nothing is
+      #   built, signed or published) unless it is a workflow_dispatch with the
+      #   bootstrap input (audit I3; scripts/plan_publish.py, docs/claves.md
+      #   §1.6/§1.11). A run that does not publish builds without --previous;
+      # - both present: they must verify with lists.pub (or lists-previous.pub
+      #   during a rotation), otherwise the job fails and points to the manual
+      #   recovery in docs/claves.md (§1.11 «Recuperación»). Published assets with no
+      #   data/keys/lists.pub also fail: the state cannot be verified;
+      # - both verify but build.out (per-source counts, stamped with that
+      #   manifest's sha256) is missing or foreign ("nosources"): treated like no
+      #   baseline, since korin needs --previous-sources with --previous.
+      - name: previous manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_BOOTSTRAP: 'false'
+        run: |
+          set -eu
+          prev="$RUNNER_TEMP/prev"
+          mkdir "$prev"
+          if gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then
+            state=$(python3 -I -c 'import json,sys; sys.path.insert(0, sys.argv[2]); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))' "$RUNNER_TEMP/rel.json" "$PWD/scripts")
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/rel.err"; then
+            state=none
+          else
+            echo "::error::cannot query the lists-current release"
+            exit 1
+          fi
+          echo "lists-current state: $state"
+          # decisions-7 §21: the sha256 of the live manifest.json this build saw, verified or not, or none.
+          # publish_lists (--expect-live) touches the release only while that is still what is live, or this
+          # run's own manifest: a later or re-run publish job never acts on a release that changed since.
+          live="$RUNNER_TEMP/live"
+          mkdir "$live"
+          expected=none
+          if [ "$state" != none ] && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "manifest.json" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            gh release download lists-current --repo "$REPO" --dir "$live" -p manifest.json
+            expected=$(sha256sum "$live/manifest.json" | cut -d' ' -f1)
+          fi
+          echo "EXPECTED_LIVE=$expected" >> "$GITHUB_ENV"
+          echo "live manifest.json seen by this build: $expected"
+          # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
+          # allowed to go on without one, sets PREVIOUS= and ends the step.
+          decide() {
+            local decision msg
+            decision=$(python3 -I scripts/plan_publish.py baseline --state "$1" --event "$EVENT" \
+              --publish "$PUBLISH" --bootstrap "${INPUT_BOOTSTRAP:-}")
+            printf '%s\n' "$decision"
+            case "$(printf '%s\n' "$decision" | tail -n 1)" in
+              previous) ;;
+              none)
+                msg=$(printf '%s\n' "$decision" | head -n 1)
+                echo "::warning::lists-current: $msg"
+                echo "- Aviso: $msg" >> "$GITHUB_STEP_SUMMARY"
+                echo "PREVIOUS=" >> "$GITHUB_ENV"
+                exit 0
+                ;;
+              *) echo "::error::unexpected baseline decision"; exit 1 ;;
+            esac
+          }
+          decide "$state"
+          if [ "$HAS_PUB" != true ]; then
+            echo "::error::lists are published but data/keys/lists.pub is missing; cannot verify the previous manifest"
+            exit 1
+          fi
+          # The very bytes whose sha256 is EXPECTED_LIVE (downloaded once, above); only the signature is fetched.
+          cp "$live/manifest.json" "$prev/manifest.json"
+          gh release download lists-current --repo "$REPO" --dir "$prev" -p manifest.sig
+          # Key rotation: the published manifest may still be signed by the old key,
+          # kept as data/keys/lists-previous.pub for exactly one publish (docs/claves.md).
+          ok=false
+          if "$KORIN" manifest verify --public data/keys/lists.pub --sig "$prev/manifest.sig" "$prev/manifest.json"; then
+            ok=true
+          elif [ -f data/keys/lists-previous.pub ]; then
+            echo "Current key did not verify the published manifest; trying lists-previous.pub (rotation)."
+            if "$KORIN" manifest verify --public data/keys/lists-previous.pub --sig "$prev/manifest.sig" "$prev/manifest.json"; then
+              ok=true
+            fi
+          fi
+          if [ "$ok" != true ]; then
+            echo "::error::the published manifest.json and manifest.sig do not verify with lists.pub or lists-previous.pub. Check for a key compromise, then follow docs/claves.md §1.11 «Recuperación» (delete both assets from lists-current by hand and re-run)."
+            exit 1
+          fi
+          # Per-source counts of the published build (build.out, stamped with this manifest's sha256), for
+          # korin's per-source shrink check (--previous-sources). Missing or not matching this manifest: state
+          # "nosources", which, like no baseline at all, never publishes without the manual bootstrap. Only
+          # downloaded when the release lists it at 1 MiB or less (plan_publish.MAX_BUILD_OUT); else it is missing.
+          if python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "build.out" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            gh release download lists-current --repo "$REPO" --dir "$prev" -p build.out
+          fi
+          rc=0
+          python3 -I scripts/plan_publish.py sources --build-out "$prev/build.out" --manifest "$prev/manifest.json" \
+            --out "$prev/sources.txt" > "$RUNNER_TEMP/sources.msg" || rc=$?
+          case "$rc" in
+            # sources.txt = the manifest-sha256 line, then the source lines. korin compares that line with the
+            # sha256 of --previous, which is this same $prev/manifest.json (downloaded once, never rewritten).
+            0) echo "PREVIOUS_SOURCES=$prev/sources.txt" >> "$GITHUB_ENV" ;;
+            3) echo "build.out unusable: $(cat "$RUNNER_TEMP/sources.msg")"; decide nosources
+               echo "::error::unexpected baseline decision for nosources"; exit 1 ;;
+            *) echo "::error::cannot check build.out"; exit 1 ;;
+          esac
+          echo "PREVIOUS=$prev/manifest.json" >> "$GITHUB_ENV"
+          # Stable names (docs/formats.md, «Nombres estables»): fetch the KFL2
+          # files the verified manifest names, so an unchanged list keeps its
+          # file. Only <kind>-<16 hex>.kfl names that match their sha256, at most
+          # 64 MiB and present in the release as uploaded with that size; korin
+          # checks size and sha256 again and rebuilds any list whose file is
+          # missing or wrong. Reuse never fails the run: any problem here is a
+          # warning and the lists get fresh keys.
+          files="$RUNNER_TEMP/prev-files"
+          mkdir "$files"
+          if names=$(python3 -I - "$prev/manifest.json" "$RUNNER_TEMP/rel.json" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from strict_json import load_manifest
+          m = load_manifest(Path(sys.argv[1]).read_bytes())
+          assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}
+          pat = re.compile(r"(ads|trackers|phishing|malware)-[0-9a-f]{16}\.kfl")
+          for l in m.get("lists", []):
+              name, sha, size = l.get("file"), l.get("sha256"), l.get("size")
+              a = assets.get(name)
+              if (isinstance(name, str) and pat.fullmatch(name) and isinstance(sha, str)
+                      and name == f"{l.get('kind')}-{sha[:16]}.kfl"
+                      and isinstance(size, int) and 0 < size <= 64 * 1024 * 1024
+                      and a and a.get("state") == "uploaded" and a.get("size") == size):
+                  print(name)
+          PY
+          ); then
+            for n in $names; do
+              if ! gh release download lists-current --repo "$REPO" --dir "$files" -p "$n"; then
+                echo "::warning::cannot download the previous $n; that list gets a new file"
+                rm -f "$files/$n"
+              fi
+            done
+          else
+            echo "::warning::cannot select the previous list files; every list gets a new file"
+          fi
+          echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
+      - name: fetch sources
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
+      # The output (one line per list, then one per source) is kept for the Echap step below.
+      - name: build lists
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          prev=()
+          if [ -n "${PREVIOUS:-}" ]; then
+            # korin requires --previous-sources with --previous (per-source shrink check, fails closed).
+            prev=(--previous "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES")
+            if [ -n "${PREVIOUS_DIR:-}" ]; then prev+=(--previous-dir "$PREVIOUS_DIR"); fi
+          fi
+          # Exit 2: a safety check failed (shrink, floor, exclusion, skipped lines): nothing is published.
+          # Exit 1: usage or input error: fix the workflow. Either way the job fails here.
+          rc=0
+          "$KORIN" lists build \
+            --sources data/sources.json \
+            --downloads "$RUNNER_TEMP/downloads" \
+            --own data/lists \
+            --never-block data/never-block.txt \
+            --out "$out" \
+            --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --min-ratio 0.5 \
+            --hashes-allow data/hashes-allow.txt \
+            "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
+          cat "$RUNNER_TEMP/build.out"
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"
+            exit "$rc"
+          fi
+          # build.out goes with the lists (and is published with the manifest) for the next run's --previous-sources.
+          python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" \
+            --out "$out/build.out"
+          ls -l "$out"
+      # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), found by its URL prefix, never by its name (its
+      # credit may be removed on request, docs/legal/fuentes-de-datos.md §4.3). Fails if the manifest does not have
+      # the hashes source in the hashes list and the domains source in the malware list, both CC-BY-4.0; if either
+      # source line says entries=0; if the downloaded domains file has a bare appspot.com or firebaseio.com line
+      # (data/never-block.txt is the users' runtime allow list and is not used for this); or if the release notes
+      # computed from the manifest lack CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a warning: stopping
+      # the build would stop the update of every list. Suspending Echap (removing it from data/sources.json) needs
+      # this step changed too.
+      - name: Echap in both lists
+        run: |
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/out/manifest.json" "$RUNNER_TEMP/build.out" "$RUNNER_TEMP/downloads" \
+            data/sources.json <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from publish_lists import bare_platform_domains
+          from strict_json import load_manifest, loads
+          PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+          manifest = load_manifest(Path(sys.argv[1]).read_bytes())
+          out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
+          downloads = Path(sys.argv[3])
+          echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]
+                   if s["url"].startswith(PREFIX)]
+          errors = []
+          kinds = sorted(s["kind"] for s in echap)
+          if kinds != ["hashes", "malware"]:
+              errors.append("data/sources.json: expected one Echap hashes source and one malware source, got %s" % kinds)
+          lists = {l["id"]: l for l in manifest["lists"]}
+          for s in echap:
+              found = [x for x in lists.get(s["kind"], {}).get("sources", []) if x["url"] == s["url"]]
+              if len(found) != 1 or found[0]["license"] != "CC-BY-4.0":
+                  errors.append("manifest: list %s lacks the Echap source %s under CC-BY-4.0" % (s["kind"], s["id"]))
+              m = [re.fullmatch(r"source (\S+) entries=(\d+) skipped=(\d+)", l) for l in out]
+              line = [x for x in m if x and x.group(1) == s["id"]]
+              if len(line) != 1 or int(line[0].group(2)) == 0:
+                  errors.append("korin lists build: no entries from %s" % s["id"])
+              else:
+                  print("source %s entries=%s skipped=%s" % line[0].groups())
+                  if s["kind"] == "hashes" and int(line[0].group(3)) > 0:
+                      print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
+              if s["kind"] == "malware":
+                  text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")
+                  bare = bare_platform_domains(text)  # each line as korin reads it (7c review m1)
+                  if bare:
+                      errors.append("%s lists the bare platform domain(s) %s" % (s["id"], ", ".join(bare)))
+          for e in errors:
+              print("::error::" + e)
+          sys.exit(1 if errors else 0)
+          PY
+          # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
+          # CC_BY_SENTENCE (computed here, not read from the dry-run output).
+          python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+      # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
+      # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
+      - name: NOTICE covers the built lists
+        run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
+      # Every dry run exercises sign and verify end to end with a throwaway keypair that exists only in this
+      # run, then lists what a publish would change (read-only token).
+      - name: sign and verify (throwaway key)
+        if: env.PUBLISH != 'true'
+        run: |
+          set -eu
+          umask 077
+          # Same pre-signing check as the sign job (docs/formats.md, «Claves»).
+          "$KORIN" manifest check "$RUNNER_TEMP/out/manifest.json" --max-future-hours 48
+          "$KORIN" keygen --public "$RUNNER_TEMP/dry.pub" --secret "$RUNNER_TEMP/dry.key"
+          "$KORIN" manifest sign --secret "$RUNNER_TEMP/dry.key" --out "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+          "$KORIN" manifest verify --public "$RUNNER_TEMP/dry.pub" --sig "$RUNNER_TEMP/out/manifest.sig" "$RUNNER_TEMP/out/manifest.json"
+      - name: remove throwaway keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dry.key" "$RUNNER_TEMP/dry.pub"
+      - name: publish (dry run)
+        if: env.PUBLISH != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # $PREVIOUS: the previous manifest korin verified in this job (empty without a baseline).
+        run: |
+          set -euo pipefail
+          python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run \
+            --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### Lists pipeline: build"
+            if [ -f "$RUNNER_TEMP/out/manifest.json" ]; then
+              n=$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))' "$RUNNER_TEMP/out/manifest.json")
+              echo "- Lists built: $n"
+            else
+              echo "- Lists built: none (the build did not complete)"
+            fi
+            if [ "${SIGN:-}" = true ] && [ "${{ job.status }}" = success ]; then
+              echo "- Result: built; the sign job signs manifest.json with the production key"
+            else
+              echo "- Result: dry run with a throwaway key, nothing published (job status: ${{ job.status }})"
+            fi
+            echo "- Reason: ${REASON:-unknown}"
+            if [ -f "$RUNNER_TEMP/publish.log" ]; then
+              grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed 's/^/- Publish (dry run): /' || true
+            fi
+            if [ -f "$RUNNER_TEMP/build.out" ]; then
+              echo "- Per-source lines of korin lists build:"
+              grep '^source ' "$RUNNER_TEMP/build.out" | sed 's/^/  - /' || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
