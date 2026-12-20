@@ -109,6 +109,18 @@ class CheckEchap(unittest.TestCase):
             got = errors(out=out)
             self.assertEqual(got, ["korin lists build: no entries from echap-stalkerware-hashes"], out)
 
+    def test_held_echap_passes_only_when_the_manifest_names_no_echap(self):
+        # Plan 5c Task FP-3: a held Echap source (its app names unreadable) is left out; the rest is published.
+        out = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
+                     "held echap-stalkerware-hashes exclude_unreadable")
+        self.assertEqual(errors(m=manifest(ESET, CERT), out=out, notes=pl.release_body("o/r")), [])
+        got = errors(out=out)
+        self.assertEqual(got, ["manifest: the Echap source echap-stalkerware-hashes was held by the build but the "
+                               "manifest names it"])
+        # A hold of another source changes nothing for Echap.
+        other = report("source eset-malware-ioc entries=73 skipped=0", "held eset-malware-ioc alarm")
+        self.assertTrue(errors(m=manifest(ESET, CERT), out=other))
+
     def test_echap_skipped_rows_only_warn(self):
         out = GOOD_OUT.replace("entries=3228 skipped=0", "entries=3228 skipped=7")
         self.assertEqual(errors(out=out), [])

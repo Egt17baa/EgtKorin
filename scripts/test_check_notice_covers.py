@@ -196,6 +196,13 @@ class Cli(unittest.TestCase):
         self.assertIn("Echap (hashes)", out)
         self.assertEqual(self.run_main("{not json", "x")[0], 1)
 
+    def test_check_notice_covers_accepts_withheld_manifest(self):
+        # Plan 5c Task FP-3, amendment 67: a manifest that withholds a kind is read like any other.
+        m = manifest(("Echap (hashes)", ECHAP + "samples.csv", "CC-BY-4.0"))
+        m["withheld"] = ["phishing"]
+        self.assertEqual(self.run_main(m, "https://github.com/AssoEchap/stalkerware-indicators")[0], 0)
+        self.assertEqual(self.run_main(m, "nothing")[0], 1)
+
     def test_real_notice_covers_real_sources(self):
         # What the published manifest will name: every sources.json entry that is published.
         doc = json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))

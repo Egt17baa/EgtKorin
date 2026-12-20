@@ -262,46 +262,108 @@ pub fn is_ip_literal(name: &str) -> bool {
 /// `corroborated` is `None` for a `confirmed` source (rule 6 does not apply) and, for a
 /// `community` source, tells whether an independent, not held danger source lists the name
 /// ([`corroborated`]).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn danger_rule(
     ctx: &FpContext,
     entry: &Entry,
     corroborated: Option<&dyn Fn(&Entry) -> bool>,
 ) -> Option<FpRule> {
+    danger_removal(ctx, entry, corroborated).map(|r| r.rule)
+}
+
+/// Why the control removed an entry, for the report of Task FP-3 (`fp-report.tsv`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removal {
+    pub rule: FpRule,
+    /// The name of the chain, or the line of a file, that removed it (for rule 4, the registrable
+    /// domain under the restricted suffix; for rules 1, 1b, 2 and 6, the entry itself).
+    pub matched: String,
+    /// Rule 5's bucket (the best of the chain).
+    pub rank: Option<u32>,
+    /// The best bucket of the chain whatever the rule (the source alarm counts the removed
+    /// entries among the first 10 000; `None` while the popularity list is pending).
+    pub chain_rank: Option<u32>,
+}
+
+/// [`danger_rule`] with what matched (plan 5c Task FP-3).
+pub fn danger_removal(
+    ctx: &FpContext,
+    entry: &Entry,
+    corroborated: Option<&dyn Fn(&Entry) -> bool>,
+) -> Option<Removal> {
     let (name, kind) = entry;
     let name = name.as_str();
+    let removal = |rule, matched: &str, chain_rank| {
+        Some(Removal {
+            rule,
+            matched: matched.to_owned(),
+            rank: None,
+            chain_rank,
+        })
+    };
     // An IP literal never has a registrable domain (its last label is a number, or it has a `:`), so rules 1
     // and 1b are told apart here.
     let Some(r) = registrable(ctx, name) else {
-        return Some(if is_ip_literal(name) {
+        let rule = if is_ip_literal(name) {
             FpRule::IpLiteral
         } else {
             FpRule::SuffixOrPlatform
-        });
+        };
+        return removal(rule, name, ctx.popular.rank(name));
     };
+    let chain_rank = popularity_rank(ctx, name, &r);
     if ctx.data.exact_user_content.contains(name) {
-        return Some(FpRule::ExactUserContent);
+        return removal(FpRule::ExactUserContent, name, chain_rank);
     }
-    if chain(name, &r).iter().any(|n| ctx.protected(n))
-        || (*kind == MatchKind::Suffix && ctx.protected_parents.contains(name))
-    {
-        return Some(FpRule::Protected);
+    if let Some(p) = chain(name, &r).into_iter().find(|n| ctx.protected(n)) {
+        return removal(FpRule::Protected, p, chain_rank);
+    }
+    if *kind == MatchKind::Suffix && ctx.protected_parents.contains(name) {
+        return removal(FpRule::Protected, name, chain_rank);
     }
     if ctx.data.restricted.covers(&r) {
-        return Some(FpRule::Restricted);
+        return removal(FpRule::Restricted, &r, chain_rank);
     }
-    if popularity_rank(ctx, name, &r).is_some() {
-        return Some(FpRule::Popular);
+    if let Some(rank) = chain_rank {
+        let best = chain(name, &r)
+            .into_iter()
+            .find(|n| ctx.popular.rank(n) == Some(rank))
+            .unwrap_or(name);
+        return Some(Removal {
+            rule: FpRule::Popular,
+            matched: best.to_owned(),
+            rank: Some(rank),
+            chain_rank,
+        });
     }
     if corroborated.is_some_and(|f| !f(entry)) {
-        return Some(FpRule::Confidence);
+        return removal(FpRule::Confidence, name, chain_rank);
     }
-    if std::iter::once(name)
+    if let Some(fp) = std::iter::once(name)
         .chain(proper_parents(name))
-        .any(|n| ctx.data.false_positives.contains(n))
+        .find(|n| ctx.data.false_positives.contains(*n))
     {
-        return Some(FpRule::FalsePositive);
+        return removal(FpRule::FalsePositive, fp, chain_rank);
     }
     None
+}
+
+/// A `hosting` entry of an upstream source that is a protected name (never-block or an official
+/// brand domain) or a subdomain of one (review of FP-1, m-4): as a platform apex it would make
+/// every name under it its own registrable domain, so rule 3's chain would stop below the
+/// protected name and its subdomains would lose rule 3. The build drops such an entry from the
+/// source (label `h3`), unless it is a public suffix already (then the platform set changes
+/// nothing). A `hosting` entry that is a parent of a protected name is harmless: the protected
+/// name is then the registrable domain of its own subdomains.
+pub fn hosting_entry_hides_protected(
+    never_block: &HashSet<String>,
+    brand_official: &HashSet<String>,
+    name: &str,
+) -> Option<String> {
+    std::iter::once(name)
+        .chain(proper_parents(name))
+        .find(|n| never_block.contains(*n) || brand_official.contains(*n))
+        .map(str::to_owned)
 }
 
 /// Rule 5: the best bucket among the names of the chain of `name` (down to its registrable domain

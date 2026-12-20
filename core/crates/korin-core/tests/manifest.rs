@@ -203,6 +203,7 @@ fn generated_at_unix_is_none_when_invalid() {
             format: 1,
             generated_at: bad.to_string(),
             lists: Vec::new(),
+            withheld: Vec::new(),
             ignored: 0,
         };
         assert_eq!(m.generated_at_unix(), None, "{bad:?}");
@@ -646,6 +647,54 @@ fn duplicate_key_inside_unknown_entry_is_refused() {
         assert!(
             matches!(validate_manifest_json(&m), Err(ManifestError::Json(_))),
             "{e}"
+        );
+    }
+}
+
+/// Plan 5c Task FP-3 (amendment 66, decisions-7 §70.3.2): a kind the channel withheld in this
+/// publication is named in the signed manifest, apart from a kind this generation does not carry.
+#[test]
+fn withheld_kind_is_named_in_the_signed_manifest() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}],"withheld":["phishing"]}}"#
+    );
+    let parsed = verify_signed(m.as_bytes()).unwrap();
+    assert_eq!(parsed.withheld, vec![ListKind::Phishing]);
+    assert_eq!(parsed.ignored, 0);
+    // Written back only when not empty: older manifests keep their exact bytes.
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(json.contains(r#""withheld":["phishing"]"#), "{json}");
+    let plain = validate_manifest_json(&manifest(1, "ads", "ads.kfl", SHA)).unwrap();
+    assert!(plain.withheld.is_empty());
+    assert!(!serde_json::to_string(&plain).unwrap().contains("withheld"));
+    // A kind this version does not know is dropped (forward compatibility).
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}],"withheld":["phishing","futuro"]}}"#
+    );
+    let parsed = validate_manifest_json(m.as_bytes()).unwrap();
+    assert_eq!(parsed.withheld, vec![ListKind::Phishing]);
+    assert_eq!(parsed.ignored, 0);
+}
+
+#[test]
+fn manifest_with_kind_both_listed_and_withheld_is_invalid() {
+    let with = |withheld: &str| {
+        format!(
+            r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}],"withheld":{withheld}}}"#
+        )
+    };
+    assert!(matches!(
+        validate_manifest_json(with(r#"["ads"]"#).as_bytes()),
+        Err(ManifestError::Invalid(_))
+    ));
+    assert!(matches!(
+        validate_manifest_json(with(r#"["phishing","phishing"]"#).as_bytes()),
+        Err(ManifestError::Invalid(_))
+    ));
+    for bad in [r#"[1]"#, r#""phishing""#, r#"null"#, r#"[null]"#] {
+        assert!(
+            validate_manifest_json(with(bad).as_bytes()).is_err(),
+            "{bad}"
         );
     }
 }

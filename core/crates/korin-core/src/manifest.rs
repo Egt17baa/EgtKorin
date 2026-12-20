@@ -35,7 +35,14 @@ pub struct Manifest {
     pub generated_at: String,
     /// Published lists of a known kind.
     pub lists: Vec<ListEntry>,
-    /// Entries of a kind this version does not know: a count only, never a list (not written).
+    /// Kinds the channel withheld in this publication (plan 5c Task FP-3, amendment 66,
+    /// decisions-7 §70.3.2): a fault, never «this generation does not carry that kind». Never
+    /// also in [`Manifest::lists`]; written only when not empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<ListKind>,
+    /// Entries of `lists` of a kind this version does not know: a count only, never a list (not
+    /// written). A `withheld` kind this version does not know is dropped: it names nothing the
+    /// app could install.
     #[serde(skip)]
     pub ignored: usize,
 }
@@ -151,6 +158,29 @@ struct RawManifest {
     format: u32,
     generated_at: String,
     lists: Vec<RawItem>,
+    #[serde(default)]
+    withheld: Vec<RawKind>,
+}
+
+/// One element of `withheld`: a kind this version knows, or a string it does not (dropped:
+/// director §99.4).
+enum RawKind {
+    Known(ListKind),
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for RawKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Ok(
+            match ListKind::deserialize(
+                serde::de::value::StrDeserializer::<serde::de::value::Error>::new(&name),
+            ) {
+                Ok(kind) => RawKind::Known(kind),
+                Err(_) => RawKind::Unknown,
+            },
+        )
+    }
 }
 
 /// One element of `lists`: an entry of a known kind (strict [`ListEntry`]), or one whose `kind`
@@ -292,10 +322,19 @@ pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, Manifes
             }
         })
         .collect();
+    let withheld = raw
+        .withheld
+        .into_iter()
+        .filter_map(|k| match k {
+            RawKind::Known(kind) => Some(kind),
+            RawKind::Unknown => None,
+        })
+        .collect();
     let manifest = Manifest {
         format: raw.format,
         generated_at: raw.generated_at,
         lists,
+        withheld,
         ignored,
     };
     validate(&manifest)?;
@@ -405,6 +444,15 @@ fn validate(m: &Manifest) -> Result<(), ManifestError> {
         }
         if !files.insert(l.file.as_str()) {
             return Err(ManifestError::Invalid("duplicate file name"));
+        }
+    }
+    let mut withheld = std::collections::HashSet::new();
+    for kind in &m.withheld {
+        if !withheld.insert(kind) {
+            return Err(ManifestError::Invalid("duplicate withheld kind"));
+        }
+        if m.lists.iter().any(|l| l.kind == *kind) {
+            return Err(ManifestError::Invalid("a kind both listed and withheld"));
         }
     }
     Ok(())

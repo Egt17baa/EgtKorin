@@ -498,9 +498,42 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
     return sorted(written)
 
 
-def release_notes(repo, manifest):
+HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32}) ([a-z_]{1,32})")
+WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
+BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+")
+NO_GROWTH_BASELINE = "growth-baseline none"
+
+
+def holds_of(build_out):
+    """(held [(id, reason)], withheld kinds, whether the growth alarm had no previous counts) from the report of
+    `korin lists build` (plan 5c Task FP-3: `held <id> <reason>`, `kind_withheld <kind> ...`,
+    `growth-baseline none`). Ids, kinds and reasons only: the report never names a domain (R-143)."""
+    lines = build_out.decode("utf-8", "replace").split("\n") if isinstance(build_out, bytes) else \
+        (build_out or "").split("\n")
+    held = [m.groups() for m in map(HOLD_LINE.fullmatch, lines) if m]
+    withheld = [m.group(1) for m in map(WITHHELD_LINE.fullmatch, lines) if m]
+    return held, withheld, NO_GROWTH_BASELINE in lines
+
+
+def holds_note(build_out):
+    """The paragraph of the release notes on this publication's holds (plan 5c Task FP-3; decisions-7 §63.3,
+    §64.6): each held source with its reason, each withheld kind (the apps keep their previous list of it), and
+    whether the growth alarm had only its absolute cap. Empty without any."""
+    held, withheld, no_baseline = holds_of(build_out)
+    lines = []
+    for sid, reason in held:
+        lines.append("- source %s: not used in this publication (%s)" % (sid, reason))
+    for kind in withheld:
+        lines.append("- list %s: withheld in this publication; the apps keep their previous %s list" % (kind, kind))
+    if no_baseline:
+        lines.append("- growth alarm: no previous source counts; only the absolute cap of each source applied")
+    return "Holds of this publication:\n" + "\n".join(lines) if lines else ""
+
+
+def release_notes(repo, manifest, build_out=None):
     """The release notes for a parsed manifest: release_body with its licences, and with the withdrawal note when
-    the manifest has no malware list. PublishError if the note's phishing sentence would not match the manifest."""
+    the manifest has no malware list. PublishError if the note's phishing sentence would not match the manifest.
+    With `build_out` (the build's report) the notes also name its holds (holds_note)."""
     lists = manifest_list_sources(manifest)
     withdrawal = "malware" not in lists
     phishing = lists.get("phishing", [])
@@ -511,7 +544,9 @@ def release_notes(repo, manifest):
                            "again; nothing published" % MANIFEST)
     rows = list_rows(manifest)
     date = publication_date(manifest) if any(row[3] for row in rows) else None
-    return release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
+    body = release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
+    note = holds_note(build_out)
+    return body + "\n\n" + note if note else body
 
 
 class ApiError(PublishError):
@@ -714,13 +749,15 @@ def danger_source_urls(manifest):
     return urls
 
 
-def load_source_counts(directory, manifest):
+def load_source_counts(directory, manifest, build_out=None):
     """source-counts.json for --dir/upstream.json ({"version": 1, "upstream_changed_at": {id: date | "no_date"},
     "url": {id: url}}, fetch_sources.py --upstream-out): {"version": 1, "sources": {id: {"upstream_changed_at":
     "YYYY-MM-DD" | "no_date"}}}. Publishes nothing when upstream.json is missing or malformed (review of FP-2, m-6:
     the dates are never dropped in silence; every publishable manifest has a danger list, release_notes), dates no
     source, or leaves out a danger source the manifest names (r1-m3: a source-counts.json without them would leave
-    the next run without its fallback dates)."""
+    the next run without its fallback dates). Plan 5c Task FP-3: each source line of `build_out` (the build's report)
+    adds that source's "entries", the baseline of the next run's growth alarm (`korin lists build
+    --previous-counts`)."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)
@@ -748,6 +785,10 @@ def load_source_counts(directory, manifest):
     if undated:
         raise PublishError("%s has no date for the danger source(s) %s of %s; nothing published"
                            % (UPSTREAM, ", ".join(sorted(map(str, undated))), MANIFEST))
+    text = build_out.decode("utf-8", "replace") if isinstance(build_out, bytes) else (build_out or "")
+    for m in map(BUILD_SOURCE_LINE.fullmatch, text.split("\n")):
+        if m:
+            rows.setdefault(m.group(1), {})["entries"] = int(m.group(2))
     return (json.dumps({"version": 1, "sources": rows}, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
@@ -798,23 +839,25 @@ def previous_files(path, warn):
     return names
 
 
-def stale_files(asset_names, new_names, prev):
+def stale_files(asset_names, new_names, prev, withheld=()):
     """Step 4's deletion set: list files neither the new manifest nor the verified previous one names. With no
-    verified previous manifest (prev None) it is empty; a file the new manifest names is never in it."""
+    verified previous manifest (prev None) it is empty; a file the new manifest names is never in it, nor a file of
+    a kind the new manifest withholds (plan 5c Task FP-3: a withheld kind deletes nothing)."""
     if prev is None:
         return []
-    return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev)
+    return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev
+                  and FILE_RE.match(n).group(1) not in withheld)
 
 
-def stale_sources(asset_names, new_names, prev):
+def stale_sources(asset_names, new_names, prev, withheld=()):
     """Step 4 for source assets: those whose list file goes (neither the new manifest nor the verified previous one
-    names it, as stale_files decides). Empty without a verified previous manifest."""
+    names it, as stale_files decides). Empty without a verified previous manifest; never one of a withheld kind."""
     if prev is None:
         return []
     out = []
     for n in set(asset_names):
         m = SOURCE_RE.match(n)
-        if m is None:
+        if m is None or m.group(1) in withheld:
             continue
         keep = {f for f in set(new_names) | set(prev) if source_asset_name(f) == n}
         if not keep:
@@ -867,9 +910,11 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         out("not publishable: %s; a real run stops here" % NOT_PUBLISHABLE)
     notice = load_notice(notice_path)
     doc = read_manifest(manifest)
-    body = release_notes(repo, doc)
+    body = release_notes(repo, doc, build_out)
     rows = list_rows(doc)
-    source_counts = load_source_counts(directory, doc)
+    source_counts = load_source_counts(directory, doc, build_out)
+    withheld = [k for k in doc.get("withheld", []) if isinstance(k, str)] if isinstance(doc.get("withheld"), list) \
+        else []
     bundles = load_sources_assets(directory, rows)
     new_names = set(files)
     verb = "would " if dry_run else ""
@@ -986,7 +1031,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             api.update_release_body(rid, body)
     # Step 4: only list files neither manifest references, and the source assets of those list files; anything else
     # is left alone.
-    for name in stale_files(by_name, new_names, prev) + stale_sources(by_name, new_names, prev):
+    for name in stale_files(by_name, new_names, prev, withheld) + stale_sources(by_name, new_names, prev, withheld):
         delete(name)
     if prev is None:
         out(KEPT_NO_PREVIOUS)

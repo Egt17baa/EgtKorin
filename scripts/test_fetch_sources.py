@@ -694,6 +694,9 @@ class UpstreamDates(unittest.TestCase):
             with self.assertRaises(fs.FetchError) as cm:
                 fs.write_upstream(src, out, None, fetch, self.TODAY)
             self.assertIn("held: p no_date", str(cm.exception))
+            # Plan 5c Task FP-3: with --holds-out the hold goes to the build (--hold p:no_date).
+            self.assertEqual(fs.write_upstream(src, out, None, fetch, self.TODAY, held_ok=True),
+                             ({"p": "no_date"}, {"p": "no_date"}))
             self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"},
                                                              "url": {"p": plain["url"]}})
 
@@ -739,9 +742,81 @@ class UpstreamDates(unittest.TestCase):
             src = Path(d) / "sources.json"
             src.write_text(json.dumps({"version": 1, "sources": [ads, plain]}))
             out = Path(d) / "upstream.json"
-            fs.write_upstream(src, out, None, fetch, self.TODAY)
+            self.assertEqual(fs.write_upstream(src, out, None, fetch, self.TODAY)[1], {})
             self.assertEqual(json.loads(out.read_text())["upstream_changed_at"], {"p": "2026-12-18"})
         self.assertEqual(fetch.calls, [(plain["url"], True)])
+
+
+WATCHWARE = """\
+# A fabricated file in the shape of Echap's watchware.yaml (plan 5c Task FP-3).
+- name: AppUno
+  names:
+  - AppUno
+  - "App Uno Plus"
+  type: watchware
+  packages:
+  - com.uno.example
+  c2:
+    domains:
+    - uno.test
+
+- name: 'AppDos'
+  type: watchware
+  websites:
+  - dos.test
+- name: AppUno
+names:
+  - NoEsNombre
+"""
+
+
+class AppNames(Base):
+    """exclude_apps (plan 5c Task FP-3; decisions-7 §65.1 point 2): the names file of a hashes-csv source."""
+
+    def test_watchware_reader_reads_names_of_fabricated_file(self):
+        self.assertEqual(fs.read_watchware_names(WATCHWARE), ["AppUno", "App Uno Plus", "AppDos"])
+        self.assertEqual(fs.read_watchware_names(""), [])
+        self.assertEqual(fs.read_watchware_names("- name:\n- name: '\x01'\n"), [])
+
+    def echap(self):
+        return src(self.base, sid="e", path="/e.csv", kind="hashes", format="hashes-csv", column="SHA256",
+                   exclude_apps={"column": "App", "names_from": "https://lists.example/w.yaml",
+                                 "names_also": ["Traccar", "Bark"]})
+
+    def run_echap(self, names_status, names_body, holds_out):
+        self.route("/e.csv", b"SHA256,App\n")
+        self.route("/w.yaml", names_body, status=names_status)
+        entry = self.echap()
+        entry["exclude_apps"]["names_from"] = self.base + "/w.yaml"
+        # names_from is https in sources.json; the test server is local http.
+        with mock.patch.object(fs, "url_allowed", lambda url, insecure: True):
+            extra = ["--allow-insecure-localhost"]
+            if holds_out:
+                extra += ["--holds-out", str(self.tmpdir / "holds.txt")]
+            return self.run_main([entry], extra=extra)
+
+    def test_names_file_is_written_next_to_the_download(self):
+        code, out, err, d = self.run_echap(200, WATCHWARE.encode(), holds_out=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((d / "e.apps").read_text(), "AppUno\nApp Uno Plus\nAppDos\n")
+        self.assertEqual((self.tmpdir / "holds.txt").read_text(), "")
+        self.assertIn("e app names=3", out)
+
+    def test_unreadable_or_empty_names_file_holds_the_source(self):
+        for status, body in ((404, b""), (200, b"# nada\n"), (200, b"\xff\xfe")):
+            for f in (self.tmpdir / "out").glob("*"):
+                f.unlink()
+            code, out, err, d = self.run_echap(status, body, holds_out=True)
+            self.assertEqual(code, 0, err)
+            self.assertEqual((self.tmpdir / "holds.txt").read_text(), "e:exclude_unreadable\n", body)
+            self.assertFalse((d / "e.apps").exists())
+            self.assertNotIn("w.yaml", out + err)
+        # Without --holds-out the run fails: nothing is built with a source it cannot filter.
+        for f in (self.tmpdir / "out").glob("*"):
+            f.unlink()
+        code, out, err, d = self.run_echap(404, b"", holds_out=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(d.exists() and any(d.iterdir()))
 
 
 if __name__ == "__main__":

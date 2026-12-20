@@ -105,9 +105,17 @@ FILE_READERS = [
      'print(name)'),
     # Plan 5c Task FP-2: prints, for each danger source, its id and upstream date; never an entry.
     ('fetch sources',
-     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
+     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
+    # Plan 5c Task FP-3: the holds of the fetch (ids and reasons, written by fetch_sources.py) become --hold arguments;
+    # nothing is printed.
+    ('build lists',
+     'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
+    # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds, reasons and
+    # counts on those lines, never a name (ci_output_of_fp_control_names_no_domain).
+    ('build lists',
+     'grep -E \'^(fp|fp-guard|held|kind_withheld|growth-baseline) \' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true'),
     ('build lists',
      'echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"'),
     ('build lists',
@@ -492,3 +500,53 @@ class DryRunWorkflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FpReportNeverUploaded(unittest.TestCase):
+    """Plan 5c Task FP-3, amendment 70 (R-143): what the CI uploads is published."""
+
+    # A path an upload may never hold: the removed-entry report, its folder, or a dump of entries (FP-4).
+    FORBIDDEN = ("fp-report", "fp-local", "dump")
+
+    @staticmethod
+    def upload_paths(text):
+        """The `path` values of every actions/upload-artifact step of a workflow (one per line of a block)."""
+        out, ls = [], text.splitlines()
+        for i, line in enumerate(ls):
+            if not re.match(r"^\s*(- )?uses: actions/upload-artifact@", line):
+                continue
+            indent = len(line) - len(line.lstrip(" -"))
+            for j in range(i + 1, len(ls)):
+                cur = ls[j]
+                if cur.strip() and len(cur) - len(cur.lstrip(" ")) < indent or cur.lstrip().startswith("- "):
+                    break
+                m = re.match(r"^(\s*)path:\s*(.*)$", cur)
+                if not m:
+                    continue
+                if m.group(2) in ("|", ">"):
+                    deeper = len(m.group(1))
+                    for k in range(j + 1, len(ls)):
+                        if ls[k].strip() and len(ls[k]) - len(ls[k].lstrip(" ")) <= deeper:
+                            break
+                        if ls[k].strip():
+                            out.append(ls[k].strip())
+                else:
+                    out.append(m.group(2).strip())
+        return out
+
+    def test_no_upload_artifact_path_holds_fp_report_or_dumps(self):
+        found = {}
+        for wf in sorted(WORKFLOWS.glob("*.yml")):
+            for path in self.upload_paths(wf.read_text(encoding="utf-8")):
+                found.setdefault(wf.name, []).append(path)
+                for word in self.FORBIDDEN:
+                    self.assertNotIn(word, path, (wf.name, path))
+                # Never a folder that could hold them: the runner's temp or work root, or the checkout.
+                bare = path.rstrip("/")
+                self.assertNotIn(bare, ("${{ runner.temp }}", "${{ github.workspace }}", ".", ""), (wf.name, path))
+        # The parser sees the uploads of lists.yml (out/ among them).
+        self.assertIn("${{ runner.temp }}/out/", found.get(LISTS, []))
+        # Fabricated: a path holding the report, or its folder, is caught.
+        bad = "      - uses: actions/upload-artifact@x\n        with:\n          path: |\n            a\n" \
+              "            ${{ runner.temp }}/fp-local/\n"
+        self.assertEqual(self.upload_paths(bad), ["a", "${{ runner.temp }}/fp-local/"])

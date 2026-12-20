@@ -11,12 +11,13 @@
 use korin_core::check::kps1_from_psl_dat;
 use korin_core::filter::{DomainSet, MatchKind};
 use korin_core::hashset::{
-    EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_lines, sha256_reader,
+    EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_csv_excluding,
+    parse_hash_lines, sha256_reader,
 };
 use korin_core::lists::{ListFormat, parse_list};
 use korin_core::manifest::{ListEntry, ListKind, Manifest, SourceInfo, validate_manifest_json};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -155,6 +156,10 @@ pub struct BuildOutput {
     pub sources: Vec<SourceReport>,
     /// Entries removed by the false-positive control, per source and rule (after the sources).
     pub fp: Vec<FpReport>,
+    /// Plan 5c Task FP-3: `held <id> <reason>` per held source, `kind_withheld <kind> held=<ids>
+    /// entries=<n> floor=<m>` per withheld kind, and `growth-baseline previous|none` when a
+    /// source has a growth alarm. Totals and ids only, never a domain (R-143).
+    pub holds: Vec<String>,
     /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
     /// attribution, or that it is pending (plan 5c Task FP-2).
     pub popularity: Vec<String>,
@@ -208,6 +213,41 @@ struct BuildArgs {
     fp_files: FpFiles,
     /// Rule 5's input, or `--popularity-pending` (plan 5c Task FP-2).
     popularity: PopularityArg,
+    /// `--hold <id>:<reason>` (plan 5c Task FP-3): sources not built today.
+    holds: BTreeMap<String, &'static str>,
+    /// `--fp-report <file>`: the removed-entry report, never inside `--out`.
+    fp_report: Option<PathBuf>,
+    /// `--previous-counts <source-counts.json>`: the growth alarm's baseline.
+    previous_counts: Option<PathBuf>,
+}
+
+/// The reasons `--hold` takes (plan 5c Task FP-3; decisions-7 §72.2). The build adds `alarm`,
+/// `growth` and `suffix_rules` itself.
+const CLI_HOLD_REASONS: [&str; 6] = [
+    "licence",
+    "gone",
+    "unverified",
+    "stale",
+    "no_date",
+    "exclude_unreadable",
+];
+
+/// The class of a hold reason (amendment 67, decisions-7 §72.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldClass {
+    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `no_date`): a kind it
+    /// takes under its floor is withheld.
+    Permission,
+    /// Suspicion about today's data (`alarm`, `growth`, `suffix_rules`, `exclude_unreadable`):
+    /// a kind it would take under its floor fails the build closed. Any other reason too.
+    Suspicion,
+}
+
+pub fn hold_class(reason: &str) -> HoldClass {
+    match reason {
+        "licence" | "gone" | "unverified" | "stale" | "no_date" => HoldClass::Permission,
+        _ => HoldClass::Suspicion,
+    }
 }
 
 /// `--popularity <file>` with its six companions, or `--popularity-pending`: one of the two is
@@ -299,7 +339,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 28] = [
+    const NAMES: [&str; 30] = [
         "--sources",
         "--downloads",
         "--own",
@@ -328,8 +368,11 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--popularity-month",
         "--popularity-max-age-days",
         "--popularity-canaries",
+        "--fp-report",
+        "--previous-counts",
     ];
-    let mut vals: [Option<&str>; 28] = [None; 28];
+    let mut vals: [Option<&str>; 30] = [None; 30];
+    let mut holds: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut pending = false;
     let mut it = args.iter();
@@ -343,6 +386,27 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         }
         let own_exact = arg == "--own-exact";
         let i = NAMES.iter().position(|n| n == arg);
+        if arg == "--hold" {
+            let v = it
+                .next()
+                .filter(|v| !v.starts_with("--"))
+                .ok_or_else(|| usage("--hold needs a value".into()))?;
+            let bad = || {
+                usage(format!(
+                    "--hold {v:?}: expected <id>:<reason>, reason one of {}",
+                    CLI_HOLD_REASONS.join("|")
+                ))
+            };
+            let (id, reason) = v.split_once(':').ok_or_else(bad)?;
+            let reason = CLI_HOLD_REASONS
+                .into_iter()
+                .find(|r| *r == reason)
+                .ok_or_else(bad)?;
+            if id.is_empty() || holds.insert(id.to_owned(), reason).is_some() {
+                return Err(usage(format!("--hold {id:?}: given twice or empty")));
+            }
+            continue;
+        }
         if i.is_none() && !own_exact {
             return Err(usage(format!("unexpected argument: {arg}")));
         }
@@ -436,7 +500,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
     if vals[10].is_some() && vals[6].is_none() {
         return Err(usage("--previous-sources needs --previous".into()));
     }
-    let popularity = parse_popularity(&vals[21..], pending)?;
+    let popularity = parse_popularity(&vals[21..28], pending)?;
     Ok(BuildArgs {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
@@ -460,6 +524,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             tenancy: req(20)?.into(),
         },
         popularity,
+        holds,
+        fp_report: vals[28].map(PathBuf::from),
+        previous_counts: vals[29].map(PathBuf::from),
     })
 }
 
@@ -525,6 +592,7 @@ fn manifest_at(generated_at: &str) -> Manifest {
         format: 1,
         generated_at: generated_at.to_owned(),
         lists: Vec::new(),
+        withheld: Vec::new(),
         ignored: 0,
     }
 }
@@ -625,6 +693,39 @@ struct SourceSpec {
     /// Rule 6 of the false-positive control: `confidence` and `copies` (danger kinds only, where they
     /// are required with `c02b_basis`; plan 5c Task FP-2).
     trust: Option<Trust>,
+    /// `growth_alarm` (plan 5c Task FP-3): group (c), `hosting` and the danger kinds.
+    growth: Option<GrowthAlarm>,
+    /// `fp_alarm` (plan 5c Task FP-3): the danger kinds.
+    fp_alarm: Option<FpAlarm>,
+    /// `exclude_apps` (plan 5c Task FP-3; decisions-7 §65.1 point 2): a `hashes-csv` source.
+    exclude_apps: Option<ExcludeApps>,
+}
+
+/// `growth_alarm`: the sources of one `group` together may have at most `max_entries` valid
+/// entries, and at most `1 + max_growth` times what they had in the previous release
+/// (`--previous-counts`); past either, every source of the group is held (`growth`).
+#[derive(Debug, Clone, PartialEq)]
+struct GrowthAlarm {
+    group: String,
+    max_entries: usize,
+    max_growth: f64,
+}
+
+/// `fp_alarm`: a danger source whose entries the control removed among the first 10 000 names of
+/// the popularity list, or whose removed share, passes its limit is held (`alarm`).
+#[derive(Debug, Clone, PartialEq)]
+struct FpAlarm {
+    max_removed_top10k: usize,
+    max_removed_share: f64,
+}
+
+/// `exclude_apps`: the rows of a `hashes-csv` source whose `column` (an app name, any case) is one
+/// of the names of `names_from` (downloaded by `scripts/fetch_sources.py` into
+/// `<downloads>/<id>.apps`, one per line) or of `names_also` are dropped.
+#[derive(Debug, Clone, PartialEq)]
+struct ExcludeApps {
+    column: String,
+    names_also: Vec<String>,
 }
 
 /// What rule 6 reads of a danger source (`docs/formats.md`, «Naturaleza de la fuente»).
@@ -639,7 +740,7 @@ struct Trust {
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 20] = [
+const SOURCE_FIELDS: [&str; 23] = [
     "id",
     "kind",
     "format",
@@ -660,6 +761,9 @@ const SOURCE_FIELDS: [&str; 20] = [
     "copies",
     "c02b_basis",
     "max_entry_age_days",
+    "growth_alarm",
+    "fp_alarm",
+    "exclude_apps",
 ];
 
 /// The fields of `c02b_basis` (amendment 70: no `count` or `marks`).
@@ -754,6 +858,9 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "copies",
             "c02b_basis",
             "max_entry_age_days",
+            "growth_alarm",
+            "fp_alarm",
+            "exclude_apps",
         ],
         &what,
     )?;
@@ -891,6 +998,8 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     }
 
     let trust = parse_trust(obj, role, id, &what)?;
+    let (growth, fp_alarm) = parse_alarms(obj, role, &what)?;
+    let exclude_apps = parse_exclude_apps(obj, format, column.as_deref(), &what)?;
 
     Ok(SourceSpec {
         id: id.to_owned(),
@@ -905,7 +1014,154 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         max_skipped_ratio,
         min_entries,
         trust,
+        growth,
+        fp_alarm,
+        exclude_apps,
     })
+}
+
+/// `growth_alarm` and `fp_alarm` (plan 5c Task FP-3; decisions-7 §64.6, §65.3.1, §81.3.8).
+/// `growth_alarm` is for group (c) (`ads`, `trackers`, `shorteners`), `hosting` and the danger
+/// kinds; `fp_alarm` for the danger kinds only.
+fn parse_alarms(
+    obj: &Map<String, Value>,
+    role: Role,
+    what: &str,
+) -> Result<(Option<GrowthAlarm>, Option<FpAlarm>), String> {
+    let kind = match role {
+        Role::Publish(k) => Some(k),
+        Role::Exclude => None,
+    };
+    let growth = match obj.get("growth_alarm") {
+        None => None,
+        Some(v) => {
+            if !kind.is_some_and(|k| is_danger(k) || is_group_c(k) || k == ListKind::Hosting) {
+                return Err(format!(
+                    "{what}: growth_alarm is for group (c) (ads, trackers, shorteners), hosting and the danger kinds"
+                ));
+            }
+            let w = format!("{what}: growth_alarm");
+            let g = v.as_object().ok_or(format!("{w} must be an object"))?;
+            check_fields(g, &["group", "max_entries", "max_growth"], &[], &w)?;
+            let group = non_empty_str(g, "group", &w)?;
+            if group.len() > 32
+                || !group
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(format!("{w}: group must match [a-z0-9-]{{1,32}}"));
+            }
+            let max_entries = g
+                .get("max_entries")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(format!("{w}: max_entries must be a positive integer"))?;
+            let max_growth = g
+                .get("max_growth")
+                .and_then(Value::as_f64)
+                .filter(|x| *x > 0.0 && *x <= 10.0)
+                .ok_or(format!(
+                    "{w}: max_growth must be a number above 0, at most 10"
+                ))?;
+            Some(GrowthAlarm {
+                group: group.to_owned(),
+                max_entries,
+                max_growth,
+            })
+        }
+    };
+    let fp_alarm = match obj.get("fp_alarm") {
+        None => None,
+        Some(v) => {
+            if !kind.is_some_and(is_danger) {
+                return Err(format!(
+                    "{what}: fp_alarm is for the danger kinds (phishing, malware) only"
+                ));
+            }
+            let w = format!("{what}: fp_alarm");
+            let a = v.as_object().ok_or(format!("{w} must be an object"))?;
+            check_fields(a, &["max_removed_top10k", "max_removed_share"], &[], &w)?;
+            let max_removed_top10k = a
+                .get("max_removed_top10k")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(format!("{w}: max_removed_top10k must be a whole number"))?;
+            let max_removed_share = a
+                .get("max_removed_share")
+                .and_then(Value::as_f64)
+                .filter(|x| (0.0..=1.0).contains(x))
+                .ok_or(format!(
+                    "{w}: max_removed_share must be a number from 0 to 1"
+                ))?;
+            Some(FpAlarm {
+                max_removed_top10k,
+                max_removed_share,
+            })
+        }
+    };
+    Ok((growth, fp_alarm))
+}
+
+/// `exclude_apps` (plan 5c Task FP-3; decisions-7 §65.1 point 2): a `hashes-csv` source only;
+/// `column` (the app name's column, not the hash column), `names_from` (an https URL the
+/// fetcher reads) and `names_also` (distinct non-empty names, possibly none).
+fn parse_exclude_apps(
+    obj: &Map<String, Value>,
+    format: SourceFormat,
+    hash_column: Option<&str>,
+    what: &str,
+) -> Result<Option<ExcludeApps>, String> {
+    let Some(v) = obj.get("exclude_apps") else {
+        return Ok(None);
+    };
+    let w = format!("{what}: exclude_apps");
+    if format != SourceFormat::HashesCsv {
+        return Err(format!("{w} only applies to format \"hashes-csv\""));
+    }
+    let e = v.as_object().ok_or(format!("{w} must be an object"))?;
+    check_fields(e, &["column", "names_from", "names_also"], &[], &w)?;
+    let column = match e.get("column") {
+        Some(Value::String(c))
+            if !c.is_empty() && c.len() <= COLUMN_MAX_BYTES && !c.chars().any(char::is_control) =>
+        {
+            c.clone()
+        }
+        _ => {
+            return Err(format!(
+                "{w}: column must be a non-empty string of at most {COLUMN_MAX_BYTES} bytes without control characters"
+            ));
+        }
+    };
+    if Some(column.as_str()) == hash_column {
+        return Err(format!("{w}: column must not be the hash column"));
+    }
+    if !e
+        .get("names_from")
+        .and_then(Value::as_str)
+        .is_some_and(valid_https_url)
+    {
+        return Err(format!(
+            "{w}: names_from must be https://<host>[...] without userinfo, spaces or control characters"
+        ));
+    }
+    let err = || format!("{w}: names_also must be an array of distinct non-empty names");
+    let list = e
+        .get("names_also")
+        .and_then(Value::as_array)
+        .ok_or_else(err)?;
+    let mut names_also: Vec<String> = Vec::with_capacity(list.len());
+    for item in list {
+        let n = item
+            .as_str()
+            .filter(|n| !n.trim().is_empty() && !n.chars().any(char::is_control))
+            .ok_or_else(err)?;
+        if names_also.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            return Err(err());
+        }
+        names_also.push(n.to_owned());
+    }
+    Ok(Some(ExcludeApps { column, names_also }))
 }
 
 /// `confidence`, `copies`, `c02b_basis` and `max_entry_age_days` (plan 5c Task FP-2; decisions-7
@@ -1098,6 +1354,21 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
             ));
         }
     }
+    // One growth group, one limit: two sources of a group with different values would make the
+    // group's limit depend on the order of the file.
+    for s in sources {
+        let Some(g) = &s.growth else { continue };
+        if let Some(o) = sources.iter().find(|o| {
+            o.growth
+                .as_ref()
+                .is_some_and(|og| og.group == g.group && og != g)
+        }) {
+            return Err(format!(
+                "sources {:?} and {:?}: growth_alarm group {:?} with different limits",
+                s.id, o.id, g.group
+            ));
+        }
+    }
     // A public suffix list is one file: two cannot be merged.
     if sources
         .iter()
@@ -1218,6 +1489,9 @@ struct KindInput {
     skipped: usize,
     removed_excluded: usize,
     sources: Vec<SourceInfo>,
+    /// The `sources.json` id of each element of `sources` (`None` for an own list): a source the
+    /// build holds leaves the manifest (plan 5c Task FP-3).
+    source_ids: Vec<Option<String>>,
 }
 
 /// Domains of the excluded sources, for subtraction.
@@ -1290,13 +1564,61 @@ fn over_share(part: usize, whole: usize, ratio: f64) -> bool {
     part as f64 > ratio * whole as f64
 }
 
+/// What [`collect_inputs`] read.
+struct Collected {
+    by_kind: HashMap<ListKind, KindInput>,
+    reports: Vec<SourceReport>,
+    /// Rows of an `exclude_apps` source dropped, per source and app (as the rows write it).
+    excluded_apps: BTreeMap<String, BTreeMap<String, usize>>,
+}
+
+/// The names of `exclude_apps` (plan 5c Task FP-3): `<downloads>/<id>.apps` (one name per line,
+/// written by `scripts/fetch_sources.py` from `names_from`) and `names_also`, lowercase. A missing
+/// or unreadable file, or one without any name, is a safety error: the source must then be held
+/// (`--hold <id>:exclude_unreadable`), never published with the samples it must not have.
+fn read_exclude_apps(
+    id: &str,
+    apps: &ExcludeApps,
+    downloads: &Path,
+) -> Result<HashSet<String>, BuildError> {
+    let path = downloads.join(format!("{id}.apps"));
+    let unreadable = |why: String| {
+        BuildError::Safety(format!(
+            "source {id}: exclude_apps names {}: {why}: hold it (--hold {id}:exclude_unreadable)",
+            path.display()
+        ))
+    };
+    let bytes =
+        read_capped(&path, LOCAL_MAX_BYTES).map_err(|e| unreadable(e.message().to_owned()))?;
+    let text = String::from_utf8(bytes).map_err(|_| unreadable("not UTF-8".into()))?;
+    let from_file: HashSet<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if from_file.is_empty() {
+        return Err(unreadable("no name".into()));
+    }
+    Ok(from_file
+        .into_iter()
+        .chain(
+            apps.names_also
+                .iter()
+                .map(|n| n.trim().to_ascii_lowercase()),
+        )
+        .collect())
+}
+
 fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
     own: &Path,
     own_caution: &[OwnFile],
     bounds: SourceBounds,
-) -> Result<(HashMap<ListKind, KindInput>, Vec<SourceReport>), BuildError> {
+    held: &BTreeMap<String, &'static str>,
+) -> Result<Collected, BuildError> {
+    let mut excluded_apps = BTreeMap::new();
     // Domains of every source named in some `exclude`, read once.
     let mut excluded: HashMap<&str, Vec<(String, MatchKind)>> = HashMap::new();
     for s in &sources.sources {
@@ -1310,10 +1632,14 @@ fn collect_inputs(
     let mut by_kind: HashMap<ListKind, KindInput> = HashMap::new();
     let mut reports = Vec::new();
     for s in &sources.sources {
-        // kind "exclude": downloaded only for the subtraction above.
+        // kind "exclude": downloaded only for the subtraction above. A source held by `--hold`
+        // is not read at all (its download may be gone): plan 5c Task FP-3.
         let Role::Publish(kind) = s.role else {
             continue;
         };
+        if held.contains_key(&s.id) {
+            continue;
+        }
         let text = read_text(&downloads.join(&s.id), s.max_bytes)?;
         let acc = by_kind.entry(kind).or_default();
         // A downloaded source with no valid entry is broken upstream (format
@@ -1345,11 +1671,23 @@ fn collect_inputs(
                 (n, r.skipped)
             }
             SourceFormat::Hashes | SourceFormat::HashesCsv => {
-                let (h, skipped) = match &s.column {
-                    Some(column) => parse_hash_csv_column(&text, column).map_err(|e| {
+                let (h, skipped) = match (&s.column, &s.exclude_apps) {
+                    (Some(column), Some(apps)) => {
+                        let names = read_exclude_apps(&s.id, apps, downloads)?;
+                        let r = parse_hash_csv_excluding(&text, column, &apps.column, &names)
+                            .map_err(|e| {
+                                BuildError::Safety(format!(
+                                    "source {}: {e} (column {column:?} or {:?})",
+                                    s.id, apps.column
+                                ))
+                            })?;
+                        excluded_apps.insert(s.id.clone(), r.excluded);
+                        (r.hashes, r.skipped)
+                    }
+                    (Some(column), None) => parse_hash_csv_column(&text, column).map_err(|e| {
                         BuildError::Safety(format!("source {}: {e} (column {column:?})", s.id))
                     })?,
-                    None => parse_hash_lines(&text),
+                    (None, _) => parse_hash_lines(&text),
                 };
                 // The empty-file SHA-256 is never an entry (7c review m5): a source whose only
                 // valid row is that hash has no valid entries. Counted as skipped, here and for the kind.
@@ -1419,6 +1757,7 @@ fn collect_inputs(
             url: s.url.clone(),
             license: s.license.clone(),
         });
+        acc.source_ids.push(Some(s.id.clone()));
         reports.push(SourceReport {
             id: s.id.clone(),
             entries: valid,
@@ -1460,6 +1799,7 @@ fn collect_inputs(
             url: format!("{OWN_URL_PREFIX}{file}"),
             license: OWN_LICENSE.into(),
         });
+        acc.source_ids.push(None);
     }
     // The caution kinds' own lists: `--own` (suffix entries) before `--own-exact` (exact ones).
     let mut ordered: Vec<&OwnFile> = own_caution.iter().collect();
@@ -1483,8 +1823,13 @@ fn collect_inputs(
             url: format!("{OWN_DATA_URL_PREFIX}{name}"),
             license: OWN_LICENSE.into(),
         });
+        acc.source_ids.push(None);
     }
-    Ok((by_kind, reports))
+    Ok(Collected {
+        by_kind,
+        reports,
+        excluded_apps,
+    })
 }
 
 /// Reads an own list of a caution kind: its file name (for the manifest's URL) and its entries,
@@ -1658,19 +2003,58 @@ fn hosting_set(input: Option<&KindInput>, exclude: Option<&HashSet<String>>) -> 
     foreign.chain(own).cloned().collect()
 }
 
-/// What [`apply_fp`] reports besides the removed entries: the popularity lines.
+/// One entry the control removed (plan 5c Task FP-3): a row of `fp-report.tsv`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RemovedRow {
+    source: String,
+    name: String,
+    rule: &'static str,
+    /// Rule 5's bucket.
+    rank: Option<u32>,
+    matched: String,
+}
+
+/// What the control did with one source, in the pass that last evaluated it.
+#[derive(Debug, Default)]
+struct SourceRun {
+    /// Entries that entered the control.
+    entries: usize,
+    rows: Vec<RemovedRow>,
+    /// Removed entries whose chain is among the first [`TOP_10K`] names of the popularity list.
+    removed_top10k: usize,
+    /// Suffix entries removed by rule 1 or 5 (decisions-7 §66.3.5).
+    suffix_rules: usize,
+}
+
+/// The source alarm's popularity cut (decisions-7 §64.6: «its count removed by the first 10 000»).
+const TOP_10K: u32 = 10_000;
+/// More suffix rules than this removed by rule 1 or 5 in one build raise the source's alarm
+/// (decisions-7 §66.3.5).
+const MAX_SUFFIX_RULES: usize = 3;
+
+/// What [`apply_fp`] gives back: the report lines, the removed rows per source, and the sources
+/// the control itself held (`alarm`, `suffix_rules`).
 struct FpRun {
     reports: Vec<FpReport>,
+    /// `fp-guard <id> rule=h3 not_a_platform=<n>` (review of FP-1, m-4).
+    guard: Vec<String>,
     popularity: Vec<String>,
+    runs: BTreeMap<String, SourceRun>,
+    holds: BTreeMap<String, &'static str>,
 }
 
 /// Runs the false-positive control on the upstream sources of the danger kinds and group (c),
 /// after reading the sources and before the union; every other kind's sources join their kind
-/// unchanged. Returns the entries removed, per source and rule. Without a readable PSL of this
-/// same build (the `psl` source) and with a source to control, the build fails
-/// (`fp_psl_missing`); with a popularity list that cannot be used, it fails too
+/// unchanged (a `hosting` source loses the entries that would hide a protected name, `h3`).
+/// Without a readable PSL of this same build (the `psl` source) and with a source to control, the
+/// build fails (`fp_psl_missing`); with a popularity list that cannot be used, it fails too
 /// (`popularity_unusable <reason>`).
-#[allow(clippy::too_many_arguments)]
+///
+/// Plan 5c Task FP-3: a source in `held` is left out (it corroborates nothing); a danger source
+/// that passes its `fp_alarm`, or that loses more than [`MAX_SUFFIX_RULES`] suffix entries to
+/// rule 1 or 5, is held too (`alarm`, `suffix_rules`) and the control runs again without it, so a
+/// held source never corroborates another. Held sources do not join their kind.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_fp(
     inputs: &mut HashMap<ListKind, KindInput>,
     files: &FpFiles,
@@ -1679,6 +2063,7 @@ fn apply_fp(
     sources: &[SourceSpec],
     popularity: &PopularityArg,
     today: &str,
+    held: &BTreeMap<String, &'static str>,
 ) -> Result<FpRun, BuildError> {
     // A popularity file given is always checked, with or without lists to filter (review of
     // FP-2, m-4: the control is never skipped).
@@ -1686,9 +2071,16 @@ fn apply_fp(
         || KINDS
             .into_iter()
             .filter(|k| is_danger(*k) || is_group_c(*k))
-            .any(|k| inputs.get(&k).is_some_and(|i| !i.foreign.is_empty()));
-    let mut reports = Vec::new();
+            .any(|k| {
+                inputs.get(&k).is_some_and(|i| {
+                    i.foreign
+                        .iter()
+                        .any(|(id, _)| !held.contains_key(id.as_str()))
+                })
+            });
     let mut popularity_lines = Vec::new();
+    let mut runs: BTreeMap<String, SourceRun> = BTreeMap::new();
+    let mut guard: BTreeMap<String, Vec<RemovedRow>> = BTreeMap::new();
     let ctx = if controlled {
         let kps1 = inputs
             .get(&ListKind::Psl)
@@ -1706,14 +2098,46 @@ fn apply_fp(
                 "fp_psl_missing: the public suffix list of this build is not usable: {e}"
             ))
         })?;
+        let brand_official = read_fp_file("--brands", &files.brands, fp::read_brand_official)?;
+        // Review of FP-1, m-4: a hosting entry that is a protected name, or under one, would cut
+        // rule 3's chain below it: it is not taken as a platform for R(E) (it stays in the
+        // published `hosting` list, which the checker reads for its own caution).
+        let mut hosting = hosting_set(
+            inputs.get(&ListKind::Hosting),
+            caution_exclude.get(&ListKind::Hosting),
+        );
+        let hidden: Vec<(String, String)> = hosting
+            .iter()
+            .filter(|h| !psl.is_known_suffix(h))
+            .filter_map(|h| {
+                fp::hosting_entry_hides_protected(never_block, &brand_official, h)
+                    .map(|p| (h.clone(), p))
+            })
+            .collect();
+        for (h, matched) in hidden {
+            hosting.remove(&h);
+            let source = inputs
+                .get(&ListKind::Hosting)
+                .and_then(|i| {
+                    i.foreign
+                        .iter()
+                        .find(|(_, e)| e.iter().any(|(n, _)| *n == h))
+                        .map(|(id, _)| id.clone())
+                })
+                .unwrap_or_else(|| "own".to_owned());
+            guard.entry(source.clone()).or_default().push(RemovedRow {
+                source,
+                name: h,
+                rule: "h3",
+                rank: None,
+                matched,
+            });
+        }
         let data = fp::FpData {
-            hosting: hosting_set(
-                inputs.get(&ListKind::Hosting),
-                caution_exclude.get(&ListKind::Hosting),
-            ),
+            hosting,
             tenancy: read_fp_file("--tenancy", &files.tenancy, fp::read_tenancy)?,
             never_block: never_block.clone(),
-            brand_official: read_fp_file("--brands", &files.brands, fp::read_brand_official)?,
+            brand_official,
             exact_user_content: read_fp_file(
                 "--exact-user-content",
                 &files.exact_user_content,
@@ -1740,39 +2164,48 @@ fn apply_fp(
     } else {
         None
     };
-    // Rule 6: what each danger source lists, before any rule removes anything. FP-3's `--hold`
-    // fills `held`; a held source corroborates nothing (decisions-7 §65.4).
-    let held: HashSet<&str> = HashSet::new();
     let trust: HashMap<&str, &Trust> = sources
         .iter()
         .filter_map(|s| s.trust.as_ref().map(|t| (s.id.as_str(), t)))
         .collect();
-    let mut danger_sources: Vec<fp::DangerSource<'_>> = Vec::new();
-    for kind in KINDS.into_iter().filter(|k| is_danger(*k)) {
-        for (id, entries) in inputs.get(&kind).iter().flat_map(|i| &i.foreign) {
-            let t = trust
-                .get(id.as_str())
-                .ok_or_else(|| input(format!("source {id}: a danger source without confidence")))?;
-            let id = sources
-                .iter()
-                .find(|s| &s.id == id)
-                .map_or("", |s| s.id.as_str());
-            danger_sources.push(fp::DangerSource {
-                id,
-                copies: &t.copies,
-                held: held.contains(id),
-                index: fp::SourceIndex::new(entries.iter()),
-            });
+    let spec = |id: &str| sources.iter().find(|s| s.id == id);
+    let mut holds: BTreeMap<String, &'static str> = BTreeMap::new();
+    // Each pass evaluates every source not held; a pass that holds a new source runs again
+    // without it (the held set only grows, so this ends).
+    let mut kept: HashMap<String, Vec<(String, MatchKind)>>;
+    loop {
+        let is_held = |id: &str| held.contains_key(id) || holds.contains_key(id);
+        // Rule 6: what each danger source lists, before any rule removes anything. A held source
+        // corroborates nothing (decisions-7 §65.4).
+        let mut danger_sources: Vec<fp::DangerSource<'_>> = Vec::new();
+        for kind in KINDS.into_iter().filter(|k| is_danger(*k)) {
+            for (id, entries) in inputs.get(&kind).iter().flat_map(|i| &i.foreign) {
+                let t = trust.get(id.as_str()).ok_or_else(|| {
+                    input(format!("source {id}: a danger source without confidence"))
+                })?;
+                let id = spec(id).map_or("", |s| s.id.as_str());
+                danger_sources.push(fp::DangerSource {
+                    id,
+                    copies: &t.copies,
+                    held: is_held(id),
+                    index: fp::SourceIndex::new(entries.iter()),
+                });
+            }
         }
-    }
-    for kind in KINDS {
-        let Some(input) = inputs.get_mut(&kind) else {
-            continue;
-        };
-        for (id, mut entries) in std::mem::take(&mut input.foreign) {
-            if let Some(ctx) = ctx.as_ref().filter(|_| is_danger(kind) || is_group_c(kind)) {
-                let mut counts: std::collections::BTreeMap<&'static str, usize> =
-                    std::collections::BTreeMap::new();
+        kept = HashMap::new();
+        let mut new_holds: Vec<(String, &'static str)> = Vec::new();
+        for kind in KINDS {
+            let Some(input) = inputs.get(&kind) else {
+                continue;
+            };
+            for (id, entries) in &input.foreign {
+                if is_held(id) {
+                    continue;
+                }
+                let Some(ctx) = ctx.as_ref().filter(|_| is_danger(kind) || is_group_c(kind)) else {
+                    kept.insert(id.clone(), entries.clone());
+                    continue;
+                };
                 let this = danger_sources.iter().find(|d| d.id == id);
                 let community = trust.get(id.as_str()).is_some_and(|t| t.community);
                 let check = |entry: &fp::Entry| {
@@ -1780,32 +2213,92 @@ fn apply_fp(
                 };
                 let corroborated: Option<&dyn Fn(&fp::Entry) -> bool> =
                     if community { Some(&check) } else { None };
-                entries.retain(|e| {
-                    let rule = if is_danger(kind) {
-                        fp::danger_rule(ctx, e, corroborated).map(fp::FpRule::label)
+                let mut run = SourceRun {
+                    entries: entries.len(),
+                    ..SourceRun::default()
+                };
+                let mut keep = Vec::with_capacity(entries.len());
+                for e in entries {
+                    let removed = if is_danger(kind) {
+                        fp::danger_removal(ctx, e, corroborated).map(|r| {
+                            if r.chain_rank.is_some_and(|rank| rank <= TOP_10K) {
+                                run.removed_top10k += 1;
+                            }
+                            if e.1 == MatchKind::Suffix
+                                && matches!(
+                                    r.rule,
+                                    fp::FpRule::SuffixOrPlatform | fp::FpRule::Popular
+                                )
+                            {
+                                run.suffix_rules += 1;
+                            }
+                            (r.rule.label(), r.rank, r.matched)
+                        })
                     } else {
-                        fp::group_c_rule(ctx, e).map(fp::GroupCRule::label)
+                        fp::group_c_rule(ctx, e).map(|r| (r.label(), None, e.0.clone()))
                     };
-                    match rule {
-                        Some(label) => {
-                            *counts.entry(label).or_default() += 1;
-                            false
-                        }
-                        None => true,
+                    match removed {
+                        Some((rule, rank, matched)) => run.rows.push(RemovedRow {
+                            source: id.clone(),
+                            name: e.0.clone(),
+                            rule,
+                            rank,
+                            matched,
+                        }),
+                        None => keep.push(e.clone()),
                     }
-                });
-                reports.extend(counts.into_iter().map(|(rule, removed)| FpReport {
-                    id: id.clone(),
-                    rule,
-                    removed,
-                }));
+                }
+                if is_danger(kind) {
+                    if let Some(a) = spec(id).and_then(|s| s.fp_alarm.as_ref())
+                        && (run.removed_top10k > a.max_removed_top10k
+                            || over_share(run.rows.len(), run.entries, a.max_removed_share))
+                    {
+                        new_holds.push((id.clone(), "alarm"));
+                    } else if run.suffix_rules > MAX_SUFFIX_RULES {
+                        new_holds.push((id.clone(), "suffix_rules"));
+                    }
+                }
+                runs.insert(id.clone(), run);
+                kept.insert(id.clone(), keep);
             }
-            input.domains.extend(entries);
+        }
+        if new_holds.is_empty() {
+            break;
+        }
+        holds.extend(new_holds);
+    }
+    let mut reports = Vec::new();
+    for (id, run) in &runs {
+        let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for row in &run.rows {
+            *counts.entry(row.rule).or_default() += 1;
+        }
+        reports.extend(counts.into_iter().map(|(rule, removed)| FpReport {
+            id: id.clone(),
+            rule,
+            removed,
+        }));
+    }
+    let guard_lines = guard
+        .iter()
+        .map(|(id, rows)| format!("fp-guard {id} rule=h3 not_a_platform={}", rows.len()))
+        .collect();
+    for (id, rows) in guard {
+        runs.entry(id).or_default().rows.extend(rows);
+    }
+    for input in inputs.values_mut() {
+        for (id, _) in std::mem::take(&mut input.foreign) {
+            if let Some(entries) = kept.remove(&id) {
+                input.domains.extend(entries);
+            }
         }
     }
     Ok(FpRun {
         reports,
+        guard: guard_lines,
         popularity: popularity_lines,
+        runs,
+        holds,
     })
 }
 
@@ -2155,10 +2648,7 @@ const BUILD_OUT_HEADER: &str = "manifest-sha256 ";
 /// (review N2: a stale or foreign file is never a baseline), then the
 /// build's stdout (its `source <id> entries=<n> skipped=<m>` lines; other
 /// lines are ignored).
-fn read_previous_sources(
-    path: &Path,
-    manifest_sha: &str,
-) -> Result<HashMap<String, usize>, BuildError> {
+fn read_previous_sources(path: &Path, manifest_sha: &str) -> Result<PreviousBuild, BuildError> {
     let text = String::from_utf8(read_capped(path, LOCAL_MAX_BYTES)?)
         .map_err(|_| input(format!("{}: not UTF-8", path.display())))?;
     let first = text.split('\n').next().unwrap_or_default();
@@ -2174,7 +2664,37 @@ fn read_previous_sources(
             path.display()
         )));
     }
-    parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))
+    let sources =
+        parse_previous_sources(&text).map_err(|e| input(format!("{}: {e}", path.display())))?;
+    Ok(PreviousBuild {
+        sources,
+        kinds: parse_previous_kinds(&text),
+    })
+}
+
+/// A previous build's `build.out`, bound to `--previous`: the valid entries of each source and
+/// the entries of each published list (the kind floor of plan 5c Task FP-3).
+struct PreviousBuild {
+    sources: HashMap<String, usize>,
+    kinds: HashMap<ListKind, usize>,
+}
+
+/// The list lines of a build's stdout (`<kind> entries=<n> ...`); any other line is ignored.
+fn parse_previous_kinds(text: &str) -> HashMap<ListKind, usize> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split(' ');
+        let (Some(kind), Some(entries)) = (parts.next().and_then(parse_kind), parts.next()) else {
+            continue;
+        };
+        if let Some(n) = entries
+            .strip_prefix("entries=")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            out.insert(kind, n);
+        }
+    }
+    out
 }
 
 /// The source lines of a build's stdout (see [`read_previous_sources`]).
@@ -2316,6 +2836,7 @@ fn check_previous(
     prev: &Manifest,
     generated_at: &str,
     built: &[Built],
+    withheld: &[ListKind],
     min_ratio: f64,
 ) -> Result<(), BuildError> {
     let (Some(prev_at), Some(now)) = (
@@ -2331,6 +2852,10 @@ fn check_previous(
         )));
     }
     for old in &prev.lists {
+        // A kind withheld today (plan 5c Task FP-3) is named in the manifest, not missing.
+        if withheld.contains(&old.kind) {
+            continue;
+        }
         let Some(new) = built.iter().find(|b| b.entry.id == old.id) else {
             return Err(BuildError::Safety(format!(
                 "list {} was published before but has no input now",
@@ -2368,12 +2893,191 @@ fn check_out_dir(out: &Path) -> Result<(), BuildError> {
     }
 }
 
+/// The growth alarm's baseline (plan 5c Task FP-3, decision (f)): the valid entries of each
+/// source in the previous release's `source-counts.json` (`{"version":1,"sources":{"<id>":
+/// {"entries":<n>,...}}}`). Absent or unreadable: `None`, and only the absolute cap applies.
+fn read_previous_counts(path: &Path) -> Option<HashMap<String, usize>> {
+    let bytes = read_capped(path, LOCAL_MAX_BYTES).ok()?;
+    let doc = korin_core::strict_json::value(&bytes).ok()?;
+    if doc.get("version").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let mut out = HashMap::new();
+    for (id, row) in doc.get("sources")?.as_object()? {
+        if let Some(n) = row.get("entries").and_then(Value::as_u64) {
+            out.insert(id.clone(), usize::try_from(n).ok()?);
+        }
+    }
+    Some(out)
+}
+
+/// The alarm of one `growth_alarm` group and its members' `(id, entries)`.
+type GrowthGroup<'a> = (&'a GrowthAlarm, Vec<(&'a str, usize)>);
+
+/// The growth alarm (plan 5c Task FP-3; decisions-7 §64.3, §65.3.1, §81.3.8): the sources of each
+/// `growth_alarm` group, together, past `max_entries` or past `1 + max_growth` times their
+/// previous count (when every one of them has a previous count), are all held (`growth`).
+fn growth_holds(
+    sources: &[SourceSpec],
+    reports: &[SourceReport],
+    previous: Option<&HashMap<String, usize>>,
+) -> BTreeMap<String, &'static str> {
+    let mut out = BTreeMap::new();
+    let mut groups: BTreeMap<&str, GrowthGroup<'_>> = BTreeMap::new();
+    for s in sources {
+        let (Some(g), Some(r)) = (&s.growth, reports.iter().find(|r| r.id == s.id)) else {
+            continue;
+        };
+        groups
+            .entry(g.group.as_str())
+            .or_insert((g, Vec::new()))
+            .1
+            .push((s.id.as_str(), r.entries));
+    }
+    for (alarm, members) in groups.values() {
+        let now: usize = members.iter().map(|(_, n)| n).sum();
+        let before: Option<usize> = previous.and_then(|p| {
+            members
+                .iter()
+                .map(|(id, _)| p.get(*id).copied())
+                .sum::<Option<usize>>()
+        });
+        // Counts far below 2^53: the casts are exact.
+        #[allow(clippy::cast_precision_loss)]
+        let grew =
+            before.is_some_and(|b| b > 0 && now as f64 > b as f64 * (1.0 + alarm.max_growth));
+        if now > alarm.max_entries || grew {
+            for (id, _) in members {
+                out.insert((*id).to_owned(), "growth");
+            }
+        }
+    }
+    out
+}
+
+/// Writes `fp-report.tsv` (plan 5c Task FP-3; R-143: never inside `--out`, never uploaded): one
+/// row per removed entry (`source name rule rank matched`, sorted), then one summary row per
+/// source, then the rows an `exclude_apps` source dropped per app.
+fn write_fp_report(
+    path: &Path,
+    runs: &BTreeMap<String, SourceRun>,
+    excluded_apps: &BTreeMap<String, BTreeMap<String, usize>>,
+) -> Result<(), BuildError> {
+    let mut rows: Vec<&RemovedRow> = runs.values().flat_map(|r| &r.rows).collect();
+    rows.sort();
+    let mut out = String::from("source\tname\trule\trank\tmatched\n");
+    for r in rows {
+        let rank = r.rank.map(|n| n.to_string()).unwrap_or_default();
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{rank}\t{}\n",
+            r.source, r.name, r.rule, r.matched
+        ));
+    }
+    out.push_str("\nsource\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share\n");
+    for (id, run) in runs {
+        let mut by_rule: BTreeMap<&str, usize> = BTreeMap::new();
+        for r in &run.rows {
+            *by_rule.entry(r.rule).or_default() += 1;
+        }
+        let by_rule: Vec<String> = by_rule.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+        // Counts far below 2^53: the casts are exact.
+        #[allow(clippy::cast_precision_loss)]
+        let share = if run.entries == 0 {
+            0.0
+        } else {
+            run.rows.len() as f64 / run.entries as f64
+        };
+        out.push_str(&format!(
+            "{id}\t{}\t{}\t{}\t{}\t{share:.4}\n",
+            run.entries,
+            run.rows.len(),
+            by_rule.join(","),
+            run.removed_top10k
+        ));
+    }
+    if !excluded_apps.is_empty() {
+        out.push_str("\nsource\tapp\tremoved\n");
+        for (id, apps) in excluded_apps {
+            for (app, n) in apps {
+                out.push_str(&format!("{id}\t{app}\t{n}\n"));
+            }
+        }
+    }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| input(format!("cannot create {}: {e}", dir.display())))?;
+    }
+    crate::write_atomic(&path.to_string_lossy(), out.as_bytes()).map_err(input)
+}
+
+/// `--fp-report` must not be inside `--out` (R-143: the per-name report is never published).
+fn check_fp_report_path(report: &Path, out: &Path) -> Result<(), BuildError> {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    if abs(report).starts_with(abs(out)) {
+        return Err(usage(format!(
+            "--fp-report {} is inside --out: the per-name report is never published",
+            report.display()
+        )));
+    }
+    Ok(())
+}
+
+/// A kind's floor (plan 5c Task FP-3; decisions-7 §63.3): the larger of the sum, over every
+/// source of the kind in `sources.json` (held ones too), of the larger of its `min_entries` and
+/// `--source-min-entries`, and `--min-ratio` times the kind's entries in the previous build.
+fn kind_floor(
+    kind: ListKind,
+    sources: &[SourceSpec],
+    source_min_entries: usize,
+    min_ratio: f64,
+    previous: Option<&PreviousBuild>,
+) -> usize {
+    let own: usize = sources
+        .iter()
+        .filter(|s| s.role == Role::Publish(kind))
+        .map(|s| s.min_entries.unwrap_or(0).max(source_min_entries))
+        .sum();
+    let prev = previous
+        .and_then(|p| p.kinds.get(&kind))
+        .copied()
+        .unwrap_or(0);
+    // Counts far below 2^53: the casts are exact; `ceil` of a non-negative finite value.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let by_ratio = (min_ratio * prev as f64).ceil() as usize;
+    own.max(by_ratio)
+}
+
+/// Whether a kind's input has nothing to build.
+fn input_is_empty(i: &KindInput) -> bool {
+    i.domains.is_empty() && i.own.is_empty() && i.hashes.is_empty() && i.psl.is_none()
+}
+
 /// Runs `korin lists build` with the arguments after `lists build`.
+#[allow(clippy::too_many_lines)]
 pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let a = parse_args(args)?;
     check_out_dir(&a.out)?;
+    if let Some(report) = &a.fp_report {
+        check_fp_report_path(report, &a.out)?;
+    }
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
+    // A hold names a published source of this file.
+    for id in a.holds.keys() {
+        if !sources
+            .sources
+            .iter()
+            .any(|s| &s.id == id && matches!(s.role, Role::Publish(_)))
+        {
+            return Err(usage(format!(
+                "--hold {id}: no source of kind other than \"exclude\" has that id"
+            )));
+        }
+    }
     let protected = read_never_block(&a.never_block)?;
     let caution_exclude = match &a.caution_exclude {
         Some(p) => read_caution_exclude(p)?,
@@ -2388,23 +3092,40 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         None => (None, None),
     };
     // `parse_args` gives both or neither.
-    let previous_sources = match (a.previous_sources.as_deref(), previous_sha.as_deref()) {
+    let previous_build = match (a.previous_sources.as_deref(), previous_sha.as_deref()) {
         (Some(path), Some(sha)) => Some(read_previous_sources(path, sha)?),
         _ => None,
     };
-    let (mut inputs, source_reports) =
-        collect_inputs(&sources, &a.downloads, &a.own, &a.own_caution, a.bounds)?;
-    if let Some(prev) = &previous_sources {
-        if prev.is_empty() {
+    let Collected {
+        by_kind: mut inputs,
+        reports: source_reports,
+        excluded_apps,
+    } = collect_inputs(
+        &sources,
+        &a.downloads,
+        &a.own,
+        &a.own_caution,
+        a.bounds,
+        &a.holds,
+    )?;
+    if let Some(prev) = &previous_build {
+        if prev.sources.is_empty() {
             return Err(BuildError::Safety(
                 "--previous-sources has no source lines: refusing to build without the per-source check"
                     .into(),
             ));
         }
         if let Some(manifest) = &previous {
-            check_previous_sources_cover(prev, manifest, &sources.sources)?;
+            check_previous_sources_cover(&prev.sources, manifest, &sources.sources)?;
         }
-        check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
+        check_previous_sources(&prev.sources, &source_reports, a.bounds.min_ratio)?;
+    }
+    // Holds: `--hold`, then the growth alarm, then the control's own alarms.
+    let mut holds = a.holds.clone();
+    let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
+    let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
+    for (id, reason) in growth_holds(&sources.sources, &source_reports, previous_counts.as_ref()) {
+        holds.entry(id).or_insert(reason);
     }
     let fp_run = apply_fp(
         &mut inputs,
@@ -2414,25 +3135,118 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &sources.sources,
         &a.popularity,
         a.generated_at.get(..10).unwrap_or_default(),
+        &holds,
     )?;
+    holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
+    let mut hold_lines_head = fp_run.guard.clone();
+    if let Some(report) = &a.fp_report {
+        write_fp_report(report, &fp_run.runs, &excluded_apps)?;
+    }
+    // A held source leaves its kind's manifest entry.
+    for input in inputs.values_mut() {
+        let pairs: Vec<(SourceInfo, Option<String>)> = std::mem::take(&mut input.sources)
+            .into_iter()
+            .zip(std::mem::take(&mut input.source_ids))
+            .filter(|(_, id)| !id.as_ref().is_some_and(|id| holds.contains_key(id)))
+            .collect();
+        for (info, id) in pairs {
+            input.sources.push(info);
+            input.source_ids.push(id);
+        }
+    }
     let previous_files = match (&previous, &a.previous_dir) {
         (Some(prev), Some(dir)) => load_previous_files(prev, dir),
         _ => HashMap::new(),
     };
 
     let mut built = Vec::new();
+    hold_lines_head.extend(
+        holds
+            .iter()
+            .map(|(id, reason)| format!("held {id} {reason}")),
+    );
+    let mut hold_lines = hold_lines_head;
+    let mut withheld = Vec::new();
     for kind in KINDS {
-        if let Some(i) = inputs.remove(&kind) {
-            let prev = previous_files.get(&kind).map(Vec::as_slice);
-            built.push(finish(
-                kind,
-                i,
-                &protected,
-                &allowed,
-                prev,
-                caution_exclude.get(&kind),
-            )?);
+        let held_here: Vec<(&str, &str)> = sources
+            .sources
+            .iter()
+            .filter(|s| s.role == Role::Publish(kind))
+            .filter_map(|s| holds.get(&s.id).map(|r| (s.id.as_str(), *r)))
+            .collect();
+        let input = inputs.remove(&kind);
+        if held_here.is_empty() {
+            if let Some(i) = input {
+                let prev = previous_files.get(&kind).map(Vec::as_slice);
+                built.push(finish(
+                    kind,
+                    i,
+                    &protected,
+                    &allowed,
+                    prev,
+                    caution_exclude.get(&kind),
+                )?);
+            }
+            continue;
         }
+        // Plan 5c Task FP-3 (decisions-7 §63.3, §72.2): a kind with held sources is published
+        // without them while it keeps its floor; under it, a kind held only for permission or
+        // decay is withheld (named in the manifest), and one held on suspicion fails the build.
+        let b = match input.filter(|i| !input_is_empty(i)) {
+            Some(i) => {
+                let prev = previous_files.get(&kind).map(Vec::as_slice);
+                Some(finish(
+                    kind,
+                    i,
+                    &protected,
+                    &allowed,
+                    prev,
+                    caution_exclude.get(&kind),
+                )?)
+            }
+            None => None,
+        };
+        let entries = b.as_ref().map_or(0, |b| b.report.entries);
+        let floor = kind_floor(
+            kind,
+            &sources.sources,
+            a.bounds.min_entries,
+            a.min_ratio,
+            previous_build.as_ref(),
+        );
+        if entries >= floor
+            && let Some(b) = b
+        {
+            built.push(b);
+            continue;
+        }
+        if let Some((id, reason)) = held_here
+            .iter()
+            .find(|(_, r)| hold_class(r) == HoldClass::Suspicion)
+        {
+            return Err(BuildError::Safety(format!(
+                "suspicious_hold_guts_kind {} {id}:{reason}: without it the kind has {entries} \
+                 entries, under its floor {floor}; nothing is published",
+                kind_name(kind)
+            )));
+        }
+        let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
+        hold_lines.push(format!(
+            "kind_withheld {} held={} entries={entries} floor={floor}",
+            kind_name(kind),
+            ids.join(",")
+        ));
+        withheld.push(kind);
+    }
+    if has_growth {
+        hold_lines.push(format!(
+            "growth-baseline {}",
+            if previous_counts.is_some() {
+                "previous"
+            } else {
+                "none"
+            }
+        ));
     }
     if built.is_empty() {
         return Err(BuildError::Safety(
@@ -2440,10 +3254,11 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         ));
     }
     if let Some(prev) = &previous {
-        check_previous(prev, &a.generated_at, &built, a.min_ratio)?;
+        check_previous(prev, &a.generated_at, &built, &withheld, a.min_ratio)?;
     }
 
     let mut manifest = manifest_at(&a.generated_at);
+    manifest.withheld = withheld;
     let mut reports = Vec::with_capacity(built.len());
     let mut files = Vec::with_capacity(built.len());
     for b in built {
@@ -2468,6 +3283,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         lists: reports,
         sources: source_reports,
         fp: fp_run.reports,
+        holds: hold_lines,
         popularity: fp_run.popularity,
         publishable: !matches!(a.popularity, PopularityArg::Pending),
     })

@@ -1,0 +1,1 @@
+{"version":1,"sources":[{"id":"e","kind":"hashes","format":"hashes-csv","url":"https://example.org/e.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"N","license":"MIT","legal":"docs/legal/fuentes-de-datos.md#x","column":"SHA256","exclude_apps":{"column":"SHA256","names_from":"https://example.org/watchware.yaml","names_also":["Traccar","Bark"]}}]}

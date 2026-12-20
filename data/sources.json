@@ -11,7 +11,12 @@
       "max_bytes": 16777216,
       "name": "ShadowWhisperer BlockLists (Ads)",
       "license": "Unlicense",
-      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-ads"
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-ads",
+      "growth_alarm": {
+        "group": "shadowwhisperer-ads",
+        "max_entries": 63770,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "anudeep-adservers",
@@ -23,7 +28,12 @@
       "max_bytes": 16777216,
       "name": "Anudeep's Blacklist (adservers)",
       "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#anudeep-adservers"
+      "legal": "docs/legal/fuentes-de-datos.md#anudeep-adservers",
+      "growth_alarm": {
+        "group": "anudeep-adservers",
+        "max_entries": 85062,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "shadowwhisperer-tracking",
@@ -35,7 +45,12 @@
       "max_bytes": 16777216,
       "name": "ShadowWhisperer BlockLists (Tracking)",
       "license": "Unlicense",
-      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-tracking"
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-tracking",
+      "growth_alarm": {
+        "group": "shadowwhisperer-tracking",
+        "max_entries": 269684,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "perflyst-android-tracking",
@@ -47,7 +62,12 @@
       "max_bytes": 1048576,
       "name": "Perflyst PiHoleBlocklist (Android Tracking)",
       "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#perflyst-android-tracking"
+      "legal": "docs/legal/fuentes-de-datos.md#perflyst-android-tracking",
+      "growth_alarm": {
+        "group": "perflyst-android-tracking",
+        "max_entries": 160,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "perflyst-session-replay",
@@ -59,7 +79,12 @@
       "max_bytes": 1048576,
       "name": "Perflyst PiHoleBlocklist (Session Replay)",
       "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#perflyst-session-replay"
+      "legal": "docs/legal/fuentes-de-datos.md#perflyst-session-replay",
+      "growth_alarm": {
+        "group": "perflyst-session-replay",
+        "max_entries": 48,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "adguard-cname-trackers",
@@ -71,7 +96,12 @@
       "max_bytes": 33554432,
       "name": "AdGuard CNAME disguised trackers list",
       "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#adguard-cname-trackers"
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-cname-trackers",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 596406,
+        "max_growth": 0.5
+      }
     },
     {
       "id": "cert-polska",
@@ -90,9 +120,9 @@
       "c02b_basis": {
         "via": "channel",
         "date": "2026-12-20",
-        "ref": "decisions-7 §66.2; FP-0",
+        "ref": "decisions-7 \u00a766.2; FP-0",
         "definition_sha256": "b89fb97866053b27e8912abda27b58ecd057cb8433c7c56c5150858bc1c3d166",
-        "measured": "fp0-medicion.md §2–§4 (totales)"
+        "measured": "fp0-medicion.md \u00a72\u2013\u00a74 (totales)"
       }
     },
     {
@@ -134,7 +164,15 @@
       "max_bytes": 4194304,
       "name": "Echap stalkerware-indicators (hashes)",
       "license": "CC-BY-4.0",
-      "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"
+      "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes",
+      "exclude_apps": {
+        "column": "App",
+        "names_from": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml",
+        "names_also": [
+          "Traccar",
+          "Bark"
+        ]
+      }
     },
     {
       "id": "publicsuffix-list",

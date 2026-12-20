@@ -1464,11 +1464,26 @@ fn real_data_files_are_accepted() {
             "hashes" => (0..s["min_entries"].as_u64().unwrap_or(1))
                 .map(|i| format!("{:064x}\n", 0xf5_0000_0000_u64 + i))
                 .collect(),
-            "hashes-csv" => format!(
-                "{},x\n{},y\n",
-                s["column"].as_str().unwrap(),
-                "f6".repeat(32)
-            ),
+            // With exclude_apps (plan 5c Task FP-3): its app column and the names file fetch_sources.py
+            // writes; the Traccar row is dropped, the other kept.
+            "hashes-csv" => {
+                let apps = s["exclude_apps"]["column"].as_str().unwrap_or("x");
+                if s.get("exclude_apps").is_some() {
+                    std::fs::write(
+                        f.dir
+                            .join("downloads")
+                            .join(format!("{}.apps", s["id"].as_str().unwrap())),
+                        "WiseMo\n",
+                    )
+                    .unwrap();
+                }
+                format!(
+                    "{},{apps}\n{},Otra\n{},Traccar\n",
+                    s["column"].as_str().unwrap(),
+                    "f6".repeat(32),
+                    "f7".repeat(32)
+                )
+            }
             // Enough entries that the one the exclusion removes is within
             // --max-excluded-ratio.
             "hosts" => "0.0.0.0 fake.example\n0.0.0.0 kept-1.example\n0.0.0.0 kept-2.example\n\
@@ -3649,7 +3664,7 @@ fn danger_rules_never_touch_hashes_or_caution_kinds() {
 #[test]
 fn hosting_of_the_build_makes_tenants_their_own_registrable() {
     // The `hosting` set of the same build (own list and sources) is a suffix set for R(E): a tenant of a hosting
-    // platform is not a subdomain of a never-block name under that platform's apex.
+    // platform is not a subdomain of a never-block name that is another tenant of that platform.
     let mut f = BuildFixture::new("fp-hosting-set");
     f.source(
         "ho",
@@ -3661,17 +3676,57 @@ fn hosting_of_the_build_makes_tenants_their_own_registrable() {
         "p",
         "phishing",
         "domains",
-        "evil.platform.example\nplatform.example\n",
+        "evil.platform.example\nx.shop.platform.example\nplatform.example\n",
     );
-    f.never_block("platform.example\n");
+    f.never_block("shop.platform.example\n");
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(fp_lines(&out), ["fp p rule=1 removed=1"], "{out}");
+    assert_eq!(
+        fp_lines(&out),
+        ["fp p rule=1 removed=1", "fp p rule=3 removed=1"],
+        "{out}"
+    );
     assert!(f.domain_set("phishing").matches("evil.platform.example"));
-    // Named in --caution-exclude, the hosting entry is not a platform: the tenant is protected (rule 3).
+    // Named in --caution-exclude, the hosting entry is not a platform: the tenant is an ordinary subdomain.
     let ex = f.file("no-precaucion.txt", "hosting platform.example\n");
     f.source("p2", "phishing", "domains", "other.example\n");
     let out = assert_ok(&f.run(&["--caution-exclude", &ex]));
+    assert_eq!(fp_lines(&out), ["fp p rule=3 removed=1"], "{out}");
+}
+
+/// Review of FP-1, m-4: a `hosting` source that lists a protected name (never-block or an official brand
+/// domain), or a name under one, would make every subdomain its own registrable domain and take rule 3 away
+/// from them. That entry is not a platform for the control (`fp-guard`), and stays in the hosting list.
+#[test]
+fn hosting_source_listing_a_protected_name_keeps_rule_3() {
+    let mut f = BuildFixture::new("fp-hosting-guard");
+    f.source(
+        "ho",
+        "hosting",
+        "domains",
+        "protegida.example\nsub.oficial.example\nlibre.example\n",
+    )
+    .source(
+        "p",
+        "phishing",
+        "domains",
+        "evil.protegida.example\nx.sub.oficial.example\nevil.libre.example\n",
+    );
+    f.never_block("protegida.example\noficial.example\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        out.contains("\nfp-guard ho rule=h3 not_a_platform=2\n"),
+        "{out}"
+    );
     assert_eq!(fp_lines(&out), ["fp p rule=3 removed=2"], "{out}");
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("evil.protegida.example"));
+    assert!(!set.matches("x.sub.oficial.example"));
+    assert!(set.matches("evil.libre.example"));
+    assert!(
+        f.domain_set("hosting")
+            .matches_proper_parent("a.protegida.example")
+            .is_some()
+    );
 }
 
 #[test]
@@ -4434,4 +4489,658 @@ fn own_exact_shortener_covers_only_its_name() {
     assert!(!shortener("https://photos.app.goo.gl/abc"));
     assert!(shortener("https://bit.ly/abc"));
     assert!(shortener("https://x.bit.ly/abc"));
+}
+
+// ---------------------------------------------------------------------------
+// Plan 5c Task FP-3: holds with a per-kind floor, source and growth alarms, the removed-entry report
+// ---------------------------------------------------------------------------
+
+/// A stdout line that starts with `prefix`.
+fn lines_with<'a>(out: &'a str, prefix: &str) -> Vec<&'a str> {
+    out.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+/// The out directory holds nothing (a failed build writes no list and no manifest).
+fn out_is_empty(f: &BuildFixture) -> bool {
+    std::fs::read_dir(f.out()).map_or(true, |mut d| d.next().is_none())
+}
+
+#[test]
+fn every_source_of_a_kind_held_leaves_the_kind_out() {
+    let mut f = BuildFixture::new("fp3-all-held");
+    f.source("a", "ads", "domains", "anuncio.test\n")
+        .source("p1", "phishing", "domains", "estafa1.test\n")
+        .source("p2", "phishing", "domains", "estafa2.test\n");
+    let out = assert_ok(&f.run(&["--hold", "p1:licence", "--hold", "p2:gone"]));
+    assert_eq!(
+        lines_with(&out, "held "),
+        ["held p1 licence", "held p2 gone"]
+    );
+    assert_eq!(
+        lines_with(&out, "kind_withheld "),
+        ["kind_withheld phishing held=p1,p2 entries=0 floor=2"]
+    );
+    assert!(lines_with(&out, "source p1 ").is_empty(), "{out}");
+    assert!(lines_with(&out, "source p2 ").is_empty(), "{out}");
+    let m = f.manifest();
+    assert_eq!(m.withheld, [korin_core::manifest::ListKind::Phishing]);
+    assert!(m.lists.iter().all(|l| l.id != "phishing"));
+    assert!(m.lists.iter().any(|l| l.id == "ads"));
+}
+
+#[test]
+fn held_source_keeps_its_min_entries_in_the_kind_floor() {
+    let mut f = BuildFixture::new("fp3-floor");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\ne3.test\n")
+        .edit("p1", |s| s["min_entries"] = 3.into())
+        .source("p2", "phishing", "domains", "otra.test\n")
+        .edit("p2", |s| s["min_entries"] = 5.into());
+    // Without p2 phishing has 3 entries; its floor still counts p2's 5: 8.
+    let out = assert_ok(&f.run(&["--hold", "p2:unverified"]));
+    assert_eq!(
+        lines_with(&out, "kind_withheld "),
+        ["kind_withheld phishing held=p2 entries=3 floor=8"]
+    );
+    // --source-min-entries is the floor of a source without a larger min_entries of its own.
+    let out = assert_ok(&f.run(&["--hold", "p2:unverified", "--source-min-entries", "2"]));
+    assert!(out.contains("floor=8"), "{out}");
+}
+
+#[test]
+fn kind_at_floor_with_a_hold_is_published() {
+    let mut f = BuildFixture::new("fp3-at-floor");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\ne3.test\n")
+        .edit("p1", |s| s["min_entries"] = 2.into())
+        .source("p2", "phishing", "domains", "otra.test\n");
+    // Floor 2 + 1 = 3; p1 alone gives 3.
+    let out = assert_ok(&f.run(&["--hold", "p2:stale"]));
+    assert_eq!(lines_with(&out, "held "), ["held p2 stale"]);
+    assert!(lines_with(&out, "kind_withheld").is_empty(), "{out}");
+    assert!(f.manifest().withheld.is_empty());
+    let set = f.domain_set("phishing");
+    assert!(set.matches("e3.test"));
+    assert!(!set.matches("otra.test"));
+}
+
+#[test]
+fn held_source_is_not_built() {
+    let mut f = BuildFixture::new("fp3-not-built");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\n")
+        .source("p2", "phishing", "domains", "otra.test\n")
+        .source("p3", "phishing", "domains", "tercera.test\n");
+    // Floor 1 + 1 + 1 = 3; p1 and p3 give 3.
+    // A held source is not even read: its download may be gone.
+    std::fs::remove_file(f.dir.join("downloads").join("p2")).unwrap();
+    let out = assert_ok(&f.run(&["--hold", "p2:gone"]));
+    assert_eq!(lines_with(&out, "source p2"), Vec::<&str>::new(), "{out}");
+    let m = f.manifest();
+    let phishing = m.lists.iter().find(|l| l.id == "phishing").unwrap();
+    let names: Vec<&str> = phishing.sources.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Source p1", "Source p3"]);
+    // A hold names a source of the file, once, with a known reason.
+    for bad in [
+        "nadie:licence",
+        "p2:alarm",
+        "p2:",
+        "p2",
+        "p1:licence --hold p1:gone",
+    ] {
+        let mut args = vec!["--hold"];
+        args.extend(bad.split(' '));
+        let res = f.run(&args);
+        assert_eq!(res.status.code(), Some(1), "{bad}: {res:?}");
+    }
+}
+
+/// A danger source with an `fp_alarm` that one removal in three passes (rule 3 on the fixture's
+/// never-block name `protegido.test`).
+fn alarmed_source(f: &mut BuildFixture, id: &str) {
+    f.source(
+        id,
+        "phishing",
+        "domains",
+        "a.protegido.test\nb.protegido.test\nestafa.test\n",
+    )
+    .edit(
+        id,
+        |s| s["fp_alarm"] = serde_json::json!({"max_removed_top10k": 0, "max_removed_share": 0.5}),
+    );
+}
+
+#[test]
+fn suspicious_download_that_guts_a_kind_fails_the_build_and_publishes_nothing() {
+    let mut f = BuildFixture::new("fp3-suspicious-guts");
+    f.source("a", "ads", "domains", "anuncio.test\n");
+    alarmed_source(&mut f, "cert-polska");
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("suspicious_hold_guts_kind phishing cert-polska:alarm"),
+        "{res:?}"
+    );
+    assert!(out_is_empty(&f), "a failed build writes nothing");
+    // exclude_unreadable is a suspicion too.
+    let mut g = BuildFixture::new("fp3-suspicious-cli");
+    g.source("a", "ads", "domains", "anuncio.test\n").source(
+        "p",
+        "phishing",
+        "domains",
+        "estafa.test\n",
+    );
+    let res = g.run(&["--hold", "p:exclude_unreadable"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(out_is_empty(&g));
+}
+
+#[test]
+fn permission_hold_that_guts_a_kind_withholds_it() {
+    let mut f = BuildFixture::new("fp3-permission-guts");
+    f.source("a", "ads", "domains", "anuncio.test\n");
+    alarmed_source(&mut f, "cert-polska");
+    let out = assert_ok(&f.run(&["--hold", "cert-polska:licence"]));
+    assert_eq!(lines_with(&out, "held "), ["held cert-polska licence"]);
+    let m = f.manifest();
+    assert_eq!(m.withheld, [korin_core::manifest::ListKind::Phishing]);
+    let ids: Vec<&str> = m.lists.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["ads", "psl"]);
+}
+
+#[test]
+fn suspicious_hold_above_floor_publishes_kind_without_the_source() {
+    let mut f = BuildFixture::new("fp3-suspicious-above");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\n");
+    alarmed_source(&mut f, "p2");
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(lines_with(&out, "held "), ["held p2 alarm"]);
+    let set = f.domain_set("phishing");
+    assert!(set.matches("e1.test"));
+    assert!(!set.matches("estafa.test"));
+    let m = f.manifest();
+    assert!(m.withheld.is_empty());
+    let phishing = m.lists.iter().find(|l| l.id == "phishing").unwrap();
+    assert_eq!(phishing.sources.len(), 1);
+}
+
+#[test]
+fn every_removed_entry_is_reported_with_its_rule() {
+    let mut f = BuildFixture::new("fp3-report");
+    f.source(
+        "p",
+        "phishing",
+        "adblock",
+        "||github.io^\n||x.protegido.test^\n||famosa.test^\n||estafa.test^\n",
+    )
+    .source("t", "trackers", "domains", "github.io\nrastreo.test\n");
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let csv = crux(&[("canario.test", 1000), ("www.famosa.test", 5000)]);
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let _ = std::fs::remove_dir_all(f.out());
+    std::fs::create_dir_all(f.out()).unwrap();
+    let mut args = popularity_args(&f.dir, &csv, "2026-11", 2, canaries.to_str().unwrap());
+    args.extend(
+        [
+            "--generated-at",
+            "2026-12-20T04:41:00Z",
+            "--fp-report",
+            report.to_str().unwrap(),
+        ]
+        .map(std::ffi::OsString::from),
+    );
+    let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
+    let out = assert_ok(&f.run_into(&f.out(), &args));
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    let (rows, summary) = tsv.split_once("\n\n").unwrap();
+    assert_eq!(
+        rows.lines().collect::<Vec<_>>(),
+        [
+            "source\tname\trule\trank\tmatched",
+            "p\tfamosa.test\t5\t5000\tfamosa.test",
+            "p\tgithub.io\t1\t\tgithub.io",
+            "p\tx.protegido.test\t3\t\tprotegido.test",
+            "t\tgithub.io\tc1\t\tgithub.io",
+        ],
+        "{tsv}"
+    );
+    assert_eq!(
+        summary.lines().collect::<Vec<_>>(),
+        [
+            "source\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share",
+            "p\t4\t3\t1:1,3:1,5:1\t1\t0.7500",
+            "t\t2\t1\tc1:1\t0\t0.5000",
+        ],
+        "{tsv}"
+    );
+    // The per-name report never goes to stdout (R-143); it is never inside --out.
+    assert!(
+        !out.contains("famosa.test") && !out.contains("protegido.test"),
+        "{out}"
+    );
+    let inside = f.out().join("fp-report.tsv");
+    let res = f.run(&["--fp-report", inside.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+}
+
+#[test]
+fn source_over_alarm_limit_is_held_and_named() {
+    let mut f = BuildFixture::new("fp3-alarm");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\n")
+        .source(
+            "p2",
+            "phishing",
+            "domains",
+            "famosa.test\nwww.famosa.test\nestafa.test\nestafa2.test\nestafa3.test\n",
+        )
+        .edit(
+            "p2",
+            |s| {
+                s["fp_alarm"] =
+                    serde_json::json!({"max_removed_top10k": 1, "max_removed_share": 0.9})
+            },
+        );
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    // Two removed among the first 10 000 (limit 1): held; the share 2/5 is under its limit.
+    let res = f.run_popular_with(
+        &crux(&[("canario.test", 1000), ("www.famosa.test", 10_000)]),
+        "2026-11",
+        2,
+        &canaries,
+        "2026-12-20T04:41:00Z",
+    );
+    let out = assert_ok(&res);
+    assert_eq!(lines_with(&out, "held "), ["held p2 alarm"], "{out}");
+    assert!(!f.domain_set("phishing").matches("estafa.test"));
+    // Ranked past 10 000, the same removals do not count for the alarm.
+    let res = f.run_popular_with(
+        &crux(&[("canario.test", 1000), ("www.famosa.test", 50_000)]),
+        "2026-11",
+        2,
+        &canaries,
+        "2026-12-20T04:41:00Z",
+    );
+    let out = assert_ok(&res);
+    assert!(lines_with(&out, "held ").is_empty(), "{out}");
+    assert!(f.domain_set("phishing").matches("estafa.test"));
+}
+
+/// A `growth_alarm` of group `g` with cap `max`.
+fn growth(f: &mut BuildFixture, id: &str, group: &str, max: u64) {
+    f.edit(
+        id,
+        |s| {
+            s["growth_alarm"] =
+                serde_json::json!({"group": group, "max_entries": max, "max_growth": 0.5})
+        },
+    );
+}
+
+#[test]
+fn group_c_source_over_growth_alarm_is_held() {
+    let mut f = BuildFixture::new("fp3-growth-c");
+    f.source("a1", "ads", "domains", "uno.test\ndos.test\n")
+        .source(
+            "a2",
+            "ads",
+            "domains",
+            "tres.test\ncuatro.test\ncinco.test\n",
+        );
+    growth(&mut f, "a1", "a1", 10);
+    growth(&mut f, "a2", "a2", 2);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(
+        lines_with(&out, "growth-baseline"),
+        ["growth-baseline none"]
+    );
+    let set = f.domain_set("ads");
+    assert!(set.matches("uno.test"));
+    assert!(!set.matches("tres.test"));
+}
+
+#[test]
+fn adguard_group_over_its_cap_is_held() {
+    let mut f = BuildFixture::new("fp3-adguard");
+    f.source(
+        "t",
+        "trackers",
+        "domains",
+        "propio.test\notro.test\ntercero.test\n",
+    )
+    .source("ag1", "trackers", "domains", "a.test\nb.test\n")
+    .source("ag2", "trackers", "domains", "c.test\nd.test\n");
+    growth(&mut f, "ag1", "adguard", 3);
+    growth(&mut f, "ag2", "adguard", 3);
+    // 2 + 2 = 4 over the group's 3: both held, though each is under it alone.
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        lines_with(&out, "held "),
+        ["held ag1 growth", "held ag2 growth"]
+    );
+    let set = f.domain_set("trackers");
+    assert!(set.matches("propio.test") && !set.matches("a.test") && !set.matches("c.test"));
+    // One group, one limit.
+    f.edit("ag2", |s| s["growth_alarm"]["max_entries"] = 4.into());
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+}
+
+#[test]
+fn hosting_source_over_growth_alarm_is_held() {
+    let mut f = BuildFixture::new("fp3-growth-hosting");
+    f.source("ho", "hosting", "domains", "uno.example\ndos.example\n");
+    growth(&mut f, "ho", "ho", 1);
+    let own = f.dir.join("alojamientos.txt");
+    std::fs::write(&own, "propio.example\n").unwrap();
+    let arg = format!("hosting={}", own.display());
+    let out = assert_ok(&f.run(&["--own", &arg]));
+    assert_eq!(lines_with(&out, "held "), ["held ho growth"]);
+    let set = f.domain_set("hosting");
+    assert!(set.matches_proper_parent("x.propio.example").is_some());
+    assert!(set.matches_proper_parent("x.uno.example").is_none());
+}
+
+#[test]
+fn hosting_skips_group_c_build_rules() {
+    let mut f = BuildFixture::new("fp3-hosting-no-c");
+    f.source("ho", "hosting", "domains", "github.io\nmarca2.test\n")
+        .source("a", "ads", "domains", "anuncio.test\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(fp_lines(&out).is_empty(), "{out}");
+    let set = f.domain_set("hosting");
+    assert!(set.matches_proper_parent("x.github.io").is_some());
+    assert!(set.matches_proper_parent("x.marca2.test").is_some());
+}
+
+#[test]
+fn missing_previous_counts_applies_only_the_cap() {
+    let mut f = BuildFixture::new("fp3-baseline");
+    f.source("a1", "ads", "domains", "uno.test\ncinco.test\n")
+        .source("a2", "ads", "domains", "dos.test\ntres.test\ncuatro.test\n");
+    growth(&mut f, "a2", "a2", 100);
+    // No baseline (absent or unreadable): only the cap.
+    let absent = f.dir.join("no-existe.json");
+    let garbage = f.file("basura.json", "{nope");
+    for path in [absent.to_str().unwrap(), garbage.as_str()] {
+        let out = assert_ok(&f.run(&["--previous-counts", path]));
+        assert!(lines_with(&out, "held ").is_empty(), "{out}");
+        assert_eq!(
+            lines_with(&out, "growth-baseline"),
+            ["growth-baseline none"]
+        );
+    }
+    // With one: 3 entries over 1 × 1.5.
+    let counts = f.file(
+        "source-counts.json",
+        r#"{"version":1,"sources":{"a2":{"entries":1}}}"#,
+    );
+    let out = assert_ok(&f.run(&["--previous-counts", &counts]));
+    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(
+        lines_with(&out, "growth-baseline"),
+        ["growth-baseline previous"]
+    );
+    // 2 × 1.5 = 3 is not over.
+    let counts = f.file(
+        "source-counts.json",
+        r#"{"version":1,"sources":{"a2":{"entries":2}}}"#,
+    );
+    let out = assert_ok(&f.run(&["--previous-counts", &counts]));
+    assert!(lines_with(&out, "held ").is_empty(), "{out}");
+}
+
+#[test]
+fn danger_source_over_growth_limit_is_held() {
+    let mut f = BuildFixture::new("fp3-growth-danger");
+    f.source("p1", "phishing", "domains", "e1.test\ne4.test\n")
+        .source("p2", "phishing", "domains", "e2.test\ne3.test\n");
+    growth(&mut f, "p2", "p2", 1);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(lines_with(&out, "held "), ["held p2 growth"]);
+    assert!(!f.domain_set("phishing").matches("e2.test"));
+}
+
+#[test]
+fn more_than_three_suffix_rules_on_suffix_platform_or_popular_name_raise_the_alarm() {
+    let mut f = BuildFixture::new("fp3-suffix-rules");
+    f.source("p1", "phishing", "domains", "e1.test\ne2.test\n")
+        .source(
+            "p2",
+            "phishing",
+            "adblock",
+            "||github.io^\n||co.uk^\n||com.es^\n||estafa.test^\n",
+        );
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        lines_with(&out, "held ").is_empty(),
+        "3 is not more than 3: {out}"
+    );
+    std::fs::write(
+        f.dir.join("downloads").join("p2"),
+        "||github.io^\n||co.uk^\n||com.es^\n||gob.es^\n||estafa.test^\n",
+    )
+    .unwrap();
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(lines_with(&out, "held "), ["held p2 suffix_rules"], "{out}");
+}
+
+/// A `hashes-csv` source with `exclude_apps` (Echap's `samples.csv` shape).
+fn echap_source(f: &mut BuildFixture, csv: &str) {
+    f.source("echap", "hashes", "hashes-csv", csv)
+        .edit("echap", |s| {
+            s["column"] = "SHA256".into();
+            s["exclude_apps"] = serde_json::json!({
+                "column": "App",
+                "names_from": "https://lists.example/watchware.yaml",
+                "names_also": ["Traccar", "Bark"]
+            });
+        });
+}
+
+#[test]
+fn echap_hashes_drop_watchware_traccar_and_bark_samples() {
+    let mut f = BuildFixture::new("fp3-echap");
+    let (w, t, b, o) = (
+        "a1".repeat(32),
+        "b2".repeat(32),
+        "c3".repeat(32),
+        "d4".repeat(32),
+    );
+    echap_source(
+        &mut f,
+        &format!(
+            "SHA256,Package Name,App\n{w},com.w,wisemo\n{t},com.t,TRACCAR\n{b},com.b,Bark\n{o},com.o,Otra\n"
+        ),
+    );
+    std::fs::write(
+        f.dir.join("downloads").join("echap.apps"),
+        "WiseMo\nFamiSafe\n",
+    )
+    .unwrap();
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let out = assert_ok(&f.run(&["--fp-report", report.to_str().unwrap()]));
+    assert!(
+        stdout_line(&out, "hashes").starts_with("hashes entries=1 "),
+        "{out}"
+    );
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        tsv.ends_with(
+            "\n\nsource\tapp\tremoved\nechap\tBark\t1\nechap\tTRACCAR\t1\nechap\twisemo\t1\n"
+        ),
+        "{tsv}"
+    );
+}
+
+#[test]
+fn echap_hashes_held_when_watchware_unreadable() {
+    let mut f = BuildFixture::new("fp3-echap-held");
+    let o = "d4".repeat(32);
+    echap_source(&mut f, &format!("SHA256,App\n{o},Otra\n"));
+    f.source(
+        "eset",
+        "hashes",
+        "hashes",
+        &format!("{}\n{}\n", "e5".repeat(32), "f6".repeat(32)),
+    );
+    // No names file (or an empty one): the build refuses to publish the samples it must not have.
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("--hold echap:exclude_unreadable"),
+        "{res:?}"
+    );
+    std::fs::write(f.dir.join("downloads").join("echap.apps"), "\n\n").unwrap();
+    assert_eq!(f.run(&[]).status.code(), Some(2));
+    // Held, the kind is published without it.
+    let out = assert_ok(&f.run(&["--hold", "echap:exclude_unreadable"]));
+    assert_eq!(lines_with(&out, "held "), ["held echap exclude_unreadable"]);
+    assert!(
+        stdout_line(&out, "hashes").starts_with("hashes entries=2 "),
+        "{out}"
+    );
+}
+
+/// Plan 5c Task FP-2, review m-7: a source held by `--hold` corroborates nothing (decisions-7
+/// §65.4), in a real build.
+#[test]
+fn held_source_corroborates_nothing() {
+    let mut f = BuildFixture::new("fp3-held-corroborates");
+    f.source("c", "phishing", "domains", "estafa.test\notra.test\n")
+        .edit("c", |s| s["confidence"] = "community".into())
+        .source("k", "phishing", "domains", "estafa.test\n")
+        .source("k2", "phishing", "domains", "uno.test\ndos.test\n")
+        .source("m", "malware", "domains", "otra.test\n");
+    // Held k still counts in the floor (1 + 1 + 1 = 3): c's otra.test and k2 reach it.
+    let out = assert_ok(&f.run(&[]));
+    assert!(f.domain_set("phishing").matches("estafa.test"), "{out}");
+    let out = assert_ok(&f.run(&["--hold", "k:stale"]));
+    assert_eq!(
+        fp_line(&out, "c", "6").as_deref(),
+        Some("fp c rule=6 removed=1")
+    );
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("estafa.test"));
+    assert!(set.matches("otra.test"));
+}
+
+/// R-143 (amendment 70): a build over the shared vectors names none of them on stdout or stderr.
+#[test]
+fn ci_output_of_fp_control_names_no_domain() {
+    let vectors = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../scripts/testdata/fp_vectors.tsv"
+    ))
+    .unwrap();
+    let mut names: Vec<String> = Vec::new();
+    let (mut danger, mut ads) = (String::new(), String::new());
+    for line in vectors.lines().filter(|l| !l.starts_with('#')) {
+        let mut cols = line.split('\t');
+        let (Some(first), Some(second)) = (cols.next(), cols.next()) else {
+            continue;
+        };
+        let entry = if first.starts_with('@') {
+            second
+        } else {
+            first
+        };
+        let name = entry.trim_start_matches("||").trim_end_matches('^');
+        if !name.contains('.') || name.contains(':') {
+            continue;
+        }
+        names.push(name.to_owned());
+        let line = if entry.starts_with("||") {
+            format!("{entry}\n")
+        } else {
+            format!("||{name}^\n")
+        };
+        if first.starts_with('@') || matches!(second, "phishing" | "malware") {
+            danger.push_str(&line);
+        } else {
+            ads.push_str(&line);
+        }
+    }
+    assert!(names.len() > 40, "{names:?}");
+    let mut f = BuildFixture::new("fp3-r143");
+    f.source(
+        "p",
+        "phishing",
+        "adblock",
+        &format!("{danger}||estafa.test^\n"),
+    )
+    .source("k", "phishing", "domains", "estafa1.test\nestafa2.test\n")
+    .source("a", "ads", "adblock", &format!("{ads}||anuncio.test^\n"));
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let res = f.run(&["--fp-report", report.to_str().unwrap()]);
+    let out = assert_ok(&res);
+    let err = stderr_of(&res);
+    for n in &names {
+        assert!(!out.contains(n.as_str()), "{n} on stdout: {out}");
+        assert!(!err.contains(n.as_str()), "{n} on stderr: {err}");
+    }
+    // The local report has them (that is its purpose).
+    assert!(
+        std::fs::read_to_string(&report)
+            .unwrap()
+            .contains("github.io")
+    );
+}
+
+/// Amendment 67 (decisions-7 §72.1): every reader of the manifest in `korin` accepts `withheld`.
+#[test]
+fn korin_verify_check_and_previous_accept_withheld() {
+    let mut f = BuildFixture::new("fp3-withheld-readers");
+    f.source("a", "ads", "domains", "anuncio.test\n").source(
+        "p",
+        "phishing",
+        "domains",
+        "estafa.test\n",
+    );
+    let out = assert_ok(&f.run(&["--hold", "p:licence"]));
+    let m = f.out().join("manifest.json");
+    assert!(
+        std::fs::read_to_string(&m)
+            .unwrap()
+            .contains("\"withheld\"")
+    );
+    // check
+    let res = korin()
+        .args(["manifest", "check"])
+        .arg(&m)
+        .args(["--max-future-hours", "1000000"])
+        .output()
+        .unwrap();
+    assert!(res.status.success(), "{res:?}");
+    // verify
+    let dir = tmp("fp3-withheld-sign");
+    let (p, s) = keygen(&dir);
+    let sig = sign(&dir, &s, &m);
+    assert!(verify(&p, &sig, &m).status.success());
+    // --previous: a kind withheld before is not «published before»; one withheld now is not missing.
+    let (pm, pdir) = publish_first(&f, &out);
+    let (next, _) = build_next(&f, &pm, &pdir);
+    assert!(next.contains("phishing entries=1"), "{next}");
+    let (pm, pdir) = publish_first(&f, &assert_ok(&f.run(&[])));
+    let out2 = f.dir.join("out2");
+    let _ = std::fs::remove_dir_all(&out2);
+    let res = f.run_into(
+        &out2,
+        &[
+            "--generated-at",
+            GEN_AT_NEXT,
+            "--previous",
+            pm.to_str().unwrap(),
+            "--previous-dir",
+            pdir.to_str().unwrap(),
+            "--previous-sources",
+            f.dir.join("prev-build.out").to_str().unwrap(),
+            "--hold",
+            "p:licence",
+        ],
+    );
+    assert_ok(&res);
+    assert_eq!(
+        next_manifest(&f).withheld,
+        [korin_core::manifest::ListKind::Phishing]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

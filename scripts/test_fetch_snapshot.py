@@ -490,6 +490,21 @@ class CautionKindsTests(Base):
             self.assertEqual((self.out / name).read_bytes(), data)
         self.assertEqual(sorted(p.name for p in self.legal.iterdir()), sorted(["list-licences.json", bundle_name]))
 
+    def test_fetch_snapshot_accepts_withheld_manifest(self):
+        # Plan 5c Task FP-3, amendment 67: a signed manifest that withholds a kind verifies and is written whole.
+        self.rel.mkdir()
+        data = b"ads list\n"
+        (self.rel / "ads-aaaaaaaaaaaaaaaa.kfl").write_bytes(data)
+        entry = {"id": "ads", "kind": "ads", "file": "ads-aaaaaaaaaaaaaaaa.kfl",
+                 "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                 "sources": [{"name": "T", "url": "https://example.org/a", "license": "MIT"}]}
+        (self.rel / "manifest.json").write_text(json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z",
+                                                            "lists": [entry], "withheld": ["phishing"]}) + "\n")
+        sign(self.rel / "manifest.json", self.rel / "manifest.sig")
+        code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), ["ads-aaaaaaaaaaaaaaaa.kfl", "manifest.json", "manifest.sig"])
+
     def test_unknown_kind_entry_is_neither_fetched_nor_written(self):
         self.rel.mkdir()
         data = b"ads list\n"

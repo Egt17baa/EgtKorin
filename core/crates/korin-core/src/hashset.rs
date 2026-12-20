@@ -285,6 +285,51 @@ pub fn parse_hash_csv_column(
     text: &str,
     column: &str,
 ) -> Result<(Vec<Sha256>, usize), CsvHashError> {
+    parse_hash_csv(text, column, None).map(|r| (r.hashes, r.skipped))
+}
+
+/// What [`parse_hash_csv_excluding`] read.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CsvHashes {
+    /// The hashes of the rows kept, in input order.
+    pub hashes: Vec<Sha256>,
+    /// Rows skipped, as in [`parse_hash_csv_column`].
+    pub skipped: usize,
+    /// Valid rows dropped because of their app, by the app name as the row writes it (trimmed).
+    pub excluded: std::collections::BTreeMap<String, usize>,
+}
+
+/// [`parse_hash_csv_column`], dropping every valid row whose `app_column` value (trimmed, any
+/// ASCII case) is in `apps` (lowercase). Plan 5c Task FP-3 (decisions-7 §65.1 point 2): the
+/// samples of the apps Echap's watchware file names, of Traccar and of Bark leave the hash list.
+/// `app_column` is read only to decide; its value is never a hash. A header without
+/// `app_column`, or with it twice, is an error like the hash column's.
+pub fn parse_hash_csv_excluding(
+    text: &str,
+    column: &str,
+    app_column: &str,
+    apps: &std::collections::HashSet<String>,
+) -> Result<CsvHashes, CsvHashError> {
+    parse_hash_csv(text, column, Some((app_column, apps)))
+}
+
+fn column_index(names: &[String], column: &str) -> Result<usize, CsvHashError> {
+    let mut matching = names
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.as_str() == column);
+    let (index, _) = matching.next().ok_or(CsvHashError::MissingColumn)?;
+    if matching.next().is_some() {
+        return Err(CsvHashError::DuplicateColumn);
+    }
+    Ok(index)
+}
+
+fn parse_hash_csv(
+    text: &str,
+    column: &str,
+    exclude: Option<(&str, &std::collections::HashSet<String>)>,
+) -> Result<CsvHashes, CsvHashError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header = lines
@@ -299,33 +344,38 @@ pub fn parse_hash_csv_column(
         CsvLine::Malformed => return Err(CsvHashError::NoHeader),
         CsvLine::TooManyFields => return Err(CsvHashError::HeaderTooLarge),
     };
-    let mut matching = names
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.as_str() == column);
-    let (index, _) = matching.next().ok_or(CsvHashError::MissingColumn)?;
-    if matching.next().is_some() {
-        return Err(CsvHashError::DuplicateColumn);
-    }
-    let mut hashes = Vec::new();
-    let mut skipped = 0;
+    let index = column_index(&names, column)?;
+    let exclude = match exclude {
+        Some((app_column, apps)) => Some((column_index(&names, app_column)?, apps)),
+        None => None,
+    };
+    let mut out = CsvHashes::default();
     for line in lines {
         if line.trim().starts_with('#') {
-            skipped += 1;
+            out.skipped += 1;
             continue;
         }
-        let hash = match (line.len() <= CSV_MAX_LINE).then(|| split_csv_line(line)) {
-            Some(CsvLine::Fields(f)) if f.len() == names.len() => {
-                f.get(index).and_then(|v| parse_hex64(v))
+        let fields = match (line.len() <= CSV_MAX_LINE).then(|| split_csv_line(line)) {
+            Some(CsvLine::Fields(f)) if f.len() == names.len() => f,
+            _ => {
+                out.skipped += 1;
+                continue;
             }
-            _ => None,
         };
-        match hash {
-            Some(h) => hashes.push(h),
-            None => skipped += 1,
+        let Some(hash) = fields.get(index).and_then(|v| parse_hex64(v)) else {
+            out.skipped += 1;
+            continue;
+        };
+        if let Some((app_index, apps)) = exclude {
+            let app = fields.get(app_index).map_or("", |a| a.trim());
+            if apps.contains(&app.to_ascii_lowercase()) {
+                *out.excluded.entry(app.to_owned()).or_default() += 1;
+                continue;
+            }
         }
+        out.hashes.push(hash);
     }
-    Ok((hashes, skipped))
+    Ok(out)
 }
 
 fn parse_hex64(field: &str) -> Option<Sha256> {

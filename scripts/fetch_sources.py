@@ -12,8 +12,15 @@ With --upstream-out (plan 5c Task FP-2; decisions-7 §64.6, §65.4) it also writ
 else the Last-Modified header; when that lookup fails, the date --previous-counts (the previous release's
 source-counts.json) recorded; with neither, exit 1 (nothing is built). A date after today plus
 FUTURE_MARGIN_DAYS is never trusted (a failed lookup; dropped from --previous-counts). A source with no API and no Last-Modified
-is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days, or "no_date", is held (holds()); until
-Task FP-3 passes holds to `korin lists build --hold`, a held source makes this run exit 1.
+is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days, or "no_date", is held (holds()).
+
+A hashes-csv source with exclude_apps (plan 5c Task FP-3; decisions-7 §65.1 point 2) also gets <out>/<id>.apps: the
+app names read from its names_from file (Echap's watchware.yaml) by a fixed line reader (read_watchware_names), one
+per line; `korin lists build` drops every row of those apps and of names_also. A names file that cannot be
+downloaded or read, or that names no app, holds the source ("exclude_unreadable").
+
+With --holds-out every hold of this run is written there, one "<id>:<reason>" per line (the workflow passes each
+to `korin lists build --hold`), and the run goes on; without it a held source makes this run exit 1.
 """
 import datetime
 import email.utils
@@ -53,7 +60,8 @@ REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name
 # confidence, copies, c02b_basis, max_entry_age_days (Plan 5c Task FP-2): the false-positive control's fields of a
 # danger source, checked by validate_source() as `korin lists build` checks them.
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
-            "confidence", "copies", "c02b_basis", "max_entry_age_days"}
+            "confidence", "copies", "c02b_basis", "max_entry_age_days",
+            "growth_alarm", "fp_alarm", "exclude_apps"}
 # Fields that must be non-empty strings (id is checked against ID_RE, url and column on their own).
 STRINGS = {"kind", "format", "url", "name", "license", "legal"}
 U64_MAX = (1 << 64) - 1
@@ -63,6 +71,10 @@ ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 # mirror or a crate): a source of kind "psl" with any other URL is refused.
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 DANGER_KINDS = {"phishing", "malware"}
+GROUP_C_KINDS = {"ads", "trackers", "shorteners"}
+GROUP_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+# The names file of an exclude_apps source (watchware.yaml) is read up to this size.
+NAMES_MAX_BYTES = 1 << 20
 C02B_FIELDS = {"via", "date", "ref", "definition_sha256", "measured"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -84,6 +96,7 @@ class Source:
     archive: object
     members: object
     max_bytes: int
+    names_from: object = None
 
 
 def url_allowed(url, allow_insecure_localhost):
@@ -168,6 +181,89 @@ def validate_source(entry):
     return problems
 
 
+def _number(value):
+    """A JSON number (int or float, never bool), as serde_json's as_f64 reads one."""
+    return type(value) in (int, float)
+
+
+def _plain_name(name):
+    return (isinstance(name, str) and name.strip() != ""
+            and not any(unicodedata.category(c) == "Cc" for c in name))
+
+
+def validate_alarms(entry):
+    """growth_alarm, fp_alarm and exclude_apps of one source (plan 5c Task FP-3; decisions-7 §64.6, §65.1 point 2,
+    §65.3.1, §81.3.8), as `korin lists build` reads them: the list of problems, empty when valid. Whether the
+    sources of one growth_alarm group share its limits is checked by load_sources."""
+    sid, kind = entry.get("id", "?"), entry.get("kind")
+    problems = []
+    if "growth_alarm" in entry:
+        g = entry["growth_alarm"]
+        if kind not in DANGER_KINDS | GROUP_C_KINDS | {"hosting"}:
+            problems.append("source %s: growth_alarm is for group (c) (ads, trackers, shorteners), hosting and the "
+                            "danger kinds" % sid)
+        elif not (isinstance(g, dict) and set(g) == {"group", "max_entries", "max_growth"}):
+            problems.append("source %s: growth_alarm has exactly the fields group, max_entries, max_growth" % sid)
+        elif not (isinstance(g["group"], str) and GROUP_RE.match(g["group"])):
+            problems.append("source %s: growth_alarm group must match [a-z0-9-]{1,32}" % sid)
+        elif not _uint(g["max_entries"], 1):
+            problems.append("source %s: growth_alarm max_entries must be a positive integer" % sid)
+        elif not (_number(g["max_growth"]) and 0 < g["max_growth"] <= 10):
+            problems.append("source %s: growth_alarm max_growth must be a number above 0, at most 10" % sid)
+    if "fp_alarm" in entry:
+        a = entry["fp_alarm"]
+        if kind not in DANGER_KINDS:
+            problems.append("source %s: fp_alarm is for the danger kinds (phishing, malware) only" % sid)
+        elif not (isinstance(a, dict) and set(a) == {"max_removed_top10k", "max_removed_share"}):
+            problems.append("source %s: fp_alarm has exactly the fields max_removed_top10k, max_removed_share" % sid)
+        elif not _uint(a["max_removed_top10k"], 0):
+            problems.append("source %s: fp_alarm max_removed_top10k must be a whole number" % sid)
+        elif not (_number(a["max_removed_share"]) and 0 <= a["max_removed_share"] <= 1):
+            problems.append("source %s: fp_alarm max_removed_share must be a number from 0 to 1" % sid)
+    if "exclude_apps" in entry:
+        e = entry["exclude_apps"]
+        also = e.get("names_also") if isinstance(e, dict) else None
+        if entry.get("format") != "hashes-csv":
+            problems.append('source %s: exclude_apps only applies to format "hashes-csv"' % sid)
+        elif not (isinstance(e, dict) and set(e) == {"column", "names_from", "names_also"}):
+            problems.append("source %s: exclude_apps has exactly the fields column, names_from, names_also" % sid)
+        elif not _valid_column(e["column"]) or e["column"] == entry.get("column"):
+            problems.append("source %s: exclude_apps column must be a valid column other than the hash column" % sid)
+        elif not (isinstance(e["names_from"], str) and url_allowed(e["names_from"], False)):
+            problems.append("source %s: exclude_apps names_from must be an https url" % sid)
+        elif not (isinstance(also, list) and all(_plain_name(n) for n in also)
+                  and len({n.encode("utf-8", "surrogatepass").lower() for n in also}) == len(also)):
+            problems.append("source %s: exclude_apps names_also must be an array of distinct non-empty names" % sid)
+    return problems
+
+
+def read_watchware_names(text):
+    """The app names of Echap's watchware.yaml (plan 5c Task FP-3; decisions-7 §65.1 point 2), by a fixed line
+    reader, never a YAML module: the value of every top-level "- name: X" line and every "  - X" item right under a
+    top-level entry's "  names:" line. Quotes around a value are dropped; blank, comment and other lines are
+    skipped. Names in order of first appearance, without repeats (case kept)."""
+    names, in_names = [], False
+
+    def add(value):
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1].strip()
+        if _plain_name(value) and value not in names:
+            names.append(value)
+
+    for line in text.splitlines():
+        if line.startswith("- name:"):
+            add(line[len("- name:"):])
+            in_names = False
+        elif line.rstrip() == "  names:":
+            in_names = True
+        elif in_names and line.startswith("  - "):
+            add(line[len("  - "):])
+        else:
+            in_names = False
+    return names
+
+
 def definition_sha256(entry):
     """SHA-256 of a source's definition (decisions-7 §66.3.4): its entry of data/sources.json without c02b_basis, as
     canonical JSON (keys sorted, no spaces, UTF-8). A definition changed without a new measurement no longer matches
@@ -237,13 +333,14 @@ def load_sources(path, allow_insecure_localhost=False):
                                      and all(isinstance(e, str) and e for e in exclude)
                                      and len(set(exclude)) == len(exclude) and sid not in exclude):
             raise FetchError("source %s: exclude must be a non-empty list of other source ids" % sid)
-        problems = validate_source(raw)
+        problems = validate_source(raw) + validate_alarms(raw)
         if problems:
             raise FetchError(problems[0])
         excludes.append((sid, exclude))
         copies.append((sid, raw.get("copies", [])))
         raws.append(raw)
-        out.append(Source(sid, url, raw["archive"], members, mb))
+        names_from = raw["exclude_apps"]["names_from"] if "exclude_apps" in raw else None
+        out.append(Source(sid, url, raw["archive"], members, mb, names_from))
     # Every excluded id is another source of this file (downloaded too, so the
     # build can subtract it).
     for sid, exclude in excludes:
@@ -252,6 +349,14 @@ def load_sources(path, allow_insecure_localhost=False):
     for sid, ids in copies:
         if any(c not in seen for c in ids):
             raise FetchError("source %s: copies names an unknown source" % sid)
+    groups = {}
+    for r in raws:
+        if "growth_alarm" in r:
+            g = r["growth_alarm"]
+            limits = (g["max_entries"], g["max_growth"])
+            if groups.setdefault(g["group"], (r["id"], limits))[1] != limits:
+                raise FetchError("sources %s and %s: growth_alarm group %s with different limits"
+                                 % (groups[g["group"]][0], r["id"], g["group"]))
     if sum(1 for r in raws if r["kind"] == "psl") > 1:
         raise FetchError("only one source may have kind psl")
     return out
@@ -369,11 +474,11 @@ def api_fetcher(opener, token=None):
     return fetch
 
 
-def write_upstream(sources_path, out_path, previous_path, fetch, today):
+def write_upstream(sources_path, out_path, previous_path, fetch, today, held_ok=False):
     """Dates every danger source and writes --upstream-out ({"version": 1, "upstream_changed_at": {id: date |
     "no_date"}, "url": {id: url}}: publish_lists.py checks every danger source of the manifest is dated).
-    FetchError when a source has no date at all, or when a source is held (until Task FP-3 passes holds to
-    `korin lists build --hold`, nothing is built with a held source)."""
+    FetchError when a source has no date at all. Returns (dates, holds); a held source is a FetchError unless
+    `held_ok` (--holds-out: the build gets the holds with --hold)."""
     entries = load_entries(sources_path)
     previous = read_previous_counts(previous_path, today) if previous_path else {}
     fetched = {}
@@ -391,10 +496,33 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today):
         "url": {k: urls[k] for k in sorted(fetched)}}
     Path(out_path).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     held = holds(entries, fetched, today)
-    if held:
-        raise FetchError("held: %s (Task FP-3 passes holds to the build; until then nothing is built)"
+    if held and not held_ok:
+        raise FetchError("held: %s (without --holds-out nothing is built with a held source)"
                          % ", ".join("%s %s" % kv for kv in sorted(held.items())))
-    return fetched
+    return fetched, held
+
+
+def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE, clock=time.monotonic):
+    """Downloads the names file of an exclude_apps source and writes <out_dir>/<id>.apps, one name per line.
+    FetchError when it cannot be downloaded or names no app (the caller holds the source: exclude_unreadable)."""
+    names_src = Source(source.id + ".names", source.names_from, None, None, NAMES_MAX_BYTES)
+    out_dir = Path(out_dir)
+    fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
+    os.close(fd)
+    tmp = Path(raw)
+    try:
+        _download(names_src, opener, tmp, sleep, clock() + deadline, clock)
+        try:
+            names = read_watchware_names(tmp.read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError):
+            raise FetchError("names file unreadable")
+        if not names:
+            raise FetchError("names file names no app")
+        final = out_dir / (source.id + ".apps")
+        final.write_text("".join(n + "\n" for n in names), encoding="utf-8")
+        return names
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def build_opener(allow_insecure_localhost=False):
@@ -520,6 +648,8 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
     ap.add_argument("--allow-insecure-localhost", action="store_true")
     ap.add_argument("--upstream-out", help="write the upstream date of each danger source here (Plan 5c FP-2)")
     ap.add_argument("--previous-counts", help="the previous release's source-counts.json (fallback dates)")
+    ap.add_argument("--holds-out", help="write every hold of this run here, one <id>:<reason> per line (Plan 5c "
+                                        "FP-3), and go on; without it a held source fails the run")
     args = ap.parse_args(argv)
     out = Path(args.out)
     try:
@@ -547,13 +677,35 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                 current = s.id
                 p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
                 print("%s ok bytes=%d" % (s.id, p.stat().st_size))
+            held = {}
+            for s in sources:
+                if s.names_from is None:
+                    continue
+                current = s.id + " app names"
+                try:
+                    names = fetch_app_names(s, out, opener, sleep=sleep, deadline=deadline)
+                    print("%s app names=%d" % (s.id, len(names)))
+                except FetchError as e:
+                    if not args.holds_out:
+                        raise
+                    print("%s app names unreadable (%s): held" % (s.id, e))
+                    held[s.id] = "exclude_unreadable"
             if args.upstream_out:
                 current = "upstream dates"
-                fetched = write_upstream(args.sources, args.upstream_out, args.previous_counts,
-                                         api_fetcher(opener, os.environ.get("GITHUB_TOKEN")),
-                                         datetime.datetime.now(datetime.timezone.utc).date())
+                fetched, dated = write_upstream(args.sources, args.upstream_out, args.previous_counts,
+                                                api_fetcher(opener, os.environ.get("GITHUB_TOKEN")),
+                                                datetime.datetime.now(datetime.timezone.utc).date(),
+                                                held_ok=bool(args.holds_out))
                 for sid, day in sorted(fetched.items()):
                     print("%s upstream_changed_at=%s" % (sid, day if day == "no_date" else day.isoformat()))
+                for sid, reason in dated.items():
+                    held.setdefault(sid, reason)
+            if args.holds_out:
+                current = "holds"
+                Path(args.holds_out).write_text("".join("%s:%s\n" % kv for kv in sorted(held.items())),
+                                                encoding="utf-8")
+                for sid, reason in sorted(held.items()):
+                    print("%s held %s" % (sid, reason))
             ok = True
         except FetchError as e:
             print("error: %s: %s" % (current, e), file=sys.stderr)

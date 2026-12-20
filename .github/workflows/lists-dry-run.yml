@@ -247,11 +247,13 @@ jobs:
           fi
           echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
       # --upstream-out (Plan 5c Task FP-2): the upstream date of each danger source, for the stale-source hold and for
-      # source-counts.json; GITHUB_TOKEN goes only to api.github.com (the commits API), never printed.
+      # source-counts.json; GITHUB_TOKEN goes only to api.github.com (the commits API), never printed. --holds-out
+      # (Plan 5c Task FP-3): every hold of the fetch (stale, no_date, exclude_unreadable), one <id>:<reason> per line,
+      # passed to the build as --hold.
       - name: fetch sources
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -263,6 +265,12 @@ jobs:
             prev=(--previous "$PREVIOUS" --previous-sources "$PREVIOUS_SOURCES")
             if [ -n "${PREVIOUS_DIR:-}" ]; then prev+=(--previous-dir "$PREVIOUS_DIR"); fi
           fi
+          # Plan 5c Task FP-3: the holds of the fetch (ids and reasons only), and the previous release's per-source
+          # counts for the growth alarm (absent: only its absolute cap, and the build says so). The report of removed
+          # entries by name is never written here: it is read only in a local build (R-143).
+          holds=()
+          while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"
+          if [ -n "${PREVIOUS_COUNTS:-}" ]; then holds+=(--previous-counts "$PREVIOUS_COUNTS"); fi
           # Exit 2: a safety check failed (shrink, floor, exclusion, skipped lines): nothing is published.
           # Exit 1: usage or input error: fix the workflow. Either way the job fails here.
           rc=0
@@ -286,8 +294,12 @@ jobs:
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
             --hashes-allow data/hashes-allow.txt \
+            "${holds[@]}" \
             "${prev[@]}" > "$RUNNER_TEMP/build.out" || rc=$?
           cat "$RUNNER_TEMP/build.out"
+          # The run summary gets the totals of the false-positive control per source and rule, and its holds: ids,
+          # kinds, reasons and counts, never a name (R-143).
+          grep -E '^(fp|fp-guard|held|kind_withheld|growth-baseline) ' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$rc" -ne 0 ]; then
             echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"
             exit "$rc"

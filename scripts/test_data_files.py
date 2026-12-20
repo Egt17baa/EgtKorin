@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
 OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
-            "confidence", "copies", "c02b_basis", "max_entry_age_days"}
+            "confidence", "copies", "c02b_basis", "max_entry_age_days",
+            "growth_alarm", "fp_alarm", "exclude_apps"}
 GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
@@ -486,6 +487,29 @@ class SourcesJson(unittest.TestCase):
         self.assertEqual(cert["c02b_basis"]["via"], "channel")
         self.assertEqual(cert["c02b_basis"]["ref"], "decisions-7 §66.2; FP-0")
         self.assertEqual(cert["c02b_basis"]["measured"], "fp0-medicion.md §2–§4 (totales)")
+
+    def test_every_group_c_source_has_growth_alarm(self):
+        # Plan 5c Task FP-3 (decisions-7 §64.3, §65.3.1; amendment 70): every foreign source of group (c) has a
+        # growth alarm with max_growth 0.5; the AdGuard sources share the group "adguard"; every alarm passes the
+        # checks `korin lists build` makes (validate_alarms; one group, one limit: load_sources).
+        import fetch_sources
+        for s in self.doc["sources"]:
+            self.assertEqual(fetch_sources.validate_alarms(s), [], s["id"])
+            if s["kind"] in ("ads", "trackers", "shorteners"):
+                self.assertIn("growth_alarm", s, s["id"])
+                self.assertEqual(s["growth_alarm"]["max_growth"], 0.5, s["id"])
+                if s["id"].startswith("adguard-"):
+                    self.assertEqual(s["growth_alarm"]["group"], "adguard", s["id"])
+        fetch_sources.load_sources(ROOT / "data" / "sources.json")
+
+    def test_echap_hashes_exclude_watchware_traccar_and_bark(self):
+        # Plan 5c Task FP-3 (decisions-7 §65.1 point 2): the Echap hashes leave out the apps of its watchware.yaml,
+        # Traccar and Bark.
+        echap = next(s for s in self.doc["sources"] if s["id"] == "echap-stalkerware-hashes")
+        self.assertEqual(echap["exclude_apps"], {
+            "column": "App",
+            "names_from": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml",
+            "names_also": ["Traccar", "Bark"]})
 
     def test_monitoring_source_is_not_in_a_danger_kind(self):
         for s in self.doc["sources"]:

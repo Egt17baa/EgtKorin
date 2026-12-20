@@ -10,7 +10,9 @@ Echap data is published, unless: data/sources.json has exactly one Echap source 
 source of any other kind, or none, is an error); the manifest names it in the `hashes` list under CC-BY-4.0; the
 build's line for it says entries > 0; and the release notes publish_lists.py would write for this manifest carry
 CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a warning: stopping the build would stop the update of every
-list. Suspending Echap (removing it from data/sources.json) needs the step changed too.
+list. Suspending Echap (removing it from data/sources.json) needs the step changed too. Plan 5c Task FP-3: a build
+that held the Echap source (`held <id> <reason>`, e.g. exclude_unreadable when its app names cannot be read) passes
+only when the manifest names no Echap source at all: nothing of Echap is published, and the rest is.
 
 Reads data/sources.json, the manifest and the build report only: no downloaded file and no built list, and it prints
 ids, kinds and counts, never a list entry (R-143). Exit 0 if every check passes, 1 otherwise. Standard library only.
@@ -27,6 +29,7 @@ import strict_json  # noqa: E402
 
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)")
+HELD_LINE = re.compile(r"held (\S+) (\S+)")
 
 
 def echap_sources(sources):
@@ -58,6 +61,13 @@ def check_echap(sources, manifest, build_out, notes):
     if len(hashes) != 1:
         errors.append("data/sources.json: expected exactly one Echap source of kind hashes, got %d" % len(hashes))
     for s in hashes[:1] if len(hashes) == 1 else ():
+        if any(m and m.group(1) == s["id"] for m in map(HELD_LINE.fullmatch, build_out.splitlines())):
+            named = [x for item in manifest.get("lists", []) if isinstance(item, dict)
+                     for x in item.get("sources", []) if isinstance(x, dict) and x.get("url") == s["url"]]
+            if named:
+                errors.append("manifest: the Echap source %s was held by the build but the manifest names it"
+                              % s["id"])
+            return errors
         lists = [item for item in manifest.get("lists", []) if isinstance(item, dict) and item.get("id") == "hashes"]
         found = [x for item in lists for x in item.get("sources", [])
                  if isinstance(x, dict) and x.get("url") == s["url"]]

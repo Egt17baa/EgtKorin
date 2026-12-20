@@ -762,8 +762,10 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(api)[0], 0)
         ops = api.ops()
         self.assertEqual(ops[-2:], [("upload", "list-licences.json"), ("upload", "source-counts.json")])
+        # Plan 5c Task FP-3: each source line of build.out adds its entries (the next run's growth baseline).
         self.assertEqual(json.loads(api.store["source-counts.json"]), {"version": 1, "sources": {
-            "cert-polska": {"upstream_changed_at": "2026-12-20"}, "otra": {"upstream_changed_at": "no_date"}}})
+            "a": {"entries": 3}, "cert-polska": {"upstream_changed_at": "2026-12-20"},
+            "otra": {"upstream_changed_at": "no_date"}}})
         # Unchanged: kept.
         code, out, _ = self.go(api)
         self.assertIn("keep source-counts.json (unchanged)", out)
@@ -781,6 +783,49 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(code, 1, bad)
             self.assertIn("upstream.json", err)
             self.assertEqual(api.ops(), [])
+
+    def test_publish_lists_accepts_withheld_manifest(self):
+        # Plan 5c Task FP-3, amendment 67: a manifest that withholds a kind publishes; the files of a withheld kind
+        # are never deleted (the apps keep their previous list of it), those of any other kind as before.
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        doc["withheld"] = ["trackers"]
+        (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(self.dir)
+        old = {"trackers-cccccccccccccccc.kfl": b"T", "source-trackers-cccccccccccccccc.tar.gz": b"S",
+               "ads-1111111111111111.kfl": b"OLD"}
+        api = FakeApi(dict(old, **{"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64}))
+        code, out, err = self.go(api, *self.previous(manifest_for({})))
+        self.assertEqual(code, 0, err)
+        deleted = {name for op, name in api.ops() if op == "delete"}
+        self.assertIn("ads-1111111111111111.kfl", deleted)
+        self.assertNotIn("trackers-cccccccccccccccc.kfl", deleted)
+        self.assertNotIn("source-trackers-cccccccccccccccc.tar.gz", deleted)
+        self.assertEqual(pl.release_state(api.store), "complete")
+        self.assertEqual(pl.stale_files(old, set(), set(), ["trackers"]), ["ads-1111111111111111.kfl"])
+        self.assertEqual(pl.stale_sources(old, set(), set(), ["trackers"]), [])
+
+    def test_release_notes_name_each_held_source_and_withheld_kind(self):
+        # Plan 5c Task FP-3: the notes name every held source with its reason, every withheld kind, and a growth
+        # alarm without previous counts; ids, kinds and reasons only (R-143).
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        reasons = ("licence", "gone", "unverified", "stale", "no_date", "exclude_unreadable", "alarm", "growth",
+                   "suffix_rules")
+        report = "".join("held s-%s %s\n" % (r.replace("_", "-"), r) for r in reasons)
+        report += "kind_withheld trackers held=s-licence entries=0 floor=4\ngrowth-baseline none\n" + REPORT
+        notes = pl.release_notes("o/r", doc, report.encode())
+        self.assertTrue(notes.startswith(pl.release_notes("o/r", doc)), notes)
+        for r in reasons:
+            self.assertIn("- source s-%s: not used in this publication (%s)" % (r.replace("_", "-"), r), notes)
+        self.assertIn("- list trackers: withheld in this publication; the apps keep their previous trackers list",
+                      notes)
+        self.assertIn("only the absolute cap", notes)
+        self.assertEqual(pl.release_notes("o/r", doc, REPORT.encode()), pl.release_notes("o/r", doc))
+        # The published release carries them.
+        (self.dir / "build.out").write_text(pp.stamp(report, (self.dir / "manifest.json").read_bytes()),
+                                            encoding="utf-8")
+        api = FakeApi(release=False)
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertIn("- source s-gone: not used in this publication (gone)", api.body)
 
     def test_upstream_without_a_danger_source_of_the_manifest_publishes_nothing(self):
         # Review of FP-2, r1-m3: every danger source the manifest names has its date in upstream.json.
