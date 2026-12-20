@@ -592,7 +592,8 @@ def read_previous_counts(path, today):
 
 def api_fetcher(opener, token=None):
     """fetch(url, head) for upstream_changed_at: HEAD or GET through `opener`, at most 1 MiB of body. The GitHub
-    token, when given, goes only to api.github.com and is never printed."""
+    token, when given, goes only to api.github.com and is never printed; `opener` must be build_opener()'s, whose
+    redirects drop it when they leave that host."""
     def fetch(url, head):
         req = urllib.request.Request(url, method="HEAD" if head else "GET")
         if token and urllib.parse.urlsplit(url).hostname == "api.github.com":
@@ -656,9 +657,16 @@ def fetch_app_names(source, out_dir, opener, sleep=time.sleep, deadline=DEADLINE
 def build_opener(allow_insecure_localhost=False):
     class Redirects(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
-            if not url_allowed(urllib.parse.urljoin(req.full_url, newurl), allow_insecure_localhost):
+            newurl = urllib.parse.urljoin(req.full_url, newurl)
+            if not url_allowed(newurl, allow_insecure_localhost):
                 raise FetchError("redirect to a non-https url refused")
-            return super().redirect_request(req, fp, code, msg, headers, newurl)
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            # The GitHub token goes only to api.github.com: a redirect that leaves the host drops it (the same
+            # form as publish_lists.py _Redirects; review of FP-2 Step 6, m-1).
+            if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+                new.headers.pop("Authorization", None)
+                new.unredirected_hdrs.pop("Authorization", None)
+            return new
 
     opener = urllib.request.build_opener(Redirects)
     opener.addheaders = [("User-Agent", USER_AGENT)]

@@ -60,12 +60,17 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return
         srv.hits[self.path] = srv.hits.get(self.path, 0) + 1
+        getattr(srv, "auth", {}).setdefault(self.path.split("?")[0], []).append(self.headers.get("Authorization"))
         route = srv.routes.get(self.path.split("?")[0])
         if route is None:
             self.send_response(404)
             self.end_headers()
             return
         status, body, headers = route
+        if status == 0:
+            # A dropped connection: no answer at all.
+            self.close_connection = True
+            return
         self.send_response(status)
         for k, v in headers.items():
             self.send_header(k, v)
@@ -101,6 +106,7 @@ class Base(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        self.server.auth = {}
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -111,7 +117,18 @@ class Base(unittest.TestCase):
         self.sleeps = []
 
     def route(self, path, body=b"", status=200, headers=None):
+        """status 0: the connection is dropped without an answer."""
         self.server.routes[path] = (status, body, headers or {})
+
+    def other_host(self):
+        """A second local server (another port, so another host:port for a redirect), recording the Authorization
+        header of every request."""
+        other = HTTPServer(("127.0.0.1", 0), Handler)
+        other.routes, other.hits, other.auth = {}, {}, {}
+        threading.Thread(target=other.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        return other, "http://127.0.0.1:%d" % other.server_address[1]
 
     def write_sources(self, sources):
         p = self.tmpdir / "sources.json"
@@ -961,6 +978,50 @@ class Popularity(Base):
                 load(bad)
         with self.assertRaises(fs.FetchError):
             load(self.entry(), self.entry(id="crux-2", url=CRUX_DIR + "otro/"))
+
+    def test_token_never_follows_a_redirect_to_another_host(self):
+        # Review of FP-2 Step 6, m-1: the listing and the dates of api_fetcher carry the GitHub token; a redirect
+        # out of api.github.com never takes it along (publish_lists.py _Redirects). Within the host it stays.
+        other, other_base = self.other_host()
+        other.routes["/listing"] = (200, crux_listing("202611.csv.gz"), {})
+        other.routes["/commits"] = (200, b"[]", {})
+        self.route("/repos/o/top/contents/data/global", b"", status=302, headers={"Location": other_base + "/listing"})
+        self.route("/o/top/main/data/global/202611.csv.gz", gz(b"origin,rank\n"))
+        code, o, e, out, env = self.run_popularity([self.entry()], token=SECRET)
+        self.assertEqual(code, 0, e)
+        self.assertEqual(self.server.auth["/repos/o/top/contents/data/global"], ["Bearer " + SECRET])
+        self.assertEqual(other.auth["/listing"], [None])
+        self.assertNotIn(SECRET, o + e)
+        # api_fetcher (upstream_changed_at), through the same opener.
+        self.route("/repos/o/top/commits", b"", status=301, headers={"Location": other_base + "/commits"})
+        fetch = fs.api_fetcher(self.opener(), SECRET)
+        self.assertEqual(fetch("https://api.github.com/repos/o/top/commits", False)[1], b"[]")
+        self.assertEqual(self.server.auth["/repos/o/top/commits"], ["Bearer " + SECRET])
+        self.assertEqual(other.auth["/commits"], [None])
+        # A redirect within the same host keeps it.
+        self.route("/repos/o/top/same", b"", status=302, headers={"Location": self.base + "/repos/o/top/here"})
+        self.route("/repos/o/top/here", b"[]")
+        fetch("https://api.github.com/repos/o/top/same", False)
+        self.assertEqual(self.server.auth["/repos/o/top/here"], ["Bearer " + SECRET])
+
+    def test_listing_or_gzip_unreachable_fails_closed(self):
+        # Review of FP-2 Step 6, m-4: a dropped connection, a 5xx (both retried ATTEMPTS times) or a 403/404 (at
+        # once), for the listing or for the .gz: exit 1, no file left, nothing for the build, no name printed.
+        listing, month = "/repos/o/top/contents/data/global", "/o/top/main/data/global/202611.csv.gz"
+        for broken in (listing, month):
+            for status, tries in ((0, fs.ATTEMPTS), (500, fs.ATTEMPTS), (503, fs.ATTEMPTS), (403, 1), (404, 1)):
+                with self.subTest(path=broken, status=status):
+                    self.server.hits.clear()
+                    self.serve(["202611.csv.gz"], {"202611.csv.gz": gz(b"origin,rank\nhttps://www.ejemplo.test,1\n")})
+                    self.route(broken, b"no", status=status)
+                    code, o, e, out, env = self.run_popularity([self.entry()], token=SECRET)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(sum(n for p, n in self.server.hits.items() if p.split("?")[0] == broken), tries)
+                    self.assertFalse(out.exists() and any(out.iterdir()))
+                    self.assertIsNone(env)
+                    self.assertEqual(o, "")
+                    for word in ("ejemplo", "https://", SECRET, "202611"):
+                        self.assertNotIn(word, e)
 
     def test_popularity_file_is_never_an_artifact_or_asset(self):
         # The file is written in --out of the fetch (the downloads, outside every uploaded folder; the workflow
