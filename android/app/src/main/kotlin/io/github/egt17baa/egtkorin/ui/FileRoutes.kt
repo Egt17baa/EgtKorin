@@ -167,7 +167,11 @@ internal fun PickedResultRoute(
     PickedResultScreen(state, PickedResultActions(vm::move, vm::dismissMessage, back))
 }
 
-/** «Guardar como» of a picked file (spec Plan 5b §5.6): `ACTION_CREATE_DOCUMENT`, so it never overwrites a file. */
+/**
+ * «Guardar como» of a picked file (spec Plan 5b §5.6): `ACTION_CREATE_DOCUMENT`. The picker may still return an
+ * existing document (the user confirms «¿Sobrescribir?»); EgtKorin never writes into one that has content (audit
+ * DNH-M3).
+ */
 val SAVE_AS = ActivityResultContracts.CreateDocument("application/octet-stream")
 
 /** «Analizar archivo»: `ACTION_OPEN_DOCUMENT` with [PICK_TYPES], several documents, read once. */

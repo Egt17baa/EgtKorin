@@ -724,6 +724,13 @@ class LookOracleTest {
      * - **the twin deleted while the unreadable file exists** (`shown_twin_deleted`, `left_after_delete`: the
      *   entries of that name the listing still has), judged from the deletion on;
      * - after a manual full pass (`shown_full`; the pass must not end complete, `full_completed`).
+     *
+     * Director decisions-7 §57.3 H4 (run c9fcf0d, 34 and 35: the shell's cleanup through the mount removed none of the
+     * twin-first folder's 5 entries, and the host's removal as root worked): two runs of this case on the same folder.
+     * `-e [PHASE_ARGUMENT] twin_first`: the twin there first, then the shell's cleanup tried and logged (its stderr and
+     * each step's exit status), and its fields marked (`twin_first_done`). The script then removes the twin-first
+     * folder as root and judges a leftover on what root sees. `-e [PHASE_ARGUMENT] main`: the rest, with the twin-first
+     * fields handed back by the script (`-e [FIRST_ARGUMENT]`).
      */
     @Test
     fun nonutf8() =
@@ -732,27 +739,28 @@ class LookOracleTest {
             call("mkdirs", relative)
             E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
             val debuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-            mark("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable")
+            val phase = args.getString(PHASE_ARGUMENT) ?: PHASE_MAIN
+            mark("rt8 look nonutf8 pid=${android.os.Process.myPid()} debuggable=$debuggable phase=$phase")
             val state = home()
             val shown = ShownLog(state)
             try {
-                // §41.1: the twin-first phase with the FileObserver trigger only, so that no MediaStore recovery lists
-                // the folder before a §40 rule can act; then both triggers again, as the case was asked for.
-                startWatch("file-observer")
-                E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
-                val first = twinFirst(dir, state, shown)
-                // §44.5 H-D (facts run 093ad8b, API 35: an entry of the twin-first phase left behind kept the watch
-                // behind, and «Tiempo real» never came back for the main phase): its folder's removal is checked; a
-                // leftover stops the case here, never a silent start of the main phase.
-                val cleaned = cleanTwinFolder(twinFolder(dir))
-                log("rt8 look nonutf8 twin_first_cleanup $cleaned")
-                if (cleaned != TWIN_CLEAN) {
+                if (phase == PHASE_TWIN_FIRST) {
+                    // §41.1: the twin-first phase with the FileObserver trigger only, so that no MediaStore recovery
+                    // lists the folder before a §40 rule can act.
+                    startWatch("file-observer")
+                    E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
+                    val first = twinFirst(dir, state, shown)
+                    // §44.5 H-D, §57.3 H4: the shell's own try, logged; the script removes the folder as root after
+                    // this run and judges a leftover on what root sees (a leftover never starts the main run).
+                    cleanTwinFolder(twinFolder(dir))
                     mark(
-                        "rt8 look nonutf8 not_run reason=leftover $cleaned twin_first=${first.twin} " +
+                        "rt8 look nonutf8 twin_first_done twin_first=${first.twin} first_triggers=${first.triggers} " +
+                            "shown_before_first=${yesNo(first.before)} shown_twin_first=${yesNo(first.shown)} " +
                             "pid_end=${android.os.Process.myPid()}",
                     )
                     return@case
                 }
+                // The main run: both triggers again, as the case was asked for.
                 startWatch(TRIGGERS_BOTH)
                 E2e.waitUntil("$dir watched", STEP_TIMEOUT_MS, POLL_MS) { InotifyProbe.watching(dir) }
                 val before = claimShown(state)
@@ -769,9 +777,7 @@ class LookOracleTest {
                 mark(
                     "rt8 look nonutf8 shell=${said.ifEmpty { "-" }} " +
                         "listed_utf16=${listed.joinToString(",") { utf16(it) }} alive=yes " +
-                        "twin_first=${first.twin} first_triggers=${first.triggers} " +
-                        "grace_first_ms=$NONUTF8_TWIN_FIRST_GRACE_MS shown_before_first=${yesNo(first.before)} " +
-                        "shown_twin_first=${yesNo(first.shown)} " +
+                        "${twinFirstFields()} grace_first_ms=$NONUTF8_TWIN_FIRST_GRACE_MS " +
                         "shown_before=${yesNo(before)} grace_ms=$NONUTF8_GRACE_MS shown_watch=${yesNo(watch)} " +
                         "$twin " +
                         "pid_end=${android.os.Process.myPid()}",
@@ -896,18 +902,30 @@ class LookOracleTest {
         }
     }
 
+    /**
+     * §57.3 H4: the twin-first run's fields as the script hands them to the main run (`-e [FIRST_ARGUMENT]
+     * twin_first=…,first_triggers=…,shown_before_first=…,shown_twin_first=…`), space-separated for the judged line;
+     * anything else is `twin_first=unknown` (never a green: the row requires `twin_first=written`).
+     */
+    private fun twinFirstFields(): String {
+        val said = args.getString(FIRST_ARGUMENT).orEmpty()
+        return if (FIRST_FIELDS.matches(said)) said.replace(',', ' ') else "twin_first=unknown"
+    }
+
     /** §44.5 H-D: the twin-first phase's folder, beside the main phase's [dir] (the script removes both). */
     private fun twinFolder(dir: File): File = File(dir.path + "-tw")
 
     /**
-     * §44.5 H-D: [base] removed whole, and checked. The shell removes the unreadable name, then every entry by its own
-     * bytes (`find -delete`); an entry still listed is removed by its inode (`find -inum`), which reaches a name that
-     * cannot be typed. Answers `left=<entries still there> dir=<yes|no>`; [TWIN_CLEAN] when nothing is left.
+     * §44.5 H-D: [base] removed by the shell, through the mount. The shell removes the unreadable name, then every
+     * entry by its own bytes (`find -delete`); an entry still listed is removed by its inode (`find -inum`), which
+     * reaches a name that cannot be typed. §57.3 H4: everything it said (its stderr, each step's exit status, and
+     * `left=<entries still there> dir=<yes|no>`) is logged on one line; it judges nothing (the script removes the
+     * folder as root and judges what is left on what root sees).
      */
-    private fun cleanTwinFolder(base: File): String =
-        shellScript(
-            TWIN_CLEANUP.replace("@D@", base.path).replace("@N@", NONUTF8_NAME),
-        ).trim().lines().lastOrNull { it.startsWith("left=") } ?: "left=unknown dir=unknown"
+    private fun cleanTwinFolder(base: File) {
+        val said = shellScript(TWIN_CLEANUP.replace("@D@", base.path).replace("@N@", NONUTF8_NAME))
+        log("rt8 look nonutf8 twin_first_cleanup by=shell ${said.trim().lines().joinToString(" | ")}")
+    }
 
     /** Whether «Tiempo real» ([RealtimeMatrixTest.Claim]) was shown in any emission of [state] since the last ask. */
     private class ShownLog(
@@ -1217,7 +1235,9 @@ class LookOracleTest {
 
     /**
      * [relative]'s rows for the host's oracle (`files/look/rows.txt`), with no looker's events; the rows written.
-     * Settles first if the case has not (§38 item 1: rows dumped after a settle).
+     * Settles first if the case has not (§38 item 1: rows dumped after a settle). Director decisions-7 §57.3 H1: how
+     * many rows were written goes to the log and the instrumentation's stream (`rt8 look rows_dumped rows=N`); the
+     * script compares the pulled dump with it (an empty dump is a dump of 0 rows only when N is 0).
      */
     private fun dumpRows(relative: String): List<FileScanResultEntity> {
         if (!settled) settle()
@@ -1229,6 +1249,7 @@ class LookOracleTest {
             },
         )
         File(out, "events.txt").writeText("")
+        mark("rt8 look rows_dumped rows=${rows.size}")
         return rows
     }
 
@@ -1532,25 +1553,36 @@ class LookOracleTest {
             "twin=- shown_twin_after=no shown_twin=no twin_deleted=- left_after_delete=-1 shown_twin_deleted=no " +
                 "full_completed=- shown_full=no"
 
-        /** §44.5 H-D: [cleanTwinFolder]'s answer when the twin-first folder is gone. */
-        const val TWIN_CLEAN = "left=0 dir=no"
+        /** §57.3 H4: which run of [nonutf8] this is (`twin_first` or `main`, the default). */
+        const val PHASE_ARGUMENT = "e2eLookPhase"
+        const val PHASE_TWIN_FIRST = "twin_first"
+        const val PHASE_MAIN = "main"
+
+        /** §57.3 H4: the twin-first run's fields, handed to the main run by the script ([twinFirstFields]). */
+        const val FIRST_ARGUMENT = "e2eLookFirst"
+        val FIRST_FIELDS = Regex("[a-z_]+=[A-Za-z0-9_-]+(,[a-z_]+=[A-Za-z0-9_-]+)*")
 
         /**
-         * §44.5 H-D: the twin-first folder's removal (`@D@`: the folder, `@N@`: [NONUTF8_NAME]); the last line says
-         * what is left. By inode: `ls -i` lists every entry's inode, and `find -inum` deletes the entry by the bytes it
-         * reads.
+         * §44.5 H-D: the twin-first folder's removal through the mount (`@D@`: the folder, `@N@`: [NONUTF8_NAME]); the
+         * last line says what is left. By inode: `ls -i` lists every entry's inode, and `find -inum` deletes the entry
+         * by the bytes it reads. §57.3 H4: stderr kept (into the answer) and each step's exit status said.
          */
         val TWIN_CLEANUP =
             """
+            exec 2>&1
             set -- "@D@"
             rm -f "$1/tw/@N@" "$1/stage/deep/@N@"
-            find "$1" -depth -mindepth 1 -delete 2>/dev/null
-            ls -aRi "$1" 2>/dev/null \
+            echo "status rm=$?"
+            find "$1" -depth -mindepth 1 -delete
+            echo "status find=$?"
+            ls -aRi "$1" \
               | awk -v d="$1" '$1 ~ /^[0-9]+$/ && $2 != "." && $2 != ".." {
                   print "find \"" d "\" -mindepth 1 -inum " $1 " -delete" }' \
-              | sh 2>/dev/null
-            rmdir "$1/tw" "$1/stage/deep" "$1/stage" "$1" 2>/dev/null
-            echo "left=$(find "$1" -mindepth 1 2>/dev/null | wc -l | tr -d ' ') dir=$([ -e "$1" ] && echo yes || echo no)"
+              | sh
+            echo "status inum=$?"
+            rmdir "$1/tw" "$1/stage/deep" "$1/stage" "$1"
+            echo "status rmdir=$?"
+            echo "left=$(find "$1" -mindepth 1 | wc -l | tr -d ' ') dir=$([ -e "$1" ] && echo yes || echo no)"
             """.trimIndent()
 
         /** The file whose name is not UTF-8, as the shell writes it (bytes 0xFF 0xFE). */

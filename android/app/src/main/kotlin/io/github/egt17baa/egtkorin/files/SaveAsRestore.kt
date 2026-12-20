@@ -6,6 +6,9 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.github.egt17baa.egtkorin.data.QuarantineEntity
 import io.github.egt17baa.egtkorin.data.QuarantineState
 import io.github.egt17baa.egtkorin.safeLog
@@ -71,13 +74,22 @@ class AndroidSaveAsDocuments(
 /**
  * The «Guardar como» restore of a picked file (spec Plan 5b §5.6), around `Quarantine.restoreTo` (Task 15 M-a):
  *
- * - Before the first byte is written, the document is recorded in a journal (`<journal>/<id>`: its URI, then the
- *   name, synced), so a process that dies while writing never leaves a half-written document looking like a restored
- *   file: [settle] (the first call of a process, and before every restore or delete of the quarantine screen) deletes
- *   the document of every entry whose row is still `HELD` (the restore never committed) and keeps the one of a row
- *   that committed (`DELETING`, or gone). A document it cannot delete is reported ([SaveAsOutcome.leftBehind]).
- * - A restore that returns [RestoreResult.Kept] or [RestoreResult.NeedsSaveAs] deletes its document (reported if it
- *   cannot); [RestoreResult.Restored] and an exception never touch it (the contract of `restoreTo`).
+ * - The picker may return a document that already exists (DocumentsUI's «¿Sobrescribir?»; audit DNH-M3). EgtKorin
+ *   never writes into a document that has content or whose size is unknown (`restoreTo` keeps the file:
+ *   [RestoreResult.Kept.DOCUMENT_NOT_EMPTY]), and never deletes a document this restore did not write into.
+ * - Before the restore starts, the document is recorded in a journal (`<journal>/<id>`: its URI, then the name).
+ *   Right before it is opened for writing the entry is marked [OPENING], and once it is open (a `"wt"` open has
+ *   truncated it: that counts as writing) it is marked [WRITTEN], before its first byte. Every journal write is
+ *   synced, renamed into place, and its folder synced, so the mark survives a power cut. So a process that dies
+ *   while writing never leaves a half-written document looking like a restored file: [settle] (the first call of a
+ *   process, and before every restore or delete of the quarantine screen) deletes the document of every entry marked
+ *   [WRITTEN] whose row is still `HELD` (the restore never committed), keeps the one of a row that committed
+ *   (`DELETING`, or gone), and never touches one that is not marked [WRITTEN] (its open may have failed: it was
+ *   never written into). A document it cannot delete is reported ([SaveAsOutcome.leftBehind]).
+ * - A restore whose document was open for writing and that returns [RestoreResult.Kept] or
+ *   [RestoreResult.NeedsSaveAs] deletes it (reported if it cannot); one whose document was never open for writing
+ *   leaves it as it was, even when the open failed; [RestoreResult.Restored] and an exception never touch it (the
+ *   contract of `restoreTo`).
  *
  * [row] reads a quarantine row (`Quarantine.row`), [restoreTo] is `Quarantine.restoreTo`.
  */
@@ -85,12 +97,14 @@ class AndroidSaveAsDocuments(
 class SaveAsRestore(
     private val journal: File,
     private val row: suspend (String) -> QuarantineEntity?,
-    private val restoreTo: suspend (String, Uri) -> RestoreResult,
+    private val restoreTo: suspend (String, Uri, DocumentWrite) -> RestoreResult,
     private val documents: SaveAsDocuments,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The document's provider is another app's: its calls run here, with a deadline (review of Task 24, I1). */
     private val calls: BoundedCalls = BoundedCalls(CALL_THREADS, "egtkorin-save-as-documents"),
     private val callBudgetMs: Long = CALL_BUDGET_MS,
+    /** Syncs the journal's folder after a rename (audit review B-7, M-5: a power cut must not undo a mark). */
+    private val syncFolder: (File) -> Unit = ::syncJournalFolder,
 ) {
     private val lock = Mutex()
     private var settledOnce = false
@@ -104,35 +118,38 @@ class SaveAsRestore(
         guarded {
             val left = settleLocked().toMutableList()
             if (!SAFE_ID.matches(id)) {
-                // Never a path: the id names a journal entry. Not a quarantine id, so nothing is restored.
-                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
+                // Never a path: the id names a journal entry. Not a quarantine id, so nothing is restored, and the
+                // document, never written, stays as it was.
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.NOT_HELD), null, left)
             }
             val entry = File(journal, id)
+            val recordedName = nameOf(document).orEmpty()
             val recorded =
                 try {
-                    record(entry, document, nameOf(document).orEmpty())
+                    record(entry, document, recordedName)
                     true
                 } catch (e: IOException) {
                     safeLog("save as: journal not written", e)
                     false
                 }
             if (!recorded) {
-                // Nothing is written that a dead process could leave unrecorded; the empty document goes now.
-                if (!deleteDocument(document)) left += nameOf(document).orEmpty()
+                // Nothing is written that a dead process could leave unrecorded; the document stays as it was.
                 return@guarded SaveAsOutcome(RestoreResult.Kept(RestoreResult.Kept.OTHER), null, left)
             }
+            val writing = Writing { mark -> record(entry, document, recordedName, mark) }
             val result =
                 try {
-                    restoreTo(id, document)
+                    restoreTo(id, document, writing)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Left recorded: the next settle decides from the row, as after a dead process.
                     safeLog("save as: restore failed", e)
+                    writing.end()
                     settledOnce = false
                     return@guarded SaveAsOutcome(null, null, left)
                 }
+            val wrote = writing.end()
             val name = nameOf(document)
             when (result) {
                 is RestoreResult.Restored -> {
@@ -140,8 +157,9 @@ class SaveAsRestore(
                 }
 
                 is RestoreResult.Kept, RestoreResult.NeedsSaveAs -> {
-                    // Not the restored file, whatever it holds: it goes (or the user is told it is there).
-                    if (!deleteDocument(document)) left += name.orEmpty()
+                    // Written into, it is not the restored file, whatever it holds: it goes (or the user is told it is
+                    // there). Never written into, it is as it was: it stays (audit DNH-M3).
+                    if (wrote && !deleteDocument(document)) left += name.orEmpty()
                     forget(entry)
                 }
             }
@@ -183,7 +201,7 @@ class SaveAsRestore(
             forget(entry)
             return true
         }
-        val (document, name) = parsed
+        val (document, name, mark) = parsed
         return when (row(entry.name)?.state) {
             // Committed: the document read back whole; it is the restored file.
             null, QuarantineState.DELETING -> {
@@ -191,9 +209,10 @@ class SaveAsRestore(
                 true
             }
 
-            // Never committed: whatever is in the document is not the restored file.
+            // Never committed: whatever this restore wrote into the document is not the restored file. A document it
+            // never wrote into is as it was, and stays.
             QuarantineState.HELD -> {
-                if (!deleteDocument(document)) left += name
+                if (mark == WRITTEN && !deleteDocument(document)) left += name
                 forget(entry)
                 true
             }
@@ -210,27 +229,32 @@ class SaveAsRestore(
         entry: File,
         document: Uri,
         name: String,
+        mark: String? = null,
     ) {
         if (!journal.isDirectory && !journal.mkdirs()) throw IOException("no journal folder")
         val temp = File(journal, entry.name + TEMP)
+        val text = (if (mark != null) mark + "\n" else "") + document.toString() + "\n" + name
         FileOutputStream(temp).use { out ->
-            out.write((document.toString() + "\n" + name).toByteArray(Charsets.UTF_8))
+            out.write(text.toByteArray(Charsets.UTF_8))
             out.fd.sync()
         }
         if (!temp.renameTo(entry)) {
             temp.delete()
             throw IOException("journal entry not renamed")
         }
+        syncFolder(journal)
     }
 
     /**
-     * An entry's document and name; null for a temp entry (cut before its rename: its text may be cut too, and nothing
-     * was written to the document yet, which the user created empty) or one without a URI.
+     * An entry's document, name and mark ([OPENING], [WRITTEN] or null); null for a temp entry (cut before its
+     * rename: its text may be cut too, and the entry it replaces says what was written) or one without a URI.
      */
-    private fun read(entry: File): Pair<Uri, String>? {
-        val text = if (entry.name.endsWith(TEMP)) "" else entry.readText(Charsets.UTF_8)
+    private fun read(entry: File): Triple<Uri, String, String?>? {
+        val all = if (entry.name.endsWith(TEMP)) "" else entry.readText(Charsets.UTF_8)
+        val mark = MARKS.firstOrNull { all.startsWith(it + "\n") }
+        val text = if (mark != null) all.substringAfter('\n') else all
         val uri = text.substringBefore('\n')
-        return if (uri.isEmpty()) null else Uri.parse(uri) to text.substringAfter('\n', "")
+        return if (uri.isEmpty()) null else Triple(Uri.parse(uri), text.substringAfter('\n', ""), mark)
     }
 
     private fun forget(entry: File) {
@@ -267,10 +291,63 @@ class SaveAsRestore(
             null
         }
 
+    /**
+     * Whether this restore's document was open for writing (`restoreTo`'s [DocumentWrite], on the provider call's
+     * thread). [opening] marks the journal entry [OPENING]; [opened] marks it [WRITTEN] and only then counts it as
+     * written. Both refuse once [end] has run: a write abandoned past its deadline can never start after the restore
+     * has decided what to do with the document.
+     */
+    private class Writing(
+        private val mark: (String) -> Unit,
+    ) : DocumentWrite {
+        private var wrote = false
+        private var ended = false
+
+        @Synchronized
+        override fun opening() {
+            if (ended) throw IOException("the restore is over")
+            mark(OPENING)
+        }
+
+        @Synchronized
+        override fun opened() {
+            if (ended) throw IOException("the restore is over")
+            mark(WRITTEN)
+            wrote = true
+        }
+
+        /** Ends it: true if [opened] marked the document written. */
+        @Synchronized
+        fun end(): Boolean {
+            ended = true
+            return wrote
+        }
+    }
+
     private companion object {
+        /** The first line of a journal entry whose document is about to be opened for writing: never deleted. */
+        const val OPENING = "opening"
+
+        /** The first line of a journal entry whose document was open for writing: deleted if never committed. */
+        const val WRITTEN = "written"
+        val MARKS = listOf(OPENING, WRITTEN)
         const val CALL_THREADS = 2
         const val CALL_BUDGET_MS = 30_000L
         const val TEMP = ".tmp"
         val SAFE_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+    }
+}
+
+/** Syncs [dir] so a rename in it survives a power cut; best effort, as `AndroidQuarantineFs`'s folder sync. */
+private fun syncJournalFolder(dir: File) {
+    try {
+        val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+        try {
+            Os.fsync(fd)
+        } finally {
+            Os.close(fd)
+        }
+    } catch (e: ErrnoException) {
+        safeLog("save as: journal folder not synced", e)
     }
 }

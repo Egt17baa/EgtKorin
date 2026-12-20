@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
@@ -131,11 +132,11 @@ fun restoreConfirmation(item: QuarantineItem): Int {
     }
 }
 
-/** Task 15 M-a: a document that is not a restored file and is still there; the user deletes it. */
+/** Task 15 M-a: documents that are not a restored file and are still there, one per restore; the user deletes them. */
 @Composable
 private fun leftBehindText(names: List<String>): String {
     val joined = names.joinToString(", ")
-    return stringResource(R.string.quarantine_save_as_left_behind, joined)
+    return pluralStringResource(R.plurals.quarantine_save_as_left_behind, names.size, names.size, joined)
 }
 
 @Composable

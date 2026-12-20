@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -71,14 +72,27 @@ interface QuarantineFs {
     fun hash(f: File): String?
 
     /**
+     * The size in bytes the provider gives for the «Guardar como» document [uri] (`OpenableColumns.SIZE`); null if it
+     * gives none or cannot be asked. Called before [writeDocument], which is never called unless this is 0 (audit
+     * DNH-M3: the picker may return an existing document). As [writeDocument].
+     */
+    fun documentSize(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Long?
+
+    /**
      * Writes [from] into the «Guardar como» document [uri] (truncating it), syncs it and closes it, failing if any of
-     * that fails: a provider may commit only on close. Another app's provider: only ever called through
-     * [BoundedCalls], outside the quarantine's lock, with [signal] cancelled past its deadline.
+     * that fails: a provider may commit only on close. Only for a document [documentSize] gave as empty. [opened]
+     * runs once the document is open for writing, before its first byte; if it throws, nothing is written. Another
+     * app's provider: only ever called through [BoundedCalls], outside the quarantine's lock, with [signal] cancelled
+     * past its deadline.
      */
     fun writeDocument(
         uri: Uri,
         from: File,
         signal: CancellationSignal,
+        opened: () -> Unit,
     )
 
     /** The SHA-256 of the document [uri] read back through its provider; null if it cannot be read. As above. */
@@ -86,6 +100,28 @@ interface QuarantineFs {
         uri: Uri,
         signal: CancellationSignal,
     ): String?
+}
+
+/**
+ * What a «Guardar como» restore is told about the write into its document (audit DNH-M3, Rule 1: only a document the
+ * restore wrote into may be deleted), on the provider call's thread. Either may throw: then nothing is written.
+ */
+interface DocumentWrite {
+    /** Right before the document is opened for writing. */
+    fun opening()
+
+    /** Right after the document was opened for writing (a `"wt"` open has truncated it), before its first byte. */
+    fun opened()
+
+    companion object {
+        /** Told nothing. */
+        val NONE: DocumentWrite =
+            object : DocumentWrite {
+                override fun opening() = Unit
+
+                override fun opened() = Unit
+            }
+    }
 }
 
 /** Why a [QuarantineFs] operation failed, as far as it matters to the user (spec Plan 5b §5.6, §5.12). */
@@ -149,14 +185,31 @@ class AndroidQuarantineFs(
 
     override fun hash(f: File): String? = sha256Of(f)
 
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything; then the size is unknown.
+    override fun documentSize(
+        uri: Uri,
+        signal: CancellationSignal,
+    ): Long? =
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null, signal)?.use { c ->
+                val i = c.getColumnIndex(OpenableColumns.SIZE)
+                if (i >= 0 && c.moveToFirst() && !c.isNull(i)) c.getLong(i) else null
+            }
+        } catch (e: Exception) {
+            safeLog("quarantine: document size unreadable", e)
+            null
+        }
+
     override fun writeDocument(
         uri: Uri,
         from: File,
         signal: CancellationSignal,
+        opened: () -> Unit,
     ) = guarded("save") {
         val pfd = openForSave(uri, signal) ?: throw QuarantineFsException(FsFailure.OTHER, "document not opened")
         // Closing the descriptor commits the document; a failure there throws and the copy stays held.
         pfd.use { p ->
+            opened()
             // Not closed: it does not own the descriptor on Android, and `use` above closes it.
             val out = FileOutputStream(p.fileDescriptor)
             FileInputStream(from).use { it.copyTo(out) }
@@ -173,8 +226,8 @@ class AndroidQuarantineFs(
     /**
      * Opens the «Guardar como» document for writing: `"wt"` (truncate), or `"w"` where the provider does not support
      * `"wt"` (Task 15 M-c; it refuses with `IllegalArgumentException`, `UnsupportedOperationException` or
-     * `FileNotFoundException`). The document was just created empty, and [hashDocument] reads it back whole, so a
-     * provider that does not truncate on `"w"` cannot leave a document taken for the file.
+     * `FileNotFoundException`). The document was given as empty ([documentSize]), and [hashDocument] reads it back
+     * whole, so a provider that does not truncate on `"w"` cannot leave a document taken for the file.
      */
     private fun openForSave(
         uri: Uri,

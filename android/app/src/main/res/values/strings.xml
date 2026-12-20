@@ -517,7 +517,11 @@
     <string name="quarantine_kept_hash_mismatch">Not restored: the stored copy no longer matches. The file stays in the quarantine.</string>
     <string name="quarantine_kept_not_held">Not restored: this file is no longer in the quarantine.</string>
     <string name="quarantine_kept_other">Not restored. The file stays in the quarantine. Try again.</string>
-    <string name="quarantine_save_as_left_behind">A restore did not finish, and the incomplete file it left could not be deleted: %1$s. It is not your restored file: delete it from the folder where you saved it.</string>
+    <string name="quarantine_kept_document_not_empty">Not restored: the document you chose already has content, or EgtKorin could not check that it is empty. EgtKorin has not written to it. The file stays in the quarantine. To restore it, choose a new name; if this happens again, choose another location, such as a folder on the phone.</string>
+    <plurals name="quarantine_save_as_left_behind">
+        <item quantity="one">A restore did not finish and the file is still in the quarantine. An incomplete copy that EgtKorin could not delete was left in the folder you chose: %2$s. Do not open it: delete it from that folder.</item>
+        <item quantity="other">%1$d restores did not finish and those files are still in the quarantine. Incomplete copies that EgtKorin could not delete were left in the folders you chose: %2$s. Do not open them: delete them from those folders.</item>
+    </plurals>
     <!-- Sistema y ajustes (tareas 25 y 26). -->
     <string name="system_screen_not_found">The settings screen that is needed was not found on this phone. Nothing was opened.</string>
     <string name="system_screen_refused">Android did not allow the settings screen to open. Nothing was opened.</string>

@@ -46,13 +46,18 @@ tienda instaló cada app. Esa comprobación tiene límites:
 
 ## Privacidad
 
-EgtKorin analiza en tu móvil y no envía nada: ningún archivo, nombre, ruta, hash ni resultado sale de él. Solo se
-conecta a internet para descargar sus listas. El antimalware de archivos llega apagado. Si lo activas, pide el
-permiso de Android «Acceso a todos los archivos» y lo usa solo para leer tus archivos, para mover a su cuarentena un
-archivo que coincida con la lista de malware conocido (o uno con riesgo, si tú se lo pides) y para devolver a su
-carpeta lo que restaures. Guarda en el móvil la ruta, el SHA-256 y el resultado de cada archivo que revisa; esos
-datos no entran en las copias de seguridad de Android y se borran al desinstalar EgtKorin. Puedes retirar el permiso
-cuando quieras en los ajustes de Android.
+EgtKorin analiza en tu móvil y su titular no recibe ningún dato tuyo: la app no envía fuera del móvil ningún
+archivo, nombre, ruta, hash, resultado ni lista de apps. Solo se conecta a internet para dos cosas: descargar sus
+listas desde GitHub y, si activas el filtro de webs, reenviar las consultas DNS que no bloquea al DNS de salida que
+elijas en Ajustes. Si no lo cambias, es Quad9. También usa Quad9 si eliges el de tu operador y tu red no ofrece uno
+que funcione, y te lo avisa en Ajustes. Esas consultas salen sin cifrar. El antimalware de archivos llega apagado.
+Si lo activas, pide el permiso de Android «Acceso a todos los archivos» y lo usa solo para leer tus archivos; para
+mover a su cuarentena un archivo que coincida con la lista de malware conocido (o uno con riesgo, si tú se lo
+pides); y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. De cada archivo que revisa
+guarda en el móvil la ruta, el SHA-256 y el resultado, y también el tamaño, las fechas y los identificadores del
+sistema de archivos, que usa para saber si ha cambiado. Si el archivo contiene otros (por ejemplo, un ZIP), guarda
+también el SHA-256 de cada uno. Esos datos y la cuarentena no entran en las copias de seguridad de Android y se
+borran al desinstalar EgtKorin. Puedes retirar el permiso cuando quieras en los ajustes de Android.
 
 ## Proyecto sin ánimo de lucro / Non-profit project
 

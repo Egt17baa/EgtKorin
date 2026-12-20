@@ -2117,30 +2117,45 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
     merecería (`NOT_MOVED` para una coincidencia, `RISK` para un riesgo: no se publica nada) [S10]; se borran `.q` y
     la fila. Motivos de `Kept`: `folder_unavailable`, `no_permission`, `names_exhausted`, `hash_mismatch` y
-    `not_held` (la fila ya no está retenida) y `other` (causa desconocida).
+    `not_held` (la fila ya no está retenida), `document_not_empty` (solo «Guardar como»: el documento elegido ya tiene
+    contenido o no se sabe su tamaño) y `other` (causa desconocida).
   - **Sin estados a medias en el proceso vivo**: cada operación corre en `NonCancellable` (quien llama puede irse,
     la operación termina), y una excepción que no es de E/S (un fallo de Room, un error) se resuelve en el momento con
     las reglas del arranque antes de devolver un resultado o relanzarla. Tras confirmarse (fila `DELETING`), una restauración nunca acaba en excepción: lo que
     queda se reintenta una vez y, si vuelve a fallar, lo termina el arranque siguiente; el resultado es `Restored`.
-    Quien llama a `restoreTo` borra el documento creado **solo** ante un `Kept` o `NeedsSaveAs` devuelto, nunca ante
-    una excepción.
+    Quien llama a `restoreTo` borra el documento **solo** si se llegó a abrir para escribir (`DocumentWrite.opened`) y
+    `restoreTo` devolvió un `Kept` o `NeedsSaveAs`; nunca ante una excepción.
   - **«Guardar como»** (tarea 24; `files/SaveAsRestore`, `AppGraph.saveAsRestore`): el «Restaurar» confirmado de un
     archivo elegido abre `ACTION_CREATE_DOCUMENT` con el nombre del proveedor (sin caracteres de control ni de
-    dirección, entero). Antes de escribir, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI
-    y nombre, sincronizado y renombrado). La primera llamada del proceso (y la pantalla de la cuarentena al abrirse y
-    antes de cada borrado) lo repasa: fila aún `HELD` ⇒ la restauración no se confirmó y el documento, a medias o
-    no, se borra; fila `DELETING` o ya sin fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). Un documento
-    que no es el restaurado y no se puede borrar se le dice al usuario por su nombre
-    (`quarantine_save_as_left_behind`). El documento se abre con `"wt"` y, si el proveedor no lo admite
-    (`IllegalArgumentException`, `UnsupportedOperationException` o `FileNotFoundException`), con `"w"` (M-c): es
-    nuevo y vacío, y se vuelve a leer entero antes de dar nada por restaurado.
+    dirección, entero). **El selector puede devolver un documento que ya existe** (en DocumentsUI el usuario toca un
+    archivo y confirma «¿Sobrescribir?»; auditoría DNH-M3, B-7). Por eso, antes de abrirlo para escribir se consulta
+    su tamaño (`OpenableColumns.SIZE`): si es mayor que 0 o no se puede saber, no se abre, el archivo sigue en la
+    cuarentena y se dice (`Kept(document_not_empty)`, `quarantine_kept_document_not_empty`); el documento queda tal
+    cual. Antes de empezar, el documento se apunta en un diario (`noBackupFilesDir/saveas/<id>`: URI y nombre).
+    Justo antes de abrirlo para escribir, la entrada se marca `opening`, y en cuanto está abierto (un `"wt"` ya lo ha
+    truncado: cuenta como escribir), `written`, antes del primer byte. Cada escritura del diario se sincroniza, se
+    renombra y se sincroniza la carpeta, para que la marca sobreviva a un corte de corriente. La primera llamada del
+    proceso (y la pantalla de la cuarentena al abrirse y antes de cada borrado) lo repasa: fila aún `HELD` y entrada
+    `written` ⇒ la restauración no se confirmó y lo que EgtKorin escribió se borra; fila `HELD` sin `written`
+    (también `opening`: la apertura pudo fallar) ⇒ EgtKorin no escribió en él y se deja; fila `DELETING` o ya sin
+    fila ⇒ es el archivo restaurado y se deja (Tarea 15 M-a). En el proceso vivo vale lo mismo: solo se borra un
+    documento que esta restauración llegó a abrir para escribir. Así, una restauración que para sin escribir (id no
+    válido, diario no escrito, `not_held`, `hash_mismatch`, `document_not_empty`, apertura fallida) puede dejar en la
+    carpeta elegida el documento vacío que creó el selector: no se puede distinguir de un documento vacío del
+    usuario, y no se borra. Un documento escrito que no es el restaurado y no se puede borrar se le dice al usuario
+    por su nombre (`quarantine_save_as_left_behind`, en plural por restauraciones). El documento se abre con `"wt"`
+    y, si el proveedor no lo admite (`IllegalArgumentException`, `UnsupportedOperationException` o
+    `FileNotFoundException`), con `"w"` (M-c): su tamaño era 0, y se vuelve a leer entero antes de dar nada por
+    restaurado. Queda una ventana mínima entre la consulta del tamaño y la apertura (riesgo residual: SAF no ofrece
+    «abrir si está vacío»).
     **Nunca bajo el cerrojo de la cuarentena** (revisión de la tarea 24, I1: el proveedor del documento es el de
     cualquier app que el selector ofrezca): `restoreTo` (1) bajo el cerrojo comprueba el hash de `.q` y pasa la fila
     a `RESTORING` sin destino (ninguna otra operación la toca entonces, y la recuperación de este mismo proceso la
     salta); (2) sin el cerrojo escribe y relee el documento en hilos propios (`files/BoundedCalls`, como mucho 2, con
     `CancellationSignal` y 300 s; pasado el plazo se abandona ⇒ `Kept(other)`, nunca `Restored`); (3) bajo el cerrojo
     otra vez confirma (`DELETING`) solo si se releyó entero, y si no vuelve a `HELD`. Si el proceso muere en (2), el
-    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias.
+    arranque devuelve la fila `RESTORING` sin destino a `HELD` y el diario borra (o dice) el documento a medias si
+    estaba marcado `written`; si no, lo deja.
     El borrado y el nombre del documento que hace `SaveAsRestore` van también por hilos propios con 30 s: un
     proveedor que no contesta se dice (`quarantine_save_as_left_behind`), no se espera.
   - **Borrar** (solo tras la confirmación): `DELETING` ⇒ `.q` ⇒ fila.
@@ -2299,6 +2314,7 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     vez por pasada, §30.3); y en los primeros instantes de una carpeta nueva (§38, RT-L6). Para el titular, dicho por
     su efecto: **en esos casos, una descarga o una copia que otra app crea y tarda más de 3 s en empezar a escribir
     puede quedarse vacía para todas las apps hasta reiniciar el móvil.** El mecanismo no está probado (R-106).
+    Son los límites declarados 2, 3, 8, 9 y 10 y la línea M-2 («Límites declarados del Plan 5b», más abajo).
     Una lectura de 0 bytes nunca es un resultado (decisiones del director 7 §42.1, P-1). A través del montaje EgtKorin
     no distingue un archivo vacío de uno que Android entrega vacío aunque tenga contenido, y lo que la vigilancia oyó
     (`LookGate`) vive solo en memoria: un proceso nuevo no ha oído nada. Por eso hay un suelo que no depende de lo
@@ -2330,23 +2346,33 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     un listado que pruebe que el nombre ya no está; un `DELETE` oído no quita ninguna fila por sí solo. Lo que queda
     (§43.5): un archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial,
     hasta que tenga contenido, se borre o el teléfono se reinicie.
-    Límite declarado (§43.2, caso 3): «antes de este arranque» se mide con el reloj de pared (`BootTime`: la hora
-    de ahora menos el tiempo desde el arranque, `elapsedRealtime`); no se guarda ningún identificador del arranque.
+    **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; lista completa en
+    «Límites declarados del Plan 5b», más abajo): «antes de este arranque» se mide con el reloj de pared (`BootTime`:
+    la hora de ahora menos el tiempo desde el arranque, `elapsedRealtime`); no se guarda ningún identificador del
+    arranque.
     Si el reloj se adelanta después de guardar una fila (un móvil que arranca con la hora mal y la corrige por red
     minutos después, o un usuario que adelanta la hora), una fila de este arranque parece anterior a él y, si no
     trae mala noticia, cede a la fila neutra en la siguiente lectura vacía: se pierde una alarma («No se pudo
     analizar» pasa a «Leído vacío»), nunca se da un positivo. Si el reloj se atrasa, la fila se queda más tiempo.
+    Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición;
+    el Plan 6 puede guardar un número de arranque que no dependa del reloj, si el titular lo quiere.
     Una fila final que una lectura inestable de los mismos bytes conserva (`FileScanRules.keptFinal`) lleva la hora
     de esa lectura, no la de su análisis.
-    Límite declarado: un archivo que Android entrega vacío teniendo contenido, y del que EgtKorin no oyó
-    la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando Android lo entrega
-    entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis completo en las demás).
-    **Límite declarado (R-116):** si Android cierra EgtKorin, nada vigila Descargas hasta que Android vuelve a arrancar
+    **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido** (§42.1; registro R-101):
+    un archivo que Android entrega vacío teniendo contenido (por el fallo de R-106, lo cause la app que sea), y del
+    que EgtKorin no oyó la escritura, se muestra como «leído vacío», no como limpio, y no avisa; se analiza cuando
+    Android lo entrega entero (la siguiente revisión de 15 min en las carpetas vigiladas, el siguiente análisis
+    completo en las demás). Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la
+    documentación). Sin condición; el Plan 6 decide si EgtKorin lee esos archivos por MediaStore.
+    **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B):
+    si Android cierra EgtKorin, nada vigila Descargas hasta que Android vuelve a arrancar
     el servicio de vigilancia. Suele tardar segundos (en la CI, 1 s; 11 s en Android 14), pero Android puede
     retrasarlo más. Mientras tanto, la notificación «Revisando los archivos nuevos de Descargas» puede seguir a la
     vista. Lo que llegue en ese intervalo se analiza cuando vuelve la vigilancia o en la revisión de cada 15 minutos.
     En la CI hubo una vez (API 35) en que el servicio no volvió en 180 s. No se ha reproducido y se desconoce la causa.
-    (Adenda F4 del abogado, M-6.)
+    (Adenda F4 del abogado, M-6.) Aceptado por el titular el 2026-12-19 («Aceptar», sabiendo que es una excepción a
+    su regla: la notificación de la vigilancia sigue a la vista sin nadie vigilando), para la V1 (queda escrito en la
+    documentación). Condición: D1, que el servicio vuelva en segundos en el móvil del titular.
     Respaldo propio (decisiones del director 7 §11): mientras corre su servicio, la vigilancia recorre sus carpetas
     cada 15 min por sí misma (`FileWatchHost`), y «completa» exige además un recorrido limpio empezado hace como mucho
     30 min por el reloj monótono (`elapsedRealtime`); si no, no es «Tiempo real» y se aplica el límite de 45 min de la
@@ -2463,6 +2489,174 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   `FileAnalyzerServiceTest` (el servicio con un motor falso y el vigilante con reloj y matador inyectados) corren en
   Robolectric; la muerte real por desenlazar, el vigilante en un proceso de verdad y los ganchos son de la tarea 7. Las
   pruebas JVM abren `java.io` a Robolectric (`--add-opens`), que lo necesita para `ParcelFileDescriptor`.
+
+### Límites declarados del Plan 5b (aceptados por el titular el 2026-12-19)
+
+Los 24 límites que el titular aceptó al cierre del Plan 5b (decisiones del director 7 §52.1 y §55.4), cada uno como
+«Límite declarado». Solo están en español y con redacción técnica: la versión en inglés y el texto para el usuario
+son de la V1: el abogado ya dio sus textos en el lote legal final (`docs/legal/dictamenes/2026-12-19-lote-legal-final.md` §7) y se aplican en
+la V1. «Registro» es la fila del registro de riesgos del director. Las comprobaciones en un móvil real (D1) siguen
+pendientes: nada de esta lista se ha probado en un móvil. El titular respondió a cuatro preguntas, todas con la
+opción recomendada:
+
+- **Clase B** (1, 7, 14, 15: una palabra buena, «Tiempo real», la notificación de la vigilancia o un «Sin
+  coincidencias» anterior, puede seguir a la vista un tiempo acotado sobre algo que EgtKorin no ha vuelto a mirar):
+  «Aceptar», sabiendo que son excepciones a su regla (invariante 1).
+- **Clase C** (2, 3, 8, 9, 10 y la línea M-2: EgtKorin podría dejar vacío un archivo de otra app al mirarlo en mal
+  momento, R-106): «Aceptar con D1», es decir, valen si las comprobaciones en el móvil del titular (D1) no encuentran
+  ningún archivo atascado.
+- **Solo para el cierre** (6, 18, 19, 21, 22, 23, 24; también el 7, aunque se respondió en la clase B): «Aceptar para
+  el cierre»; cada uno se arregla, o se mide como seguro, antes de la V1.
+- **El resto** (4, 5, 11, 13, 16, 17, 20): «Aceptar». El 12 se aceptó antes, el mismo día, para el 5b; cuenta como
+  aceptado solo para el cierre hasta que el titular lo confirme para la V1 (decisiones 7 §56.5).
+
+Dos clases de aceptación: **para la V1 (queda escrito en la documentación)**, la V1 sale con el límite escrito; **solo
+para el cierre del 5b (se arregla o se mide como seguro antes de la V1)**, el 5b se cierra con él abierto. Puertas
+que siguen: R-119 y R-120 (límites 21 y 22) antes de D1; todos los de solo cierre, antes del PR de V1. Ningún límite
+de esta lista produce un «Sin coincidencias» nuevo sobre contenido sin leer, pero los de clase B (1, 7, 14 y 15) sí
+dejan a la vista, un tiempo acotado, una palabra buena («Tiempo real», la notificación de la vigilancia o un «Sin
+coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno dice cuánto como mucho.
+
+1. **Límite declarado 1 — Escrituras «por memoria» que el sistema no avisa** (RT-L1; registro R-109; clase B). Una app
+   que escribe por `mmap` en un archivo abierto después de que EgtKorin lo analizara no genera ningún aviso: el
+   cambio se lee en la revisión de 15 min, o en la siguiente pasada completa si el archivo nunca se cerró. Mientras
+   tanto la fila sigue con su resultado anterior (por ejemplo «Sin coincidencias») y la tarjeta en «Tiempo real».
+   Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición.
+2. **Límite declarado 2 — Archivo creado y aún sin escribir: solo lo mira la pasada completa** (RT-L2; registro R-106;
+   clase C). Un archivo recién creado que sigue abierto y vacío no se mira (para no atascarlo, R-106); si la app lo
+   deja así, solo lo mira la pasada completa, una vez por pasada, y esa mirada puede caer en el mal momento y dejarlo
+   vacío para todas las apps. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en
+   la documentación). Condición: D1 no encuentra ningún archivo atascado. El patrón «Guardar como» (R-121) tiene
+   prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada versión, 0 archivos atascados y 0 diferencias de fila de
+   360 archivos, con 120 miradas en la ventana; probado en 34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control
+   8c no dio atascos. En el móvil, D1 (comprobación 12), pendiente.
+3. **Límite declarado 3 — Más de 4 096 nombres «sin confirmar»** (RT-L2b; registro R-106; clase C). Tras un corte de
+   la vigilancia, EgtKorin recuerda como mucho 4 096 archivos abiertos y vacíos; el más antiguo se olvida y se mira
+   una vez antes de tiempo, y esa mirada puede atascarlo (R-106). La tarjeta dice «con retraso» hasta la siguiente
+   revisión. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la
+   documentación). Condición: D1 no encuentra ningún archivo atascado.
+4. **Límite declarado 4 — Archivo vacío que llega con otro nombre** (RT-L3; registro R-101; clase A). Un archivo que
+   llega por un renombrado o un movimiento y se lee vacío queda «No se pudo analizar» (y Archivos en «Análisis
+   parcial») hasta que tenga contenido o se borre, aunque estuviera vacío de verdad. Aceptado por el titular el
+   2026-12-19 («Aceptar»), para la V1 (queda escrito en la documentación). Sin condición; el Plan 6 decide si lo lee
+   por MediaStore.
+5. **Límite declarado 5 — Tras unos 70 000 nombres, avisos falsos hasta reiniciar EgtKorin** (RT-L4; registro R-101;
+   clase A). Pasados unos 70 000 archivos escritos o movidos en una misma sesión del proceso, todo archivo leído
+   vacío que no se vio crear queda «No se pudo analizar» hasta que el proceso se reinicia; una app puede provocarlo a
+   propósito; esa memoria ocupa 2 MiB. Solo malas noticias. Aceptado por el titular el 2026-12-19 («Aceptar»), para
+   la V1 (queda escrito en la documentación). Sin condición; D1 mide a qué distancia está el móvil del titular.
+6. **Límite declarado 6 — Nombres de archivo raros en Android 14 y 15: no se leen** (RT-L5; registro R-108; clase A).
+   Un nombre que no es UTF-8 (que esas versiones dejan crear a cualquier app) no se puede abrir: el archivo no se
+   analiza, Archivos dice «Análisis parcial» y no muestra «Tiempo real» mientras exista. Aceptado por el titular el
+   2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la
+   V1). Puerta: Plan 6, leer esos nombres por sus bytes, con un texto que diga la carpeta, es condición de
+   publicación.
+7. **Límite declarado 7 — Dos nombres «gemelos» en Android 14 y 15: «Tiempo real» hasta 15 min con uno sin leer**
+   (RT-L5; registro R-108; clase B). Una app que crea a propósito dos entradas cuyo nombre el sistema entrega igual
+   puede mantener «Tiempo real» a la vista hasta 15 min (el siguiente listado) con una sin leer; después, «Análisis
+   parcial» (límite 6). Ningún archivo sale como limpio. Aceptado por el titular el 2026-12-19 («Aceptar», en la
+   pregunta de la clase B), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta: la
+   misma de publicación del Plan 6 que el límite 6.
+8. **Límite declarado 8 — Los primeros instantes de una carpeta nueva** (RT-L6, §38.3; registro R-106; clase C). Un
+   archivo creado en una carpeta nueva antes de que empiece su vigilancia, y escrito por primera vez más de 3 s
+   después, se mira una vez vacío y puede atascarse (R-106); el análisis no se pierde, porque la escritura se oye
+   después. Aceptado por el titular el 2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la
+   documentación). Condición: D1 no encuentra ningún archivo atascado.
+9. **Límite declarado 9 — EgtKorin arranca con un archivo abierto y vacío** (§38.3, §43.6; registro R-106; clase C).
+   Lo oído vive solo en memoria: si EgtKorin arranca (o Android lo reinicia) mientras otra app tiene un archivo
+   abierto y vacío, puede mirarlo una vez en el mal momento, como en el límite 8. Aceptado por el titular el
+   2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
+   archivo atascado.
+10. **Límite declarado 10 — Archivo cerrado vacío y escrito después** (§35.1; registro R-106; clase C). Un archivo que
+    se crea, se cierra vacío y se vuelve a abrir más tarde para escribirlo se mira al cerrarse (vacío), y esa mirada
+    puede atascarlo (R-106); se vuelve a leer cuando la app lo escribe y lo cierra. Aceptado por el titular el
+    2026-12-19 («Aceptar con D1»), para la V1 (queda escrito en la documentación). Condición: D1 no encuentra ningún
+    archivo atascado. El «Guardar como» (R-121) tiene prueba en emulador (c9fcf0d, decisiones 7 §57.2): en cada
+    versión, 0 archivos atascados y 0 diferencias de fila de 360 archivos, con 120 miradas en la ventana; probado en
+    34, 35, 36 y 37.0; en 37.2, «no juzgado» porque el control 8c no dio atascos. En el móvil, D1 (comprobación 12),
+    pendiente.
+11. **Límite declarado 11 — «Leído vacío»: Android entrega vacío un archivo con contenido** (§42.1; registro R-101;
+    clase A). Escrito arriba, en la vigilancia (regla A), con su aceptación: para la V1, sin condición.
+12. **Límite declarado 12 — Archivo vaciado después de escribirlo: «parcial»** (§43.5; registro R-101; clase A). Un
+    archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que
+    tenga contenido, se borre o el teléfono se reinicie (descrito arriba, al final de la regla B). Aceptado por el
+    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43) para el 5b: solo para el
+    cierre del 5b, hasta que el titular lo confirme para la V1 (decisiones 7 §56.5; se le pregunta en una línea). Sin
+    otra condición; el Plan 6 (lectura por MediaStore) distingue los dos casos.
+13. **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; clase A). Escrito
+    arriba, tras la regla B, con su aceptación: para la V1, sin condición.
+14. **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B).
+    Escrito arriba, en la vigilancia, con su aceptación: para la V1; condición: D1, que el servicio vuelva en
+    segundos.
+15. **Límite declarado 15 — La cola de avisos del sistema se desborda sin avisar** (registro R-105; clase B). Si la
+    cola de inotify del núcleo se llena (miles de archivos en segundos), los avisos de más se pierden sin que Android
+    lo diga; EgtKorin lo deduce de las ráfagas largas (4 096 eventos seguidos) y repasa, pero puede no notarlo: la
+    tarjeta sigue en «Tiempo real» hasta la revisión de 15 min sobre un archivo que no ha mirado. Aceptado por el
+    titular el 2026-12-19 («Aceptar», sabiendo que es una excepción a su regla), para la V1 (queda escrito en la
+    documentación). Condición cumplida: R-105 tiene su evidencia de cierre (c9fcf0d, decisiones 7 §57.5):
+    `max_queued_events` vale 16 384, leído como root en las cinco versiones (el umbral de 4 096 es una cuarta parte), y
+    la revisión de 15 min corrió tres veces en 46 min de reposo en 34 y 37.2 sin que la tarjeta dijera «atrasada».
+    La app no puede leer ese valor; en el móvil, D1 (comprobación 1), pendiente.
+16. **Límite declarado 16 — Formatos que solo se comparan por su huella** (registro R-14; clase A). `.gz`, `.rar`,
+    `.doc` antiguos y algunos APK solo se comparan por su hash: salen «Análisis parcial» («Este formato solo se
+    compara por su hash»), nunca «Sin coincidencias», y ese motivo, y solo ese, no cambia el estado general. Aceptado
+    por el titular el 2026-12-19 («Aceptar»; confirma la decisión de diseño de decisiones 7 §5.2), para la V1 (queda
+    escrito en la documentación). Sin condición.
+17. **Límite declarado 17 — Ninguna prueba sigue un archivo real de punta a punta hasta la cuarentena** (registro
+    R-95). Límite de las pruebas, no de la app: está probado que un archivo real llega a la cola y se analiza entero,
+    y aparte que una coincidencia va a la cuarentena con su aviso; ninguna prueba hace las dos cosas seguidas (la app
+    real no conoce EICAR sin un cambio de compilación). Aceptado por el titular el 2026-12-19 («Aceptar»), para la V1
+    (queda escrito en la documentación). Sin condición; Plan 6 como pronto.
+18. **Límite declarado 18 — Fuera de Descargas y de mensajería, solo la pasada semanal** (registro R-93). Un archivo
+    nuevo fuera de las carpetas vigiladas (o en una tarjeta SD que vuelve de otro equipo) solo se analiza en la
+    siguiente pasada completa; la pantalla lista las carpetas vigiladas por su ruta. Aceptado por el titular el
+    2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la
+    V1). Puerta: Plan 6, tarea propia antes de la publicación (diseño y batería medida en un móvil).
+19. **Límite declarado 19 — Archivos comprimidos y APK con demasiadas entradas: «Análisis parcial»** (registro R-19;
+    clase A). La respuesta del analizador (256 KiB) cabe unas 2 900 huellas de entradas; si hay más, las que no
+    caben nunca se comparan con la lista (las señaladas y los ejecutables van primero) y el archivo queda «Análisis
+    parcial» para siempre, con la protección de archivos «parcial» (prueba F7: 3 000, 5 000 y 9 000 entradas).
+    Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se
+    mide como seguro antes de la V1). Puerta: Plan 6, antes del PR de V1; D1 cuenta cuántos hay (comprobación 8).
+20. **Límite declarado 20 — Un dato que la ROM del móvil nunca deja leer: nunca «Protección activa»** (D-apps,
+    preocupación 2; decisiones 7 §9.2; registro R-91). Si un dato del sistema que da el nivel de riesgo de una app
+    instalada no se puede leer y las dos puntuaciones (dato ausente y presente) difieren, la app queda «Riesgo sin
+    determinar» y cuenta como no analizada; en una ROM que nunca deja leer ese dato, el escudo nunca llega a
+    «Protección activa». Solo malas noticias. Aceptado por el titular el 2026-12-19 («Aceptar»; la lista que leyó
+    decía «Estás protegido», el texto anterior del escudo: lo aceptado no cambia), para la V1 (queda escrito en la
+    documentación). Sin condición; D1 lo mira (comprobación 14).
+21. **Límite declarado 21 — Cada pasada carga la tabla entera de resultados** (auditoría «no hacer daño» I-1,
+    DNH-I1; registro R-119; coste). Cada pasada carga entera la tabla de resultados (hasta 200 000 filas tras un
+    análisis completo) y la pantalla de inicio la relee entera en cada escritura: CPU y batería; que el proceso
+    principal (con el filtro DNS y la vigilancia) se quede sin memoria cerca de 200 000 filas es una pista del
+    auditor, sin medir. Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el cierre del 5b
+    (se arregla o se mide como seguro antes de la V1). Puerta: primera tarea del Plan 6, arreglado o medido seguro
+    antes de D1 y del PR de V1; EgtKorin no se instala en el móvil del titular antes.
+22. **Límite declarado 22 — Cualquier foto o vídeo nuevo hace repasar las carpetas vigiladas cada 3 s** (auditoría
+    «no hacer daño» I-2, DNH-I2; registro R-120; coste). Cualquier cambio de MediaStore en todo el volumen (cámara,
+    sincronización, restauración de fotos) lanza revisiones de recuperación de las carpetas vigiladas, una cada 3 s
+    como mínimo mientras dure la ráfaga: batería y algo de carga sobre la E/S de las demás apps mientras dura (sin
+    medir); ningún resultado falso. Aceptado por el titular el 2026-12-19
+    («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1).
+    Puerta: primera tarea del Plan 6, arreglado o medido seguro antes de D1 y del PR de V1.
+23. **Límite declarado 23 — Avisos de «Riesgo» por contenido corriente** (auditoría «no hacer daño» M-8; registro
+    R-122; clase A). Lo que señalan las reglas da «Riesgo» y un aviso con sonido también en contenido legítimo
+    frecuente (formularios PDF con JavaScript, documentos de Office con macros, `.xapk` o `.apks`); el aviso ofrece
+    «Mover a cuarentena» (reversible). Aceptado por el titular el 2026-12-19 («Aceptar para el cierre»), solo para el
+    cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta: el Plan 6 decide, antes de la V1, si esos
+    casos avisan en silencio o solo se ven en la pantalla.
+24. **Límite declarado 24 — Archivos de más de 256 MiB: «Análisis parcial»** (registro R-123; clase A). Por encima de
+    256 MiB el motor no lee la estructura y solo compara la huella entera: un archivo así (un vídeo largo) sale
+    «Análisis parcial» y deja la protección de archivos «parcial» mientras esté. Aceptado por el titular el 2026-12-19
+    («Aceptar para el cierre»), solo para el cierre del 5b (se arregla o se mide como seguro antes de la V1). Puerta:
+    Plan 6, con el límite 19, antes del PR de V1; solo se perdonarán los formatos que EgtKorin nunca abre, no un
+    contenedor inflado por encima del tope.
+
+**Línea M-2 de la clase C** (auditoría «no hacer daño» M-2, DNH-M2; registro R-106; sin número propio): cuando la cola
+vuelve a abrir una ruta guardada (un reintento, una comparación con una lista nueva, «Mover a cuarentena» desde un
+aviso) no pregunta antes a la puerta si el archivo acaba de crearse; si otra app lo volvió a crear con el mismo
+nombre, esa apertura puede caer en el mal momento (R-106). Aceptada por el titular el 2026-12-19 («Aceptar con D1»,
+con la clase C), solo para el cierre del 5b (se arregla antes de la V1). Puerta: Plan 6, antes del PR de V1.
 
 ### Pantalla «Licencias» y `NOTICE` en la APK (Plan 5b, tarea 7b)
 

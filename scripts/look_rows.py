@@ -589,7 +589,8 @@ def _media_reads(text):
     rest = last[len("rt8 look stuck_watched "):]
     got, asked = _field("media_reads", last), _field("asked", last)
     if not (asked and asked.isdigit() and int(asked) > 0):
-        return False, "nothing asked, the fact is still owed: " + rest
+        # Director decisions-7 §53.3, §57.3 H3: never red; with nothing asked there is no fact to read.
+        return None, "nothing asked, no fact to read: " + rest
     push = _field("push", last)
     if push is not None and push != "0":
         return False, f"the paths' push failed (push={push}): " + rest
@@ -670,13 +671,15 @@ def _complete_empty(text):
     dumps, found = _field("dumps", last), _field("complete_empty", last)
     if not (dumps and dumps.isdigit() and int(dumps) > 0):
         return False, f"not run: no rows dump counted (dumps={dumps})"
-    # Fix round 1 (review I-3): a dump with no rows (a failed `run-as` pull) is no evidence of 0.
-    rows, empty = _field("rows", last), _field("empty_dumps", last)
+    # Fix round 1 (review I-3): a failed `run-as` pull is no evidence of 0. Director decisions-7 §57.3 H1: the proof
+    # that a pull worked is the number of rows the case logged it dumped; an empty dump is «run» only when that number
+    # is 0 (the EICAR cases, their file quarantined). A dump that differs from its count, or has none, is «not run».
+    rows, unproven = _field("rows", last), _field("unproven_dumps", last)
     if not (rows and rows.isdigit() and int(rows) > 0):
         return False, f"not run: the dumps hold no rows (rows={rows})"
-    if empty != "0":
-        return False, (f"not run: rows dumps with no rows: empty_dumps={empty} "
-                       f"{_field('empty_dumps_all', last) or ''}").rstrip()
+    if unproven != "0":
+        return False, (f"not run: rows dumps not as many rows as their case logged, or no count: "
+                       f"unproven_dumps={unproven or 'none'} {_field('unproven_dumps_all', last) or ''}").rstrip()
     if found != "0":
         return False, (f"COMPLETE rows of size 0 in the dumps: complete_empty={found} rows={_field('rows', last)} "
                        f"{_field('complete_empty_all', last) or ''}")
@@ -729,9 +732,12 @@ def _save_as(text, proven):
 
 def _save_as_detection(text, rest):
     """§53.1, hz fix 2 (NI-1, Nm-3): a row not the lower file's bytes, no file stuck or missing in the listing. The
-    case's own dump must hold rows, and the pass must have settled. Then the case's `modify_read_empty=N` (EgtKorin read
-    a save_as file empty after its MODIFY) tells the class: N > 0, a file stuck during the case whose view healed before
-    the listing, is harm; a known 0, a missed write, is detection; unknown names both."""
+    case's own dump must hold rows, and the pass must have settled. Then the empty reads tell the class. Director
+    decisions-7 §57.3 H5: an empty read inside the window (the reopen's truncation, read as 0 bytes before the file's
+    write; c9fcf0d: 40, 43, 0, 1 and 80 of them, all before the write) is no harm by itself. Only an empty read after
+    the file's write (`modify_read_empty_after_write=N`, N > 0: a file stuck during the case whose view healed before
+    the listing) is harm; a known 0 (or no empty read at all), a missed write, is detection; unknown names both. NI-1
+    stands: a file read empty after its write is never labelled detection, and none of this is ever green."""
     dump = _lines(text, "rt8 look save_as dump_rows=")
     rows = _field("dump_rows", dump[-1]) if dump else None
     if not (rows and rows.isdigit() and int(rows) > 0):
@@ -741,16 +747,20 @@ def _save_as_detection(text, rest):
         return None, why.removeprefix("not judged: ") + ": " + rest
     window = _lines(text, "rt8 look save_as in_window=")
     mre = _field("modify_read_empty", window[-1]) if window else None
-    if mre and mre.isdigit() and int(mre) > 0:
-        return False, (f"PRODUCT red (harm): stuck during the case, healed before the listing (modify_read_empty={mre}; "
-                       f"decisions-7 §53.1), to the director: {rest}")
-    if mre == "0":
+    # No empty read at all: none after a write either.
+    after = "0" if mre == "0" else (_field("modify_read_empty_after_write", window[-1]) if window else None)
+    if after and after.isdigit() and int(after) > 0:
+        return False, (f"PRODUCT red (harm): stuck during the case, healed before the listing (modify_read_empty={mre} "
+                       f"modify_read_empty_after_write={after}: read empty after the file's write; decisions-7 §53.1, "
+                       f"§57.3), to the director: {rest}")
+    if after == "0" and mre and mre.isdigit():
         return False, (f"PRODUCT red (detection): a row that is not a complete analysis of the lower file's bytes, "
-                       f"with no stuck file, after the pass settled (decisions-7 §53.1), to the director: {rest}")
+                       f"with no stuck file, after the pass settled (modify_read_empty={mre}, none after a write: "
+                       f"in-window reads, no harm by themselves; decisions-7 §53.1, §57.3), to the director: {rest}")
     return False, (f"PRODUCT red (harm or detection): a row not the lower file's bytes after the pass settled, and "
-                   f"whether a file was read empty during the case is unknown (modify_read_empty={mre or 'none'}): "
-                   f"harm if it was stuck and healed, detection if the write was missed (decisions-7 §53.1), to the "
-                   f"director: {rest}")
+                   f"whether a file was read empty after its write is unknown (modify_read_empty={mre or 'none'} "
+                   f"modify_read_empty_after_write={after or 'none'}): harm if it was stuck and healed, detection if "
+                   f"the write was missed (decisions-7 §53.1), to the director: {rest}")
 
 
 # Review hz I-2 (H-B, §44.4, §45.5): on these versions the view heals before the oracle lists; where 8c proved the

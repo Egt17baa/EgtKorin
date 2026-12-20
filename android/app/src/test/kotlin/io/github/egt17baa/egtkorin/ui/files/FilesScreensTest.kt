@@ -713,7 +713,7 @@ class FilesScreensTest {
                 leftBehind = listOf("factura.pdf"),
             ),
         )
-        lazy("no se pudo borrar el archivo incompleto que dejó: factura.pdf", substring = true)
+        lazy("quedó una copia incompleta que EgtKorin no pudo borrar: factura.pdf", substring = true)
         assertEquals(0, count("Restaurar", false))
         assertEquals(0, count("Borrar", false))
     }
