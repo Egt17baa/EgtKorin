@@ -295,9 +295,9 @@ object CheckReportParser {
 
 /**
  * The strict reading of the report's JSON for [CheckReportParser], as the engine wrote it (nothing raised yet): null
- * if it does not read (not JSON, over 256 KiB, a
- * key or a type out of its schema). An unknown level is [CheckLevel.UNCHECKED]; an unknown severity, source, QR kind,
- * clean status or note adds [CheckReportParser.REPORT_UNREADABLE] where it is.
+ * if it does not read (not JSON, over 256 KiB, a key or a type out of its schema). An unknown level is
+ * [CheckLevel.UNCHECKED]; an unknown severity, source, QR kind, clean status or note adds
+ * [CheckReportParser.REPORT_UNREADABLE] where it is.
  */
 private object ReportReader {
     /** The engine's report is at most 256 KiB (`MAX_REPORT_BYTES`); a UTF-16 length never exceeds the UTF-8 one. */

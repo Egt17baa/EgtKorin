@@ -116,7 +116,11 @@ class LinkChecker(
     /** Outlives a caller that gave up, so the context it opened is always closed. */
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    /** One context at a time (review of Task 10, M6: the engine allows 4). */
+    /**
+     * One context at a time (review of Task 10, M6: the engine allows 4). A native call that never returns keeps it
+     * held: every later check is then [Refusal.TIMED_OUT] until the process ends. That fails closed (never a result),
+     * and is accepted as it is (review of Task 20, M-a).
+     */
     private val serial = Mutex()
 
     /** Checks [text], at most [MAX_CHECK_TEXT_BYTES] bytes of UTF-8 (more is refused before the engine sees it). */

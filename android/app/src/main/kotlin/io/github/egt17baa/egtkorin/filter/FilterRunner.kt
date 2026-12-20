@@ -127,6 +127,9 @@ class FilterRunner(
      * The lists the engine has loaded: those of the last configuration it took (start or reload), without the ones
      * left out as unusable; null before any. Not the installed generation: between an install and the reload, the
      * engine still blocks with the previous lists, and a block notice names these (review M-10). Read from any thread.
+     * Not cleared by [stopNative] (review of Task 20, M-c): after a stop into pass-through nothing more is blocked, but
+     * an event of the session that ended may still wait in the `EventPump`'s queue, and its notice belongs to these
+     * very lists.
      */
     @Volatile
     var loadedLists: ActiveLists? = null
