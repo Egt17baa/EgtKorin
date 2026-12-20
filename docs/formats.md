@@ -1742,6 +1742,15 @@ Orden obligatorio:
    borra (la fuente adjunta sigue mientras su lista siga en la release); cualquier otro asset de la release
    (incluidos `NOTICE.txt`, `list-licences.json` y `build.out`) se deja intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
+5. **Tipos retenidos** (decisiones-7 §115.1 (b)): justo después del manifiesto y la firma nuevos (paso 3) se
+   borran todos los ficheros de lista de cada tipo que el manifiesto nuevo nombra en `withheld` y sus fuentes
+   adjuntas `source-<kind>-*.tar.gz` (la copia de sus fuentes). Al final se vuelve a listar la release: si
+   sigue descargable un fichero de un tipo retenido, o el manifiesto nuevo nombra un fichero que no está, la
+   ejecución falla (código 1) y los nombra; el comienzo de la siguiente ejecución los nombra también
+   (`start check: …`) y los vuelve a borrar. Las notas dicen «no longer offered for download here» (T-WITHHELD-1)
+   solo de esos tipos. Una retención por sospecha que deja un tipo bajo su suelo no llega aquí: la compilación
+   sale con 2 y la release no se toca; si a la vez una retención por permiso dejaría fuera un tipo, el error
+   añade `permission_hold_waiting` (ese día se resuelve a mano).
 
 Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
 existe un asset del mismo nombre, `uploaded`, del mismo tamaño y con el mismo SHA-256. Las subidas (`uploads.github.com`, `application/octet-stream`) y el resto de llamadas reintentan

@@ -3221,6 +3221,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     }
     let mut hold_lines = hold_lines_head;
     let mut withheld = Vec::new();
+    let mut gutted: Option<String> = None;
+    let mut permission_waits = false;
     for kind in KINDS {
         let held_here: Vec<(&str, &str)> = sources
             .sources
@@ -3280,11 +3282,17 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .iter()
             .any(|(_, r)| hold_class(r) == HoldClass::Suspicion)
         {
-            return Err(BuildError::Safety(format!(
+            // Decisions-7 §115.1: the first such kind fails the build once every kind is seen,
+            // so that a permission hold waiting beside it is said too.
+            gutted.get_or_insert(format!(
                 "suspicious_hold_guts_kind {}: without its held sources the kind has {entries} \
                  entries, under its floor {floor}; nothing is published",
                 kind_name(kind)
-            )));
+            ));
+            permission_waits |= held_here
+                .iter()
+                .any(|(_, r)| hold_class(r) == HoldClass::Permission);
+            continue;
         }
         let ids: Vec<&str> = held_here.iter().map(|(id, _)| *id).collect();
         hold_lines.push(format!(
@@ -3293,6 +3301,17 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             ids.join(",")
         ));
         withheld.push(kind);
+    }
+    if let Some(msg) = gutted {
+        // Both at once (decisions-7 §115.1): nothing is published, and a permission hold that
+        // withholds a kind waits; that day it is handled by hand, not by a third code path.
+        let waits = if permission_waits || !withheld.is_empty() {
+            "; permission_hold_waiting: a kind would also be left out under the project's \
+             publication rules; it is handled by hand"
+        } else {
+            ""
+        };
+        return Err(BuildError::Safety(format!("{msg}{waits}")));
     }
     if has_growth {
         hold_lines.extend(

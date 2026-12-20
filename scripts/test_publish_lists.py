@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -95,12 +96,13 @@ class FakeApi:
     """Records every call. Assets are dicts; duplicates and non-"uploaded" states can be seeded."""
 
     def __init__(self, store=None, release=True, fail_upload=None, extra=(), states=None, fail_after=None,
-                 body=None):
+                 body=None, keep_on_delete=()):
         self.calls = []
         self.release = release
         self.body = CURRENT_NOTES if body is None else body
         self.fail_upload = fail_upload
         self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
+        self.keep_on_delete = set(keep_on_delete)
         self.next_id = 100
         self.assets = []
         for n, d in list(dict(store or {}).items()) + list(extra):
@@ -149,6 +151,8 @@ class FakeApi:
     def delete_asset(self, aid):
         name = next(a["name"] for a in self.assets if a["id"] == aid)
         self.calls.append(("delete", name))
+        if name in self.keep_on_delete:  # a deletion that answers but leaves the asset served
+            return
         self.assets = [a for a in self.assets if a["id"] != aid]
 
     def ops(self):
@@ -805,25 +809,80 @@ class PublishTests(unittest.TestCase):
             self.dir, doc, b"source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n"))["sources"]
         self.assertEqual(rows["a1"], {"entries": 2})
 
-    def test_publish_lists_accepts_withheld_manifest(self):
-        # Plan 5c Task FP-3, amendment 67: a manifest that withholds a kind publishes; the files of a withheld kind
-        # are never deleted (the apps keep their previous list of it), those of any other kind as before.
+    def withheld_run(self, **api_kw):
+        """A publication that withholds trackers (a permission hold under its floor) over a live release that serves
+        a trackers list and its source copy."""
         doc = json.loads((self.dir / "manifest.json").read_bytes())
         doc["withheld"] = ["trackers"]
         (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
-        restamp(self.dir)
+        (self.dir / "build.out").write_text(pp.stamp("held s-uno\nkind_withheld trackers held=s-uno entries=0 "
+                                                     "floor=4\n" + REPORT, (self.dir / "manifest.json").read_bytes()),
+                                            encoding="utf-8")
         old = {"trackers-cccccccccccccccc.kfl": b"T", "source-trackers-cccccccccccccccc.tar.gz": b"S",
                "ads-1111111111111111.kfl": b"OLD"}
-        api = FakeApi(dict(old, **{"manifest.json": manifest_for({}), "manifest.sig": b"x" * 64}))
-        code, out, err = self.go(api, *self.previous(manifest_for({})))
+        live = manifest_for({"trackers-cccccccccccccccc.kfl": b"T", "ads-1111111111111111.kfl": b"OLD"})
+        api = FakeApi(dict(old, **{"manifest.json": live, "manifest.sig": b"x" * 64}), **api_kw)
+        return api, self.go(api, *self.previous(live))
+
+    def test_publish_lists_accepts_withheld_manifest(self):
+        # Decisions-7 §115.1 (a)+(b): a manifest that withholds a kind (a permission hold under its floor) publishes
+        # without it, and the same run, after the new manifest and signature, deletes that kind's files and the
+        # attached copy of its sources from the live release, then lists the release again.
+        api, (code, out, err) = self.withheld_run()
         self.assertEqual(code, 0, err)
-        deleted = {name for op, name in api.ops() if op == "delete"}
-        self.assertIn("ads-1111111111111111.kfl", deleted)
-        self.assertNotIn("trackers-cccccccccccccccc.kfl", deleted)
-        self.assertNotIn("source-trackers-cccccccccccccccc.tar.gz", deleted)
+        ops = api.ops()
+        for name in ("trackers-cccccccccccccccc.kfl", "source-trackers-cccccccccccccccc.tar.gz"):
+            self.assertIn(("delete", name), ops)
+            self.assertGreater(ops.index(("delete", name)), ops.index(("upload", "manifest.json")))
+            self.assertGreater(ops.index(("delete", name)), ops.index(("upload", "manifest.sig")))
+            self.assertNotIn(name, api.store)
+        last_delete = max(i for i, c in enumerate(api.calls) if c[0] == "delete" and "trackers" in c[1])
+        self.assertIn(("list_assets", 5), api.calls[last_delete:])
         self.assertEqual(pl.release_state(api.store), "complete")
-        self.assertEqual(pl.stale_files(old, set(), set(), ["trackers"]), ["ads-1111111111111111.kfl"])
-        self.assertEqual(pl.stale_sources(old, set(), set(), ["trackers"]), [])
+        self.assertEqual(pl.withheld_assets(["trackers-cccccccccccccccc.kfl", "source-trackers-cccccccccccccccc"
+                                             ".tar.gz", "ads-1111111111111111.kfl", "manifest.json"], ["trackers"]),
+                         ["source-trackers-cccccccccccccccc.tar.gz", "trackers-cccccccccccccccc.kfl"])
+
+    def test_withheld_notes_go_with_the_list_gone_from_the_live_release(self):
+        # Counsel's condition (d) of T-WITHHELD-1: notes saying a list is «no longer offered for download here» go
+        # with no file of that kind in the live release, and only then (the notes name exactly the withheld kinds).
+        api, (code, _, err) = self.withheld_run()
+        self.assertEqual(code, 0, err)
+        said = set(re.findall(r"^- list ([a-z]+): not included in this publication\. The previous \1 list is no "
+                              r"longer offered for download here;", api.body, re.M))
+        self.assertEqual(said, {"trackers"})
+        for kind in said:
+            self.assertEqual([n for n in api.store if n.startswith(kind + "-") or n.startswith("source-%s-" % kind)],
+                             [])
+
+    def test_withheld_kind_still_served_fails_the_run_and_the_next_start_names_it(self):
+        # §115.1 (b): a file of a withheld kind still downloadable after the run is a red run that names it, and the
+        # next run's start check names it again (and that run deletes it).
+        api, (code, out, err) = self.withheld_run(keep_on_delete={"trackers-cccccccccccccccc.kfl"})
+        self.assertEqual(code, 1, err)
+        self.assertIn("trackers-cccccccccccccccc.kfl", err)
+        self.assertIn("withheld", err)
+        api.keep_on_delete = set()
+        code, out, err = self.go(api)
+        self.assertEqual(code, 0, err)
+        self.assertIn("start check: the live release still serves a withheld kind: trackers-cccccccccccccccc.kfl",
+                      out)
+        self.assertNotIn("trackers-cccccccccccccccc.kfl", api.store)
+
+    def test_served_defects_name_withheld_files_and_missing_files(self):
+        # The check after the run and at the next start: a file of a withheld kind, or a file the manifest names that
+        # is not uploaded.
+        m = json.loads(manifest_for({"ads-aaaaaaaaaaaaaaaa.kfl": b"A"}))
+        m["withheld"] = ["trackers"]
+        assets = [{"name": "trackers-cccccccccccccccc.kfl", "state": "uploaded"},
+                  {"name": "ads-aaaaaaaaaaaaaaaa.kfl", "state": "uploaded"}]
+        self.assertEqual(pl.served_defects(m, assets), ["trackers-cccccccccccccccc.kfl"])
+        self.assertEqual(pl.served_defects(m, assets[:1]),
+                         ["ads-aaaaaaaaaaaaaaaa.kfl (named by the manifest, not in the release)",
+                          "trackers-cccccccccccccccc.kfl"])
+        self.assertEqual(pl.served_defects(m, [{"name": "ads-aaaaaaaaaaaaaaaa.kfl", "state": "starter"}]),
+                         ["ads-aaaaaaaaaaaaaaaa.kfl (named by the manifest, not in the release)"])
+        self.assertEqual(pl.served_defects(m, assets[1:]), [])
 
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
         # Plan 5c Task FP-3, with counsel's texts (textos-FP-3 §1-§2): every held source and every withheld kind is
@@ -1587,7 +1646,7 @@ class Server:
     """Minimal GitHub stand-in. Records (method, path, content-type); reflects auth in errors."""
 
     def __init__(self, mode="ok"):
-        self.log, self.mode, outer = [], mode, self
+        self.log, self.mode, self.uploaded, outer = [], mode, [], self
 
         class H(BaseHTTPRequestHandler):
             def handle_any(self):
@@ -1603,10 +1662,17 @@ class Server:
                     if self.command == "GET" and path.endswith("/releases/tags/lists-current"):
                         self.send_response(404)
                         body = b""
+                    elif self.command == "GET" and path.endswith("/assets"):
+                        # The uploads so far (the end check of decisions-7 §115.1 (b) lists the release again).
+                        self.send_response(200)
+                        body = json.dumps([{"id": i, "name": n, "state": "uploaded", "size": 0}
+                                           for i, n in enumerate(outer.uploaded)]).encode()
                     elif self.command == "GET":
                         self.send_response(200)
                         body = b"[]"
                     else:
+                        if "?name=" in self.path:
+                            outer.uploaded.append(urllib.parse.unquote(self.path.split("?name=")[1]))
                         self.send_response(201)
                         body = b'{"id": 7}'
                 self.send_header("Content-Length", str(len(body)))

@@ -902,7 +902,8 @@ def previous_files(path, warn):
 def stale_files(asset_names, new_names, prev, withheld=()):
     """Step 4's deletion set: list files neither the new manifest nor the verified previous one names. With no
     verified previous manifest (prev None) it is empty; a file the new manifest names is never in it, nor a file of
-    a kind the new manifest withholds (plan 5c Task FP-3: a withheld kind deletes nothing)."""
+    a kind the new manifest withholds (those go right after the new manifest: withheld_assets, decisions-7 §115.1
+    (b))."""
     if prev is None:
         return []
     return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev
@@ -911,7 +912,8 @@ def stale_files(asset_names, new_names, prev, withheld=()):
 
 def stale_sources(asset_names, new_names, prev, withheld=()):
     """Step 4 for source assets: those whose list file goes (neither the new manifest nor the verified previous one
-    names it, as stale_files decides). Empty without a verified previous manifest; never one of a withheld kind."""
+    names it, as stale_files decides). Empty without a verified previous manifest; never one of a withheld kind
+    (withheld_assets deletes those)."""
     if prev is None:
         return []
     out = []
@@ -938,6 +940,46 @@ def load_notice(path):
 EXPECT_RE = re.compile(r"^([0-9a-f]{64}|none)$")
 
 
+def withheld_assets(asset_names, withheld):
+    """Decisions-7 §115.1 (b): the assets of the withheld kinds (their list files and the source assets that hold the
+    attached copy of their sources), sorted."""
+    out = set()
+    for n in set(asset_names):
+        m = FILE_RE.match(n) or SOURCE_RE.match(n)
+        if m and m.group(1) in withheld:
+            out.add(n)
+    return sorted(out)
+
+
+def served_defects(manifest, assets):
+    """Decisions-7 §115.1 (b): what a release must never be: a file of a kind the (parsed) manifest withholds still
+    downloadable, or a file the manifest names that is not an uploaded asset. Sorted; empty when sound."""
+    uploaded = {a.get("name") for a in assets if a.get("state") == "uploaded"}
+    lists = manifest.get("lists") if isinstance(manifest, dict) else None
+    files = {i.get("file") for i in (lists if isinstance(lists, list) else ()) if isinstance(i, dict)}
+    missing = ["%s (named by the manifest, not in the release)" % f for f in files if isinstance(f, str)
+               and f not in uploaded]
+    return sorted(missing + withheld_assets({a.get("name") for a in assets if isinstance(a.get("name"), str)},
+                                            manifest_withheld(manifest)))
+
+
+def start_check(live_manifest, assets, out):
+    """Decisions-7 §115.1 (b): the start of a run names what an earlier run left wrong in the live release (a file
+    of a withheld kind still served, or a file its manifest names that is missing); this run then deletes the
+    first and its end check fails while either remains."""
+    try:
+        doc = strict_json.loads(live_manifest) if live_manifest is not None else None
+    except ValueError:
+        return
+    bad = served_defects(doc, assets) if isinstance(doc, dict) else []
+    served = [n for n in bad if not n.endswith(")")]
+    missing = [n for n in bad if n.endswith(")")]
+    if served:
+        out("start check: the live release still serves a withheld kind: %s" % ", ".join(served))
+    if missing:
+        out("start check: the live release lacks: %s" % ", ".join(missing))
+
+
 def check_live(api, assets, expected, own_manifest):
     """decisions-7 §21: before any upload or delete, the release's live manifest.json (the uploaded assets of that
     name; bytes only, never parsed) must be the one this run's build saw (`expected`: its sha256, verified or
@@ -945,10 +987,12 @@ def check_live(api, assets, expected, own_manifest):
     expected. Anything else is a stale run (a re-run after a newer publish would roll the release back and
     delete the files of the live manifest): PublishError, nothing uploaded, nothing deleted."""
     live = set()
+    raw = None
     for a in assets:
         if a.get("name") == MANIFEST and a.get("state") == "uploaded":
             try:
-                live.add(hashlib.sha256(api.download_asset(a["id"])).hexdigest())
+                raw = api.download_asset(a["id"])
+                live.add(hashlib.sha256(raw).hexdigest())
             except (PublishError, KeyError):
                 raise PublishError("cannot read the live %s; nothing uploaded or deleted" % MANIFEST)
     own = hashlib.sha256(own_manifest).hexdigest()
@@ -959,6 +1003,7 @@ def check_live(api, assets, expected, own_manifest):
     if not ok:
         raise PublishError("stale run: the release's live %s is not the one this run's build saw (expected %s); "
                            "nothing uploaded or deleted" % (MANIFEST, expected))
+    return raw
 
 
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None,
@@ -982,7 +1027,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     release = api.get_release_by_tag(TAG) if api else None
     if api is not None:  # no API: a dry run without a token, which reads and writes nothing
         live_assets = api.list_assets(release.get("id")) if release and release.get("id") is not None else []
-        check_live(api, live_assets, expect_live, manifest)
+        start_check(check_live(api, live_assets, expect_live, manifest), live_assets, out)
     notes_stale = release is not None and release.get("body") != body  # a new release is created with them
     if release is None:
         out("%screate release %s (prerelease)" % (verb, TAG))
@@ -1070,6 +1115,10 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
+    # Decisions-7 §115.1 (b): with the new manifest and signature live, no file of a withheld kind stays downloadable:
+    # its list files and the source assets holding the attached copy of its sources go now (checked at the end).
+    for name in withheld_assets(by_name, withheld):
+        delete(name)
     # Right after the manifest: list-licences.json (legal information for the app's snapshot and for readers; not
     # signed: fetch_snapshot.py checks it against the manifest), replaced only when its bytes differ, then the notes.
     old_licences = by_name.get(LIST_LICENCES, [])
@@ -1092,6 +1141,13 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     # is left alone.
     for name in stale_files(by_name, new_names, prev, withheld) + stale_sources(by_name, new_names, prev, withheld):
         delete(name)
+    # Decisions-7 §115.1 (b): the release listed again; a file of a withheld kind still served, or a file the new
+    # manifest names that is missing, is a red run (the next run's start check names it too).
+    if api is not None and not dry_run and rid is not None:
+        bad = served_defects(doc, api.list_assets(rid))
+        if bad:
+            raise PublishError("the live release is not what %s says: %s (a withheld kind must not be served)"
+                               % (MANIFEST, ", ".join(bad)))
     if prev is None:
         out(KEPT_NO_PREVIOUS)
     return 0

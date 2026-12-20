@@ -4744,6 +4744,55 @@ fn permission_hold_that_guts_a_kind_withholds_it() {
     assert_eq!(ids, ["ads", "psl"]);
 }
 
+/// Decisions-7 §115.1: a suspicion hold that guts a kind while a permission hold also waits
+/// (in another kind, or in the same one) publishes nothing, and the run says a permission hold
+/// is waiting (that day it is handled by hand), still with no source and no reason.
+#[test]
+fn suspicion_and_permission_holds_at_once_publish_nothing_and_say_a_permission_hold_waits() {
+    let mut f = BuildFixture::new("fp3-both");
+    f.source("a", "ads", "domains", "uno.test\ndos.test\n")
+        .source("t", "trackers", "domains", "rastreo.test\n");
+    growth(&mut f, "a", "a", 1);
+    alarmed_source(&mut f, "cert-polska");
+    let res = f.run(&["--hold", "cert-polska:licence"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = stderr_of(&res);
+    assert!(err.contains("suspicious_hold_guts_kind ads:"), "{err}");
+    assert!(err.contains("permission_hold_waiting"), "{err}");
+    assert!(
+        no_hold_reason(&err) && !err.contains("cert-polska"),
+        "{err}"
+    );
+    assert!(out_is_empty(&f));
+    // Without the permission hold, no such words.
+    let mut g = BuildFixture::new("fp3-both-alone");
+    g.source("a", "ads", "domains", "uno.test\ndos.test\n")
+        .source("t", "trackers", "domains", "rastreo.test\n")
+        .source("p", "phishing", "domains", "estafa.test\n");
+    growth(&mut g, "a", "a", 1);
+    let res = g.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        !stderr_of(&res).contains("permission_hold_waiting"),
+        "{res:?}"
+    );
+    // Both in the same kind.
+    let mut h = BuildFixture::new("fp3-both-same");
+    h.source("p1", "phishing", "domains", "e1.test\n").source(
+        "p2",
+        "phishing",
+        "domains",
+        "e2.test\ne3.test\n",
+    );
+    growth(&mut h, "p2", "p2", 1);
+    let res = h.run(&["--hold", "p1:stale"]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = stderr_of(&res);
+    assert!(err.contains("suspicious_hold_guts_kind phishing:"), "{err}");
+    assert!(err.contains("permission_hold_waiting"), "{err}");
+    assert!(out_is_empty(&h));
+}
+
 #[test]
 fn suspicious_hold_above_floor_publishes_kind_without_the_source() {
     let mut f = BuildFixture::new("fp3-suspicious-above");
