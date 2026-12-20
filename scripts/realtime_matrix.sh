@@ -51,19 +51,38 @@ left_s() {
 # kv NAME LINE: NAME's value in LINE (`NAME=value`), empty when missing, never a failed pipeline (as `field`, which the
 # table defines for itself below).
 kv() { { grep -oE "(^| )$1=[^ ]*" <<<"$2" || true; } | head -n 1 | cut -d= -f2-; }
+# try_root FN: `adb root` as oracle() tries it (director decisions-7 §79.3 H-6, run 50573601147 on 37.2: root_rm and
+# as_root tried once and logged nothing, and the twin-first folder's cleanup said `unrooted`): at most three tries, 2 s
+# apart, each one logged on stdout and in look.txt once it exists (`rt8 root_try fn=FN …`); 0 when rooted (rc 0 and
+# `id -u` 0). The caller unroots.
+try_root() {
+  local try rc=0 said uid
+  for try in 1 2 3; do
+    rc=0
+    said="$(adb root 2>&1)" || rc=$?
+    adb wait-for-device || true
+    uid="$(adb shell id -u 2>&1 | tr -d '\r')" || true
+    echo "rt8 root_try fn=$1 try=$try rc=$rc said=$(printf '%s' "$said" | tr -d '\r' | tr '\n ' '|_')" \
+      "id_u=$(printf '%s' "$uid" | tr '\n ' '|_')" | tee -a "${look_file:-/dev/null}"
+    if [ "$rc" = 0 ] && [ "$uid" = "0" ]; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
 # root_rm RELATIVE: removes RELATIVE (a shell glob, under the primary storage) on the lower file system as root, where the
-# mount may refuse it (a name that is not UTF-8); a no-op where `adb root` is refused.
+# mount may refuse it (a name that is not UTF-8); a no-op where `adb root` is refused three times.
 root_rm() {
-  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+  if try_root root_rm; then
     adb shell "rm -rf /data/media/0/$1" > /dev/null 2>&1 || true
   fi
   adb unroot > /dev/null 2>&1 || true
   adb wait-for-device || true
 }
-# as_root COMMAND: COMMAND's output through `adb shell` as root; `unrooted` when adb root is refused.
+# as_root COMMAND: COMMAND's output through `adb shell` as root; `unrooted` when adb root is refused three times. Its
+# tries are logged on stderr (its stdout is its answer).
 as_root() {
   local said=unrooted
-  if adb root > /dev/null 2>&1 && adb wait-for-device && [ "$(adb shell id -u | tr -d '\r')" = "0" ]; then
+  if try_root as_root >&2; then
     said="$(adb shell "$1" 2>&1 | tr -d '\r' || true)"
   fi
   adb unroot > /dev/null 2>&1 || true
