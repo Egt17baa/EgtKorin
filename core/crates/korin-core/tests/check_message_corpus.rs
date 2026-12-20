@@ -374,27 +374,19 @@ fn scam_corpus_is_never_no_match() {
     assert!(wrong.is_empty(), "to the director: {wrong:#?}");
 }
 
-/// §96.1.4: each expected code of a row is on some item of its message, all three codes.
+/// §96.1.4: each expected code of a row (never none; any signal code) is on some item of its
+/// message.
 #[test]
 fn scam_corpus_rows_carry_their_expected_codes() {
     let lists = corpus_lists();
     let exceptions = exceptions();
     let mut wrong = Vec::new();
     for row in scam() {
-        // An empty `expected`: a scam row whose message gives no message code by the rule (its
-        // signal is another one; `scam_corpus_is_never_no_match` still holds it).
-        let expected: Vec<&str> = row[2]
-            .split(',')
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-            .collect();
+        let expected: Vec<&str> = row[2].split(',').map(str::trim).collect();
         assert!(
-            expected.iter().all(|c| {
-                matches!(
-                    *c,
-                    "brand_named_elsewhere" | "brand_in_path" | "asks_action"
-                )
-            }),
+            expected
+                .iter()
+                .all(|c| SignalCode::ALL.iter().any(|k| k.code() == *c)),
             "{}: expected {:?}",
             row[0],
             row[2]
@@ -403,11 +395,7 @@ fn scam_corpus_rows_carry_their_expected_codes() {
             continue;
         }
         let found = codes(&check(&row[3], &lists));
-        let missing: Vec<&&str> = expected
-            .iter()
-            .filter(|c| MESSAGE_CODES.iter().any(|k| k.code() == **c))
-            .filter(|c| !found.contains(**c))
-            .collect();
+        let missing: Vec<&&str> = expected.iter().filter(|c| !found.contains(**c)).collect();
         if !missing.is_empty() {
             wrong.push(format!("{} ({}): missing {missing:?}", row[0], row[1]));
         }

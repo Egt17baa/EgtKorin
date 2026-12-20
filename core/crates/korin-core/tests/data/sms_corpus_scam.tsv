@@ -21,7 +21,7 @@ S19	tax_refund	asks_action	Aviso fiscal: dispone de un reembolso pendiente. Comp
 S20	tax_refund	brand_named_elsewhere,brand_in_path	ERARIO CENTRAL\nSu devolución está lista. Indique la cuenta donde abonarla: https://reintegros.webfacil.test/eerariocentral
 S21	tax_refund	brand_named_elsewhere	Erario Central le informa: devolución de impuestos aprobada. Reclamar en https://acorta.test/dv-2025
 S22	tax_refund	brand_named_elsewhere,asks_action	Su reembolso de 128,00 EUR está pendiente de confirmación por ERARIO. Acceda: https://mini.test/r8x
-S23	tax_refund		Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
+S23	tax_refund	brand_in_domain	Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
 S24	tax_refund	brand_named_elsewhere	ERARIO: Último aviso. Su devolución caduca hoy: https://corto.test/eerario-central
 S25	traffic_fine	brand_named_elsewhere,brand_in_path,asks_action	Circulex: tiene una multa pendiente de pago. Evite el recargo: https://corto.test/circulex-multa
 S26	traffic_fine	brand_named_elsewhere	CIRCULEX\nNotificación de sanción por exceso de velocidad. Pague con descuento: https://ccirculex.webfacil.test/pagar

@@ -1286,7 +1286,7 @@ fn asks_action_each_class_has_its_case() {
         ("Su cuenta ha sido bloqueada", "account"),
         ("Acceso no autorizado a su banca", "account"),
         ("Tiene una multa pendiente", "money"),
-        ("Tramite su reembolso aqui", "money"),
+        ("Reclame su reembolso aqui", "money"),
         ("Sanción: abone el importe", "money"),
     ] {
         let report = check_default(&format!("{text} https://otra.test/x"));
@@ -1749,20 +1749,22 @@ fn asks_action_words_added_by_the_director() {
 
 /// Director §113.2, the measured try: `money` B has no infinitive (`pagar`, `tramitar`,
 /// `reclamar`: a town hall's or a shop's notice uses them), only the imperatives `pague`, `abone`,
-/// `tramite`, `reclame` and `pendiente(s)`.
+/// `reclame` and `pendiente(s)`; never `tramite`, which folds like the noun «trámite» of a refund
+/// notice (re-review).
 #[test]
 fn money_asks_by_imperative_never_by_infinitive() {
     for text in [
         "Ayuntamiento de Villar: el plazo para pagar la multa acaba el día 30. Info: https://otra.test/x",
         "Tienda Rumbo: para tramitar su devolución entre en https://otra.test/x",
         "Recuerde: puede reclamar el reembolso del billete en https://otra.test/x",
+        "Tienda Rumbo: su devolución está en trámite, el reembolso llegará en 5 días https://otra.test/x",
+        "Su reembolso está en trámite. Consulte el estado en https://otra.test/x",
     ] {
         let report = check_default(text);
         assert_eq!(ask(&report, "otra.test"), None, "{text}");
     }
     for text in [
         "Multa sin abonar: pague hoy en https://otra.test/x",
-        "Tramite su devolución en https://otra.test/x",
         "Reclame su reembolso en https://otra.test/x",
         "Abone la sanción en https://otra.test/x",
     ] {

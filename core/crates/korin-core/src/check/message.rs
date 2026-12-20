@@ -287,14 +287,7 @@ impl AskClass {
                     "reembolso",
                     "devolucion",
                 ],
-                &[
-                    "pendiente",
-                    "pendientes",
-                    "pague",
-                    "abone",
-                    "tramite",
-                    "reclame",
-                ],
+                &["pendiente", "pendientes", "pague", "abone", "reclame"],
             ),
         }
     }

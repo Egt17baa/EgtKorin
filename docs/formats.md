@@ -635,9 +635,10 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
     `caducada`;
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`; B `pendiente`,
-    `pendientes`, `pague`, `abone`, `tramite`, `reclame`. Sin infinitivos (`pagar`, `tramitar`,
+    `pendientes`, `pague`, `abone`, `reclame`. Sin infinitivos (`pagar`, `tramitar`,
     `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
-    sin ellos todas las filas de estafa de los corpus conservan una señal.
+    sin ellos todas las filas de estafa de los corpus conservan una señal. Tampoco `tramite`: plegado
+    casa con el sustantivo «trámite» («su devolución está en trámite», filas LV14 y LV15).
 
   Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
   es oficial de una marca nombrada **para ese elemento** (§108.1). Nunca sin enlace; las palabras de
@@ -662,8 +663,8 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
   cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
   un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
-  Actualice la tarjeta» no tiene par). `expected` puede quedar vacío si la regla no da ningún código
-  del mensaje (S23 avisa por `brand_in_domain`); aun así la fila nunca da «Sin coincidencias».
+  Actualice la tarjeta» no tiene par). `expected` nunca está vacío: si la regla no da ningún código
+  del mensaje, lleva las señales que la fila da de verdad (S23: `brand_in_domain`).
 - **Límite: redirección abierta en un dominio oficial** (revisión m-8, lista R). El comprobador no
   sigue redirecciones: un enlace a un dominio oficial de la marca que firma
   («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese
