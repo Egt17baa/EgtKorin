@@ -1989,4 +1989,19 @@ mod tests {
         }
         assert!(seen >= 3, "only {seen} ok cases");
     }
+
+    /// Plan 5c Task FP-2 Step 6 (review m-3): NOTICE carries the attribution of the popularity list literally, the
+    /// same text the build report prints (`fuentes-de-datos.md` §10.2, condition 6), as one line of its own.
+    #[test]
+    fn notice_carries_the_crux_attribution_literally() {
+        let notice =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../NOTICE"))
+                .unwrap();
+        let line = format!("- {CRUX_ATTRIBUTION}");
+        assert_eq!(
+            notice.lines().filter(|l| *l == line).count(),
+            1,
+            "NOTICE must carry fp::CRUX_ATTRIBUTION once, literally, as \"- <attribution>\""
+        );
+    }
 }
