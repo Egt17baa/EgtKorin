@@ -263,6 +263,30 @@ fn spaceless_cut_inside_authority_keeps_the_uncut_link() {
     }
 }
 
+/// R2-M1: Chinese and Japanese punctuation ends a link (cut or uncut reading), so the next link
+/// after it is its own item; the CJK full stops still count as dots.
+#[test]
+fn cjk_punctuation_ends_a_link() {
+    let text = "访问www.a.example登录，www.evil.example查看";
+    let want = vec![
+        link("http://www.a.example"),
+        link("http://www.a.example登录"),
+        link("http://www.evil.example"),
+        link("http://www.evil.example查看"),
+    ];
+    for got in [run(text), run_without_psl(text)] {
+        assert_eq!(got.items, want);
+    }
+    assert_eq!(
+        run_without_psl("见https://例子.中国、https://evil.example「x」").items,
+        vec![link("https://例子.中国"), link("https://evil.example")]
+    );
+    assert_eq!(
+        run_without_psl("https://ejemplo．com／x").items,
+        vec![link("https://ejemplo．com")]
+    );
+}
+
 /// Re-review N-3: a bare name split where a script written without spaces touches another one
 /// also gives the joined name, when it has a known suffix.
 #[test]

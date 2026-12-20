@@ -8,7 +8,8 @@
 //!   case; inside a word only with at least one slash), or, after a character that cannot be part of
 //!   a name, at `www.` (taken as `http://www.…`) or at one of the dangerous schemes `javascript:`,
 //!   `data:`, `intent:`, `file:` (any letter case). It ends at Unicode white space, at one of
-//!   `<>"'«»“”`, at a `]` followed by `(` and a link prefix (a Markdown link whose label is itself
+//!   `<>"'«»“”`, at Chinese and Japanese punctuation (not the full stops `。．｡`), at a `]` followed
+//!   by `(` and a link prefix (a Markdown link whose label is itself
 //!   a link, so the target behind it is not swallowed), at a character of a script written without
 //!   spaces right after a letter or digit of another script (see below), or at the end of the text.
 //!   Then `.,;:!?` and the full stops `。．｡` are removed from its end, and so is a `)`, `]` or `}`
@@ -424,7 +425,11 @@ fn link_len(rest: &str, spaceless_cut: bool) -> usize {
                 .get(at + 1..)
                 .and_then(|r| r.strip_prefix('('))
                 .is_some_and(|r| link_prefix(r, Some('(')).is_some());
-        if is_end_char(c) || markdown || (spaceless_cut && spaced_tail && is_spaceless(c)) {
+        if is_end_char(c)
+            || is_cjk_punctuation(c)
+            || markdown
+            || (spaceless_cut && spaced_tail && is_spaceless(c))
+        {
             return at;
         }
         if !is_ideographic_stop(c) {
@@ -688,6 +693,22 @@ fn starts_email_domain(rest: &str) -> bool {
 /// A character that can end the local part of an e-mail address.
 fn is_local_char(c: char) -> bool {
     is_label_char(c) || "!#$%&*+-/=?^_`{|}~.".contains(c)
+}
+
+/// Chinese and Japanese punctuation, which ends a link: CJK Symbols and Punctuation U+3000–U+303F
+/// and the full-width punctuation U+FF01–U+FF0F, U+FF1A–U+FF20, U+FF3B–U+FF40, U+FF5B–U+FF65.
+/// Not the full stops `。` U+3002, `．` U+FF0E and `｡` U+FF61, which count as dots, nor the
+/// letter-like marks of that block that [`is_spaceless`] counts as Han (`々〆〇`, the Hangzhou
+/// numerals, the kana repeat marks and the like).
+fn is_cjk_punctuation(c: char) -> bool {
+    matches!(c,
+        '\u{3000}'..='\u{303F}'
+        | '\u{FF01}'..='\u{FF0F}'
+        | '\u{FF1A}'..='\u{FF20}'
+        | '\u{FF3B}'..='\u{FF40}'
+        | '\u{FF5B}'..='\u{FF65}')
+        && !is_dot(c)
+        && !is_spaceless(c)
 }
 
 /// `。` U+3002 and `｡` U+FF61: sentence full stops of scripts written without spaces.
