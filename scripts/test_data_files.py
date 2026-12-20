@@ -508,6 +508,21 @@ class SourcesJson(unittest.TestCase):
                     self.assertEqual(s["growth_alarm"]["group"], "adguard", s["id"])
         fetch_sources.load_sources(ROOT / "data" / "sources.json")
 
+    def test_watchware_line_in_the_legal_register_is_counsels_literal(self):
+        # Counsel's T-WATCHWARE (textos-FP-3 §3), literal, right after «Apps de monitorización (2026-12-20)».
+        text = (ROOT / "docs" / "legal" / "fuentes-de-datos.md").read_text(encoding="utf-8")
+        line = ("- **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y "
+                "bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-"
+                "indicators/master/watchware.yaml`. Se usa **solo como filtro**: se leen los nombres de sus apps para "
+                "descartar sus muestras de `samples.csv`. Ningún dato suyo se publica, se compila en una lista ni "
+                "entra en el APK; por eso no añade obligación de atribución propia (las condiciones del §3 de CC BY "
+                "4.0 se activan al compartir) y la atribución de Echap en `NOTICE` no cambia. Si no puede leerse, la "
+                "fuente se retiene (párrafo anterior). Precisa la condición (c): `watchware.yaml` sigue sin usarse "
+                "como dato.\n")
+        self.assertEqual(text.count(line), 1)
+        before = text.split(line)[0].rsplit("\n- **", 1)[1]
+        self.assertTrue(before.startswith("Apps de monitorización (2026-12-20).**"), before[:60])
+
     def test_echap_hashes_exclude_watchware_traccar_and_bark(self):
         # Plan 5c Task FP-3 (decisions-7 §65.1 point 2): the Echap hashes leave out the apps of its watchware.yaml,
         # Traccar and Bark.

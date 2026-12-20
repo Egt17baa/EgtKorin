@@ -1553,7 +1553,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `build.out` de `--previous-sources`⌉. Un tipo con retenciones se publica sin ellas si sus entradas llegan
   al suelo. Por debajo (o con todas sus fuentes retenidas): si todas las retenciones del tipo son de
   permiso, el tipo se **retiene** (`kind_withheld`, en `withheld` del manifiesto) y el resto se publica; si
-  alguna es de sospecha, error 2 (`suspicious_hold_guts_kind <kind> <id>:<motivo>`) y no se escribe nada.
+  alguna es de sospecha, error 2 (`suspicious_hold_guts_kind <kind>: …`, sin fuente ni motivo: es una línea
+  del registro público) y no se escribe nada.
   Un tipo retenido no se compara con `--previous` (ni tamaño ni fuentes). Sin ninguna retención, las
   comprobaciones de siempre no cambian.
 - **Alarma de crecimiento** (`growth_alarm`): la línea base es `--previous-counts`, el `source-counts.json`
@@ -1577,12 +1578,19 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `source\tname\trule\trank\tmatched` por entrada quitada (`rank` solo regla 5; `matched`, el nombre de la
   cadena o la línea que la quitó), ordenadas; una línea vacía y una fila por fuente
   `source\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share`; una línea vacía y las filas
-  `source\tapp\tremoved` de `exclude_apps`.
-- **Líneas de las retenciones** (después de las `fp`, solo ids, tipos, motivos y recuentos, nunca un
-  nombre): `fp-guard …`, `held <id> <motivo>` por fuente retenida, `held-baseline <id> entries=<n>` por fuente retenida con
+  `source\tapp\tremoved` de `exclude_apps`; una línea vacía y las filas `source\theld` (id y motivo) de las
+  fuentes retenidas.
+- **Líneas de las retenciones** (después de las `fp`, solo ids, tipos y recuentos, nunca un nombre ni el
+  **motivo** de una retención: textos del abogado para FP-3, T-HOLD-RAW y condición (a); el motivo solo está
+  dentro de la ejecución y en la sección `source\theld` del `--fp-report` local): `fp-guard …`, `held <id>` por
+  fuente retenida, `held-baseline <id> entries=<n>` por fuente retenida con
   recuento anterior, `kind_withheld <kind> held=<ids>
-  entries=<n> floor=<m>` y, si alguna fuente tiene `growth_alarm`, `growth-baseline previous|none`. La CI las
-  copia al resumen de la ejecución y `publish_lists.py` las nombra en las notas de la release.
+  entries=<n> floor=<m>` y, si alguna fuente tiene `growth_alarm`, `growth-baseline previous|none` (y
+  `growth-baseline partial <grupo>`). La CI copia al resumen de la ejecución las `fp`, `fp-guard`,
+  `kind_withheld` y `growth-baseline`, y cada `held <id>` como la línea única del abogado (T-HOLD-LOG):
+  `source <id>: not used in this publication (project publication rules; not an assessment of the source or
+  its data)`. `publish_lists.py` las nombra en las notas de la release con los textos T-HOLD-1/2/3 y
+  T-WITHHELD-1 (iguales para todos los motivos).
 - **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,
   error 1 sin tocar nada, así nunca se sobrescribe ni se borra nada ni quedan listas viejas junto a
   las nuevas. Se calcula todo en memoria y se comprueba antes de escribir: si falla una comprobación,

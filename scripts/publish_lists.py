@@ -122,6 +122,43 @@ MALWARE_WITHDRAWAL_NOTE = (
     "same measurement found no legitimate websites in it. Until there is a measured source for that "
     "category, the app shows that it has no malware domain list."
 )
+# Counsel's texts for FP-3 (2026-12-20; textos-FP-3.md), literal: not one character may change without counsel
+# reading them again. §2: the variant of the withdrawal note when the phishing list is withheld (its sentence that
+# keeps CERT Polska's list gives way to a pointer to the paragraph below; the rest is the note in force, letter by
+# letter).
+MALWARE_WITHDRAWAL_NOTE_NO_PHISHING = (
+    "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la "
+    "categoría `malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del "
+    "proyecto encontró en ella dominios de webs conocidas que el proyecto considera legítimas, y "
+    "EgtKorin prioriza no marcar webs por error. La retirada no supone ninguna valoración de ningún "
+    "dominio concreto. Esta publicación tampoco incluye la lista de `phishing` (ver más abajo). "
+    "Mientras no haya una fuente medida para esa categoría, la app indica que no tiene lista de "
+    "dominios de malware."
+    "\n\n"
+    "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the "
+    "`malware` category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement "
+    "by the project found in it domains of well-known websites that the project considers legitimate, "
+    "and EgtKorin gives priority to not flagging websites by mistake. The withdrawal is not an "
+    "assessment of any particular domain. This publication does not include the `phishing` list "
+    "either (see below). Until there is a measured source for that category, the app shows that it "
+    "has no malware domain list."
+)
+# §1: one text for every reason, so that no reason can be read from it (condition (a): the reason is in no public
+# text). T-HOLD-3, T-HOLD-1, T-HOLD-2 and T-HOLD-LOG.
+HOLD_NOTE_HEADER = "Not included in this publication:"
+HOLD_SOURCE_LINE = "- source %s: not used in this publication"
+HOLD_NOTE_SENTENCE = (
+    "Sources and lists are left out of a publication under the project's own publication rules. Leaving one out "
+    "is not an assessment of the source, of its maintainers or of its data, and says nothing about any particular "
+    "entry.")
+HOLD_LOG_LINE = ("source %s: not used in this publication (project publication rules; not an assessment of the "
+                 "source or its data)")
+# §2, T-WITHHELD-1 (condition (d): true only because the same run deletes the kind's files from the live release,
+# decisions-7 §115 (b); condition (e): «keeps the copy it downloaded» describes the app of FP-7).
+WITHHELD_KIND_LINE = (
+    "- list %(kind)s: not included in this publication. The previous %(kind)s list is no longer offered for "
+    "download here; a device that already has one keeps the copy it downloaded. A later publication may include "
+    "the list again.")
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
 # these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
 # lawyer has read it again (§6.4, the lawyer's note under it; decisions-7 §72).
@@ -148,7 +185,8 @@ def release_body(repo, licences=frozenset(), withdrawal=False, lists=(), date=No
     With a CC-BY-4.0 source among `licences` the notes also say that the lists are modified versions (CC-BY-4.0
     asks to indicate changes); with `lists` (list_rows) they name the output licence of each list and its source
     asset, then the modification sentence of each copyleft licence among them, dated `date`; with `withdrawal` they
-    end with MALWARE_WITHDRAWAL_NOTE. Without any, the text is exactly the one this release has always had.
+    end with MALWARE_WITHDRAWAL_NOTE (or with `withdrawal` itself when it is a text: its variant). Without any, the
+    text is exactly the one this release has always had.
     """
     base = "https://github.com/%s/blob/main" % repo
     body = ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
@@ -166,7 +204,7 @@ def release_body(repo, licences=frozenset(), withdrawal=False, lists=(), date=No
         for licence in sorted({row[2] for row in lists} & COPYLEFT_OUTPUT):
             body += "\n\n" + modification_sentence(licence, date)
     if withdrawal:
-        body += "\n\n" + MALWARE_WITHDRAWAL_NOTE
+        body += "\n\n" + (withdrawal if isinstance(withdrawal, str) else MALWARE_WITHDRAWAL_NOTE)
     return body
 
 
@@ -498,7 +536,7 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
     return sorted(written)
 
 
-HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32}) ([a-z_]{1,32})")
+HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
@@ -506,47 +544,61 @@ NO_GROWTH_BASELINE = "growth-baseline none"
 
 
 def holds_of(build_out):
-    """(held [(id, reason)], withheld kinds, whether the growth alarm had no previous counts) from the report of
-    `korin lists build` (plan 5c Task FP-3: `held <id> <reason>`, `kind_withheld <kind> ...`,
-    `growth-baseline none`). Ids, kinds and reasons only: the report never names a domain (R-143)."""
+    """(held ids, withheld kinds, whether the growth alarm had no previous counts) from the report of
+    `korin lists build` (plan 5c Task FP-3: `held <id>`, `kind_withheld <kind> ...`, `growth-baseline none`). Ids
+    and kinds only: the report never names a domain (R-143) nor why a source is held (counsel's T-HOLD-RAW)."""
     lines = build_out.decode("utf-8", "replace").split("\n") if isinstance(build_out, bytes) else \
         (build_out or "").split("\n")
-    held = [m.groups() for m in map(HOLD_LINE.fullmatch, lines) if m]
+    held = [m.group(1) for m in map(HOLD_LINE.fullmatch, lines) if m]
     withheld = [m.group(1) for m in map(WITHHELD_LINE.fullmatch, lines) if m]
     return held, withheld, NO_GROWTH_BASELINE in lines
 
 
-def holds_note(build_out):
-    """The paragraph of the release notes on this publication's holds (plan 5c Task FP-3; decisions-7 §63.3,
-    §64.6): each held source with its reason, each withheld kind (the apps keep their previous list of it), and
-    whether the growth alarm had only its absolute cap. Empty without any."""
-    held, withheld, no_baseline = holds_of(build_out)
-    lines = []
-    for sid, reason in held:
-        lines.append("- source %s: not used in this publication (%s)" % (sid, reason))
-    for kind in withheld:
-        lines.append("- list %s: withheld in this publication; the apps keep their previous %s list" % (kind, kind))
+def hold_log_line(sid):
+    """Counsel's T-HOLD-LOG: the one public line on a held source (run summary, Actions log, daily issue)."""
+    return HOLD_LOG_LINE % sid
+
+
+def holds_note(build_out, withheld=()):
+    """The paragraphs of the release notes on this publication's holds (plan 5c Task FP-3; decisions-7 §63.3,
+    §64.6; counsel's texts for FP-3, §1-§2): under T-HOLD-3, each held source (T-HOLD-1, the same for every reason)
+    and each kind of the manifest's `withheld` (T-WITHHELD-1: §115 (b) deletes its files from the live release),
+    then T-HOLD-2 once; and apart, whether the growth alarm had only its absolute cap. Empty without any."""
+    held, _, no_baseline = holds_of(build_out)
+    lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld]
+    parts = [HOLD_NOTE_HEADER + "\n" + "\n".join(lines) + "\n\n" + HOLD_NOTE_SENTENCE] if lines else []
     if no_baseline:
-        lines.append("- growth alarm: no previous source counts; only the absolute cap of each source applied")
-    return "Holds of this publication:\n" + "\n".join(lines) if lines else ""
+        parts.append("Growth alarm: no previous source counts; only the absolute cap of each source applied.")
+    return "\n\n".join(parts)
+
+
+def manifest_withheld(manifest):
+    """The kinds a parsed manifest names in `withheld` (plan 5c Task FP-3); anything malformed adds nothing."""
+    w = manifest.get("withheld") if isinstance(manifest, dict) else None
+    return [k for k in w if isinstance(k, str)] if isinstance(w, list) else []
 
 
 def release_notes(repo, manifest, build_out=None):
     """The release notes for a parsed manifest: release_body with its licences, and with the withdrawal note when
-    the manifest has no malware list. PublishError if the note's phishing sentence would not match the manifest.
-    With `build_out` (the build's report) the notes also name its holds (holds_note)."""
+    the manifest has no malware list: the note in force while its phishing list is exactly CERT Polska's, its
+    variant while phishing is withheld (counsel's rule, textos-FP-3 §2); PublishError otherwise (the note's phishing
+    sentence would not match the manifest). Then the paragraph on this publication's holds (holds_note), from
+    `build_out` (the build's report) and the manifest's `withheld`."""
     lists = manifest_list_sources(manifest)
+    withheld = manifest_withheld(manifest)
     withdrawal = "malware" not in lists
     phishing = lists.get("phishing", [])
     exact = len(phishing) == len(WITHDRAWAL_PHISHING_URLS) and set(phishing) == WITHDRAWAL_PHISHING_URLS
-    if withdrawal and not exact:
+    if withdrawal and "phishing" in withheld:
+        withdrawal = MALWARE_WITHDRAWAL_NOTE_NO_PHISHING
+    elif withdrawal and not exact:
         raise PublishError("the malware withdrawal note names CERT Polska as the only phishing source, but the "
                            "phishing list of %s does not match it: adjust the note and have the lawyer read it "
                            "again; nothing published" % MANIFEST)
     rows = list_rows(manifest)
     date = publication_date(manifest) if any(row[3] for row in rows) else None
     body = release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
-    note = holds_note(build_out)
+    note = holds_note(build_out, withheld)
     return body + "\n\n" + note if note else body
 
 
@@ -921,8 +973,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     body = release_notes(repo, doc, build_out)
     rows = list_rows(doc)
     source_counts = load_source_counts(directory, doc, build_out)
-    withheld = [k for k in doc.get("withheld", []) if isinstance(k, str)] if isinstance(doc.get("withheld"), list) \
-        else []
+    withheld = manifest_withheld(doc)
     bundles = load_sources_assets(directory, rows)
     new_names = set(files)
     verb = "would " if dry_run else ""

@@ -53,6 +53,11 @@ FILE_READER = re.compile(
     r"|\bgh\s+api\b|\bgzip\b|\btar\b.*(\s-[A-Za-z]*O|--to-stdout)|/dev/(stdout|stderr|fd/)")
 # Every command of lists-dry-run.yml that reads or prints a file, reviewed for R-143 (step, command). Change one only
 # after checking it prints no downloaded entry, built list or fp-report line.
+# Counsel's T-HOLD-LOG for each `held <id>` line of build.out, in the run summary (textos-FP-3 §1).
+SUMMARY_HELD = ("sed -nE 's/^held ([a-z0-9-]{1,32})$/%s/p' \"$RUNNER_TEMP/build.out\" >> \"$GITHUB_STEP_SUMMARY\""
+                % ("source \\1: not used in this publication (project publication rules; not an assessment of the "
+                   "source or its data)"))
+
 FILE_READERS = [
     ('checkout (sha256 repository)',
      'AUTH=$(printf \'x-access-token:%s\' "$TOKEN" | base64 -w0)'),
@@ -112,10 +117,13 @@ FILE_READERS = [
      'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
-    # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds, reasons and
-    # counts on those lines, never a name (ci_output_of_fp_control_names_no_domain).
+    # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds and counts on
+    # those lines, never a name (ci_output_of_fp_control_names_no_domain) nor a reason; each `held <id>` becomes
+    # counsel's T-HOLD-LOG line (test_summary_names_held_sources_with_counsels_line).
     ('build lists',
-     'grep -E \'^(fp|fp-guard|held|kind_withheld|growth-baseline) \' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true'),
+     'grep -E \'^(fp|fp-guard|kind_withheld|growth-baseline) \' "$RUNNER_TEMP/build.out" >> "$GITHUB_STEP_SUMMARY" || true'),
+    ('build lists',
+     SUMMARY_HELD),
     ('build lists',
      'echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"'),
     ('build lists',
@@ -533,6 +541,21 @@ class FpReportNeverUploaded(unittest.TestCase):
                 else:
                     out.append(m.group(2).strip())
         return out
+
+    def test_summary_names_held_sources_with_counsels_line(self):
+        # Counsel's texts for FP-3 (T-HOLD-LOG, condition (a)): the run summary of both workflows turns each
+        # `held <id>` into the one public line, publish_lists.HOLD_LOG_LINE; no `held` line goes there raw.
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import publish_lists
+        self.assertEqual(SUMMARY_HELD, "sed -nE 's/^held ([a-z0-9-]{1,32})$/%s/p' \"$RUNNER_TEMP/build.out\" >> "
+                         "\"$GITHUB_STEP_SUMMARY\"" % (publish_lists.HOLD_LOG_LINE % "\\1"))
+        for wf in (LISTS, DRY):
+            text = (WORKFLOWS / wf).read_text(encoding="utf-8")
+            self.assertEqual(text.count(SUMMARY_HELD), 1, wf)
+            for line in text.splitlines():
+                if "GITHUB_STEP_SUMMARY" in line and "grep" in line:
+                    self.assertIsNone(re.search(r"[(|]held[|)]", line), (wf, line))
 
     def test_no_upload_artifact_path_holds_fp_report_or_dumps(self):
         found = {}

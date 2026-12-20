@@ -3770,7 +3770,7 @@ x.otra.test
     let own = f.file("alojamientos.txt", "propio.example\n");
     let arg = format!("hosting={own}");
     let out = assert_ok(&f.run(&["--own", &arg]));
-    assert_eq!(lines_with(&out, "held "), ["held ho growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held ho"]);
     assert!(fp_lines(&out).is_empty(), "{out}");
     let set = f.domain_set("phishing");
     assert!(set.matches("estafa.test") && set.matches("x.otra.test"));
@@ -4559,10 +4559,7 @@ fn every_source_of_a_kind_held_leaves_the_kind_out() {
         .source("p1", "phishing", "domains", "estafa1.test\n")
         .source("p2", "phishing", "domains", "estafa2.test\n");
     let out = assert_ok(&f.run(&["--hold", "p1:licence", "--hold", "p2:gone"]));
-    assert_eq!(
-        lines_with(&out, "held "),
-        ["held p1 licence", "held p2 gone"]
-    );
+    assert_eq!(lines_with(&out, "held "), ["held p1", "held p2"]);
     assert_eq!(
         lines_with(&out, "kind_withheld "),
         ["kind_withheld phishing held=p1,p2 entries=0 floor=2"]
@@ -4601,7 +4598,7 @@ fn kind_at_floor_with_a_hold_is_published() {
         .source("p2", "phishing", "domains", "otra.test\n");
     // Floor 2 + 1 = 3; p1 alone gives 3.
     let out = assert_ok(&f.run(&["--hold", "p2:stale"]));
-    assert_eq!(lines_with(&out, "held "), ["held p2 stale"]);
+    assert_eq!(lines_with(&out, "held "), ["held p2"]);
     assert!(lines_with(&out, "kind_withheld").is_empty(), "{out}");
     assert!(f.manifest().withheld.is_empty());
     let set = f.domain_set("phishing");
@@ -4628,7 +4625,7 @@ fn held_source_is_not_built() {
     // Review of FP-3, m-1: a source with no possible date is held as `stale_unknown` (the plan's
     // name, which Task 18 reads), a permission hold like the others.
     let out = assert_ok(&f.run(&["--hold", "p2:stale_unknown"]));
-    assert_eq!(lines_with(&out, "held "), ["held p2 stale_unknown"]);
+    assert_eq!(lines_with(&out, "held "), ["held p2"]);
     for bad in [
         "p2:no_date",
         "nadie:licence",
@@ -4659,6 +4656,53 @@ fn alarmed_source(f: &mut BuildFixture, id: &str) {
     );
 }
 
+/// Counsel's texts for FP-3 (T-HOLD-RAW, condition (a)): no hold reason is a word of `text`
+/// (`growth-baseline` is not the reason `growth`).
+fn no_hold_reason(text: &str) -> bool {
+    const REASONS: [&str; 11] = [
+        "licence",
+        "gone",
+        "unverified",
+        "stale",
+        "stale_unknown",
+        "no_date",
+        "exclude_unreadable",
+        "alarm",
+        "growth",
+        "suffix_rules",
+        "permission",
+    ];
+    !text
+        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '=' | ',' | '(' | ')'))
+        .any(|w| REASONS.contains(&w))
+}
+
+/// Counsel's texts for FP-3: `build.out` (printed in the public log and published) says
+/// `held <id>` and never why; the reason lives only in the local `--fp-report`.
+#[test]
+fn build_output_names_held_sources_without_a_reason() {
+    let mut f = BuildFixture::new("fp3-no-reason");
+    f.source("a1", "ads", "domains", "uno.test\ncinco.test\n")
+        .source("a2", "ads", "domains", "dos.test\ntres.test\ncuatro.test\n")
+        .source("p", "phishing", "domains", "estafa.test\n")
+        .source("p2", "phishing", "domains", "otra.test\nmas.test\n");
+    growth(&mut f, "a2", "a2", 1);
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let out = assert_ok(&f.run(&[
+        "--hold",
+        "p:licence",
+        "--fp-report",
+        report.to_str().unwrap(),
+    ]));
+    assert_eq!(lines_with(&out, "held "), ["held a2", "held p"]);
+    assert!(no_hold_reason(&out), "{out}");
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        tsv.contains("\nsource\theld\na2\tgrowth\np\tlicence\n"),
+        "{tsv}"
+    );
+}
+
 #[test]
 fn suspicious_download_that_guts_a_kind_fails_the_build_and_publishes_nothing() {
     let mut f = BuildFixture::new("fp3-suspicious-guts");
@@ -4667,9 +4711,12 @@ fn suspicious_download_that_guts_a_kind_fails_the_build_and_publishes_nothing() 
     let res = f.run(&[]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(
-        stderr_of(&res).contains("suspicious_hold_guts_kind phishing cert-polska:alarm"),
+        stderr_of(&res).contains("suspicious_hold_guts_kind phishing:"),
         "{res:?}"
     );
+    // Counsel's T-HOLD condition (a): no reason, and no source id, in a public log line.
+    assert!(no_hold_reason(&stderr_of(&res)), "{res:?}");
+    assert!(!stderr_of(&res).contains("cert-polska"), "{res:?}");
     assert!(out_is_empty(&f), "a failed build writes nothing");
     // exclude_unreadable is a suspicion too.
     let mut g = BuildFixture::new("fp3-suspicious-cli");
@@ -4690,7 +4737,7 @@ fn permission_hold_that_guts_a_kind_withholds_it() {
     f.source("a", "ads", "domains", "anuncio.test\n");
     alarmed_source(&mut f, "cert-polska");
     let out = assert_ok(&f.run(&["--hold", "cert-polska:licence"]));
-    assert_eq!(lines_with(&out, "held "), ["held cert-polska licence"]);
+    assert_eq!(lines_with(&out, "held "), ["held cert-polska"]);
     let m = f.manifest();
     assert_eq!(m.withheld, [korin_core::manifest::ListKind::Phishing]);
     let ids: Vec<&str> = m.lists.iter().map(|l| l.id.as_str()).collect();
@@ -4703,7 +4750,7 @@ fn suspicious_hold_above_floor_publishes_kind_without_the_source() {
     f.source("p1", "phishing", "domains", "e1.test\ne2.test\n");
     alarmed_source(&mut f, "p2");
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(lines_with(&out, "held "), ["held p2 alarm"]);
+    assert_eq!(lines_with(&out, "held "), ["held p2"]);
     let set = f.domain_set("phishing");
     assert!(set.matches("e1.test"));
     assert!(!set.matches("estafa.test"));
@@ -4811,7 +4858,7 @@ fn source_over_alarm_limit_is_held_and_named() {
         "2026-12-20T04:41:00Z",
     );
     let out = assert_ok(&res);
-    assert_eq!(lines_with(&out, "held "), ["held p2 alarm"], "{out}");
+    assert_eq!(lines_with(&out, "held "), ["held p2"], "{out}");
     assert!(!f.domain_set("phishing").matches("estafa.test"));
     // Ranked past 10 000, the same removals do not count for the alarm.
     let res = f.run_popular_with(
@@ -4850,7 +4897,7 @@ fn group_c_source_over_growth_alarm_is_held() {
     growth(&mut f, "a1", "a1", 10);
     growth(&mut f, "a2", "a2", 2);
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held a2"]);
     assert_eq!(
         lines_with(&out, "growth-baseline"),
         ["growth-baseline none"]
@@ -4875,10 +4922,7 @@ fn adguard_group_over_its_cap_is_held() {
     growth(&mut f, "ag2", "adguard", 3);
     // 2 + 2 = 4 over the group's 3: both held, though each is under it alone.
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(
-        lines_with(&out, "held "),
-        ["held ag1 growth", "held ag2 growth"]
-    );
+    assert_eq!(lines_with(&out, "held "), ["held ag1", "held ag2"]);
     let set = f.domain_set("trackers");
     assert!(set.matches("propio.test") && !set.matches("a.test") && !set.matches("c.test"));
     // One group, one limit.
@@ -4895,7 +4939,7 @@ fn hosting_source_over_growth_alarm_is_held() {
     std::fs::write(&own, "propio.example\n").unwrap();
     let arg = format!("hosting={}", own.display());
     let out = assert_ok(&f.run(&["--own", &arg]));
-    assert_eq!(lines_with(&out, "held "), ["held ho growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held ho"]);
     let set = f.domain_set("hosting");
     assert!(set.matches_proper_parent("x.propio.example").is_some());
     assert!(set.matches_proper_parent("x.uno.example").is_none());
@@ -4936,7 +4980,7 @@ fn missing_previous_counts_applies_only_the_cap() {
         r#"{"version":1,"sources":{"a2":{"entries":1}}}"#,
     );
     let out = assert_ok(&f.run(&["--previous-counts", &counts]));
-    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held a2"]);
     assert_eq!(
         lines_with(&out, "growth-baseline"),
         ["growth-baseline previous"]
@@ -4999,7 +5043,7 @@ fn growth_hold_keeps_the_previous_baseline_for_the_next_day() {
         r#"{"version":1,"sources":{"a1":{"entries":2},"a2":{"entries":1}}}"#,
     );
     let out = assert_ok(&f.run(&["--previous-counts", &day0]));
-    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held a2"]);
     assert_eq!(
         lines_with(&out, "held-baseline "),
         ["held-baseline a2 entries=1"]
@@ -5007,7 +5051,7 @@ fn growth_hold_keeps_the_previous_baseline_for_the_next_day() {
     // Day 2, same download: still 3 over 1, still held.
     let day1 = f.file("day1.json", &next_counts(&out));
     let out = assert_ok(&f.run(&["--previous-counts", &day1]));
-    assert_eq!(lines_with(&out, "held "), ["held a2 growth"], "{out}");
+    assert_eq!(lines_with(&out, "held "), ["held a2"], "{out}");
     // A `--hold` source (not read, no `source` line) keeps its baseline too; one with none
     // prints no `held-baseline`.
     let flat = f.file(
@@ -5015,7 +5059,7 @@ fn growth_hold_keeps_the_previous_baseline_for_the_next_day() {
         r#"{"version":1,"sources":{"a1":{"entries":2},"a2":{"entries":3}}}"#,
     );
     let out = assert_ok(&f.run(&["--previous-counts", &flat, "--hold", "a1:licence"]));
-    assert_eq!(lines_with(&out, "held "), ["held a1 licence"], "{out}");
+    assert_eq!(lines_with(&out, "held "), ["held a1"], "{out}");
     assert_eq!(
         lines_with(&out, "held-baseline "),
         ["held-baseline a1 entries=2"]
@@ -5031,7 +5075,7 @@ fn danger_source_over_growth_limit_is_held() {
         .source("p2", "phishing", "domains", "e2.test\ne3.test\n");
     growth(&mut f, "p2", "p2", 1);
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(lines_with(&out, "held "), ["held p2 growth"]);
+    assert_eq!(lines_with(&out, "held "), ["held p2"]);
     assert!(!f.domain_set("phishing").matches("e2.test"));
 }
 
@@ -5056,7 +5100,7 @@ fn more_than_three_suffix_rules_on_suffix_platform_or_popular_name_raise_the_ala
     )
     .unwrap();
     let out = assert_ok(&f.run(&[]));
-    assert_eq!(lines_with(&out, "held "), ["held p2 suffix_rules"], "{out}");
+    assert_eq!(lines_with(&out, "held "), ["held p2"], "{out}");
 }
 
 /// A `hashes-csv` source with `exclude_apps` (Echap's `samples.csv` shape).
@@ -5122,14 +5166,15 @@ fn echap_hashes_held_when_watchware_unreadable() {
     let res = f.run(&[]);
     assert_eq!(res.status.code(), Some(2), "{res:?}");
     assert!(
-        stderr_of(&res).contains("--hold echap:exclude_unreadable"),
+        stderr_of(&res).contains("unless the fetch holds it"),
         "{res:?}"
     );
+    assert!(no_hold_reason(&stderr_of(&res)), "{res:?}");
     std::fs::write(f.dir.join("downloads").join("echap.apps"), "\n\n").unwrap();
     assert_eq!(f.run(&[]).status.code(), Some(2));
     // Held, the kind is published without it.
     let out = assert_ok(&f.run(&["--hold", "echap:exclude_unreadable"]));
-    assert_eq!(lines_with(&out, "held "), ["held echap exclude_unreadable"]);
+    assert_eq!(lines_with(&out, "held "), ["held echap"]);
     assert!(
         stdout_line(&out, "hashes").starts_with("hashes entries=2 "),
         "{out}"

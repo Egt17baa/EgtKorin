@@ -11,7 +11,7 @@ source of any other kind, or none, is an error); the manifest names it in the `h
 build's line for it says entries > 0; and the release notes publish_lists.py would write for this manifest carry
 CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a warning: stopping the build would stop the update of every
 list. Suspending Echap (removing it from data/sources.json) needs the step changed too. Plan 5c Task FP-3: a build
-that held the Echap source (`held <id> <reason>`, e.g. exclude_unreadable when its app names cannot be read) passes
+that held the Echap source (`held <id>`, never why: e.g. its app names could not be read) passes
 only when the manifest names no Echap source at all: nothing of Echap is published, and the rest is.
 
 Reads data/sources.json, the manifest and the build report only: no downloaded file and no built list, and it prints
@@ -29,7 +29,7 @@ import strict_json  # noqa: E402
 
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)")
-HELD_LINE = re.compile(r"held (\S+) (\S+)")
+HELD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 
 
 def echap_sources(sources):

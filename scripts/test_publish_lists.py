@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -792,7 +793,7 @@ class PublishTests(unittest.TestCase):
             {"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20"}, "url": {"cert-polska": CERT["url"]}}))
         doc = json.loads((self.dir / "manifest.json").read_bytes())
         day1 = ("source a1 entries=2 skipped=0\nsource a2 entries=3 skipped=0\nsource a3 entries=7 skipped=0\n"
-                "held a2 growth\nheld a3 alarm\nheld a4 licence\nheld-baseline a2 entries=1\n"
+                "held a2\nheld a3\nheld a4\nheld-baseline a2 entries=1\n"
                 "held-baseline a4 entries=9\npublishable true\n")
         rows = json.loads(pl.load_source_counts(self.dir, doc, day1.encode()))["sources"]
         self.assertEqual(rows["a1"], {"entries": 2})
@@ -825,27 +826,55 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(pl.stale_sources(old, set(), set(), ["trackers"]), [])
 
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
-        # Plan 5c Task FP-3: the notes name every held source with its reason, every withheld kind, and a growth
-        # alarm without previous counts; ids, kinds and reasons only (R-143).
+        # Plan 5c Task FP-3, with counsel's texts (textos-FP-3 §1-§2): every held source and every withheld kind is
+        # named with the same neutral text whatever the reason (T-HOLD-1, T-HOLD-3, T-WITHHELD-1), then T-HOLD-2
+        # once; a growth alarm without previous counts is said apart. build.out says `held <id>`, never why.
         doc = json.loads((self.dir / "manifest.json").read_bytes())
-        reasons = ("licence", "gone", "unverified", "stale", "stale_unknown", "exclude_unreadable", "alarm", "growth",
-                   "suffix_rules")
-        report = "".join("held s-%s %s\n" % (r.replace("_", "-"), r) for r in reasons)
-        report += "kind_withheld trackers held=s-licence entries=0 floor=4\ngrowth-baseline none\n" + REPORT
+        doc["withheld"] = ["hosting"]
+        (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(self.dir)
+        report = "held s-uno\nheld s-dos\nkind_withheld hosting held=s-uno entries=0 floor=4\ngrowth-baseline none\n" \
+            + REPORT
         notes = pl.release_notes("o/r", doc, report.encode())
-        self.assertTrue(notes.startswith(pl.release_notes("o/r", doc)), notes)
-        for r in reasons:
-            self.assertIn("- source s-%s: not used in this publication (%s)" % (r.replace("_", "-"), r), notes)
-        self.assertIn("- list trackers: withheld in this publication; the apps keep their previous trackers list",
-                      notes)
+        self.assertTrue(notes.startswith(pl.release_notes("o/r", doc, REPORT.encode()).split(
+            "\n\nNot included")[0]), notes)
+        self.assertIn(
+            "\n\nNot included in this publication:\n"
+            "- source s-uno: not used in this publication\n"
+            "- source s-dos: not used in this publication\n"
+            "- list hosting: not included in this publication. The previous hosting list is no longer offered for "
+            "download here; a device that already has one keeps the copy it downloaded. A later publication may "
+            "include the list again.\n\n"
+            "Sources and lists are left out of a publication under the project's own publication rules. Leaving one "
+            "out is not an assessment of the source, of its maintainers or of its data, and says nothing about any "
+            "particular entry.", notes)
+        self.assertEqual(notes.count("Sources and lists are left out"), 1)
         self.assertIn("only the absolute cap", notes)
-        self.assertEqual(pl.release_notes("o/r", doc, REPORT.encode()), pl.release_notes("o/r", doc))
+        no_holds = dict(doc)
+        no_holds.pop("withheld")
+        self.assertEqual(pl.release_notes("o/r", no_holds, REPORT.encode()), pl.release_notes("o/r", no_holds))
+        self.assertNotIn("Not included", pl.release_notes("o/r", no_holds))
+        # The one-line text for the run summary, the Actions log and the daily issue (T-HOLD-LOG).
+        self.assertEqual(pl.hold_log_line("s-uno"), "source s-uno: not used in this publication (project publication "
+                                                    "rules; not an assessment of the source or its data)")
         # The published release carries them.
         (self.dir / "build.out").write_text(pp.stamp(report, (self.dir / "manifest.json").read_bytes()),
                                             encoding="utf-8")
         api = FakeApi(release=False)
         self.assertEqual(self.go(api)[0], 0)
-        self.assertIn("- source s-gone: not used in this publication (gone)", api.body)
+        self.assertIn("- source s-dos: not used in this publication\n", api.body)
+
+    def test_no_hold_reason_in_published_notes_or_build_out(self):
+        # Counsel's condition (a) of T-HOLD: no reason is a word of the notes or of the published build.out; an old
+        # `held <id> <reason>` line is not read as a hold at all (its reason would reach the notes).
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        report = "held s-uno\nheld s-dos\n" + REPORT
+        notes = pl.release_notes("o/r", doc, report.encode())
+        # The notes' licence text says «licence» of every list: the holds paragraph is what names the sources.
+        for text in (notes.split("Not included in this publication:")[1], report):
+            words = set(re.split(r"[\s:=,()]+", text))
+            self.assertFalse(words & HOLD_REASONS, (words & HOLD_REASONS, text))
+        self.assertEqual(pl.holds_of("held s-uno licence\n")[0], [])
 
     def test_upstream_without_a_danger_source_of_the_manifest_publishes_nothing(self):
         # Review of FP-2, r1-m3: every danger source the manifest names has its date in upstream.json.
@@ -880,6 +909,11 @@ class PublishTests(unittest.TestCase):
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})
         self.assertEqual(code, 1)
+
+
+# Every hold reason, past or present (counsel's condition (a) of T-HOLD: none in a public text).
+HOLD_REASONS = {"licence", "gone", "unverified", "stale", "stale_unknown", "no_date", "exclude_unreadable", "alarm",
+                "growth", "suffix_rules"}
 
 
 def notes_manifest(**lists):
@@ -968,6 +1002,35 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
             self.assertIn("withdrawal note", err)
             self.assertEqual(api.ops(), [])
             self.assertEqual(api.body, "old")
+
+    def test_withdrawal_note_without_phishing_when_phishing_is_withheld(self):
+        # Counsel's T-WITHDRAWAL-SIN-PHISHING and its rule: no malware and phishing withheld ⇒ the variant (the
+        # sentence that keeps CERT Polska's list gives way to a pointer below); phishing listed with exactly CERT
+        # Polska ⇒ the note in force; anything else ⇒ still an error.
+        self.assertEqual(pl.MALWARE_WITHDRAWAL_NOTE_NO_PHISHING, (
+            "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la categoría "
+            "`malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del proyecto encontró "
+            "en ella dominios de webs conocidas que el proyecto considera legítimas, y EgtKorin prioriza no marcar "
+            "webs por error. La retirada no supone ninguna valoración de ningún dominio concreto. Esta publicación "
+            "tampoco incluye la lista de `phishing` (ver más abajo). Mientras no haya una fuente medida para esa "
+            "categoría, la app indica que no tiene lista de dominios de malware."
+            "\n\n"
+            "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the `malware` "
+            "category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement by the project "
+            "found in it domains of well-known websites that the project considers legitimate, and EgtKorin gives "
+            "priority to not flagging websites by mistake. The withdrawal is not an assessment of any particular "
+            "domain. This publication does not include the `phishing` list either (see below). Until there is a "
+            "measured source for that category, the app shows that it has no malware domain list."))
+        m = notes_manifest(ads=[MIT_SRC])
+        m["withheld"] = ["phishing"]
+        body = pl.release_notes("o/r", m, b"held cert-polska\nkind_withheld phishing held=cert-polska entries=0 "
+                                          b"floor=4\n")
+        self.assertIn(pl.MALWARE_WITHDRAWAL_NOTE_NO_PHISHING, body)
+        self.assertNotIn(pl.MALWARE_WITHDRAWAL_NOTE, body)
+        self.assertNotIn("CERT Polska Warning List", body)
+        self.assertLess(body.index(pl.MALWARE_WITHDRAWAL_NOTE_NO_PHISHING), body.index("Not included in this"))
+        self.assertIn("- source cert-polska: not used in this publication\n- list phishing: not included in this "
+                      "publication. The previous phishing list is no longer offered for download here", body)
 
     def test_publish_writes_the_withdrawal_note(self):
         files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "phishing-bbbbbbbbbbbbbbbb.kfl": b"PPP"}

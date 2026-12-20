@@ -112,14 +112,18 @@ class CheckEchap(unittest.TestCase):
     def test_held_echap_passes_only_when_the_manifest_names_no_echap(self):
         # Plan 5c Task FP-3: a held Echap source (its app names unreadable) is left out; the rest is published.
         out = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
-                     "held echap-stalkerware-hashes exclude_unreadable")
+                     "held echap-stalkerware-hashes")
         self.assertEqual(errors(m=manifest(ESET, CERT), out=out, notes=pl.release_body("o/r")), [])
         got = errors(out=out)
         self.assertEqual(got, ["manifest: the Echap source echap-stalkerware-hashes was held by the build but the "
                                "manifest names it"])
         # A hold of another source changes nothing for Echap.
-        other = report("source eset-malware-ioc entries=73 skipped=0", "held eset-malware-ioc alarm")
+        other = report("source eset-malware-ioc entries=73 skipped=0", "held eset-malware-ioc")
         self.assertTrue(errors(m=manifest(ESET, CERT), out=other))
+        # Counsel's T-HOLD-RAW: the build says `held <id>`, never why; an old line with a reason is no hold.
+        old = report("list hashes entries=73", "source eset-malware-ioc entries=73 skipped=0",
+                     "held echap-stalkerware-hashes exclude_unreadable")
+        self.assertTrue(errors(m=manifest(ESET, CERT), out=old, notes=pl.release_body("o/r")))
 
     def test_echap_skipped_rows_only_warn(self):
         out = GOOD_OUT.replace("entries=3228 skipped=0", "entries=3228 skipped=7")

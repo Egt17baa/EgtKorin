@@ -156,7 +156,7 @@ pub struct BuildOutput {
     pub sources: Vec<SourceReport>,
     /// Entries removed by the false-positive control, per source and rule (after the sources).
     pub fp: Vec<FpReport>,
-    /// Plan 5c Task FP-3: `held <id> <reason>` per held source, `kind_withheld <kind> held=<ids>
+    /// Plan 5c Task FP-3: `held <id>` per held source (never its reason: counsel, T-HOLD-RAW), `kind_withheld <kind> held=<ids>
     /// entries=<n> floor=<m>` per withheld kind, and `growth-baseline previous|none` when a
     /// source has a growth alarm. Totals and ids only, never a domain (R-143).
     pub holds: Vec<String>,
@@ -1584,7 +1584,8 @@ fn read_exclude_apps(
     let path = downloads.join(format!("{id}.apps"));
     let unreadable = |why: String| {
         BuildError::Safety(format!(
-            "source {id}: exclude_apps names {}: {why}: hold it (--hold {id}:exclude_unreadable)",
+            "source {id}: exclude_apps names {}: {why}: nothing is built with this source unless \
+             the fetch holds it (fetch_sources.py --holds-out)",
             path.display()
         ))
     };
@@ -2980,6 +2981,7 @@ fn write_fp_report(
     path: &Path,
     runs: &BTreeMap<String, SourceRun>,
     excluded_apps: &BTreeMap<String, BTreeMap<String, usize>>,
+    holds: &BTreeMap<String, &'static str>,
 ) -> Result<(), BuildError> {
     let mut rows: Vec<&RemovedRow> = runs.values().flat_map(|r| &r.rows).collect();
     rows.sort();
@@ -3019,6 +3021,14 @@ fn write_fp_report(
             for (app, n) in apps {
                 out.push_str(&format!("{id}\t{app}\t{n}\n"));
             }
+        }
+    }
+    // Counsel's texts for FP-3 (T-HOLD, condition (a)): the reason of each hold is written only
+    // here, never in the build's output.
+    if !holds.is_empty() {
+        out.push_str("\nsource\theld\n");
+        for (id, reason) in holds {
+            out.push_str(&format!("{id}\t{reason}\n"));
         }
     }
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -3178,7 +3188,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     holds.extend(fp_run.holds.iter().map(|(k, v)| (k.clone(), *v)));
     let mut hold_lines_head = fp_run.guard.clone();
     if let Some(report) = &a.fp_report {
-        write_fp_report(report, &fp_run.runs, &excluded_apps)?;
+        write_fp_report(report, &fp_run.runs, &excluded_apps, &holds)?;
     }
     // A held source leaves its kind's manifest entry.
     for input in inputs.values_mut() {
@@ -3198,11 +3208,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     };
 
     let mut built = Vec::new();
-    hold_lines_head.extend(
-        holds
-            .iter()
-            .map(|(id, reason)| format!("held {id} {reason}")),
-    );
+    hold_lines_head.extend(holds.keys().map(|id| format!("held {id}")));
     // Review of FP-3, I-1: a held source's baseline for the next run is its previous count, never
     // today's (`publish_lists.py` writes it into `source-counts.json`), or the growth alarm would
     // hold it for one day only. Without a previous count it has none, and its group gets only the cap.
@@ -3268,12 +3274,14 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             built.push(b);
             continue;
         }
-        if let Some((id, reason)) = held_here
+        // Counsel's texts for FP-3 (condition (a)): the error is a public log line, so it names
+        // the kind only, never a source with its reason (they are in the local `--fp-report`).
+        if held_here
             .iter()
-            .find(|(_, r)| hold_class(r) == HoldClass::Suspicion)
+            .any(|(_, r)| hold_class(r) == HoldClass::Suspicion)
         {
             return Err(BuildError::Safety(format!(
-                "suspicious_hold_guts_kind {} {id}:{reason}: without it the kind has {entries} \
+                "suspicious_hold_guts_kind {}: without its held sources the kind has {entries} \
                  entries, under its floor {floor}; nothing is published",
                 kind_name(kind)
             )));

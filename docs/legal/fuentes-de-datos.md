@@ -1196,6 +1196,7 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
   lista también, y las de las apps de monitorización que se anuncian abiertamente con usos lícitos que el control
   de falsos positivos identifica por su nombre de paquete (Plan 5c, tarea FP-3); si el fichero de *watchware* no
   puede leerse, la fuente se retiene. Coste aceptado: esos APK no se señalan.
+- **`watchware.yaml` (2026-12-20; Plan 5c, tarea FP-3).** Fichero del mismo repositorio de Echap y bajo la misma licencia (CC-BY-4.0): `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/watchware.yaml`. Se usa **solo como filtro**: se leen los nombres de sus apps para descartar sus muestras de `samples.csv`. Ningún dato suyo se publica, se compila en una lista ni entra en el APK; por eso no añade obligación de atribución propia (las condiciones del §3 de CC BY 4.0 se activan al compartir) y la atribución de Echap en `NOTICE` no cambia. Si no puede leerse, la fuente se retiene (párrafo anterior). Precisa la condición (c): `watchware.yaml` sigue sin usarse como dato.
 
 ### echap-stalkerware-domains
 

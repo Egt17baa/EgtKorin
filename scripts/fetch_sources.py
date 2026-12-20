@@ -81,6 +81,9 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # A danger source whose upstream has not changed for more than this many days is held (decisions-7 §64.6).
 STALE_SOURCE_DAYS = 180
+# Counsel's T-HOLD-LOG (textos-FP-3 §1), literal; the same text as publish_lists.HOLD_LOG_LINE.
+HOLD_LOG_LINE = ("source %s: not used in this publication (project publication rules; not an assessment of the "
+                 "source or its data)")
 FUTURE_MARGIN_DAYS = 1
 GITHUB_API = "https://api.github.com"
 CODEBERG_API = "https://codeberg.org/api/v1"
@@ -689,7 +692,6 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                 except FetchError as e:
                     if not args.holds_out:
                         raise
-                    print("%s app names unreadable (%s): held" % (s.id, e))
                     held[s.id] = "exclude_unreadable"
             if args.upstream_out:
                 current = "upstream dates"
@@ -705,8 +707,10 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                 current = "holds"
                 Path(args.holds_out).write_text("".join("%s:%s\n" % kv for kv in sorted(held.items())),
                                                 encoding="utf-8")
-                for sid, reason in sorted(held.items()):
-                    print("%s held %s" % (sid, reason))
+                # Counsel's T-HOLD-LOG (condition (a)): the public log names the source, never why; the reasons are
+                # only in --holds-out, which the CI neither uploads nor prints.
+                for sid in sorted(held):
+                    print(HOLD_LOG_LINE % sid)
             ok = True
         except FetchError as e:
             print("error: %s: %s" % (current, e), file=sys.stderr)
