@@ -272,8 +272,8 @@ jobs:
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
       # Plan 5c Task FP-4 (decisions-7 §66.3.6): the published lists-current against the day's references (never-block,
       # official brand domains, PSL, platforms, popularity once it is not pending, canaries). A match goes to the run
-      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); this
-      # same run replaces the lists. It deletes nothing, switches nothing off and never fails the run.
+      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); a
+      # publishing run replaces the lists (not a dry run). It deletes nothing, switches nothing off and never fails the run.
       - name: live release check
         continue-on-error: true
         env:
@@ -351,13 +351,14 @@ jobs:
           ls -l "$out"
       # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
       # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
-      # plus the canaries and the must-have shorteners. Any problem fails the job: nothing is signed or published. It
+      # plus the canaries and the must-have shorteners, and a dump for every gated kind the manifest publishes (none
+      # for a withheld kind). Any problem fails the job: nothing is signed or published. It
       # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included (§66.3.2).
       # Then the live check's lines go into out/build.out, where the release notes read them.
       - name: false-positive exit gate
         run: |
           set -euo pipefail
-          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
       # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed

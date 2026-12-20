@@ -11,8 +11,20 @@ decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6,
   exit 1: the job fails and nothing is published. What it prints is the kind, the rule and the first 12 hex of the
   name's SHA-256 (R-143: a truncated hash is not anonymity, but no reader or search engine finds a name in the
   project's output); a missing shortener is printed by name (a shortener is not a name of the control). With
-  `--popularity-pending` rule 5 is not checked, and the output says so.
+  `--popularity-pending` rule 5 is not checked, and the output says so. It also fails closed on a missing dump
+  (review of FP-4, I-2): `--manifest` is the build's manifest.json, and every danger kind, `shorteners` and `hosting`
+  it publishes must have its dump, and no dump may be of a kind it does not publish; a kind of its `withheld` has no
+  dump and is not a fault.
+- The gate's platforms (review of FP-4, M-4): the suffix entries of the dumped `hosting` list, with the tenancy file.
+  They come from korin's output, not from the control's own set (`FpData.hosting`, the hosting sources and the own
+  suffix entries less `--caution-exclude`, held sources and `h3`), because the gate reads no upstream download: it
+  checks what is published, with the platforms that are published. The published list is that same set less what
+  its compilation drops, so the gate sees as many platforms or fewer. Fewer platforms give a shorter registrable
+  domain and a longer chain: rules 3 and 5 then find more, never less (the gate fails, closed); the one thing it
+  would not see is rule 1 on a platform apex korin knew and did not publish. Dumping the control's set instead would
+  not make the gate independent of korin either, and would check a set nobody receives.
 - `measure` (local only, never in CI): what a source would bring, measured against the popularity list (§66.3.4).
+  `--measure <id>` (the plan's spelling) is the same as `measure --id <id>`.
 - `cross` (for FP-6 and Tasks 15 to 17): the names of a source equal to or under a protected one.
 
 Canaries (§66.3.3b) are the names of scripts/testdata/fp_canaries.txt and the names of
@@ -29,6 +41,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import strict_json  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 CANARIES_FILE = TESTDATA / "fp_canaries.txt"
@@ -36,6 +51,8 @@ REGRESSION_FILE = TESTDATA / "fp0_regression.tsv"
 REGRESSION_HEADER = "name\texpected_rule\tcrux_2026_11"
 
 DANGER_KINDS = ("phishing", "malware")
+# The kinds `korin lists build --dump-entries` writes: the danger kinds, and the two caution kinds the gate reads.
+DUMPED_KINDS = DANGER_KINDS + ("shorteners", "hosting")
 PROTECTED_SETS = ("never-block", "brand-official", "app-and-system")
 
 # Hosts the app and the system must always reach (§64.3). Each one is in data/never-block.txt, itself or under a
@@ -338,6 +355,9 @@ class Rules:
         self.tlds = {r[4:] for r in restricted if r.startswith("tld:")}
         self.cc2 = {r[4:] for r in restricted if r.startswith("cc2:")}
         self.false_positives = set(false_positives)
+        # Decisions-7 §116 (FP-5c; korin's `rule7_parents`): a suffix entry above a line of rule 7 would block the
+        # withdrawn name again, so rule 7 removes it too.
+        self.fp_parents = {p for n in self.false_positives for p in proper_parents(n)}
         self.popularity_checked = popularity is not None
         self.popular = {}
         for item in popularity or ():
@@ -396,9 +416,18 @@ class Rules:
             return "4"
         if any(n in self.popular for n in chain):
             return "5"
-        if any(n in self.false_positives for n in [name] + proper_parents(name)):
+        if (any(n in self.false_positives for n in [name] + proper_parents(name))
+                or (suffix and name in self.fp_parents)):
             return "7"
         return None
+
+    def rule7_lines(self, name, suffix=False):
+        """The lines of rule 7 an entry would list again: the name or a parent, and with a suffix entry every line
+        under it (decisions-7 §116), as korin's `rule7_relisted` counts them."""
+        out = {n for n in [name] + proper_parents(name) if n in self.false_positives}
+        if suffix and name in self.fp_parents:
+            out |= {n for n in self.false_positives if n.endswith("." + name)}
+        return out
 
     def rank(self, name):
         """The best popularity rank of the chain of `name`, or None."""
@@ -434,9 +463,13 @@ def output_gate(dump_dir, psl_dat, hosting, never_block, brand_official, exact_u
     return out
 
 
-def canaries(day_popularity, canary_file=CANARIES_FILE, regression_file=REGRESSION_FILE):
-    """fp_canaries.txt ∪ the names of fp0_regression.tsv present in that day's popularity file."""
+def canaries(day_popularity, canary_file=CANARIES_FILE, regression_file=REGRESSION_FILE, registrable=None):
+    """fp_canaries.txt ∪ the names of fp0_regression.tsv present in that day's popularity file: a host of it, or,
+    with `registrable` (Rules.registrable), the registrable domain of a host, as rule 5 reads it (review of FP-4,
+    M-5: CrUX gives many origins as `www.<name>`)."""
     day = set(day_popularity or ())
+    if registrable is not None:
+        day |= {r for r in map(registrable, list(day)) if r is not None}
     return set(read_canaries(canary_file)) | {n for n, _, _ in read_regression(regression_file) if n in day}
 
 
@@ -448,6 +481,39 @@ def canary_hits(dump_dir, names):
         if path.exists():
             entries = read_dump(path)
             out.extend((kind, n) for n in sorted(names) if matches(n, entries))
+    return out
+
+
+def manifest_kinds(raw):
+    """(published kinds, withheld kinds) of the build's manifest.json; GateError if it cannot be read whole or names
+    a kind both published and withheld."""
+    try:
+        manifest = strict_json.load_manifest(raw)
+    except ValueError as e:
+        raise GateError("manifest: unreadable") from e
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("lists"), list):
+        raise GateError("manifest: no lists")
+    published = [i.get("kind") if isinstance(i, dict) else None for i in manifest["lists"]]
+    withheld = manifest.get("withheld", [])
+    if not isinstance(withheld, list) or not all(isinstance(k, str) for k in published + withheld):
+        raise GateError("manifest: a kind is not a string")
+    if len(set(published)) != len(published) or set(published) & set(withheld):
+        raise GateError("manifest: a kind given twice, or both published and withheld")
+    return set(published), set(withheld)
+
+
+def dump_problems(dump_dir, published):
+    """[(kind, why)]: a dumped kind the manifest publishes with no dump («missing»), and a dump of a kind it does not
+    publish, or a file that is not a dump of a dumped kind («unexpected»). A withheld kind has no dump: no fault."""
+    out = []
+    present = sorted(p.name for p in Path(dump_dir).iterdir())
+    for kind in DUMPED_KINDS:
+        if kind in published and "%s.txt" % kind not in present:
+            out.append((kind, "missing"))
+    for name in present:
+        kind = name[:-4] if name.endswith(".txt") else None
+        if kind not in DUMPED_KINDS or kind not in published or not Path(dump_dir, name).is_file():
+            out.append((kind if kind in DUMPED_KINDS else "other", "unexpected"))
     return out
 
 
@@ -484,7 +550,7 @@ def measure(source_id, entries, popularity, popularity_union, ctx):
         union = Rules(ctx.psl, ctx.hosting, popularity=[h if isinstance(h, str) else h[0]
                                                           for month in popularity_union for h in month])
     per_rule, buckets = {}, {b: 0 for b in TOP_BUCKETS}
-    top_100k, from_100k_to_1m, union_hits, relisted = [], [], 0, []
+    top_100k, from_100k_to_1m, union_hits, relisted = [], [], 0, set()
     for e in sorted(entries):
         name, suffix = (e[2:-1], True) if e.startswith("||") and e.endswith("^") else (e, False)
         rule = ctx.rule(name, suffix)
@@ -492,8 +558,7 @@ def measure(source_id, entries, popularity, popularity_union, ctx):
             rule = "5"
         if rule is not None:
             per_rule[rule] = per_rule.get(rule, 0) + 1
-        if any(n in ctx.false_positives for n in [name] + proper_parents(name)):
-            relisted.append(name)
+        relisted.update(ctx.rule7_lines(name, suffix))
         rank = pop.rank(name)
         if rank is not None:
             for b in TOP_BUCKETS:
@@ -504,7 +569,7 @@ def measure(source_id, entries, popularity, popularity_union, ctx):
             union_hits += 1
     return {"source": source_id, "entries": len(entries), "per_rule": per_rule, "top": buckets,
             "first_100k": top_100k, "from_100k_to_1m": from_100k_to_1m,
-            "union_rule5": union_hits if union is not None else None, "rule7_relisted": relisted}
+            "union_rule5": union_hits if union is not None else None, "rule7_relisted": sorted(relisted)}
 
 
 def write_measure(result, out_dir):
@@ -578,16 +643,22 @@ def gate_main(a, out):
     hosting_path = dump / "hosting.txt"
     hosting = {n for n, s in read_dump(hosting_path) if s} if hosting_path.exists() else set()
     ctx = _context(a, hosting)
+    published, _ = manifest_kinds(Path(a.manifest).read_bytes())
     popularity = None
     if not a.popularity_pending:
         if not a.popularity or not a.popularity_top:
             raise GateError("--popularity and --popularity-top, or --popularity-pending")
         popularity = [h for h, _ in read_crux(_read(a.popularity), int(a.popularity_top))]
     failed = 0
+    for kind, why in dump_problems(dump, published):
+        out("gate-dump %s %s" % (why, kind))
+        failed += 1
     for kind, name, rule in output_gate(dump, popularity=popularity, **ctx):
         out("gate-hit %s rule=%s sha256=%s" % (kind, rule, sha12(name)))
         failed += 1
-    for kind, name in canary_hits(dump, canaries(popularity, a.canaries, a.regression)):
+    registrable = Rules(read_psl(ctx["psl_dat"]), ctx["hosting"], ctx["never_block"],
+                        ctx["brand_official"]).registrable
+    for kind, name in canary_hits(dump, canaries(popularity, a.canaries, a.regression, registrable)):
         out("gate-hit %s rule=canary sha256=%s" % (kind, sha12(name)))
         failed += 1
     compiled = {n for n, _ in read_dump(shorteners_path)} if shorteners_path.exists() else set()
@@ -618,6 +689,7 @@ def main(argv=None, out=print):
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate")
     g.add_argument("--dump", required=True)
+    g.add_argument("--manifest", required=True)
     _context_args(g)
     g.add_argument("--canaries", default=str(CANARIES_FILE))
     g.add_argument("--regression", default=str(REGRESSION_FILE))
@@ -632,6 +704,12 @@ def main(argv=None, out=print):
     m.add_argument("--popularity", required=True)
     m.add_argument("--popularity-union", nargs="*")
     m.add_argument("--out", required=True)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # Review of FP-4, M-2: the plan and its tasks write `cross_check_sources.py --measure <id>`.
+    if argv and argv[0] == "--measure" and len(argv) >= 2:
+        argv = ["measure", "--id", argv[1]] + argv[2:]
+    elif argv and argv[0].startswith("--measure="):
+        argv = ["measure", "--id", argv[0].split("=", 1)[1]] + argv[1:]
     a = ap.parse_args(argv)
     try:
         return gate_main(a, out) if a.cmd == "gate" else measure_main(a, out)

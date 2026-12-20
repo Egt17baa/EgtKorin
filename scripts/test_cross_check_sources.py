@@ -106,6 +106,17 @@ class OutputGate(unittest.TestCase):
     def test_output_gate_catches_rule_7(self):
         self.assertEqual(self.rules_of(["a.retirado.test", "noretirado.test"]), {("a.retirado.test", "7")})
 
+    def test_output_gate_catches_rule_7_suffix_above_withdrawn_name(self):
+        # Decisions-7 §116 (FP-5c; korin's fp.rs, `rule7_parents`): a suffix entry above a line of rule 7 would block
+        # the withdrawn name again, so it goes too; an exact entry on the parent stays, as in korin.
+        fps = {"sub.empresa.test"}
+        self.assertEqual(self.rules_of(["||empresa.test^"], false_positives=fps), {("empresa.test", "7")})
+        self.assertEqual(self.rules_of(["empresa.test", "||otra.empresa.test^"], false_positives=fps), set())
+        rules = ccs.Rules(ccs.read_psl(FIXTURE_PSL), false_positives={"a.b.empresa.test"})
+        self.assertEqual(rules.rule("b.empresa.test", True), "7")
+        self.assertEqual(rules.rule("empresa.test", True), "7")
+        self.assertIsNone(rules.rule("empresa.test", False))
+
     def test_output_gate_agrees_with_fp_vectors(self):
         # The shared vectors of FP-1 (also read by korin-cli's fp_vectors_tsv_agrees): the danger kinds.
         ctx = dict(psl=[], hosting=set(), tenancy=set(), never_block=set(), brand=set(), exact=set(),
@@ -159,7 +170,18 @@ def write_inputs(d):
     return files
 
 
-def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, regression=None):
+def write_manifest(path, published=("phishing", "shorteners", "hosting"), withheld=()):
+    """A built manifest.json as the gate reads it: the kinds of `lists`, and `withheld`."""
+    doc = {"format": 1, "generated_at": "2026-12-20T00:00:00Z",
+           "lists": [{"kind": k, "file": "%s-0000000000000000.kfl" % k, "sha256": "0" * 64, "size": 1,
+                      "sources": []} for k in published]}
+    if withheld:
+        doc["withheld"] = list(withheld)
+    Path(path).write_text(json.dumps(doc), encoding="utf-8")
+
+
+def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, regression=None,
+                 skip_dumps=()):
     inputs = Path(d, "in")
     inputs.mkdir(exist_ok=True)
     write_inputs(inputs)
@@ -167,10 +189,14 @@ def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, re
         Path(inputs, "regression").write_text(regression, encoding="utf-8")
     dump_dir = Path(d, "dump")
     dump_dir.mkdir(exist_ok=True)
-    dump(dump_dir, "phishing", entries)
-    dump(dump_dir, "shorteners", ccs.MUST_HAVE_SHORTENERS if shorteners is None else shorteners)
-    dump(dump_dir, "hosting", ["||pages.dev^"])
-    argv = ["gate", "--dump", str(dump_dir), "--psl", str(inputs / "psl"), "--never-block",
+    for kind, lines in (("phishing", entries), ("hosting", ["||pages.dev^"]),
+                        ("shorteners", ccs.MUST_HAVE_SHORTENERS if shorteners is None else shorteners)):
+        if kind not in skip_dumps:
+            dump(dump_dir, kind, lines)
+    if not Path(d, "manifest.json").exists():
+        write_manifest(Path(d, "manifest.json"))
+    argv = ["gate", "--dump", str(dump_dir), "--manifest", str(Path(d, "manifest.json")), "--psl",
+            str(inputs / "psl"), "--never-block",
             str(inputs / "never-block"), "--brands", str(inputs / "brands"), "--tenancy", str(inputs / "tenancy"),
             "--exact-user-content", str(inputs / "exact"), "--restricted", str(inputs / "restricted"),
             "--false-positives", str(inputs / "fp"), "--canaries", str(inputs / "canaries"),
@@ -242,7 +268,8 @@ class GateCommand(unittest.TestCase):
         # No shorteners dump at all: every one is missing.
         Path(self.dir, "dump", "shorteners.txt").unlink()
         lines = []
-        args = ["gate", "--dump", str(Path(self.dir, "dump"))] + [x for k in (
+        args = ["gate", "--dump", str(Path(self.dir, "dump")), "--manifest", str(Path(self.dir, "manifest.json"))] + [
+            x for k in (
             "psl", "never-block", "brands", "tenancy") for x in ("--" + k, str(Path(self.dir, "in", k)))]
         args += ["--exact-user-content", str(Path(self.dir, "in", "exact")), "--restricted",
                  str(Path(self.dir, "in", "restricted")), "--false-positives", str(Path(self.dir, "in", "fp")),
@@ -250,6 +277,65 @@ class GateCommand(unittest.TestCase):
                  str(Path(self.dir, "in", "regression")), "--popularity-pending"]
         self.assertEqual(ccs.main(args, out=lines.append), 1)
         self.assertEqual(sum(l.startswith("gate-missing-shortener ") for l in lines), len(ccs.MUST_HAVE_SHORTENERS))
+
+    def test_missing_dump_of_a_published_kind_fails_the_gate(self):
+        # Review of FP-4, I-2: every danger kind, `shorteners` and `hosting` the manifest publishes has its dump.
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+        manifest = Path(self.dir, "manifest.json")
+        dump_dir = Path(self.dir, "dump")
+        write_manifest(manifest, ("phishing", "malware", "shorteners", "hosting"))
+        dump(dump_dir, "malware", ["estafa.test"])
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+        for kind in ("phishing", "malware", "shorteners", "hosting"):
+            for k in ("phishing", "malware", "shorteners", "hosting"):
+                Path(dump_dir, "%s.txt" % k).unlink(missing_ok=True)
+            if kind != "malware":
+                dump(dump_dir, "malware", ["estafa.test"])
+            rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, skip_dumps=(kind,))
+            self.assertEqual(rc, 1, (kind, out))
+            self.assertIn("gate-dump missing %s" % kind, out)
+            self.assertIn("gate failed", out)
+        Path(dump_dir, "malware.txt").unlink(missing_ok=True)
+        # A withheld kind has no dump, and that is no fault.
+        write_manifest(manifest, withheld=("malware",))
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+        # A dump of a kind the manifest does not publish (withheld, or absent), or a stray file, fails it too.
+        dump(Path(self.dir, "dump"), "malware", ["estafa.test"])
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-dump unexpected malware", out)
+        Path(self.dir, "dump", "malware.txt").unlink()
+        Path(self.dir, "dump", "notes").write_text("x\n", encoding="ascii")
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-dump unexpected other", out)
+        Path(self.dir, "dump", "notes").unlink()
+        # A manifest that cannot be read, or that gives a kind both published and withheld, fails closed.
+        for bad in ("{", json.dumps({"format": 1, "lists": [{"kind": "malware"}], "withheld": ["malware"]})):
+            manifest.write_text(bad, encoding="utf-8")
+            rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+            self.assertEqual(rc, 1, out)
+            self.assertTrue(out.endswith("gate failed: manifest: unreadable") or "both published" in out, out)
+        manifest.unlink()
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+
+    def test_fp0_canary_by_the_registrable_domain_of_a_popularity_host(self):
+        # Review of FP-4, M-5: CrUX gives many origins as `www.<name>`; the canary compares by R(host), as rule 5.
+        regression = "name\texpected_rule\tcrux_2026_11\nfabricada.test\t5\tnone\n"
+        rc, out = run_gate_cli(self.dir, ["fabricada.test"], popularity=["www.fabricada.test"], regression=regression)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-hit phishing rule=canary sha256=%s" % ccs.sha12("fabricada.test"), out)
+        rules = ccs.Rules(ccs.read_psl(FIXTURE_PSL))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "r").write_text(regression, encoding="utf-8")
+            Path(d, "c").write_text("protegido.test\n", encoding="utf-8")
+            self.assertEqual(ccs.canaries({"www.fabricada.test"}, Path(d, "c"), Path(d, "r")), {"protegido.test"})
+            self.assertEqual(ccs.canaries({"www.fabricada.test"}, Path(d, "c"), Path(d, "r"), rules.registrable),
+                             {"protegido.test", "fabricada.test"})
 
     def test_must_have_shorteners_include_tr_ee(self):
         self.assertIn("tr.ee", ccs.MUST_HAVE_SHORTENERS)
@@ -265,7 +351,8 @@ class GateCommand(unittest.TestCase):
         Path(self.dir, "in", "psl").write_text("com\n", encoding="utf-8")
         lines = []
         argv = ["gate", "--dump", str(Path(self.dir, "missing"))] + ["--psl", "x"] * 0
-        self.assertNotEqual(ccs.main(argv + ["--psl", str(Path(self.dir, "in", "psl")), "--never-block", "x",
+        self.assertNotEqual(ccs.main(argv + ["--manifest", "x", "--psl", str(Path(self.dir, "in", "psl")),
+                                             "--never-block", "x",
                                              "--brands", "x", "--tenancy", "x", "--exact-user-content", "x",
                                              "--restricted", "x", "--false-positives", "x",
                                              "--popularity-pending"], out=lines.append), 0)
@@ -400,8 +487,41 @@ class Measure(unittest.TestCase):
         self.assertEqual(r["per_rule"], {"1": 1, "4": 1, "3": 1, "5": 3, "7": 1})
         self.assertEqual(r["top"], {10_000: 1, 100_000: 2, 1_000_000: 3})
         self.assertEqual(sorted(r["first_100k"]), [("mid.test", 50_000), ("www.top.test", 1000)])
-        self.assertEqual(r["rule7_relisted"], ["a.retirado.test"])
+        self.assertEqual(r["rule7_relisted"], ["retirado.test"])  # the line's name, as korin's rule7_relisted
         self.assertIsNone(r["union_rule5"])
+
+    def test_measure_counts_a_suffix_above_a_rule_7_line_as_relisted(self):
+        # Review of FP-4, M-3 (decisions-7 §116; korin's `rule7_relisted`): a suffix entry above a line of rule 7
+        # lists it again; the report names the line, never the entry above it.
+        c = fixture_context(false_positives={"sub.empresa.test", "retirado.test"})
+        ctx = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=None, **c)
+        r = ccs.measure("src", {"||empresa.test^", "empresa.test", "nadie.test"}, [], None, ctx)
+        self.assertEqual(r["rule7_relisted"], ["sub.empresa.test"])
+        self.assertEqual(r["per_rule"], {"7": 1})
+        r = ccs.measure("src", {"empresa.test"}, [], None, ctx)
+        self.assertEqual(r["rule7_relisted"], [])
+
+    def test_measure_alias_of_the_plan(self):
+        # Review of FP-4, M-2: `--measure <id>` (the plan's spelling) is `measure --id <id>`.
+        with tempfile.TemporaryDirectory() as d:
+            inputs = Path(d, "in")
+            inputs.mkdir()
+            write_inputs(inputs)
+            Path(inputs, "entries").write_text("estafa.test\n||x.retirado.test^\n", encoding="utf-8")
+            Path(inputs, "crux").write_text("origin,rank\nhttps://www.famosa.test,1000\n", encoding="utf-8")
+            common = ["--entries", str(inputs / "entries"), "--psl", str(inputs / "psl"), "--never-block",
+                      str(inputs / "never-block"), "--brands", str(inputs / "brands"), "--tenancy",
+                      str(inputs / "tenancy"), "--exact-user-content", str(inputs / "exact"), "--restricted",
+                      str(inputs / "restricted"), "--false-positives", str(inputs / "fp"), "--popularity",
+                      str(inputs / "crux")]
+            got = []
+            for i, head in enumerate((["measure", "--id", "src"], ["--measure", "src"], ["--measure=src"])):
+                lines = []
+                self.assertEqual(ccs.main(head + common + ["--out", str(Path(d, "o%d" % i))], out=lines.append), 0)
+                got.append(lines)
+            self.assertEqual(got[0], got[1])
+            self.assertEqual(got[0], got[2])
+            self.assertEqual(json.loads(got[0][0])["source"], "src")
 
     def test_measure_reports_100k_to_1m_and_twelve_month_union(self):
         months = [["viejo.test"], ["www.otro.test"]] + [[]] * 10
@@ -443,6 +563,22 @@ class Workflows(unittest.TestCase):
             build = step_text(wf, "build lists")
             self.assertIn('--dump-entries "$RUNNER_TEMP/fp-dump"', build)
             self.assertNotIn("/out/fp-dump", build)
+
+    def test_gate_and_korin_use_the_same_popularity(self):
+        # Review of FP-4, I-3: the day korin takes CrUX (FP-2 Step 6), the gate must take the same file and cut, or
+        # rule 5 loses its second check. Either both say --popularity-pending, or both give the same --popularity and
+        # --popularity-top; in both workflows.
+        def form(step):
+            pending = "--popularity-pending" in step
+            given = tuple(re.findall(r"--popularity(?:-top)?[ =](\S+)", step))
+            return pending, given
+        for wf in ("lists.yml", "lists-dry-run.yml"):
+            build, gate_step = form(step_text(wf, "build lists")), form(step_text(wf, GATE_STEP))
+            self.assertEqual(build, gate_step, wf)
+            self.assertTrue(build[0] != bool(build[1]), (wf, build))  # pending, or a file: never both, never none
+        bad = step_text("lists.yml", GATE_STEP).replace("--popularity-pending",
+                                                        '--popularity "$P" --popularity-top 1000000')
+        self.assertNotEqual(form(step_text("lists.yml", "build lists")), form(bad))
 
     def test_recovery_publish_still_runs_the_fp_gate(self):
         # §66.3.2: `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.

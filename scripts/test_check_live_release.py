@@ -65,6 +65,9 @@ class LiveRelease(unittest.TestCase):
         for name in ("protegido", "marca", "pages", "canario", "estafa"):
             self.assertNotIn(name, summary)
             self.assertNotIn(name, "\n".join(lines))
+        # Review of FP-4, M-6: the check runs in the dry run too, and before steps that can fail: never «this run».
+        self.assertIn("live-release: 3 match(es); a publishing run replaces the lists", lines)
+        self.assertNotIn("this run", summary)
         # Into the build's report (out/build.out), then the release notes, by hash.
         build_out = self.dir / "build.out"
         build_out.write_text("manifest-sha256 x\nphishing entries=1\n", encoding="ascii")
@@ -88,6 +91,7 @@ class LiveRelease(unittest.TestCase):
         finally:
             shutil.rmtree(rel)
         self.assertTrue(lines[0].startswith("live-release unreadable"), lines)
+        self.assertTrue(lines[0].endswith("; a publishing run replaces it"), lines)
         self.assertEqual((self.dir / "hits").read_text(), "")
 
     def test_live_release_popularity_is_rule_5(self):
@@ -99,6 +103,22 @@ class LiveRelease(unittest.TestCase):
         finally:
             shutil.rmtree(rel)
         self.assertIn("live-release-hit phishing rule=5 sha256=%s" % ccs.sha12("www.famosa.test"), lines)
+
+    def test_live_release_canary_of_fp0_by_registrable_domain(self):
+        # Review of FP-4, M-5: a fp0 name is a canary when CrUX gives it as `www.<name>`.
+        crux = self.dir / "crux.csv"
+        crux.write_text("origin,rank\nhttps://www.fabricada.test,1000\n", encoding="utf-8")
+        argv = ["check", "--out", str(self.dir / "hits")] + inputs(self.dir) + [
+            "--popularity", str(crux), "--popularity-top", "1000000"]
+        Path(self.dir, "regression").write_text("name\texpected_rule\tcrux_2026_11\nfabricada.test\t5\tnone\n",
+                                                encoding="utf-8")
+        rel = release_dir({"phishing": [("fabricada.test", False)]})
+        lines = []
+        try:
+            self.assertEqual(clr.main(argv + ["--release-dir", str(rel)], out=lines.append), 0)
+        finally:
+            shutil.rmtree(rel)
+        self.assertIn("live-release-hit phishing rule=canary sha256=%s" % ccs.sha12("fabricada.test"), lines)
 
     def test_live_release_check_never_deletes_assets(self):
         # Static: the script and its step call no deletion, no workflow switch and no write to the release.

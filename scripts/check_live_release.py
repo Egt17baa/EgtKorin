@@ -8,8 +8,9 @@
 scripts/fp_triage.py's reader) and looks up the day's references in each danger list: never-block and the official
 brand domains (rule 3), the public suffixes and the platform apexes (rule 1), the popularity list when there is one
 (rule 5) and the canaries. A match goes to the run summary and, through the build's report, to the release notes
-(`notes`), as kind, rule and the first 12 hex of the name's SHA-256, never the name (amendment 70, R-143); and the
-same run replaces the lists. It never deletes a published asset, never disables a workflow and never fails the run:
+(`notes`), as kind, rule and the first 12 hex of the name's SHA-256, never the name (amendment 70, R-143); and a
+publishing run replaces the lists (never the dry run, nor a run that fails later: what it prints does not say «this
+run», review of FP-4, M-6). It never deletes a published asset, never disables a workflow and never fails the run:
 a new switch would be one more thing to attack. A release that cannot be read is said so, and the run goes on.
 
 A KFL2 list keeps only keyed hashes, so the check answers «does this list block this name» for each reference name;
@@ -76,9 +77,11 @@ def references_from_args(a):
     popularity = None
     if not a.popularity_pending:
         popularity = {h for h, _ in ccs.read_crux(read(a.popularity), int(a.popularity_top))}
-    refs = {"1": psl_names(psl) | platforms,
-            "3": ccs.read_names(read(a.never_block), "never-block") | ccs.read_brand_official(read(a.brands)),
-            "canary": ccs.canaries(popularity, a.canaries, a.regression)}
+    never_block = ccs.read_names(read(a.never_block), "never-block")
+    brands = ccs.read_brand_official(read(a.brands))
+    registrable = ccs.Rules(psl, platforms, never_block, brands).registrable
+    refs = {"1": psl_names(psl) | platforms, "3": never_block | brands,
+            "canary": ccs.canaries(popularity, a.canaries, a.regression, registrable)}
     if popularity is not None:
         refs["5"] = popularity
     return refs
@@ -96,14 +99,14 @@ def check_main(a, out):
     if result is None:
         lines.append("live-release none")
     elif isinstance(result, fp_triage.Unreadable):
-        lines.append("live-release unreadable: %s; this run replaces it" % result.reason)
+        lines.append("live-release unreadable: %s; a publishing run replaces it" % result.reason)
     else:
         hits = ["live-release-hit %s rule=%s sha256=%s" % (k, why, ccs.sha12(n)) for k, n, why in result]
         lines += hits
         if not lines:
             lines.append("live-release ok")
         elif hits:
-            lines.append("live-release: %d match(es); this run replaces the lists" % len(hits))
+            lines.append("live-release: %d match(es); a publishing run replaces the lists" % len(hits))
     Path(a.out).write_text("".join(h + "\n" for h in hits), encoding="ascii")
     for line in lines:
         out(line)
