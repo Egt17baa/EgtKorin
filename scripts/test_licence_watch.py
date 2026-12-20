@@ -26,6 +26,9 @@ README = (b"# Indicators\n\nSome text that changes every week: 1234 entries.\n\n
           b"The content of this repository is licensed under CC-BY-4.0.\n\n## Thanks\n\nPeople.\n")
 SECTION = {"start": "## License", "end": "licensed under CC-BY-4.0."}
 WORDS_OF_A_REASON = ("licence", "license", "gone", "unverified", "changed", "404", "fingerprint")
+CACHE_RESTORE = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
+CACHE_SAVE = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
+STATE_KEY = "licence-state-"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,8 +82,9 @@ class Base(unittest.TestCase):
         """The https URLs of the prints, served by the local server."""
         return self.fetch_local(url.replace("https://lic.test", self.base))
 
-    def check(self, verified=None, today=TODAY):
-        return lw.check(["a", "b"], self.prints, self.fetch, today, verified or {})
+    def check(self, verified=(), today=TODAY):
+        """`verified`: the state (id -> date); None for no valid state; omitted, a valid empty state."""
+        return lw.check(["a", "b"], self.prints, self.fetch, today, {} if verified == () else verified)
 
     def write_inputs(self, check_json=None):
         (self.dir / "sources.json").write_text(json.dumps({"version": 1, "sources": [{"id": "a"}, {"id": "b"}]}))
@@ -90,7 +94,8 @@ class Base(unittest.TestCase):
 
     def run_main(self, cmd, *extra, today=TODAY):
         args = [cmd, "--sources", str(self.dir / "sources.json"), "--prints", str(self.dir / "prints.json"),
-                "--today", today.isoformat()]
+                "--today", today.isoformat(), "--check-out", str(self.dir / "state" / "licence-check.json"),
+                "--summary", str(self.dir / "summary.md")]
         if (self.dir / "previous.json").exists():
             args += ["--previous-check", str(self.dir / "previous.json")]
         out, err = io.StringIO(), io.StringIO()
@@ -100,13 +105,17 @@ class Base(unittest.TestCase):
 
     def gate(self, publish="false", holds="", today=TODAY):
         (self.dir / "holds.txt").write_text(holds)
-        code, out, err = self.run_main("gate", "--holds-out", str(self.dir / "holds.txt"), "--check-out",
-                                       str(self.dir / "licence-check.json"), "--publish", publish, today=today)
+        code, out, err = self.run_main("gate", "--holds-out", str(self.dir / "holds.txt"), "--publish", publish,
+                                       today=today)
         return code, out, err, (self.dir / "holds.txt").read_text()
 
     def watch(self, today=TODAY):
-        code, out, err = self.run_main("watch", "--held-out", str(self.dir / "held.txt"), today=today)
-        return code, out, err, (self.dir / "held.txt").read_text() if code != 1 else None
+        return self.run_main("watch", today=today)
+
+    def state(self):
+        """The state the last run wrote (for the cache), read as the next run reads it."""
+        path = self.dir / "state" / "licence-check.json"
+        return lw.last_verified(path.read_bytes(), TODAY) if path.exists() else "absent"
 
 
 class Fixed(unittest.TestCase):
@@ -179,28 +188,90 @@ class Fixed(unittest.TestCase):
             self.assertIn('while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"', text)
             self.assertNotIn("--details", text)
 
-    def test_issue_names_each_held_source(self):
+    def test_issue_names_no_source(self):
+        # Director §119 (a): the weekly issue names no source (no id, no count, no reason); the details are only in a
+        # local run with --details.
         with self.assertRaises(lw.WatchError):  # counsel's title is pending: no issue text at all
-            lw.issue_text(["a"])
+            lw.issue_text()
         with mock.patch.object(lw, "ISSUE_TITLE", "TITLE"):
-            title, body = lw.issue_text(["b", "a", "b"])
+            title, body = lw.issue_text()
             self.assertEqual(title, "TITLE")
-            self.assertEqual(body.splitlines(), ["- " + lw.HOLD_LOG_LINE % "a", "- " + lw.HOLD_LOG_LINE % "b"])
-            self.assertEqual(lw.HOLD_LOG_LINE % "a", "source a: not used in this publication (project publication "
-                             "rules; not an assessment of the source or its data)")
+            self.assertEqual(body, lw.ISSUE_BODY)
+            self.assertIn("local run", body)
+            self.assertIsNone(re.search(r"\d", body))
+            ids = lw.source_ids((ROOT / "data" / "sources.json").read_bytes())
+            for sid in ids:
+                self.assertNotIn(sid, body)
             for word in WORDS_OF_A_REASON:
                 self.assertNotIn(word, body.lower())
-            with self.assertRaises(lw.WatchError):
-                lw.issue_text(["a b"])
 
     def test_weekly_workflow_prints_no_reason(self):
         text = (ROOT / ".github" / "workflows" / "licence-watch.yml").read_text(encoding="utf-8")
         self.assertIn("schedule:", text)
         self.assertIn("workflow_dispatch:", text)
         self.assertNotIn("--details", text)
-        self.assertNotIn("uses:", text)  # no action at all, so nothing to pin
+        self.assertNotIn("--held", text)  # no file of held ids any more (director §119 (a))
+        # The cache's actions only, pinned by the SHA of android.yml.
+        self.assertEqual(sorted(re.findall(r"uses: (.+)", text)), [CACHE_RESTORE, CACHE_SAVE])
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
         self.assertEqual(text.count("issues: write"), 1)
+        # m-4: the red summary points at what exists (a local run), not at an issue that may not.
+        self.assertNotIn("see the open issue", text)
+
+    def test_state_is_never_published(self):
+        # Director §119 (b): licence-check.json is not a release file; every checking run restores it from the cache
+        # and saves it back, with a new key per run and a restore by prefix.
+        publish = (ROOT / "scripts" / "publish_lists.py").read_text(encoding="utf-8")
+        self.assertNotIn("licence-check", publish)
+        for wf in ("lists.yml", "lists-dry-run.yml", "licence-watch.yml"):
+            text = (ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+            self.assertNotIn("licence-check.json -p", text)
+            self.assertNotIn("-p licence-check.json", text)
+            self.assertNotIn('"$out/licence-check.json"', text)
+            self.assertNotIn("licence-check\\.json", text)  # in no regex of the files to publish
+            self.assertNotIn("PREVIOUS_LICENCE_CHECK", text)
+        for wf in ("lists.yml", "licence-watch.yml"):
+            text = (ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+            names = re.findall(r"^      - name: (.+)$", text, re.M)
+            self.assertLess(names.index("restore licence state"), names.index("licence watch"), wf)
+            self.assertLess(names.index("licence watch"), names.index("save licence state"), wf)
+            self.assertEqual(text.count("uses: " + CACHE_RESTORE), 1, wf)
+            self.assertEqual(text.count("uses: " + CACHE_SAVE), 1, wf)
+            self.assertEqual(text.count("          path: ~/licence-state\n"), 2, wf)
+            self.assertEqual(text.count("          key: licence-state-${{ github.run_id }}-${{ github.run_attempt }}\n"),
+                             2, wf)
+            self.assertEqual(text.count("          restore-keys: licence-state-\n"), 1, wf)
+            self.assertIn('--previous-check "$HOME/licence-state/licence-check.json" '
+                          '--check-out "$HOME/licence-state/licence-check.json"', text)
+
+    def test_only_default_branch_runs_write_the_state(self):
+        # Director §119 (b) 5: only the default branch's runs save the key, and no pull_request run restores or
+        # saves it.
+        workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        self.assertTrue(workflows)
+        writers = []
+        for wf in workflows:
+            text = wf.read_text(encoding="utf-8")
+            on = text[text.index("\non:"):]
+            on = on[:re.search(r"\n\S", on[1:]).start() + 1]
+            if "pull_request" in on:
+                self.assertNotIn(STATE_KEY, text, wf.name)
+                self.assertNotIn("licence-state", text, wf.name)
+            steps = re.split(r"\n(?=      - )", text)
+            for step in steps:
+                if STATE_KEY not in step and "licence-state" not in step:
+                    continue
+                if "actions/cache/save@" in step:
+                    writers.append(wf.name)
+                    cond = re.search(r"(?m)^        if: (.+)$", step)
+                    self.assertIsNotNone(cond, wf.name)
+                    self.assertIn("github.ref == 'refs/heads/main'", cond.group(1), wf.name)
+                elif re.search(r"uses: actions/cache(/restore)?@", step):
+                    self.assertIn("actions/cache/restore@", step, wf.name)  # never the restore-and-save action
+                    self.assertNotIn("save-always", step)
+        self.assertEqual(sorted(writers), ["licence-watch.yml", "lists.yml"])
+        # The parser sees a pull_request trigger (android.yml has one).
+        self.assertIn("pull_request", (ROOT / ".github" / "workflows" / "android.yml").read_text(encoding="utf-8"))
 
 
 class LastVerified(unittest.TestCase):
@@ -216,7 +287,9 @@ class LastVerified(unittest.TestCase):
                     self.doc({"a": "2026-02-30"}), self.doc({"A!": "2026-12-19"}), self.doc(["a"]),
                     json.dumps({"version": 2, "last_verified": {}}).encode(), b"x" * (lw.MAX_CHECK_BYTES + 1),
                     self.doc({"a": "2026-12-19", "b": "2026-12-21"})):
-            self.assertEqual(lw.last_verified(raw, TODAY), {}, raw)
+            self.assertIsNone(lw.last_verified(raw, TODAY), raw)
+        # A valid state that names no source is a state (approvals then count), unlike no state at all.
+        self.assertEqual(lw.last_verified(self.doc({}), TODAY), {})
 
 
 class Watch(Base):
@@ -225,8 +298,9 @@ class Watch(Base):
         self.assertEqual((r.held, r.changed, r.missing, r.unreachable), ({}, [], [], []))
         self.assertEqual(r.verified, {"a": TODAY, "b": TODAY})
         self.write_inputs()
-        code, out, err, held = self.watch()
-        self.assertEqual((code, held), (0, ""))
+        code, out, err = self.watch()
+        self.assertEqual(code, 0)
+        self.assertNotIn("::warning::", out)
 
     def test_changed_licence_turns_red_and_holds_source(self):
         # R-20's self-test: a licence document that changes by one byte holds its source the next day and turns the
@@ -237,8 +311,7 @@ class Watch(Base):
         self.assertEqual([s for s, _ in r.changed], ["a"])
         self.assertEqual(r.verified, {"a": TODAY - datetime.timedelta(days=1), "b": TODAY})
         self.write_inputs(lw.check_json_bytes({"a": TODAY, "b": TODAY}))
-        code, out, err, held = self.watch()
-        self.assertEqual((code, held), (2, "a\n"))
+        self.assertEqual(self.watch()[0], 2)
         code, out, err, holds = self.gate(holds="x:stale\n")
         self.assertEqual((code, holds), (0, "a:licence\nx:stale\n"))
         # The hold ends with counsel's approval of the new fingerprint in a commit.
@@ -270,20 +343,32 @@ class Watch(Base):
         self.assertEqual(self.sleeps, [1, 2])
         self.assertEqual(r.verified["a"], last)  # a failure never moves the last good check
         self.write_inputs(lw.check_json_bytes({"a": last, "b": TODAY}))
-        code, out, err, held = self.watch()
-        self.assertEqual((code, held), (0, ""))
-        code, out, err, holds = self.gate()
-        self.assertEqual((code, holds), (0, ""))
-        self.assertEqual(lw.last_verified((self.dir / "licence-check.json").read_bytes(), TODAY),
-                         {"a": last, "b": TODAY})
+        # I-1: green, with a warning of totals only (no id, no reason) in the log and the summary.
+        warning = ("::warning::1 licence document(s) could not be fetched; a source is held after 14 days without "
+                   "a good check")
+        for code, out, err in (self.watch(), self.gate()[:3]):
+            self.assertEqual(code, 0)
+            # Nothing else: totals and the warning (no id, no URL, no reason).
+            self.assertEqual(out.splitlines(), ["licence watch: 2 documents checked for 2 sources",
+                                                "licence watch: 0 sources never checked before this run", warning])
+            self.assertEqual(err, "")
+        self.assertEqual(self.gate()[3], "")
+        summary = (self.dir / "summary.md").read_text()
+        self.assertIn("- " + warning.replace("::warning::", "") + "\n", summary)
+        self.assertNotIn("::", summary)
+        self.assertEqual(self.state(), {"a": last, "b": TODAY})
+        # No warning for a document of a held source: it is not «within the days».
+        self.write_inputs(lw.check_json_bytes({"a": last - datetime.timedelta(days=1), "b": TODAY}))
+        code, out, err = self.watch()
+        self.assertEqual(code, 2)
+        self.assertNotIn("::warning::", out)
 
     def test_network_failure_after_days_holds_until_reviewed(self):
         self.server.routes["/a/LICENSE"] = (503, b"")
         last = TODAY - datetime.timedelta(days=lw.HOLD_AFTER_DAYS + 1)
         self.assertEqual(self.check({"a": last, "b": TODAY}).held, {"a": "unverified"})
         self.write_inputs(lw.check_json_bytes({"a": last, "b": TODAY}))
-        code, out, err, held = self.watch()
-        self.assertEqual((code, held), (2, "a\n"))
+        self.assertEqual(self.watch()[0], 2)
         self.assertEqual(self.gate()[3], "a:unverified\n")
         # Still unreachable a week later: still held (no hold expires on its own).
         later = TODAY + datetime.timedelta(days=7)
@@ -304,7 +389,64 @@ class Watch(Base):
         self.write_inputs(check_json)
         code, out, err, holds = self.gate()
         self.assertEqual((code, holds), (0, "a:unverified\n"))
-        self.assertEqual(lw.last_verified((self.dir / "licence-check.json").read_bytes(), TODAY), {"b": TODAY})
+        self.assertIn("licence watch: 2 sources never checked before this run", out.splitlines())
+        self.assertEqual(self.state(), {"b": TODAY})
+        self.assertEqual(self.watch()[0], 2)
+
+    def test_lost_state_and_failed_check_holds_today(self):
+        # Director §119 (b) 2-3: no state (a cache miss) is never read as good: no days of grace, so a check that
+        # fails after its three attempts holds the source that very day, however recent its last real check was.
+        self.server.routes["/a/LICENSE"] = (503, b"")
+        self.assertEqual(self.check(None).held, {"a": "unverified"})
+        self.assertEqual(self.check({"a": TODAY - datetime.timedelta(days=1)}).held, {})
+        self.never_verified(None)
+
+    def test_lost_state_and_good_check_rebuilds_it(self):
+        self.write_inputs(None)
+        code, out, err, holds = self.gate()
+        self.assertEqual((code, holds), (0, ""))
+        self.assertEqual(self.state(), {"a": TODAY, "b": TODAY})
+        self.assertIn("licence watch: 2 sources never checked before this run", out.splitlines())
+        # The next run starts from the rebuilt state.
+        (self.dir / "previous.json").write_bytes((self.dir / "state" / "licence-check.json").read_bytes())
+        code, out, err, holds = self.gate()
+        self.assertEqual((code, holds), (0, ""))
+        self.assertIn("licence watch: 0 sources never checked before this run", out.splitlines())
+
+    def test_approval_counts_only_with_a_valid_state(self):
+        # m-2 in its closed form (director §119): counsel's approval of two days ago stands for a good check only
+        # next to a valid state; without one, a failed check holds the source.
+        self.server.routes["/a/LICENSE"] = (503, b"")
+        self.prints["a"][0]["approved"] = (TODAY - datetime.timedelta(days=2)).isoformat()
+        self.assertEqual(self.check(None).held, {"a": "unverified"})
+        for bad in (None, b"{", lw.check_json_bytes({"b": TODAY + datetime.timedelta(days=1)})):
+            self.write_inputs(bad)
+            if bad is None:
+                (self.dir / "previous.json").unlink(missing_ok=True)
+            self.assertEqual(self.gate()[3], "a:unverified\n", bad)
+        # With a valid state (even one that does not name the source, or an old date), the approval counts.
+        self.assertEqual(self.check({}).held, {})
+        self.assertEqual(self.check({"a": TODAY - datetime.timedelta(days=90)}).held, {})
+        self.write_inputs(lw.check_json_bytes({"b": TODAY}))
+        self.assertEqual(self.gate()[3], "")
+
+    def test_changed_print_never_excused_by_another_approval(self):
+        # m-2: a source with two fingerprints. A changed one holds it whatever the approval of the other; an
+        # unreachable one counts only its own approval.
+        notice = b"NOTICE: data under CC BY 4.0\n"
+        self.server.routes["/a/NOTICE"] = (200, notice)
+        fresh = (TODAY - datetime.timedelta(days=1)).isoformat()
+        self.prints["a"] = [row("/a/LICENSE", LICENCE, approved=fresh), row("/a/NOTICE", notice)]
+        old = {"a": TODAY - datetime.timedelta(days=30), "b": TODAY}
+        self.assertEqual(self.check(old).held, {})
+        self.server.routes["/a/NOTICE"] = (200, notice.replace(b"BY", b"BY-NC"))
+        self.assertEqual(self.check(old).held, {"a": "licence"})
+        self.assertEqual(self.check({"a": TODAY, "b": TODAY}).held, {"a": "licence"})
+        self.server.routes["/a/NOTICE"] = (503, b"")
+        self.assertEqual(self.check(old).held, {"a": "unverified"})
+        # Its own approval does count (with a valid state).
+        self.prints["a"][1]["approved"] = fresh
+        self.assertEqual(self.check(old).held, {})
 
     def test_missing_licence_check_counts_as_never_verified(self):
         self.never_verified(None)
@@ -323,7 +465,19 @@ class Watch(Base):
         code, out, err, holds = self.gate(publish="true")
         self.assertEqual(code, 1)
         self.assertIn("not approved", err)
-        self.assertFalse((self.dir / "licence-check.json").exists() and holds)
+        self.assertEqual(holds, "")
+
+    def test_publishing_run_needs_counsels_issue_title(self):
+        # m-1: while counsel's issue title is pending, no publishing run goes on (its holds would reach the lists with
+        # no issue at all); a run that does not publish is not stopped.
+        self.write_inputs()
+        self.assertIsNone(lw.ISSUE_TITLE)
+        self.assertEqual(self.gate(publish="false")[0], 0)
+        code, out, err, holds = self.gate(publish="true")
+        self.assertEqual(code, 1)
+        self.assertIn("issue title", err)
+        with mock.patch.object(lw, "ISSUE_TITLE", "TITLE"):
+            self.assertEqual(self.gate(publish="true")[0], 0)
 
     def test_ci_output_names_no_source_nor_reason(self):
         self.server.routes["/a/LICENSE"] = (404, b"")
@@ -332,13 +486,16 @@ class Watch(Base):
         (self.dir / "sources.json").write_text(json.dumps({"version": 1, "sources": [{"id": "source-alpha"},
                                                                                       {"id": "source-beta"}]}))
         (self.dir / "prints.json").write_text(json.dumps({"version": 1, "sources": self.prints}))
-        for code, out, err in (self.gate()[:3], self.watch()[:3]):
+        for code, out, err in (self.gate()[:3], self.watch()):
             self.assertIn(code, (0, 2))
-            for text in (out, err):
+            for text in (out, err, (self.dir / "summary.md").read_text()):
                 self.assertNotIn("source-", text)
                 for word in ("gone", "unverified", "changed", "404"):
                     self.assertNotIn(word, text)
-        self.assertEqual((self.dir / "held.txt").read_text(), "source-alpha\nsource-beta\n")
+        self.assertEqual((self.dir / "holds.txt").read_text(), "source-alpha:gone\nsource-beta:licence\n")
+        # The details are for a local run only.
+        code, out, err = self.run_main("watch", "--details")
+        self.assertIn("held source-alpha:gone", out)
 
     def test_bad_prints_file_fails_the_gate(self):
         self.write_inputs()

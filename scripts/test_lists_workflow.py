@@ -24,6 +24,11 @@ NOT_IN_A_DRY_RUN = {
     "upload unsigned lists (for the publish job)": "if: env.PUBLISH == 'true'",
     "keep the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
     "upload the verified previous manifest (for the publish job)": "if: env.PUBLISH == 'true'",
+    # Plan 5c Task 18, director §119 (b): the licence watch's state is kept in the Actions cache by the daily build
+    # and the weekly watch only; a dry run uses no action and nothing leaves it (§82), so its state is always missing
+    # (every source never checked, test_licence_watch.test_lost_state_and_failed_check_holds_today).
+    "restore licence state": None,
+    "save licence state": "if: github.ref == 'refs/heads/main'",
 }
 # The only lines in which a copied step may differ: the dry run always plans as a push, whatever started it (a
 # workflow_dispatch on main included), so plan_publish answers SIGN=false and PUBLISH=false; it has no inputs.
@@ -117,13 +122,11 @@ FILE_READERS = [
      'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
     # Plan 5c Task FP-4: reads the live release and the day's references; prints (and writes to the summary) only
     # «live-release …» lines: kind, rule and the first 12 hex of a name's SHA-256, never a name (R-143).
-    # Plan 5c Task 18: reads the release's asset list (names, states and sizes), prints nothing.
-    ('previous manifest',
-     'if [ "$state" != none ] && python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "licence-check.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
-    # Plan 5c Task 18: fetches the licence documents and prints only totals (no id, no reason: counsel's T-HOLD (a));
-    # the holds go to holds.txt, which nothing prints (test_licence_watch.test_ci_output_names_no_source_nor_reason).
+    # Plan 5c Task 18: fetches the licence documents and prints (and writes to the summary) only totals and a warning
+    # of totals (no id, no reason: counsel's T-HOLD (a)); the holds go to holds.txt, which nothing prints
+    # (test_licence_watch.test_ci_output_names_no_source_nor_reason).
     ('licence watch',
-     'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --check-out "$RUNNER_TEMP/licence-check.json" --publish "$PUBLISH" ${PREVIOUS_LICENCE_CHECK:+--previous-check "$PREVIOUS_LICENCE_CHECK"}'),
+     'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"'),
     ('live release check',
      'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending'),
     ('build lists',
@@ -526,6 +529,41 @@ class DryRunWorkflow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublishJobNames(unittest.TestCase):
+    """Review of Task 18, m-3: the names the publish job accepts are exactly the build's plus manifest.sig (the one
+    file the sign job adds). Before this test, upstream.json was missing from the publish job since FP-2."""
+
+    @staticmethod
+    def name_re(job, step):
+        found = [l.strip() for _, ls in steps(LISTS, job) if _ == step for l in ls if l.strip().startswith("re='")]
+        if len(found) != 1:
+            raise AssertionError("one re= in %s / %s: %r" % (job, step, found))
+        return found[0][len("re='"):-1]
+
+    @staticmethod
+    def alternatives(regex):
+        """The top-level alternatives of ^(...)$."""
+        assert regex.startswith("^(") and regex.endswith(")$"), regex
+        body, out, depth, cur = regex[2:-2], [], 0, ""
+        for ch in body:
+            if ch == "|" and depth == 0:
+                out.append(cur)
+                cur = ""
+                continue
+            depth += ch == "("
+            depth -= ch == ")"
+            cur += ch
+        return out + [cur]
+
+    def test_publish_job_names_are_the_builds_plus_the_signature(self):
+        build = self.alternatives(self.name_re("build", "check unsigned out dir"))
+        publish = self.alternatives(self.name_re("publish", "join and check contents"))
+        self.assertEqual(sorted(publish), sorted(build + [r"manifest\.sig"]))
+        self.assertIn(r"upstream\.json", publish)
+        self.assertNotIn(r"licence-check\.json", publish)  # director §119 (b): never a release file
+        self.assertEqual(self.alternatives("^(a|(b|c)d|e)$"), ["a", "(b|c)d", "e"])
 
 
 class FpReportNeverUploaded(unittest.TestCase):

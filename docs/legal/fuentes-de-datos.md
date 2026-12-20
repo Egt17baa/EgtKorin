@@ -545,29 +545,40 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    §4.6.
 
    **Vigilante de licencias (Plan 5c, tarea 18; spec §13.2 con la decisión O2 del titular del 2026-12-20; dictamen del
-   director §63.3 y §64.1).** Entre revisiones, cada fuente de `data/sources.json` tiene al menos una huella en
+   director §63.3, §64.1 y §119).** Entre revisiones, cada fuente de `data/sources.json` tiene al menos una huella en
    `docs/legal/huellas-de-licencias.json`: el SHA-256 de su documento de licencia, entero o de la sección entre dos
    marcas literales (así no cuenta lo demás de un README o de una página). Las huellas iniciales y cada huella nueva
-   las aprueba el abogado (`approved`, `by`); mientras una espera su aprobación, ninguna ejecución publica las listas.
+   las aprueba el abogado (`approved`, `by`); mientras una espera su aprobación, o mientras falte el título de la
+   incidencia (texto del abogado), ninguna ejecución publica las listas.
    - **Cada semana** (`.github/workflows/licence-watch.yml`, `scripts/licence_watch.py`): una huella cambiada o un
-     documento desaparecido (HTTP 404 o 410) ponen la ejecución en rojo y abren o actualizan una incidencia.
-   - **Cada día, antes de compilar** (`lists.yml`): esa fuente se **retiene** (`korin lists build --hold`) y su
+     documento desaparecido (HTTP 404 o 410) ponen la ejecución en rojo y abren o actualizan la incidencia del
+     vigilante, que no nombra ninguna fuente.
+   - **Cada día, antes de compilar** (`lists.yml`): esa fuente se **retiene** (`korin lists build --hold`) y la
      incidencia sigue abierta hasta que el abogado aprueba la huella nueva en un *commit*.
    - **Fallo de red.** Tras tres intentos no cuenta como cambio y solo avisa mientras la última comprobación buena de
      esa fuente tenga **14 días** o menos (`HOLD_AFTER_DAYS = 14`, fijo: el número de la pregunta que contestó el
-     titular y el del dictamen, §2.6 y §5.2.6). Pasado ese plazo la fuente se retiene hasta que se revise; la retención
-     acaba con una comprobación buena o con el visto del abogado en un *commit* (una aprobación de su huella con fecha
-     posterior a la última comprobación buena). Esto sustituye, para este caso, el «avisa sin detener nada» de la
-     spec §13.2; el motivo es legal (una comprobación de licencia no es un resultado de seguridad).
-   - **Última comprobación buena.** Sale de `licence-check.json`, publicado con las listas. Ese fichero ausente,
+     titular y el del dictamen, §2.6 y §5.2.6). El aviso es un `::warning::` del registro y una línea del resumen,
+     solo con totales. Pasado ese plazo la fuente se retiene hasta que se revise; la retención acaba con una
+     comprobación buena o con el visto del abogado en un *commit* (una aprobación de esa misma huella con fecha
+     posterior a la última comprobación buena; solo cuenta si hay un estado válido, director §119). Esto sustituye,
+     para este caso, el «avisa sin detener nada» de la spec §13.2; el motivo es legal (una comprobación de licencia no
+     es un resultado de seguridad).
+   - **Estado de las comprobaciones (director §119 (b)).** La fecha de la última comprobación buena de cada fuente
+     (`licence-check.json`) **no se publica**: va en la caché de GitHub Actions, que no es un fichero de la release
+     (tampoco es secreta: la pueden leer los flujos de este repositorio). La compilación diaria y el vigilante semanal
+     la restauran (la clave más reciente con el prefijo `licence-state-`), comprueban y guardan una clave nueva; solo
+     los flujos de la rama por defecto la guardan, y ningún flujo de `pull_request` la toca. Un estado ausente,
      ilegible, con JSON que no valida o con una fecha posterior a hoy hace que cada fuente cuente como nunca
-     comprobada, sin días de gracia.
+     comprobada, sin días de gracia: si ese día la comprobación falla tras tres intentos, la fuente se retiene ese día.
+     Cada ejecución dice, solo como total, cuántas fuentes estaban nunca comprobadas al empezar.
    - **Suelo por tipo (§63.3.1).** Ninguna retención publica un tipo vacío o mermado: por debajo de su suelo, o con
      todas sus fuentes retenidas, el tipo no se publica y la app dice que falta esa lista, nunca «Sin coincidencias».
-   - **Lo público no dice el motivo.** Las notas de la versión, el registro y el resumen de Actions y la incidencia
-     nombran cada fuente retenida y cada tipo no publicado con los textos neutros del abogado (`textos-FP-3.md`,
-     T-HOLD-* y T-WITHHELD-1), iguales para todo motivo; el motivo solo está en ficheros de la ejecución que no se
-     imprimen ni se suben.
+   - **Qué es público.** Las notas de la versión, el registro y el resumen de Actions de la compilación nombran cada
+     fuente retenida y cada tipo no publicado con los textos neutros del abogado (`textos-FP-3.md`, T-HOLD-* y
+     T-WITHHELD-1), iguales para todo motivo; la descarga de las fuentes no nombra ninguna retención. El vigilante
+     semanal imprime solo totales y su incidencia no nombra ninguna fuente. El motivo de cada retención solo está en
+     ficheros de la ejecución que no se imprimen ni se suben, y en una ejecución local con `--details`; el estado de
+     la caché guarda solo una fecha por fuente.
 
    **Echap** (`echap-stalkerware-hashes`, CC-BY-4.0) entra en esta revisión; la
    próxima, el **2027-06-10**. Se leen la línea de licencia de su `README.md` (§«License») y su párrafo de fuentes

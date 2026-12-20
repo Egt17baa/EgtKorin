@@ -2,16 +2,16 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #
 # Weekly licence watch of the data sources (Plan 5c Task 18; spec §13.2 with the owner's decision O2 of 2026-12-20;
-# director §63.3, §64.1). scripts/licence_watch.py checks the licence document of every source of data/sources.json
-# against its fingerprint in docs/legal/huellas-de-licencias.json, with the last good checks of the published
-# licence-check.json. A changed or gone document, or one unreachable for more than 14 days, turns the run red and opens
-# or updates an issue (one counsel's line per source, never why: textos-FP-3 §1, T-HOLD-LOG); lists.yml holds those
-# sources every day until counsel approves the new fingerprint in a commit. A network failure within the 14 days is
-# not a change and leaves the run green.
-# The repository is public: the log, the summary and the issue are publication. They name no reason: the script prints
-# totals only, the held ids go through a file that nothing prints, and the issue text is counsel's.
+# director §63.3, §64.1, §119). scripts/licence_watch.py checks the licence document of every source of
+# data/sources.json against its fingerprint in docs/legal/huellas-de-licencias.json, with the state of the last good
+# checks (never published: the Actions cache, shared with lists.yml's daily build). A changed or gone document, or one
+# unreachable for more than 14 days, turns the run red and opens or updates an issue that names no source; lists.yml
+# holds those sources every day until counsel approves the new fingerprint in a commit. A network failure within the
+# 14 days is not a change: the run stays green with a warning that gives totals only.
+# The repository is public: the log, the summary and the issue are publication. They name no source and no reason:
+# the script prints totals only and the issue text is fixed; the details are only shown by a local run.
 # The schedule only runs from the default branch (main); before that, workflow_dispatch once this file is on main.
-# No secret; no action at all (the checkout is git by hand); the job's token reads contents and writes issues only.
+# No secret; the only actions are the cache's, pinned by SHA; the job's token reads contents and writes issues only.
 name: licence-watch
 on:
   schedule:
@@ -43,43 +43,44 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q --detach FETCH_HEAD
           git log --oneline -1
-      # The published licence-check.json (at most 1 MiB), if any: absent or unusable, every source counts as never
-      # verified.
-      - name: previous licence check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/prev"
-          if gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>/dev/null \
-              && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "licence-check.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json" \
-              && gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/prev" -p licence-check.json; then
-            echo "PREVIOUS_LICENCE_CHECK=$RUNNER_TEMP/prev/licence-check.json" >> "$GITHUB_ENV"
-          else
-            echo "no published licence check: every source counts as never verified"
-          fi
+      # Director §119 (b): the state of the last good checks, from the Actions cache (the newest key of the prefix,
+      # whichever of this watch and lists.yml saved it). A miss or an unusable file: every source counts as never
+      # checked, with no days of grace.
+      - name: restore licence state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/licence-state
+          key: licence-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: licence-state-
       # Exit 2: a source needs review (the run goes red after the issue step); exit 1: bad input.
       - name: licence watch
         id: watch
         run: |
           set -uo pipefail
           rc=0
-          python3 -I scripts/licence_watch.py watch --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --held-out "$RUNNER_TEMP/held.txt" ${PREVIOUS_LICENCE_CHECK:+--previous-check "$PREVIOUS_LICENCE_CHECK"} || rc=$?
+          python3 -I scripts/licence_watch.py watch --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then exit "$rc"; fi
+      # Only a run of the default branch writes the state (director §119 (b) 5).
+      - name: save licence state
+        if: ${{ !cancelled() && (steps.watch.outputs.rc == '0' || steps.watch.outputs.rc == '2') && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/licence-state
+          key: licence-state-${{ github.run_id }}-${{ github.run_attempt }}
       # Opens or updates the one open issue of this watch, or closes it once nothing needs review. Its title and body
-      # come from scripts/licence_watch.py (counsel's texts); the ids are never printed. While counsel's title is
-      # pending the step fails when something needs review, and the red run is the signal.
+      # come from scripts/licence_watch.py: no source, no count, no reason. While counsel's title is pending the step
+      # fails when something needs review, and the red run is the signal.
       - name: issue
         if: steps.watch.outputs.rc == '0' || steps.watch.outputs.rc == '2'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          RC: ${{ steps.watch.outputs.rc }}
         run: |
           set -euo pipefail
-          if [ -s "$RUNNER_TEMP/held.txt" ]; then
-            python3 -I scripts/licence_watch.py issue --held "$RUNNER_TEMP/held.txt" --title-out "$RUNNER_TEMP/title.txt" --body-out "$RUNNER_TEMP/body.md"
+          if [ "$RC" = 2 ]; then
+            python3 -I scripts/licence_watch.py issue --title-out "$RUNNER_TEMP/title.txt" --body-out "$RUNNER_TEMP/body.md"
             title=$(<"$RUNNER_TEMP/title.txt")
             number=$(TITLE="$title" gh issue list --repo "$REPO" --state open --author 'app/github-actions' --search "in:title \"$title\"" --json number,title --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
             if [ -n "$number" ]; then
@@ -104,6 +105,6 @@ jobs:
           if [ "$RC" = 0 ]; then
             echo "- Licence watch: nothing needs review" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- Licence watch: review needed (see the open issue of this watch)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- Licence watch: review needed; the details are only shown by a local run (see README.md)" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

@@ -832,13 +832,12 @@ class AppNames(Base):
             self.assertEqual((self.tmpdir / "holds.txt").read_text(), "e:exclude_unreadable\n", body)
             self.assertFalse((d / "e.apps").exists())
             self.assertNotIn("w.yaml", out + err)
-            # Counsel's T-HOLD-LOG (condition (a)): the public log says the source is not used, never why.
-            self.assertIn("source e: not used in this publication (project publication rules; not an assessment "
-                          "of the source or its data)", out)
+            # Director §119 (c): the fetch prints no hold at all (only the build names each held source, with
+            # counsel's T-HOLD-LOG, the same whatever the reason); never why either.
+            self.assertNotIn("source e:", out + err)
+            self.assertNotIn("not used in this publication", out + err)
             for word in ("exclude_unreadable", "unreadable", "app names unreadable", "404"):
                 self.assertNotIn(word, out + err)
-        import publish_lists
-        self.assertEqual(fs.HOLD_LOG_LINE, publish_lists.HOLD_LOG_LINE)
         # Without --holds-out the run fails: nothing is built with a source it cannot filter.
         for f in (self.tmpdir / "out").glob("*"):
             f.unlink()

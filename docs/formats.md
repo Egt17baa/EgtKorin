@@ -1761,6 +1761,10 @@ salida de `fetch_sources.py --upstream-out`), justo después de `list-licences.j
 `upstream.json` ausente o mal formado, sin ninguna fuente fechada o sin la fecha de alguna fuente de `phishing` o
 `malware` que el manifiesto nombra por su `url` es error 1 sin tocar nada: nunca se publica un
 `source-counts.json` vacío ni cojo; revisión de FP-2, r1-m3); los bytes subidos son los ya validados.
+El estado del vigilante de licencias (`licence-check.json`, Plan 5c, Tarea 18) **no** es un fichero de la publicación:
+va en la caché de GitHub Actions (director §119 (b); `docs/legal/fuentes-de-datos.md` §4.3) y `publish_lists.py` no
+lo sube aunque esté en `--dir`. El *job* `publish` de `lists.yml` acepta exactamente los nombres de la compilación
+más `manifest.sig` (`test_lists_workflow.PublishJobNames`).
 
 **Recuentos de la regla 7 en `source-counts.json`** (Plan 5c, Tarea FP-5c; contrato fijo, vectores compartidos
 `scripts/testdata/retirada_counts.tsv`, que leen `korin-cli` y `scripts/test_retirada_counts.py`). Además de

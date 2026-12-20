@@ -147,15 +147,6 @@ jobs:
               echo "PREVIOUS_COUNTS=$RUNNER_TEMP/prev-counts/source-counts.json" >> "$GITHUB_ENV"
             fi
           fi
-          # Plan 5c Task 18: the last good licence check of each source the previous release recorded (licence-check.json,
-          # at most 1 MiB), for the days of grace of a network failure. Absent or unusable: every source counts as never
-          # verified (scripts/licence_watch.py).
-          if [ "$state" != none ] && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "licence-check.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
-            mkdir "$RUNNER_TEMP/prev-licence"
-            if gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/prev-licence" -p licence-check.json; then
-              echo "PREVIOUS_LICENCE_CHECK=$RUNNER_TEMP/prev-licence/licence-check.json" >> "$GITHUB_ENV"
-            fi
-          fi
           # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
           # allowed to go on without one, sets PREVIOUS= and ends the step.
           decide() {
@@ -283,14 +274,16 @@ jobs:
             gh release download lists-current --repo "$REPO" --dir "$live" -p '*.kfl' || echo "live release: lists not downloaded"
           fi
           python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending
-      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2; director §63.3, §64.1): the licence documents of every
-      # source against their fingerprints (docs/legal/huellas-de-licencias.json). A changed or gone document, or one
-      # unreachable for more than 14 days since its last good check, adds `<id>:licence|gone|unverified` to the holds
-      # of the fetch (never printed nor uploaded), which the build passes to korin as --hold. It prints totals only
-      # (counsel's T-HOLD, condition (a)) and writes licence-check.json, published with the lists. A publishing run
-      # fails while a fingerprint waits for counsel's approval.
+      # Plan 5c Task 18 (spec §13.2 with the owner's decision O2; director §63.3, §64.1, §119): the licence documents of
+      # every source against their fingerprints (docs/legal/huellas-de-licencias.json). A changed or gone document, or
+      # one unreachable for more than 14 days since its last good check (or with no valid state at all), adds
+      # `<id>:licence|gone|unverified` to the holds of the fetch (never printed nor uploaded), which the build passes to
+      # korin as --hold. It prints totals only (counsel's T-HOLD, condition (a)) and writes the new state. A publishing
+      # run fails while a fingerprint waits for counsel's approval or counsel's issue title is pending.
+      # No cache here (director §82: nothing leaves a dry run; §119: only the daily build and the weekly watch keep the
+      # state): the state is always missing, so every source counts as never checked and a failed check holds it.
       - name: licence watch
-        run: python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --check-out "$RUNNER_TEMP/licence-check.json" --publish "$PUBLISH" ${PREVIOUS_LICENCE_CHECK:+--previous-check "$PREVIOUS_LICENCE_CHECK"}
+        run: python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -349,8 +342,6 @@ jobs:
             --out "$out/build.out"
           # Published as source-counts.json by publish_lists.py (Plan 5c Task FP-2).
           cp "$RUNNER_TEMP/upstream.json" "$out/upstream.json"
-          # Published as licence-check.json by publish_lists.py (Plan 5c Task 18).
-          cp "$RUNNER_TEMP/licence-check.json" "$out/licence-check.json"
           ls -l "$out"
       # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
       # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
