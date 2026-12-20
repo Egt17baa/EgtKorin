@@ -5,6 +5,7 @@
 # peligro ni sobre las de precaución. Una línea no es una valoración del dominio. Sin datos personales.
 # Formato: un nombre por línea (ASCII, en minúsculas, sin punto final); '#' empieza un comentario.
 ac24horas.com
+ad.nl
 adage.com
 addtoany.com
 adverts.ie
@@ -31,6 +32,7 @@ lynxbroker.de
 mailchimp.com
 mailerlite.com
 metricool.com
+naftemporiki.gr
 newrelic.com
 ometria.email
 onesignal.com
@@ -45,3 +47,4 @@ survio.com
 taplink.cc
 trustedsite.com
 twisto.cz
+whatismyipaddress.com
