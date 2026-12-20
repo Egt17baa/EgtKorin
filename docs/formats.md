@@ -1095,7 +1095,9 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
   [--own <shorteners|hosting>=<file>]... [--own-exact <shorteners|hosting>=<file>]... \
   [--caution-exclude <file>] \
-  --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
+  --never-block <file> --restricted <file> --false-positives <file> --exact-user-content <file> \
+  --brands <marcas.json> --tenancy <file> \
+  --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
   [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
   [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
   [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
@@ -1171,6 +1173,52 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     el formato de su fuente: las fuentes de alojamiento gratuito valen solo para subdominios
     (condición (b) de `shadowwhisperer-free`), y una entrada exacta de `hosting` significa un sitio
     exacto de contenido de usuario (`matches_exact_entry`, señal `user_content_host`).
+- **Control de falsos positivos** (Plan 5c, Tarea FP-1; director §64.6, §66.2, §100.8). En toda lista de
+  peligro la precisión va antes que la cobertura. Se aplica a las entradas de cada **fuente** de `phishing` y
+  `malware` (tipos de peligro) y de `ads`, `trackers` y `shorteners` (grupo (c)), después de leerla (y de su
+  `exclude`) y **antes** de unirla a su tipo; las listas propias (`<own>/<kind>.txt`, `--own`) son del proyecto y
+  no pasan por él; `hashes`, `psl`, `hosting` y las fuentes `exclude` tampoco. Una entrada quitada **no da nada**:
+  ni alarma ni «Precaución», y no pasa a otro tipo.
+  - **Ficheros**, todos obligatorios (sin uno, error 1: ninguna compilación corre sin una de sus reglas) y
+    leídos enteros (una línea inválida o un fichero ausente es error 1, nunca una regla apagada):
+    `--restricted` (`data/sufijos-restringidos.txt`: una regla por línea, `tld:<etiqueta>` —la última etiqueta
+    del dominio registrable— o `cc2:<etiqueta>` —su segunda etiqueta bajo cualquier TLD de dos letras—; al
+    menos una), `--false-positives` (`data/falsos-positivos.txt`: las tres líneas de cabecera literales de la
+    enmienda 73 y, por línea, `<nombre>\t<AAAA-MM-DD>\tretirada:<AAAA-MM-DD>-<n>\t<ids de las fuentes,
+    separados por comas>`; el nombre se compara normalizado —mayúsculas, punto final, Unicode o `xn--`—; una
+    línea que es un sufijo público, sin fecha, con otra referencia o sin el cuarto campo invalida el fichero; el
+    cuarto campo no hace caducar la línea), `--exact-user-content` (`data/alojamientos-exactos.txt`, formato
+    `domains`), `--brands` (`data/marcas.json`, leído con las reglas del comprobador; solo sus `domains`
+    oficiales, **nunca** sus `homonyms`) y `--tenancy` (`data/plataformas-multiusuario.txt`, **solo de
+    compilación, nunca un activo de la app**: `<apex>\t<URL https de la página propia de la plataforma>\t<AAAA-MM-DD>`,
+    sin comodines; cada línea, el nombre más estrecho cuyos hijos son clientes distintos).
+  - **PSL:** la de la fuente `psl` de la misma compilación. Sin una PSL legible y con alguna fuente de peligro o
+    del grupo (c), la compilación falla con 2 (`fp_psl_missing`); una compilación sin fuentes que controlar no
+    la necesita.
+  - **Definiciones.** `R(E)`, el dominio registrable de la entrada `E`: el más largo entre el de la PSL
+    (secciones ICANN y PRIVATE) y, para cada apex del conjunto `hosting` de la misma compilación (todas las
+    entradas de las fuentes de `hosting` que `--caution-exclude` no quita, y las de `--own hosting=`) o de
+    `--tenancy` que sea padre de `E`, su hijo en el camino de `E`. No tiene `R(E)` un sufijo público, un apex
+    de esos conjuntos ni un nombre que no es de dominio (una dirección, una sola etiqueta). La «cadena» es `E`
+    y sus padres hasta `R(E)`, nunca más arriba (así `evil.pages.dev` es su propia cadena con `pages.dev` en
+    `hosting`, y `x.firebaseio.com` con `firebaseio.com` en `--tenancy`).
+  - **Reglas de peligro**, en este orden; la entrada sale por la primera que la toca, que es la que se cuenta:
+    (1) `E` es un sufijo público o el apex de una plataforma de `hosting` o de `--tenancy`; (1b) `E` es una
+    dirección IP literal (todas sus etiquetas numéricas, en decimal o `0x…`, o una IPv6); (2) `E` está en
+    `--exact-user-content`; (3) un nombre de la cadena está en never-block o es un dominio oficial de
+    `--brands` (los nombres protegidos cubren así sus subdominios hasta `R(E)`; el §100.8 extiende los dominios
+    oficiales a los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
+    está bajo un sufijo restringido; (7) `E` es o está bajo un nombre de `--false-positives`. Las reglas 5 y 6
+    son de la Tarea FP-2.
+  - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
+    la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de
+    never-block: **sin** sus subdominios y sin copiarlos a `never-block.txt`; decisión (c) del plan, ampliada a
+    `shorteners` por el §100.8). Never-block sigue actuando después, en la unión, como antes.
+  - **Salida:** tras las líneas `source`, una línea por fuente y regla que quitó algo,
+    `fp <id> rule=<1|1b|2|3|4|7|c1|c3> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
+    fijo de los tipos y de `sources.json`. La línea `source` de cada fuente sigue contando lo leído antes del
+    control (la comparación por fuente de `--previous-sources` no cambia). El informe completo es de la Tarea
+    FP-3.
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
   `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl`, con `id` = `kind`. Las fuentes
   de cada lista aparecen en el orden de `sources.json` y la propia al final. Nombre del fichero:
@@ -1254,8 +1302,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: sin PSL legible con alguna fuente de peligro o del grupo (c) (`fp_psl_missing`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación
 

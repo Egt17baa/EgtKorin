@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Regla 7: retiradas que decide el proyecto. Una línea: nombre, fecha, referencia y fuentes que lo listaban.
+# La referencia tiene siempre la forma retirada:<AAAA-MM-DD>-<n> y no dice el motivo. Una línea no es una
+# valoración del dominio. Sin datos personales.
+# Formato: cuatro campos separados por un tabulador: nombre, AAAA-MM-DD, retirada:<AAAA-MM-DD>-<n> e ids de las fuentes (separados por comas).

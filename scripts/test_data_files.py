@@ -19,9 +19,9 @@ GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
 DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
-KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
+KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "psl"}
 HASH_FORMATS = {"hashes", "hashes-csv"}
-FORMATS = {"hosts", "domains", "adblock"} | HASH_FORMATS
+FORMATS = {"hosts", "domains", "adblock", "psl"} | HASH_FORMATS
 APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
@@ -30,6 +30,8 @@ APPROVED = {
     "talos-iocs", "adguard-cname-trackers",
     # Plan 5b Task 7c (dictamen docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md, user 2026-12-10)
     "echap-stalkerware-hashes",
+    # Plan 5c Task FP-1 (from Task 15): the PSL of the false-positive control and of the checker.
+    "publicsuffix-list",
 }
 # Sources out of V1 (decisions-7 §66.2, §80.2.3; Plan 5c Task FP-R): no entry in data/sources.json, no attribution
 # in NOTICE or README.md. Task 15 adds the three adguard-*-firstparty ids.
@@ -1118,6 +1120,189 @@ class CheckerOwnData(unittest.TestCase):
         for words in ("web del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata",
                       "verificación indirecta"):
             self.assertIn(words, text)
+
+
+FP_HEADER = (
+    "# Regla 7: retiradas que decide el proyecto. Una línea: nombre, fecha, referencia y fuentes que lo listaban.\n"
+    "# La referencia tiene siempre la forma retirada:<AAAA-MM-DD>-<n> y no dice el motivo. Una línea no es una\n"
+    "# valoración del dominio. Sin datos personales.\n"
+)
+FP_FILES = ("sufijos-restringidos.txt", "falsos-positivos.txt", "plataformas-multiusuario.txt")
+DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+SOURCE_ID = re.compile(r"^[a-z0-9-]{1,32}$")
+# NOTICE's sentence on the project's own data (amendment 70, M-11): the patterns it names.
+OWN_DATA_PATTERNS = ("data/lists/*.txt", "data/*.txt", "data/marcas.json", "data/trackers.json")
+OWN_DATA_SENTENCE = ("The project's own data files (data/lists/*.txt, data/*.txt, data/marcas.json and data/trackers.json, "
+                     "all written by the project) are licensed under the Apache License, Version 2.0")
+
+
+def data_lines(path):
+    """The lines of an own file that are not empty and not a `#` comment, with their numbers."""
+    out = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.strip() and not line.lstrip().startswith("#"):
+            out.append((n, line))
+    return out
+
+
+def check_restricted_text(text):
+    """The rules of data/sufijos-restringidos.txt (korin-cli fp.rs read_restricted), or ValueError."""
+    rules = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not re.fullmatch(r"(tld|cc2):[a-z0-9-]{1,63}", line.strip()) or line.strip() in rules:
+            raise ValueError(line)
+        rules.append(line.strip())
+    if not rules:
+        raise ValueError("no rule")
+    return rules
+
+
+def check_false_positives_text(text):
+    """The rules of data/falsos-positivos.txt (fp.rs read_false_positives, without the PSL check), or ValueError."""
+    if FP_HEADER not in text:
+        raise ValueError("header")
+    names = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 4:
+            raise ValueError("fields: %r" % line)
+        name, date, ref, sources = fields
+        m = re.fullmatch(r"retirada:(\d{4}-\d{2}-\d{2})-([1-9]\d{0,8})", ref)
+        ids = sources.split(",")
+        if (not _normalised_domain(name) or not DATE.match(date) or not m or not DATE.match(m.group(1))
+                or not all(SOURCE_ID.match(i) for i in ids) or len(ids) != len(set(ids)) or name in names):
+            raise ValueError(line)
+        names.append(name)
+    return names
+
+
+def check_tenancy_text(text):
+    """The rules of data/plataformas-multiusuario.txt (fp.rs read_tenancy), or ValueError."""
+    apexes = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise ValueError("fields: %r" % line)
+        apex, url, date = fields
+        if ("*" in apex or not _normalised_domain(apex) or "." not in apex or not url.startswith("https://")
+                or len(url) <= 8 or any(c.isspace() for c in url) or not DATE.match(date) or apex in apexes):
+            raise ValueError(line)
+        apexes.append(apex)
+    return apexes
+
+
+class FalsePositiveControlData(unittest.TestCase):
+    """Plan 5c Task FP-1: the own files of the false-positive control of the channel build."""
+
+    def text(self, name):
+        return (ROOT / "data" / name).read_text(encoding="utf-8")
+
+    def test_own_fp_files_validate(self):
+        self.assertEqual(set(check_restricted_text(self.text("sufijos-restringidos.txt"))),
+                         {"tld:gov", "tld:edu", "tld:mil", "tld:int", "cc2:gov", "cc2:gob", "cc2:edu", "cc2:ac"})
+        check_false_positives_text(self.text("falsos-positivos.txt"))
+        self.assertTrue(self.text("falsos-positivos.txt").startswith("# SPDX-License-Identifier: Apache-2.0\n"
+                                                                    + FP_HEADER))
+        self.assertTrue(check_tenancy_text(self.text("plataformas-multiusuario.txt")))
+        # The checkers themselves.
+        line = "empresa.test\t2026-12-20\tretirada:2026-12-20-1\tcert-polska"
+        self.assertEqual(check_false_positives_text(FP_HEADER + line + "\n"), ["empresa.test"])
+        for bad in (line.rsplit("\t", 1)[0], line.replace("retirada:2026-12-20-1", "aviso-3"),
+                    line.replace("2026-12-20\t", "2026-13-20\t"), line + ",cert-polska", "Empresa.test" + line[12:]):
+            with self.assertRaises(ValueError, msg=bad):
+                check_false_positives_text(FP_HEADER + bad + "\n")
+        with self.assertRaises(ValueError):
+            check_false_positives_text(line + "\n")
+        for bad in ("# none\n", "tld:GOV\n", "gov\n", "tld:gov\ntld:gov\n"):
+            with self.assertRaises(ValueError, msg=bad):
+                check_restricted_text(bad)
+        ok = "platform.test\thttps://platform.test/docs\t2026-12-20\n"
+        self.assertEqual(check_tenancy_text(ok), ["platform.test"])
+        for bad in ("*.platform.test\thttps://platform.test/\t2026-12-20", "platform.test\thttp://platform.test/\t2026-12-20",
+                    "platform.test\thttps://platform.test/", "test\thttps://platform.test/\t2026-12-20"):
+            with self.assertRaises(ValueError, msg=bad):
+                check_tenancy_text(bad)
+
+    def test_fp_files_have_apache_header(self):
+        import check_spdx_headers
+        for name in FP_FILES:
+            path = "data/" + name
+            self.assertEqual(check_spdx_headers.EXCEPTIONS.get(path), "Apache-2.0", path)
+            self.assertEqual(self.text(name).splitlines()[0], "# SPDX-License-Identifier: Apache-2.0", path)
+            self.assertEqual(check_spdx_headers.problems(path, self.text(name)), [], path)
+
+    def test_fp_files_are_in_the_register(self):
+        section = legal_section("## 12. ")
+        for name in FP_FILES:
+            self.assertIn("`data/%s`" % name, section)
+        self.assertIn("solo de compilación", flat(section))
+
+    def test_tenancy_file_has_no_wildcard_line(self):
+        for n, line in data_lines(ROOT / "data" / "plataformas-multiusuario.txt"):
+            self.assertNotIn("*", line, "plataformas-multiusuario.txt:%d" % n)
+
+    def test_tenancy_file_is_never_an_app_asset(self):
+        # §66.2: build only. Not copied by the app's build, not in its assets, named by no app code.
+        name = "plataformas-multiusuario"
+        self.assertNotIn(name, (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+        assets = ROOT / "android" / "app" / "src" / "main" / "assets"
+        if assets.exists():
+            self.assertEqual([p for p in assets.rglob("*") if name in p.name], [])
+        for path in (ROOT / "android").rglob("*"):
+            if path.is_file() and path.suffix in (".kt", ".kts", ".java", ".xml", ".gradle", ".pro"):
+                self.assertNotIn(name, path.read_text(encoding="utf-8", errors="replace"), str(path))
+        for path in (ROOT / "core" / "crates").rglob("*.rs"):
+            if "korin-cli" not in path.parts:
+                self.assertNotIn(name, path.read_text(encoding="utf-8"), str(path))
+
+    def test_publicsuffix_source_url_is_exact(self):
+        doc = strict_json((ROOT / "data" / "sources.json").read_bytes())
+        psl = [s for s in doc["sources"] if s["kind"] == "psl"]
+        self.assertEqual(len(psl), 1)
+        self.assertEqual(psl[0], {
+            "id": "publicsuffix-list", "kind": "psl", "format": "psl", "url": PSL_URL,
+            "attribution_url": "https://publicsuffix.org/", "archive": None, "auth": None, "max_bytes": 1048576,
+            "name": "Public Suffix List (Mozilla Foundation)", "license": "MPL-2.0",
+            "legal": "docs/legal/fuentes-de-datos.md#publicsuffix-list",
+        })
+
+    def test_subdomains_only_is_an_unknown_field(self):
+        # Amendment 70, D2: no section of subdomains only is built, so the field does not exist anywhere.
+        import fetch_sources
+        self.assertNotIn("subdomains_only", FIELDS | OPTIONAL)
+        self.assertNotIn("subdomains_only", fetch_sources.REQUIRED | fetch_sources.OPTIONAL)
+        fixture = ROOT / "fixtures" / "json" / "sources" / "reject-subdomains-only.json"
+        self.assertIn(b'"subdomains_only"', fixture.read_bytes())
+        with self.assertRaises(fetch_sources.FetchError):
+            fetch_sources.load_sources(fixture)
+        build = (ROOT / "core" / "crates" / "korin-cli" / "src" / "build.rs").read_text(encoding="utf-8")
+        self.assertNotIn("subdomains_only", build)
+
+    def test_notice_own_data_sentence_covers_every_own_data_file(self):
+        import fnmatch
+        import subprocess
+        files = subprocess.run(["git", "ls-files", "data"], cwd=ROOT, capture_output=True, text=True,
+                               check=True).stdout.split()
+        files += ["data/" + n for n in FP_FILES]  # also before they are committed
+        # sources.json (the build's configuration) and keys/ (public keys) are not data the lists are made of.
+        own = {f for f in files if f != "data/sources.json" and not f.startswith("data/keys/")}
+        self.assertTrue(own)
+        for f in sorted(own):
+            self.assertTrue(any(fnmatch.fnmatchcase(f, p) and (p != "data/*.txt" or f.count("/") == 1)
+                                for p in OWN_DATA_PATTERNS), f)
+
+    def test_notice_own_data_sentence_appears_once(self):
+        # §100.7: Task 14 wrote M-11's sentence; FP-1 must not add it again.
+        notice = flat((ROOT / "NOTICE").read_text(encoding="utf-8"))
+        self.assertEqual(notice.count(OWN_DATA_SENTENCE), 1)
+        self.assertEqual(notice.count("The project's own data files"), 1)
+        self.assertNotIn("data/revisadas/", notice)
 
 
 if __name__ == "__main__":

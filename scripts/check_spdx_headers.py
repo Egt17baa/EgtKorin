@@ -29,6 +29,9 @@ EXCEPTIONS = {
     "data/alojamientos-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/no-precaucion.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/parametros-de-rastreo.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/sufijos-restringidos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
+    "data/falsos-positivos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
+    "data/plataformas-multiusuario.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
     "android/gradlew": None,  # Gradle's files, Apache-2.0, not relicensed
     "android/gradlew.bat": None,
     "android/gradle/wrapper/gradle-wrapper.properties": None,

@@ -216,8 +216,11 @@ class Cli(unittest.TestCase):
             np_.write_text("https://publicsuffix.org/\n", encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(cnc.main(["--manifest", str(mp), "--notice", str(np_), "--sources", str(sp)]), 0)
-                # Default: the repository's data/sources.json, which has no PSL entry yet.
-                self.assertEqual(cnc.main(["--manifest", str(mp), "--notice", str(np_)]), 1)
+                # Without the PSL's attribution_url the page is not derived (not a GitHub host): refused.
+                sp.write_text(json.dumps({"version": 1, "sources": []}))
+                self.assertEqual(cnc.main(["--manifest", str(mp), "--notice", str(np_), "--sources", str(sp)]), 1)
+                # Default: the repository's data/sources.json, which carries the PSL since Plan 5c Task FP-1.
+                self.assertEqual(cnc.main(["--manifest", str(mp), "--notice", str(np_)]), 0)
 
 
 if __name__ == "__main__":

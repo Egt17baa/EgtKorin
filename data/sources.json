@@ -126,6 +126,19 @@
       "name": "Echap stalkerware-indicators (hashes)",
       "license": "CC-BY-4.0",
       "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"
+    },
+    {
+      "id": "publicsuffix-list",
+      "kind": "psl",
+      "format": "psl",
+      "url": "https://publicsuffix.org/list/public_suffix_list.dat",
+      "attribution_url": "https://publicsuffix.org/",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "Public Suffix List (Mozilla Foundation)",
+      "license": "MPL-2.0",
+      "legal": "docs/legal/fuentes-de-datos.md#publicsuffix-list"
     }
   ]
 }

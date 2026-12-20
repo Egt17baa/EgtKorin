@@ -20,6 +20,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+// The false-positive control (plan 5c Task FP-1). A child module by path, so the `build_sources`
+// fuzz target, which includes this file as it is, gets it too.
+#[path = "fp.rs"]
+pub mod fp;
+
 /// Name, licence and URL prefix of `EgtKorin`'s own lists (`<own>/<kind>.txt`).
 const OWN_NAME: &str = "EgtKorin";
 const OWN_LICENSE: &str = "Apache-2.0";
@@ -146,6 +151,31 @@ impl std::fmt::Display for SourceReport {
 pub struct BuildOutput {
     pub lists: Vec<ListReport>,
     pub sources: Vec<SourceReport>,
+    /// Entries removed by the false-positive control, per source and rule (after the sources).
+    pub fp: Vec<FpReport>,
+}
+
+/// One line of the build report per source and false-positive rule that removed something:
+/// `fp <id> rule=<label> removed=<n>` (plan 5c Task FP-1; FP-3 writes the full report). The rule
+/// is the first that matched (`docs/formats.md`, «Control de falsos positivos»).
+#[derive(Debug)]
+pub struct FpReport {
+    /// Source id.
+    pub id: String,
+    /// The rule's label (`1`, `1b`, `2`, `3`, `4`, `7`; `c1`, `c3` for group (c)).
+    pub rule: &'static str,
+    /// Entries of this source the rule removed (before deduplication).
+    pub removed: usize,
+}
+
+impl std::fmt::Display for FpReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "fp {} rule={} removed={}",
+            self.id, self.rule, self.removed
+        )
+    }
 }
 
 /// Parsed command line.
@@ -166,6 +196,17 @@ struct BuildArgs {
     previous_dir: Option<PathBuf>,
     previous_sources: Option<PathBuf>,
     bounds: SourceBounds,
+    /// The files of the false-positive control (plan 5c Task FP-1).
+    fp_files: FpFiles,
+}
+
+/// The files of the false-positive control, all required: a build never runs without a rule.
+struct FpFiles {
+    restricted: PathBuf,
+    false_positives: PathBuf,
+    exact_user_content: PathBuf,
+    brands: PathBuf,
+    tenancy: PathBuf,
 }
 
 /// One own list of a caution domain kind (`shorteners`, `hosting`).
@@ -226,7 +267,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 16] = [
+    const NAMES: [&str; 21] = [
         "--sources",
         "--downloads",
         "--own",
@@ -243,8 +284,13 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--max-excluded-ratio",
         "--max-skipped-ratio",
         "--caution-exclude",
+        "--restricted",
+        "--false-positives",
+        "--exact-user-content",
+        "--brands",
+        "--tenancy",
     ];
-    let mut vals: [Option<&str>; 16] = [None; 16];
+    let mut vals: [Option<&str>; 21] = [None; 21];
     let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -358,6 +404,13 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         previous_dir: vals[9].map(PathBuf::from),
         previous_sources: vals[10].map(PathBuf::from),
         bounds,
+        fp_files: FpFiles {
+            restricted: req(16)?.into(),
+            false_positives: req(17)?.into(),
+            exact_user_content: req(18)?.into(),
+            brands: req(19)?.into(),
+            tenancy: req(20)?.into(),
+        },
     })
 }
 
@@ -895,6 +948,9 @@ fn read_hashes_allow(path: &Path) -> Result<HashSet<Sha256>, BuildError> {
 #[derive(Default)]
 struct KindInput {
     domains: Vec<(String, MatchKind)>,
+    /// The entries of each upstream source of a domain kind, by source id, kept apart until the
+    /// false-positive control has run ([`apply_fp`]); then they join `domains`.
+    foreign: Vec<(String, Vec<(String, MatchKind)>)>,
     /// The own entries of a caution domain kind (`--own`, `--own-exact`): kept as they are and
     /// preferred to a source's entry of the same name.
     own: Vec<(String, MatchKind)>,
@@ -1027,7 +1083,7 @@ fn collect_inputs(
                     }
                     acc.removed_excluded += removed;
                 }
-                acc.domains.extend(domains);
+                acc.foreign.push((s.id.clone(), domains));
                 (n, r.skipped)
             }
             SourceFormat::Hashes | SourceFormat::HashesCsv => {
@@ -1282,6 +1338,148 @@ fn caution_entries(
     let removed = before - kept.len();
     kept.extend(own);
     (kept, removed)
+}
+
+// ---------------------------------------------------------------------------
+// False-positive control (plan 5c Task FP-1)
+// ---------------------------------------------------------------------------
+
+/// The danger kinds: every rule of the control.
+fn is_danger(kind: ListKind) -> bool {
+    matches!(kind, ListKind::Phishing | ListKind::Malware)
+}
+
+/// Group (c): the static rules of the control (public suffix or platform apex, official brand
+/// domains, decisions-7 §100.8).
+fn is_group_c(kind: ListKind) -> bool {
+    matches!(
+        kind,
+        ListKind::Ads | ListKind::Trackers | ListKind::Shorteners
+    )
+}
+
+/// Reads one file of the control, failing closed with its flag and path in the message.
+fn read_fp_file<T>(
+    flag: &str,
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, BuildError> {
+    let text = read_text(path, LOCAL_MAX_BYTES)?;
+    parse(&text).map_err(|e| input(format!("{flag} {}: {e}", path.display())))
+}
+
+/// The `hosting` set of this build, as the control reads it: every source entry (all suffixes,
+/// `caution_entries`) not named in `--caution-exclude`, and the own suffix entries.
+fn hosting_set(input: Option<&KindInput>, exclude: Option<&HashSet<String>>) -> HashSet<String> {
+    let Some(input) = input else {
+        return HashSet::new();
+    };
+    let foreign = input
+        .foreign
+        .iter()
+        .flat_map(|(_, entries)| entries)
+        .map(|(n, _)| n)
+        .filter(|n| !exclude.is_some_and(|ex| ex.contains(*n)));
+    let own = input
+        .own
+        .iter()
+        .filter(|(_, k)| *k == MatchKind::Suffix)
+        .map(|(n, _)| n);
+    foreign.chain(own).cloned().collect()
+}
+
+/// Runs the false-positive control on the upstream sources of the danger kinds and group (c),
+/// after reading the sources and before the union; every other kind's sources join their kind
+/// unchanged. Returns the entries removed, per source and rule. Without a readable PSL of this
+/// same build (the `psl` source) and with a source to control, the build fails
+/// (`fp_psl_missing`).
+fn apply_fp(
+    inputs: &mut HashMap<ListKind, KindInput>,
+    files: &FpFiles,
+    never_block: &HashSet<String>,
+    caution_exclude: &HashMap<ListKind, HashSet<String>>,
+) -> Result<Vec<FpReport>, BuildError> {
+    let controlled = KINDS
+        .into_iter()
+        .filter(|k| is_danger(*k) || is_group_c(*k))
+        .any(|k| inputs.get(&k).is_some_and(|i| !i.foreign.is_empty()));
+    let mut reports = Vec::new();
+    let ctx = if controlled {
+        let kps1 = inputs
+            .get(&ListKind::Psl)
+            .and_then(|i| i.psl.as_deref())
+            .ok_or_else(|| {
+                BuildError::Safety(
+                    "fp_psl_missing: no public suffix list in this build (source of kind \"psl\"): \
+                     refusing to publish danger or group (c) lists without the false-positive control"
+                        .into(),
+                )
+            })?;
+        let psl = korin_core::check::PublicSuffixes::from_kps1(kps1).map_err(|e| {
+            BuildError::Safety(format!(
+                "fp_psl_missing: the public suffix list of this build is not usable: {e}"
+            ))
+        })?;
+        let data = fp::FpData {
+            hosting: hosting_set(
+                inputs.get(&ListKind::Hosting),
+                caution_exclude.get(&ListKind::Hosting),
+            ),
+            tenancy: read_fp_file("--tenancy", &files.tenancy, fp::read_tenancy)?,
+            never_block: never_block.clone(),
+            brand_official: read_fp_file("--brands", &files.brands, fp::read_brand_official)?,
+            exact_user_content: read_fp_file(
+                "--exact-user-content",
+                &files.exact_user_content,
+                |t| {
+                    let r = parse_list(t, ListFormat::Domains);
+                    if r.skipped > 0 {
+                        return Err(format!("{} invalid line(s)", r.skipped));
+                    }
+                    Ok(r.domains.into_iter().map(|(d, _)| d).collect())
+                },
+            )?,
+            restricted: read_fp_file("--restricted", &files.restricted, fp::read_restricted)?,
+            false_positives: read_fp_file("--false-positives", &files.false_positives, |t| {
+                fp::read_false_positives(t, &psl)
+            })?,
+        };
+        Some(fp::FpContext::new(psl, data))
+    } else {
+        None
+    };
+    for kind in KINDS {
+        let Some(input) = inputs.get_mut(&kind) else {
+            continue;
+        };
+        for (id, mut entries) in std::mem::take(&mut input.foreign) {
+            if let Some(ctx) = ctx.as_ref().filter(|_| is_danger(kind) || is_group_c(kind)) {
+                let mut counts: std::collections::BTreeMap<&'static str, usize> =
+                    std::collections::BTreeMap::new();
+                entries.retain(|e| {
+                    let rule = if is_danger(kind) {
+                        fp::danger_rule(ctx, e).map(fp::FpRule::label)
+                    } else {
+                        fp::group_c_rule(ctx, e).map(fp::GroupCRule::label)
+                    };
+                    match rule {
+                        Some(label) => {
+                            *counts.entry(label).or_default() += 1;
+                            false
+                        }
+                        None => true,
+                    }
+                });
+                reports.extend(counts.into_iter().map(|(rule, removed)| FpReport {
+                    id: id.clone(),
+                    rule,
+                    removed,
+                }));
+            }
+            input.domains.extend(entries);
+        }
+    }
+    Ok(reports)
 }
 
 // ---------------------------------------------------------------------------
@@ -1775,6 +1973,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         }
         check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
     }
+    let fp_reports = apply_fp(&mut inputs, &a.fp_files, &protected, &caution_exclude)?;
     let previous_files = match (&previous, &a.previous_dir) {
         (Some(prev), Some(dir)) => load_previous_files(prev, dir),
         _ => HashMap::new(),
@@ -1827,6 +2026,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     Ok(BuildOutput {
         lists: reports,
         sources: source_reports,
+        fp: fp_reports,
     })
 }
 

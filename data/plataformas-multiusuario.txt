@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# EgtKorin own list: multi-tenant platforms (false-positive control of the channel build only, decisions-7 §66.2).
+# Build only: never an app asset, and it never changes the checker's hosting «Caution».
+# Written by the project: each line is a platform whose subdomains belong to different customers, as the platform's
+# own page shows (documentation, terms or product page; never another list), with that page and the date it was read.
+# Each line is the narrowest name whose children are tenants. In doubt, a candidate stays out: a wrong line takes a
+# company's subdomains out of the popularity rule. No wildcard line.
+# Format: three fields separated by a tab: apex, URL of the platform's own page, YYYY-MM-DD.
+anondns.net	https://anondns.net/	2026-12-20
+b-cdn.net	https://support.bunny.net/hc/en-us/articles/207790269-How-to-create-your-first-Pull-Zone	2026-12-20
+blob.core.windows.net	https://learn.microsoft.com/en-us/azure/storage/common/storage-account-overview	2026-12-20
+carbonmade.com	https://carbonmade.com/	2026-12-20
+dx.am	https://www.dx.am/	2026-12-20
+firebaseio.com	https://firebase.google.com/docs/database/web/start	2026-12-20
+helpscoutdocs.com	https://docs.helpscout.com/article/42-setup-custom-domain	2026-12-20
+page.tl	https://www.page.tl/	2026-12-20
+serv00.net	https://www.serv00.com/	2026-12-20
+storage.googleapis.com	https://cloud.google.com/storage/docs/request-endpoints	2026-12-20
+studio.site	https://studio.design/	2026-12-20

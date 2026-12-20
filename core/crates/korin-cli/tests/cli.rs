@@ -745,7 +745,35 @@ const GEN_AT: &str = "2026-12-04T04:41:00Z";
 struct BuildFixture {
     dir: PathBuf,
     sources: Vec<serde_json::Value>,
+    /// Adds the PSL source the false-positive control needs (`psl`, [`PSL_DAT`]) when the fixture has a danger or
+    /// group (c) source and no `psl` source of its own (plan 5c Task FP-1).
+    auto_psl: bool,
 }
+
+/// The files of the false-positive control of a fixture (plan 5c Task FP-1): `(flag, file name, content)`. The
+/// restricted suffixes are the repository's own file; the others are empty or minimal.
+const FP_FILES: [(&str, &str, &str); 4] = [
+    (
+        "--false-positives",
+        "falsos-positivos.txt",
+        "# Regla 7: retiradas que decide el proyecto. Una línea: nombre, fecha, referencia y fuentes que lo listaban.\n\
+         # La referencia tiene siempre la forma retirada:<AAAA-MM-DD>-<n> y no dice el motivo. Una línea no es una\n\
+         # valoración del dominio. Sin datos personales.\n",
+    ),
+    ("--exact-user-content", "exactos.txt", "# none\n"),
+    (
+        "--brands",
+        "marcas.json",
+        r#"{"version":1,"brands":[{"id":"prueba","tokens":["prueba"],"domains":["marca-de-prueba.test"]}]}"#,
+    ),
+    ("--tenancy", "multiusuario.txt", "# none\n"),
+];
+
+/// The PSL of a fixture's automatic `psl` source (ten rules).
+const FP_PSL_DAT: &str = "// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\nio\nuk\nco.uk\nes\ncom.es\ngob.es\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n";
+
+/// The kinds the false-positive control reads (danger and group (c)).
+const FP_KINDS: [&str; 5] = ["phishing", "malware", "ads", "trackers", "shorteners"];
 
 impl BuildFixture {
     fn new(name: &str) -> BuildFixture {
@@ -755,10 +783,31 @@ impl BuildFixture {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         std::fs::write(dir.join("never-block.txt"), "# none\n").unwrap();
+        for (_, name, content) in FP_FILES {
+            std::fs::write(dir.join(name), content).unwrap();
+        }
         BuildFixture {
             dir,
             sources: Vec::new(),
+            auto_psl: true,
         }
+    }
+
+    /// The arguments of the false-positive control's files.
+    fn fp_args(&self) -> Vec<std::ffi::OsString> {
+        let mut args: Vec<std::ffi::OsString> = vec![
+            "--restricted".into(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../data/sufijos-restringidos.txt"
+            )
+            .into(),
+        ];
+        for (flag, name, _) in FP_FILES {
+            args.push(flag.into());
+            args.push(self.dir.join(name).into_os_string());
+        }
+        args
     }
 
     fn source_json(id: &str, kind: &str, format: &str) -> serde_json::Value {
@@ -787,7 +836,15 @@ impl BuildFixture {
     }
 
     fn write_sources(&self) {
-        let doc = serde_json::json!({"version": 1, "sources": self.sources});
+        let mut sources = self.sources.clone();
+        let controlled = sources
+            .iter()
+            .any(|s| FP_KINDS.contains(&s["kind"].as_str().unwrap_or_default()));
+        if self.auto_psl && controlled && !sources.iter().any(|s| s["kind"] == "psl") {
+            sources.push(Self::source_json("psl", "psl", "psl"));
+            std::fs::write(self.dir.join("downloads").join("psl"), FP_PSL_DAT).unwrap();
+        }
+        let doc = serde_json::json!({"version": 1, "sources": sources});
         std::fs::write(self.dir.join("sources.json"), doc.to_string()).unwrap();
     }
 
@@ -810,6 +867,7 @@ impl BuildFixture {
             .arg(d.join("never-block.txt"))
             .arg("--out")
             .arg(out)
+            .args(self.fp_args())
             .args(extra)
             .output()
             .unwrap()
@@ -878,12 +936,16 @@ fn build_unions_sources_and_own_lists() {
         stdout_line(&out, "ads"),
         "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
     );
-    let kinds: Vec<&str> = out.lines().filter(|l| !l.starts_with("source ")).collect();
+    // Only kinds with inputs: `ads`, and the `psl` the fixture adds for the false-positive control.
+    let kinds: Vec<&str> = out
+        .lines()
+        .filter(|l| !l.starts_with("source ") && !l.starts_with("psl "))
+        .collect();
     assert_eq!(kinds.len(), 1, "only kinds with inputs: {out}");
 
     let m = f.manifest();
     assert_eq!(m.generated_at, GEN_AT);
-    assert_eq!(m.lists.len(), 1);
+    assert_eq!(m.lists.len(), 2);
     let ads = &m.lists[0];
     assert_eq!(ads.id, "ads");
     assert_eq!(ads.kind, korin_core::manifest::ListKind::Ads);
@@ -928,7 +990,10 @@ fn lists_follow_fixed_kind_order() {
     f.own("ads", "a.example\n");
     assert_ok(&f.run(&[]));
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
-    assert_eq!(ids, ["ads", "trackers", "phishing", "malware", "hashes"]);
+    assert_eq!(
+        ids,
+        ["ads", "trackers", "phishing", "malware", "hashes", "psl"]
+    );
 }
 
 #[test]
@@ -1216,10 +1281,15 @@ fn unknown_field_in_sources_fails_with_1() {
         .arg(f.dir.join("never-block.txt"))
         .arg("--out")
         .arg(f.out())
+        .args(f.fp_args())
         .args(["--generated-at", GEN_AT])
         .output()
         .unwrap();
     assert_eq!(res.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("unknown field"),
+        "{res:?}"
+    );
 }
 
 #[test]
@@ -1338,10 +1408,10 @@ fn output_is_deterministic_except_kfl_key() {
     let n = |d: &std::path::Path| std::fs::read_dir(d).unwrap().count();
     assert_eq!(
         n(&f.out()),
-        4,
-        "three lists and manifest.json, no temp files"
+        5,
+        "four lists (the fixture's psl among them) and manifest.json, no temp files"
     );
-    assert_eq!(n(&out2), 4);
+    assert_eq!(n(&out2), 5);
 }
 
 #[test]
@@ -1367,6 +1437,7 @@ fn real_data_files_are_accepted() {
                         0.0.0.0 kept-3.example\n0.0.0.0 kept-4.example\n"
                 .to_owned(),
             "adblock" => "||fake.example^\n".to_owned(),
+            "psl" => FP_PSL_DAT.to_owned(),
             _ => "fake.example\n".to_owned(),
         };
         std::fs::write(
@@ -1386,6 +1457,22 @@ fn real_data_files_are_accepted() {
         .arg(format!("{data}/never-block.txt"))
         .arg("--out")
         .arg(f.out())
+        // The own data files lists.yml passes, the false-positive control's among them (plan 5c Task FP-1).
+        .args(["--own", &format!("shorteners={data}/acortadores.txt")])
+        .args(["--own", &format!("hosting={data}/alojamientos.txt")])
+        .args([
+            "--own-exact",
+            &format!("hosting={data}/alojamientos-exactos.txt"),
+        ])
+        .args(["--caution-exclude", &format!("{data}/no-precaucion.txt")])
+        .args(["--restricted", &format!("{data}/sufijos-restringidos.txt")])
+        .args(["--false-positives", &format!("{data}/falsos-positivos.txt")])
+        .args([
+            "--exact-user-content",
+            &format!("{data}/alojamientos-exactos.txt"),
+        ])
+        .args(["--brands", &format!("{data}/marcas.json")])
+        .args(["--tenancy", &format!("{data}/plataformas-multiusuario.txt")])
         .args(["--generated-at", GEN_AT])
         .output()
         .unwrap();
@@ -1400,7 +1487,19 @@ fn real_data_files_are_accepted() {
             .any(|s| s["kind"] == "malware"),
         "sources.json has a malware source again: expect the malware list here"
     );
-    assert_eq!(ids, ["ads", "trackers", "phishing", "hashes"], "{out}");
+    assert_eq!(
+        ids,
+        [
+            "ads",
+            "trackers",
+            "phishing",
+            "hashes",
+            "shorteners",
+            "hosting",
+            "psl"
+        ],
+        "{out}"
+    );
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
@@ -1487,9 +1586,11 @@ fn build_prints_one_line_per_source() {
             "source dl entries=3 skipped=1",
             "source ab entries=1 skipped=0",
             "source h entries=1 skipped=1",
+            // The PSL the false-positive control needs (plan 5c Task FP-1), added by the fixture.
+            "source psl entries=10 skipped=0",
         ]
     );
-    assert_eq!(lines.len(), 5, "{out}");
+    assert_eq!(lines.len(), 7, "{out}");
 }
 
 #[test]
@@ -1697,15 +1798,29 @@ fn never_block_drops_bare_platform_domain_keeps_subdomain() {
         "firebaseio.com\nx.firebaseio.com\n",
     );
     f.never_block("# test fixture\nfirebaseio.com\n");
+    // Plan 5c Task FP-1: a never-block name protects its subdomains up to their registrable domain (rule 3), so
+    // the tenant stays only when the platform is in the tenancy file, which makes it its own registrable domain;
+    // the bare apex then goes by rule 1, before never-block.
+    f.file(
+        "multiusuario.txt",
+        "firebaseio.com\thttps://firebase.example/docs\t2026-12-20\n",
+    );
     let out = assert_ok(&f.run(&[]));
     assert!(
-        stdout_line(&out, "malware").contains("entries=1 skipped=0 removed_never_block=1"),
+        stdout_line(&out, "malware").contains("entries=1 skipped=0 removed_never_block=0"),
         "{out}"
     );
+    assert!(out.contains("\nfp m rule=1 removed=1\n"), "{out}");
     let set = f.domain_set("malware");
     assert!(set.matches("x.firebaseio.com"));
     assert!(!set.matches("firebaseio.com"));
     assert!(!set.matches("y.firebaseio.com"));
+    // Without the tenancy line the tenant is a subdomain of the protected name: out by rule 3.
+    f.file("multiusuario.txt", "# none\n");
+    f.source("m2", "malware", "domains", "kept.example\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(out.contains("\nfp m rule=3 removed=2\n"), "{out}");
+    assert!(!f.domain_set("malware").matches("x.firebaseio.com"));
 }
 
 #[test]
@@ -1996,11 +2111,11 @@ fn exclude_kind_is_never_published() {
         .source("b", "exclude", "domains", "b.com\nz.com\n")
         .exclude("a", &["b"]);
     let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
-    // One list line and one source line: nothing for the kind "exclude" source.
-    assert_eq!(out.lines().count(), 2, "{out}");
+    // One list line and one source line, and those of the fixture's `psl`: nothing for the kind "exclude" source.
+    assert_eq!(out.lines().count(), 4, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
     let m = f.manifest();
-    assert_eq!(m.lists.len(), 1);
+    assert_eq!(m.lists.len(), 2);
     assert_eq!(m.lists[0].id, "phishing");
     let names: Vec<&str> = m.lists[0].sources.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Source a"]);
@@ -2008,7 +2123,8 @@ fn exclude_kind_is_never_published() {
     assert!(!json.contains("exclude"), "{json}");
     assert!(!json.contains("Source b"), "{json}");
     assert!(!f.domain_set("phishing").matches("z.com"));
-    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 2);
+    // The phishing list, the fixture's psl and the manifest.
+    assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 3);
 }
 
 #[test]
@@ -3114,10 +3230,12 @@ fn caution_kinds_skip_never_block() {
         stdout_line(&out, "hosting").contains("entries=2 skipped=0 removed_never_block=0"),
         "{out}"
     );
+    // `github.io` is a public suffix: the false-positive control takes it out of phishing first (rule 1).
     assert!(
-        stdout_line(&out, "phishing").contains("entries=1 skipped=0 removed_never_block=1"),
+        stdout_line(&out, "phishing").contains("entries=1 skipped=0 removed_never_block=0"),
         "{out}"
     );
+    assert!(out.contains("\nfp ph rule=1 removed=1\n"), "{out}");
     assert!(f.domain_set("shorteners").matches("bit.ly"));
     let hosting = f.domain_set("hosting");
     assert!(hosting.matches_proper_parent("user.github.io").is_some());
@@ -3125,7 +3243,7 @@ fn caution_kinds_skip_never_block() {
     assert!(!f.domain_set("phishing").matches("github.io"));
     // Kinds in their fixed manifest order, the caution kinds after the blocking ones.
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
-    assert_eq!(ids, ["phishing", "shorteners", "hosting"]);
+    assert_eq!(ids, ["phishing", "shorteners", "hosting", "psl"]);
 }
 
 /// CORE-P28: a CSV row that starts with `#` after the header is a rejected row, counted in
@@ -3309,4 +3427,217 @@ fn hosting_source_entry_signals_only_for_its_subdomains() {
     );
     let site = signals("https://sites.google.com/");
     assert!(site.contains(&SignalCode::UserContentHost), "{site:?}");
+}
+
+// ---------------------------------------------------------------------------
+// False-positive control (plan 5c Task FP-1)
+// ---------------------------------------------------------------------------
+
+/// The `fp` lines of a build's stdout, in order.
+fn fp_lines(out: &str) -> Vec<&str> {
+    out.lines().filter(|l| l.starts_with("fp ")).collect()
+}
+
+#[test]
+fn missing_psl_fails_closed() {
+    for kind in FP_KINDS {
+        let mut f = BuildFixture::new(&format!("fp-no-psl-{kind}"));
+        f.auto_psl = false;
+        f.source("s", kind, "domains", "evil.example\n");
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(2), "{kind}: {res:?}");
+        assert!(
+            String::from_utf8_lossy(&res.stderr).contains("fp_psl_missing"),
+            "{kind}: {res:?}"
+        );
+        assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0, "{kind}");
+    }
+    // A build with no source to control needs no PSL.
+    let mut f = BuildFixture::new("fp-no-psl-hashes");
+    f.auto_psl = false;
+    f.source("h", "hashes", "hashes", &format!("{}\n", "ab".repeat(32)))
+        .source("ho", "hosting", "domains", "pages.example\n");
+    assert_ok(&f.run(&[]));
+    // Own lists alone are the project's: not controlled, no PSL needed.
+    let f = BuildFixture::new("fp-no-psl-own");
+    f.own("ads", "a.example\n");
+    assert_ok(&f.run(&[]));
+}
+
+#[test]
+fn fp_files_are_required_and_fail_closed() {
+    let mut f = BuildFixture::new("fp-files");
+    f.source("p", "phishing", "domains", "evil.example\n");
+    assert_ok(&f.run(&[]));
+    // Each file is required: a build never runs without one of its rules.
+    let all = f.fp_args();
+    for i in (0..all.len()).step_by(2) {
+        let mut args: Vec<std::ffi::OsString> = all.clone();
+        args.drain(i..i + 2);
+        f.write_sources();
+        let d = &f.dir;
+        let res = korin()
+            .args(["lists", "build", "--sources"])
+            .arg(d.join("sources.json"))
+            .arg("--downloads")
+            .arg(d.join("downloads"))
+            .arg("--own")
+            .arg(d.join("own"))
+            .arg("--never-block")
+            .arg(d.join("never-block.txt"))
+            .arg("--out")
+            .arg(f.out())
+            .args(&args)
+            .args(["--generated-at", GEN_AT])
+            .output()
+            .unwrap();
+        assert_eq!(res.status.code(), Some(1), "{:?}: {res:?}", all[i]);
+        assert!(
+            String::from_utf8_lossy(&res.stderr)
+                .contains(&format!("missing {}", all[i].to_string_lossy())),
+            "{res:?}"
+        );
+    }
+    // A file that cannot be read whole fails the build, and nothing is written.
+    for (name, bad) in [
+        (
+            "falsos-positivos.txt",
+            "com\t2026-12-20\tretirada:2026-12-20-1\tx\n",
+        ),
+        ("exactos.txt", "not a domain\n"),
+        ("marcas.json", "{\"version\":1,\"brands\":[]}"),
+        (
+            "multiusuario.txt",
+            "*.platform.example\thttps://platform.example/\t2026-12-20\n",
+        ),
+    ] {
+        let saved = std::fs::read_to_string(f.dir.join(name)).unwrap();
+        f.file(name, bad);
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{name}: {res:?}");
+        assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0, "{name}");
+        f.file(name, &saved);
+    }
+    let res = f.run(&["--restricted", &f.file("restringidos.txt", "# none\n")]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+}
+
+#[test]
+fn ip_literal_entry_is_dropped_and_counted_in_the_build() {
+    let mut f = BuildFixture::new("fp-ip");
+    f.source(
+        "p",
+        "phishing",
+        "domains",
+        "23.109.87.170\n0x7f.1\nevil.example\n",
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(fp_lines(&out), ["fp p rule=1b removed=2"], "{out}");
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("23.109.87.170"));
+    assert!(set.matches("evil.example"));
+    // The source line still counts what was read (the shrink check reads it).
+    assert!(out.contains("\nsource p entries=3 skipped=0\n"), "{out}");
+}
+
+#[test]
+fn danger_rules_never_touch_hashes_or_caution_kinds() {
+    let mut f = BuildFixture::new("fp-untouched");
+    let hash = "cd".repeat(32);
+    f.source("h", "hashes", "hashes", &format!("{hash}\n"))
+        .source("ho", "hosting", "domains", "pages.example\nayto.gob.es\n")
+        .source("sh", "shorteners", "domains", "go.x.gov\nsafe.example\n")
+        .source(
+            "p",
+            "phishing",
+            "domains",
+            "x.gov\nsafe.example\nevil.example\n",
+        );
+    f.never_block("safe.example\n");
+    let out = assert_ok(&f.run(&[]));
+    // Phishing loses the restricted and the protected names; hosting, hashes and the shortener under `gov` and
+    // the never-block name in shorteners stay (group (c) has no rule 3 for never-block nor rule 4).
+    assert_eq!(
+        fp_lines(&out),
+        ["fp p rule=3 removed=1", "fp p rule=4 removed=1"],
+        "{out}"
+    );
+    let phishing = f.domain_set("phishing");
+    assert!(!phishing.matches("x.gov"));
+    assert!(!phishing.matches("safe.example"));
+    assert!(phishing.matches("evil.example"));
+    let hosting = f.domain_set("hosting");
+    assert!(hosting.matches_proper_parent("a.ayto.gob.es").is_some());
+    let shorteners = f.domain_set("shorteners");
+    assert!(shorteners.matches("go.x.gov"));
+    assert!(shorteners.matches("safe.example"));
+    let hashes = korin_core::hashset::HashSet256::from_bytes(&f.list_bytes("hashes")).unwrap();
+    assert_eq!(hashes.len(), 1);
+}
+
+#[test]
+fn hosting_of_the_build_makes_tenants_their_own_registrable() {
+    // The `hosting` set of the same build (own list and sources) is a suffix set for R(E): a tenant of a hosting
+    // platform is not a subdomain of a never-block name under that platform's apex.
+    let mut f = BuildFixture::new("fp-hosting-set");
+    f.source(
+        "ho",
+        "hosting",
+        "domains",
+        "platform.example\nother-host.example\n",
+    )
+    .source(
+        "p",
+        "phishing",
+        "domains",
+        "evil.platform.example\nplatform.example\n",
+    );
+    f.never_block("platform.example\n");
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(fp_lines(&out), ["fp p rule=1 removed=1"], "{out}");
+    assert!(f.domain_set("phishing").matches("evil.platform.example"));
+    // Named in --caution-exclude, the hosting entry is not a platform: the tenant is protected (rule 3).
+    let ex = f.file("no-precaucion.txt", "hosting platform.example\n");
+    f.source("p2", "phishing", "domains", "other.example\n");
+    let out = assert_ok(&f.run(&["--caution-exclude", &ex]));
+    assert_eq!(fp_lines(&out), ["fp p rule=3 removed=2"], "{out}");
+}
+
+#[test]
+fn real_brands_and_restricted_files_protect_in_danger_kinds() {
+    // §100.8: the official domains of the repository's marcas.json are protected in danger kinds, with their
+    // subdomains; ads keep the exact-and-parent semantics.
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../data");
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(format!("{data}/marcas.json")).unwrap()).unwrap();
+    let official = doc["brands"][0]["domains"][0].as_str().unwrap().to_owned();
+    let mut f = BuildFixture::new("fp-real-brands");
+    f.file(
+        "marcas.json",
+        &std::fs::read_to_string(format!("{data}/marcas.json")).unwrap(),
+    );
+    f.source(
+        "p",
+        "phishing",
+        "domains",
+        &format!("{official}\nlogin.{official}\nevil.example\n"),
+    )
+    .source(
+        "a",
+        "ads",
+        "domains",
+        &format!("{official}\nads.{official}\nads.example\n"),
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        fp_lines(&out),
+        ["fp a rule=c3 removed=1", "fp p rule=3 removed=2"],
+        "{out}"
+    );
+    assert!(
+        !f.domain_set("phishing")
+            .matches(&format!("login.{official}"))
+    );
+    assert!(f.domain_set("ads").matches(&format!("ads.{official}")));
+    assert!(!f.domain_set("ads").matches(&official));
 }

@@ -279,6 +279,11 @@ jobs:
             --own-exact hosting=data/alojamientos-exactos.txt \
             --caution-exclude data/no-precaucion.txt \
             --never-block data/never-block.txt \
+            --restricted data/sufijos-restringidos.txt \
+            --false-positives data/falsos-positivos.txt \
+            --exact-user-content data/alojamientos-exactos.txt \
+            --brands data/marcas.json \
+            --tenancy data/plataformas-multiusuario.txt \
             --out "$out" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \

@@ -329,8 +329,10 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 10)
+        self.assertEqual(len(sources), 11)
         by_id = {s.id: s for s in sources}
+        # Plan 5c FP-1: the PSL of the false-positive control, from publicsuffix.org only.
+        self.assertEqual(by_id["publicsuffix-list"].url, fs.PSL_URL)
         eset = by_id["eset-malware-ioc"]
         self.assertEqual((eset.archive, eset.members), ("zip", "*/samples.sha256"))
         talos = by_id["talos-iocs"]

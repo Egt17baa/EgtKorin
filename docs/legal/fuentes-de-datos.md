@@ -618,6 +618,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 | `adguard-cname-trackers` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` |
 | `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
 | `echap-stalkerware-hashes` | hashes | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` |
+| `publicsuffix-list` | psl | psl | null | null | MPL-2.0 | `https://publicsuffix.org/list/public_suffix_list.dat` |
 
 *[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
 y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). La tarea FP-R del Plan 5c quitó sus filas de esta tabla
@@ -2179,6 +2180,9 @@ ninguna lista ajena):
 | `data/alojamientos-exactos.txt` | *hosts* exactos de contenido de usuarios (regla 2 del control, §10.1) |
 | `data/no-precaucion.txt` | entradas (`<tipo> <dominio>`) que una fuente ajena trae por error a `shorteners` o `hosting` y se quitan |
 | `data/parametros-de-rastreo.txt` | parámetros de rastreo que la limpieza del enlace quita antes de abrirlo |
+| `data/sufijos-restringidos.txt` | sufijos de instituciones (`gov`, `edu`, `mil`, `int`; `gov.`, `gob.`, `edu.`, `ac.` bajo un código de país) cuyas entradas salen de las listas de peligro (regla 4 del control de falsos positivos); solo de compilación |
+| `data/falsos-positivos.txt` | retiradas que decide el proyecto (regla 7): nombre, fecha, referencia neutra `retirada:<AAAA-MM-DD>-<n>` y fuentes que lo listaban; una línea no es una valoración del dominio; solo de compilación |
+| `data/plataformas-multiusuario.txt` | plataformas cuyos subdominios son de clientes distintos, con la página propia de la plataforma y la fecha; se suman a la PSL al calcular el dominio registrable; **solo de compilación**, nunca un activo de la app |
 
 **Método (vale para todos):**
 
