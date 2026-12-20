@@ -210,6 +210,26 @@ del carril L de los textos de la cámara antes de la 21b**, en lugar de «19 ant
 primera matriz que lleve la 21b y dos elementos más en D1.
 Las Notas al director dicen dónde quedó cada punto.
 
+**Enmienda 73 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §93 (señales del mensaje para las
+estafas por SMS) y §94 (fichero del carril L del abogado). Orden del titular del 2026-12-20, en sus palabras (lo que
+nombra a terceros queda fuera, §75.3): «Eso es phishing, una estafa, están llegando hoy más que nunca estafas a sms
+[…], tenemos que estar preparados para el pishing y las estafas más que nunca, total prioridad en eso por favor».
+Resultado: **el nivel sigue siendo «Precaución»; ninguna heurística ni combinación de heurísticas da «Peligro»**; lo
+que cambia es que el resultado **dice el patrón en palabras, primero**, y nunca «Sin coincidencias» para esta forma.
+**Nueva Tarea 10b «Señales del mensaje»**, en un **carril nuevo R2** (solo `core/crates/korin-core/src/check/` y sus
+pruebas), con tres señales `Caution` nuevas, `brand_named_elsewhere`, `brand_in_path` y `asks_action` (la última se
+construye al final y sale de la V1 si no pasa la puerta); la **Tarea 14** en dos commits, con `marcas.json` ampliado
+(nombres como se escriben en un mensaje; marcas en español primero); **acortadores imprescindibles** (`tr.ee` entre
+ellos) en la puerta de salida de FP-4; **la prueba de oro del SMS del titular** en motor, datos y emulador (texto
+suyo, host `tr.ee`, **ruta inventada**: la dirección real no va a ningún fichero); dos **corpus fabricados** del
+carril S; un objetivo de fuzz nuevo, `check_message`; cambios en las Tareas 19, 20, 22 (orden fijo de las señales en
+pantalla), 23b y 24; `et-open-phishing` se mide primero en la Tarea 15 y los carriles S y L estudian, sin bloquear
+nada, fuentes de phishing con cobertura española (§93.4, R-154). Del §94: «Webs de malware» en lugar de «Sitios de
+malware»; un solo código `hosting` con un texto conjunto; «Peligro» dice fuente y fecha (`check_list_sources`, lector
+de la 23b); `lists_phishing_scope` con una prueba que fija las fuentes de phishing; la nota técnica de T7; y el punto
+(5), **pendiente del abogado** (para la subida de FP-5c y FP-5d, no para los carriles). La ruta crítica no cambia.
+Las Notas al director dicen dónde quedó cada punto.
+
 ## Restricciones globales (Global Constraints)
 
 - **Invariante 1 (titular, 2026-12-17), literal:** «Ningún resultado desconocido, antiguo, incompleto o no
@@ -219,7 +239,8 @@ Las Notas al director dicen dónde quedó cada punto.
   cinco listas (`phishing`, `malware`, `shorteners`, `hosting`, `psl`) y `marcas.json` (**salvo, enmienda 66,
   §70.3:** `malware` puede faltar **solo** porque el manifiesto firmado instalado no la nombra; entonces el informe
   lleva la nota `no_list:malware` y **todo** resultado, también «Peligro» y «Precaución», muestra la línea «Sin lista
-  disponible: Sitios de malware»; una lista nombrada e ilegible, o retenida por el canal, sigue siendo un fallo; FP-7),
+  disponible: Webs de malware» (enmienda 73, §94.1: la clave publicada `module_malware_sites`); una lista nombrada e
+  ilegible, o retenida por el canal, sigue siendo un fallo; FP-7),
   las listas tienen edad `ListsAgeState.CURRENT` en el momento de mostrarlo, no se llegó a ningún límite y no venció el
   plazo. Cualquier otra cosa es «No se pudo comprobar del todo» (`UNCHECKED`) con su motivo. Un acortador nunca es
   «Sin coincidencias» (es «Precaución»). Un código desconocido en el informe del motor (nivel, gravedad, problema)
@@ -407,8 +428,8 @@ Las Notas al director dicen dónde quedó cada punto.
   o un objetivo que falta**; el trabajo `advisories` de esa ejecución da sus ids (los de R-139 son conocidos; uno
   nuevo no). Ningún paso puede dar `fuzz-smoke` por visto en un push. **§91.2:** aceptados en 87ea57d (ejecución
   manual 50617225323: 27 objetivos corridos = los 27 bins) `check_url`, `psl_load`, `check_confusables`,
-  `check_extract`, `check_data` y `check_clean`; **se deben** `check_qr` (Tarea 9) y `jni_check` (Tarea 10), cada uno
-  en la ejecución manual de `core` de la primera cabeza subida que lo lleve.
+  `check_extract`, `check_data` y `check_clean`; **se deben** `check_qr` (Tarea 9), `jni_check` (Tarea 10) y, enmienda
+  73, `check_message` (Tarea 10b), cada uno en la ejecución manual de `core` de la primera cabeza subida que lo lleve.
 - **Verificación Kotlin:** sin Gradle local (Maven Central responde 429). En local: `kotlinc` + JUnit contra
   `android.jar`, ktlint 1.8.0 y detekt 1.23.8 (scripts en el scratchpad). En CI: `./gradlew :app:assembleDebug
   :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee`, Robolectric y los
@@ -786,6 +807,21 @@ acción). §92.1 → Tarea 21b Paso 0 (hecho; hashes; defecto de verificación) 
 `check_apk_manifest.py`; §92.4 → orden (dependencia nueva), Tarea 19 (confirma la identidad de los textos de la
 cámara), Plan de subidas (defectos de la primera matriz con la 21b), Tarea 21b Paso 4 y Tarea 25 Paso 4 (D1).
 
+**Dictámenes §93 y §94 (enmienda 73)** y su sitio: §93.1 (nivel «Precaución», tres señales, coincidencia, datos) →
+spec §2.3, §3 y §10; **Tarea 10b** (señales, `fold_for_match`, `item_spans`, orden de los commits); Tarea 14 (dos
+commits, `names`/`names_cased`, marcas en español primero, `tr.ee`); FP-4 (`MUST_HAVE_SHORTENERS`); §93.2 (prueba de
+oro en tres capas, corpus del carril S, 10 + 10 del revisor, fuzz `check_message`, `asks_action` separable) → Tareas
+10b, 14 y 24, Restricciones globales (`fuzz-smoke`), Tarea 25 Paso 1; límites aceptados → Tarea 25 Paso 4 (lista R);
+§93.3 (carril R2, dependencias, carril L) → orden, Tareas 19, 20, 22 y 24, `docs/formats.md` (Tarea 10b, el último);
+§93.4 → Tarea 15 (ET primero) y orden (estudio de los carriles S y L, R-154). §94.1 → Restricciones globales, FP-7,
+Tarea 22 (literal «Webs de malware»; la prueba de FP-7 formatea el recurso); §94.2 → Tarea 19 (un texto `hosting`
+conjunto; el motor no se parte); §94.3 → Tareas 19, 22 y 23b (`check_list_sources`, `check_list_sources_date_only`,
+`manifestSources`); §94.4 → Tareas 19, 22 y FP-7 (`lists_phishing_scope`, `phishing_scope_text_pins_phishing_sources`);
+§94.5 → FP-5c, FP-5d y «Qué espera a quién» (**pendiente del abogado**); nota técnica de T7 → FP-5b y FP-6 Paso 5;
+recomendaciones al titular (respuesta automática; «retirar primero» solo en las listas de peligro) → fuera de este
+plan (las lleva el coordinador). **La dirección real del SMS del titular no está en ningún fichero**: la prueba de oro
+usa `https://tr.ee/seuuur-ejemplo`, una ruta inventada de la misma forma.
+
 **Dictámenes §82.2, §85, §86.3 y §88 (pliegues de la enmienda 71)** y su sitio: §82.2 (sin `upload-artifact`; «como
 `lists.yml`» = todo paso y bandera) → **Tarea 0e, registrado y hecho**; §85.4 → Tarea 25 Paso 3; §85.1–§85.3 (el commit
 de `progress.md`, hecho en 4ade6ba) → ninguna tarea; §86.3 → Restricciones globales (`fuzz-smoke`), Plan de subidas,
@@ -830,6 +866,9 @@ existe, el informe del Paso 0 lo dice y el director decide qué afirma `camera_h
 | **Director** | valores de FP-6 (alarmas con FP-0b; tope del grupo `adguard` para cinco secciones); las adiciones registrables a nunca bloquear (FP-4); una segunda compilación del APK para `old_lists_never_show_no_match_end_to_end` si hiciera falta (Tarea 24) | — |
 | **Titular** | elemento de la puerta de la V1: dice que vio el mensaje de prueba (FP-6 Paso 5) | — |
 | **Director, comprobación previa de la dependencia** (enmienda 71, §87.3) | todo el código de la Tarea 21b (su Paso 0 va antes y se para); **hecha y aceptada (§92.1)** | el resto del plan no espera |
+| **Abogado, §94.5** (`retirada:` y la causa de una retirada, devuelto al abogado) | la **subida** de FP-5c y de FP-5d | los carriles no esperan |
+| **Carril L, tres frases de las señales del mensaje y redacción del método de los datos de marcas** (§93.3) | toda subida que las lleve (Tareas 10b, 14 y 19; §91.1(2)) | el trabajo local no espera |
+| **Director, excepciones de los corpus y de los 10 + 10 del revisor** (§93.2) | el cierre de la Tarea 10b; el corte de `asks_action` si no pasa la puerta | `brand_named_elsewhere` y `brand_in_path` no esperan a `asks_action` |
 | **Carril L, lectura de los textos de la cámara** (§92.4) | la integración en `plan-5c` y la subida de la 21b (§91.1(2)) | el trabajo de la 21b en la rama del carril no espera |
 | **Director, diff de la enmienda 71** | el merge de la enmienda | las Tareas 9 a 20 no esperan |
 | **Director, diff de la enmienda 72** (§90) | el merge de la enmienda | los carriles no esperan: R 10, S 13, C 21 y el Paso 0 de la 21b, L |
@@ -1789,6 +1828,202 @@ cierre; la apertura con listas de tamaño real tiene su propia cota (≤ 2 000 m
 
 ---
 
+### Task 10b: Señales del mensaje (enmienda 73, carril R2)
+
+**Por qué:** orden del titular del 2026-12-20 («total prioridad» a las estafas por SMS) y dictamen §93 del director.
+Su ejemplo: un SMS que empieza por «SEUR», dice «Incidencia en la entrega de su paquete por falta de datos. Actualice
+para poder realizar el reenvio:» y enlaza al acortador `tr.ee` con una ruta que es «seur» con letras repetidas. Hoy da
+como mucho «Precaución» por el acortador solo, y «Sin coincidencias» sin esa lista. **Spec:** §2.3, §3 (enmendados),
+§4. **Implementa Opus, esfuerzo alto; revisa Opus, esfuerzo alto** (la entrada es texto que escribe un desconocido).
+Skills: Doctor Rust (`doctor-rust`, `sistema-de-tipos`, `rendimiento`).
+**Carril R2, un implementador:** solo `core/crates/korin-core/src/check/` y sus pruebas (`core/crates/korin-core/tests/`).
+`docs/formats.md`, `core/fuzz/Cargo.toml` y el bucle de `core.yml` siguen con sus titulares: los cambios de R2 en
+ellos van **los últimos** (§90.4(2)). **El nivel sigue siendo «Precaución»: ninguna señal de esta tarea es `Danger` y
+ninguna combinación de señales da «Peligro»** (una tienda que escribe «tu pedido lo trae SEUR: https://bit.ly/…» tiene
+la misma forma que la estafa; llamar estafa a una dirección por una regla es el anti-objetivo legal).
+
+**Tres commits, en este orden:**
+1. **Commit 1, el lector (`data.rs` solo; puede empezar ya; aterriza antes del fichero de la Tarea 14):**
+   `feat(core): brand names as written in a message in marcas.json`.
+2. **Commit 2 (tras integrarse la Tarea 10, que crea `run.rs`, y el commit 1 de la Tarea 14):**
+   `brand_named_elsewhere` y `brand_in_path`: `feat(core): message signals brand_named_elsewhere and brand_in_path`.
+3. **Commit 3, el último y separable (tras el commit 2 de la Tarea 14):** `asks_action`:
+   `feat(core): message signal asks_action (closed set of four asks)`. **Si `asks_action` no pasa la puerta de los
+   corpus, el director lo corta de la V1** y este commit no se integra: con él se van la variante `AsksAction`, el
+   conjunto de peticiones, la condición «hay una petición» de `brand_named_elsewhere` y los textos `check_signal_asks_action_*`.
+
+**Ficheros:** commit 1: `core/crates/korin-core/src/check/data.rs`, `core/crates/korin-core/tests/check_lists.rs`
+(pruebas nuevas del lector). Commits 2 y 3: crear `core/crates/korin-core/src/check/message.rs`;
+`core/crates/korin-core/src/check/{mod.rs,signals.rs,extract.rs,run.rs}`; crear
+`core/crates/korin-core/tests/check_message.rs` y `core/crates/korin-core/tests/check_message_corpus.rs`; crear
+`core/crates/korin-core/tests/data/sms_golden.txt` (el texto de la prueba de oro) y
+`core/crates/korin-core/tests/data/marcas-prueba.json`; crear `core/fuzz/fuzz_targets/check_message.rs`, y, los
+últimos, `core/fuzz/Cargo.toml` (`[[bin]] check_message`), `.github/workflows/core.yml` (el bucle de `fuzz-smoke` y
+un tercer cronómetro en release, `message_of_64_kib_with_real_brands_runs_under_200_ms`, con «1 passed» como los dos
+de hoy) y `docs/formats.md` («Comprobador»: los tres códigos, su gravedad `caution`, el significado de `part` y los
+campos nuevos de `marcas.json`). **Los corpus** (`core/crates/korin-core/tests/data/sms_corpus_legit.tsv`,
+`sms_corpus_scam.tsv`, `sms_corpus_lists.txt` y `sms_corpus_exceptions.tsv`) **los escribe el carril S**, no quien
+implementa esta tarea, en su propio commit `test(core): fabricated SMS corpora for the message signals`.
+
+**Interfaces:**
+- Consumes: `extract`/`RawItem`/`ItemSource` (T5), `skeleton` (T4), `CheckLists`/`Brand`/`ListSlot` (T6),
+  `SignalCode`/`Signal`/`Findings`/`CheckedItem` (T7), `check_text` (T10).
+- Produces:
+```rust
+// data.rs (commit 1): two optional fields; old files still parse
+pub struct Brand { pub id: String, pub tokens: Vec<String>, pub domains: Vec<String>,
+                   pub names: Vec<String>,          // matched in any case
+                   pub names_cased: Vec<String> }   // also common words or places: matched only as written
+pub const MAX_BRAND_NAMES: usize = 16;              // per list, per brand
+pub const MAX_BRAND_NAME_BYTES: usize = 64;
+pub const MAX_BRAND_NAME_WORDS: usize = 4;
+pub const MIN_BRAND_NAME_CHARS: usize = 3;          // letters and digits, not counting spaces or punctuation
+// extract.rs (commit 2)
+pub fn item_spans(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Vec<std::ops::Range<usize>>;
+// message.rs (commit 2; AskClass and asks in commit 3)
+pub fn fold_for_match(s: &str) -> String;
+pub struct MessageContext { /* folded words, named brands with their first occurrence, sender brands, asks */ }
+pub fn message_context(text: &str, spans: &[std::ops::Range<usize>], lists: &CheckLists) -> MessageContext;
+pub trait MessageAnalyzer: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn analyze(&self, msg: &MessageContext, item: &CheckedItem, lists: &CheckLists, out: &mut Findings);
+}
+pub fn message_analyzers() -> &'static [&'static dyn MessageAnalyzer];
+pub enum AskClass { HealthCard, Delivery, Account, Money }   // code(): "health_card", "delivery", "account", "money"
+// signals.rs: SignalCode gains, appended at the end, BrandNamedElsewhere, BrandInPath (commit 2) and AsksAction
+// (commit 3); code(): "brand_named_elsewhere", "brand_in_path", "asks_action"; severity(): Caution, all three
+```
+**Lector (commit 1):** `names` y `names_cased` con `#[serde(default)]` (un `marcas.json` sin ellos sigue valiendo).
+Cada nombre: de 1 a `MAX_BRAND_NAME_WORDS` palabras separadas por **un** espacio, sin espacio al principio ni al final;
+solo letras (Unicode alfabéticas), dígitos, espacio, `-`, `'`, `.` y `&`; como mucho `MAX_BRAND_NAME_BYTES` bytes y al
+menos `MIN_BRAND_NAME_CHARS` letras o dígitos; cada lista con como mucho `MAX_BRAND_NAMES`; **un nombre de
+`names_cased` empieza por mayúscula**; ningún nombre se repite en la marca, entre las dos listas, comparando en
+minúsculas. Cualquier desviación rechaza el fichero entero (como hoy). **Una marca sin `names` ni `names_cased` no se
+reconoce en el texto de un mensaje** (sus `tokens` siguen sirviendo solo para el host).
+**`item_spans`:** los intervalos en bytes de **todos** los enlaces, dominios y correos escritos en el texto (también
+los que pasan de `CheckLimits::items`), con el mismo escáner que `extract`, en orden y sin solaparse.
+**`fold_for_match`:** minúsculas, acentos y diacríticos latinos quitados (`á`→`a`, `ñ`→`n`, `ü`→`u`, …, tabla fija en
+el fichero), caracteres de ancho cero quitados (los mismos que `extract`: `U+00AD`, `U+200B`–`U+200D`, `U+2060`,
+`U+FEFF`, selectores de variación), `skeleton` y otra vez minúsculas. Se aplica **a los dos lados**: al texto y a cada
+nombre y palabra de las listas al cargar.
+**Contexto del mensaje (`message_context`), una sola pasada:** el texto con los intervalos de `item_spans` cambiados
+por un espacio; las palabras son las secuencias máximas de letras y dígitos, cada una con su trozo original y su forma
+plegada; un nombre de `n` palabras casa con `n` palabras seguidas cuyas formas plegadas son las suyas (**palabras
+enteras**, nunca una subcadena). Un nombre de `names_cased` casa además solo si el trozo original de su primera palabra
+empieza por mayúscula o tiene todas sus letras en mayúscula. Un índice de la primera palabra plegada a los nombres
+candidatos mantiene la pasada lineal. **Posición de remitente:** la primera línea no vacía, recortada, es
+exactamente un nombre de la marca, o la primera línea tiene `:` y las palabras antes del primer `:` son como mucho 4 y
+una de ellas abre un nombre de la marca. **Oficial de una marca nombrada:** el host es igual a uno de los `domains` de
+una marca nombrada en el mensaje o cuelga de él, **y** no es de las listas de alojamiento ni de contenido de usuario
+(`hosting.matches_proper_parent(host)` o `hosting.matches_exact_entry(host)` ⇒ nunca oficial, sea cual sea su padre).
+Sin `marcas.json` (o ilegible), los analizadores añaden `ListMissing(Brands)`/`ListUnreadable(Brands)`, como el
+analizador de marca, y nunca callan.
+**Dónde corren:** en `check_text` (`run.rs`), después de los analizadores de cada elemento, sobre cada elemento cuya
+fuente es `Link` o `Domain` y que tiene host (nunca `Email`); `check_qr` no los corre. Solo **añaden** señales (contrato
+de analizador de la Tarea 7); como mucho una señal de cada código por elemento.
+**Las tres señales** (todas `Caution`, todas por elemento):
+1. **`brand_named_elsewhere`:** el mensaje nombra una marca de `marcas.json`; el host del elemento **no** es oficial
+   de **ninguna** marca nombrada en el mensaje; y al menos una de: (a) una marca nombrada está en posición de
+   remitente, (b) el host está en las listas de acortadores (`shorteners.matches_normalized`), de alojamiento o de
+   contenido de usuario, (c) (solo con el commit 3) hay una petición de `asks_action` en el mensaje. `part` = el
+   trozo original de la **primera** aparición en el texto de un nombre de marca (la de remitente, si la hay).
+   «Mira este artículo sobre Netflix https://periodico…» calla.
+2. **`brand_in_path`:** solo si el host está en las listas de acortadores, alojamiento o contenido de usuario. La ruta
+   (sin consulta ni fragmento) se parte por `/`, cada trozo por `.`, y cada pieza y sus partes entre guiones (como la
+   frontera de la Tarea 7) se comparan en minúsculas ASCII con **todos** los `tokens` de todas las marcas: igual; o
+   igual tras `skeleton`; o igual tras **quitar letras repetidas seguidas** a los dos lados (`seuuur` → `seur`).
+   `part` = la pieza de la ruta como está escrita. Nunca en otros hosts.
+3. **`asks_action` (commit 3):** el mensaje tiene al menos un elemento enlace cuyo host no es oficial de una marca
+   nombrada en él, y una **frase** (el texto partido por `.`, `!`, `?`, `¿`, `¡` y saltos de línea) contiene una palabra
+   de la columna A y una de la columna B de la **misma** clase (palabras enteras, formas plegadas; las de varias
+   palabras, seguidas). Se emite en cada elemento enlace cuyo host no es oficial de una marca nombrada. Nunca sin
+   enlace; las palabras de urgencia solas no son señal. `part` = el `code()` de la **primera** clase que casa en el
+   orden `health_card`, `delivery`, `account`, `money`. Conjunto **cerrado, en español, compilado en el motor** (sin
+   canal de datos, sin activo, sin campo de JNI), exactamente:
+   - `HealthCard`: A `tarjeta sanitaria`; B `caduca`, `caducada`, `caducado`, `renovar`, `renueve`, `actualizar`,
+     `actualice`.
+   - `Delivery`: A `paquete`, `paquetes`, `envio`, `envios`, `pedido`, `pedidos`, `entrega`; B `incidencia`,
+     `incidencias`, `no entregado`, `no entregada`, `retenido`, `retenida`, `aduana`, `aduanas`, `tasas`,
+     `falta de datos`, `direccion incompleta`, `direccion incorrecta`, `direccion erronea`.
+   - `Account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`, `suspendido`,
+     `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`, `caducada`.
+   - `Money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`; B `pendiente`, `pendientes`, `pagar`,
+     `pague`, `abone`, `tramitar`, `reclamar`.
+
+**Prueba de oro (§93.2), el SMS del titular con una ruta inventada:** `core/crates/korin-core/tests/data/sms_golden.txt`
+contiene exactamente estas dos líneas (con salto de línea final):
+```
+SEUR
+Incidencia en la entrega de su paquete por falta de datos. Actualice para poder realizar el reenvio: https://tr.ee/seuuur-ejemplo
+```
+**La dirección real del SMS no se escribe en ningún fichero** (es una página de un tercero que puede cambiar de manos y
+nada la necesita). `marcas-prueba.json`: la marca `seur` con `tokens` `["seur"]`, `names` `["SEUR"]` y `domains`
+`["seur.com"]`, más una marca de prueba `ejemplo` (`ejemplo.test`, `names_cased` `["Ejemplo"]`).
+
+- [ ] **Paso 1: Pruebas que fallan.**
+  - Commit 1 (`check_lists.rs`): `brands_without_names_still_parse`, `brands_accept_names_and_names_cased`,
+    `brands_reject_name_too_short`, `brands_reject_name_with_bad_char`, `brands_reject_name_with_five_words`,
+    `brands_reject_names_cased_lowercase_start`, `brands_reject_repeated_name_across_lists`,
+    `brands_reject_more_than_16_names`.
+  - Commit 2 (`check_message.rs`): `item_spans_cover_every_link_domain_and_email` (también más allá de 20),
+    `fold_for_match_strips_case_accents_and_zero_width` (`ＳＥＵＲ`, `Séur`, `S\u{200B}EUR` ⇒ `seur`),
+    `brand_named_in_sender_line_with_foreign_link` (⇒ `brand_named_elsewhere`, `part` = el nombre como está),
+    `brand_named_before_colon_with_foreign_link`, `brand_named_with_shortener_link`,
+    `article_about_a_brand_with_news_link_is_silent` (Netflix nombrada en mitad, enlace a `periodico.test` ⇒ nada),
+    `official_link_of_a_named_brand_is_silent` (SEUR nombrada, `https://www.seur.com/…` ⇒ nada),
+    `hosting_host_under_official_domain_is_never_official`, `names_cased_needs_capital_or_all_caps` (`Ejemplo`/`EJEMPLO`
+    casan; `ejemplo` no), `name_matches_whole_words_only` (`seurx` no casa), `brand_without_names_is_not_matched_in_text`,
+    `brand_in_path_on_shortener` (`https://tr.ee/seuuur-ejemplo` ⇒ `part` `seuuur`), `brand_in_path_after_skeleton`,
+    `brand_in_path_never_on_other_hosts` (`https://periodico.test/seur` ⇒ nada), `email_item_gets_no_message_signal`,
+    `missing_brands_is_an_issue_never_silence` (sin `marcas.json` ⇒ `list_missing:brands`, nivel distinto de
+    `nomatch`), `message_signals_are_caution_never_danger` (y `level_of` con solo ellas ⇒ `Caution`),
+    `message_analyzers_only_append` (las señales y problemas de antes, iguales e igual de ordenados),
+    `sms_golden_is_caution_with_brand_and_path` (con `marcas-prueba.json` y `tr.ee` en `shorteners`: nivel `Caution`,
+    el elemento lleva `shortener`, `brand_named_elsewhere` con `part` `SEUR` y `brand_in_path` con `part` `seuuur`),
+    `sms_golden_without_tr_ee_in_lists_is_still_caution` (`shorteners` cargada sin `tr.ee`: `brand_named_elsewhere`
+    por la posición de remitente; nunca `nomatch`); `message_of_64_kib_with_real_brands_runs_under_200_ms`
+    (`#[ignore]`, release, con el `data/marcas.json` real por `include_str!`, 64 KiB de texto con nombres y enlaces).
+  - Commit 2 (`check_message_corpus.rs`, con el `data/marcas.json` real y las listas de `sms_corpus_lists.txt`):
+    `sms_golden_with_real_marcas_and_own_shorteners` (con `data/marcas.json` y `data/acortadores.txt` reales: las
+    mismas señales que con `marcas-prueba.json`; **defecto: «Sin coincidencias»**), `legit_corpus_gives_no_message_signal`
+    (0 señales de los códigos nuevos en todos los elementos), `scam_corpus_is_never_no_match` (ningún mensaje con
+    nivel `nomatch`), `corpus_exceptions_each_name_a_director_ruling` (cada fila de `sms_corpus_exceptions.tsv`
+    lleva `director §<n>`; sin ella, roja), `corpus_sizes_meet_the_floor` (≥ 60 legítimos y ≥ 40 de estafa, ≥ 5 por
+    clase).
+  - Commit 3: `asks_action_delivery_pair_in_one_sentence`, `asks_action_each_class_has_its_case`,
+    `asks_action_words_in_different_sentences_are_silent`, `asks_action_never_without_a_link`,
+    `asks_action_silent_when_every_link_is_official_of_a_named_brand`, `urgency_words_alone_are_not_a_signal`
+    («urgente», «último aviso», «24 horas» ⇒ nada), `asks_action_part_is_the_first_class_in_order`,
+    `brand_named_elsewhere_by_ask_alone` (marca nombrada en mitad, enlace extranjero, petición ⇒ señal); y
+    `sms_golden_is_caution_with_brand_and_path` y `sms_golden_with_real_marcas_and_own_shorteners` pasan a exigir
+    también `asks_action` con `part` `delivery`; las pruebas de los corpus, otra vez en verde.
+- [ ] **Paso 2: Verlas fallar:** `cargo test -p korin-core --test check_lists --test check_message --test check_message_corpus`.
+- [ ] **Paso 3: Implementar.** Fuzz `check_message` (texto arbitrario y un `marcas.json` arbitrario que pasa
+  `parse_brands`, o el de prueba): nunca un pánico; **ninguna señal nueva sin elemento enlace o dominio**; **ninguna
+  en un elemento cuyo host es oficial de una marca nombrada**; todo `part` ≤ `CheckLimits::part_bytes`.
+- [ ] **Paso 4: Verificar** la puerta Rust local (Restricciones globales) con el tercer cronómetro; **la puerta de los
+  corpus** (§93.2): 0 señales nuevas en los legítimos y ningún `nomatch` en los de estafa. **Cada excepción se lista
+  y va al director**, que la acepta como límite escrito (fila en `sms_corpus_exceptions.tsv` con su `§`) o estrecha la
+  regla. **El revisor (Opus, esfuerzo alto) añade en la revisión diez mensajes legítimos y diez de estafa que el
+  implementador no ha visto**, los pasa con el mismo arnés y da el resultado en su informe; un fallo o un acierto de
+  más ahí va al director; después el carril S los añade a los corpus. La puerta corre en el commit 2 (con las dos
+  señales) y otra vez en el commit 3.
+- [ ] **Paso 5: Commits** (los tres de arriba; el del carril S con los corpus, aparte).
+
+**Corpus fabricados (carril S, §93.2):** `sms_corpus_legit.tsv` y `sms_corpus_scam.tsv`, cabecera exacta
+`id\tclass\ttext`, una fila por mensaje, el salto de línea del mensaje escrito `\n`, sin tabuladores dentro del texto.
+**Legítimos, ≥ 60** (clases `tracking`: seguimiento con el enlace oficial; `shop`: una tienda que nombra una
+paquetería y enlaza a sí misma; `signup`: confirmaciones de alta; `appointment`: recordatorios de cita; `otp`: códigos
+de un solo uso; `article`: un amigo que comparte un artículo sobre una marca; `warning`: un aviso público de una
+estafa; `invoice`: «su factura está disponible» de una empresa de suministros). **De estafa, ≥ 40**, con las formas de
+los avisos públicos (clases `delivery`, `bank`, `tax_refund`, `traffic_fine`, `health_card`, `subscription`). Hosts:
+en los legítimos, los dominios oficiales de `data/marcas.json`; todo lo demás, inventado bajo `.test`, o un host de
+`sms_corpus_lists.txt` (líneas `shorteners <host>`, `hosting <host>`, `user_content <host>`, hosts `.test`). **Ninguna
+dirección real de terceros** fuera de los dominios oficiales de las marcas, y nunca la del SMS del titular.
+`sms_corpus_exceptions.tsv`: cabecera `id\treason\truling`, vacía al empezar.
+
+---
+
 ### Task 11: Tres tipos de lista nuevos en el canal y en la app
 
 **Spec:** §6, §11 bis.4 (canal firmado, versiones antiguas ignoran el tipo nuevo); dictamen de revisión, condiciones
@@ -1969,6 +2204,19 @@ oferta de fuente, con la condición de que no se borre mientras el APK siga publ
 **Interfaces (Produces):** los activos `marcas.json` y `parametros-de-rastreo.txt`, que lee la Tarea 20; los ficheros
 `--own`/`--caution-exclude` de la Tarea 11.
 
+**Enmienda 73 (§93.1): dos commits.** **Commit 1** (lo único que espera FP-1): todo lo de esta tarea con las unas 40
+marcas de abajo, **cada una con el campo nuevo** `names` (y `names_cased` cuando el nombre es también una palabra
+corriente o un lugar), según el lector del commit 1 de la Tarea 10b (que aterriza antes), y `seur` entre ellas
+(`names` `["SEUR"]`); `data/acortadores.txt` con los **diez imprescindibles** de FP-4 (`bit.ly`, `tinyurl.com`, `t.co`,
+`goo.gl`, `ow.ly`, `is.gd`, `cutt.ly`, `rebrand.ly`, `t.ly`, `tr.ee`), cada uno con su página del proveedor (uno sin
+ella va al director, no se deja fuera en silencio). **Commit 2, la ampliación:** marcas **en español primero**, cada
+una con dominios oficiales comprobados en su propia web como ya exige esta tarea: paqueterías, bancos, Agencia
+Tributaria, Seguridad Social, DGT, servicio de empleo, compañías de electricidad, gas y telecomunicaciones, operadores
+de ferrocarril y de aeropuertos, los metros de las grandes ciudades, los servicios de salud autonómicos y los cuerpos
+de seguridad del Estado que publican avisos (si la lista puede nombrar organismos públicos y servicios de salud como
+nombra empresas, uso referencial, lo dice el carril L antes; hasta entonces van en el commit pero no se suben,
+§91.1(2)); y en `data/acortadores.txt`, los acortadores que tengan página del proveedor (regla de esta tarea). Commit 2:
+`feat(data): Spanish-first brand list with names as written in messages`.
 Contenido: unas **40** marcas (los bancos y servicios más suplantados en España, más correo, paquetería, redes
 sociales y tiendas globales), cada una con tokens y solo dominios oficiales comprobados en su propia web; los
 acortadores principales (p. ej. `bit.ly`, `tinyurl.com`, `t.co`, `goo.gl`, `ow.ly`, `is.gd`, `cutt.ly`, `rebrand.ly`,
@@ -1991,13 +2239,16 @@ propio proveedor que lo muestra (URL y fecha) en `datos-propios-comprobador.md`;
   `every_exact_hosting_entry_has_a_provider_page`; Rust `no_official_brand_domain_raises_a_brand_signal`
   (`check_brands_data.rs`, con el `data/marcas.json` real por `include_str!`: para cada marca y cada dominio oficial,
   `https://<dominio>/` y `https://www.<dominio>/` ⇒ ni `brand_in_domain` ni `confusable_brand` de ninguna marca;
-  §63.5.6).
+  §63.5.6); enmienda 73: `brands_names_follow_core_rules` (las reglas de `names`/`names_cased` del lector de la Tarea
+  10b, copiadas), `must_have_shorteners_are_in_own_list` (los diez de `MUST_HAVE_SHORTENERS` de FP-4 en
+  `data/acortadores.txt`, cada uno con su página), `seur_brand_has_its_name_for_the_golden_test`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Escribir los datos** y el registro de fuentes de cada entrada. **Enmienda 70 (M-12a):** si un script
   consulta Wikidata, su *User-Agent* da como contacto la URL del repositorio, **nunca** datos del titular.
 - [ ] **Paso 4: Verificar** `python3 -m unittest discover -s scripts`; el abogado lee `datos-propios-comprobador.md`
   y las marcas (uso referencial, ningún logotipo).
-- [ ] **Paso 5: Commit** `feat(data): own brand, shortener, hosting and tracking parameter lists (Apache-2.0)`.
+- [ ] **Paso 5: Commits** `feat(data): own brand, shortener, hosting and tracking parameter lists (Apache-2.0)` (commit 1)
+  y `feat(data): Spanish-first brand list with names as written in messages` (commit 2).
 
 ---
 
@@ -2494,7 +2745,13 @@ def measure(source_id: str, entries: set[str], popularity: list[str], popularity
 def canaries(day_popularity: set[str]) -> set[str]   # fp_canaries.txt (never-block, brand, institutional, suffix and
                            # platform samples) ∪ the names of fp0_regression.tsv present in that day's popularity file
 def check_live_release(release_dir: Path, references) -> list[tuple[str, str, str]]   # (kind, name, why)
+MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly",
+                        "t.ly", "tr.ee")   # enmienda 73, §93.1
+def must_have_shorteners_missing(compiled_shorteners: set[str]) -> list[str]   # names of the set not in the list
 ```
+**Acortadores imprescindibles (enmienda 73, §93.1; el espejo de los canarios):** la puerta de salida falla, y no se
+publica nada, si a la lista `shorteners` compilada le falta uno de `MUST_HAVE_SHORTENERS` (el `tr.ee` del SMS del
+titular entre ellos); imprime el nombre que falta (un acortador no es un nombre del control de falsos positivos).
 **Vectores (§66.3.3a; enmienda 66, §69.2):** `fp0_regression.tsv` = los 90 nombres legítimos de FP-0 (los 37 del §0.1
 y los 53 del §0.3 de `fp0-medicion.md`; **nunca** su apéndice A) con **solo** tres columnas,
 `name\texpected_rule\tcrux_2026_11`: el nombre, la regla que debe quitarlo con un fichero de popularidad fabricado
@@ -2532,7 +2789,8 @@ director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y 
   `canaries_include_fp0_names_in_that_days_popularity_file`, `measure_reports_hits_per_rule_and_top_bucket`,
   `measure_reports_100k_to_1m_and_twelve_month_union`, `live_release_hit_goes_to_summary_and_release_notes`,
   `live_release_check_never_deletes_assets` (estática: el paso no llama a ningún borrado ni a `gh workflow disable`),
-  `output_gate_catches_rule_1b`.
+  `output_gate_catches_rule_1b`; enmienda 73: `missing_must_have_shortener_fails_the_build_and_publishes_nothing`,
+  `must_have_shorteners_include_tr_ee`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar**; las adiciones registrables a nunca bloquear van al director antes del commit.
 - [ ] **Paso 4: Verificar** scripts y Rust; `lists-dry-run.yml` en CI (Tarea 0e) con la puerta en verde.
@@ -2600,6 +2858,10 @@ Skills: `desarrollo-movil-senior`. **Ya no espera** (enmienda 66: textos de la r
 
 **Spec:** §65.3 puntos 1 a 4 y 7; R-136. Skills: `desarrollo-movil-senior`, `auditoria-seguridad:auditoria-seguridad`
 (el flujo lee texto de un desconocido).
+**Enmienda 73 (nota técnica del §94):** que el flujo pueda comentar T7 en un aviso **cerrado y bloqueado** con un
+token `issues: write` es una [pista]; se prueba en el primer ejercicio del canal de FP-6 (Paso 5 (3)) sobre un aviso
+de prueba; **defecto: una negativa**. Hasta verlo, el texto R2 de la relación mensual (la segunda viñeta) **no
+promete** la respuesta en el aviso: termina en «…desde la relación anterior: `<m>`.».
 
 **Ficheros:** crear `.github/workflows/fp-triage.yml`, `scripts/fp_triage.py`, `scripts/test_fp_triage.py`,
 `scripts/testdata/kfl2_lookup.tsv` (vectores generados por `korin-cli`), `docs/legal/textos-avisos.md` (los **nueve**
@@ -2682,6 +2944,12 @@ def watchdog(relation: Relation, last_record: date | None, now) -> Action | None
 ### Task FP-5c: Regla 7, cuarto campo y caducidad
 
 **Spec:** §65.3 puntos 5 y 6; §80.2.6 (D5, I-6; R-136). Skills: Doctor Rust.
+**Enmienda 73 (§94.5), pendiente del abogado:** el registro público nunca empareja `retirada:` con «reclamación
+formal», pero la misma pareja ya es pública por otras vías (el literal de `docs/legal/falsos-positivos.md`, este plan y
+`data/falsos-positivos.txt`, que une referencia y dominio). Propuesta del director, que el abogado acepta o sustituye:
+`retirada:` es la referencia de **toda** retirada que el proyecto decide sin aviso público (reclamación formal,
+revisión propia, revisión mensual) y ningún texto público dice qué causa tiene una línea. **La subida de esta tarea
+espera esa respuesta** (los carriles no); hasta entonces nada usa la forma.
 
 **Ficheros:** `core/crates/korin-cli/src/fp.rs`, `scripts/test_data_files.py`, `docs/formats.md`.
 
@@ -2711,6 +2979,8 @@ resumen de la ejecución (`no_lapse_lines <n>`, sin nombres). El abogado confirm
 
 **Spec:** §65.3 puntos 3, 5, 6 y 7; segundo dictamen §4.4 (privado; lo público es el §4.2 de `fuentes-de-datos.md`)
 y ronda 3; §80.2.6 y §80.2.7 (D4, D5; M-13). Skills: `abogado-digital:despacho-digital`.
+**Enmienda 73 (§94.5), pendiente del abogado:** como en FP-5c; la correspondencia referencia ↔ mensaje vive solo en
+el buzón y el registro público da solo cuentas. **La subida de esta tarea espera la respuesta del abogado.**
 
 **Ficheros:** crear `docs/legal/falsos-positivos.md`; `scripts/test_docs_lists.py`.
 
@@ -2785,7 +3055,8 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
   control** (§66.3.1; titular: «También quiero que no vuelva a pasar esto»): el titular lo activa solo tras el merge
   del PR de la V1, y la primera ejecución tras activarlo da 0 en la puerta y en los canarios; (3) **después del merge**,
   el proyecto abre un aviso de prueba y el flujo de FP-5b lo contesta y lo cierra solo (los flujos de incidencias corren
-  solo desde `main`); (4) **vía formal (§70.4)**, en el mismo primer ejercicio: el proyecto manda **un mensaje de
+  solo desde `main`), y **enmienda 73:** el flujo comenta T7 en ese aviso ya cerrado y bloqueado (defecto: una negativa;
+  hasta verlo, R2 no promete la respuesta en el aviso, FP-5b); (4) **vía formal (§70.4)**, en el mismo primer ejercicio: el proyecto manda **un mensaje de
   prueba** a `FORMAL_ROUTE` y **el titular dice que lo vio**; defecto: no llegó al buzón que lee; (5) **arranque de
   la revisión mensual sin el titular (§80.5):** una sesión del proyecto programada, aprobada una vez por el titular
   en el PR de la V1, o el aviso del vigilante de FP-5b si no corre; (6) **las dos pruebas de R-143**
@@ -2817,7 +3088,7 @@ versión comprueba; no es un hueco. (1) **Solo `malware`** puede faltar así: `p
 para el comprobador `shorteners`, `hosting` y `psl` ausentes son `list_missing` como hoy. (2) **Ausente no es
 fallido:** un tipo nombrado cuyo fichero falta o no se lee es un fallo como hoy; un tipo **retenido** por el canal en
 esa publicación también, nunca alcance. (3) **Escudo:** la categoría no impide «Protección activa»; entonces Inicio
-lleva **siempre** la línea «Sin lista disponible: Sitios de malware» y la tarjeta dice lo mismo y **nunca** es
+lleva **siempre** la línea «Sin lista disponible: Webs de malware» (enmienda 73, §94.1) y la tarjeta dice lo mismo y **nunca** es
 «Activo». (4) **Comprobador:** el motor recibe para `malware` «ausente por el manifiesto» aparte de «falta»; lo
 informa como **nota**, no como problema; «Sin coincidencias» puede salir; **todo** resultado (también «Peligro» y
 «Precaución») muestra la línea (Tareas 20 y 22).
@@ -2853,8 +3124,11 @@ available: %1$s»**, decisión (k) del §69.4, no «en esta versión»); motor:
 `android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/filter/FilterEndToEndTest.kt` (Paso 3b).
 
 - [ ] **Paso 1: Pruebas que fallan:** `category_without_a_list_is_not_shown_as_protecting` (mismo nombre; generación
-  instalada cuyo manifiesto no nombra `malware`, filtro activo, listas al día: la tarjeta de «Sitios de malware» es
-  `NoList`, nunca `Active`, y la línea `shield_detail_no_list` con «Sitios de malware» está en Inicio),
+  instalada cuyo manifiesto no nombra `malware`, filtro activo, listas al día: la tarjeta de `module_malware_sites` es
+  `NoList`, nunca `Active`, y en Inicio está la línea **formateada desde los recursos**,
+  `getString(R.string.shield_detail_no_list, getString(R.string.module_malware_sites))` (hoy «Sin lista disponible: Webs
+  de malware»; enmienda 73, §94.1: la prueba no repite el literal); y `shield_detail_shows_phishing_scope` (§94.4: el
+  detalle del escudo muestra `lists_phishing_scope`),
   `protected_with_absent_malware_always_carries_the_line` (con todo lo demás completo el escudo es `Protected` **y**
   lleva la línea; sin la línea la prueba falla), `kind_named_but_unreadable_is_a_fault_not_scope` (manifiesto que nombra
   `malware`, fichero rechazado por el motor ⇒ `Partial`, nunca `noList`; en el motor, ruta dada e ilegible ⇒
@@ -2916,8 +3190,15 @@ ET.
   `cross_reports_subdomain_of_protected_name` (`test_cross_check_sources.py`, de FP-4, siguen verdes);
   `no_out_of_v1_source_in_sources_json` (ahora de FP-R) sigue verde; las tres `adguard-*-firstparty` **entran** en
   `OUT_OF_V1_SOURCES` (enmienda 70, D2; sustituye al §64.3), y la prueba las cubre.
+**Enmienda 73 (§93.4):** la lista de phishing de la V1 está centrada en Polonia; para una persona en España ahí está el
+hueco real. Sin tocar el §64.6 (ninguna fuente nueva de peligro antes del ensayo de FP-6): **la medición de
+`et-open-phishing` va la primera en esta tarea** (Paso 2, antes que las fuentes de acortadores y alojamientos). Y los
+carriles S y L empiezan ya un **estudio que no bloquea nada** de fuentes de phishing con cobertura española, entre las
+fichas que ya tiene `fuentes-de-datos.md` y cualquier otra con licencia que permita redistribuir: licencia,
+condiciones, pruebas de falsos positivos por el método de FP-0 y cobertura medida **en privado** contra las direcciones
+de avisos públicos (nunca en el repositorio, R-143). La tabla va al director, que decide en FP-6 (R-154).
 - [ ] **Paso 2: Ejecutar `korin build` en local** sobre las descargas reales (scratchpad) y anotar `entries`/`skipped`
-  por fuente. Para ET: la lista de dominios con su `sid` va al abogado (condición (i)) y se mide el solapamiento con
+  por fuente, **empezando por la medición de `et-open-phishing`**. Para ET: la lista de dominios con su `sid` va al abogado (condición (i)) y se mide el solapamiento con
   las otras fuentes de phishing; la fuente no se añade hasta su visto bueno. **Enmienda 69 (nota del implementador de
   la Tarea 1):** la licencia de ET trae una errata y `check_notice_covers.py` busca la redacción correcta de la
   BSD-3; al activar `et-open-phishing` esta tarea **adapta la comprobación** (una excepción nominativa para ese texto,
@@ -3126,6 +3407,23 @@ queda una fila: las declaraciones de datos de la tienda (Tarea 25 Paso 4).
 Tarea 21b los commitea byte a byte tal como L los dio; aquí la Tarea 19 **confirma su identidad** (cada cadena de
 `strings.xml` igual byte a byte a la leída) en vez de leerlos otra vez; una cadena cambiada después de la lectura
 vuelve a estar sin leer.
+**Enmienda 73 (§93.3, §94):** (a) las tres señales del mensaje, en el estilo de `check_signal_brand_in_domain` («una
+marca conocida», «que conoce EgtKorin», «esto no indica que la marca tenga relación»): `check_signal_brand_named_elsewhere`
+y `check_signal_brand_in_path`; y, para `asks_action`, una frase por clase, `check_signal_asks_action_health_card`,
+`check_signal_asks_action_delivery`, `check_signal_asks_action_account` y `check_signal_asks_action_money` (dicen qué
+pide el mensaje y qué hacer en su lugar, y no nombran a nadie); `every_code_has_a_text` las cubre (para `asks_action`,
+las cuatro). Las lee antes el carril L; aquí se confirma la identidad, como con la cámara. (b) **§94.2:** un solo
+código `hosting`, con el texto conjunto del carril L (alojamiento gratuito o DNS dinámico; cierto para las dos fichas
+y neutro); el motor no se parte. (c) **§94.3:** «Peligro» dice fuente y fecha (`fuentes-de-datos.md` §4.1):
+`check_list_sources` («Fuentes de la lista: %1$s · listas del %2$s») y `check_list_sources_date_only` («Listas del
+%1$s»), con las fuentes del lector de la Tarea 23b; sin fuentes legibles, la forma solo con fecha; nunca una fuente
+inventada. (d) **§94.4:** `lists_phishing_scope` (la lista de phishing de hoy viene de una fuente centrada en Polonia),
+bajo el límite honesto y en el detalle del escudo; como solo es cierta mientras las fuentes sean las que son, **una
+prueba fija el conjunto de ids de fuentes de phishing junto al texto**: un comentario
+`<!-- phishing_sources: cert-polska -->` justo antes de `lists_phishing_scope` en `values-es/strings.xml` y en
+`values/strings.xml`, y `phishing_scope_text_pins_phishing_sources` en `scripts/test_data_files.py` (los ids con
+`kind` `phishing` de `data/sources.json` iguales al conjunto del comentario); un cambio de fuentes es rojo hasta que el
+abogado relee el texto y el comentario cambia.
 **Añadido por el §89.3:** `check_issue_wifi_password_holds_address` (la idea: «este código lleva una contraseña de wifi
 que parece contener una dirección; EgtKorin no la muestra y no la ha comprobado»), que entra en `every_code_has_a_text`.
 **Textos por tipo (§63.1 nota 3):** un texto de `check_signal_list_phishing`/`check_signal_list_malware` cierto para
@@ -3143,7 +3441,9 @@ cita del dictamen; **en la duda, `false`** (solo en «Sin coincidencias»).
   `honest_limit_present`, `caution_incomplete_heading_says_not_fully_checked` (el valor en español contiene «No se pudo
   comprobar del todo»), `user_content_host_text_present`; enmienda 71: `camera_texts_present_in_both_languages` (las
   siete claves de la cámara) y `camera_fallback_texts_offer_an_image` (las dos frases de caída nombran elegir una
-  imagen).
+  imagen); enmienda 73: `message_signal_texts_name_no_brand` (ninguna de las seis frases de las señales del mensaje
+  contiene un `token` ni un nombre de `marcas.json`), `list_sources_texts_present` y `phishing_scope_text_present`, y
+  en `scripts/test_data_files.py`, `phishing_scope_text_pins_phishing_sources`.
 - [ ] **Paso 2: Verla fallar.**
 - [ ] **Paso 3: El abogado redacta** y deja su dictamen; los textos se escriben tal cual.
 - [ ] **Paso 4: Verificar** JUnit local y en CI.
@@ -3218,7 +3518,11 @@ pantalla (Tarea 22) pinta solo `CheckHeading`, nunca `CheckLevel` directamente.
   `repeated_qr_fields_keep_every_value` (`"fields":{"tel":["1","2"]}` ⇒ `QrInfo.fields["tel"] == listOf("1", "2")`;
   un valor de `fields` que no es una lista de cadenas ⇒ `UNCHECKED`, como todo JSON que no se lee),
   `wifi_password_address_issue_is_never_no_match` (§89.3: un informe con ese problema ⇒ `complete == false`, encabezado
-  `UNCHECKED` o `CAUTION_INCOMPLETE`, nunca `NO_MATCH`; el código está en `every_engine_code_has_a_kotlin_mapping`).
+  `UNCHECKED` o `CAUTION_INCOMPLETE`, nunca `NO_MATCH`; el código está en `every_engine_code_has_a_kotlin_mapping`);
+  enmienda 73: `message_signal_codes_parse_as_caution` (`brand_named_elsewhere`, `brand_in_path` y `asks_action` con
+  gravedad `caution` ⇒ `CheckSignal` con su `part`; están en `every_engine_code_has_a_kotlin_mapping`),
+  `sms_golden_report_parses_to_caution` (el informe JSON del motor para la prueba de oro de la Tarea 10b, copiado en la
+  prueba, ⇒ `CAUTION`, nunca `NO_MATCH`).
 - [ ] **Paso 2: Verlas fallar** (JUnit local con un doble de `KorinNativeApi`).
 - [ ] **Paso 3: Implementar.**
 - [ ] **Paso 4: Verificar** Kotlin local; CI.
@@ -3608,6 +3912,15 @@ nota 7):** solo en enlaces `cleaned` cuya comprobación **propia** es completa (
 encabezado es `NO_MATCH`, o `CAUTION` (completa) **solo si** `CheckTexts.COPY_CLEAN_ON_CAUTION` (dictamen de la Tarea
 19; por defecto `false`). Nunca en `DANGER`, `UNCHECKED`, `CAUTION_INCOMPLETE` ni en un enlace con problemas. Nunca un
 botón «Abrir enlace» ni un texto pulsable con el enlace analizado.
+**Orden fijo de las señales en pantalla (enmienda 73, §93.3):** `CheckTexts.SIGNAL_ORDER = listOf("list_phishing",
+"list_malware", "brand_named_elsewhere", "brand_in_domain", "confusable_brand", "brand_in_path", "asks_action")` y
+`fun CheckTexts.ordered(signals: List<CheckSignal>): List<CheckSignal>`: primero las de `SIGNAL_ORDER` en ese orden,
+después el resto en el orden del motor (estable; un código desconocido, al final). Así el patrón se dice primero. La
+frase de `asks_action` sale de su `part` (`check_signal_asks_action_<part>`); un `part` desconocido ⇒
+`check_signal_unknown_caution`. **«Peligro» con fuente y fecha (§94.3):** bajo la señal de lista, `check_list_sources`
+con los nombres de `manifestSources(installed, "phishing")` (o `"malware"`) de la Tarea 23b y la fecha de
+`generated_at` del manifiesto instalado; sin fuentes, `check_list_sources_date_only`; «Peligro» se muestra igual.
+**Alcance de la lista (§94.4):** `lists_phishing_scope` bajo el límite honesto, siempre.
 **«Escanear QR» (enmienda 71, §87.2.3, §87.2.4, §87.2.5, §87.2.8):** el botón existe solo si
 `PackageManager.hasSystemFeature(FEATURE_CAMERA_ANY)`. Al tocarlo, la pantalla (proceso principal) comprueba `CAMERA`:
 concedido ⇒ lanza `LiveQrScan.contract`; no concedido ⇒ `ActivityResultContracts.RequestPermission()` (el diálogo
@@ -3630,7 +3943,7 @@ un nivel ni nada que se lea como «Sin coincidencias». El escáner solo se lanz
   comprobar del todo»), `copy_clean_marks_clip_sensitive`, `paste_reads_clipboard_only_on_tap`,
   `state_is_not_saved` (recrear la actividad con proceso muerto ⇒ pantalla vacía), `nothing_written_to_room_or_files`
   (Room y `filesDir` iguales antes y después); enmienda 66 (§70.3.4): `no_list_note_is_shown_under_every_heading` (con la nota
-  `no_list:malware`, la línea «Sin lista disponible: Sitios de malware» está bajo el encabezado de `DANGER`, `CAUTION`,
+  `no_list:malware`, la línea formateada desde los recursos —hoy «Sin lista disponible: Webs de malware», §94.1— está bajo el encabezado de `DANGER`, `CAUTION`,
   `CAUTION_INCOMPLETE`, `NO_MATCH` y `UNCHECKED`); **enmienda 71:** `scan_button_absent_without_camera_feature`,
   `scan_tap_asks_camera_permission_before_the_scanner` (sin permiso: se pide `CAMERA` y no se arranca ninguna
   actividad; con la concesión, la siguiente actividad arrancada es `ScanCaptureActivity`),
@@ -3645,7 +3958,11 @@ un nivel ni nada que se lea como «Sin coincidencias». El escáner solo se lanz
   `no_open_link_action_anywhere` cubre también un resultado en directo; §89.3: `wifi_password_address_issue_is_shown`
   (un resultado con `wifi_password_holds_address` enseña la frase de `check_issue_wifi_password_holds_address` entre
   los motivos del análisis parcial, por la vía de la imagen y por la de la cámara, y ningún nodo contiene la
-  contraseña).
+  contraseña); enmienda 73: `signals_are_shown_in_the_fixed_order` (señales del motor en el orden `shortener`,
+  `asks_action`, `brand_in_path`, `brand_named_elsewhere`, `list_phishing` ⇒ en pantalla `list_phishing`,
+  `brand_named_elsewhere`, `brand_in_path`, `asks_action`, `shortener`), `asks_action_text_follows_its_class`,
+  `danger_shows_list_sources_and_date`, `danger_without_sources_shows_date_only_and_still_danger`,
+  `honest_limit_carries_phishing_scope`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar** con los componentes de cristal existentes y accesibilidad (objetivos ≥ 48 dp, el nivel
   anunciado por TalkBack).
@@ -3716,6 +4033,11 @@ commit**: «la app nombra las fuentes que el manifiesto firmado da para la lista
 `android/app/src/test/kotlin/io/github/egt17baa/egtkorin/ui/files/FileTextsTest.kt` (o la existente) y la de alertas
 de apps.
 
+**Enmienda 73 (§94.3):** el lector se escribe **una vez**, por tipo, y lo usa también la Tarea 22 para «Peligro»:
+`fun manifestSources(installed: ActiveLists?, kind: String): List<String>` (los `name` de las `sources` de la lista
+`kind` del manifiesto firmado instalado y verificado, en su orden; vacío si no hay) y `knownMatchSources(installed) =
+manifestSources(installed, "hashes")`; prueba `manifest_sources_reads_any_kind` (`phishing` y `hashes`). Por eso la
+23b va antes de la 22.
 **Interfaces (Produces):** `fun knownMatchSources(installed: ActiveLists?): List<String>`: los `name` de las
 `sources` de la lista `hashes` del manifiesto firmado **instalado y verificado**, en su orden; nada más. Las dos frases
 pasan a tener dos formas: con fuentes, «… (fuentes de la lista: %1$s)» / «… (list sources: %1$s)», con los nombres
@@ -3786,7 +4108,12 @@ en seco de la Tarea 17))`, anotado en el informe.
   `checker_makes_no_dns_query` (con el resolvedor de prueba `scripts/e2e_dns_stub.py` del filtro activo: tras comprobar
   un dominio único, el stub no lo ha visto), `nothing_persisted_after_check` (Room, `filesDir`, `cacheDir` y logcat sin
   el dominio), `analyzer_killed_mid_qr_is_unreadable_not_a_crash`, `memory_of_one_check_is_bounded` (pico medido con
-  `nativeHeapTakePeakBytes`, anotado).
+  `nativeHeapTakePeakBytes`, anotado); **enmienda 73:** `sms_golden_shows_caution_with_the_pattern_first` (el texto
+  de `core/crates/korin-core/tests/data/sms_golden.txt`, copiado en la prueba, pegado en el campo, con el
+  `marcas.json` real de la app y la lista `shorteners` de prueba con `tr.ee`: encabezado «Precaución» completo y la
+  **primera** frase de señal es la de `brand_named_elsewhere` con «SEUR»; **defecto: «Sin coincidencias»**). La
+  carpeta de listas de prueba gana `tr.ee` en `shorteners`; `golden_sms_is_identical_everywhere`
+  (`scripts/test_data_files.py`: el literal de la prueba Kotlin es igual byte a byte a `sms_golden.txt`).
 - [ ] **Paso 1b: El lado viejo, de punta a punta (§68.2):** `old_lists_never_show_no_match_end_to_end`: las listas se
   vuelven a apuntar a un `generated_at` de hace **8 días** con `ListsStore.repoint`, como hace `E2eEicarList`
   (`androidTest/…/files/E2eEicarList.kt`), y un enlace limpio muestra «No se pudo comprobar del todo», nunca «Sin
@@ -3859,7 +4186,7 @@ abogado), `docs/release-gate.toml`, `docs/android.md` («Comprobaciones manuales
 su evidencia), `scripts/test_docs_lists.py`.
 
 - [ ] **Paso 1: Fuzz largo** de los objetivos nuevos (`check_url`, `psl_load`, `check_confusables`, `check_extract`,
-  `check_data`, `check_clean`, `check_qr`, `jni_check`) y de `build_sources` y `manifest_verify` con `fuzz_seconds` 600:
+  `check_data`, `check_clean`, `check_qr`, `jni_check`, `check_message`) y de `build_sources` y `manifest_verify` con `fuzz_seconds` 600:
   **un disparo manual de `core`** (`workflow_dispatch`) en la cabeza de la tarea, porque `fuzz-smoke` nunca corre en
   un push (enmienda 71, §86.3); leído con la regla de las Restricciones globales (cada objetivo corrido; defecto = un
   cierre, un plazo vencido, una falta de memoria o un objetivo que falta) y los ids de `advisories`.
@@ -3903,6 +4230,11 @@ su evidencia), `scripts/test_docs_lists.py`.
   antivirus de apps señala la cámara en otras apps y **se deja fuera a sí mismo** (`apps/AppScanner.kt:380, :538`), así
   que no dice nada del permiso de cámara de EgtKorin. Los pendientes ganan la fila del Plan 6 «declaraciones de datos de
   la tienda para la cámara (lo que ve se usa en memoria, no se guarda ni se envía), con el abogado».
+  **Enmienda 73 (§93.2), lista R, dichas tal cual:** una dirección nueva sin marca nombrada y sin ninguna de las cuatro
+  peticiones sigue dando «Sin coincidencias» (con el límite honesto al lado); solo español en la V1; las estafas sin
+  enlace (el «familiar con un número nuevo») quedan fuera; un mensaje legítimo de un banco que no nombra al banco y
+  habla de una tarjeta bloqueada da «Precaución» incluso en la web del propio banco; y, si el director la cortó,
+  `asks_action` no está en la V1.
   `release-gate.toml` gana también los elementos del control de falsos positivos (FP-6 Paso 5) y, por el **§68.4**,
   «listas publicadas como mucho **6 días** antes de compilar la release» (Plan 6; hoy la compilación no pone edad
   máxima a las listas que mete en el APK). En el informe al titular, en palabras llanas (§63.1 nota 9): «en un móvil
@@ -3925,16 +4257,26 @@ implementador a la vez** por carril:
   FP-1, FP-2, FP-3 y FP-5c escriben `korin-cli/src/{fp,build,main}.rs` (FP-3 también `korin-core/src/manifest.rs`),
   los mismos ficheros que la 11 y la 12; por eso van en R. **La 12 pasa detrás de FP-3:** solo la necesitan 15 a 17,
   y todo lo de la app espera a FP-3 (a través de FP-7).
-- **S (scripts, datos, CI y documentos; nada de Rust):** 13 → 14 **ya** (FP-1 necesita las dos) → FP-5a → FP-5b →
+- **S (scripts, datos, CI y documentos; nada de Rust):** 13 → 14 commit 1 **ya**, tras el commit 1 de la 10b (FP-1
+  necesita la 13 y ese commit) → los corpus de la 10b y el commit 2 de la 14 cuando quepan, y el estudio de fuentes
+  con cobertura española (§93.4, con L; no bloquea nada) → FP-5a → FP-5b →
   FP-4 (tras FP-3) → 18 (tras 11 y FP-3) → FP-6 → 15, 16, 17 → FP-5d cuando exista la definición del abogado.
 - **C (Android):** 21 **ya**; el Paso 0 de la 21b (hecho y aceptado, §92.1); el commit de la app de la Tarea 11;
   **21b** (tras la 21 y la lectura del carril L de los textos de la cámara; la hace mientras espera a FP-3, §92.4);
   FP-7 (tras FP-3); 19 + 23b; 20; 22; 23.
+- **R2 (enmienda 73; solo `core/crates/korin-core/src/check/` y sus pruebas):** 10b commit 1 (lector de `data.rs`)
+  **ya** → 10b commit 2 (tras integrarse la 10 y el commit 1 de la 14) → 10b commit 3, `asks_action` (tras el commit 2
+  de la 14). Las Tareas 11, FP-1 a FP-3, FP-5c y 12 escriben `manifest.rs`, `korin-cli` y `korin-jni`, no `check/`,
+  así que R2 corre al lado de R. Sus cambios en `docs/formats.md`, `core/fuzz/Cargo.toml` y el bucle de `core.yml` van
+  los últimos.
 - **L (abogado, sin código), ya:** la definición de «reclamación formal», la respuesta fija y los textos de la
   revisión mensual; todo texto que leerá la Tarea 19 (los del comprobador, los de la cámara, la frase de la contraseña
   wifi del §89.3, los de FP-7 y los de la 23b), para que la 19 sea corta cuando le toque. **La Tarea 19 está en la
   ruta crítica.** **Primero** (§91.1(2)), desde los borradores del plan, los textos que paran las subidas del carril
   C: los de FP-7 y los de la cámara; una cadena cambiada después de la lectura vuelve a estar sin leer.
+  **Enmienda 73:** también las tres frases de las señales del mensaje y la redacción del método de los datos de
+  marcas, antes de toda subida que las lleve, y si la lista de marcas puede nombrar organismos públicos y servicios
+  de salud como nombra empresas; con S, el estudio del §93.4.
 - **Tarea 11:** la lleva el carril R; su parte de la app es un segundo commit del carril C; **una sola revisión sobre
   los dos**; se cierra con la búsqueda de toda cuenta de listas y toda espera de «todas las listas» en las pruebas de
   dispositivo y en los scripts (la lección del §78.5).
@@ -3942,7 +4284,8 @@ implementador a la vez** por carril:
 
 **Ruta crítica:** 10 → 11 → FP-1 → FP-2 → FP-3 → FP-7 → 19 → 20 → 22 → 23 → 24 → 25 (13 y 14 hechas antes de FP-1;
 21 y 21b a su lado). La velocidad sale de que el carril R nunca esté parado y la Tarea 19 esté preparada, no del
-número de carriles. **Arranque:** R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L.
+número de carriles. **Arranque:** R: 10; S: 13; C: 21 y el Paso 0 de la 21b; L. **Enmienda 73:** la ruta crítica no
+cambia; R2 empieza con el commit 1 de la 10b.
 
 **Dependencias (todas del plan; ninguna se salta, §90.2):** 3, 11, 13 y 14 antes de FP-1 (PSL, tipo `psl`, licencia
 `MPL-2.0` solo en `psl`, `marcas.json` y alojamientos); FP-1 antes de FP-5c (formato de la regla 7); FP-1 a FP-4
@@ -3955,7 +4298,12 @@ cadenas byte a byte tal como las dio L, la 19 confirma su identidad y, por el §
 del carril hasta que la lectura exista), y su Paso 0 (informe al director, hecho) antes de cualquier código suyo;
 19, 20, 21 y 21b antes de 22; 22
 antes de 23; 19 antes de 23b; 15, 17, 21b, 23 y 23b antes de 24 (17: tamaño de `ads`/`trackers`); FP-5d no se cierra
-sin la definición de reclamación formal del abogado. Del orden anterior siguen además: 1b antes de 19 (el abogado
+sin la definición de reclamación formal del abogado. **Enmienda 73 (§93.3, §94.3):** 10 antes del analizador de la 10b
+(commits 2 y 3); el commit 1 de la 10b antes de la 14; el commit 1 de la 14 antes de FP-1, como antes; el commit 1
+de la 14 y los corpus antes del commit 2 de la 10b; el commit 2 de la 14 antes del commit 3 de la 10b; la 10b antes
+de 19 (textos), 20 (códigos) y 24; 23b antes de 22 (lector de fuentes); el carril L lee las tres frases y la
+redacción del método de las marcas antes de toda subida que las lleve (§91.1(2)); FP-5c y FP-5d no se suben sin la
+respuesta del abogado al §94.5. Del orden anterior siguen además: 1b antes de 19 (el abogado
 lee el §4.8 y la cita de M-17); FP-5a antes de 22; 10 antes de 11 (los dos tocan `korin-jni`); toda entrada nueva de
 `data/sources.json` después de la Tarea 1 (hecha).
 
@@ -4116,6 +4464,12 @@ anterior: una fila que llega a menos comprobaciones, o 34/35 sin el pase real de
   T10 y T20 (`fields` como listas).
 - **Dictamen §90 (enmienda 72):** §90.1, §90.2, §90.3 y §90.4 → orden; §90.4 (1) y §90.5 → Plan de subidas; ninguna
   tarea cambia de contenido.
+- **Dictámenes §93 y §94 (enmienda 73):** §93.1 → spec §2.3, §3, §10, T10b, T14, FP-4; §93.2 → T10b, T14, T24,
+  T25; §93.3 → orden, T19, T20, T22, T24; §93.4 → T15, orden; §94.1 → Restricciones globales, FP-7, T22; §94.2,
+  §94.3, §94.4 → T19, T22, T23b, FP-7; §94.5 → FP-5c, FP-5d (pendiente del abogado); nota de T7 → FP-5b, FP-6. Tipos
+  nuevos: `Brand.names`/`names_cased`, `item_spans`, `fold_for_match`, `MessageContext`, `MessageAnalyzer`,
+  `AskClass`, `SignalCode::{BrandNamedElsewhere, BrandInPath, AsksAction}` (T10b) en T19, T20, T22;
+  `manifestSources` (T23b) en T22; `MUST_HAVE_SHORTENERS` (FP-4) en T14.
 - **Dictámenes §91 y §92 (correcciones de la enmienda 72):** §91.1 → Plan de subidas (y orden, carril L); §91.2 →
   Restricciones globales; §92.1 → T21b Paso 0, T25; §92.2 (1)–(7) → T21b, una prueba por condición; §92.3 → T21b
   (R8, manifiesto, licensee); §92.4 → orden, T19, Plan de subidas, T21b, T25 Paso 4. La 21b cambia por orden del

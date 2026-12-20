@@ -57,7 +57,22 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
      - puertos raros;
      - una dirección muy larga o con muchos subdominios;
      - `http` sin cifrar;
-     - esquemas peligrosos (`javascript:`, `data:`, `intent:`, `file:`).
+     - esquemas peligrosos (`javascript:`, `data:`, `intent:`, `file:`);
+     - **señales del mensaje** (enmienda del 2026-12-20, §10; dictamen del director §93), que leen el texto entero
+       y se ponen en un enlace concreto:
+       - el mensaje nombra una marca conocida y el enlace no va a un dominio oficial de una marca que nombra, y
+         además la marca abre el mensaje (como remitente), o el enlace es un acortador, un alojamiento o un sitio
+         de contenido de usuario, o el mensaje pide una de las cuatro cosas de abajo
+         (`brand_named_elsewhere`); un artículo que nombra una marca y enlaza a un periódico no da nada;
+       - el nombre de una marca en la ruta de un acortador, un alojamiento o un sitio de contenido de usuario,
+         también con letras repetidas o confundibles (`brand_in_path`); nunca en otros sitios;
+       - el mensaje pide una de **cuatro** cosas, en español, con un enlace que no es de una marca que nombra: un
+         paquete con una incidencia, una cuenta o tarjeta bloqueada, un dinero pendiente (multa, deuda,
+         reembolso) o una tarjeta sanitaria que caduca (`asks_action`); nunca sin enlace, y las palabras de
+         urgencia solas no son señal.
+       **Ninguna heurística ni combinación de heurísticas da «Peligro»**: una tienda que escribe «tu pedido lo trae
+       SEUR» con un enlace acortado tiene la misma forma que la estafa. Lo que cambia es que el resultado dice el
+       patrón en palabras, primero, y nunca «Sin coincidencias» para esta forma.
    - **QR que no es un enlace** (red wifi, contacto, pago, SMS, teléfono o texto): se dice qué es,
      se analizan los enlaces que contenga y se marcan las señales raras. Por ejemplo, un wifi
      abierto, o un SMS o una llamada a un número de tarificación especial si se puede saber sin
@@ -77,8 +92,11 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - **No abre, no visita y no descarga** el enlace, ni siquiera para seguir una redirección. Un
   acortador queda como «Precaución: no se puede ver a dónde lleva sin abrirlo».
 - **No consulta servicios externos** (Safe Browsing, VirusTotal, etc.): telemetría cero.
-- **No juzga el tono** de un mensaje («urgente», «tu cuenta se bloqueará»). Con reglas sencillas
-  daría falsos avisos. Queda para un analizador futuro.
+- **Solo estas cuatro peticiones**: no juzga el tono de un mensaje más allá de las cuatro del §2.3 (un paquete con
+  una incidencia, una cuenta o tarjeta bloqueada, un dinero pendiente, una tarjeta sanitaria que caduca), siempre con
+  un enlace; las palabras de urgencia solas («urgente», «último aviso») no son señal. *Hasta el 2026-12-20 decía: «No
+  juzga el tono de un mensaje («urgente», «tu cuenta se bloqueará»). Con reglas sencillas daría falsos avisos. Queda
+  para un analizador futuro». Lo cambió la orden del titular del 2026-12-20 (§10; dictamen del director §93).*
 - **No usa la cámara por su cuenta**: la cámara se abre solo cuando el usuario toca «Escanear QR», solo para
   leer ese QR y solo mientras se ve la pantalla de captura; nunca en segundo plano (§13.5). *Hasta el 2026-12-20
   decía: «No lee la cámara en directo: el usuario eligió (2026-12-09) leer el QR solo desde una foto o una captura,
@@ -286,6 +304,14 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - «Sí, añádela»: aprueba la dependencia `com.journeyapps:zxing-android-embedded`;
 - «La última versión de zxing-android-embedded sin vulnerabilidades»: la 4.3.0, la última publicada, sin
   vulnerabilidades conocidas en OSV el 2026-12-20, con su `core` forzado a la versión fijada de ZXing.
+
+**Orden del titular del 2026-12-20 sobre las estafas por SMS** (enmienda; dictamen del director `decisions-7.md`
+§93), literal salvo la parte que nombra a terceros (fuera, §75.3): «Eso es phishing, una estafa, están llegando hoy
+más que nunca estafas a sms […], tenemos que estar preparados para el pishing y las estafas más que nunca, total
+prioridad en eso por favor». Su ejemplo, un SMS que empieza por «SEUR», pide actualizar los datos de una entrega y
+enlaza a un acortador, es la prueba de oro del plan (con una ruta inventada; la dirección real no se escribe en
+ningún fichero). Resultado: las tres señales del mensaje del §2.3, siempre «Precaución», y el §3 dice «solo estas
+cuatro peticiones».
 
 ## 11. Decisiones mías (revisables)
 
