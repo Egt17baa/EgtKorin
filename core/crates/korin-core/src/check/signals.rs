@@ -663,10 +663,15 @@ pub(crate) fn is_homonym(brand: &Brand, host: &str, psl: Option<&PublicSuffixes>
 /// The labels of `host` as shown that a brand token is compared with: with the PSL, those of the
 /// registrable domain and its subdomains, never the labels that form the public suffix (a token
 /// equal to an open TLD would mark the whole TLD: review m5 of the reader change). Without the
-/// PSL, or when it gives no registrable domain (the host is itself a suffix), every label: a
-/// missing or silent list never gives a cleaner result.
+/// PSL, or when it gives no registrable domain for another reason (a one-label name the list
+/// does not know), every label: a missing or silent list never gives a cleaner result. A host the
+/// loaded list names as a suffix by one of its rules has no label to compare (review m-3: nobody
+/// registers a suffix).
 fn brand_labels<'h>(host: &'h Host, psl: Option<&PublicSuffixes>) -> Vec<&'h str> {
     let mut labels: Vec<&str> = host.unicode.split('.').collect();
+    if psl.is_some_and(|p| p.is_known_suffix(&host.ascii)) {
+        return Vec::new();
+    }
     if let Some(registrable) = psl.and_then(|p| p.registrable(&host.ascii)) {
         // The registrable domain is the suffix and one label more; the unicode form has the same
         // labels as the ASCII one, one by one.

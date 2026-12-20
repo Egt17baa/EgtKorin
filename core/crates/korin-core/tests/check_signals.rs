@@ -1308,3 +1308,29 @@ fn every_list_present_plain_link_is_no_match() {
     assert_eq!(f, Findings::default());
     assert_eq!(level(&f), Level::NoMatch);
 }
+
+/// Review m-3 (director §106.4): with the PSL loaded, a host the list names as a suffix by one of
+/// its rules has no label to compare; without the PSL every label still is.
+#[test]
+fn host_that_is_a_public_suffix_compares_no_label() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["blogspot","ejm"],"domains":["ejm.test"]}]}"#;
+    let lists = with_brands(brands);
+    for link in ["https://blogspot.com/", "https://blogspot.com/ejm"] {
+        let f = findings(link, &lists);
+        assert!(
+            !has(&f, SignalCode::BrandInDomain) && !has(&f, SignalCode::ConfusableBrand),
+            "{link}: {f:?}"
+        );
+    }
+    // A registrable name under it still compares its own labels.
+    let f = findings("https://blogspot.blogspot.com/", &lists);
+    assert_eq!(part(&f, SignalCode::BrandInDomain), "blogspot");
+    let lists = Data {
+        brands: brands.as_bytes().to_vec(),
+        ..Data::default()
+    }
+    .without(ListSlot::Psl, MissingWhy::NotGiven)
+    .load();
+    let f = findings("https://blogspot.com/", &lists);
+    assert!(has(&f, SignalCode::BrandInDomain), "{f:?}");
+}

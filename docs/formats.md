@@ -499,8 +499,10 @@ en este orden:
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
   igual en las dos formas. Con la PSL, el token solo se compara con las etiquetas del dominio
   registrable y de sus subdominios, **nunca con las que forman el sufijo público** (`paquetes.com` no
-  casa con un token `com`, `tienda.ejm` no casa con `ejm` si `ejm` es un TLD); sin PSL, o si el host es
-  él mismo un sufijo, se comparan todas. Si no, `confusable_brand` si
+  casa con un token `com`, `tienda.ejm` no casa con `ejm` si `ejm` es un TLD). Un host que la PSL
+  cargada da por sufijo por una de sus reglas (`blogspot.com`) no tiene ninguna etiqueta que comparar
+  (revisión m-3, §106.4: nadie registra un sufijo). Sin PSL, o si no da registrable por otra razón (un
+  nombre de una etiqueta que la lista no conoce), se comparan todas. Si no, `confusable_brand` si
   el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
   (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
   el de `m` es `rn`); un token de 3 caracteres nunca casa así. Como mucho una señal por marca. Un
