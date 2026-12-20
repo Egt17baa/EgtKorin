@@ -19,7 +19,8 @@ PKG = "io.github.egt17baa.egtkorin"
 # The stand-in: every call logged; its state in $FAKE (a folder); what goes wrong chosen by environment variables
 # that hold case names (FAKE_LOST: the trace has lost the case's first line; FAKE_DEAD: the case never starts;
 # FAKE_NO_FILE: the app's own case file is not readable). FAKE_LOST_RUNS (o-3, ORD-4405): the non-UTF-8 case's runs
-# (1: twin-first, 2: main) whose first line the trace has lost while the other run's is there.
+# (1: twin-first, 2: main) whose first line the trace has lost while the other run's is there; FAKE_DEAD_RUNS: the
+# runs that die before their first line (in neither the stream nor the trace).
 ADB = r'''#!/usr/bin/env python3
 import os, re, sys, hashlib
 from pathlib import Path
@@ -80,10 +81,14 @@ def trace():
     phase = read("nonutf8-phase")
     run = ""
     if case == "nonutf8":
-        # One dump holds both runs (the log is cleared before the first only): each run's first line, in order.
-        for n, p in (ln.split() for ln in read("nonutf8-runs").splitlines()[:-1]):
+        # One dump holds both runs (the log is cleared before the first only): each run's first line, in order. A run
+        # that died before its first line left nothing; the trace is the runs before it.
+        dead = run_of(phase) in env("FAKE_DEAD_RUNS")
+        runs = read("nonutf8-runs").splitlines()
+        for n, p in (ln.split() for ln in (runs if dead else runs[:-1])):
             if n not in env("FAKE_LOST_RUNS"):
                 print(P.format(s=0) + f"rt8 look case={case} config={config} dir={d} pid={p} run={n}")
+        if dead: return
         print(P.format(s=0) + f"rt8 look nonutf8 pid={pid} debuggable=false phase={phase}")
         run = " run=" + run_of(phase)
     if run[5:] not in env("FAKE_LOST_RUNS"):
@@ -127,6 +132,7 @@ elif "am instrument" in line:
         if case == "nonutf8":
             phase = (re.search(r"-e e2eLookPhase (\S+)", line) or [None, "main"])[1]
             (fake / "nonutf8-phase").write_text(phase)
+            if run_of(phase) in env("FAKE_DEAD_RUNS"): print("INSTRUMENTATION_FAILED: " + case); sys.exit(0)
             (fake / "nonutf8-first").write_text((re.search(r"-e e2eLookFirst (\S+)", line) or [None, ""])[1])
             with open(fake / "nonutf8-runs", "a") as f:
                 f.write(f"{run_of(phase)} {pid}\n")
@@ -387,7 +393,8 @@ class NonUtf8RunHeadersTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.look, cls.calls, cls.out = run(env={"FAKE_LOST_RUNS": "1"}, not_debuggable=True)
+        cls.look, cls.calls, cls.out = run(env={"FAKE_LOST_RUNS": "1"}, not_debuggable=True,
+                                           files={"trace-nonutf8": "art F JNI DETECTED ERROR IN APPLICATION: x"})
 
     def test_each_run_writes_its_own_first_line(self):
         case = (ROOT / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
@@ -405,8 +412,46 @@ class NonUtf8RunHeadersTest(unittest.TestCase):
         self.assertRegex(probe, r" twin_first_by=none log_lost=yes ")
         row = next(ln for ln in self.out["rows.txt"].splitlines() if "row=nonutf8-nd " in ln)
         self.assertRegex(row, r"result=fail .*not run: log_lost")
-        self.assertNotIn("jni", row)
+        # The trace's JNI error is cited inside the not-judged reason, never as a judged finding (before the fix the
+        # row was judged: `result=fail jni_errors=1`).
+        self.assertIn("not run: log_lost (jni_errors=1)", row)
         self.assertIn("missing_runs=1", self.out["instrument.txt"])
+
+
+class NonUtf8OtherRunsTest(unittest.TestCase):
+    """o-3 (ORD-4405), review t0b minors 2 and 3: the main run's first line lost while the twin-first run's is there;
+    the main run not launched (`skip`), so only run 1 is asked for; the main run dead before its first line (in neither
+    the stream nor the trace), said as such and not as a lost log. Each stays red and not judged when it is not
+    whole."""
+
+    def _probe(self, out_look):
+        return next(ln for ln in out_look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
+
+    def _row(self, out):
+        return next(ln for ln in out["rows.txt"].splitlines() if "row=nonutf8-nd " in ln)
+
+    def test_nonutf8_second_run_without_its_header_is_log_lost(self):
+        look, _, out = run(env={"FAKE_LOST_RUNS": "2"}, not_debuggable=True)
+        trace = out["trace-look-nonutf8-not-debuggable.txt"]
+        self.assertRegex(trace, r"rt8 look case=nonutf8 config=both dir=\S+ pid=\d+ run=1")
+        self.assertNotRegex(trace, r"rt8 look case=nonutf8 config=both dir=\S+ pid=\d+ run=2")
+        self.assertRegex(self._probe(look), r" log_lost=yes ")
+        self.assertIn("missing_runs=2", out["instrument.txt"])
+        self.assertRegex(self._row(out), r"result=fail .*not run: log_lost")
+
+    def test_nonutf8_main_run_not_launched_asks_only_for_run_1(self):
+        look, _, out = run(env={"FAKE_TWIN_LEFT": "1"}, not_debuggable=True)
+        self.assertEqual(1, out["trace-look-nonutf8-not-debuggable.txt"].count("rt8 look case=nonutf8 "))
+        self.assertRegex(self._probe(look), r" log_lost=no ")
+        self.assertNotIn("missing_runs=", out["instrument.txt"])
+        self.assertRegex(self._row(out), r"result=fail .*not run: leftover")
+
+    def test_nonutf8_main_run_dead_before_its_header_is_not_started(self):
+        look, _, out = run(env={"FAKE_DEAD_RUNS": "2"}, not_debuggable=True)
+        self.assertRegex(self._probe(look), r" log_lost=no ")
+        self.assertIn("missing_runs=2 not_started_runs=2 log_lost=no", out["instrument.txt"])
+        self.assertIn("look nonutf8 build=not-debuggable verdict=not_run reason=run_not_started runs=2", look)
+        self.assertRegex(self._row(out), r"result=fail .*not run: run_not_started")
 
 
 class LostStreamTest(unittest.TestCase):

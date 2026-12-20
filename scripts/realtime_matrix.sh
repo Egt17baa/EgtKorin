@@ -1139,7 +1139,7 @@ nonutf8_pid() {
 # then the main run, handed the twin-first fields. The pids are compared per run (each run is its own process).
 nonutf8_probe() {
   local text trace dir pid_before pid_after jni left unread by first lost=no started gone
-  local t0 cleaned fields skip="" pb1 pa1 pb2 pa2 runs run missing heads
+  local t0 cleaned fields skip="" pb1 pa1 pb2 pa2 runs run missing heads streamed dead
   t0="$(date +%s)"
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
@@ -1199,20 +1199,26 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
   started="$(case_state nonutf8 both "$dir" "$text" "$trace")"
   # o-3 (ORD-4405; review-hfix m-1): both runs write into this one trace (the log is cleared before the first only),
-  # each its own first line with `run=1` (twin-first) or `run=2` (main). Each run that was started must have its
-  # line: one missing is a trace that lost that run's head, while the other's line would hide it.
+  # each its own first line with `run=1` (twin-first) or `run=2` (main). Each run that was launched must have its
+  # line: one missing is a trace that lost that run's head, while the other's line would hide it. Review t0b m-3: the
+  # instrumentation's stream (`mark()` writes there too) tells the two causes apart: the line in the stream and not
+  # in the trace is a lost log (`log_lost=yes`); in neither, the run never started (`run_not_started`). Both are red
+  # and not judged.
   runs=1
   if [ -z "$skip" ]; then runs="1 2"; fi
   missing=""
+  dead=""
   heads="$({ grep -F "rt8 look case=nonutf8 config=both dir=$dir pid=" "$trace" || true; } | tr -d '\r')"
+  streamed="$({ grep -F "rt8 look case=nonutf8 config=both dir=$dir pid=" <<<"$text" || true; } | tr -d '\r')"
   for run in $runs; do
-    if ! grep -qE " run=$run( |\$)" <<<"$heads"; then missing="${missing:+$missing,}$run"; fi
+    if grep -qE " run=$run( |\$)" <<<"$heads"; then continue; fi
+    missing="${missing:+$missing,}$run"
+    if grep -qE " run=$run( |\$)" <<<"$streamed"; then lost=yes; else dead="${dead:+$dead,}$run"; fi
   done
   if [ -n "$missing" ]; then
-    # Lost (the case started and the trace has no first line of a run), or the case never started: nothing of the
-    # folder is read from the trace.
-    if [[ "$started" == started=yes* ]]; then lost=yes; fi
-    echo "look nonutf8 build=$1 case_state $started missing_runs=$missing log_lost=$lost" | tee -a "$log"
+    # Nothing of the folder is read from a trace that lost a run's head.
+    echo "look nonutf8 build=$1 case_state $started missing_runs=$missing not_started_runs=${dead:-none}" \
+      "log_lost=$lost" | tee -a "$log"
   fi
   unread=0
   if [ "$lost" = no ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi
@@ -1248,6 +1254,10 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
   # not start.
   if [ -n "$skip" ]; then
     echo "look nonutf8 build=$1 verdict=not_run reason=$skip" | tee -a "$look_file"
+  fi
+  # Review t0b m-3: a launched run that never wrote its first line (in neither the stream nor the trace) is not judged.
+  if [ -n "$dead" ]; then
+    echo "look nonutf8 build=$1 verdict=not_run reason=run_not_started runs=$dead" | tee -a "$look_file"
   fi
   { grep -oE 'rt8 look nonutf8 .*' "$trace" || true; } | sed "s/^/build=$1 /" >> "$look_file"
   # The judged line from the instrumentation's stream when the trace does not have it.
