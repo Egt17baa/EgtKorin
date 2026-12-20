@@ -100,9 +100,10 @@ def stamp(t):
 class FakeApi(fp.Api):
     """GitHub's REST API in memory: issues, comments, labels, locks. `fail`: (method, path prefix) that raise."""
 
-    def __init__(self, fail=()):
+    def __init__(self, fail=(), refuse_locked=False):
         self.issues, self.notes = {}, {}
         self.fail = list(fail)
+        self.refuse_locked = refuse_locked  # amendment 73's default: no comment on a locked issue
         self.log = []
 
     def issue(self, number, text, author="alguien", created=NOW - datetime.timedelta(hours=2), state="open",
@@ -150,6 +151,8 @@ class FakeApi(fp.Api):
         if rest == ["comments"] and method == "GET":
             return [] if q.get("page", "1") != "1" else list(self.notes[n])
         if rest == ["comments"] and method == "POST":
+            if self.refuse_locked and self.issues[n]["locked"]:
+                raise urllib.error.HTTPError(path, 403, "locked", {}, None)
             self.note(n, payload["body"], created=NOW)
             return {}
         if rest == [] and method == "PATCH":
@@ -658,6 +661,32 @@ class Schedule(unittest.TestCase):
         self.assertEqual(api.issues[4]["labels"], [])
         (tracking,) = api.bot_issues()
         self.assertTrue(any("Relación del 2027-01-01" in c["body"] for c in api.notes[tracking]))
+
+
+class Tracking(unittest.TestCase):
+    def labelled(self, api):
+        api.issue(3, body("listado.test"), state="closed", labels=[fp.LABEL_STILL])
+        api.note(3, fp.marker({"name": "listado.test", "state": "listed"}))
+        return api
+
+    def test_tracking_issue_is_not_locked_when_created(self):
+        api = self.labelled(FakeApi(refuse_locked=True))
+        run_schedule(api, release(), DAY1)
+        (tracking,) = api.bot_issues()
+        self.assertFalse(api.issues[tracking]["locked"])
+        self.assertTrue(any("Relación del 2027-01-01" in c["body"] for c in api.notes[tracking]))
+        self.assertTrue(any("no consta ninguna revisión" in c["body"] for c in api.notes[tracking]))
+
+    def test_tracking_post_survives_a_locked_issue_refusal(self):
+        api = self.labelled(FakeApi(refuse_locked=True))
+        title = fp.fill(fp.text("tracking_title", "es"), {}) + " / " + fp.fill(fp.text("tracking_title", "en"), {})
+        api.issue(40, "x", author=fp.BOT, title=title)
+        api.issues[40]["locked"] = True
+        log = run_schedule(api, release(counts="missing"), DAY1)
+        posts = [p for m, p, _ in api.log if m == "POST" and p == "/issues/40/comments"]
+        self.assertEqual(len(posts), 3)  # the relation, R5 and R10, each tried
+        self.assertEqual(log.count("::warning::"), 3)
+        self.assertEqual(api.issues[3]["labels"], [{"name": fp.LABEL_STILL}])
 
 
 class Workflow(unittest.TestCase):

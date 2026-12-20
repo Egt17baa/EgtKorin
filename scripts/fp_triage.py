@@ -813,9 +813,17 @@ def _tracking_issue(api, create):
             return i["number"]
     if not create:
         return None
-    number = api.call("POST", "/issues", {"title": title, "body": _both("tracking_body", {})})["number"]
-    api.call("PUT", "/issues/%d/lock" % number, {"lock_reason": LOCK_REASON})
-    return number
+    # Not locked (review FP-5b, I3): with amendment 73's default, a locked issue could not be commented on, and the
+    # relation and the watchdogs would never be posted. R0 recommends the lock; FP-6 Step 5 (3) decides it.
+    return api.call("POST", "/issues", {"title": title, "body": _both("tracking_body", {})})["number"]
+
+
+def _post(api, number, text, what):
+    """A comment on the tracking issue; a refusal is written as a warning and the run goes on (I3)."""
+    try:
+        api.call("POST", "/issues/%d/comments" % number, {"body": text})
+    except Exception as e:  # noqa: BLE001
+        _warn("%s not posted on #%d" % (what, number), e)
 
 
 def _look(api, issue, release, vias, now):
@@ -856,10 +864,10 @@ def _relation(api, release, now, record):
         except Exception as e:  # noqa: BLE001
             _warn("label not removed from #%d" % action.number, e)
     tracking = _tracking_issue(api, create=True)
-    api.call("POST", "/issues/%d/comments" % tracking, {"body": relation.text})
+    _post(api, tracking, relation.text, "relation")
     warning = watchdog(relation, last_review(record), now)
     if warning:
-        api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+        _post(api, tracking, warning, "R5")
 
 
 def _relisted(api, release, now, record):
@@ -872,7 +880,7 @@ def _relisted(api, release, now, record):
     warning = watchdog_relisted(release, last_relisted_look(record), now, posted)
     if warning:
         tracking = tracking or _tracking_issue(api, create=True)
-        api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+        _post(api, tracking, warning, "R9′/R10")
 
 
 def on_schedule(api, release, vias, now):
