@@ -92,7 +92,7 @@
 //! [`crate::check::UrlError::TooLong`], and so does [`parse_host`] for a name over its input limit.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
@@ -193,28 +193,45 @@ pub fn item_spans(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Vec<Range<usize>> {
-    extract_with_spans(text, psl, limits).1
+    extract_with_spans(text, psl, limits)
+        .1
+        .into_iter()
+        .map(|s| s.range)
+        .collect()
 }
 
-/// [`extract`] and [`item_spans`] in one pass.
+/// One range of [`item_spans`] and the indices in [`Extracted::items`] of the kept items its text
+/// gave (an item given again, or left out past the limit, has no index there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ItemSpan {
+    pub(crate) range: Range<usize>,
+    pub(crate) items: Vec<usize>,
+}
+
+/// [`extract`] and the ranges of [`item_spans`] with their items, in one pass.
 pub(crate) fn extract_with_spans(
     text: &str,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
-) -> (Extracted, Vec<Range<usize>>) {
+) -> (Extracted, Vec<ItemSpan>) {
     let mut spans = Vec::new();
     let extracted = scan(text, psl, limits, Some(&mut spans));
     (extracted, spans)
 }
 
-/// Appends `range` to `spans`, merged with the last one if they touch or overlap.
-fn push_span(spans: &mut Vec<Range<usize>>, range: Range<usize>) {
+/// Appends `range` and the items `out` recorded for it to `spans`, merged with the last one if
+/// they touch or overlap.
+fn push_span(spans: &mut Vec<ItemSpan>, range: Range<usize>, out: &mut Collector) {
+    let items = std::mem::take(&mut out.recorded);
     if range.is_empty() {
         return;
     }
     match spans.last_mut() {
-        Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-        _ => spans.push(range),
+        Some(last) if range.start <= last.range.end => {
+            last.range.end = last.range.end.max(range.end);
+            last.items.extend(items);
+        }
+        _ => spans.push(ItemSpan { range, items }),
     }
 }
 
@@ -223,9 +240,10 @@ fn scan(
     text: &str,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
-    mut spans: Option<&mut Vec<Range<usize>>>,
+    mut spans: Option<&mut Vec<ItemSpan>>,
 ) -> Extracted {
     let mut out = Collector::new(limits.items);
+    out.record = spans.is_some();
     let mut ahead = Ahead::default();
     let mut i = 0usize;
     let mut prev: Option<char> = None;
@@ -233,6 +251,7 @@ fn scan(
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         let pushes = out.pushes;
+        out.recorded.clear();
         if let Some(prefix) = link_prefix(rest, prev) {
             let (end, last) = take_link(text, i, &prefix, psl, limits, &mut ahead, &mut out);
             if let Some(spans) = spans.as_deref_mut()
@@ -241,7 +260,7 @@ fn scan(
                 // The link as cut (`take_link` may go on inside its host part), or past it when a
                 // dangerous scheme's body ran to the next white space.
                 let cut = ahead.cut_end(text, i);
-                push_span(spans, i..end.max(cut));
+                push_span(spans, i..end.max(cut), &mut out);
             }
             prev = last;
             i = end;
@@ -268,7 +287,7 @@ fn scan(
                 && out.pushes > pushes
             {
                 // The joined run, when it gave the item, is longer than the run.
-                push_span(spans, i..end.max(joined_until));
+                push_span(spans, i..end.max(joined_until), &mut out);
             }
             prev = run.chars().next_back();
             i = end;
@@ -297,7 +316,7 @@ fn scan(
                         .last()
                         .map_or(i, |(at, _)| at)
                 });
-                push_span(spans, local..end);
+                push_span(spans, local..end, &mut out);
             }
             prev = run.chars().next_back();
             i = end;
@@ -321,8 +340,12 @@ struct Collector {
     /// Every call of [`Collector::push`], kept, repeated or left out: whether a stretch of the
     /// text gave an item ([`item_spans`]).
     pushes: usize,
+    /// Record the index of each kept item pushed, in `recorded` ([`extract_with_spans`]).
+    record: bool,
+    recorded: Vec<usize>,
     items: Vec<RawItem>,
-    kept: HashSet<String>,
+    /// Kept item text ⇒ its index in `items`.
+    kept: HashMap<String, usize>,
     left_out: HashSet<u128>,
     keys: [RandomState; 2],
     more: usize,
@@ -330,11 +353,20 @@ struct Collector {
 }
 
 impl Collector {
+    /// Records the kept item at `at` for the current stretch, once.
+    fn note(&mut self, at: usize) {
+        if self.record && !self.recorded.contains(&at) {
+            self.recorded.push(at);
+        }
+    }
+
     fn new(limit: usize) -> Collector {
         Collector {
             pushes: 0,
+            record: false,
+            recorded: Vec::new(),
             items: Vec::new(),
-            kept: HashSet::new(),
+            kept: HashMap::new(),
             left_out: HashSet::new(),
             keys: [RandomState::new(), RandomState::new()],
             more: 0,
@@ -344,13 +376,16 @@ impl Collector {
 
     fn push(&mut self, text: Cow<'_, str>, source: ItemSource) {
         self.pushes += 1;
-        if self.kept.contains(text.as_ref()) {
+        if let Some(&at) = self.kept.get(text.as_ref()) {
+            self.note(at);
             return;
         }
         if self.items.len() < self.limit {
             let text = text.into_owned();
-            self.kept.insert(text.clone());
+            let at = self.items.len();
+            self.kept.insert(text.clone(), at);
             self.items.push(RawItem { text, source });
+            self.note(at);
             return;
         }
         let [a, b] = &self.keys;

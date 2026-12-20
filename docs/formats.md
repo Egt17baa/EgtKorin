@@ -422,7 +422,10 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
   de la marca posterior);
 - `names_cased` (opcional): nombres que también son palabras corrientes o lugares, que casan solo como
   están escritos. Las reglas de `names`, y cada uno empieza por mayúscula (`BadName`). Una entrada
-  escrita **toda en mayúsculas** solo casa con una palabra toda en mayúsculas.
+  escrita **toda en mayúsculas** solo casa con una palabra toda en mayúsculas. Se escriben como se
+  escriben normalmente («Correos», «Santander»); todo en mayúsculas solo las siglas que también son
+  palabras («ING», «UPS»). Un nombre de esta lista solo está en posición de remitente como todo el
+  texto antes del `:` o toda la primera línea (director §105.2).
 
 Una marca sin `names` ni `names_cased` no se reconoce en el texto de un mensaje (sus `tokens` siguen
 sirviendo para el host). Un nombre de solo dígitos (`112`) o de letras sin mayúscula (CJK) solo cabe en
@@ -534,9 +537,18 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
   palabras en el texto tienen que estarlo.
+- **Un dominio oficial nombra su marca (§105.1).** Un elemento enlace o dominio cuyo host es uno de
+  los `domains` de una marca o cuelga de él (nunca sus `homonyms`), y que no está en `shorteners` ni
+  en `hosting`, nombra esa marca; su nombre tal como está escrito es el elemento (sin la puntuación
+  final). Así «booking.com: …» o «entra en <dominio oficial>» junto a un enlace acortado nombran la
+  marca. Un elemento así es oficial de la marca que nombra, así que él mismo nunca da
+  `brand_named_elsewhere`.
 - **Posición de remitente:** la primera línea con algo (ya tapada), recortada, es exactamente un
   nombre de la marca; o tiene `:` y antes del primer `:` hay como mucho 4 palabras y una de ellas
-  abre un nombre de la marca.
+  abre un nombre de `names`. Un nombre de `names_cased` solo está en posición de remitente si es
+  **todo** el texto antes del primer `:` o toda la línea («Correos:» sí; «Correos electrónicos:»,
+  «Aviso de Correos:» no; §105.2). Un elemento oficial está en posición de remitente si es toda la
+  primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
 - **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada o cuelga
   de él (nunca sus `homonyms`) y no está en `shorteners` (`matches_normalized`) ni en `hosting`
   (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
@@ -550,12 +562,10 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   y si tiene `-` cada parte entre guiones, se compara en minúsculas ASCII con todos los `tokens` de
   todas las marcas: igual; o igual tras `skeleton`; o igual tras quitar letras repetidas seguidas a los
   dos lados (`pppaquetix` ⇒ `paquetix`). Un token de 3 caracteres solo casa igual. `part`: la primera
-  pieza o parte que casa, tal como está escrita.
+  pieza o parte que casa, tal como está escrita. Las secuencias `%XX` de la ruta no se decodifican
+  (`%70aquetix` no casa): límite aceptado (§105.4).
 - **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal; sin
   `shorteners` o `hosting`, su problema.
-
-Límite conocido (pendiente del director): un nombre escrito como un dominio (`Booking.com`) se tapa
-como elemento y no nombra la marca en el mensaje.
 
 ### Señales
 

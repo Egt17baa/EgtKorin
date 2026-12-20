@@ -37,10 +37,19 @@ const MUST_HAVE_BRANDS: [&str; 7] = [
 /// Brands of `data/marcas.json` for which the golden is known to miss `brand_named_elsewhere`,
 /// each with why; listed for the director (never fixed by changing the data or the template).
 /// The test fails when a listed brand stops missing it, so the entry is removed then.
-const GOLDEN_PENDING: [(&str, &str); 1] = [(
-    "booking",
-    "its first name «Booking.com» is written like a domain: the text masks it as an item, so \
-     it never names the brand in a message (pending a director ruling)",
+const GOLDEN_PENDING: [(&str, &str); 0] = [];
+
+/// Legitimate rows that must give no signal at all, of any code (director §105.3: a place name
+/// and a map share link of the provider's own subdomain).
+const NO_SIGNAL_ROWS: [&str; 1] = ["LH15"];
+
+/// Rows of [`NO_SIGNAL_ROWS`] known to give a signal today, each with why; listed for the
+/// director. The test fails when a listed row stops giving one, so the entry is removed then.
+const NO_SIGNAL_PENDING: [(&str, &str); 1] = [(
+    "LH15",
+    "the shortener list is suffix (§99.3), so the provider's own map link mapas.app.brevgl.test \
+     gives `shortener`; lane S adds `--own-exact shorteners=` (director §105.3) and the corpus \
+     list then marks brevgl.test exact",
 )];
 
 /// The codes this commit adds; `asks_action` comes with commit 3.
@@ -255,6 +264,37 @@ fn legit_corpus_gives_no_message_signal() {
         }
     }
     assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+}
+
+/// §105.3: the rows of [`NO_SIGNAL_ROWS`] give no signal at all, except those pending.
+#[test]
+fn no_signal_rows_give_no_signal_at_all() {
+    let lists = corpus_lists();
+    let rows = legit();
+    let mut wrong = Vec::new();
+    let mut pending = Vec::new();
+    for id in NO_SIGNAL_ROWS {
+        let row = rows
+            .iter()
+            .find(|r| r[0] == id)
+            .unwrap_or_else(|| panic!("{id} is not in sms_corpus_legit.tsv"));
+        let report = check(&row[2], &lists);
+        let found = codes(&report);
+        if found.is_empty() && report.level == Level::NoMatch {
+            continue;
+        }
+        if NO_SIGNAL_PENDING.iter().any(|(p, _)| *p == id) {
+            pending.push(id);
+        } else {
+            wrong.push(format!("{id}: {:?} {found:?}", report.level));
+        }
+    }
+    assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    let listed: Vec<&str> = NO_SIGNAL_PENDING.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        pending, listed,
+        "a listed row no longer gives a signal: remove it from NO_SIGNAL_PENDING"
+    );
 }
 
 #[test]

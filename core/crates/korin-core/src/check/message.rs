@@ -23,9 +23,15 @@
 //! in capitals; one written all in capitals matches only words all in capitals. An index of
 //! first folded words keeps the pass linear in the text for a given `marcas.json`.
 //!
+//! **An official domain names its brand** (director §105.1): a link or domain item whose host is
+//! official of a brand ([`is_official`], never a homonym) and in no shortener or hosting list
+//! names that brand, the item as written (without its trailing punctuation) being the name.
+//!
 //! **Sender position:** the first line with something on it (after masking), trimmed, is exactly
 //! a name of the brand; or it has a `:` and the words before its first `:` are at most four and
-//! one of them starts a name of the brand.
+//! one of them starts a `names` name of the brand, or a `names_cased` name is the whole text
+//! before it (§105.2). An official item is in the sender position when it is the whole first line
+//! with something on it (unmasked), or starts that line with a `:` next after it.
 //!
 //! **Official of a named brand:** the host is one of the brand's `domains` or under one (never
 //! its `homonyms`: [`is_official`]), and it is in none of the shortener, hosting or user content
@@ -40,10 +46,13 @@ use std::ops::Range;
 
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
+use super::extract::{Extracted, ItemSource, ItemSpan, extract_with_spans};
 use super::fold::{fold_for_match, is_combining_accent, is_zero_width};
-use super::limits::MIN_LOOKALIKE_TOKEN_CHARS;
+use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
+use super::run::parse_item;
 use super::signals::{CheckedItem, Findings, SignalCode, is_official, token_skeleton};
+use super::url::HostKind;
 
 /// Words before the first `:` of the first line, at most, for a name among them to be in the
 /// sender position.
@@ -214,17 +223,32 @@ impl MessageContext {
     }
 }
 
-/// One name found in the text: its brand and its byte range (first word to last).
+/// One name found in the text: its brand, its byte range (first word to last), and whether it is
+/// a `names_cased` name.
 struct Found {
     brand: usize,
     range: Range<usize>,
+    cased: bool,
 }
 
-/// The context of `text` with the item `spans` of [`item_spans`](super::item_spans) masked (see
-/// the [module](self)). Empty without `marcas.json`.
+/// The context of `text` (see the [module](self)): its items found by the scanner of
+/// [`extract`](super::extract) with `limits`, then read as [`check_text`](super::check_text) reads
+/// them. Empty without `marcas.json`.
 #[must_use]
-pub fn message_context(text: &str, spans: &[Range<usize>], lists: &CheckLists) -> MessageContext {
-    let Some(names) = lists.brand_names() else {
+pub fn message_context(text: &str, lists: &CheckLists, limits: &CheckLimits) -> MessageContext {
+    let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
+    context_of(text, &extracted, &spans, lists, limits)
+}
+
+/// [`message_context`] from the items of `text` already found.
+pub(crate) fn context_of(
+    text: &str,
+    extracted: &Extracted,
+    spans: &[ItemSpan],
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> MessageContext {
+    let (Some(names), Some(brands)) = (lists.brand_names(), lists.brands()) else {
         return MessageContext::default();
     };
     let masked = mask(text, spans);
@@ -260,12 +284,20 @@ pub fn message_context(text: &str, spans: &[Range<usize>], lists: &CheckLists) -
             found.push(Found {
                 brand: name.brand,
                 range: ranges[i].start..ranges[i + len - 1].end,
+                cased: name.cased,
             });
         }
     }
-    let sender = sender_of(&masked, &ranges, &found);
-    let shown = sender.or_else(|| found.iter().min_by_key(|f| f.range.start));
-    let mut named: Vec<usize> = found.iter().map(|f| f.brand).collect();
+    let official = official_items(text, extracted, spans, brands, lists, limits);
+    let sender = [
+        sender_of(&masked, &ranges, &found),
+        official_sender(text, &official),
+    ]
+    .into_iter()
+    .flatten()
+    .min_by_key(|f| f.range.start);
+    let shown = sender.or_else(|| found.iter().chain(&official).min_by_key(|f| f.range.start));
+    let mut named: Vec<usize> = found.iter().chain(&official).map(|f| f.brand).collect();
     named.sort_unstable();
     named.dedup();
     MessageContext {
@@ -277,12 +309,116 @@ pub fn message_context(text: &str, spans: &[Range<usize>], lists: &CheckLists) -
     }
 }
 
+/// The link and domain items whose host is official of a brand ([`is_official`], never its
+/// homonyms) and in no shortener or hosting list: each names that brand, its range the item's
+/// text without its trailing punctuation (director §105.1).
+fn official_items(
+    text: &str,
+    extracted: &Extracted,
+    spans: &[ItemSpan],
+    brands: &[Brand],
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> Vec<Found> {
+    let mut out = Vec::new();
+    for span in spans {
+        let range = without_trailing_punctuation(text, span.range.clone());
+        for &i in &span.items {
+            let Some(raw) = extracted.items.get(i) else {
+                continue;
+            };
+            if !matches!(raw.source, ItemSource::Link | ItemSource::Domain) {
+                continue;
+            }
+            let Ok(url) = parse_item(raw, limits) else {
+                continue;
+            };
+            let Some(host) = url.host.filter(|h| matches!(h.kind, HostKind::Domain)) else {
+                continue;
+            };
+            if in_link_lists(&host.ascii, lists) {
+                continue;
+            }
+            for (brand, b) in brands.iter().enumerate() {
+                if is_official(b, &host.ascii, lists.psl())
+                    && !out
+                        .iter()
+                        .any(|f: &Found| f.brand == brand && f.range == range)
+                {
+                    out.push(Found {
+                        brand,
+                        range: range.clone(),
+                        cased: false,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `host` (ASCII) is in the shortener list, a subdomain of a hosting entry or an exact user
+/// content entry. A missing list matches nothing here.
+fn in_link_lists(host: &str, lists: &CheckLists) -> bool {
+    lists
+        .shorteners()
+        .is_some_and(|s| s.matches_normalized(host).is_some())
+        || lists
+            .hosting()
+            .is_some_and(|h| h.matches_proper_parent(host).is_some() || h.matches_exact_entry(host))
+}
+
+/// Punctuation that may end a sentence after an item, left out when an item is compared with a
+/// sender line.
+const TRAILING: [char; 12] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '»', '"', '\''];
+
+/// `range` of `text` trimmed of white space, and of [`TRAILING`] punctuation at its end.
+fn without_trailing_punctuation(text: &str, range: Range<usize>) -> Range<usize> {
+    let Some(s) = text.get(range.clone()) else {
+        return range;
+    };
+    let lead = s.len() - s.trim_start().len();
+    let kept = s.trim_end().trim_end_matches(TRAILING).trim_end();
+    range.start + lead..range.start + kept.len().max(lead)
+}
+
+/// The first line of `text` with something on it, as a range.
+fn first_line(text: &str) -> Option<Range<usize>> {
+    let mut start = 0;
+    text.split('\n')
+        .map(|l| {
+            let range = start..start + l.len();
+            start += l.len() + 1;
+            range
+        })
+        .find(|r| !text.get(r.clone()).unwrap_or_default().trim().is_empty())
+}
+
+/// The first official item in the sender position: it is the whole first line with something on
+/// it, or it starts that line and the next thing after it is a `:` (the whole text before the
+/// first `:` written outside an item; director §105.1).
+fn official_sender<'f>(text: &str, official: &'f [Found]) -> Option<&'f Found> {
+    let line = first_line(text)?;
+    let whole = without_trailing_punctuation(text, line.clone());
+    official
+        .iter()
+        .filter(|f| {
+            f.range == whole
+                || (f.range.start == whole.start
+                    && f.range.end <= line.end
+                    && text
+                        .get(f.range.end..line.end)
+                        .is_some_and(|after| after.trim_start().starts_with(':')))
+        })
+        .min_by_key(|f| f.range.start)
+}
+
 /// `text` with each span replaced by as many spaces (byte offsets kept).
-fn mask(text: &str, spans: &[Range<usize>]) -> String {
+fn mask(text: &str, spans: &[ItemSpan]) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for span in spans {
-        let (start, end) = (span.start.max(at), span.end.min(text.len()));
+        let (start, end) = (span.range.start.max(at), span.range.end.min(text.len()));
         if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             continue;
         }
@@ -294,17 +430,11 @@ fn mask(text: &str, spans: &[Range<usize>]) -> String {
     out
 }
 
-/// The first name found in the sender position (see the [module](self)), if any.
+/// The first name found in the sender position (see the [module](self)), if any. A
+/// `names_cased` name is there only as the whole first line or the whole text before its first
+/// `:` (director §105.2).
 fn sender_of<'f>(masked: &str, words: &[Range<usize>], found: &'f [Found]) -> Option<&'f Found> {
-    let mut start = 0;
-    let line = masked
-        .split('\n')
-        .map(|l| {
-            let range = start..start + l.len();
-            start += l.len() + 1;
-            range
-        })
-        .find(|r| !masked.get(r.clone()).unwrap_or_default().trim().is_empty())?;
+    let line = first_line(masked)?;
     let text = masked.get(line.clone()).unwrap_or_default();
     let lead = text.len() - text.trim_start().len();
     let trimmed = line.start + lead..line.start + text.trim_end().len();
@@ -324,9 +454,13 @@ fn sender_of<'f>(masked: &str, words: &[Range<usize>], found: &'f [Found]) -> Op
     if before > SENDER_WORDS {
         return None;
     }
+    let prefix = masked.get(line.start..colon).unwrap_or_default();
+    let lead = prefix.len() - prefix.trim_start().len();
+    let whole = line.start + lead..line.start + prefix.trim_end().len();
     found
         .iter()
         .filter(|f| f.range.start >= line.start && f.range.start < colon)
+        .filter(|f| !f.cased || f.range == whole)
         .min_by_key(in_order)
 }
 

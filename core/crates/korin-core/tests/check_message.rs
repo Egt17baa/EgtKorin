@@ -291,12 +291,9 @@ fn official_link_of_a_named_brand_is_silent() {
     // Official of another brand named in the message also counts as official.
     let report = check_default("Paquetix\nPaga en Ejemplo https://ejemplo.test/x");
     assert!(message_codes(&report).is_empty(), "{report:#?}");
-    // But not the official domain of a brand that is not named.
+    // And an official link names its own brand (§105.1), so it is never «elsewhere».
     let report = check_default("Paquetix\nPaga en https://ejemplo.test/x");
-    assert!(has(
-        item(&report, "ejemplo.test"),
-        SignalCode::BrandNamedElsewhere
-    ));
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
 }
 
 #[test]
@@ -641,8 +638,7 @@ fn message_analyzers_only_append() {
 
     // Directly: what is in `out` before stays as it was, in its order.
     let limits = CheckLimits::default();
-    let spans = item_spans(&text, lists.psl(), &limits);
-    let msg = message_context(&text, &spans, &lists);
+    let msg = message_context(&text, &lists, &limits);
     let checked = CheckedItem::new(parse_url(link, &limits).expect("url"), &lists);
     let mut out = Findings::default();
     out.signal(SignalCode::Http, "uno");
@@ -784,4 +780,160 @@ fn fuzz_seeds_load_and_give_the_signals() {
     let filled = golden("Paquetix", "pppaquetix");
     assert!(seed_golden.starts_with(filled.trim_end()), "{seed_golden}");
     assert!(seed_golden.contains("https://corto.test/pppaquetix-ejemplo"));
+}
+
+/// §105.1: an item on an official domain of a brand names it, with the item as written as the
+/// part; it is in the sender position as the whole text before the first `:` or the whole first
+/// line, never as one word among others.
+#[test]
+fn official_domain_as_sender_names_the_brand() {
+    let lists = Data::default().load();
+    for text in [
+        "paquetix.test: su envio esta retenido, paga en https://otra.test/pago",
+        "paquetix.test\nSu envio esta retenido, paga en https://otra.test/pago",
+        "  paquetix.test.\nSu envio esta retenido, paga en https://otra.test/pago",
+        "www.paquetix.test: su envio esta retenido, paga en https://otra.test/pago",
+    ] {
+        let report = check(text, &lists);
+        let shown = text
+            .trim_start()
+            .split([':', '\n'])
+            .next()
+            .unwrap_or_default();
+        let shown = shown.trim_end_matches('.');
+        assert_eq!(
+            part(item(&report, "otra.test"), SignalCode::BrandNamedElsewhere),
+            shown,
+            "{text}"
+        );
+        let msg = message_context(text, &lists, &CheckLimits::default());
+        assert!(msg.has_sender(), "{text}");
+        assert_eq!(msg.named_brands(), [0], "{text}");
+        // The official item itself gets nothing.
+        let official = report
+            .items
+            .iter()
+            .find(|i| i.text.contains("paquetix.test"))
+            .expect("the official item");
+        assert!(
+            message_codes(&report)
+                .iter()
+                .all(|(t, _)| *t != official.text)
+        );
+    }
+    for text in [
+        "Info de paquetix.test: paga en https://otra.test/pago",
+        "Hola\npaquetix.test: paga en https://otra.test/pago",
+        "paquetix.test y mas: paga en https://otra.test/pago",
+    ] {
+        let report = check(text, &lists);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        let msg = message_context(text, &lists, &CheckLimits::default());
+        assert!(!msg.has_sender(), "{text}");
+        assert_eq!(msg.named_brands(), [0], "{text}");
+        assert_eq!(msg.part(), Some("paquetix.test"), "{text}");
+    }
+}
+
+/// §105.1: an official domain named anywhere in the text, beside a shortener link.
+#[test]
+fn official_domain_beside_a_shortener_link_names_the_brand() {
+    let report = check_default("Entra en paquetix.test o pulsa https://corto.test/abc");
+    let i = item(&report, "corto.test");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "paquetix.test");
+    assert!(!has(i, SignalCode::BrandInPath));
+    let report =
+        check_default("Entra en https://paquetix.test/envios o pulsa https://corto.test/abc");
+    assert_eq!(
+        part(item(&report, "corto.test"), SignalCode::BrandNamedElsewhere),
+        "https://paquetix.test/envios"
+    );
+    // Without it, nothing names a brand.
+    let report = check_default("Entra o pulsa https://corto.test/abc");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    // A shortener or hosting host is never official, so it names nothing.
+    let brands = r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test","corto.test"],"names":["Paquetix"]}]}"#;
+    let lists = Data::brands(brands).load();
+    let report = check("corto.test: pulsa https://corto.test/abc", &lists);
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    assert!(
+        message_context("corto.test: pulsa", &lists, &CheckLimits::default())
+            .named_brands()
+            .is_empty()
+    );
+}
+
+/// §105.1: official items alone add no signal: each is official of the brand it names.
+#[test]
+fn only_official_items_give_nothing() {
+    for text in [
+        "paquetix.test: su envio https://paquetix.test/s/1 y https://www.paquetix.test/x",
+        "Paquetix: mira paquetix.test y ejemplo.test",
+        "ejemplo.test\nTu cita en https://ejemplo.test/citas y en paquetix.test",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        assert_ne!(report.level, Level::Caution, "{text}");
+    }
+}
+
+/// §105.1: a homonym never names its brand, as sender or beside a shortener link.
+#[test]
+fn homonym_domain_never_names_the_brand() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":["ejemplo-ciudad.test"],"names_cased":["Ejemplo"]}]}"#;
+    let lists = Data::brands(brands).load();
+    for text in [
+        "ejemplo-ciudad.test: aviso de lluvias https://otra.test/avisos",
+        "www.ejemplo-ciudad.test\nAviso de lluvias https://otra.test/avisos",
+        "Fiestas en ejemplo-ciudad.test, programa en https://corto.test/fiestas",
+    ] {
+        let report = check(text, &lists);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        let msg = message_context(text, &lists, &CheckLimits::default());
+        assert!(msg.named_brands().is_empty(), "{text}");
+        assert_eq!(msg.part(), None, "{text}");
+    }
+    // The official domain of the same brand still names it.
+    let report = check(
+        "ejemplo.test: aviso de lluvias https://otra.test/avisos",
+        &lists,
+    );
+    assert!(has(
+        item(&report, "otra.test"),
+        SignalCode::BrandNamedElsewhere
+    ));
+}
+
+/// §105.2: a `names_cased` name is in the sender position only as the whole text before the
+/// colon or the whole first line; a `names` name keeps the rule of at most four words.
+#[test]
+fn cased_name_is_sender_only_as_the_whole_prefix() {
+    let lists = Data::default().load();
+    for (text, sender) in [
+        ("Ejemplo: su cita https://otra.test/x", true),
+        ("  Ejemplo : su cita https://otra.test/x", true),
+        ("EJEMPLO: su cita https://otra.test/x", true),
+        ("Ejemplo\nsu cita https://otra.test/x", true),
+        ("Ejemplo electronico: su cita https://otra.test/x", false),
+        ("Ejemplos y Ejemplo: su cita https://otra.test/x", false),
+        ("Aviso de Ejemplo: su cita https://otra.test/x", false),
+        ("Aviso de Paquetix: su envio https://otra.test/x", true),
+        (
+            "Paquetix envios urgentes: su envio https://otra.test/x",
+            true,
+        ),
+        (
+            "Aviso urgente de envios Paquetix: su envio https://otra.test/x",
+            false,
+        ),
+    ] {
+        let msg = message_context(text, &lists, &CheckLimits::default());
+        assert_eq!(msg.has_sender(), sender, "{text}");
+        let report = check(text, &lists);
+        assert_eq!(
+            has(item(&report, "otra.test"), SignalCode::BrandNamedElsewhere),
+            sender,
+            "{text}"
+        );
+    }
 }

@@ -38,7 +38,7 @@ use super::clean::{CleanOutcome, clean_url};
 use super::extract::{Extracted, ItemSource, RawItem, extract, extract_with_spans};
 use super::limits::CheckLimits;
 use super::lists::CheckLists;
-use super::message::{MessageContext, message_analyzers, message_context};
+use super::message::{MessageContext, context_of, message_analyzers};
 use super::qr::{QrError, QrKind, classify_qr};
 use super::signals::{CheckedItem, IssueCode, Severity, Signal, analyze, cut};
 use super::url::{HostKind, ParsedUrl, Scheme, UrlError, parse_host, parse_url};
@@ -121,7 +121,7 @@ pub fn check_text(
         return assemble(Vec::new(), &[], 0, None, vec![IssueCode::TextTooLong]);
     }
     let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
-    let msg = message_context(text, &spans, lists);
+    let msg = context_of(text, &extracted, &spans, lists, limits);
     run(lists, text, extracted, deadline, limits, Source::Text(&msg))
 }
 
@@ -233,15 +233,11 @@ fn assemble(
 
 /// Checks one item; returns its report and its signals before any cut. With the context of the
 /// message (`check_text` only), the message analyzers then append to a link or domain item.
-fn check_item(
-    raw: &RawItem,
-    lists: &CheckLists,
-    limits: &CheckLimits,
-    msg: Option<&MessageContext>,
-) -> (ItemReport, Vec<Signal>) {
-    let parsed = match raw.source {
+/// `raw` parsed: a link by [`parse_url`]; a domain or an e-mail domain as a host with no scheme
+/// of the user's (`https` raises no scheme signal).
+pub(crate) fn parse_item(raw: &RawItem, limits: &CheckLimits) -> Result<ParsedUrl, UrlError> {
+    match raw.source {
         ItemSource::Link => parse_url(&raw.text, limits),
-        // A domain is analyzed with no scheme of the user's: `https` raises no scheme signal.
         ItemSource::Domain | ItemSource::Email => parse_host(&raw.text).map(|host| ParsedUrl {
             scheme: Scheme::Https,
             userinfo: false,
@@ -250,8 +246,16 @@ fn check_item(
             query: None,
             input: raw.text.clone(),
         }),
-    };
-    let url = match parsed {
+    }
+}
+
+fn check_item(
+    raw: &RawItem,
+    lists: &CheckLists,
+    limits: &CheckLimits,
+    msg: Option<&MessageContext>,
+) -> (ItemReport, Vec<Signal>) {
+    let url = match parse_item(raw, limits) {
         Ok(url) => url,
         Err(e) => {
             let issue = match e {

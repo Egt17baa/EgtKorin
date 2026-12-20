@@ -69,7 +69,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(text.is_char_boundary(s.start) && text.is_char_boundary(s.end));
     }
     assert!(spans.windows(2).all(|w| w[0].end < w[1].start));
-    let msg = message_context(text, &spans, &lists);
+    let msg = message_context(text, &lists, &limits);
     let report = check_text(
         &lists,
         text,
