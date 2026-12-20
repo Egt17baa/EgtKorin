@@ -72,6 +72,11 @@ ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 # mirror or a crate): a source of kind "psl" with any other URL is refused.
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 DANGER_KINDS = {"phishing", "malware"}
+# The source formats `korin lists build` reads (docs/formats.md, «Reglas de las listas de origen»); echap-websites,
+# suricata-et and hashes-text since Plan 5c Task 12. json-array (ScamSniffer, out of the V1) has no reader, and a
+# source in any format the build cannot read is never downloaded. kind <-> format is checked by korin lists build.
+FORMATS = {"hosts", "domains", "adblock", "echap-websites", "suricata-et", "hashes", "hashes-csv", "hashes-text",
+           "psl"}
 GROUP_C_KINDS = {"ads", "trackers", "shorteners"}
 GROUP_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 # The names file of an exclude_apps source (watchware.yaml) is read up to this size.
@@ -147,7 +152,8 @@ def validate_source(entry):
     danger source (phishing, malware) needs confidence (confirmed or community; heuristic never enters a DNS
     kind), copies (distinct ids of other sources) and c02b_basis (via source-filter or channel, never one-by-one;
     date; ref; definition_sha256; measured; nothing more); any other kind has none of them. max_entry_age_days
-    needs a format with a date per entry, and none of today's formats has one. Whether a copies id names a source
+    needs a format with a date per entry, and none reads it (suricata-et keeps its own fixed 18-month window, Plan 5c
+    Task 12). Whether a copies id names a source
     of the file is checked by load_sources."""
     sid = entry.get("id", "?")
     problems = []
@@ -301,6 +307,8 @@ def load_sources(path, allow_insecure_localhost=False):
         seen.add(sid)
         if not all(isinstance(raw[k], str) and raw[k] for k in STRINGS):
             raise FetchError("source %s: %s must be non-empty strings" % (sid, ", ".join(sorted(STRINGS))))
+        if raw["format"] not in FORMATS:
+            raise FetchError("source %s: unknown format" % sid)
         if raw["auth"] is not None:
             raise FetchError("source %s: auth is not supported (must be null)" % sid)
         url = raw["url"]

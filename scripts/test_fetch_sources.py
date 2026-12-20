@@ -399,6 +399,17 @@ class LoadSources(Base):
             with self.assertRaises(fs.FetchError, msg=fmt):
                 self.load([self.csv(format=fmt)], allow_insecure_localhost=True)
 
+    # Plan 5c Task 12: the formats the build reads, the three new ones among them; json-array (ScamSniffer, out of
+    # the V1) and any other name are refused before anything is downloaded.
+    def test_formats_admitted(self):
+        for fmt in ("echap-websites", "suricata-et", "hashes-text", "hosts", "domains", "adblock", "hashes", "psl"):
+            self.assertEqual([s.id for s in self.load([src(self.base, format=fmt)], allow_insecure_localhost=True)],
+                             ["a"], fmt)
+        for fmt in ("json-array", "yaml", "Suricata-ET", "hashes_text"):
+            with self.assertRaises(fs.FetchError, msg=fmt) as cm:
+                self.load([src(self.base, format=fmt)], allow_insecure_localhost=True)
+            self.assertIn("unknown format", str(cm.exception))
+
     def test_hashes_csv_requires_column(self):
         missing = self.csv()
         del missing["column"]

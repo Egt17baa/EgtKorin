@@ -5858,3 +5858,54 @@ fn dump_entries_writes_final_lists_outside_out() {
     assert_eq!(res.status.code(), Some(1), "{res:?}");
     assert!(stderr_of(&res).contains("--dump-entries"), "{res:?}");
 }
+
+/// Plan 5c Task 12: the new source formats reach the build through the one choice by `format`;
+/// `suricata-et` judges a rule's age against `--generated-at` (2026-12-04 here), not the clock.
+#[test]
+fn build_reads_the_new_source_formats() {
+    let et_rule = |sid: u32, name: &str, updated: &str| {
+        format!(
+            "alert dns $HOME_NET any -> any any (msg:\"ET PHISHING DNS Query to Domain\"; dns.query; \
+             content:\"{name}\"; nocase; bsize:{}; classtype:social-engineering; sid:{sid}; rev:1; \
+             metadata:created_at 2024_01_02, updated_at {updated};)\n",
+            name.len()
+        )
+    };
+    let et = [
+        et_rule(2_050_001, "uno.et.example", "2026_12_04"),
+        et_rule(2_050_002, "dos.et.example", "2025_06_04"),
+        // 18 months and a day before the build date.
+        et_rule(2_050_003, "viejo.et.example", "2025_06_03"),
+    ]
+    .concat();
+    let (a, b) = ("a1".repeat(32), "b2".repeat(32));
+    let mut f = BuildFixture::new("new-formats");
+    f.source(
+        "echap",
+        "trackers",
+        "echap-websites",
+        "- name: Ejemplo\n  packages:\n  - com.ejemplo.app\n  websites:\n  - spy.ejemplo.example\n  - otro.ejemplo.example\n",
+    )
+    .source("et", "ads", "suricata-et", &et)
+    .source(
+        "zs",
+        "hashes",
+        "hashes-text",
+        &format!("# iocs\n- {a},\n* {b}\n{a} legit installer\n"),
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        BuildFixture::source_lines(&out)[..3],
+        [
+            "source echap entries=2 skipped=0",
+            "source et entries=2 skipped=1",
+            "source zs entries=2 skipped=1",
+        ]
+    );
+    let trackers = f.domain_set("trackers");
+    assert!(trackers.matches("spy.ejemplo.example"));
+    assert!(!trackers.matches("com.ejemplo.app"));
+    let ads = f.domain_set("ads");
+    assert!(ads.matches("uno.et.example") && ads.matches("dos.et.example"));
+    assert!(!ads.matches("viejo.et.example"));
+}

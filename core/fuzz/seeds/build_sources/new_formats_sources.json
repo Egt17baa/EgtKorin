@@ -1,0 +1,6 @@
+{"version":1,"sources":[
+{"id":"sitios","kind":"trackers","format":"echap-websites","url":"https://lists.example/ioc.yaml","archive":null,"auth":null,"max_bytes":1048576,"name":"Sitios de ejemplo","license":"CC-BY-4.0","legal":"docs/legal/fuentes-de-datos.md#sitios","exclude":["no-sitios"]},
+{"id":"no-sitios","kind":"exclude","format":"domains","url":"https://lists.example/no.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"Exclusiones de ejemplo","license":"MIT","legal":"docs/legal/fuentes-de-datos.md#no-sitios"},
+{"id":"reglas","kind":"phishing","format":"suricata-et","url":"https://lists.example/phishing.rules","archive":null,"auth":null,"max_bytes":8388608,"name":"Reglas de ejemplo","license":"BSD-3-Clause","legal":"docs/legal/fuentes-de-datos.md#reglas","max_skipped_ratio":0.95,"min_entries":10,"confidence":"confirmed","copies":[],"c02b_basis":{"via":"source-filter","date":"2026-12-20","ref":"ficha reglas","definition_sha256":"0000000000000000000000000000000000000000000000000000000000000000","measured":"medicion.md"}},
+{"id":"iocs","kind":"hashes","format":"hashes-text","url":"https://lists.example/iocs.zip","archive":"zip","members":"*/*.txt","auth":null,"max_bytes":8388608,"name":"IOCs de ejemplo","license":"MIT","legal":"docs/legal/fuentes-de-datos.md#iocs"}
+]}

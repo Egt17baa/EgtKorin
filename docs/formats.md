@@ -85,6 +85,55 @@ el error `TooLarge` en lugar de truncar o abortar.
 - **adblock**: solo `||nombre^`, como sufijo. Se descartan (y cuentan en `skipped`) las reglas con
   cualquier opción `$...` (por ejemplo `$third-party`: un filtro DNS no puede distinguir primera y
   tercera parte), las excepciones `@@`, las reglas cosméticas, rutas y comodines. `!` es comentario.
+  Por eso `!#include x.txt` (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga
+  nada más que el fichero de la fuente, y `||a.example^$doc` se descarta y cuenta en `skipped`
+  (`adblock_include_lines_are_not_expanded`, `adblock_doc_rules_are_skipped_and_counted`).
+
+Los tres formatos siguientes (Plan 5c, Tarea 12; `core/crates/korin-cli/src/formats.rs`) son lectores
+por líneas fijos: ni un analizador YAML, ni un motor Suricata, ni expresiones regulares. Lo que no
+toman con certeza cuenta en `skipped`; las líneas vacías y las que empiezan por `#` no cuentan.
+
+- **echap-websites** (`ioc.yaml` de Echap): solo los elementos `- <nombre>` de cada clave
+  `websites:` (también `- websites:` al empezar un elemento de la lista), como entradas **exactas**.
+  El bloque acaba en la primera línea que no es uno de sus elementos (otra clave, el elemento
+  siguiente o una línea menos sangrada). Se ignoran sin contar todas las demás claves
+  (`names`, `packages`, `certificates`, `c2`, `distribution`…) y los campos de texto libre; un
+  elemento de `websites` que no es un nombre (una URL, un `clave: valor`, texto con espacios) y
+  un `websites:` con valor en la misma línea (`websites: [a, b]`) cuentan en `skipped`. Admite
+  comillas simples o dobles y un comentario ` #` al final. Ninguna entrada de `data/sources.json`
+  lo usa en el 5c (la añade el Plan (ii)).
+- **suricata-et** (`emerging-phishing.rules` de Emerging Threats Open; ficha `et-open-phishing`,
+  condiciones (a) a (d)). Cada línea es una regla `acción cabecera (opciones)`; las opciones se
+  separan por `;` fuera de comillas dobles (`\` escapa). Una regla da una entrada solo si cumple
+  **todo**:
+  - exactamente un `sid`, entre **2000000 y 2099999**;
+  - cada `reference:url,<destino>` apunta a `proofpoint.com` o `emergingthreats.net` (o a un
+    subdominio suyo); las referencias de otro tipo no cuentan;
+  - el `msg` (entre comillas) no contiene, sin distinguir mayúsculas, `Observed by`, `@`, `h/t`,
+    `compromised` ni `legitimate`;
+  - exactamente un `updated_at AAAA_MM_DD` en `metadata`, desde el mismo día **18 meses** antes de
+    la fecha de compilación (la de `--generated-at`; el último día del mes si no existe) hasta esa
+    fecha, ambos incluidos; sin fecha, con una fecha imposible o posterior, fuera. La regla que
+    envejece sale en la compilación siguiente;
+  - quitadas las opciones que no cambian el nombre que casa (`msg`, `reference`, `classtype`,
+    `sid`, `rev`, `gid`, `metadata`, `flow`, `fast_pattern`, `nocase`, `target`, `priority`), las
+    demás son exactamente una de estas dos secuencias, con `<buffer>` igual a `dns.query` o
+    `tls.sni` y `<n>` un nombre entre comillas sin `|`, `\`, `"` ni `;`:
+    `<buffer>; content:"<n>"; bsize:<longitud de n>;` ⇒ `<n>` como entrada **exacta**, o
+    `<buffer>; dotprefix; content:".<n>"; endswith;` ⇒ `<n>` como **sufijo** (nunca de una sola
+    etiqueta).
+
+  Cualquier otra regla (sin `bsize` o con otra longitud, `startswith`, `endswith` sin `dotprefix`,
+  dos `content`, contenido negado o en hexadecimal, `pcre`, otro buffer…) cuenta en `skipped`.
+- **hashes-text** (`kind` `hashes`; p. ej. los `.txt` de un zip): una línea aporta un SHA-256 solo
+  si, recortada, sin `- ` ni `* ` al principio y sin `,` al final, es exactamente un token de 64
+  hexadecimales (mayúsculas o minúsculas). Una línea que contiene `legit` (sin distinguir
+  mayúsculas) se descarta y cuenta en `skipped`, aunque tenga un hash; cualquier otra línea sin un
+  token así también cuenta.
+
+El formato `json-array` (ScamSniffer) **no existe**: ScamSniffer queda fuera de la V1 (§64.3), y una
+fuente con un formato que no está en esta lista se rechaza antes de descargarla
+(`scripts/fetch_sources.py`) y al compilar.
 
 ## KHS1: conjunto de hashes SHA-256 de malware
 
@@ -1242,14 +1291,14 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 |-------------|------------------------------------------------------------------------------------------|
 | `version`   | entero 1                                                                                 |
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
-| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
-| `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna»), `psl` (el texto de `public_suffix_list.dat`, que se convierte a KPS1: KPS1, «Conversión desde `public_suffix_list.dat`») |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes`, `hashes-csv` o `hashes-text`, y solo con ellos), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita el formato `hosts`, `domains` o `adblock` y que alguna fuente la nombre en `exclude` |
+| `format`    | `hosts`, `domains`, `adblock`, `echap-websites`, `suricata-et` (los cinco, de dominios; los dos últimos, «Reglas de las listas de origen»), `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna»), `hashes-text` («Reglas de las listas de origen»), `psl` (el texto de `public_suffix_list.dat`, que se convierte a KPS1: KPS1, «Conversión desde `public_suffix_list.dat`»). Cualquier otro (también `json-array`) es error 1, y `scripts/fetch_sources.py` no lo descarga |
 | `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
 | `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` y `korin lists build` rechazan cualquier otra) |
 | `attribution_url` | opcional: la página que `NOTICE` cita para la fuente, con la misma forma que `url`. **Obligatorio** si el host de `url` no es `github.com` ni `raw.githubusercontent.com` (lo comprueba `scripts/test_data_files.py`): `scripts/check_notice_covers.py` deriva el repositorio solo de una URL de GitHub y, si la fuente tiene `attribution_url`, busca esa en `NOTICE` y no la derivada. `korin lists build` solo comprueba su forma. **No** pasa al manifiesto |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
-| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes`, `hashes-csv` o `psl`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
+| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes del fichero en `hosts`, `domains` o `adblock` (no la propia, ni una de `echap-websites` o `suricata-et`, que no se restan, ni una de `hashes`, `hashes-csv`, `hashes-text` o `psl`). La fuente que la lleva puede ser de cualquier formato de dominios. Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
 | `max_skipped_ratio` | opcional: número de 0 a 0,95 (nunca 1) que sustituye a `--max-skipped-ratio` para esta fuente. Por encima de 0,5 exige `min_entries`; sin él `korin lists build` rechaza el fichero (1) y `scripts/test_data_files.py` también. Para fuentes que mezclan formatos por diseño, no para tapar un cambio de formato |
@@ -1263,7 +1312,7 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 | `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
 | `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`); los valores, en FP-6 |
 | `exclude_apps` | opcional, solo con `format: "hashes-csv"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`. Fichero ausente o sin nombres: error 2, salvo con `--hold <id>:exclude_unreadable` |
-| `max_entry_age_days` | entero positivo, solo en un formato con fecha por entrada (la entrada más antigua que esos días se quita); hoy ningún formato la tiene (el primero será `suricata-et`, Tarea 12), así que el campo es siempre error 1 |
+| `max_entry_age_days` | entero positivo, solo en un formato con fecha por entrada (la entrada más antigua que esos días se quita); ningún formato la lee (`suricata-et` tiene fecha por regla, pero su ventana es fija, 18 meses, Tarea 12), así que el campo es siempre error 1 |
 
 `hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es

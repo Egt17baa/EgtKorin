@@ -23,8 +23,11 @@ MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
 DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
 # korin-cli build.rs: the list kinds a source may publish (Task 11 added the caution kinds and psl).
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl"}
-HASH_FORMATS = {"hashes", "hashes-csv"}
-DOMAIN_FORMATS = {"hosts", "domains", "adblock"}
+HASH_FORMATS = {"hashes", "hashes-csv", "hashes-text"}
+# The domain formats a source can be subtracted in (kind "exclude", a name in `exclude`); echap-websites and
+# suricata-et (Plan 5c Task 12) are domain formats that are never subtracted.
+SUBTRACTED_FORMATS = {"hosts", "domains", "adblock"}
+DOMAIN_FORMATS = SUBTRACTED_FORMATS | {"echap-websites", "suricata-et"}
 FORMATS = DOMAIN_FORMATS | HASH_FORMATS | {"psl"}
 APPROVED = {
     "eset-malware-ioc",
@@ -122,7 +125,8 @@ def source_rule_error(s):
 def sources_shape_error(sources):
     """None if the kinds and formats of `sources` follow korin-cli build.rs, else the first rule broken: a known kind
     (or "exclude") and format; kind "psl" <-> format "psl"; kind "hashes" <-> a hash format; `exclude` only on a
-    domain source; at most one psl source."""
+    domain source, naming only hosts, domains or adblock sources; kind "exclude" only in those; at most one psl
+    source."""
     for s in sources:
         sid, kind, fmt = s.get("id"), s.get("kind"), s.get("format")
         if kind not in KINDS | {"exclude"} or fmt not in FORMATS:
@@ -131,10 +135,13 @@ def sources_shape_error(sources):
             return "source %s: kind \"psl\" requires format \"psl\" and vice versa" % sid
         if (kind == "hashes") != (fmt in HASH_FORMATS):
             return "source %s: kind \"hashes\" requires a hash format and vice versa" % sid
-        if kind == "exclude" and fmt not in DOMAIN_FORMATS:
-            return "source %s: kind \"exclude\" needs a domain format" % sid
+        if kind == "exclude" and fmt not in SUBTRACTED_FORMATS:
+            return "source %s: kind \"exclude\" needs format hosts, domains or adblock" % sid
         if s.get("exclude") and fmt not in DOMAIN_FORMATS:
             return "source %s: exclude only applies to domain sources" % sid
+        formats = {o.get("id"): o.get("format") for o in sources}
+        if any(formats.get(ex) not in SUBTRACTED_FORMATS for ex in s.get("exclude") or []):
+            return "source %s: exclude names a source that is not hosts, domains or adblock" % sid
     if sum(s.get("kind") == "psl" for s in sources) > 1:
         return "only one source may have kind \"psl\""
     return None
@@ -336,12 +343,18 @@ class SourcesJson(unittest.TestCase):
         def src(sid, kind, fmt, **extra):
             return dict({"id": sid, "kind": kind, "format": fmt}, **extra)
         ok = [src("a", "shorteners", "domains"), src("b", "hosting", "hosts"), src("c", "psl", "psl"),
-              src("d", "ads", "adblock", exclude=["b"]), src("e", "phishing", "domains")]
+              src("d", "ads", "adblock", exclude=["b"]), src("e", "phishing", "domains"),
+              # Plan 5c Task 12: the new formats, in their kinds; a new domain format may subtract others.
+              src("f", "trackers", "echap-websites", exclude=["b"]), src("g", "phishing", "suricata-et"),
+              src("h", "hashes", "hashes-text")]
         self.assertIsNone(sources_shape_error(ok))
         self.assertIsNone(sources_shape_error(self.doc["sources"]))
         for bad in ([src("a", "psl", "domains")], [src("a", "ads", "psl")], [src("a", "shorteners", "hashes")],
                     [src("a", "psl", "psl", exclude=["b"]), src("b", "ads", "domains")],
-                    [src("a", "psl", "psl"), src("b", "psl", "psl")], [src("a", "short", "domains")]):
+                    [src("a", "psl", "psl"), src("b", "psl", "psl")], [src("a", "short", "domains")],
+                    [src("a", "ads", "hashes-text")], [src("a", "hashes", "suricata-et")],
+                    [src("a", "exclude", "echap-websites")], [src("a", "ads", "json-array")],
+                    [src("a", "ads", "domains", exclude=["b"]), src("b", "phishing", "suricata-et")]):
             self.assertIsNotNone(sources_shape_error(bad), bad)
 
     def test_skip_bounds(self):

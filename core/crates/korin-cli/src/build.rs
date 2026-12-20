@@ -25,6 +25,10 @@ use std::path::{Path, PathBuf};
 // fuzz target, which includes this file as it is, gets it too.
 #[path = "fp.rs"]
 pub mod fp;
+// The readers of the formats `korin-core` has no parser for (plan 5c Task 12), by path for the
+// same reason.
+#[path = "formats.rs"]
+pub mod formats;
 
 /// Name, licence and URL prefix of `EgtKorin`'s own lists (`<own>/<kind>.txt`).
 const OWN_NAME: &str = "EgtKorin";
@@ -653,9 +657,16 @@ enum Role {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceFormat {
     Domains(ListFormat),
+    /// The `websites` items of Echap's `ioc.yaml` ([`formats::parse_echap_websites`]).
+    EchapWebsites,
+    /// The ET-authored, recent, exact-name rules of a Suricata ruleset
+    /// ([`formats::parse_suricata_et`]).
+    SuricataEt,
     Hashes,
     /// One named CSV column of SHA-256 hashes (`column` in `sources.json`).
     HashesCsv,
+    /// Lines that are one SHA-256 token each ([`formats::parse_hashes_text`]).
+    HashesText,
     /// `public_suffix_list.dat`, built into KPS1 (kind `psl` only).
     Psl,
 }
@@ -663,12 +674,42 @@ enum SourceFormat {
 impl SourceFormat {
     /// True for the formats of the `hashes` kind.
     fn is_hashes(self) -> bool {
-        matches!(self, SourceFormat::Hashes | SourceFormat::HashesCsv)
+        matches!(
+            self,
+            SourceFormat::Hashes | SourceFormat::HashesCsv | SourceFormat::HashesText
+        )
     }
 
-    /// True for the formats of a domain list (`hosts`, `domains`, `adblock`).
+    /// True for the formats of a domain list (`hosts`, `domains`, `adblock`, `echap-websites`,
+    /// `suricata-et`).
     fn is_domains(self) -> bool {
-        matches!(self, SourceFormat::Domains(_))
+        matches!(
+            self,
+            SourceFormat::Domains(_) | SourceFormat::EchapWebsites | SourceFormat::SuricataEt
+        )
+    }
+
+    /// The list format of a source that can be subtracted from another (`hosts`, `domains`,
+    /// `adblock`): the only ones a kind `exclude` source, or a name in `exclude`, may have.
+    fn list_format(self) -> Option<ListFormat> {
+        match self {
+            SourceFormat::Domains(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The source's domain entries, read by its format (`None` for a hash or psl format).
+    /// `today` is the build date, `YYYY-MM-DD` (the window of `suricata-et`).
+    fn read_domains(self, text: &str, today: &str) -> Option<korin_core::lists::ParseReport> {
+        match self {
+            SourceFormat::Domains(f) => Some(parse_list(text, f)),
+            SourceFormat::EchapWebsites => Some(formats::parse_echap_websites(text)),
+            SourceFormat::SuricataEt => Some(formats::parse_suricata_et(text, today)),
+            SourceFormat::Hashes
+            | SourceFormat::HashesCsv
+            | SourceFormat::HashesText
+            | SourceFormat::Psl => None,
+        }
     }
 }
 
@@ -893,14 +934,17 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "hosts" => SourceFormat::Domains(ListFormat::Hosts),
         "domains" => SourceFormat::Domains(ListFormat::Domains),
         "adblock" => SourceFormat::Domains(ListFormat::Adblock),
+        "echap-websites" => SourceFormat::EchapWebsites,
+        "suricata-et" => SourceFormat::SuricataEt,
         "hashes" => SourceFormat::Hashes,
         "hashes-csv" => SourceFormat::HashesCsv,
+        "hashes-text" => SourceFormat::HashesText,
         "psl" => SourceFormat::Psl,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
     if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
         return Err(format!(
-            "{what}: kind \"hashes\" requires format \"hashes\" or \"hashes-csv\" and vice versa"
+            "{what}: kind \"hashes\" requires format \"hashes\", \"hashes-csv\" or \"hashes-text\" and vice versa"
         ));
     }
     if (role == Role::Publish(ListKind::Psl)) != (format == SourceFormat::Psl) {
@@ -908,7 +952,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "{what}: kind \"psl\" requires format \"psl\" and vice versa"
         ));
     }
-    if role == Role::Exclude && !format.is_domains() {
+    if role == Role::Exclude && format.list_format().is_none() {
         return Err(format!(
             "{what}: kind \"exclude\" needs a domain format (hosts, domains or adblock)"
         ));
@@ -1177,7 +1221,8 @@ fn parse_exclude_apps(
 /// §64.3, §64.6, §66.3.4; amendment 70). The first three are required for a danger kind
 /// (`phishing`, `malware`) and refused for any other kind; `heuristic` never enters a DNS kind;
 /// a `one-by-one` basis is a configuration error (amendment 70). `max_entry_age_days` needs a
-/// format with a date per entry, and none of today's formats has one.
+/// format that ages its entries by that field, and none does: `suricata-et` has a date per rule,
+/// but its window is fixed (18 months, plan 5c Task 12).
 fn parse_trust(
     obj: &Map<String, Value>,
     role: Role,
@@ -1186,8 +1231,8 @@ fn parse_trust(
 ) -> Result<Option<Trust>, String> {
     if obj.contains_key("max_entry_age_days") {
         return Err(format!(
-            "{what}: max_entry_age_days needs a format with a date per entry (hosts, domains, adblock, hashes, \
-             hashes-csv and psl have none)"
+            "{what}: max_entry_age_days needs a format with a date per entry (none reads it; suricata-et \
+             keeps its own fixed 18-month window)"
         ));
     }
     let danger = matches!(role, Role::Publish(k) if is_danger(k));
@@ -1329,8 +1374,15 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
                         s.id
                     ));
                 }
-                Some(o) if !o.format.is_domains() => {
-                    let what = if o.format.is_hashes() { "hash" } else { "psl" };
+                Some(o) if o.format.list_format().is_none() => {
+                    let what = if o.format.is_hashes() {
+                        "hash"
+                    } else if o.format.is_domains() {
+                        // Only hosts, domains and adblock are subtracted (`parse_exclusion`).
+                        "echap-websites or suricata-et"
+                    } else {
+                        "psl"
+                    };
                     return Err(format!(
                         "source {:?}: exclude names {what} source {ex:?}",
                         s.id
@@ -1627,6 +1679,7 @@ fn collect_inputs(
     own_caution: &[OwnFile],
     bounds: SourceBounds,
     held: &BTreeMap<String, &'static str>,
+    today: &str,
 ) -> Result<Collected, BuildError> {
     let mut excluded_apps = BTreeMap::new();
     // Domains of every source named in some `exclude`, read once.
@@ -1655,8 +1708,8 @@ fn collect_inputs(
         // A downloaded source with no valid entry is broken upstream (format
         // change, error page, truncation): never publish without it silently.
         let (valid, skipped) = match s.format {
-            SourceFormat::Domains(f) => {
-                let r = parse_list(&text, f);
+            SourceFormat::Domains(_) | SourceFormat::EchapWebsites | SourceFormat::SuricataEt => {
+                let r = s.format.read_domains(&text, today).unwrap_or_default();
                 acc.skipped += r.skipped;
                 let n = r.domains.len();
                 let mut domains = r.domains;
@@ -1680,7 +1733,7 @@ fn collect_inputs(
                 acc.foreign.push((s.id.clone(), domains));
                 (n, r.skipped)
             }
-            SourceFormat::Hashes | SourceFormat::HashesCsv => {
+            SourceFormat::Hashes | SourceFormat::HashesCsv | SourceFormat::HashesText => {
                 let (h, skipped) = match (&s.column, &s.exclude_apps) {
                     (Some(column), Some(apps)) => {
                         let names = read_exclude_apps(&s.id, apps, downloads)?;
@@ -1697,6 +1750,9 @@ fn collect_inputs(
                     (Some(column), None) => parse_hash_csv_column(&text, column).map_err(|e| {
                         BuildError::Safety(format!("source {}: {e} (column {column:?})", s.id))
                     })?,
+                    (None, _) if s.format == SourceFormat::HashesText => {
+                        formats::parse_hashes_text(&text)
+                    }
                     (None, _) => parse_hash_lines(&text),
                 };
                 // The empty-file SHA-256 is never an entry (7c review m5): a source whose only
@@ -2831,6 +2887,15 @@ pub fn fuzz_parsers(data: &[u8]) {
                 s.id
             );
             assert!(s.exclude.is_empty() || s.format.is_domains(), "{}", s.id);
+            // Only hosts, domains and adblock are subtracted (plan 5c Task 12).
+            assert!(s.role != Role::Exclude || s.format.list_format().is_some());
+            for ex in &s.exclude {
+                assert!(
+                    file.sources
+                        .iter()
+                        .any(|o| &o.id == ex && o.format.list_format().is_some())
+                );
+            }
         }
         assert!(
             file.sources
@@ -2854,6 +2919,21 @@ pub fn fuzz_parsers(data: &[u8]) {
             );
         }
     }
+    // The readers of plan 5c Task 12: never a one-label suffix, never more entries than lines.
+    let lines = text.lines().count();
+    for r in [
+        formats::parse_echap_websites(text),
+        formats::parse_suricata_et(text, "2026-12-20"),
+    ] {
+        assert!(r.domains.len() + r.skipped <= lines);
+        assert!(
+            r.domains
+                .iter()
+                .all(|(n, k)| *k != MatchKind::Suffix || n.contains('.'))
+        );
+    }
+    let (hashes, skipped) = formats::parse_hashes_text(text);
+    assert!(hashes.len() + skipped <= lines);
     if let Ok(prev) = parse_previous_sources(text) {
         let lines = text.lines().filter(|l| l.starts_with("source ")).count();
         assert_eq!(prev.len(), lines);
@@ -3257,6 +3337,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         &a.own_caution,
         a.bounds,
         &a.holds,
+        a.generated_at.get(..10).unwrap_or_default(),
     )?;
     if let Some(prev) = &previous_build {
         if prev.sources.is_empty() {
@@ -3526,8 +3607,65 @@ mod tests {
         );
     }
 
+    /// Plan 5c Task 12: the new formats are read and fit only their kinds; a source in
+    /// `echap-websites` or `suricata-et` is never subtracted from another (only hosts, domains and
+    /// adblock are), and `json-array` (ScamSniffer, out of the V1) has no reader.
+    #[test]
+    fn new_source_formats_fit_their_kinds() {
+        let src = |id: &str, kind: &str, format: &str, extra: &str| {
+            format!(
+                r#"{{"id":"{id}","kind":"{kind}","format":"{format}","url":"https://lists.example/{id}","archive":null,"auth":null,"max_bytes":1024,"name":"N","license":"MIT","legal":"docs/legal/fuentes-de-datos.md#{id}"{extra}}}"#
+            )
+        };
+        let file = |list: &[String]| format!(r#"{{"version":1,"sources":[{}]}}"#, list.join(","));
+        let ok = file(&[
+            src("w", "trackers", "echap-websites", r#","exclude":["d"]"#),
+            src("e", "ads", "suricata-et", ""),
+            src("h", "hashes", "hashes-text", ""),
+            src("d", "exclude", "domains", ""),
+        ]);
+        let parsed = parse_sources(ok.as_bytes()).unwrap();
+        let formats: Vec<SourceFormat> = parsed.sources.iter().map(|s| s.format).collect();
+        assert_eq!(
+            formats[..3],
+            [
+                SourceFormat::EchapWebsites,
+                SourceFormat::SuricataEt,
+                SourceFormat::HashesText
+            ]
+        );
+        fuzz_parsers(ok.as_bytes());
+        for (bad, why) in [
+            (file(&[src("h", "ads", "hashes-text", "")]), "hashes"),
+            (file(&[src("w", "hashes", "echap-websites", "")]), "hashes"),
+            (file(&[src("e", "psl", "suricata-et", "")]), "psl"),
+            (file(&[src("e", "exclude", "suricata-et", "")]), "exclude"),
+            (
+                file(&[
+                    src("a", "ads", "domains", r#","exclude":["e"]"#),
+                    src("e", "ads", "suricata-et", ""),
+                ]),
+                "echap-websites or suricata-et",
+            ),
+            (
+                file(&[
+                    src("a", "ads", "domains", r#","exclude":["w"]"#),
+                    src("w", "trackers", "echap-websites", ""),
+                ]),
+                "echap-websites or suricata-et",
+            ),
+            (
+                file(&[src("j", "phishing", "json-array", "")]),
+                "unknown format",
+            ),
+        ] {
+            let err = parse_sources(bad.as_bytes()).unwrap_err();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
+    }
+
     /// The committed seeds of the `build_sources` fuzz target parse, the caution kinds and the
-    /// `psl` format among them (plan 5c Task 11).
+    /// `psl` format among them (plan 5c Task 11), and the formats of Task 12.
     #[test]
     fn fuzz_seeds_parse() {
         let dir = concat!(
@@ -3535,12 +3673,22 @@ mod tests {
             "/../../fuzz/seeds/build_sources"
         );
         let mut kinds = HashSet::new();
+        let mut formats = Vec::new();
         for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
             let path = entry.expect("entry").path();
             let bytes = std::fs::read(&path).expect("read");
             let file = parse_sources(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             fuzz_parsers(&bytes);
             kinds.extend(file.sources.iter().map(|s| s.role));
+            formats.extend(file.sources.iter().map(|s| s.format));
+        }
+        // And the formats of plan 5c Task 12.
+        for format in [
+            SourceFormat::EchapWebsites,
+            SourceFormat::SuricataEt,
+            SourceFormat::HashesText,
+        ] {
+            assert!(formats.contains(&format), "no seed with {format:?}");
         }
         for kind in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
             assert!(
