@@ -74,6 +74,41 @@ class LegalTextsTest {
     }
 
     @Test
+    fun `list_licences_are_only_the_licences_the_project_can_produce - anything else is unverified`() {
+        val src = """{"name": "source-k-cccccccccccccccc.tar.gz", "sha256": "${"0".repeat(64)}"}"""
+
+        fun doc(
+            kind: String,
+            license: String,
+            source: String,
+        ) = """{"format": 1, "lists": {"$kind": {"file": "x", "license": "$license", "source": $source}}}"""
+        assertEquals(listOf(ListLicence("psl", "MPL-2.0", true)), parseListLicences(doc("psl", "MPL-2.0", src)))
+        assertEquals(
+            listOf(ListLicence("ads", "CC-BY-SA-4.0", true)),
+            parseListLicences(doc("ads", "CC-BY-SA-4.0", src)),
+        )
+        for (bad in listOf(
+            doc("ads", "MIT", "null"),
+            doc("ads", "GPL-3.0-or-later", src),
+            doc("ads", "CC-BY-SA-3.0", src),
+            doc("ads", "GPL-3.0-only", "null"),
+            doc("ads", "Apache-2.0", src),
+            doc("ads", "MPL-2.0", src),
+            doc("psl", "Apache-2.0", "null"),
+        )) {
+            assertEquals(bad, null, parseListLicences(bad))
+        }
+    }
+
+    @Test
+    fun `release_url_names_the_release_of_this_version_only_for_a_release`() {
+        assertEquals("https://github.com/Egt17baa/EgtKorin/releases/tag/v1.2.3", releaseUrl("1.2.3"))
+        for (other in listOf("0.0.0-dev", "", "1.2", "1.2.3-rc1", "0.0.0-prueba.0123456789ab")) {
+            assertEquals(other, null, releaseUrl(other))
+        }
+    }
+
+    @Test
     fun `source_url_names_the_tag_the_commit_or_the_repository`() {
         assertEquals("https://github.com/Egt17baa/EgtKorin/tree/v1.2.3", sourceUrl("1.2.3"))
         assertEquals(

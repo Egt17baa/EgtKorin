@@ -63,10 +63,17 @@ fun sourceUrl(versionName: String): String =
         }
     }
 
+/**
+ * The release of this version, which attaches the source asset of each copyleft list bundled in its APK (fuentes de
+ * datos §10.8, I-4): only for a release `X.Y.Z`; other builds are not published as a release.
+ */
+fun releaseUrl(versionName: String): String? =
+    if (releaseVersion.matches(versionName)) "$SOURCE_REPOSITORY/releases/tag/v$versionName" else null
+
 /** The asset next to the lists snapshot that names the licence of each bundled list (Gradle `fetchListsSnapshot`). */
 const val LIST_LICENCES_ASSET = "list-licences.json"
 
-/** The output licence of one bundled list, and whether its source is attached to the lists release (copyleft). */
+/** The output licence of one bundled list, and whether its source is attached to this version's release. */
 data class ListLicence(
     val kind: String,
     val license: String,
@@ -74,11 +81,25 @@ data class ListLicence(
 )
 
 private val listKind = Regex("[a-z]{1,16}")
-private val spdx = Regex("[A-Za-z0-9.+-]{1,64}")
 
 /**
- * The lists of `list-licences.json` (scripts/publish_lists.py; legal information, not a security result), sorted by
- * kind, or null when it is not that document: then the screen points to the release rather than guess.
+ * The output licences scripts/publish_lists.py can produce (output_licence, table of §5), each with whether it is
+ * copyleft (then its source is attached). MPL-2.0 is only the psl list.
+ */
+private val producibleLicences =
+    mapOf("Apache-2.0" to false, "GPL-3.0-only" to true, "CC-BY-SA-4.0" to true, "MPL-2.0" to true)
+private const val PSL_KIND = "psl"
+
+private fun producible(
+    kind: String,
+    license: String,
+    hasSource: Boolean,
+): Boolean = producibleLicences[license] == hasSource && (license == "MPL-2.0") == (kind == PSL_KIND)
+
+/**
+ * The lists of `list-licences.json` (scripts/publish_lists.py; legal information, not a security result; the build
+ * checked it against the signed manifest), sorted by kind, or null when it is not that document or names a licence
+ * the project cannot produce: then the screen says it cannot verify the licence rather than guess.
  */
 fun parseListLicences(text: String): List<ListLicence>? =
     try {
@@ -97,8 +118,8 @@ private fun listLicences(doc: Any?): List<ListLicence> {
             val license = fields?.get("license") as? String
             val source = fields?.get("source")
             val valid =
-                kind is String && listKind.matches(kind) && license != null && spdx.matches(license) &&
-                    (source == null || source is Map<*, *>)
+                kind is String && listKind.matches(kind) && license != null &&
+                    (source == null || source is Map<*, *>) && producible(kind, license, source != null)
             if (!valid) throw JsonException("list")
             ListLicence(kind as String, license!!, source != null)
         }.sortedBy { it.kind }

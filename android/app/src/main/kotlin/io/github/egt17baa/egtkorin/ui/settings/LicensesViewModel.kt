@@ -30,8 +30,10 @@ data class LicensesState(
     /** The app's versionName, and where the source code of this build is ([sourceUrl]). */
     val version: String = "",
     val sourceUrl: String = SOURCE_REPOSITORY,
-    /** The licence of each bundled list ([LIST_LICENCES_ASSET]); null when the APK has none or it is unreadable. */
+    /** The licence of each bundled list ([LIST_LICENCES_ASSET]); null when the APK has none or it is unverified. */
     val listLicences: List<ListLicence>? = null,
+    /** The release of this version ([releaseUrl]), which attaches the sources of its copyleft lists; null if none. */
+    val releaseUrl: String? = null,
 )
 
 /**
@@ -48,7 +50,10 @@ class LicensesViewModel(
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> fail(e) })
-    private val mutableState = MutableStateFlow(LicensesState(version = version, sourceUrl = sourceUrl(version)))
+    private val mutableState =
+        MutableStateFlow(
+            LicensesState(version = version, sourceUrl = sourceUrl(version), releaseUrl = releaseUrl(version)),
+        )
     val state: StateFlow<LicensesState> = mutableState.asStateFlow()
 
     init {

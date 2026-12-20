@@ -77,6 +77,7 @@ class LicensesViewModelTest {
         assertEquals(listOf("LICENSES/Apache-2.0.txt unreadable"), logged)
         assertEquals("1.2.3", state.version)
         assertEquals("https://github.com/Egt17baa/EgtKorin/tree/v1.2.3", state.sourceUrl)
+        assertEquals("https://github.com/Egt17baa/EgtKorin/releases/tag/v1.2.3", state.releaseUrl)
         vm.close()
     }
 

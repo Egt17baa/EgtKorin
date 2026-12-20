@@ -66,7 +66,7 @@ fun LicensesScreen(
         }
         documents[LegalDocumentKind.GPL]?.let { document(it, LegalDocumentKind.GPL.name in open, text, toggle) }
         rest.forEach { section(it, text) }
-        if (!state.loading) item { ListLicencesCard(state.listLicences, text) }
+        if (!state.loading) item { ListLicencesCard(state.listLicences, state.releaseUrl, text) }
         LegalDocumentKind.entries.filter { it != LegalDocumentKind.GPL }.forEach { kind ->
             documents[kind]?.let { document(it, kind.name in open, text, toggle) }
         }
@@ -74,22 +74,29 @@ fun LicensesScreen(
 }
 
 /**
- * The licence of each list bundled in the APK, from list-licences.json; without it, where to look (never a guess: it
- * is legal information, not a security result).
+ * The licence of each list bundled in the APK, from list-licences.json, and where the source of a copyleft one is:
+ * the release of this version (fuentes de datos §10.8, I-4). Without a verified file it says so and where to look
+ * (never a guess: it is legal information, not a security result).
  */
 @Composable
 private fun ListLicencesCard(
     licences: List<ListLicence>?,
+    releaseUrl: String?,
     text: Color,
 ) {
     val lines =
-        licences?.map {
-            stringResource(
-                if (it.hasSource) R.string.licenses_list_with_source else R.string.licenses_list,
-                it.kind,
-                it.license,
-            )
-        }
+        licences
+            ?.map {
+                stringResource(
+                    if (it.hasSource) R.string.licenses_list_with_source else R.string.licenses_list,
+                    listKindName(it.kind),
+                    it.license,
+                )
+            } ?: listOf(stringResource(R.string.licenses_lists_unverified))
+    val release =
+        releaseUrl
+            ?.takeIf { licences == null || licences.any { it.hasSource } }
+            ?.let { stringResource(R.string.licenses_lists_release, it) }
     GlassCard {
         Text(
             stringResource(R.string.licenses_lists_title),
@@ -99,13 +106,28 @@ private fun ListLicencesCard(
         )
         SelectionContainer {
             Text(
-                lines?.joinToString("\n") ?: stringResource(R.string.licenses_lists_see_release),
+                (lines + listOfNotNull(release)).joinToString("\n"),
                 color = text,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
 }
+
+/** The name of a list kind in the interface; a kind this version does not know keeps its own name. */
+@Composable
+private fun listKindName(kind: String): String =
+    when (kind) {
+        "ads" -> stringResource(R.string.licenses_kind_ads)
+        "trackers" -> stringResource(R.string.licenses_kind_trackers)
+        "phishing" -> stringResource(R.string.licenses_kind_phishing)
+        "malware" -> stringResource(R.string.licenses_kind_malware)
+        "hashes" -> stringResource(R.string.licenses_kind_hashes)
+        "shorteners" -> stringResource(R.string.licenses_kind_shorteners)
+        "hosting" -> stringResource(R.string.licenses_kind_hosting)
+        "psl" -> stringResource(R.string.licenses_kind_psl)
+        else -> kind
+    }
 
 /** A section as one card, or (a long one, like the GPL) as consecutive cards of whole paragraphs, the title first. */
 private fun LazyListScope.section(

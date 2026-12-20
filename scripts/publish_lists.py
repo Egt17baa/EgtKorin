@@ -11,9 +11,10 @@ repository's NOTICE) is attached as NOTICE.txt, and list-licences.json (the outp
 source asset; information, not signed) is written from the manifest.
 Before any write, --expect-live (the sha256 of the live manifest.json the build saw, or none) must still
 match the release, or this run's own manifest must be live; otherwise «stale run» (decisions-7 §21).
-Order: (1) create the release if missing (or refresh its notes), (2) upload new list files and source assets,
-then NOTICE.txt and list-licences.json if they changed, (3) replace build.out, then the signature, then the manifest,
-each upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
+Order: (1) create the release if missing, (2) upload new list files and source assets (a published source asset
+with the same contents but for BUILD.json is kept), then NOTICE.txt if it changed, (3) replace build.out, then the
+signature, then the manifest, each upload right after its delete; then list-licences.json if it changed and the
+release notes if they changed (they describe the new lists, so never before their manifest), (4) delete list files referenced by neither the new manifest nor the
 previous one given as --previous-manifest (the manifest korin verified in this run), and the source assets of the
 list files that go; without it, nothing is deleted. Reads GITHUB_TOKEN from the environment; the token is never
 printed.
@@ -64,6 +65,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 # list file goes (step 4). Also the only source names step 4 may delete.
 SOURCE_RE = re.compile(r"^source-([a-z]{1,16})-([0-9a-f]{16})\.tar\.gz$")
 LIST_LICENCES = "list-licences.json"
+KORIN_VERSION_RE = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,99}$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 
 
 CC_BY_SENTENCE = ("Lists are modified versions of the listed sources (normalised, deduplicated, filtered and "
@@ -309,6 +312,16 @@ def check_bundle(kind, data):
         raise PublishError("source-%s: the source asset is not a readable tar.gz" % kind)
     if not {"entries-%s.txt" % kind, BUILD_JSON} <= names:
         raise PublishError("source-%s: the source asset lacks entries-%s.txt or %s" % (kind, kind, BUILD_JSON))
+
+
+def bundle_contents(data):
+    """{member name: bytes} of a source asset without BUILD.json (whose dates and commit change on every build), or
+    None if it is not a readable tar.gz: two bundles with the same contents are the same source of the same list."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            return {m.name: tf.extractfile(m).read() for m in tf.getmembers() if m.isfile() and m.name != BUILD_JSON}
+    except (tarfile.TarError, OSError, EOFError, zlib_error()):
+        return None
 
 
 def zlib_error():
@@ -775,7 +788,6 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     body = release_notes(repo, doc)
     rows = list_rows(doc)
     bundles = load_sources_assets(directory, rows)
-    licences_json = list_licences_json(rows, bundles)
     new_names = set(files)
     verb = "would " if dry_run else ""
     if api is not None and (expect_live is None or not EXPECT_RE.match(expect_live)):
@@ -784,16 +796,15 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     if api is not None:  # no API: a dry run without a token, which reads and writes nothing
         live_assets = api.list_assets(release.get("id")) if release and release.get("id") is not None else []
         check_live(api, live_assets, expect_live, manifest)
+    notes_stale = release is not None and release.get("body") != body  # a new release is created with them
     if release is None:
         out("%screate release %s (prerelease)" % (verb, TAG))
         if dry_run:
             release = {"id": None}
         else:
             release = api.create_release(TAG, body)
-    elif release.get("body") != body:
-        out("%supdate release notes" % verb)
-        if not dry_run:
-            api.update_release_body(release.get("id"), body)
+    # The notes and list-licences.json describe the new lists: they change only after the new manifest (step 3), so
+    # an interruption before it leaves them describing the live one (review 13 m-1).
     rid = release.get("id")
     assets = api.list_assets(rid) if api and rid is not None else []
     by_name = {}
@@ -829,13 +840,33 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             if not dry_run:
                 api.delete_asset(a["id"])
 
+    def same_source(a, data):
+        """A published source asset with the same contents as `data` but for BUILD.json (review 13 m-2): its bytes,
+        kept so that the name never changes its bytes while the list does not change; else None."""
+        if a.get("state") != "uploaded":
+            return None
+        try:
+            published = api.download_asset(a["id"])
+        except PublishError:
+            raise PublishError("%s: cannot check the published asset; nothing of it deleted" % a.get("name"))
+        new = bundle_contents(data)
+        return published if new is not None and bundle_contents(published) == new else None
+
     # Step 2: list files carry their hash, never overwritten; then the source asset of each copyleft list.
     for name, data in sorted(files.items()) + sorted(bundles.items()):
         if any(intact(a, data) for a in by_name.get(name, [])):
             out("keep %s (already published)" % name)
+            continue
+        kept = None
+        if name in bundles and api is not None and len(by_name.get(name, [])) == 1:
+            kept = same_source(by_name[name][0], data)
+        if kept is not None:
+            out("keep %s (same source, published by an earlier build)" % name)
+            bundles[name] = kept
         else:
             delete(name)  # a partial or wrong-size leftover with the same name (or an older build's source asset)
             upload(name, data)
+    licences_json = list_licences_json(rows, bundles)
     # NOTICE.txt: replaced only when its bytes differ (attribution for release-only downloaders).
     old_notice = by_name.get(NOTICE_ASSET, [])
     if len(old_notice) == 1 and intact(old_notice[0], notice):
@@ -843,13 +874,6 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     else:
         delete(NOTICE_ASSET)
         upload(NOTICE_ASSET, notice)
-    # list-licences.json: the same way (legal information for the app's snapshot and for readers; not signed).
-    old_licences = by_name.get(LIST_LICENCES, [])
-    if len(old_licences) == 1 and intact(old_licences[0], licences_json):
-        out("keep %s (unchanged)" % LIST_LICENCES)
-    else:
-        delete(LIST_LICENCES)
-        upload(LIST_LICENCES, licences_json)
     # Step 3, signature first. Each upload follows its delete with no other call in between, so
     # the window in which an interruption leaves the release without a matching pair stays as
     # short as possible; lists.yml refuses to publish from such a state unless run by hand
@@ -859,6 +883,18 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
+    # Right after the manifest: list-licences.json (legal information for the app's snapshot and for readers; not
+    # signed: fetch_snapshot.py checks it against the manifest), replaced only when its bytes differ, then the notes.
+    old_licences = by_name.get(LIST_LICENCES, [])
+    if len(old_licences) == 1 and intact(old_licences[0], licences_json):
+        out("keep %s (unchanged)" % LIST_LICENCES)
+    else:
+        delete(LIST_LICENCES)
+        upload(LIST_LICENCES, licences_json)
+    if notes_stale:
+        out("%supdate release notes" % verb)
+        if not dry_run:
+            api.update_release_body(rid, body)
     # Step 4: only list files neither manifest references, and the source assets of those list files; anything else
     # is left alone.
     for name in stale_files(by_name, new_names, prev) + stale_sources(by_name, new_names, prev):
@@ -878,6 +914,11 @@ def sources_main(argv):
     ap.add_argument("--korin-version", required=True)
     ap.add_argument("--commit", required=True)
     args = ap.parse_args(argv)
+    # BUILD.json names them as part of the source (I-4 (3)): an empty `$("$KORIN" --version)` or a short commit is a
+    # failed step, not a value (review 13 m-3). The repository is SHA-256, so 64 hex; 40 for SHA-1.
+    if not KORIN_VERSION_RE.match(args.korin_version) or not COMMIT_RE.match(args.commit):
+        print("error: --korin-version must be a printable version and --commit a full commit id", file=sys.stderr)
+        return 1
     try:
         names = make_sources(args.dir, args.downloads, args.sources, args.own, args.korin_version, args.commit)
     except PublishError as e:

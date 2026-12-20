@@ -197,8 +197,9 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops(), [
             ("create_release", "lists-current"),
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
-            ("upload", "NOTICE.txt"), ("upload", "list-licences.json"),
-            ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json")])
+            ("upload", "NOTICE.txt"),
+            ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json"),
+            ("upload", "list-licences.json")])
 
     def test_release_is_prerelease_not_latest(self):
         seen = {}
@@ -256,10 +257,10 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(api, *self.previous(manifest_for(old)))[0], 0)
         self.assertEqual(api.ops(), [
             ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
-            ("upload", "list-licences.json"),
             ("upload", "build.out"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
+            ("upload", "list-licences.json"),
             ("delete", "trackers-2222222222222222.kfl")])
         self.assertIn("ads-1111111111111111.kfl", api.store)
         self.assertNotIn("trackers-2222222222222222.kfl", api.store)
@@ -479,7 +480,7 @@ class PublishTests(unittest.TestCase):
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
         self.assertEqual(self.go(api)[0], 0)
-        self.assertEqual(api.ops()[-1], ("upload", "manifest.json"))
+        self.assertEqual(api.ops()[-2:], [("upload", "manifest.json"), ("upload", "list-licences.json")])
 
     def test_upload_422_without_matching_asset_fails(self):
         class A(FakeApi):
@@ -640,7 +641,7 @@ class PublishTests(unittest.TestCase):
     def test_stale_release_body_is_updated(self):
         api = FakeApi(body="Signed EgtKorin lists (automatic). Not an app release.")
         self.assertEqual(self.go(api)[0], 0)
-        self.assertEqual(api.ops()[0], ("update_release", 5))
+        self.assertEqual(api.ops()[-1], ("update_release", 5))  # after the manifest (review 13 m-1)
         self.assertEqual(api.body, pl.release_notes("o/r", json.loads((self.dir / "manifest.json").read_bytes())))
         api = FakeApi(body="old")
         code, out, _ = self.go(api, "--dry-run")
@@ -672,7 +673,7 @@ class PublishTests(unittest.TestCase):
         code, out, _ = run(argv, api=api, environ={})
         self.assertEqual(code, 0)
         self.assertIn("update release notes", out)
-        self.assertEqual(api.ops()[0], ("update_release", 5))
+        self.assertEqual(api.ops()[-1], ("update_release", 5))
         doc = json.loads((d / "manifest.json").read_bytes())
         self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE + "\n\nLicence of each list:\n"
                          "- hashes (hashes-aaaaaaaaaaaaaaaa.khs): Apache-2.0\n"
@@ -1086,10 +1087,21 @@ class MakeSourcesTests(unittest.TestCase):
                                                             "lists": entries}), encoding="utf-8")
         return {e["kind"]: e["file"] for e in entries}
 
-    def sources(self):
+    def sources(self, korin="korin 0.1.0", commit="c" * 40):
         return run(["sources", "--dir", str(self.out), "--downloads", str(self.dl), "--sources",
-                    str(self.root / "sources.json"), "--own", str(self.own), "--korin-version", "korin 0.1.0",
-                    "--commit", "c" * 40])
+                    str(self.root / "sources.json"), "--own", str(self.own), "--korin-version", korin,
+                    "--commit", commit])
+
+    def test_build_info_needs_a_korin_version_and_a_full_commit(self):
+        trackers = compile_list(self.root, "domains", "g.example\n")
+        self.build([("gpl-src", "trackers", "GPL-3.0-only", "g.example\n")], {"trackers": trackers})
+        for korin, commit in (("", "c" * 40), (" ", "c" * 40), ("korin 0.1.0", ""), ("korin 0.1.0", "c" * 39),
+                              ("korin 0.1.0", "C" * 40), ("korin 0.1.0", "c" * 41), ("korin\n0.1.0", "c" * 40)):
+            with self.subTest(korin=korin, commit=commit):
+                code, _, err = self.sources(korin, commit)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(sorted(self.out.glob("source-*")), [])
+        self.assertEqual(self.sources(commit="c" * 64)[0], 0)
 
     def test_copyleft_list_gets_source_bundle(self):
         trackers = compile_list(self.root, "domains", "g.example\nm.example\nown.example\n")
@@ -1238,13 +1250,49 @@ class PublishSourcesTests(unittest.TestCase):
                          "source": {"name": self.bundle_name, "sha256": sha(self.bundle)}},
         })
         ups = [n for op, n in api.ops() if op == "upload"]
-        self.assertLess(ups.index(pl.LIST_LICENCES), ups.index("manifest.sig"))
+        self.assertGreater(ups.index(pl.LIST_LICENCES), ups.index("manifest.json"))
         # Unchanged bytes are kept; the release notes name the same licences.
         api.calls.clear()
         self.assertEqual(self.go(api)[0], 0)
         self.assertNotIn(("upload", pl.LIST_LICENCES), api.ops())
         self.assertIn("- trackers (trackers-cccccccccccccccc.kfl): GPL-3.0-only; source attached as %s"
                       % self.bundle_name, api.body)
+
+    def test_notes_and_list_licences_follow_the_manifest(self):
+        api = FakeApi(body="old")
+        self.assertEqual(self.go(api)[0], 0)
+        ops = api.ops()
+        manifest_at = ops.index(("upload", "manifest.json"))
+        self.assertGreater(ops.index(("upload", pl.LIST_LICENCES)), manifest_at)
+        self.assertGreater(ops.index(("update_release", 5)), manifest_at)
+        # An interruption before the manifest leaves the old notes and the old list-licences.json in place.
+        api = FakeApi({pl.LIST_LICENCES: b"old licences"}, body="old", fail_upload="manifest.json")
+        self.assertEqual(self.go(api)[0], 1)
+        self.assertEqual(api.store[pl.LIST_LICENCES], b"old licences")
+        self.assertEqual(api.body, "old")
+
+    def test_published_source_bundle_with_the_same_contents_is_kept(self):
+        entries = Path(self.tmp.name) / "entries-trackers.txt"
+        entries.write_text("t.example\n", encoding="utf-8")
+        older = pl.source_bundle("trackers", [entries], {"kind": "trackers", "generated_at": "2026-12-01T00:00:00Z"})
+        self.assertNotEqual(older, self.bundle)
+        api = FakeApi({self.bundle_name: older}, body="old")
+        code, out, err = self.go(api)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(("upload", self.bundle_name), api.ops())
+        self.assertNotIn(("delete", self.bundle_name), api.ops())
+        self.assertEqual(api.store[self.bundle_name], older)
+        doc = json.loads(api.store[pl.LIST_LICENCES])
+        self.assertEqual(doc["lists"]["trackers"]["source"]["sha256"], sha(older))
+        self.assertIn("keep %s" % self.bundle_name, out)
+        # Different contents (another entries text) are replaced.
+        entries.write_text("other.example\n", encoding="utf-8")
+        other = pl.source_bundle("trackers", [entries], {"kind": "trackers"})
+        api = FakeApi({self.bundle_name: other}, body="old")
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual(api.store[self.bundle_name], self.bundle)
+        self.assertEqual(json.loads(api.store[pl.LIST_LICENCES])["lists"]["trackers"]["source"]["sha256"],
+                         sha(self.bundle))
 
     def test_stale_source_assets_are_removed(self):
         prev_files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "trackers-dddddddddddddddd.kfl": b"OLD"}
@@ -1357,8 +1405,8 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out + err)
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
-                         ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "list-licences.json", "build.out",
-                          "manifest.sig", "manifest.json"])
+                         ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig",
+                          "manifest.json", "list-licences.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

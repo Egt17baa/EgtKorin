@@ -286,16 +286,23 @@ class DownloadTests(Base):
         self.assertEqual(code, 1)
 
 
-def make_kinds_release(dest, lists, licences=None, bundles=None):
-    """A signed release whose lists have the kind of their name's prefix, plus list-licences.json (licences: the
-    parsed document, or None for none) and the source assets in `bundles` ({name: bytes})."""
+# Source licences per kind in the signed manifest: trackers has GPL data, so its output licence is GPL-3.0-only.
+KIND_LICENCES = {"trackers": ["GPL-3.0-only", "MIT"]}
+
+
+def make_kinds_release(dest, lists, licences=None, bundles=None, kind_licences=None):
+    """A signed release whose lists have the kind of their name's prefix (source licences from `kind_licences`,
+    default KIND_LICENCES, otherwise MIT), plus list-licences.json (licences: the parsed document, or None for none)
+    and the source assets in `bundles` ({name: bytes})."""
     dest.mkdir(parents=True, exist_ok=True)
     entries = []
     for name, data in lists.items():
         (dest / name).write_bytes(data)
-        entries.append({"id": name.split("-")[0], "kind": name.split("-")[0], "file": name,
-                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
-                        "sources": [{"name": "Test", "url": "https://example.org/x", "license": "MIT"}]})
+        kind = name.split("-")[0]
+        srcs = [{"name": "Test %d" % i, "url": "https://example.org/%d" % i, "license": lic}
+                for i, lic in enumerate((KIND_LICENCES if kind_licences is None else kind_licences).get(kind, ["MIT"]))]
+        entries.append({"id": kind, "kind": kind, "file": name,
+                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "sources": srcs})
     (dest / "manifest.json").write_text(json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z",
                                                     "lists": entries}, indent=2) + "\n")
     sign(dest / "manifest.json", dest / "manifest.sig")
@@ -365,8 +372,43 @@ class ListLicencesTests(Base):
         (self.rel / "list-licences.json").write_text('{"format": 1, "format": 1, "lists": {}}')
         self.assertEqual(self.run_from()[0], 1)
 
+    def test_list_licences_must_agree_with_the_licences_the_signed_manifest_implies(self):
+        wrong = licences_doc()
+        wrong["lists"]["trackers"] = {"file": "trackers-cccccccccccccccc.kfl", "license": "Apache-2.0", "source": None}
+        cc = licences_doc()
+        cc["lists"]["trackers"]["license"] = "CC-BY-SA-4.0"
+        missing = licences_doc()
+        del missing["lists"]["ads"]
+        extra = licences_doc()
+        extra["lists"]["phishing"] = {"file": "phishing-eeeeeeeeeeeeeeee.kfl", "license": "Apache-2.0", "source": None}
+        for name, doc in (("licence_that_does_not_match_the_manifest", wrong), ("other copyleft licence", cc),
+                          ("a_list_is_missing", missing), ("a list the manifest lacks", extra)):
+            with self.subTest(name):
+                make_kinds_release(self.rel, KLISTS, doc, {BUNDLE_NAME: BUNDLE})
+                code, err = self.run_from()
+                self.assertEqual(code, 1, err)
+                self.assertIn("list-licences.json", err)
+                self.assertNothingWritten()
+                self.assertFalse(self.legal.exists())
+
+    def test_list_licences_missing_with_a_copyleft_list_is_an_error(self):
+        make_kinds_release(self.rel, KLISTS, None, {BUNDLE_NAME: BUNDLE})
+        code, err = self.run_from()
+        self.assertEqual(code, 1, err)
+        self.assertIn("list-licences.json", err)
+        self.assertNothingWritten()
+        self.assertFalse(self.legal.exists())
+
+    def test_manifest_licences_outside_the_table_are_an_error(self):
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE},
+                           kind_licences={"trackers": ["GPL-2.0-only"]})
+        code, err = self.run_from()
+        self.assertEqual(code, 1, err)
+        self.assertNothingWritten()
+
     def test_without_list_licences_the_legal_dir_is_empty(self):
-        make_kinds_release(self.rel, KLISTS)
+        # Only when every list of the snapshot is permissive: nothing has to be attached.
+        make_kinds_release(self.rel, KLISTS, kind_licences={})
         code, err = self.run_from()
         self.assertEqual(code, 0, err)
         self.assertEqual(list(self.legal.iterdir()), [])
@@ -392,6 +434,12 @@ class ListLicencesTests(Base):
         self.assertEqual(code, 1)
         self.assertEqual((self.legal / BUNDLE_NAME).read_bytes(), BUNDLE)  # the previous output is kept
         del server.files["/lists-current/list-licences.json"]
+        code, err = self.cli("--base-url", base, "--legal-out", str(self.legal))
+        self.assertEqual(code, 1)  # a copyleft list and no list-licences.json
+        self.assertEqual((self.legal / BUNDLE_NAME).read_bytes(), BUNDLE)
+        permissive = self.root / "permissive"
+        make_kinds_release(permissive, KLISTS, kind_licences={})
+        server.files = {"/lists-current/" + p.name: p.read_bytes() for p in permissive.iterdir()}
         code, err = self.cli("--base-url", base, "--legal-out", str(self.legal))
         self.assertEqual(code, 0, err)
         self.assertEqual(list(self.legal.iterdir()), [])

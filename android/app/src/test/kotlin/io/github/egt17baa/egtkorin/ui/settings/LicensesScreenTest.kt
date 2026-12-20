@@ -22,6 +22,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 
+private const val RELEASE = "https://github.com/Egt17baa/EgtKorin/releases/tag/v1.2.3"
+private const val SOURCE = "(su fuente se adjunta a la publicación de esta versión de EgtKorin)"
+private const val UNVERIFIED =
+    "No se puede verificar la licencia de las listas incluidas. Consulta la publicación de esta versión de EgtKorin."
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
 class LicensesScreenTest {
@@ -96,6 +101,7 @@ class LicensesScreenTest {
         val state =
             LicensesState(
                 loading = false,
+                releaseUrl = RELEASE,
                 listLicences =
                     listOf(
                         ListLicence("ads", "Apache-2.0", hasSource = false),
@@ -104,16 +110,26 @@ class LicensesScreenTest {
             )
         rule.setContent { AuroraTheme { LicensesScreen(state) } }
         shown("Licencias de las listas incluidas").assertExists()
-        shown("Lista ads: Apache-2.0\nLista trackers: GPL-3.0-only (su fuente está en la publicación de las listas)")
-            .assertExists()
-        rule.onNodeWithText("Licencia de la lista: ver la release").assertDoesNotExist()
+        shown(
+            "Lista de anuncios: Apache-2.0\nLista de rastreadores: GPL-3.0-only $SOURCE\n" +
+                "Publicación de esta versión: $RELEASE",
+        ).assertExists()
+        rule.onNodeWithText(UNVERIFIED, substring = true).assertDoesNotExist()
     }
 
     @Test
-    fun `licenses_screen_without_list_licences_points_to_release - no file, no guess`() {
-        rule.setContent { AuroraTheme { LicensesScreen(LicensesState(loading = false)) } }
+    fun `licenses_screen_without_list_licences_points_to_release - unverified, no guess`() {
+        rule.setContent { AuroraTheme { LicensesScreen(LicensesState(loading = false, releaseUrl = RELEASE)) } }
         shown("Licencias de las listas incluidas").assertExists()
-        shown("Licencia de la lista: ver la release").assertExists()
+        shown("$UNVERIFIED\nPublicación de esta versión: $RELEASE").assertExists()
+        rule.onNodeWithText("Apache-2.0", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `licenses_screen_without_a_release_still_says_where_the_source_goes`() {
+        val state = LicensesState(loading = false, listLicences = listOf(ListLicence("psl", "MPL-2.0", true)))
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        shown("Lista de sufijos públicos: MPL-2.0 $SOURCE").assertExists()
     }
 
     @Test

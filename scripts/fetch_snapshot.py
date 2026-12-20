@@ -43,6 +43,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import publish_lists  # noqa: E402
 import strict_json  # noqa: E402
 
 MAX_MANIFEST = 1 << 20  # same cap as the native verifier
@@ -64,7 +65,6 @@ LOCK_KEYS = ("manifest_sha256", "generated_at")
 LIST_LICENCES = "list-licences.json"
 MAX_LIST_LICENCES = 1 << 20
 SOURCE_RE = re.compile(r"^source-([a-z]{1,16})-([0-9a-f]{16})\.tar\.gz$")
-COPYLEFT = {"CC-BY-SA-4.0", "GPL-3.0-only", "MPL-2.0"}
 
 
 class SnapshotError(Exception):
@@ -267,35 +267,53 @@ def _source_name(list_file):
     return "source-%s-%s.tar.gz" % (kind, hexa)
 
 
+def _expected_licences(doc):
+    """{kind: (file, output licence, source asset name or None)} that the signed manifest `doc` implies: the output
+    licence follows the licences of each list's sources (publish_lists.output_licence, table of §5)."""
+    try:
+        rows = publish_lists.list_rows(doc)
+    except publish_lists.PublishError as e:
+        raise SnapshotError("manifest.json: %s" % e)
+    return {kind: (name, licence, source) for kind, name, licence, source in rows}
+
+
 def _list_licences(path, doc):
     """The source assets [(name, sha256)] a list-licences.json asks for, after checking it against the signed
-    manifest `doc`. SnapshotError if anything does not match."""
+    manifest `doc`: it names every list of the snapshot and no other, each with the file of the manifest and the
+    output licence its sources imply; a copyleft list names its source asset. SnapshotError if anything does not
+    match (the file is not signed: what the app shows about licences must follow from what is)."""
     bad = SnapshotError("%s: does not match the signed manifest or is malformed" % LIST_LICENCES)
+    expected = _expected_licences(doc)
     try:
         lic = strict_json.loads(path.read_bytes())
     except (OSError, ValueError):
         raise bad
     if not isinstance(lic, dict) or set(lic) != {"format", "lists"} or lic["format"] != 1 \
-            or not isinstance(lic["lists"], dict):
+            or not isinstance(lic["lists"], dict) or set(lic["lists"]) != set(expected):
         raise bad
-    files = {(e.get("kind"), e.get("file")) for e in doc["lists"] if isinstance(e, dict)}
     out = []
     for kind, row in lic["lists"].items():
+        name, licence, source_name = expected[kind]
         if not isinstance(row, dict) or set(row) != {"file", "license", "source"} \
-                or (kind, row["file"]) not in files or not isinstance(row["license"], str):
+                or row["file"] != name or row["license"] != licence:
             raise bad
         source = row["source"]
-        if (source is None) != (row["license"] not in COPYLEFT):
-            raise bad
-        if source is None:
+        if source_name is None:
+            if source is not None:
+                raise bad
             continue
         if not isinstance(source, dict) or set(source) != {"name", "sha256"} \
-                or not isinstance(source["name"], str) or not SOURCE_RE.match(source["name"]) \
-                or source["name"] != _source_name(row["file"]) \
+                or source["name"] != source_name or not SOURCE_RE.match(source_name) \
+                or source_name != _source_name(name) \
                 or not isinstance(source["sha256"], str) or not SHA_RE.match(source["sha256"]):
             raise bad
-        out.append((source["name"], source["sha256"]))
+        out.append((source_name, source["sha256"]))
     return out
+
+
+def _needs_list_licences(doc):
+    """True if a list of the snapshot is copyleft: then list-licences.json and its source asset must exist."""
+    return any(source is not None for _, _, source in _expected_licences(doc).values())
 
 
 def _sha256(path):
@@ -387,7 +405,10 @@ def run(args):
         if legal_out is not None:
             legal_dir = work / "legal"
             legal_dir.mkdir()
-            if get_optional(LIST_LICENCES, legal_dir / LIST_LICENCES, MAX_LIST_LICENCES):
+            if not get_optional(LIST_LICENCES, legal_dir / LIST_LICENCES, MAX_LIST_LICENCES):
+                if _needs_list_licences(doc):
+                    raise SnapshotError("%s: missing, and the snapshot has a copyleft list" % LIST_LICENCES)
+            else:
                 legal.append(LIST_LICENCES)
                 for name, sha in _list_licences(legal_dir / LIST_LICENCES, doc):
                     get(name, legal_dir / name, MAX_LIST)

@@ -408,9 +408,10 @@ class DryRunWorkflow(unittest.TestCase):
         # R-143: no fp-report or entry dump is uploaded or printed. An allowlist (review M3): every command that
         # reads or prints a file (a shell reader, a pipe filter, python3, or a Python open/read) must be one of
         # FILE_READERS, each reviewed: today's dry run prints the plan, per-source counts, `ls -l` of out/ and the
-        # publish dry-run log; it reads no downloaded file (the Echap step, scripts/check_echap.py since FP-R, reads
-        # sources.json, the manifest and build.out, and prints counts only). A new reading command, in this file and
-        # lists.yml alike, goes red here until it is reviewed and added.
+        # publish dry-run log. Two steps read more and print counts only: the Echap step (scripts/check_echap.py since
+        # FP-R) reads sources.json, the manifest and build.out; `publish_lists.py sources` reads the downloads of the
+        # copyleft lists and prints only each source asset's name and its numbers of entries and files. A new reading
+        # command, in this file and lists.yml alike, goes red here until it is reviewed and added.
         t = text(DRY)
         for word in ("fp-report", "fp-local", "entries-"):
             self.assertAbsent(word, t)
