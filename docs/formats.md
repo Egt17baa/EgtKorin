@@ -1210,7 +1210,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     `--exact-user-content`; (3) un nombre de la cadena está en never-block o es un dominio oficial de
     `--brands` (los nombres protegidos cubren así sus subdominios hasta `R(E)`; el §100.8 extiende los dominios
     oficiales a los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
-    está bajo un sufijo restringido; (7) `E` es o está bajo un nombre de `--false-positives`. Las reglas 5 y 6
+    está bajo un sufijo restringido (una regla `cc2:<etiqueta>` toca solo un `R(E)` con una etiqueta propia por
+    encima de `<etiqueta>.<cc>`; si la PSL no lista `<etiqueta>.<cc>`, `R(E)` es ese mismo nombre, que es un
+    dominio de alguien como cualquier otro, y la entrada se queda: `x.edu.zz` con una PSL sin `edu.zz`); (7) `E` es o está bajo un nombre de `--false-positives`. Las reglas 5 y 6
     son de la Tarea FP-2.
   - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
     la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de

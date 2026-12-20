@@ -7,7 +7,8 @@
 # restricted (tld:<label> or cc2:<label>), false-positive (a name of rule 7).
 # Vector lines: <entry><TAB><kind><TAB><expected rule>. `||name^` is a suffix entry, any other a name entry.
 # Expected: 1, 1b, 2, 3, 4, 7 (danger kinds), c1, c3 (group (c)), or - (kept). Other kinds are never touched.
-# Invented names (.test, .example) except the public-platform names the plan itself cites.
+# A cc2 rule needs the PSL to list <label>.<cc>: without it R is edu.zz itself and nothing is above it (kept).
+# Invented names (.test, .example, .zz) except the public-platform names the plan itself cites.
 @psl	com
 @psl	es
 @psl	gob.es
@@ -60,6 +61,8 @@ marca.test	phishing	3
 login.marca.test	malware	3
 ||marca.test^	phishing	3
 marca-login.test	phishing	-
+||marca2.test^	phishing	3
+marca2.test	phishing	-
 x.gov	phishing	4
 ayto.gob.es	phishing	4
 uni.ac.uk	phishing	4
@@ -67,6 +70,9 @@ a.b.uni.ac.uk	phishing	4
 gob.example	phishing	-
 ac.example	phishing	-
 gov.evil.test	phishing	-
+x.edu.zz	phishing	-
+edu.zz	phishing	-
+a.b.edu.zz	phishing	-
 retirado.test	phishing	7
 a.retirado.test	phishing	7
 noretirado.test	phishing	-
