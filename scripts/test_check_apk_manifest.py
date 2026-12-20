@@ -321,6 +321,32 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("lacks the reviewed intent filter", errors[0])
 
+    PROCESS_TEXT = [(["android.intent.action.PROCESS_TEXT"], ["android.intent.category.DEFAULT"],
+                     [("mimeType", "text/plain")])]
+
+    def process_text_activity(self, filters):
+        return component("activity", PKG + ".ui.check.ProcessTextActivity", "true", filters=filters)
+
+    def test_the_process_text_activity_with_its_reviewed_filter_passes(self):
+        # Plan 5c Task 23: «Comprobar con EgtKorin», reviewed: PROCESS_TEXT of text/plain only, no permission.
+        listed = cm.parse_exported(EXPORTED_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(listed[("activity", PKG + ".ui.check.ProcessTextActivity")][0], None)
+        extra = [self.share_activity(self.SHARE), self.process_text_activity(self.PROCESS_TEXT)]
+        self.assertEqual(check(tree(extra=extra)), [])
+
+    def test_the_process_text_activity_takes_no_other_way_in(self):
+        for extra in (
+            (["android.intent.action.SEND"], ["android.intent.category.DEFAULT"], [("mimeType", "text/plain")]),
+            (["android.intent.action.PROCESS_TEXT"], ["android.intent.category.DEFAULT"], [("mimeType", "*/*")]),
+            (["android.intent.action.VIEW"], ["android.intent.category.BROWSABLE"], [("scheme", "https")]),
+        ):
+            errors = check(tree(extra=[self.process_text_activity(self.PROCESS_TEXT + [extra])]))
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("not in the reviewed list", errors[0])
+        errors = check(tree(extra=[self.process_text_activity([])]))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("lacks the reviewed intent filter", errors[0])
+
     def test_bad_exported_file_lines_are_rejected(self):
         for bad in ("activity only-two\n", "widget a - -\n", "activity a -\n", "activity a - -\nactivity a - -\n"):
             with self.assertRaises(ValueError, msg=bad):

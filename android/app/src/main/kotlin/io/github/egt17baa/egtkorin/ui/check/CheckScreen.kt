@@ -456,8 +456,6 @@ fun CheckRoute(
             },
         )
     }
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::checkImage) }
     val scan = {
         val granted = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         when {
@@ -467,6 +465,34 @@ fun CheckRoute(
             else -> request(false)
         }
     }
+    CheckRouteContent(vm, state, back, scan.takeIf { hasCamera })
+}
+
+/**
+ * The check screen of the system entries (Plan 5c Task 23: «Compartir» with a text or an image, «Comprobar con
+ * EgtKorin»): the same screen without «Escanear QR», so no entry from another app can open the camera or ask for
+ * `CAMERA` (amendment 71, §87.2.3); the live scan starts only from the app's own screen ([CheckRoute]).
+ */
+@Composable
+fun CheckEntryRoute(
+    vm: CheckViewModel,
+    back: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    CheckRouteContent(vm, state, back, onScan = null)
+}
+
+/** The screen with the clipboard (read only on «Pegar») and the photo picker, and [onScan] if there is one. */
+@Composable
+private fun CheckRouteContent(
+    vm: CheckViewModel,
+    state: CheckUiState,
+    back: () -> Unit,
+    onScan: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::checkImage) }
     val actions =
         CheckActions(
             onText = vm::setText,
@@ -476,7 +502,7 @@ fun CheckRoute(
                 val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 launched({ picker.launch(request) }) {}
             },
-            onScan = scan.takeIf { hasCamera },
+            onScan = onScan,
             onCopyClean = vm::copyClean,
             onBack = back,
         )

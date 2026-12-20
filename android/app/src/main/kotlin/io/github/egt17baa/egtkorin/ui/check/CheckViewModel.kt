@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.check.CheckOutcome
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.CheckedLink
 import io.github.egt17baa.egtkorin.check.LinkChecker
+import io.github.egt17baa.egtkorin.check.MAX_CHECK_TEXT_BYTES
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.QrReader
 import io.github.egt17baa.egtkorin.check.Refusal
@@ -131,6 +132,21 @@ class CheckViewModel internal constructor(
     /** Checks [text] (refused, never cut, over 65 536 bytes). */
     fun checkText(text: String) = launchRequest { checkTextCall(text).let { shown(it, null) } }
 
+    /**
+     * A text another app gave (Task 23: «Compartir», «Comprobar con EgtKorin»), untrusted and of any size: measured
+     * and checked off the main thread. Over [MAX_CHECK_TEXT_BYTES] it is refused (`check_too_long`), never cut and
+     * never put in the input; otherwise it fills the input and is checked like a typed one.
+     */
+    fun checkShared(text: String) =
+        launchRequest {
+            if (!withContext(io) { fitsCheck(text) }) {
+                CheckView.Refused(Refusal.TOO_LONG)
+            } else {
+                setText(text)
+                shown(withContext(io) { checkTextCall(text) }, null)
+            }
+        }
+
     /** Reads the QR of the image at [uri] in `:analyzer`, and checks its text if there is one. */
     fun checkImage(uri: Uri) =
         launchRequest {
@@ -243,6 +259,17 @@ class CheckViewModel internal constructor(
             }
     }
 }
+
+/** Whether [text] is at most [MAX_CHECK_TEXT_BYTES] bytes of UTF-8 (counted only when its length cannot tell). */
+private fun fitsCheck(text: String): Boolean =
+    when {
+        text.length > MAX_CHECK_TEXT_BYTES -> false
+        text.length <= MAX_CHECK_TEXT_BYTES / UTF8_MAX_BYTES_PER_CHAR -> true
+        else -> text.toByteArray(Charsets.UTF_8).size <= MAX_CHECK_TEXT_BYTES
+    }
+
+/** A UTF-16 unit is at most 3 bytes of UTF-8 (a surrogate pair, 2 units, is 4). */
+private const val UTF8_MAX_BYTES_PER_CHAR = 3
 
 /**
  * Writes a clean link to the clipboard, marked sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, Android 13+): the

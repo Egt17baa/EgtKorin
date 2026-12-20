@@ -684,14 +684,22 @@ con una superposición real (lista manual, fila «CRY-020, toque sobre Confío e
 ### Seguridad: sin puerta de gestión
 
 EgtKorin no tiene interfaz de gestión ni abre ningún puerto en escucha, y no guarda claves privadas en el teléfono.
-Desde fuera solo se pueden abrir dos de sus pantallas: la actividad de inicio (exportada) acepta, además del arranque
+Desde fuera solo se pueden abrir tres de sus pantallas: la actividad de inicio (exportada) acepta, además del arranque
 normal, una petición validada de «detalles» o «desinstalar» una app, que siempre acaba en una confirmación del usuario
-en el sistema; y «Compartir con EgtKorin» (`ui.files.ShareActivity`, Plan 5b tarea 24) acepta solo `SEND` y
-`SEND_MULTIPLE` de cualquier tipo: lee como entrada hostil solo los `content://` de `EXTRA_STREAM` que se le
-concedieron (nunca `file://` ni otro esquema, ni los proveedores de la propia app), como mucho 20 (el resto solo se
-cuenta), de solo lectura y con los plazos del motor, enseña ella misma el resultado de una sola vez, no reenvía el
-intent ni abre nada, no toma permisos persistentes y no cambia ajustes, listas, resultados ni el estado de la
-protección. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+en el sistema; «Compartir con EgtKorin» (`ui.files.ShareActivity`, Plan 5b tarea 24; Plan 5c tarea 23, el único
+destino de «compartir», con la etiqueta `check_share_label`) acepta solo `SEND` y `SEND_MULTIPLE` de cualquier tipo:
+lee como entrada hostil solo los `content://` de `EXTRA_STREAM` que se le concedieron (nunca `file://` ni otro
+esquema, ni los proveedores de la propia app), como mucho 20 (el resto solo se cuenta), de solo lectura y con los
+plazos del motor; sin `EXTRA_STREAM`, el `EXTRA_TEXT` va como texto plano al comprobador de enlaces (más de 65 536
+bytes se rechaza con `check_too_long`, nunca se recorta, y se mide y comprueba fuera del hilo principal); con una sola
+imagen (`image/…` y `content://`) pregunta «Analizar el archivo» o «Leer el QR» (el QR se lee en `:analyzer`, tarea
+21); y «Comprobar con EgtKorin» (`ui.check.ProcessTextActivity`, Plan 5c tarea 23) acepta solo `PROCESS_TEXT` de
+`text/plain`: lee `EXTRA_PROCESS_TEXT` como `CharSequence` no fiable y se queda con su texto plano (los enlaces
+escondidos en sus *spans* no cuentan), ignora `EXTRA_PROCESS_TEXT_READONLY` (siempre solo lectura) y **nunca** llama
+a `setResult`. Las dos enseñan ellas mismas el resultado de una sola vez, no reenvían el intent ni abren nada, no
+tienen «Escanear QR» (ninguna entrada del sistema abre la cámara ni pide `CAMERA`, enmienda 71), no toman permisos
+persistentes y no cambian ajustes, listas, resultados ni el estado de la protección; las dos están fuera de Recientes y
+de la tarea de la app (`taskAffinity=""`). La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,

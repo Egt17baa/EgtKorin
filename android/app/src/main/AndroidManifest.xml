@@ -84,15 +84,17 @@
             </intent-filter>
         </activity>
 
-        <!-- «Compartir con EgtKorin» (Plan 5b §5.8, Task 24): exported, the second door besides the launcher, reviewed in
-             android/expected-exported.txt. SEND and SEND_MULTIPLE of any type and nothing else; it reads only
-             content:// streams it was granted, at most 20, read-only, shows their one-off result itself, never forwards
-             the intent and changes nothing (docs/android.md, "Seguridad"). Out of the recents and of this app's task. -->
+        <!-- «Compartir con EgtKorin» (Plan 5b §5.8, Task 24; Plan 5c Task 23, the only share target): exported, reviewed
+             in android/expected-exported.txt. SEND and SEND_MULTIPLE of any type and nothing else; it reads only
+             content:// streams it was granted, at most 20, read-only, or one shared text (the link checker), and asks
+             about one image («Analizar el archivo» or «Leer el QR», never the camera). It shows the one-off result
+             itself, never forwards the intent and changes nothing (docs/android.md, "Seguridad"). Out of the recents
+             and of this app's task. -->
         <activity
             android:name=".ui.files.ShareActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="@string/files_action_analyze"
+            android:label="@string/check_share_label"
             android:taskAffinity="">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -103,6 +105,23 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- «Comprobar con EgtKorin» in a text selection's menu (Plan 5c Task 23): exported, reviewed in
+             android/expected-exported.txt. PROCESS_TEXT of text/plain and nothing else; it checks the selected text
+             read-only (never a setResult), shows the result itself, never forwards the intent, never opens the camera
+             and changes nothing (docs/android.md, "Seguridad"). Out of the recents and of this app's task. -->
+        <activity
+            android:name=".ui.check.ProcessTextActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/check_process_text_label"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

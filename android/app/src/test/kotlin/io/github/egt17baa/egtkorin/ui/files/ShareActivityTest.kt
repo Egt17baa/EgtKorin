@@ -153,6 +153,8 @@ class ShareActivityTest {
         return activity to model.state.value
     }
 
+    private fun filesOf(intent: Intent): SharedFiles = (ShareIntake.read(intent) as SharedInput.Files).shared
+
     private fun assertNothingForwarded(activity: ShareActivity) {
         val app = shadowOf(context as Application)
         assertNull("no activity started", app.nextStartedActivity)
@@ -177,7 +179,7 @@ class ShareActivityTest {
                 content(1),
                 content(2),
             )
-        val read = ShareIntake.read(sendMultiple(streams))
+        val read = filesOf(sendMultiple(streams))
         assertEquals(listOf(content(1), content(2)), read.uris)
         assertEquals(streams.size, read.total)
 
@@ -215,7 +217,7 @@ class ShareActivityTest {
     @Test
     fun share_caps_at_20_and_says_how_many() {
         val streams = (1..25).map(::content)
-        val read = ShareIntake.read(sendMultiple(streams))
+        val read = filesOf(sendMultiple(streams))
         assertEquals(streams.take(MAX_SHARED), read.uris)
         assertEquals(25, read.total)
 
@@ -266,7 +268,7 @@ class ShareActivityTest {
     @Test
     fun a_huge_share_is_counted_not_examined() {
         val streams = (1..HUGE).map(::content)
-        val read = ShareIntake.read(sendMultiple(streams))
+        val read = filesOf(sendMultiple(streams))
         assertEquals(MAX_SHARED, read.uris.size)
         assertEquals(HUGE, read.total)
     }
