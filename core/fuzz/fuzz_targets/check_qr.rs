@@ -64,6 +64,10 @@ fn check(payload: &str, limits: &CheckLimits) {
     }
     assert!(s.text_for_links.len() <= payload.len());
     assert!(s.issues.is_empty() || s.issues == [IssueCode::WifiPasswordHoldsAddress]);
+    // The check screen shows the raw content only when `redacted` is false (Task 22, C-1).
+    if s.kind == QrKind::Wifi || !s.issues.is_empty() {
+        assert!(s.redacted, "{payload:?}: {s:?}");
+    }
 }
 
 fn no_password(payload: &str, psl: Option<&PublicSuffixes>) {
@@ -72,6 +76,7 @@ fn no_password(payload: &str, psl: Option<&PublicSuffixes>) {
     for half in HALVES {
         assert!(!debug.contains(half), "{payload:?} leaked: {debug}");
     }
+    assert!(s.redacted, "{payload:?}: {debug}");
 }
 
 /// Whether a listed `evil.shop` can never come out «Sin coincidencias»: the issue is raised, or the

@@ -1021,7 +1021,8 @@ Siempre estas claves, en este orden, y ninguna más:
   ser una contraseña (`QrSummary::redacted`). Con `true`, quien muestra el QR **nunca enseña el
   contenido en bruto**, solo los campos; con `false` lo enseña (escapado): así la pantalla no repite la
   regla de la marca y no puede separarse de ella (revisión de la Tarea 22, C-1). La contraseña de un
-  wifi nunca está en el informe.
+  wifi nunca está en el informe. `version` sigue en `1` con esta clave obligatoria: el motor y la app se
+  compilan juntos y la app no lee informes de otra compilación.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
   problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);
