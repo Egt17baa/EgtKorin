@@ -37,6 +37,140 @@ OVERRIDES = {
         "          INPUT_BOOTSTRAP: ${{ inputs.bootstrap }}": "          INPUT_BOOTSTRAP: 'false'",
     },
 }
+# What counts as reading or printing a file, for the R-143 allowlist (shell readers and filters, interpreters, `$(<f)`,
+# Python's open/read idioms and its print/write calls). `echo` and `printf` of shell variables are left to review:
+# no variable of today's dry run holds an entry (they hold names, counts, sha256 and plan lines).
+FILE_READER = re.compile(
+    r"(^|[\s|;&(`$])(cat|tac|head|tail|tee|less|more|nl|xxd|od|hexdump|zcat|zless|gunzip|strings|sed|awk|grep|egrep"
+    r"|fgrep|cut|tr|sort|uniq|column|paste|diff|cmp|wc|base64|jq|ls|find|stat|dd|xargs|python|python3|perl|ruby|node"
+    r"|sh|bash)\b|\$\(<|\bopen\(|read_text|read_bytes|\.read\(|readlines|readline|\bprint\(|sys\.std(out|err)\.write")
+# Every command of lists-dry-run.yml that reads or prints a file, reviewed for R-143 (step, command). Change one only
+# after checking it prints no downloaded entry, built list or fp-report line.
+FILE_READERS = [
+    ('checkout (sha256 repository)',
+     'AUTH=$(printf \'x-access-token:%s\' "$TOKEN" | base64 -w0)'),
+    ('check data files (approved sources only)',
+     'python3 -m unittest scripts/test_data_files.py >"$log" 2>&1 || status=$?'),
+    ('check data files (approved sources only)',
+     'cat "$log"'),
+    ('check data files (approved sources only)',
+     'if ! grep -Eq \'^Ran [1-9][0-9]* tests?\' "$log"; then'),
+    ('plan',
+     'python3 -I scripts/plan_publish.py plan --event "$EVENT" --on-main "$ON_MAIN" --has-pub "$has_pub" --dry-run "${INPUT_DRY_RUN:-}" > "$RUNNER_TEMP/plan.env"'),
+    ('plan',
+     'cat "$RUNNER_TEMP/plan.env"'),
+    ('plan',
+     'cat "$RUNNER_TEMP/plan.env" >> "$GITHUB_ENV"'),
+    ('plan',
+     'sed -n \'s/^SIGN=/sign=/p; s/^PUBLISH=/publish=/p\' "$RUNNER_TEMP/plan.env" >> "$GITHUB_OUTPUT"'),
+    ('previous manifest',
+     'state=$(python3 -I -c \'import json,sys; sys.path.insert(0, sys.argv[2]); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))\' "$RUNNER_TEMP/rel.json" "$PWD/scripts")'),
+    ('previous manifest',
+     'elif grep -q \'HTTP 404\' "$RUNNER_TEMP/rel.err"; then'),
+    ('previous manifest',
+     'if [ "$state" != none ] && python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "manifest.json" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
+    ('previous manifest',
+     'expected=$(sha256sum "$live/manifest.json" | cut -d\' \' -f1)'),
+    ('previous manifest',
+     'decision=$(python3 -I scripts/plan_publish.py baseline --state "$1" --event "$EVENT" --publish "$PUBLISH" --bootstrap "${INPUT_BOOTSTRAP:-}")'),
+    ('previous manifest',
+     'case "$(printf \'%s\\n\' "$decision" | tail -n 1)" in'),
+    ('previous manifest',
+     'msg=$(printf \'%s\\n\' "$decision" | head -n 1)'),
+    ('previous manifest',
+     'if python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "build.out" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
+    ('previous manifest',
+     'python3 -I scripts/plan_publish.py sources --build-out "$prev/build.out" --manifest "$prev/manifest.json" --out "$prev/sources.txt" > "$RUNNER_TEMP/sources.msg" || rc=$?'),
+    ('previous manifest',
+     '3) echo "build.out unusable: $(cat "$RUNNER_TEMP/sources.msg")"; decide nosources'),
+    ('previous manifest',
+     'if names=$(python3 -I - "$prev/manifest.json" "$RUNNER_TEMP/rel.json" <<\'PY\''),
+    ('previous manifest',
+     'm = load_manifest(Path(sys.argv[1]).read_bytes())'),
+    ('previous manifest',
+     'assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}'),
+    ('previous manifest',
+     'print(name)'),
+    ('fetch sources',
+     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"'),
+    ('build lists',
+     'cat "$RUNNER_TEMP/build.out"'),
+    ('build lists',
+     'echo "::error::$(python3 -I scripts/plan_publish.py build-exit --rc "$rc")"'),
+    ('build lists',
+     'python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" --out "$out/build.out"'),
+    ('build lists',
+     'ls -l "$out"'),
+    ('Echap in both lists',
+     'python3 -I - "$RUNNER_TEMP/out/manifest.json" "$RUNNER_TEMP/build.out" "$RUNNER_TEMP/downloads" data/sources.json <<\'PY\''),
+    ('Echap in both lists',
+     'manifest = load_manifest(Path(sys.argv[1]).read_bytes())'),
+    ('Echap in both lists',
+     'out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()'),
+    ('Echap in both lists',
+     'echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]'),
+    ('Echap in both lists',
+     'print("source %s entries=%s skipped=%s" % line[0].groups())'),
+    ('Echap in both lists',
+     'print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))'),
+    ('Echap in both lists',
+     'text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")'),
+    ('Echap in both lists',
+     'print("::error::" + e)'),
+    ('Echap in both lists',
+     'python3 -I -c \'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")\' "$RUNNER_TEMP/out/manifest.json"'),
+    ('NOTICE covers the built lists',
+     'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
+    ('publish (dry run)',
+     'python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"'),
+    ('summary',
+     'n=$(python3 -I -c \'import sys; sys.path.insert(0, "scripts"); from strict_json import load_manifest; print(len(load_manifest(open(sys.argv[1], "rb").read())["lists"]))\' "$RUNNER_TEMP/out/manifest.json")'),
+    ('summary',
+     'grep -Fx "old list files kept: no previous manifest verified in this run" "$RUNNER_TEMP/publish.log" | sed \'s/^/- Publish (dry run): /\' || true'),
+    ('summary',
+     'grep \'^source \' "$RUNNER_TEMP/build.out" | sed \'s/^/  - /\' || true'),
+]
+# The one step lists-dry-run.yml has and lists.yml does not, last in the job (review M4): plan_publish is always asked
+# about a push, so the summary's «Reason» says push; this line gives the real trigger, through env (never inlined).
+DRY_ONLY_STEPS = {
+    "trigger (summary)": [
+        "      - name: trigger (summary)",
+        "        if: always()",
+        "        env:",
+        "          TRIGGER: ${{ github.event_name }}",
+        "        run: |",
+        "          echo \"- Trigger: $TRIGGER (plan_publish is always asked about a push here, so the reason above says push)\" >> \"$GITHUB_STEP_SUMMARY\"",
+    ],
+}
+# Workflow-level keys not compared between the two files (review I1); every other top-level key (env, defaults,
+# permissions, run-name, ...) must be the same block in both, or absent from both.
+TOP_LEVEL_NOT_COMPARED = {
+    "name": "each workflow has its own name",
+    "on": "pinned exactly by test_dry_run_workflow_triggers_are_exactly_push_and_dispatch",
+    "concurrency": "lists.yml serialises every run on main in the 'publish' group; both values are pinned below",
+    "jobs": "compared job by job",
+}
+LISTS_CONCURRENCY = [
+    "concurrency:",
+    "  group: lists-${{ (github.event_name == 'push' || github.ref != 'refs/heads/main') && format('dry-{0}', github.ref) || 'publish' }}",
+    "  cancel-in-progress: false",
+]
+DRY_CONCURRENCY = [
+    "concurrency:",
+    "  group: lists-dry-run-${{ github.ref }}",
+    "  cancel-in-progress: true",
+]
+# Jobs of lists.yml with no counterpart: they hold the signing key or the write token.
+JOBS_NOT_IN_A_DRY_RUN = ("sign", "publish")
+# Settings of lists.yml's build job not compared: `outputs` only feeds the sign and publish jobs; `steps` is compared
+# step by step. Every other setting (runs-on, permissions, env, if, timeout-minutes, defaults, container, services,
+# strategy, ...) must be the same block in both build jobs, or absent from both.
+JOB_SETTINGS_NOT_COMPARED = {"outputs": "read only by the sign and publish jobs", "steps": "compared step by step"}
+# `${{ }}` expressions allowed in lists-dry-run.yml (review M2). Inside a `run:` script only values no pusher
+# controls; anything else goes through env (or is not used at all).
+EXPRESSIONS_IN_RUN = {"${{ github.repository }}", "${{ github.sha }}", "${{ job.status }}"}
+EXPRESSIONS_ELSEWHERE = {"${{ github.token }}", "${{ github.workspace }}", "${{ github.repository }}",
+                         "${{ github.event_name }}", "${{ github.ref }}"}
 # Steps of today's dry run named by the director (§82) and the brief: present in lists.yml, so copied.
 REQUIRED_DRY_STEPS = ("check data files (approved sources only)", "build korin", "plan", "previous manifest",
                       "fetch sources", "build lists", "Echap in both lists", "NOTICE covers the built lists",
@@ -129,6 +263,85 @@ def push_paths(workflow):
     return out
 
 
+def keyed_blocks(block, indent):
+    """{key: lines} of the keys at `indent` spaces in `block` (comment and blank lines dropped). A key's lines are
+    its own line and every deeper line after it."""
+    out, cur = {}, None
+    pat = re.compile(r"^%s([A-Za-z0-9_-]+):" % (" " * indent))
+    for l in block:
+        if not l.strip() or l.strip().startswith("#"):
+            continue
+        m = pat.match(l)
+        if m:
+            cur = m.group(1)
+            if cur in out:
+                raise AssertionError("key %r twice" % cur)
+            out[cur] = [l]
+        elif cur is not None and l.startswith(" " * (indent + 1)):
+            out[cur].append(l)
+        elif cur is not None:
+            raise AssertionError("unexpected line at indent < %d: %r" % (indent + 1, l))
+    return out
+
+
+def top_level(workflow):
+    return keyed_blocks(lines(workflow), 0)
+
+
+def job_settings(workflow, job="build"):
+    """{key: lines} of a job's own settings (runs-on, permissions, env, if, timeout-minutes, defaults, ...)."""
+    return keyed_blocks(job_block(workflow, job)[1:], 4)
+
+
+def run_commands(workflow, job="build"):
+    """[(step name, command)] for every command of every `run:` of a job: a `run: x` line, or each line of a
+    `run: |` block, with shell continuations (trailing backslash) joined. Comment lines are kept out."""
+    out = []
+    for name, ls in steps(workflow, job):
+        block = []
+        for i, l in enumerate(ls):
+            m = re.match(r"^        run: (.*)$", l)
+            if m and m.group(1) == "|":
+                for x in ls[i + 1:]:
+                    if not x.startswith("          "):
+                        break
+                    block.append(x.strip())
+            elif m:
+                block.append(m.group(1))
+        cur = ""
+        for c in block:
+            if c.startswith("#") and not cur:
+                continue
+            cur = (cur + " " + c) if cur else c
+            if cur.endswith("\\"):
+                cur = cur[:-1].rstrip()
+                continue
+            out.append((name, cur))
+            cur = ""
+        if cur:
+            out.append((name, cur))
+    return out
+
+
+def expressions(workflow):
+    """([(line, expr)] inside `run:` scripts, [(line, expr)] anywhere else), comment lines skipped."""
+    in_run, other, run_block = [], [], False
+    for l in lines(workflow):
+        if run_block and (l.startswith("          ") or not l.strip()):
+            target = in_run
+        else:
+            run_block = False
+            target = other
+            m = re.match(r"^        run: (.*)$", l)
+            if m:
+                run_block = m.group(1) == "|"
+                target = in_run
+        if l.strip().startswith("#"):
+            continue
+        target.extend((l, e) for e in re.findall(r"\$\{\{.*?\}\}", l))
+    return in_run, other
+
+
 class DryRunWorkflow(unittest.TestCase):
     def assertAbsent(self, word, t):
         if word in t:
@@ -180,14 +393,18 @@ class DryRunWorkflow(unittest.TestCase):
         self.assertEqual([l for l in lines(DRY) if re.match(r"^\s*(- )?uses:", l)], [])
 
     def test_dry_run_workflow_uploads_and_prints_nothing_named(self):
-        # R-143: no fp-report or entry dump is uploaded or printed. Today's dry run prints counts, file names of
-        # out/ and the plan; never a downloaded source or a built list.
+        # R-143: no fp-report or entry dump is uploaded or printed. An allowlist (review M3): every command that
+        # reads or prints a file (a shell reader, a pipe filter, python3, or a Python open/read) must be one of
+        # FILE_READERS, each reviewed: today's dry run prints the plan, per-source counts, `ls -l` of out/ and the
+        # publish dry-run log, and reads the downloads only to look for bare platform domains (Echap step). A new
+        # reading command, in this file and lists.yml alike, goes red here until it is reviewed and added.
         t = text(DRY)
         for word in ("fp-report", "fp-local", "entries-"):
             self.assertAbsent(word, t)
-        for c in commands(DRY):
-            if re.search(r"(^|[|;&\s])(cat|head|tail|tee|less|more|xxd|od|hexdump|zcat|strings)\s", c):
-                self.assertNotRegex(c, r"downloads|\.kfl|\.khs|prev-files|PREVIOUS_DIR", c)
+        found = [(n, c) for n, c in run_commands(DRY) if FILE_READER.search(c)]
+        unknown = [x for x in found if x not in FILE_READERS]
+        self.assertEqual(unknown, [], "unreviewed commands that read or print files (R-143)")
+        self.assertEqual(sorted(found), sorted(FILE_READERS))
 
     def test_dry_run_workflow_builds_like_lists_yml(self):
         lists_steps = steps(LISTS)
@@ -205,25 +422,54 @@ class DryRunWorkflow(unittest.TestCase):
             for old in sub:
                 self.assertIn(old, ls, "lists.yml step %r changed: update OVERRIDES" % n)
             expected.append((n, [sub.get(l, l) for l in ls]))
+        dry_only = [(n, ls) for n, ls in dry_steps if n in DRY_ONLY_STEPS]
+        self.assertEqual(dry_only, list(DRY_ONLY_STEPS.items()))
+        self.assertEqual(dry_steps[-len(dry_only):], dry_only)  # last, after the copied steps
+        dry_steps = [x for x in dry_steps if x[0] not in DRY_ONLY_STEPS]
         self.assertEqual([n for n, _ in dry_steps], [n for n, _ in expected])
         for (n, want), (_, got) in zip(expected, dry_steps):
             self.assertEqual(got, want, "step %r of lists-dry-run.yml differs from lists.yml" % n)
         for n in REQUIRED_DRY_STEPS:
             self.assertIn(n, [x for x, _ in dry_steps])
-        # The job around the steps: same runner and korin path.
-        for wanted in ("    runs-on: ubuntu-latest", "      KORIN: ${{ github.workspace }}/core/target/release/korin"):
-            self.assertIn(wanted, job_block(LISTS, "build"))
-            self.assertIn(wanted, job_block(DRY, "build"))
 
-    def test_dry_run_workflow_runs_on_pushes_to_the_lists_paths(self):
-        self.assertEqual(push_paths(DRY), push_paths(LISTS) + [".github/workflows/lists-dry-run.yml"])
-        on = top_block(DRY, "on")
-        self.assertIn("  workflow_dispatch:", on)
-        self.assertFalse(any(l.startswith("  schedule:") for l in on), on)
-        self.assertFalse(any("inputs:" in l for l in on), on)
-        # Its own concurrency group: never lists.yml's 'publish' group nor its per-ref dry groups.
-        conc = top_block(DRY, "concurrency")
-        self.assertIn("  group: lists-dry-run-${{ github.ref }}", conc)
+    def test_dry_run_workflow_settings_match_lists_yml(self):
+        # Review I1: what is around the steps (workflow env and defaults, the build job's runs-on, permissions,
+        # env, if, timeout, defaults, ...) is the same in both, apart from the parts listed as not compared.
+        lists_top, dry_top = top_level(LISTS), top_level(DRY)
+        compared = lambda d, skip: {k: v for k, v in d.items() if k not in skip}
+        self.assertEqual(compared(dry_top, TOP_LEVEL_NOT_COMPARED), compared(lists_top, TOP_LEVEL_NOT_COMPARED))
+        for k in TOP_LEVEL_NOT_COMPARED:
+            self.assertIn(k, lists_top)
+            self.assertIn(k, dry_top)
+        self.assertEqual(lists_top["concurrency"], LISTS_CONCURRENCY)
+        self.assertEqual(dry_top["concurrency"], DRY_CONCURRENCY)
+        self.assertEqual(top_jobs(LISTS), ["build"] + list(JOBS_NOT_IN_A_DRY_RUN))
+        self.assertEqual(top_jobs(DRY), ["build"])
+        lists_job, dry_job = job_settings(LISTS), job_settings(DRY)
+        self.assertEqual(compared(dry_job, JOB_SETTINGS_NOT_COMPARED), compared(lists_job, JOB_SETTINGS_NOT_COMPARED))
+        self.assertIn("outputs", lists_job)
+        self.assertNotIn("outputs", dry_job)
+        self.assertIn("      KORIN: ${{ github.workspace }}/core/target/release/korin", dry_job["env"])
+
+    def test_dry_run_workflow_expressions_are_allowlisted(self):
+        # Review M2: no pusher-controlled value (branch name, commit message, github.event.*) in a script.
+        in_run, other = expressions(DRY)
+        self.assertEqual([x for x in in_run if x[1] not in EXPRESSIONS_IN_RUN], [])
+        self.assertEqual([x for x in other if x[1] not in EXPRESSIONS_ELSEWHERE], [])
+        self.assertEqual([l for l, e in other if e == "${{ github.ref }}"], ["  group: lists-dry-run-${{ github.ref }}"])
+        self.assertEqual([l for l, e in other if e == "${{ github.event_name }}"],
+                         ["          EVENT: ${{ github.event_name }}", "          TRIGGER: ${{ github.event_name }}"])
+
+    def test_dry_run_workflow_triggers_are_exactly_push_and_dispatch(self):
+        # Review M1: exactly a push on lists.yml's paths plus this file, and a workflow_dispatch without inputs.
+        # Any other trigger (pull_request, pull_request_target, workflow_run, schedule, ...) goes red.
+        on = top_level(DRY)["on"]
+        self.assertEqual(on[0], "on:")
+        triggers = keyed_blocks(on[1:], 2)
+        self.assertEqual(list(triggers), ["push", "workflow_dispatch"])
+        paths = push_paths(LISTS) + [".github/workflows/lists-dry-run.yml"]
+        self.assertEqual(triggers["push"], ["  push:", "    paths:"] + ["      - '%s'" % p for p in paths])
+        self.assertEqual(triggers["workflow_dispatch"], ["  workflow_dispatch:"])
 
 
 if __name__ == "__main__":

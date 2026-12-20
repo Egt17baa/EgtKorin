@@ -12,7 +12,7 @@
 #   scripts/test_lists_workflow.py fails as soon as the two diverge. Change a step in lists.yml, change it here.
 # - plan_publish.py is always asked about a push (EVENT: push, ON_MAIN: 'false'), whatever started the run, so
 #   it answers SIGN=false and PUBLISH=false: sign and verify use the throwaway key, publish_lists.py --dry-run
-#   only reads the live release.
+#   only reads the live release. A last step, the only one lists.yml lacks, names the real trigger in the summary.
 name: lists-dry-run
 on:
   # Same paths as lists.yml's push trigger, plus this file. A workflow_dispatch can only run once this file is on
@@ -378,3 +378,11 @@ jobs:
               grep '^source ' "$RUNNER_TEMP/build.out" | sed 's/^/  - /' || true
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      # The one step lists.yml does not have: plan_publish is always asked about a push here, so the reason above
+      # says push even for a manual run. This line names the real trigger (passed through env, never inlined).
+      - name: trigger (summary)
+        if: always()
+        env:
+          TRIGGER: ${{ github.event_name }}
+        run: |
+          echo "- Trigger: $TRIGGER (plan_publish is always asked about a push here, so the reason above says push)" >> "$GITHUB_STEP_SUMMARY"
