@@ -539,7 +539,7 @@ README = ROOT / "README.md"
 
 
 def gate_item(item_id):
-    """The item of docs/release-gate.toml with this id, which must be required by release_gate.py and still open."""
+    """The item of docs/release-gate.toml with this id, which must be required by release_gate.py."""
     import tomllib
     import release_gate
     items = [it for it in tomllib.loads(GATE.read_text(encoding="utf-8"))["item"] if it["id"] == item_id]
@@ -552,12 +552,17 @@ def gate_item(item_id):
 
 class ReleaseGateV1(unittest.TestCase):
     """Plan 5c Task FP-6 Step 5 (decisions-7 §64.6, §66.3.1, §88.1, §88.4, §120.1): the V1 gate of the
-    false-positive control, seven items, the fork-workflow setting and one open question, each open until met."""
+    false-positive control, seven items, the fork-workflow setting and one open question. An item may be closed
+    when met, like every other gate item, but then it carries its evidence (release_gate.py)."""
 
     def item(self, item_id, *needles):
         it = gate_item(item_id)
-        self.assertIs(it["closed"], False, item_id)
-        self.assertEqual(it["evidence"], "", item_id)
+        for field in ("id", "what", "source", "closed", "evidence"):
+            self.assertIn(field, it, item_id)
+        self.assertIsInstance(it["closed"], bool, item_id)
+        self.assertIsInstance(it["evidence"], str, item_id)
+        if it["closed"]:
+            self.assertTrue(it["evidence"].strip(), "%s is closed without evidence" % item_id)
         for n in needles:
             self.assertIn(n, it["what"], item_id)
         return it
@@ -570,7 +575,12 @@ class ReleaseGateV1(unittest.TestCase):
                   "0 en la puerta de salida y en los canarios")
 
     def test_release_gate_has_fork_workflow_approval_item(self):
-        self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks")
+        it = self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks",
+                       "Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto",
+                       "Cualquier otro valor, o no poder leerlo, impide activar lists.yml",
+                       "respuesta de la API, con su fecha")
+        # The public text says the setting and its value, never why (review of FP-6, I-2).
+        self.assertNotIn("caché", it["what"])
 
     def test_release_gate_has_first_report_exercise_item(self):
         self.item("FP6-FIRST-REPORT", "aviso de prueba", "lo contesta y lo cierra solo", "T7", "cerrado y bloqueado")
@@ -580,7 +590,8 @@ class ReleaseGateV1(unittest.TestCase):
 
     def test_release_gate_has_monthly_review_start_item(self):
         self.item("FP6-MONTHLY-REVIEW", "revisión mensual sin el titular", "sesión del proyecto programada",
-                  "vigilante de FP-5b", "reclamación formal", "registro")
+                  "vigilante de FP-5b", "procedimiento privado del director", "registro")
+        self.assertNotIn("reclamación formal", gate_item("FP6-MONTHLY-REVIEW")["what"])
 
     def test_release_gate_has_ci_output_tests_item(self):
         self.item("FP6-CI-OUTPUT-TESTS", "no_upload_artifact_path_holds_fp_report_or_dumps",
@@ -640,7 +651,10 @@ class FalsePositiveControlDoc(unittest.TestCase):
         # Totals only (R-143, §75.3): every backticked token with a dot is a file of the repository.
         tokens = [t for t in re.findall(r"`([^`]*)`", self.section) if "." in t]
         self.assertEqual([t for t in tokens if not re.search(r"\.(md|txt|json|toml|tsv|yml|py)$", t)], [])
-        self.assertIsNone(re.search(r"\b[a-z0-9-]+\.(com|net|org|pl|io|dev|app|es)\b", self.section))
+        # Any label.label outside the backticked file names, whatever its suffix (review of FP-6, m-5); numbers such
+        # as «0,29» use a comma, so a dot between two labels with a letter is a name.
+        bare = re.sub(r"`[^`]*`", "", self.section)
+        self.assertEqual(re.findall(r"\b[a-z0-9-]*[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\b", bare, re.IGNORECASE), [])
 
     def test_readme_says_v1_has_no_malware_domain_list(self):
         text = flat(README.read_text(encoding="utf-8"))

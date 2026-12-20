@@ -343,8 +343,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   (casi todas son subdominios de clientes de plataformas de alojamiento compartido, que el control de falsos
   positivos trata aparte). Las entradas llevan fecha y caducan a los seis meses aproximadamente. Decisión del
   director del 2026-12-20. La medición no valora ningún dominio concreto. El control de falsos positivos del §10 se
-  le aplica igual que a toda fuente de peligro (coste aceptado de la regla de popularidad: unas 60 a 100 entradas de
-  más de 131 000).
+  le aplica igual que a toda fuente de peligro. Coste de la regla de popularidad: la estimación anterior era de unas
+  60 a 100 entradas de más de 131 000; el ensayo del 2026-12-20 mide 374 (§10.9).
 
 ### urlhaus
 
@@ -1588,7 +1588,7 @@ Tranco fuera de línea, §10.6) y, para la regla 5, con CrUX (§10.2):
 | 2 | *Hosts* exactos de contenido de usuarios (`data/alojamientos-exactos.txt`) | 0 en las fuentes activas |
 | 3 | Nombres de «nunca bloquear» y dominios oficiales de marcas (`data/marcas.json`), con sus subdominios | 0 en las fuentes activas (la parte de marcas no se midió en FP-0); 0 en el ensayo de hoy |
 | 4 | Sufijos restringidos de instituciones (`data/sufijos-restringidos.txt`) | 11 de 173 120; 6 en `cert-polska` |
-| 5 | Popularidad: un nombre de la cadena hasta el dominio registrable dentro del primer 1 000 000 de CrUX | con Tranco, 3 034 de 173 120 (1,75 %), entre el 0,5 % y el 25 % según la fuente; en `cert-polska` con CrUX, ver abajo |
+| 5 | Popularidad: un nombre de la cadena hasta el dominio registrable dentro del primer 1 000 000 de CrUX. Las plataformas de `data/plataformas-multiusuario.txt` se suman a la PSL, así que en el subdominio de un cliente la cadena se corta antes del ápice de la plataforma: la popularidad de la plataforma no lo quita | con Tranco, 3 034 de 173 120 (1,75 %), entre el 0,5 % y el 25 % según la fuente; en `cert-polska` con CrUX, ver abajo |
 | 6 | Naturaleza de la fuente (`confidence`): una entrada de una fuente `community` solo entra si otra fuente independiente, no retenida, la lista; `heuristic` nunca entra en una lista DNS | en las fuentes de voluntarios dejaría entre el 0,3 % y el 6,5 % de cada una (entre el 93,5 % y el 99,7 % de sus entradas sin corroborar); 0 en una fuente `confirmed` |
 | 7 | Las líneas de `data/falsos-positivos.txt` (retiradas propias, §10.4), con sus subdominios | 0 líneas hoy |
 
@@ -1599,7 +1599,8 @@ dominios oficiales de marcas, y tienen alarma de crecimiento.
 **Alarmas, por fuente.** Una alarma **retiene** la fuente en esa compilación (no entra nada de ella) hasta su
 revisión:
 - `fp_alarm` (fuentes de peligro): más entradas quitadas entre los 10 000 primeros de la lista de popularidad que
-  `max_removed_top10k`, o una parte quitada mayor que `max_removed_share`;
+  `max_removed_top10k`, o una parte quitada mayor que `max_removed_share` (cuentan las entradas que quita cualquier
+  regla, también las retiradas de la regla 7);
 - más de 3 reglas de sufijo de una fuente sobre un sufijo público, una plataforma o un nombre popular en una misma
   compilación;
 - `growth_alarm`: las fuentes de un grupo juntas pasan de `max_entries` entradas, o de `1 + max_growth` veces las
@@ -1620,8 +1621,9 @@ Los dos valores de `fp_alarm` salen del ensayo con datos reales (tarea FP-6, pas
 la milésima).
 
 **Ensayo con datos reales (2026-12-20).** CrUX del mes 2026-11 (999 999 orígenes válidos, 13 de 13 canarios), PSL
-y `cert-polska` del día, con las mismas opciones de compilación que el flujo de las listas, sin
-`--popularity-pending` y solo con las fuentes que intervienen (la de peligro, la PSL y CrUX):
+y `cert-polska` del día. Fue una ejecución local, no una ejecución del flujo en GitHub Actions, con las mismas
+opciones de compilación que el flujo de las listas, sin `--popularity-pending` y solo con las fuentes que intervienen
+(la de peligro, la PSL y CrUX):
 - `cert-polska`: **130 972** entradas; quitadas **380** (regla 4: 6; regla 5: 374), es decir, el **0,29 %**;
   **1** de ellas entre los 10 000 primeros. Publica 130 592.
 - Puerta de salida sobre las listas compiladas, con el mismo fichero y el mismo corte: **0** problemas.
@@ -1638,9 +1640,7 @@ y `cert-polska` del día, con las mismas opciones de compilación que el flujo d
 
 **Fuentes fuera de la V1 y lo que cuesta.** Quedan fuera de la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
 `infinitytec-scams`, `durablenapkin-scam` y `nocoin`, por el criterio del §1.5 (precisión antes que cobertura): unos
-**41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312). Tampoco entran en la V1, sin que eso valore la fuente,
-`et-open-phishing`, `ublock-badware`, `netapi-compromised` y las tres secciones `adguard-*-firstparty`. El tipo
-`phishing` conserva solo `cert-polska`. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
+**41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312). **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
 dominios de malware**. El análisis de archivos y de apps no cambia.
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
