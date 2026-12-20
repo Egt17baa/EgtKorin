@@ -53,6 +53,39 @@ class LogScreenTest {
         rule.onNodeWithText("App desconocida", substring = true).assertExists()
     }
 
+    /**
+     * Director §123: «Permitir este dominio» is offered for a `trackers` block as for an `ads` one (at once, with no
+     * confirmation), and the exception it asks for is for that block's domain and category.
+     */
+    @Test
+    fun `allow button is offered for a trackers block as for an ads one`() {
+        val blocks =
+            LogState(
+                items =
+                    listOf(
+                        LogItem(2, "ads.example", FilterCategory.ADS, null, 0, allowed = false),
+                        LogItem(1, "trackers.example", FilterCategory.TRACKERS, null, 0, allowed = false),
+                    ),
+                loading = false,
+            )
+        val allowed = mutableListOf<Pair<String, FilterCategory>>()
+        val actions = LogActions(onAllow = { d, c -> allowed += d to c })
+        rule.setContent { AuroraTheme { LogScreen(blocks, actions = actions) } }
+
+        for (domain in listOf("ads.example", "trackers.example")) {
+            rule
+                .onNode(hasContentDescription("Permitir este dominio: $domain"))
+                .performScrollTo()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+        }
+
+        assertEquals(
+            listOf("ads.example" to FilterCategory.ADS, "trackers.example" to FilterCategory.TRACKERS),
+            allowed,
+        )
+    }
+
     @Test
     fun `category chips filter and the back button is reachable`() {
         var filter: FilterCategory? = FilterCategory.MALWARE
