@@ -96,9 +96,12 @@ el error `TooLarge` en lugar de truncar o abortar.
     (`||a..example^`); una lista de opciones `$` vacía o cuya primera opción no es un nombre. Es lo
     único que entra en el ratio (`max_skipped_ratio`): un cambio de formato (una página HTML en
     lugar de la lista) sigue haciendo fallar la compilación. Lo que el ratio ya no ve, una lista que
-    pase a tener solo reglas bien formadas pero inútiles (todas `filtered`), lo detectan el suelo de
-    entradas de la fuente (`min_entries` o `--source-min-entries`, y `--source-min-ratio` frente a la
-    compilación anterior) y su alarma de crecimiento (`growth_alarm`).
+    pase a tener solo reglas bien formadas pero inútiles (todas `filtered`), lo frenan dos cosas: una
+    fuente con 0 entradas válidas hace fallar la compilación, y `--source-min-ratio` (0,5) no deja
+    que la fuente baje de la mitad de sus entradas en la compilación anterior (`--previous-sources`;
+    no se aplica en la primera compilación de una fuente). Ninguna fuente adblock tiene
+    `min_entries`, y `--source-min-entries` vale 1 en la CI. El límite: una fuente que conserve al
+    menos la mitad de sus entradas y gane cualquier cantidad de líneas `filtered` pasa sin aviso.
 
   `!` es comentario y la cabecera `[Adblock Plus 2.0]` no cuenta. Por eso `!#include x.txt`
   (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga nada más que el fichero de
