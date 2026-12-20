@@ -3,7 +3,9 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Checks on lists kept in the docs: the manual-check list of `docs/android.md` has its nine Plan 5b lines, and the
 pendientes file of Plan 5b holds every parked row of the final review's three triage tables; and the legal register
-keeps out what director ruling §76 and the round-3 texts keep out (unpublished opinions, a human promise in §4.7)."""
+keeps out what director ruling §76 and the round-3 texts keep out (unpublished opinions, a human promise in §4.7); and
+the runbook of the false-positive channel (Plan 5c Task FP-5d) carries counsel's texts word for word."""
+import datetime
 import re
 import sys
 import unittest
@@ -351,6 +353,179 @@ class LegalRegister(unittest.TestCase):
         self.assertEqual(["si se confirma", "hashes-allow.txt"], human_promises(wrong_app_item(text)))
         two_items = "\n7. **App marcada por error** pide la corrección.\n8. **Otro** si se confirma\n"
         self.assertEqual([], human_promises(wrong_app_item(two_items)))
+
+
+# Plan 5c Task FP-5d: the runbook of the false-positive channel (docs/legal/falsos-positivos.md).
+RUNBOOK = ROOT / "docs" / "legal" / "falsos-positivos.md"
+# The public form of counsel's reading of the texts of the procedure for relisted names (§8 of this opinion).
+CHECKER_OPINION = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-del-comprobador.md"
+
+
+# Counsel's definition of a formal claim (lane L §1, with §10.1(k)), copied word for word: FP-5d copies it literally
+# into the runbook, and without it the mailbox would be a removal button (R-136; amendment 70).
+COUNSEL_FORMAL_CLAIM = (
+    '**Reclamación formal.** Cuenta como reclamación formal, y solo ella, el mensaje que cumple **todos** '
+    'estos requisitos: 1. **Por dónde.** Llega por escrito al buzón seguridad.egt17baa@gmail.com. Un '
+    'aviso o un comentario en GitHub, un mensaje en redes sociales o cualquier otro cauce no es una '
+    'reclamación formal. 2. **Quién reclama.** (a) El titular del nombre de dominio listado o del dominio '
+    'del que cuelga; (b) quien actúe en su nombre (abogado, apoderado o representante legal), diciendo en '
+    'nombre de quién actúa; o (c) una autoridad pública o un órgano judicial, en el ejercicio de sus '
+    'funciones. 3. **Identificación.** Dice quién reclama: nombre y apellidos o razón social, y una '
+    'dirección de contacto. Un mensaje anónimo o firmado solo con un seudónimo no es una reclamación '
+    'formal. 4. **Qué dominio.** Escribe el nombre o los nombres de dominio exactos. Una reclamación '
+    'genérica («todas mis webs», «mi empresa») no basta para los nombres que no escribe. 5. **Con qué '
+    'base.** Dice, aunque sea en una frase, por qué pide que el dominio deje de figurar (por ejemplo, que '
+    'la web es suya y legítima y la inclusión perjudica su reputación o su actividad), y pide '
+    'expresamente que se retire. 6. **Prueba de que el dominio es suyo** (no se exige a una autoridad), '
+    'una de estas: - el mensaje se envía desde una dirección de correo de ese dominio o del dominio del '
+    'que cuelga, y el correo llega autenticado para ese dominio (SPF o DKIM); - el dominio publica en su '
+    'DNS un registro TXT con el texto `egtkorin-reclamacion=<AAAA-MM-DD>`, con la fecha del mensaje; - lo '
+    'firma un abogado o representante que se identifica y declara actuar en nombre del titular. 7. '
+    '**Idioma.** Está escrito en español o en inglés. **Qué pasa con una reclamación formal.** Si el '
+    'dominio figura en una lista de peligro (`phishing` o `malware`) de la publicación vigente, sale de '
+    'ella en la **publicación siguiente** de las listas, por una línea de la regla 7 (véase «Líneas de la '
+    'regla 7»). El caso se estudia **después**, con el abogado. La retirada no es una valoración del '
+    'dominio ni el reconocimiento de lo que afirma la reclamación. Si el dominio no figura en ninguna '
+    'lista de peligro, se responde con el texto fijo B3; si figura solo en una lista que no es de peligro '
+    '(anuncios, rastreadores, acortadores o alojamientos), con el B4 y se estudia sin retirada previa; si '
+    'se refiere a una app o a un archivo (lista de *hashes*), con el B6. **Lo que no llega a eso** recibe '
+    'la respuesta automática del buzón (§2.A) y, si alguien de una sesión del proyecto lo lee, el texto '
+    'fijo B1. No se retira nada. **Una solicitud de protección de datos** (arts. 15 a 22 RGPD) no es una '
+    'reclamación formal y no necesita los requisitos 4 a 6: basta con que diga qué derecho ejerce y sobre '
+    'qué dato. Una oposición (art. 21) al tratamiento de un dominio que identifica a quien la ejerce se '
+    'resuelve retirándolo (regla 7; §4.8 de `fuentes-de-datos.md`). Si hay dudas razonables sobre la '
+    'identidad, se pide solo lo imprescindible para resolverlas (art. 12.6 RGPD).'
+)
+
+# Counsel's paragraph on the channel's personal data (M-13; lane L §2.C), word for word.
+COUNSEL_DATA_PROTECTION = (
+    '**Datos personales del canal.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto: '
+    'seguridad.egt17baa@gmail.com. Finalidad: responder a los avisos de falsos positivos y a las '
+    'reclamaciones, y limitar el abuso del canal. Base jurídica: interés legítimo (art. 6.1.f RGPD). '
+    'Datos: el nombre de la cuenta de GitHub que abre el aviso y el dominio avisado; en el buzón, lo que '
+    'contenga el mensaje. Conservación: el aviso queda público en GitHub, que es responsable '
+    'independiente de su plataforma; los correos del buzón se conservan mientras dure el caso y el plazo '
+    'de prescripción de las acciones que pudieran derivarse. Derechos (acceso, rectificación, supresión, '
+    'oposición, limitación): por seguridad.egt17baa@gmail.com; también puedes reclamar ante la Agencia '
+    'Española de Protección de Datos (aepd.es).'
+)
+
+# Counsel's «Registro» (lane L §10.1(b), still in force after §13 and §17), word for word.
+COUNSEL_REGISTER = (
+    '**Registro.** El motivo de cada línea de la regla 7 y el enlace al caso no se guardan en el '
+    'repositorio: viven solo en el buzón seguridad.egt17baa@gmail.com, con la referencia de la línea como '
+    'etiqueta. En el repositorio solo quedan la línea de `data/falsos-positivos.txt` y, en '
+    '`docs/legal/revision-mensual.md`, la constancia de cada revisión.'
+)
+
+
+def unquoted(text):
+    """The text with the «> » of every quote line taken away, flattened: a quoted text reads as its words."""
+    return flat(re.sub(r"^> ?", "", text, flags=re.M))
+
+
+def quote_after(text, marker):
+    """The quote that follows the line holding `marker` (blank quote lines included), flattened."""
+    lines = text[text.index(marker):].splitlines()[1:]
+    quote, started = [], False
+    for line in lines:
+        if line.startswith(">"):
+            quote.append(line[2:] if line.startswith("> ") else "")
+            started = True
+        elif started:
+            break
+    if not quote:
+        raise AssertionError("no quote after " + marker)
+    return flat("\n".join(quote)).strip()
+
+
+def fixed_form(text, start):
+    """The fixed line form quoted as `- <AAAA-MM-DD> ...` that starts with `start`, without its backticks."""
+    m = re.search(r"^> `(%s[^`]*)`$" % re.escape(start), text, re.M)
+    if m is None:
+        raise AssertionError("no fixed form " + start)
+    return m.group(1)
+
+
+class FalsePositiveRunbook(unittest.TestCase):
+    def setUp(self):
+        self.text = RUNBOOK.read_text(encoding="utf-8")
+        self.flat = unquoted(self.text)
+
+    def test_fp_runbook_names_no_removal_power_and_legal_demand_path(self):
+        import fp_triage
+        # Amendment 66: the formal route is FORMAL_ROUTE, written as the constant has it; a report removes nothing;
+        # a formal claim removes first (D5); the monthly relation works from the label `sigue-listado` (C5).
+        self.assertIn("`FORMAL_ROUTE`", self.text)
+        self.assertIn(fp_triage.FORMAL_ROUTE, self.text)
+        self.assertIn("**Ningún aviso, ni ningún número de avisos, retira una entrada**", self.flat)
+        self.assertIn("sale de ella en la **publicación siguiente** de las listas, por una línea de la regla 7",
+                      self.flat)
+        self.assertIn("lo primero es **retirar** el dominio, no discutir", self.flat)
+        self.assertIn("Lo único que hace el titular** es abrir una sesión del proyecto cuando llega algo al buzón",
+                      self.flat)
+        self.assertIn("`%s`" % fp_triage.LABEL_STILL, self.text)
+        self.assertIn("no usa ninguna IA", self.flat)
+        self.assertIn("Interaction limits", self.text)
+        self.assertIn("el dueño de una web peligrosa puede sacarla de las listas con una reclamación formal de verdad",
+                      self.flat)
+
+    def test_fp_runbook_has_counsels_formal_claim_definition(self):
+        self.assertIn(COUNSEL_FORMAL_CLAIM, self.flat)
+        # The definition points at these sections and texts: each one exists in the runbook.
+        self.assertIn("### 2.A Respuesta automática del buzón", self.text)
+        self.assertIn("## 3. Líneas de la regla 7", self.text)
+        for b in ("B1", "B3", "B4", "B6"):
+            self.assertIn("**%s. " % b, self.text)
+        self.assertIn(COUNSEL_REGISTER, self.flat)
+
+    def test_fp_runbook_review_is_monthly(self):
+        import fp_triage
+        self.assertNotIn("semestral", self.text.lower())
+        self.assertIn("La revisión de los avisos que siguen listados es **mensual**", self.text)
+        # The two line forms of docs/legal/revision-mensual.md, filled in, are what the watchdogs of FP-5b read.
+        review = fixed_form(self.text, "- <AAAA-MM-DD> · relación del")
+        look = fixed_form(self.text, "- <AAAA-MM-DD> · nombres vueltos a listar")
+        filled = lambda form: form.replace("<AAAA-MM-DD>", "2027-01-02").replace("<n>", "3")
+        self.assertEqual(datetime.date(2027, 1, 2), fp_triage.last_review(filled(review)))
+        self.assertEqual(datetime.date(2027, 1, 2), fp_triage.last_relisted_look(filled(look)))
+
+    def test_fp_runbook_has_data_protection_paragraph(self):
+        self.assertIn(COUNSEL_DATA_PROTECTION, self.flat)
+        self.assertIn("## 8. Datos personales", self.text)
+
+    def test_fp_runbook_rule7_texts_are_counsels(self):
+        opinion = CHECKER_OPINION.read_text(encoding="utf-8")
+        for marker, mine in (("«Líneas de la regla 7»:**", "## 3. Líneas de la regla 7"),
+                             ("`docs/legal/falsos-positivos.md`, procedimiento:**", "## 4. Nombres vueltos a listar"),
+                             ("**Cabecera de `docs/legal/revision-mensual.md`:**", "empieza con esta cabecera:")):
+            self.assertEqual(quote_after(opinion, marker), quote_after(self.text, mine), marker)
+        self.assertEqual(fixed_form(opinion, "- <AAAA-MM-DD> · nombres vueltos a listar"),
+                         fixed_form(self.text, "- <AAAA-MM-DD> · nombres vueltos a listar"))
+
+    def test_fp_runbook_promises_no_term_and_gives_no_cause(self):
+        # The 7 days are the scheduling of a session and of the watchdog, said once, inside counsel's procedure
+        # (§95.4.4, §96.3); no other sentence carries a term. No line of rule 7 is quoted, so no cause is paired.
+        self.assertEqual(1, self.flat.count("7 días"))
+        self.assertIn("que cero y pasan 7 días sin constancia, el proceso automático lo dice", self.flat)
+        for bad in ("siete días", "en un plazo de", "nos comprometemos", "<via-formal>"):
+            self.assertNotIn(bad, self.flat.lower())
+        self.assertIsNone(re.search(r"retirada:\d{4}-\d{2}-\d{2}-\d+", self.text))
+
+    def test_fp_runbook_self_test(self):
+        sample = "x\n**M:**\n\n> a\n>\n> b `c`\n\nfin\n> `- <AAAA-MM-DD> · z: <n>`\n"
+        self.assertEqual("a b `c`", quote_after(sample, "**M:**"))
+        self.assertEqual("- <AAAA-MM-DD> · z: <n>", fixed_form(sample, "- <AAAA-MM-DD> · z"))
+        with self.assertRaises(AssertionError):
+            quote_after("**M:**\n\nfin\n", "**M:**")
+        with self.assertRaises(AssertionError):
+            fixed_form(sample, "- <AAAA-MM-DD> · y")
+        self.assertNotIn(COUNSEL_FORMAL_CLAIM, unquoted(self.text.replace("**Con qué base.**", "**Base.**")))
+
+    def test_fuentes_4_2_says_one_reference_form(self):
+        # Counsel's text (j) (lane L §10.1; amendment 73), in FP-5d's commit.
+        self.assertIn("referencia, sin datos personales; la referencia es la misma para toda retirada y no dice su "
+                      "motivo;", flat(legal_section("## 4. ")))
 
 
 if __name__ == "__main__":

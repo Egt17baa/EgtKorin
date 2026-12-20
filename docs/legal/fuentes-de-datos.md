@@ -530,8 +530,9 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    *[Texto del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §5.2 y §6.3; sustituye al anterior, que
    mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
    `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
-   referencia, sin datos personales; ese fichero no responde a avisos: lo edita el proyecto en la revisión mensual
-   o ante una reclamación formal, nunca el proceso automático. Retirada previa ante una reclamación formal y revisión
+   referencia, sin datos personales; la referencia es la misma para toda retirada y no dice su motivo; ese fichero
+   no responde a avisos: lo edita el proyecto en la revisión mensual o ante una reclamación formal, nunca el proceso
+   automático. Retirada previa ante una reclamación formal y revisión
    mensual: revisión del abogado del 2026-12-20, §10.7.]*
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
