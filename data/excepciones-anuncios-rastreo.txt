@@ -2,7 +2,8 @@
 # Excepciones de las listas de anuncios y de rastreo (`ads` y `trackers`). Datos del proyecto.
 # Cada línea es un nombre exacto, sin motivo. La compilación quita de `ads` y `trackers` la entrada de ese nombre
 # exacto, de cualquier fuente; una entrada más específica (un subdominio) se queda. Nunca actúa sobre las listas de
-# peligro ni sobre las de precaución. Una línea no es una valoración del dominio. Sin datos personales.
+# peligro ni sobre las de precaución. Una línea no es una valoración del dominio ni de su titular, ni implica
+# ninguna relación entre ese titular y EgtKorin. Sin datos personales.
 # Formato: un nombre por línea (ASCII, en minúsculas, sin punto final); '#' empieza un comentario.
 ac24horas.com
 ad.nl

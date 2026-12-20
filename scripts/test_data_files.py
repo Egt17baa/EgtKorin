@@ -2023,7 +2023,8 @@ class FalsePositiveControlData(unittest.TestCase):
         # project's own ads and trackers lists never hold one of its names (the exit gate would fail).
         path = ROOT / "data" / EXCEPTIONS_FILE
         text = path.read_text(encoding="utf-8")
-        self.assertIn("Una línea no es una valoración del dominio", " ".join(
+        self.assertIn("Una línea no es una valoración del dominio ni de su titular, ni implica ninguna relación "
+                      "entre ese titular y EgtKorin.", " ".join(
             l.lstrip("# ") for l in text.splitlines() if l.startswith("#")))
         names = []
         for n, line in data_lines(path):
