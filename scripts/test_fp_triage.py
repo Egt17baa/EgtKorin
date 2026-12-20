@@ -50,8 +50,10 @@ def event(text, number=7, author="alguien", created=NOW):
                                           "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}}
 
 
-def release_dir(lists=None, generated="2026-12-19T04:41:00Z", counts=None, manifest_extra=None, tamper=None):
-    """A temporary release directory: manifest.json, the lists and source-counts.json."""
+def release_dir(lists=None, generated="2026-12-19T04:41:00Z", counts=None, manifest_extra=None, tamper=None,
+                sources=None):
+    """A temporary release directory: manifest.json, the lists and source-counts.json. `sources`: {kind: [(name,
+    url)]} for the kinds that do not have the one CERT Polska source."""
     d = Path(tempfile.mkdtemp())
     lists = {"phishing": [("listado.test", False), ("padre.test", True)]} if lists is None else lists
     rows = []
@@ -60,7 +62,9 @@ def release_dir(lists=None, generated="2026-12-19T04:41:00Z", counts=None, manif
         name = "%s.kfl" % kind
         (d / name).write_bytes(data)
         rows.append({"id": kind, "kind": kind, "file": name, "sha256": hashlib.sha256(data).hexdigest(),
-                     "size": len(data), "sources": [{"name": SOURCE, "url": "https://hole.cert.pl/x", "license": "x"}]})
+                     "size": len(data),
+                     "sources": [{"name": n, "url": u, "license": "x"}
+                                 for n, u in (sources or {}).get(kind, [(SOURCE, "https://hole.cert.pl/x")])]})
     manifest = {"format": 1, "generated_at": generated, "lists": rows}
     manifest.update(manifest_extra or {})
     (d / "manifest.json").write_text(json.dumps(manifest))
@@ -302,6 +306,37 @@ class Unreadable(unittest.TestCase):
         rel = release(manifest_extra={"withheld": ["malware"]})
         self.assertIsInstance(rel, fp.Release)
         self.assertEqual(fp.triage(report(), rel, VIAS, [], NOW).text_id, "listed_facts")
+
+    def withheld(self):
+        return release(lists={"ads": [("anuncio.test", False)]}, manifest_extra={"withheld": ["phishing"]})
+
+    def test_withheld_kind_never_gives_not_listed(self):
+        a = fp.triage(report("listado.test"), self.withheld(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "lists_unreadable")
+        self.assertFalse(a.close)
+
+    def test_withheld_kind_never_gives_left_lists(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        issue = {"number": 7, "created_at": NOW}
+        comments = [{"author": fp.BOT, "body": a.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, self.withheld(), VIAS, NOW + datetime.timedelta(days=3)))
+        end = fp.daily_look(issue, comments, self.withheld(), VIAS, NOW + datetime.timedelta(days=14))
+        self.assertNotEqual(end.text_id, "left_lists")
+        pending = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)
+        b = fp.daily_look(issue, [{"author": fp.BOT, "body": pending.comment}], self.withheld(), VIAS,
+                          NOW + datetime.timedelta(days=3))
+        self.assertIsNone(b)
+
+    def test_withheld_kind_keeps_the_report_in_the_relation(self):
+        r = fp.monthly_relation([{"number": 12, "name": "listado.test"}], self.withheld(), NOW)
+        self.assertEqual((r.still, r.actions), ([12], []))
+
+    def test_withheld_kind_still_answers_a_name_in_a_list_present(self):
+        a = fp.triage(report("anuncio.test"), self.withheld(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "listed_facts")
+
+    def test_kind_both_published_and_withheld_is_unreadable(self):
+        self.assertIsInstance(release(manifest_extra={"withheld": ["phishing"]}), fp.Unreadable)
 
     def test_t9_closes_after_14_days_with_second_paragraph(self):
         a = fp.triage(report(), fp.Unreadable("x"), VIAS, [], NOW)

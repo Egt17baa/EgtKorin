@@ -112,6 +112,7 @@ class Refusal:
 
 
 IGNORE = object()  # an issue that is not a false-positive report: the workflow leaves it alone
+UNKNOWN = object()  # the publication cannot tell whether a name is listed: treated as T9 (C6, Invariant 1)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -124,6 +125,7 @@ class Release:
     date: str  # YYYY-MM-DD of the manifest's generated_at
     lists: dict  # kind -> (KFL2 bytes, ((source name, source url), ...))
     counts: object  # {"retirada_relisted", "retirada_lines", "retirada_relisted_since"} or None (unreadable)
+    withheld: tuple = ()  # kinds this publication does not bring (amendment 67): a fault, not a scope
 
 
 @dataclasses.dataclass(frozen=True)
@@ -375,6 +377,8 @@ def read_release(release_dir):
     withheld = manifest.get("withheld", [])
     if not isinstance(withheld, list) or not all(isinstance(k, str) for k in withheld):
         return Unreadable("withheld")
+    if any(isinstance(i, dict) and i.get("kind") in withheld for i in manifest["lists"]):
+        return Unreadable("a kind both published and withheld")
     lists = {}
     for item in manifest["lists"]:
         if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
@@ -404,7 +408,8 @@ def read_release(release_dir):
         except ValueError:
             return Unreadable("list is not KFL2")
         lists[kind] = (data, tuple(named))
-    return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"))
+    return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"),
+                   withheld=tuple(withheld))
 
 
 def via_for(url, attribution_url=None):
@@ -424,7 +429,9 @@ def vias_from_sources(doc):
 
 
 def lookup(release, name, vias):
-    """[(kind, listed name, source name, via)] for every list and source of the publication that lists `name`."""
+    """[(kind, listed name, source name, via)] for every list and source of the publication that lists `name`; []
+    only if the publication can tell that no list holds it; UNKNOWN otherwise (a withheld kind, amendment 67: the
+    source may still list it)."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -433,6 +440,8 @@ def lookup(release, name, vias):
         listed = kfl_listed_name(data, name)
         if listed:
             found.extend((kind, listed, s, vias.get(s) or via_for(u)) for s, u in sources)
+    if not found and release.withheld:
+        return UNKNOWN
     return found
 
 
@@ -544,10 +553,10 @@ def triage(report, release, vias, others, now):
     if twins:
         return _closed(n, "duplicate", reply("duplicate", dict(base, numero=str(twins[0])),
                                              state={"name": name, "state": "closed"}), _title(name))
-    if isinstance(release, Unreadable):
+    pairs = UNKNOWN if isinstance(release, Unreadable) else lookup(release, name, vias)
+    if pairs is UNKNOWN:
         return Action(n, "lists_unreadable", reply("lists_unreadable", base, state={"name": name, "state": "pending"}),
                       title=_title(name))
-    pairs = lookup(release, name, vias)
     if not pairs:
         return _closed(n, "not_listed", reply("not_listed", dict(base, fecha=release.date),
                                               state={"name": name, "state": "closed"}), _title(name))
@@ -570,7 +579,8 @@ def daily_look(issue, comments, release, vias, now):
         return None
     expired = now - issue["created_at"] >= datetime.timedelta(days=LOOK_DAYS)
     done = {"name": name, "state": "closed"}
-    if isinstance(release, Unreadable):
+    pairs = UNKNOWN if isinstance(release, Unreadable) else lookup(release, name, vias)
+    if pairs is UNKNOWN:
         if not expired:
             return None
         if last["state"] == "listed" and last.get("pairs") and last.get("date"):
@@ -578,7 +588,6 @@ def daily_look(issue, comments, release, vias, now):
             return _closed(n, "still_listed_closed", reply("still_listed_closed", {"fecha": last["date"]}, pairs, done),
                            labels=(LABEL_STILL,))
         return _closed(n, "lists_unreadable_closed", reply("lists_unreadable_closed", {}, state=done))
-    pairs = lookup(release, name, vias)
     base = {"dominio": "`%s`" % name, "fecha": release.date}
     if not pairs:
         tid = "not_listed" if last["state"] == "pending" else "left_lists"
@@ -605,7 +614,8 @@ def monthly_relation(labelled, release, now):
         return Relation(numbers, [], _both("relation_unreadable", {"fecha-hoy": today}))
     still, actions = [], []
     for r in sorted(labelled, key=lambda r: r["number"]):
-        if lookup(release, r["name"], {}):
+        found = lookup(release, r["name"], {})
+        if found is UNKNOWN or found:
             still.append(r["number"])
         else:
             actions.append(Action(r["number"], "left_lists",
