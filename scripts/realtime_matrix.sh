@@ -1248,7 +1248,9 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
   # unreadable file is written) to the phase's end line (`twin_first=`, logged before the clean-up, whose own DELETE
   # on a doubted name traces `rt8 arrival unexplained` too); no marker or no end line, nothing is read. The folder is
   # matched as `<dir>-tw/tw/` (a path in it) or a line ending in `<dir>-tw/tw` (`rt8 watch unread dir=`), never as a
-  # bare prefix.
+  # bare prefix. Director decisions-7 §83.3 (run 50588155448, 34: exit 141): awk picks the first line itself; a
+  # reader that leaves at its first line (`grep -m 1`) killed awk writing the rest of a big window, and `pipefail`
+  # with `set -e` ended the script with no row.
   by=none
   if [ "$lost" = no ]; then
     first="$(awk -v a="$dir-tw/tw/" -v b="$dir-tw/tw" '
@@ -1256,8 +1258,13 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
       !on && /rt8 look nonutf8 twin_first_write/ { on = 1; next }
       on && /rt8 look nonutf8 twin_first=/ { ended = 1; exit }
       on && (index($0, a) || substr($0, length($0) - length(b) + 1) == b) { kept[n++] = $0 }
-      END { if (ended) for (i = 0; i < n; i++) print kept[i] }' "$trace" \
-      | { grep -m 1 -oE 'rt8 (scan arrival-of-stored-file|arrival unexplained|rs unread|watch unread)' || true; })"
+      END {
+        if (ended) for (i = 0; i < n; i++)
+          if (match(kept[i], /rt8 (scan arrival-of-stored-file|arrival unexplained|rs unread|watch unread)/)) {
+            print substr(kept[i], RSTART, RLENGTH)
+            exit
+          }
+      }' "$trace")"
     case "$first" in
       *arrival*) by=rule ;;
       *unread*) by=listing ;;
