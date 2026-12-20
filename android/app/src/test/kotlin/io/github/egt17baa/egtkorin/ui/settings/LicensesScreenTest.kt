@@ -13,11 +13,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import org.junit.Assert.assertArrayEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
@@ -86,6 +89,61 @@ class LicensesScreenTest {
         tagged("licenses_toggle_RUST").performClick()
         shown("Copyright (c) zip").assertExists()
         shown("zip - MIT").assertExists()
+    }
+
+    @Test
+    fun `licenses_screen_names_each_bundled_list_licence - from list-licences_json, with where the source is`() {
+        val state =
+            LicensesState(
+                loading = false,
+                listLicences =
+                    listOf(
+                        ListLicence("ads", "Apache-2.0", hasSource = false),
+                        ListLicence("trackers", "GPL-3.0-only", hasSource = true),
+                    ),
+            )
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        shown("Licencias de las listas incluidas").assertExists()
+        shown("Lista ads: Apache-2.0\nLista trackers: GPL-3.0-only (su fuente está en la publicación de las listas)")
+            .assertExists()
+        rule.onNodeWithText("Licencia de la lista: ver la release").assertDoesNotExist()
+    }
+
+    @Test
+    fun `licenses_screen_without_list_licences_points_to_release - no file, no guess`() {
+        rule.setContent { AuroraTheme { LicensesScreen(LicensesState(loading = false)) } }
+        shown("Licencias de las listas incluidas").assertExists()
+        shown("Licencia de la lista: ver la release").assertExists()
+    }
+
+    @Test
+    fun `licenses_screen_shows_the_licence_texts_of_bundled_data - MPL, CC BY-SA and Unicode on demand`() {
+        val state =
+            LicensesState(
+                loading = false,
+                documents =
+                    listOf(
+                        LegalDocument(LegalDocumentKind.MPL, listOf(NoticeSection("", "Mozilla Public License"))),
+                        LegalDocument(LegalDocumentKind.CC_BY_SA, listOf(NoticeSection("", "Attribution-ShareAlike"))),
+                        LegalDocument(LegalDocumentKind.UNICODE, listOf(NoticeSection("", "UNICODE LICENSE V3"))),
+                    ),
+            )
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        shown("Mozilla Public License 2.0 (Public Suffix List)").assertExists()
+        shown("Creative Commons Atribución-CompartirIgual 4.0 (listas con datos CC BY-SA)").assertExists()
+        shown("Licencia Unicode v3 (datos de Unicode)").assertExists()
+        tagged("licenses_toggle_UNICODE").performClick()
+        shown("UNICODE LICENSE V3").assertExists()
+    }
+
+    @Test
+    fun `licence_texts_of_bundled_data_are_app_assets - the three texts, byte for byte, in the debug APK`() {
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "NOTICE").isFile }
+        val assets = RuntimeEnvironment.getApplication().assets
+        for (kind in listOf(LegalDocumentKind.MPL, LegalDocumentKind.CC_BY_SA, LegalDocumentKind.UNICODE)) {
+            val shipped = assets.open(kind.asset).use { it.readBytes() }
+            assertArrayEquals(kind.asset, File(root, kind.asset).readBytes(), shipped)
+        }
     }
 
     /** Scrolls the lazy list until a node with exactly [text] is composed, and returns it. */

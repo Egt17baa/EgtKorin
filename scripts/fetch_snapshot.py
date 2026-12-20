@@ -18,6 +18,12 @@ normal commit recorded, while later signed snapshots need no new commit. --write
 <file> verifies the snapshot the same way (with <file>, if it exists, as the floor) and
 then records it in <file> (how the floor is raised; never together with --lock).
 On success the bundled manifest's SHA-256 and generated_at are printed.
+
+--legal-out <dir> (Plan 5c Task 13) also fetches list-licences.json (the output licence of each list and its source
+asset; legal information, not signed) when the release has it: every list file it names must be the signed
+manifest's file of that kind, and every source asset it names (source-<kind>-<16 hex>.tar.gz, the one of that list
+file) must match its SHA-256. They are written to <dir>, next to the snapshot and never inside it, for the APK
+release to attach; a release without list-licences.json leaves <dir> empty.
 Standard library only.
 """
 import argparse
@@ -55,10 +61,18 @@ GENERATED_AT_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-
 LOCK_NAME = "android/lists-snapshot.lock"
 MAX_LOCK = 4096
 LOCK_KEYS = ("manifest_sha256", "generated_at")
+LIST_LICENCES = "list-licences.json"
+MAX_LIST_LICENCES = 1 << 20
+SOURCE_RE = re.compile(r"^source-([a-z]{1,16})-([0-9a-f]{16})\.tar\.gz$")
+COPYLEFT = {"CC-BY-SA-4.0", "GPL-3.0-only", "MPL-2.0"}
 
 
 class SnapshotError(Exception):
     """The snapshot cannot be fetched or verified."""
+
+
+class NotFound(SnapshotError):
+    """The release has no file of that name (HTTP 404)."""
 
 
 def _allowed(url):
@@ -93,6 +107,10 @@ def _download(opener, url, dest, limit, exact=None):
                 f.write(chunk)
     except SnapshotError:
         raise
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise NotFound("%s: download failed (HTTP 404)" % dest.name)
+        raise SnapshotError("%s: download failed (%s)" % (dest.name, type(e).__name__))
     except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         raise SnapshotError("%s: download failed (%s)" % (dest.name, type(e).__name__))
     if exact is not None and total != exact:
@@ -243,6 +261,43 @@ def _entries(doc):
     return out
 
 
+def _source_name(list_file):
+    stem = list_file.rsplit(".", 1)[0]
+    kind, _, hexa = stem.rpartition("-")
+    return "source-%s-%s.tar.gz" % (kind, hexa)
+
+
+def _list_licences(path, doc):
+    """The source assets [(name, sha256)] a list-licences.json asks for, after checking it against the signed
+    manifest `doc`. SnapshotError if anything does not match."""
+    bad = SnapshotError("%s: does not match the signed manifest or is malformed" % LIST_LICENCES)
+    try:
+        lic = strict_json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        raise bad
+    if not isinstance(lic, dict) or set(lic) != {"format", "lists"} or lic["format"] != 1 \
+            or not isinstance(lic["lists"], dict):
+        raise bad
+    files = {(e.get("kind"), e.get("file")) for e in doc["lists"] if isinstance(e, dict)}
+    out = []
+    for kind, row in lic["lists"].items():
+        if not isinstance(row, dict) or set(row) != {"file", "license", "source"} \
+                or (kind, row["file"]) not in files or not isinstance(row["license"], str):
+            raise bad
+        source = row["source"]
+        if (source is None) != (row["license"] not in COPYLEFT):
+            raise bad
+        if source is None:
+            continue
+        if not isinstance(source, dict) or set(source) != {"name", "sha256"} \
+                or not isinstance(source["name"], str) or not SOURCE_RE.match(source["name"]) \
+                or source["name"] != _source_name(row["file"]) \
+                or not isinstance(source["sha256"], str) or not SHA_RE.match(source["sha256"]):
+            raise bad
+        out.append((source["name"], source["sha256"]))
+    return out
+
+
 def _sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -270,6 +325,7 @@ def _publish(stage, out):
 
 def run(args):
     korin, public, out = Path(args.korin), Path(args.public), Path(args.out)
+    legal_out = Path(args.legal_out) if args.legal_out else None
     if not public.is_file():
         raise SnapshotError("public key file not found")
     if args.lock:
@@ -279,6 +335,8 @@ def run(args):
     else:
         lock = None
     out.parent.mkdir(parents=True, exist_ok=True)
+    if legal_out is not None:
+        legal_out.parent.mkdir(parents=True, exist_ok=True)
     src_dir = Path(args.from_dir) if args.from_dir else None
     base = None
     opener = None
@@ -297,6 +355,19 @@ def run(args):
         else:
             _download(opener, base + urllib.parse.quote(name), dest, limit, exact)
 
+    def get_optional(name, dest, limit):
+        """Like get, but False (and nothing fetched) when the release has no such file: absent locally, or a 404."""
+        if src_dir is not None:
+            if not os.path.lexists(src_dir / name):
+                return False
+            _copy_local(src_dir, name, dest, limit)
+            return True
+        try:
+            _download(opener, base + urllib.parse.quote(name), dest, limit)
+        except NotFound:
+            return False
+        return True
+
     with tempfile.TemporaryDirectory(prefix="snapshot-fetch-") as tmp:
         work = Path(tmp)
         manifest, sig = work / "manifest.json", work / "manifest.sig"
@@ -312,14 +383,35 @@ def run(args):
             get(name, dest, size, exact=size)
             if _sha256(dest) != sha:
                 raise SnapshotError("%s: sha256 does not match manifest" % name)
+        legal = []
+        if legal_out is not None:
+            legal_dir = work / "legal"
+            legal_dir.mkdir()
+            if get_optional(LIST_LICENCES, legal_dir / LIST_LICENCES, MAX_LIST_LICENCES):
+                legal.append(LIST_LICENCES)
+                for name, sha in _list_licences(legal_dir / LIST_LICENCES, doc):
+                    get(name, legal_dir / name, MAX_LIST)
+                    if _sha256(legal_dir / name) != sha:
+                        raise SnapshotError("%s: sha256 does not match %s" % (name, LIST_LICENCES))
+                    legal.append(name)
         stage = Path(tempfile.mkdtemp(prefix=out.name + ".stage-", dir=out.parent))
+        legal_stage = None
         try:
             for name in ["manifest.json", "manifest.sig"] + [e[0] for e in entries]:
                 shutil.copyfile(work / name, stage / name)
             stage.chmod(0o755)
+            if legal_out is not None:
+                legal_stage = Path(tempfile.mkdtemp(prefix=legal_out.name + ".stage-", dir=legal_out.parent))
+                for name in legal:
+                    shutil.copyfile(work / "legal" / name, legal_stage / name)
+                legal_stage.chmod(0o755)
             _publish(stage, out)
+            if legal_stage is not None:
+                _publish(legal_stage, legal_out)
         except BaseException:
             shutil.rmtree(stage, ignore_errors=True)
+            if legal_stage is not None:
+                shutil.rmtree(legal_stage, ignore_errors=True)
             raise
         if args.write_lock:
             _write_lock(args.write_lock, manifest_sha, doc["generated_at"])
@@ -336,6 +428,8 @@ def main(argv=None):
     pin = p.add_mutually_exclusive_group()
     pin.add_argument("--lock", help="fail if manifest.json is older than this lock file (CRY-004 floor)")
     pin.add_argument("--write-lock", help="after every check passes, record the verified manifest in this lock file")
+    p.add_argument("--legal-out", help="also write list-licences.json and the source assets of the snapshot's "
+                   "copyleft lists, checked, to this directory (next to the snapshot, never inside it)")
     p.add_argument("--base-url", help=argparse.SUPPRESS)  # tests only: http is accepted for 127.0.0.1
     args = p.parse_args(argv)
     if not REPO_RE.match(args.repo):

@@ -302,15 +302,22 @@ jobs:
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists
         run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
+      # Plan 5c Task 13: each list whose output licence is copyleft gets its source asset in out/,
+      # source-<kind>-<16 hex>.tar.gz (its entries text, checked against every value of the built list; the downloads
+      # of its copyleft sources; BUILD.json with the korin version and this commit), published in the same release.
+      # publish_lists.py, the dry run included, publishes nothing while a copyleft list has no source asset or a
+      # permissive list has one. Prints asset names and counts only, never an entry (R-143).
+      - name: source assets of copyleft lists
+        run: python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"
       # What leaves this job for the sign job is manifest.json alone; the publish
-      # job gets the list files. Nothing is signed yet, so manifest.sig is not
+      # job gets the list files and the source assets of the copyleft lists. Nothing is signed yet, so manifest.sig is not
       # allowed here; anything but the expected names aborts.
       - name: check unsigned out dir
         if: env.SIGN == 'true'
         run: |
           set -eu
           shopt -s dotglob nullglob
-          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|build\.out)$'
+          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|source-[a-z]{1,16}-[0-9a-f]{16}\.tar\.gz|manifest\.json|build\.out)$'
           for f in "$RUNNER_TEMP/out"/*; do
             n=${f##*/}
             if [ ! -f "$f" ] || [ -L "$f" ] || ! [[ $n =~ $re ]]; then
@@ -576,7 +583,7 @@ jobs:
           fi
           if [ -e "$RUNNER_TEMP/out/manifest.sig" ]; then echo "::error::unexpected manifest.sig in the unsigned lists"; exit 1; fi
           mv "${sig[0]}" "$RUNNER_TEMP/out/manifest.sig"
-          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|manifest\.json|manifest\.sig|build\.out)$'
+          re='^((ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)|source-[a-z]{1,16}-[0-9a-f]{16}\.tar\.gz|manifest\.json|manifest\.sig|build\.out)$'
           for f in "$RUNNER_TEMP/out"/*; do
             n=${f##*/}
             if [ ! -f "$f" ] || [ -L "$f" ] || ! [[ $n =~ $re ]]; then

@@ -105,6 +105,7 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.FilesSources
 import io.github.egt17baa.egtkorin.ui.files.StorageRootsNow
+import io.github.egt17baa.egtkorin.ui.settings.LIST_LICENCES_ASSET
 import io.github.egt17baa.egtkorin.ui.settings.LegalDocumentKind
 import io.github.egt17baa.egtkorin.ui.settings.Notice
 import kotlinx.coroutines.CancellationException
@@ -185,6 +186,9 @@ class AppGraph(
     val legalTexts: Map<LegalDocumentKind, Notice> by lazy {
         LegalDocumentKind.entries.associateWith { kind -> Notice { appContext.assets.open(kind.asset) } }
     }
+
+    /** `list-licences.json`, next to the lists snapshot in the APK (absent in older builds), for Licencias. */
+    val listLicences: Notice by lazy { Notice { appContext.assets.open(LIST_LICENCES_ASSET) } }
 
     /** The project's tracker signatures, the APK asset `trackers.json` (read once, at most 1 MiB). */
     val trackerSignatures: TrackerSignatures by lazy { TrackerSignatures { appContext.assets.open(TRACKERS_ASSET) } }

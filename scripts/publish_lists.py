@@ -4,24 +4,38 @@
 """Publish the built and signed lists to the `lists-current` GitHub release.
 
 Input --dir holds manifest.json, manifest.sig, build.out (the build's per-source report, stamped with
-the manifest's sha256 by plan_publish.py stamp, read by the next run for --previous-sources) and the list
-files the manifest references; --notice (default: the repository's NOTICE) is attached as NOTICE.txt.
+the manifest's sha256 by plan_publish.py stamp, read by the next run for --previous-sources), the list
+files the manifest references and, for each list whose output licence is copyleft (output_licence), its source
+asset source-<kind>-<16 hex>.tar.gz (written by `publish_lists.py sources` in the build job); --notice (default: the
+repository's NOTICE) is attached as NOTICE.txt, and list-licences.json (the output licence of each list and its
+source asset; information, not signed) is written from the manifest.
 Before any write, --expect-live (the sha256 of the live manifest.json the build saw, or none) must still
 match the release, or this run's own manifest must be live; otherwise «stale run» (decisions-7 §21).
-Order: (1) create the release if missing (or refresh its notes), (2) upload new list files,
-then NOTICE.txt if it changed, (3) replace build.out, then the signature, then the manifest, each
-upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
-previous one given as --previous-manifest (the manifest korin verified in this run); without it, nothing
-is deleted. Reads GITHUB_TOKEN from the environment; the token is never printed.
+Order: (1) create the release if missing (or refresh its notes), (2) upload new list files and source assets,
+then NOTICE.txt and list-licences.json if they changed, (3) replace build.out, then the signature, then the manifest,
+each upload right after its delete, (4) delete list files referenced by neither the new manifest nor the
+previous one given as --previous-manifest (the manifest korin verified in this run), and the source assets of the
+list files that go; without it, nothing is deleted. Reads GITHUB_TOKEN from the environment; the token is never
+printed.
+
+`publish_lists.py sources --dir <out> --downloads <dir> --sources data/sources.json --own data/lists --korin-version
+<v> --commit <sha>` (build job, before anything leaves it) writes into <out> the source asset of each copyleft list of
+<out>/manifest.json: entries-<kind>.txt (the list's own entries, checked against every value of the compiled file),
+the downloaded files of its copyleft sources and BUILD.json; it prints names and counts only, never an entry.
 Exit 0 on success, 1 on any failure. Standard library only.
 """
 import argparse
+import datetime
+import gzip
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +60,10 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # <kind>-<16 hex>.kfl|.khs (docs/formats.md); also the only names step 4 may delete.
 FILE_RE = re.compile(r"^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+# The source asset of a copyleft list (Plan 5c Task 13): its kind and the 16 hex of its list file, so it goes when that
+# list file goes (step 4). Also the only source names step 4 may delete.
+SOURCE_RE = re.compile(r"^source-([a-z]{1,16})-([0-9a-f]{16})\.tar\.gz$")
+LIST_LICENCES = "list-licences.json"
 
 
 CC_BY_SENTENCE = ("Lists are modified versions of the listed sources (normalised, deduplicated, filtered and "
@@ -106,12 +124,13 @@ def manifest_list_sources(manifest):
     return found
 
 
-def release_body(repo, licences=frozenset(), withdrawal=False):
+def release_body(repo, licences=frozenset(), withdrawal=False, lists=(), date=None):
     """Release notes: attribution pointers for people who download only the release assets.
 
     With a CC-BY-4.0 source among `licences` the notes also say that the lists are modified versions (CC-BY-4.0
-    asks to indicate changes); with `withdrawal` they end with MALWARE_WITHDRAWAL_NOTE. Without either, the text is
-    exactly the one this release has always had.
+    asks to indicate changes); with `lists` (list_rows) they name the output licence of each list and its source
+    asset, then the modification sentence of each copyleft licence among them, dated `date`; with `withdrawal` they
+    end with MALWARE_WITHDRAWAL_NOTE. Without any, the text is exactly the one this release has always had.
     """
     base = "https://github.com/%s/blob/main" % repo
     body = ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
@@ -120,6 +139,14 @@ def release_body(repo, licences=frozenset(), withdrawal=False):
             "Source-by-source licence review: %s/docs/legal/fuentes-de-datos.md" % (base, NOTICE_ASSET, base))
     if CC_BY_LICENCE in licences:
         body += "\n\n" + CC_BY_SENTENCE
+    if lists:
+        body += "\n\nLicence of each list:"
+        for kind, name, licence, source in lists:
+            body += "\n- %s (%s): %s" % (kind, name, licence)
+            if source is not None:
+                body += "; source attached as %s" % source
+        for licence in sorted({row[2] for row in lists} & COPYLEFT_OUTPUT):
+            body += "\n\n" + modification_sentence(licence, date)
     if withdrawal:
         body += "\n\n" + MALWARE_WITHDRAWAL_NOTE
     return body
@@ -127,6 +154,316 @@ def release_body(repo, licences=frozenset(), withdrawal=False):
 
 class PublishError(Exception):
     """Publishing failed. The message never holds the token or request headers."""
+
+
+# --- Licence of each compiled list (Plan 5c Task 13; dictamen 2026-12-11-ampliacion-de-fuentes §5 and §6.2;
+# docs/legal/fuentes-de-datos.md §10.8) ---------------------------------------------------------------------------
+
+# Source licences whose data the project compiles under Apache-2.0, with each source's notice in NOTICE (M-9b). The
+# CERT Polska list is used under its data usage policy, which needs no notice (check_notice_covers.NO_NOTICE_LICENCES).
+PERMISSIVE_SOURCES = frozenset({"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0", "Unlicense",
+                                "CC-BY-4.0", "LicenseRef-CERT-Polska-Warning-List"})
+GPL_SOURCES = frozenset({"GPL-3.0-only", "GPL-3.0-or-later"})
+# Source licences whose downloaded files go into the source asset.
+COPYLEFT_SOURCES = GPL_SOURCES | {"CC-BY-SA-4.0", "MPL-2.0"}
+# Output licences that need the source asset in the same release (GPLv3 §6(d); CC BY-SA 4.0 §3(b); MPL-2.0 §3.2).
+COPYLEFT_OUTPUT = frozenset({"CC-BY-SA-4.0", "GPL-3.0-only", "MPL-2.0"})
+PSL_KIND = "psl"
+
+
+def output_licence(source_licences, kind):
+    """The licence a compiled list of `kind` is published under, from the licences of its sources (table of §5):
+    permissive only (or none) -> Apache-2.0; any GPL-3.0(-or-later) -> GPL-3.0-only; CC-BY-SA-4.0 and no GPL ->
+    CC-BY-SA-4.0; MPL-2.0 only as the `psl` list, alone (a separate file, never merged). ValueError for anything else:
+    an unknown licence, CC BY-SA 3.0 or earlier, NC or ND, MPL-2.0 in another kind, or `psl` from other data."""
+    licences = set(source_licences)
+    unknown = sorted(repr(x) for x in licences if x not in PERMISSIVE_SOURCES | COPYLEFT_SOURCES)
+    if unknown:
+        raise ValueError("list %s: licence %s is not in the table of output licences" % (kind, ", ".join(unknown)))
+    if kind == PSL_KIND or "MPL-2.0" in licences:
+        if kind != PSL_KIND or licences != {"MPL-2.0"}:
+            raise ValueError("list %s: MPL-2.0 data is only the psl list, alone (never merged)" % kind)
+        return "MPL-2.0"
+    if licences & GPL_SOURCES:
+        return "GPL-3.0-only"
+    if "CC-BY-SA-4.0" in licences:
+        return "CC-BY-SA-4.0"
+    return "Apache-2.0"
+
+
+# The modification sentences of §10.8 of docs/legal/fuentes-de-datos.md, literal (test_publish_lists.py compares them
+# with it); AAAA-MM-DD is the publication date. They go in the release notes and in BUILD.json of the source asset.
+MODIFICATION_SENTENCES = {
+    "CC-BY-SA-4.0": (
+        "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and merged) by "
+        "EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include CC BY-SA 4.0 data are licensed under "
+        "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); their source (the downloaded entries and "
+        "the build script) is attached to this release."),
+    "GPL-3.0-only": (
+        "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and merged) by "
+        "EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include GPL data are licensed under the GNU "
+        "General Public License, version 3 only (https://www.gnu.org/licenses/gpl-3.0.html); their Corresponding "
+        "Source (the downloaded entries and the build script) is attached to this release."),
+    "MPL-2.0": (
+        "This file is the Public Suffix List (https://publicsuffix.org/), Mozilla Foundation and contributors, "
+        "licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Modified by EgtKorin on "
+        "AAAA-MM-DD: the comment lines of the list body (section notes and contributors' names and e-mail "
+        "addresses) were removed and the list was converted to the EgtKorin format; the licence notice at the top "
+        "of the original file is kept unchanged in this file. Its Source Code Form is attached to this release."),
+}
+_DATE_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+
+
+def publication_date(manifest):
+    """YYYY-MM-DD of the manifest's generated_at, or PublishError."""
+    at = manifest.get("generated_at") if isinstance(manifest, dict) else None
+    m = _DATE_RE.match(at) if isinstance(at, str) else None
+    try:
+        if m is None:
+            raise ValueError
+        datetime.date.fromisoformat(m.group(1))
+    except ValueError:
+        raise PublishError("%s: generated_at is not a valid UTC time" % MANIFEST)
+    return m.group(1)
+
+
+def modification_sentence(licence, date):
+    return MODIFICATION_SENTENCES[licence].replace("AAAA-MM-DD", date)
+
+
+def source_asset_name(list_file):
+    """source-<kind>-<16 hex>.tar.gz of a list file <kind>-<16 hex>.<ext>."""
+    stem = list_file.rsplit(".", 1)[0]
+    kind, _, hexa = stem.rpartition("-")
+    return "source-%s-%s.tar.gz" % (kind, hexa)
+
+
+def list_rows(manifest):
+    """[(kind, file, output licence, source asset name or None)] of a parsed manifest, in its order. PublishError if
+    a list is malformed, a kind repeats, or its licences are outside the table."""
+    rows, kinds = [], set()
+    lists = manifest.get("lists") if isinstance(manifest, dict) else None
+    for item in lists if isinstance(lists, list) else ():
+        kind, name = (item.get("kind"), item.get("file")) if isinstance(item, dict) else (None, None)
+        sources = item.get("sources") if isinstance(item, dict) else None
+        if not isinstance(kind, str) or not isinstance(name, str) or not isinstance(sources, list) or kind in kinds:
+            raise PublishError("%s: every list needs a kind of its own, a file and sources" % MANIFEST)
+        kinds.add(kind)
+        licences = {s.get("license") if isinstance(s, dict) else None for s in sources}
+        try:
+            licence = output_licence(licences, kind)
+        except ValueError as e:
+            raise PublishError("%s; nothing published" % e)
+        rows.append((kind, name, licence, source_asset_name(name) if licence in COPYLEFT_OUTPUT else None))
+    return rows
+
+
+def list_licences_json(rows, bundles):
+    """list-licences.json: per kind, its list file, output licence and source asset (name and SHA-256) or null."""
+    doc = {"format": 1, "lists": {}}
+    for kind, name, licence, source in rows:
+        doc["lists"][kind] = {"file": name, "license": licence,
+                              "source": None if source is None else {"name": source,
+                                                                     "sha256": hashlib.sha256(bundles[source]).hexdigest()}}
+    return (json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode()
+
+
+# --- Source asset of a copyleft list -------------------------------------------------------------------------------
+
+BUILD_JSON = "BUILD.json"
+
+
+def source_bundle(kind, inputs, build_info):
+    """A deterministic tar.gz of `inputs` (each by its file name; entries-<kind>.txt among them) and BUILD.json (from
+    build_info): members sorted by name, mtime 0, owner 0 with no names, mode 0644, gzip header without time or name.
+    ValueError if entries-<kind>.txt is missing or two members share a name."""
+    entries = "entries-%s.txt" % kind
+    members = {BUILD_JSON: (json.dumps(build_info, indent=2, sort_keys=True, ensure_ascii=True) + "\n").encode()}
+    for path in inputs:
+        path = Path(path)
+        if path.name in members:
+            raise ValueError("two members of the source asset are named %s" % path.name)
+        members[path.name] = path.read_bytes()
+    if entries not in members:
+        raise ValueError("the source asset of %s needs %s" % (kind, entries))
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+        for name in sorted(members):
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(members[name]), 0, 0o644
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tf.addfile(info, io.BytesIO(members[name]))
+    out = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as gz:
+        gz.write(raw.getvalue())
+    return out.getvalue()
+
+
+def check_bundle(kind, data):
+    """PublishError unless `data` is a readable tar.gz with entries-<kind>.txt and BUILD.json."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            names = {m.name for m in tf.getmembers() if m.isfile()}
+    except (tarfile.TarError, OSError, EOFError, zlib_error()):
+        raise PublishError("source-%s: the source asset is not a readable tar.gz" % kind)
+    if not {"entries-%s.txt" % kind, BUILD_JSON} <= names:
+        raise PublishError("source-%s: the source asset lacks entries-%s.txt or %s" % (kind, kind, BUILD_JSON))
+
+
+def zlib_error():
+    import zlib
+    return zlib.error
+
+
+_M64 = (1 << 64) - 1
+
+
+def _rotl(x, b):
+    return ((x << b) | (x >> (64 - b))) & _M64
+
+
+def siphash24(key, msg):
+    """SipHash-2-4 of `msg` under the 16-byte `key` (k0 = key[:8], k1 = key[8:], little-endian), as in KFL2."""
+    k0, k1 = int.from_bytes(key[:8], "little"), int.from_bytes(key[8:16], "little")
+    v0, v1, v2, v3 = k0 ^ 0x736f6d6570736575, k1 ^ 0x646f72616e646f6d, k0 ^ 0x6c7967656e657261, k1 ^ 0x7465646279746573
+
+    def rounds(n):
+        nonlocal v0, v1, v2, v3
+        for _ in range(n):
+            v0 = (v0 + v1) & _M64
+            v1 = _rotl(v1, 13) ^ v0
+            v0 = _rotl(v0, 32)
+            v2 = (v2 + v3) & _M64
+            v3 = _rotl(v3, 16) ^ v2
+            v0 = (v0 + v3) & _M64
+            v3 = _rotl(v3, 21) ^ v0
+            v2 = (v2 + v1) & _M64
+            v1 = _rotl(v1, 17) ^ v2
+            v2 = _rotl(v2, 32)
+
+    end = len(msg) - len(msg) % 8
+    for i in range(0, end, 8):
+        m = int.from_bytes(msg[i:i + 8], "little")
+        v3 ^= m
+        rounds(2)
+        v0 ^= m
+    b = ((len(msg) & 0xff) << 56) | int.from_bytes(msg[end:], "little")
+    v3 ^= b
+    rounds(2)
+    v0 ^= b
+    v2 ^= 0xff
+    rounds(4)
+    return v0 ^ v1 ^ v2 ^ v3
+
+
+_TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
+_LABEL = re.compile(r"^[a-z0-9_-]{1,63}$")
+
+
+def _normalised(token):
+    """A token as a KFL2 entry name (docs/formats.md, «Valor de cada entrada»), or None."""
+    name = token.lower()
+    if name.endswith("."):
+        name = name[:-1]
+    if not name or len(name) > 253 or not all(_LABEL.match(label) for label in name.split(".")):
+        return None
+    return name
+
+
+def entries_text(list_bytes, texts):
+    """The entries of a compiled list as text, one per line, sorted: a KFL2 list's names (`name` exact, `||name^`
+    suffix), found among the tokens of `texts` (the inputs it was built from) and checked against every value of the
+    file; a KHS1 list's hashes in hex; a KPS1 list's rules. ValueError if the file is malformed or one of its entries
+    is not among the inputs (never a partial text)."""
+    data = bytes(list_bytes)
+    if data[:4] == b"KPS1":
+        lines = data.decode("ascii").split("\n")
+        if lines[0] != "KPS1" or lines[-1] != "" or len(lines) < 3:
+            raise ValueError("malformed KPS1 list")
+        return "".join(line + "\n" for line in lines[1:-1])
+    if data[:4] == b"KHS1":
+        if len(data) < 12:
+            raise ValueError("malformed KHS1 list")
+        count = int.from_bytes(data[8:12], "little")
+        if len(data) != 12 + 32 * count:
+            raise ValueError("malformed KHS1 list")
+        return "".join(data[12 + 32 * i:44 + 32 * i].hex() + "\n" for i in range(count))
+    if data[:4] != b"KFL2" or len(data) < 36:
+        raise ValueError("not a KFL2, KHS1 or KPS1 list")
+    count = int.from_bytes(data[8:12], "little")
+    if len(data) != 36 + 8 * count:
+        raise ValueError("malformed KFL2 list")
+    key = data[12:28]
+    values = {int.from_bytes(data[36 + 8 * i:44 + 8 * i], "little") for i in range(count)}
+    found = {}
+    for text in texts:
+        for token in _TOKEN.findall(text):
+            name = _normalised(token)
+            if name is None or name in found:
+                continue
+            h = siphash24(key, name.encode("ascii")) & ~1 & _M64
+            forms = [form for form, v in (("%s", h), ("||%s^", h | 1)) if v in values]
+            found[name] = forms
+    lines = sorted((name, form % name) for name, forms in found.items() for form in forms)
+    if len(lines) != len(values):
+        raise ValueError("%d entries of the list are not among its inputs" % (len(values) - len(lines)))
+    return "".join(line + "\n" for _, line in lines)
+
+
+def _utc(ts):
+    return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def make_sources(directory, downloads, sources_path, own, korin_version, commit, out=print):
+    """Write into `directory` the source asset of each copyleft list of its manifest.json; returns their names.
+    PublishError (and nothing written) on any problem."""
+    d, downloads, own = Path(directory), Path(downloads), Path(own)
+    manifest = read_manifest((d / MANIFEST).read_bytes())
+    try:
+        sources = strict_json.loads(Path(sources_path).read_bytes())["sources"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise PublishError("cannot read the sources file")
+    date = None
+    written = {}
+    for kind, name, licence, source in list_rows(manifest):
+        if source is None:
+            continue
+        date = date or publication_date(manifest)
+        mine = [s for s in sources if isinstance(s, dict) and s.get("kind") == kind]
+        try:
+            texts, rows, included = [], [], []
+            for s in mine:
+                path = downloads / s["id"]
+                raw = path.read_bytes()
+                texts.append(raw.decode("utf-8", "replace"))
+                copyleft = s.get("license") in COPYLEFT_SOURCES
+                if copyleft:
+                    included.append(path)
+                rows.append({"id": s["id"], "url": s["url"], "license": s.get("license"),
+                             "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw),
+                             "fetched_at": _utc(path.stat().st_mtime), "included": copyleft})
+            own_file = own / ("%s.txt" % kind)
+            if own_file.is_file():
+                texts.append(own_file.read_text(encoding="utf-8"))
+            text = entries_text((d / name).read_bytes(), texts)
+        except (OSError, KeyError, ValueError, UnicodeDecodeError) as e:
+            raise PublishError("%s: cannot write its source asset (%s)" % (name, e if isinstance(e, ValueError)
+                                                                           else type(e).__name__))
+        info = {"kind": kind, "list": name, "licence": licence, "modification": modification_sentence(licence, date),
+                "generated_at": manifest.get("generated_at"), "korin": korin_version, "commit": commit,
+                "sources": sorted(rows, key=lambda r: r["id"])}
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = Path(tmp) / ("entries-%s.txt" % kind)
+            entries.write_text(text, encoding="utf-8")
+            try:
+                written[source] = source_bundle(kind, [entries] + included, info)
+            except ValueError as e:
+                raise PublishError("%s: %s" % (name, e))
+        out("%s entries=%d files=%d" % (source, text.count("\n"), len(included)))
+    for source, data in written.items():
+        (d / source).write_bytes(data)
+    return sorted(written)
 
 
 def release_notes(repo, manifest):
@@ -140,7 +477,9 @@ def release_notes(repo, manifest):
         raise PublishError("the malware withdrawal note names CERT Polska as the only phishing source, but the "
                            "phishing list of %s does not match it: adjust the note and have the lawyer read it "
                            "again; nothing published" % MANIFEST)
-    return release_body(repo, manifest_licences(manifest), withdrawal)
+    rows = list_rows(manifest)
+    date = publication_date(manifest) if any(row[3] for row in rows) else None
+    return release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
 
 
 class ApiError(PublishError):
@@ -321,6 +660,26 @@ def load_local(directory):
     return manifest, sig, files, build_out
 
 
+def load_sources_assets(directory, rows):
+    """The source assets of --dir ({name: bytes}): exactly one for each copyleft list (rows: list_rows), readable,
+    with that kind's entries text, and none for any other list. PublishError otherwise (nothing published)."""
+    d = Path(directory)
+    found = {p.name for p in d.iterdir() if p.name.startswith("source-")}
+    want = {row[3]: row[0] for row in rows if row[3] is not None}
+    extra = sorted(found - set(want))
+    if extra:
+        raise PublishError("%s: a source asset for a list whose licence is not copyleft; nothing published" % extra[0])
+    bundles = {}
+    for name, kind in sorted(want.items()):
+        try:
+            data = (d / name).read_bytes()
+        except OSError:
+            raise PublishError("%s: the copyleft list %s has no source asset; nothing published" % (name, kind))
+        check_bundle(kind, data)
+        bundles[name] = data
+    return bundles
+
+
 def read_manifest(raw):
     """A manifest's bytes as JSON, read as korin reads it (strict_json.load_manifest), or PublishError. The field
     rules are korin's (`korin manifest verify`); this is the JSON level only."""
@@ -354,6 +713,22 @@ def stale_files(asset_names, new_names, prev):
     if prev is None:
         return []
     return sorted(n for n in set(asset_names) if FILE_RE.match(n) and n not in new_names and n not in prev)
+
+
+def stale_sources(asset_names, new_names, prev):
+    """Step 4 for source assets: those whose list file goes (neither the new manifest nor the verified previous one
+    names it, as stale_files decides). Empty without a verified previous manifest."""
+    if prev is None:
+        return []
+    out = []
+    for n in set(asset_names):
+        m = SOURCE_RE.match(n)
+        if m is None:
+            continue
+        keep = {f for f in set(new_names) | set(prev) if source_asset_name(f) == n}
+        if not keep:
+            out.append(n)
+    return sorted(out)
 
 
 def load_notice(path):
@@ -396,7 +771,11 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
-    body = release_notes(repo, read_manifest(manifest))
+    doc = read_manifest(manifest)
+    body = release_notes(repo, doc)
+    rows = list_rows(doc)
+    bundles = load_sources_assets(directory, rows)
+    licences_json = list_licences_json(rows, bundles)
     new_names = set(files)
     verb = "would " if dry_run else ""
     if api is not None and (expect_live is None or not EXPECT_RE.match(expect_live)):
@@ -450,12 +829,13 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             if not dry_run:
                 api.delete_asset(a["id"])
 
-    for name in sorted(new_names):  # step 2: list files carry their hash, never overwritten
-        if any(intact(a, files[name]) for a in by_name.get(name, [])):
+    # Step 2: list files carry their hash, never overwritten; then the source asset of each copyleft list.
+    for name, data in sorted(files.items()) + sorted(bundles.items()):
+        if any(intact(a, data) for a in by_name.get(name, [])):
             out("keep %s (already published)" % name)
         else:
-            delete(name)  # a partial or wrong-size leftover with the same name
-            upload(name, files[name])
+            delete(name)  # a partial or wrong-size leftover with the same name (or an older build's source asset)
+            upload(name, data)
     # NOTICE.txt: replaced only when its bytes differ (attribution for release-only downloaders).
     old_notice = by_name.get(NOTICE_ASSET, [])
     if len(old_notice) == 1 and intact(old_notice[0], notice):
@@ -463,6 +843,13 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     else:
         delete(NOTICE_ASSET)
         upload(NOTICE_ASSET, notice)
+    # list-licences.json: the same way (legal information for the app's snapshot and for readers; not signed).
+    old_licences = by_name.get(LIST_LICENCES, [])
+    if len(old_licences) == 1 and intact(old_licences[0], licences_json):
+        out("keep %s (unchanged)" % LIST_LICENCES)
+    else:
+        delete(LIST_LICENCES)
+        upload(LIST_LICENCES, licences_json)
     # Step 3, signature first. Each upload follows its delete with no other call in between, so
     # the window in which an interruption leaves the release without a matching pair stays as
     # short as possible; lists.yml refuses to publish from such a state unless run by hand
@@ -472,15 +859,41 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     for name, data in ((BUILD_OUT, build_out), (SIGNATURE, sig), (MANIFEST, manifest)):
         delete(name)
         upload(name, data)
-    # Step 4: only list files neither manifest references; anything else is left alone.
-    for name in stale_files(by_name, new_names, prev):
+    # Step 4: only list files neither manifest references, and the source assets of those list files; anything else
+    # is left alone.
+    for name in stale_files(by_name, new_names, prev) + stale_sources(by_name, new_names, prev):
         delete(name)
     if prev is None:
         out(KEPT_NO_PREVIOUS)
     return 0
 
 
+def sources_main(argv):
+    ap = argparse.ArgumentParser(prog="publish_lists.py sources", description="Write the source asset of each "
+                                 "copyleft list into --dir.")
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--downloads", required=True)
+    ap.add_argument("--sources", required=True)
+    ap.add_argument("--own", required=True)
+    ap.add_argument("--korin-version", required=True)
+    ap.add_argument("--commit", required=True)
+    args = ap.parse_args(argv)
+    try:
+        names = make_sources(args.dir, args.downloads, args.sources, args.own, args.korin_version, args.commit)
+    except PublishError as e:
+        print("error: %s" % e, file=sys.stderr)
+        return 1
+    except Exception as e:  # any other failure must still end cleanly with exit 1
+        print("error: unexpected %s" % type(e).__name__, file=sys.stderr)
+        return 1
+    print("source assets written: %d" % len(names))
+    return 0
+
+
 def main(argv=None, sleep=time.sleep, environ=None, api=None, api_base=API_BASE, upload_base=UPLOAD_BASE):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["sources"]:
+        return sources_main(argv[1:])
     environ = os.environ if environ is None else environ
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo", required=True)

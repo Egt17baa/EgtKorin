@@ -78,6 +78,11 @@ def restamp(d):
     (d / "build.out").write_text(pp.stamp(REPORT, (d / "manifest.json").read_bytes()), encoding="utf-8")
 
 
+# FakeApi's default release notes: PublishTests.go() replaces them with what publish writes for its manifest (the list
+# licences included), so a test about assets sees no notes update.
+CURRENT_NOTES = object()
+
+
 class FakeApi:
     """Records every call. Assets are dicts; duplicates and non-"uploaded" states can be seeded."""
 
@@ -85,7 +90,7 @@ class FakeApi:
                  body=None):
         self.calls = []
         self.release = release
-        self.body = pl.release_body("o/r") if body is None else body
+        self.body = CURRENT_NOTES if body is None else body
         self.fail_upload = fail_upload
         self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
         self.next_id = 100
@@ -172,6 +177,8 @@ class PublishTests(unittest.TestCase):
         self.notice.write_bytes(NOTICE)
 
     def go(self, api, *extra, env=None):
+        if api.body is CURRENT_NOTES:
+            api.body = pl.release_notes("o/r", json.loads((self.dir / "manifest.json").read_bytes()))
         if "--expect-live" not in extra:  # the build job saw what is live now (the usual case)
             extra = (*extra, "--expect-live", live_sha(api))
         return run(["--repo", "o/r", "--dir", str(self.dir), "--notice", str(self.notice), *extra],
@@ -190,7 +197,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(api.ops(), [
             ("create_release", "lists-current"),
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
-            ("upload", "NOTICE.txt"),
+            ("upload", "NOTICE.txt"), ("upload", "list-licences.json"),
             ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json")])
 
     def test_release_is_prerelease_not_latest(self):
@@ -249,6 +256,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.go(api, *self.previous(manifest_for(old)))[0], 0)
         self.assertEqual(api.ops(), [
             ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
+            ("upload", "list-licences.json"),
             ("upload", "build.out"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
@@ -625,14 +633,15 @@ class PublishTests(unittest.TestCase):
         code, _, _ = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live", live_sha(api)],
                            api=api, environ={})
         self.assertEqual(code, 0)
-        self.assertEqual(api.body, pl.release_body("o/r", frozenset({"CC-BY-4.0"})))
+        self.assertEqual(api.body, pl.release_notes("o/r", doc))
+        self.assertTrue(api.body.startswith(pl.release_body("o/r", frozenset({"CC-BY-4.0"}))))
         self.assertIn(pl.CC_BY_SENTENCE, api.body)
 
     def test_stale_release_body_is_updated(self):
         api = FakeApi(body="Signed EgtKorin lists (automatic). Not an app release.")
         self.assertEqual(self.go(api)[0], 0)
         self.assertEqual(api.ops()[0], ("update_release", 5))
-        self.assertEqual(api.body, pl.release_body("o/r"))
+        self.assertEqual(api.body, pl.release_notes("o/r", json.loads((self.dir / "manifest.json").read_bytes())))
         api = FakeApi(body="old")
         code, out, _ = self.go(api, "--dry-run")
         self.assertEqual(api.ops(), [])
@@ -664,7 +673,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("update release notes", out)
         self.assertEqual(api.ops()[0], ("update_release", 5))
-        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.CC_BY_SENTENCE + "\n\nLicence of each list:\n"
+                         "- hashes (hashes-aaaaaaaaaaaaaaaa.khs): Apache-2.0\n"
+                         "- malware (malware-bbbbbbbbbbbbbbbb.kfl): Apache-2.0")
+        self.assertEqual(api.body, pl.release_notes("o/r", doc))
 
     def test_echap_licence_is_the_exact_cc_by_key(self):
         # The CC-BY sentence keys on the exact string: another spelling would drop the attribution silently.
@@ -758,8 +771,9 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
         m = notes_manifest(phishing=[CERT], hashes=[{"name": "e", "url": ECHAP_PREFIX + "samples.csv",
                                                      "license": "CC-BY-4.0"}])
         body = pl.release_notes("o/r", m)
-        self.assertEqual(body, pl.release_body("o/r", frozenset({"CC-BY-4.0", CERT["license"]})) + "\n\n"
-                         + pl.MALWARE_WITHDRAWAL_NOTE)
+        self.assertEqual(body, pl.release_body("o/r", frozenset({"CC-BY-4.0", CERT["license"]}), lists=pl.list_rows(m))
+                         + "\n\n" + pl.MALWARE_WITHDRAWAL_NOTE)
+        self.assertTrue(body.endswith(pl.MALWARE_WITHDRAWAL_NOTE))
         self.assertEqual(body.count(pl.MALWARE_WITHDRAWAL_NOTE), 1)
         self.assertIn(pl.CC_BY_SENTENCE, body)
         self.assertEqual(pl.release_body("o/r", withdrawal=True),
@@ -773,7 +787,7 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
             body = pl.release_notes("o/r", m)
             self.assertNotIn(pl.MALWARE_WITHDRAWAL_NOTE, body)
             self.assertNotIn("Retirada", body)
-            self.assertEqual(body, pl.release_body("o/r", pl.manifest_licences(m)))
+            self.assertEqual(body, pl.release_body("o/r", pl.manifest_licences(m), lists=pl.list_rows(m)))
 
     def test_withdrawal_note_phishing_sentence_matches_active_sources(self):
         # The sentence names CERT Polska alone: another active phishing source (et-open-phishing), or no phishing list
@@ -812,7 +826,447 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
                               live_sha(api)], api=api, environ={})
         self.assertEqual(code, 0, err)
         self.assertIn("update release notes", out)
-        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.MALWARE_WITHDRAWAL_NOTE)
+        self.assertEqual(api.body, pl.release_body("o/r", frozenset({CERT["license"]}), lists=pl.list_rows(doc))
+                         + "\n\n" + pl.MALWARE_WITHDRAWAL_NOTE)
+
+
+# --- Plan 5c Task 13: licence of each compiled list and the corresponding source -----------------------------------
+
+FDD = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
+GPL_SRC = {"name": "G", "url": "https://raw.githubusercontent.com/o/g/main/list.txt", "license": "GPL-3.0-or-later"}
+SA_SRC = {"name": "S", "url": "https://raw.githubusercontent.com/o/s/main/list.txt", "license": "CC-BY-SA-4.0"}
+MIT_SRC = {"name": "M", "url": "https://raw.githubusercontent.com/o/m/main/list.txt", "license": "MIT"}
+KORIN = None
+
+
+def korin():
+    """The korin CLI (KORIN_BIN, or core/target/debug/korin, built on demand), as test_fetch_snapshot.py finds it."""
+    global KORIN
+    if KORIN is None:
+        import os
+        import subprocess
+        KORIN = Path(os.environ.get("KORIN_BIN", ROOT / "core/target/debug/korin"))
+        if not KORIN.is_file():
+            subprocess.run(["cargo", "build", "-p", "korin-cli", "--locked"], cwd=ROOT / "core", check=True)
+    return KORIN
+
+
+def compile_list(tmp, fmt, text):
+    """A KFL2 file compiled by korin from one input of the given format; returns its bytes."""
+    import subprocess
+    src, out = Path(tmp) / ("in-" + fmt), Path(tmp) / ("out-%s.kfl" % fmt)
+    src.write_text(text, encoding="utf-8")
+    subprocess.run([str(korin()), "lists", "compile", "--format", fmt, "--out", str(out), str(src)], check=True,
+                   capture_output=True)
+    return out.read_bytes()
+
+
+def fdd_section_10_8():
+    text = FDD.read_text(encoding="utf-8")
+    return text.split("\n### 10.8 ", 1)[1].split("\n## ", 1)[0]
+
+
+def squash(text):
+    return " ".join(text.split())
+
+
+class OutputLicenceTests(unittest.TestCase):
+    def test_output_licence_table(self):
+        # Every row of the table of §5 (dictamen 2026-12-11-ampliacion-de-fuentes) and §10.8 of fuentes-de-datos.md.
+        rows = [
+            ({"MIT", "CC-BY-4.0", "Unlicense"}, "ads", "Apache-2.0"),
+            ({"BSD-2-Clause", "CC0-1.0", "CC-BY-4.0"}, "hashes", "Apache-2.0"),
+            ({"ISC", "BSD-3-Clause", "Apache-2.0"}, "trackers", "Apache-2.0"),
+            ({"LicenseRef-CERT-Polska-Warning-List"}, "phishing", "Apache-2.0"),
+            (set(), "trackers", "Apache-2.0"),
+            ({"CC-BY-SA-4.0", "Unlicense"}, "shorteners", "CC-BY-SA-4.0"),
+            ({"CC-BY-SA-4.0"}, "malware", "CC-BY-SA-4.0"),
+            ({"GPL-3.0-or-later", "MIT"}, "ads", "GPL-3.0-only"),
+            ({"GPL-3.0-only"}, "trackers", "GPL-3.0-only"),
+            ({"GPL-3.0-or-later", "CC-BY-SA-4.0", "CC-BY-4.0"}, "trackers", "GPL-3.0-only"),
+            ({"MPL-2.0"}, "psl", "MPL-2.0"),
+        ]
+        for licences, kind, want in rows:
+            self.assertEqual(pl.output_licence(set(licences), kind), want, (licences, kind))
+        self.assertEqual(pl.COPYLEFT_OUTPUT, frozenset({"CC-BY-SA-4.0", "GPL-3.0-only", "MPL-2.0"}))
+
+    def test_unknown_or_non_free_licences_are_errors(self):
+        for lic in ("CC-BY-SA-3.0", "CC-BY-NC-4.0", "CC-BY-ND-4.0", "CC-BY-NC-SA-4.0", "GPL-2.0-only", "WTFPL", "",
+                    "mit", None, 5):
+            with self.assertRaises(ValueError, msg=repr(lic)):
+                pl.output_licence({"MIT", lic}, "ads")
+
+    def test_mpl_outside_psl_is_an_error(self):
+        for licences, kind in (({"MPL-2.0"}, "ads"), ({"MPL-2.0", "MIT"}, "trackers"), ({"MPL-2.0"}, "hosting"),
+                               ({"MPL-2.0", "MIT"}, "psl"), ({"MIT"}, "psl"), (set(), "psl"),
+                               ({"MPL-2.0", "GPL-3.0-only"}, "psl")):
+            with self.assertRaises(ValueError, msg=(licences, kind)):
+                pl.output_licence(set(licences), kind)
+
+    def test_modification_sentences_are_the_lawyers_text(self):
+        section = squash(fdd_section_10_8())
+        self.assertEqual(set(pl.MODIFICATION_SENTENCES), {"CC-BY-SA-4.0", "GPL-3.0-only", "MPL-2.0"})
+        for lic, sentence in pl.MODIFICATION_SENTENCES.items():
+            self.assertIn("«%s»" % squash(sentence), section, lic)
+            self.assertIn("AAAA-MM-DD", sentence, lic)
+            self.assertNotIn("  ", sentence)
+
+    def test_section_10_8_has_the_literal_texts_of_i4_and_m9b(self):
+        section = squash(fdd_section_10_8())
+        for text in (
+            "La «fuente adjunta» de cada lista copyleft es, en el mismo *release*: (1) la lista final en texto, una "
+            "entrada por línea, que es su forma preferida para modificarla; (2) las entradas descargadas de sus "
+            "fuentes copyleft (o su URL y SHA-256 fijados); (3) `BUILD.json` con la versión de `korin` y el "
+            "*commit* de los *scripts* y de los datos propios usados. La lista de popularidad no forma parte de la "
+            "fuente: solo quita entradas, y la lista final ya refleja su efecto (GPLv3 §6(d); CC BY-SA 4.0 §3(b); "
+            "MPL-2.0 §3.2).",
+            "solo datos permisivos → la selección y compilación del proyecto se publican bajo Apache-2.0, sin "
+            "perjuicio de los avisos de cada fuente (MIT y BSD: aviso; CC BY 4.0, §3(a)(4): licencia del adaptador "
+            "compatible), que van en NOTICE.",
+        ):
+            self.assertIn(squash(text), section)
+
+
+def licence_manifest(generated_at="2026-12-04T10:00:00Z", **lists):
+    m = notes_manifest(**lists)
+    m["generated_at"] = generated_at
+    return m
+
+
+class ReleaseNotesLicenceTests(unittest.TestCase):
+    def test_release_body_names_each_list_licence(self):
+        m = licence_manifest(ads=[MIT_SRC], shorteners=[SA_SRC, MIT_SRC], trackers=[GPL_SRC, MIT_SRC],
+                             malware=[MIT_SRC], phishing=[CERT])
+        body = pl.release_notes("o/r", m)
+        hexa = "a" * 16
+        self.assertIn("Licence of each list:\n", body)
+        self.assertIn("\n- ads (ads-%s.kfl): Apache-2.0\n" % hexa, body)
+        self.assertIn("\n- phishing (phishing-%s.kfl): Apache-2.0\n" % hexa, body)
+        self.assertIn("\n- shorteners (shorteners-%s.kfl): CC-BY-SA-4.0; source attached as "
+                      "source-shorteners-%s.tar.gz\n" % (hexa, hexa), body)
+        self.assertIn("\n- trackers (trackers-%s.kfl): GPL-3.0-only; source attached as "
+                      "source-trackers-%s.tar.gz" % (hexa, hexa), body)
+        for lic in ("CC-BY-SA-4.0", "GPL-3.0-only"):
+            self.assertIn(pl.MODIFICATION_SENTENCES[lic].replace("AAAA-MM-DD", "2026-12-04"), body)
+        self.assertNotIn(pl.MODIFICATION_SENTENCES["MPL-2.0"].split(" Modified")[0], body)
+        self.assertNotIn("AAAA", body)
+        self.assertTrue(body.startswith(pl.release_body("o/r")))
+        # A publication of permissive lists only still names the licence of each one, with no copyleft sentence.
+        body = pl.release_notes("o/r", licence_manifest(ads=[MIT_SRC], malware=[], phishing=[CERT]))
+        self.assertIn("\n- ads (ads-%s.kfl): Apache-2.0" % hexa, body)
+        self.assertNotIn("source attached", body)
+        self.assertNotIn("Corresponding Source", body)
+
+    def test_release_notes_refuse_a_licence_outside_the_table(self):
+        for sources in ([{"name": "x", "url": "https://github.com/o/r", "license": "CC-BY-NC-4.0"}],
+                        [{"name": "x", "url": "https://github.com/o/r", "license": "MPL-2.0"}]):
+            with self.assertRaises(pl.PublishError):
+                pl.release_notes("o/r", licence_manifest(ads=sources, malware=[]))
+
+    def test_copyleft_sentence_needs_a_valid_publication_date(self):
+        for bad in ("", "2026-12-04", None, "2026-13-04T00:00:00Z"):
+            m = licence_manifest(trackers=[GPL_SRC], malware=[])
+            m["generated_at"] = bad
+            with self.assertRaises(pl.PublishError, msg=repr(bad)):
+                pl.release_notes("o/r", m)
+
+
+class SipHashTests(unittest.TestCase):
+    def test_reference_vector(self):
+        # SipHash-2-4, Aumasson and Bernstein 2012, appendix A: key 00..0f, message 00..0e.
+        self.assertEqual(pl.siphash24(bytes(range(16)), bytes(range(15))), 0xa129ca6149be45e5)
+        self.assertEqual(pl.siphash24(bytes(range(16)), b""), 0x726fdb47dd0e0e31)
+
+
+class EntriesTextTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_bundle_entries_text_equals_compiled_list(self):
+        # The text is the compiled list's own entries, each in its exact or suffix form, sorted: what korin built,
+        # checked against every value of the KFL2 file, not a re-implementation of the build.
+        kfl = compile_list(self.tmp.name, "adblock", "||Suffix.example^\n||b.example^\n||x.example^$third-party\n")
+        text = pl.entries_text(kfl, ["! comment\n||Suffix.example^\n||b.example^\n||x.example^$third-party\n"])
+        self.assertEqual(text, "||b.example^\n||suffix.example^\n")
+        kfl = compile_list(self.tmp.name, "domains", "a.example\nc.example.\n# z.example\n")
+        self.assertEqual(pl.entries_text(kfl, ["0.0.0.0 a.example\n", "C.EXAMPLE.\nnoise.example z.example\n"]),
+                         "a.example\nc.example\n")
+        # An entry of the list missing from the inputs: never a partial text.
+        with self.assertRaises(ValueError):
+            pl.entries_text(kfl, ["a.example\n"])
+        for bad in (b"", b"KFL2" + b"\0" * 10, b"XXXX" + b"\0" * 32):
+            with self.assertRaises(ValueError):
+                pl.entries_text(bad, ["a.example\n"])
+
+    def test_hash_and_suffix_lists_give_their_lines(self):
+        digests = sorted(hashlib.sha256(b"%d" % i).digest() for i in range(3))
+        khs = b"KHS1" + (1).to_bytes(2, "little") + b"\0\0" + (3).to_bytes(4, "little") + b"".join(digests)
+        self.assertEqual(pl.entries_text(khs, []), "".join(d.hex() + "\n" for d in digests))
+        self.assertEqual(pl.entries_text(b"KPS1\na.example\ncom\n", []), "a.example\ncom\n")
+
+
+class SourceBundleTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def inputs(self):
+        entries = self.root / "entries-trackers.txt"
+        entries.write_text("a.example\n", encoding="utf-8")
+        g = self.root / "g-list"
+        g.write_bytes(b"a.example\n")
+        return [g, entries]
+
+    def members(self, data):
+        import tarfile
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            return [(m.name, m.mtime, m.uid, m.gid, m.uname, m.gname, m.mode, tf.extractfile(m).read())
+                    for m in tf.getmembers()]
+
+    def test_source_bundle_is_reproducible(self):
+        info = {"kind": "trackers", "generated_at": "2026-12-04T10:00:00Z", "korin": "korin 0.1.0",
+                "commit": "0" * 40, "sources": []}
+        a = pl.source_bundle("trackers", self.inputs(), info)
+        import os
+        for p in self.inputs():
+            os.utime(p, (1, 1))
+        b = pl.source_bundle("trackers", list(reversed(self.inputs())), dict(reversed(list(info.items()))))
+        self.assertEqual(a, b)
+        self.assertEqual(a[4:8], b"\0\0\0\0")  # gzip MTIME 0
+        got = self.members(a)
+        self.assertEqual([m[0] for m in got], ["BUILD.json", "entries-trackers.txt", "g-list"])
+        for name, mtime, uid, gid, uname, gname, mode, _ in got:
+            self.assertEqual((mtime, uid, gid, uname, gname, mode), (0, 0, 0, "", "", 0o644), name)
+        self.assertEqual(json.loads(got[0][7]), info)
+        self.assertEqual(got[1][7], b"a.example\n")
+
+    def test_bundle_needs_its_entries_text_and_unique_names(self):
+        info = {"kind": "trackers"}
+        with self.assertRaises(ValueError):
+            pl.source_bundle("trackers", self.inputs()[:1], info)
+        other = self.root / "sub"
+        other.mkdir()
+        (other / "g-list").write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            pl.source_bundle("trackers", self.inputs() + [other / "g-list"], info)
+        with self.assertRaises(ValueError):
+            pl.source_bundle("trackers", self.inputs() + [self.root / "BUILD.json"], info)
+
+
+class MakeSourcesTests(unittest.TestCase):
+    """`publish_lists.py sources`, the build-job step that writes the source asset of each copyleft list."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.out, self.dl, self.own = self.root / "out", self.root / "dl", self.root / "own"
+        for d in (self.out, self.dl, self.own):
+            d.mkdir()
+
+    def build(self, sources, lists):
+        """sources: [(id, kind, license, text)]; lists: {kind: KFL bytes}. Writes sources.json, downloads, out/."""
+        doc = {"version": 1, "sources": []}
+        for sid, kind, lic, text in sources:
+            doc["sources"].append({"id": sid, "kind": kind, "format": "domains", "license": lic, "name": sid,
+                                   "url": "https://raw.githubusercontent.com/o/%s/main/x" % sid, "archive": None,
+                                   "auth": None, "max_bytes": 1000, "legal": "docs/legal/fuentes-de-datos.md#x"})
+            (self.dl / sid).write_text(text, encoding="utf-8")
+        (self.root / "sources.json").write_text(json.dumps(doc), encoding="utf-8")
+        entries = []
+        for kind, data in lists.items():
+            name = "%s-%s.kfl" % (kind, hashlib.sha256(data).hexdigest()[:16])
+            (self.out / name).write_bytes(data)
+            entries.append({"id": kind, "kind": kind, "file": name, "sha256": sha(data), "size": len(data),
+                            "sources": [{"name": s[0], "url": "https://raw.githubusercontent.com/o/%s/main/x" % s[0],
+                                         "license": s[2]} for s in sources if s[1] == kind]})
+        (self.out / "manifest.json").write_text(json.dumps({"format": 1, "generated_at": "2026-12-04T10:00:00Z",
+                                                            "lists": entries}), encoding="utf-8")
+        return {e["kind"]: e["file"] for e in entries}
+
+    def sources(self):
+        return run(["sources", "--dir", str(self.out), "--downloads", str(self.dl), "--sources",
+                    str(self.root / "sources.json"), "--own", str(self.own), "--korin-version", "korin 0.1.0",
+                    "--commit", "c" * 40])
+
+    def test_copyleft_list_gets_source_bundle(self):
+        trackers = compile_list(self.root, "domains", "g.example\nm.example\nown.example\n")
+        (self.own / "trackers.txt").write_text("own.example\n", encoding="utf-8")
+        files = self.build([("gpl-src", "trackers", "GPL-3.0-or-later", "g.example\n"),
+                            ("mit-src", "trackers", "MIT", "m.example\n")], {"trackers": trackers})
+        code, out, err = self.sources()
+        self.assertEqual(code, 0, err)
+        name = pl.source_asset_name(files["trackers"])
+        self.assertRegex(name, pl.SOURCE_RE)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([files["trackers"], name,
+                                                                            "manifest.json"]))
+        self.assertIn(name, out)
+        self.assertNotIn("g.example", out + err)  # counts only, never an entry (R-143)
+        import tarfile
+        with tarfile.open(self.out / name, "r:gz") as tf:
+            got = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
+        self.assertEqual(set(got), {"BUILD.json", "entries-trackers.txt", "gpl-src"})
+        self.assertEqual(got["entries-trackers.txt"], b"g.example\nm.example\nown.example\n")
+        self.assertEqual(got["gpl-src"], b"g.example\n")
+        build = json.loads(got["BUILD.json"])
+        self.assertEqual(build["korin"], "korin 0.1.0")
+        self.assertEqual(build["commit"], "c" * 40)
+        self.assertEqual(build["licence"], "GPL-3.0-only")
+        self.assertEqual(build["modification"],
+                         pl.MODIFICATION_SENTENCES["GPL-3.0-only"].replace("AAAA-MM-DD", "2026-12-04"))
+        rows = {s["id"]: s for s in build["sources"]}
+        self.assertEqual(set(rows), {"gpl-src", "mit-src"})
+        self.assertEqual(rows["gpl-src"]["sha256"], sha(b"g.example\n"))
+        self.assertEqual(rows["gpl-src"]["size"], 10)
+        self.assertTrue(rows["gpl-src"]["included"])
+        self.assertFalse(rows["mit-src"]["included"])
+        self.assertRegex(rows["mit-src"]["fetched_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(rows["mit-src"]["url"], "https://raw.githubusercontent.com/o/mit-src/main/x")
+
+    def test_bundle_exists_only_for_copyleft_output_licence(self):
+        phishing = compile_list(self.root, "domains", "p.example\n")
+        self.build([("mit-src", "phishing", "MIT", "p.example\n")], {"phishing": phishing})
+        code, out, err = self.sources()
+        self.assertEqual(code, 0, err)
+        self.assertEqual([p.name for p in self.out.iterdir() if not p.name.endswith((".kfl", ".json"))], [])
+
+    def test_no_danger_kind_entries_text_is_a_release_asset(self):
+        # Neither the sources step nor publish ever writes or uploads an entries text: it lives only inside the
+        # source asset of a copyleft list, and a danger list is permissive in V1.
+        phishing = compile_list(self.root, "domains", "p.example\n")
+        trackers = compile_list(self.root, "domains", "g.example\n")
+        self.build([("cert", "phishing", "LicenseRef-CERT-Polska-Warning-List", "p.example\n"),
+                    ("gpl-src", "trackers", "GPL-3.0-only", "g.example\n")],
+                   {"phishing": phishing, "trackers": trackers})
+        self.assertEqual(self.sources()[0], 0)
+        self.assertEqual([p.name for p in self.out.iterdir() if "entries" in p.name or "phishing" in p.name
+                          and p.name.startswith("source-")], [])
+
+    def test_missing_entry_or_download_fails_and_writes_nothing(self):
+        trackers = compile_list(self.root, "domains", "g.example\nlost.example\n")
+        self.build([("gpl-src", "trackers", "GPL-3.0-only", "g.example\n")], {"trackers": trackers})
+        code, _, err = self.sources()
+        self.assertEqual(code, 1)
+        self.assertNotIn("lost.example", err)
+        self.assertEqual([p.name for p in self.out.iterdir() if p.name.startswith("source-")], [])
+        (self.dl / "gpl-src").unlink()
+        self.assertEqual(self.sources()[0], 1)
+
+
+class PublishSourcesTests(unittest.TestCase):
+    """publish: source assets and list-licences.json in the release."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM",
+                      "trackers-cccccccccccccccc.kfl": b"TTT"}
+        self.dir = make_dir(self.tmp.name, self.files)
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        for lst in doc["lists"]:
+            lst["sources"] = [GPL_SRC, MIT_SRC] if lst["kind"] == "trackers" else [MIT_SRC]
+        (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(self.dir)
+        self.bundle_name = "source-trackers-cccccccccccccccc.tar.gz"
+        self.bundle = self.make_bundle("trackers")
+        (self.dir / self.bundle_name).write_bytes(self.bundle)
+        self.notice = Path(self.tmp.name) / "NOTICE"
+        self.notice.write_bytes(NOTICE)
+
+    def make_bundle(self, kind):
+        entries = Path(self.tmp.name) / ("entries-%s.txt" % kind)
+        entries.write_text("t.example\n", encoding="utf-8")
+        return pl.source_bundle(kind, [entries], {"kind": kind})
+
+    def go(self, api, *extra):
+        return run(["--repo", "o/r", "--dir", str(self.dir), "--notice", str(self.notice), "--expect-live",
+                    live_sha(api), *extra], api=api, environ={})
+
+    def test_copyleft_list_gets_source_bundle(self):
+        api = FakeApi(body="old")
+        code, _, err = self.go(api)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(api.store[self.bundle_name], self.bundle)
+        ups = [n for op, n in api.ops() if op == "upload"]
+        self.assertLess(ups.index(self.bundle_name), ups.index("manifest.json"))
+        self.assertLess(ups.index("trackers-cccccccccccccccc.kfl"), ups.index(self.bundle_name))
+        # A second run keeps it (hash checked).
+        api.calls.clear()
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertNotIn(("upload", self.bundle_name), api.ops())
+
+    def test_copyleft_list_without_its_source_asset_publishes_nothing(self):
+        (self.dir / self.bundle_name).unlink()
+        for extra in ([], ["--dry-run"]):
+            api = FakeApi(body="old")
+            code, _, err = self.go(api, *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("source asset", err)
+            self.assertEqual(api.ops(), [])
+        (self.dir / self.bundle_name).write_bytes(b"not a tar.gz")
+        self.assertEqual(self.go(FakeApi(body="old"))[0], 1)
+        (self.dir / self.bundle_name).write_bytes(self.make_bundle("ads"))  # the entries text of another kind
+        self.assertEqual(self.go(FakeApi(body="old"))[0], 1)
+
+    def test_bundle_exists_only_for_copyleft_output_licence(self):
+        (self.dir / "source-ads-aaaaaaaaaaaaaaaa.tar.gz").write_bytes(self.make_bundle("ads"))
+        api = FakeApi(body="old")
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1)
+        self.assertIn("source asset", err)
+        self.assertEqual(api.ops(), [])
+
+    def test_no_danger_kind_entries_text_is_a_release_asset(self):
+        (self.dir / "entries-phishing.txt").write_text("p.example\n", encoding="utf-8")
+        (self.dir / "entries-trackers.txt").write_text("t.example\n", encoding="utf-8")
+        api = FakeApi(body="old")
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual([n for n in api.store if n.startswith("entries-") or n.endswith(".txt")
+                          and n != pl.NOTICE_ASSET], [])
+
+    def test_list_licences_asset_names_each_kind(self):
+        api = FakeApi(body="old")
+        self.assertEqual(self.go(api)[0], 0)
+        doc = json.loads(api.store[pl.LIST_LICENCES])
+        self.assertEqual(doc["format"], 1)
+        self.assertEqual(doc["lists"], {
+            "ads": {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "license": "Apache-2.0", "source": None},
+            "malware": {"file": "malware-bbbbbbbbbbbbbbbb.kfl", "license": "Apache-2.0", "source": None},
+            "trackers": {"file": "trackers-cccccccccccccccc.kfl", "license": "GPL-3.0-only",
+                         "source": {"name": self.bundle_name, "sha256": sha(self.bundle)}},
+        })
+        ups = [n for op, n in api.ops() if op == "upload"]
+        self.assertLess(ups.index(pl.LIST_LICENCES), ups.index("manifest.sig"))
+        # Unchanged bytes are kept; the release notes name the same licences.
+        api.calls.clear()
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertNotIn(("upload", pl.LIST_LICENCES), api.ops())
+        self.assertIn("- trackers (trackers-cccccccccccccccc.kfl): GPL-3.0-only; source attached as %s"
+                      % self.bundle_name, api.body)
+
+    def test_stale_source_assets_are_removed(self):
+        prev_files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "trackers-dddddddddddddddd.kfl": b"OLD"}
+        prev = Path(self.tmp.name) / "prev.json"
+        prev.write_bytes(manifest_for(prev_files))
+        old = {"trackers-eeeeeeeeeeeeeeee.kfl": b"OLDER", "source-trackers-eeeeeeeeeeeeeeee.tar.gz": b"x",
+               "trackers-dddddddddddddddd.kfl": b"OLD", "source-trackers-dddddddddddddddd.tar.gz": b"y",
+               "source-other-ffffffffffffffff.tar.gz": b"z"}
+        api = FakeApi(old, body="old")
+        self.assertEqual(self.go(api, "--previous-manifest", str(prev))[0], 0)
+        deleted = [n for op, n in api.ops() if op == "delete"]
+        self.assertIn("source-trackers-eeeeeeeeeeeeeeee.tar.gz", deleted)
+        self.assertIn("source-other-ffffffffffffffff.tar.gz", deleted)
+        self.assertIn("trackers-eeeeeeeeeeeeeeee.kfl", deleted)
+        self.assertNotIn("source-trackers-dddddddddddddddd.tar.gz", deleted)  # its list is the previous one
+        self.assertIn(self.bundle_name, api.store)
+        # Without a verified previous manifest nothing old is deleted, source assets included.
+        api = FakeApi(old, body="old")
+        self.assertEqual(self.go(api)[0], 0)
+        self.assertEqual([n for op, n in api.ops() if op == "delete" and n in old], [])
+        self.assertEqual(pl.stale_sources(["source-ads-1111111111111111.tar.gz", "x"], {"ads-1111111111111111.kfl"},
+                                          set()), [])
 
 
 class ReleaseStateTests(unittest.TestCase):
@@ -903,7 +1357,8 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out + err)
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
-                         ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig", "manifest.json"])
+                         ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "list-licences.json", "build.out",
+                          "manifest.sig", "manifest.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

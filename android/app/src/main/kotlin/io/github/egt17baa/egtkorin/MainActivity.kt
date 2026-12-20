@@ -122,7 +122,12 @@ class MainActivity :
     }
 
     private val licenses by viewModels<LicensesViewModel> {
-        LicensesViewModel.factory({ graph.notice }, { graph.legalTexts }, BuildConfig.VERSION_NAME)
+        LicensesViewModel.factory(
+            { graph.notice },
+            { graph.legalTexts },
+            BuildConfig.VERSION_NAME,
+            { graph.listLicences },
+        )
     }
 
     private val files by viewModels<FilesViewModel> {

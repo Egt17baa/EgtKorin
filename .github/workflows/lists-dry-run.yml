@@ -286,6 +286,13 @@ jobs:
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists
         run: python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE
+      # Plan 5c Task 13: each list whose output licence is copyleft gets its source asset in out/,
+      # source-<kind>-<16 hex>.tar.gz (its entries text, checked against every value of the built list; the downloads
+      # of its copyleft sources; BUILD.json with the korin version and this commit), published in the same release.
+      # publish_lists.py, the dry run included, publishes nothing while a copyleft list has no source asset or a
+      # permissive list has one. Prints asset names and counts only, never an entry (R-143).
+      - name: source assets of copyleft lists
+        run: python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"
       # Every dry run exercises sign and verify end to end with a throwaway keypair that exists only in this
       # run, then lists what a publish would change (read-only token).
       - name: sign and verify (throwaway key)

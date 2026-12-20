@@ -4,7 +4,9 @@
 """Checks that NOTICE attributes every source of a lists manifest whose licence requires a notice.
 
 For each lists[].sources[] entry whose `license` is in ATTRIBUTION_LICENCES, NOTICE must contain the source's
-repository URL (https://github.com/<owner>/<repo>, worked out from its download URL) and, for a licence in
+attribution URL: its `attribution_url` in data/sources.json (--sources) when it has one, otherwise its repository URL
+(https://github.com/<owner>/<repo>, worked out from a GitHub download URL; never guessed for another host) and, for a
+licence in
 LICENCE_TEXT_MARKERS, the licence's permission text (MIT, BSD, ISC) or its pointer (Apache-2.0). A licence in
 NO_NOTICE_LICENCES needs nothing. Anything else fails: a source whose repository cannot be worked out, a CC BY
 licence spelt another way, and a licence this check does not know (never «needs no notice» by default). Exit 0 if
@@ -23,8 +25,12 @@ import strict_json  # noqa: E402
 
 # The one place where the licences that require a notice in NOTICE are listed (docs/legal/fuentes-de-datos.md:
 # MIT, BSD-2/3-Clause and ISC keep their copyright and permission notice, CC-BY-4.0 its attribution; the
-# Unlicense and Apache-2.0 sources are credited by repository, Apache-2.0's text is LICENSES/Apache-2.0.txt).
-ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "Apache-2.0"})
+# Unlicense and Apache-2.0 sources are credited by repository, Apache-2.0's text is LICENSES/Apache-2.0.txt). Plan 5c
+# Task 13 (dictamen 2026-12-11-ampliacion-de-fuentes, §6.1): the copyleft licences CC-BY-SA-4.0, GPL-3.0-only,
+# GPL-3.0-or-later and MPL-2.0, credited the same way (their texts: LICENSE, LICENSES/CC-BY-SA-4.0.txt and
+# LICENSES/MPL-2.0.txt).
+ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "Apache-2.0",
+                                  "CC-BY-SA-4.0", "GPL-3.0-only", "GPL-3.0-or-later", "MPL-2.0"})
 # Licences of published sources that need no NOTICE line (CC0: public domain; CERT Polska: its usage policy).
 NO_NOTICE_LICENCES = frozenset({"CC0-1.0", "LicenseRef-CERT-Polska-Warning-List"})
 # Text NOTICE must contain once for a licence (whitespace-insensitive): the permission notice that must
@@ -36,9 +42,9 @@ LICENCE_TEXT_MARKERS = {
     "ISC": "Permission to use, copy, modify, and/or distribute this software for any",
     "Apache-2.0": "Apache License, Version 2.0",
 }
-# Any spelling of a Creative Commons Attribution licence ("CC BY 4.0", "cc-by-4.0", "CC-BY-SA-4.0"...). One that is
-# not written exactly as a key of ATTRIBUTION_LICENCES is an error, never a source that needs no attribution
-# (7c review m4).
+# Any spelling of a Creative Commons Attribution licence ("CC BY 4.0", "cc-by-4.0", "CC-BY-SA-3.0", "CC-BY-NC-4.0"...).
+# One that is not written exactly as a key of ATTRIBUTION_LICENCES is an error, never a source that needs no
+# attribution (7c review m4): so CC BY-SA 3.0 or earlier, and any NC or ND licence, always fail (§6.1).
 _CC_BY_LIKE = re.compile(r"(?<![a-z0-9])cc[\s_-]*by(?![a-z])", re.IGNORECASE)
 
 
@@ -46,8 +52,34 @@ def looks_like_cc_by(licence):
     """Whether `licence` names a Creative Commons Attribution licence, however it is spelt."""
     return isinstance(licence, str) and _CC_BY_LIKE.search(licence) is not None
 
+DEFAULT_SOURCES = Path(__file__).resolve().parent.parent / "data" / "sources.json"
 _NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 _MAX_BYTES = 1 << 20
+
+
+def attribution_ok(url):
+    """Whether an attribution_url is a plain https URL with a host and no userinfo (what NOTICE can cite)."""
+    if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and bool(parts.hostname) and parts.username is None
+
+
+def attribution_urls(path):
+    """{download url: attribution_url} of the sources in a sources.json that have one (read JSON-strict), or
+    OSError/ValueError."""
+    doc = strict_json.loads(Path(path).read_bytes())
+    sources = doc.get("sources") if isinstance(doc, dict) else None
+    if not isinstance(sources, list):
+        raise ValueError("sources.json: sources must be an array")
+    out = {}
+    for s in sources:
+        if isinstance(s, dict) and isinstance(s.get("url"), str) and "attribution_url" in s:
+            out[s["url"]] = s["attribution_url"]
+    return out
 
 
 def repo_url(download_url):
@@ -87,11 +119,14 @@ def _squash(text):
     return " ".join(text.split())
 
 
-def missing(manifest, notice):
-    """One message per problem: a notice-licence source whose repository URL or licence text is not in `notice`.
+def missing(manifest, notice, attribution=None):
+    """One message per problem: a notice-licence source whose attribution URL or licence text is not in `notice`.
 
-    Each source is reported once even if several lists name it. ValueError if the manifest is malformed.
+    `attribution` maps a download URL to the source's attribution_url (attribution_urls); a source with one is
+    checked against it, never against a URL derived from the download URL. Each source is reported once even if
+    several lists name it. ValueError if the manifest is malformed.
     """
+    attribution = attribution or {}
     out, seen = [], set()
     squashed = _squash(notice)
     for s in _sources(manifest):
@@ -109,12 +144,19 @@ def missing(manifest, notice):
         marker = LICENCE_TEXT_MARKERS.get(s["license"])
         if marker is not None and _squash(marker) not in squashed:
             out.append("%s (%s): the %s licence text is not in NOTICE" % (s["name"], s["license"], s["license"]))
-        try:
-            repo = repo_url(s["url"])
-        except ValueError:
-            out.append("%s (%s): cannot work out its repository from the download URL" % (s["name"], s["license"]))
-            continue
-        # The repository URL as a whole: not a prefix of a longer repository name.
+        if s["url"] in attribution and attribution[s["url"]] is not None:
+            repo = attribution[s["url"]]
+            if not attribution_ok(repo):
+                out.append("%s (%s): its attribution_url is not a plain https URL" % (s["name"], s["license"]))
+                continue
+        else:
+            try:
+                repo = repo_url(s["url"])
+            except ValueError:
+                out.append("%s (%s): cannot work out its repository from the download URL and it has no "
+                           "attribution_url" % (s["name"], s["license"]))
+                continue
+        # The URL as a whole: not a prefix of a longer repository name or path.
         if not re.search(re.escape(repo) + r"(?![A-Za-z0-9_-])", notice):
             out.append("%s (%s): %s is not in NOTICE" % (s["name"], s["license"], repo))
     return out
@@ -129,14 +171,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--notice", required=True)
+    ap.add_argument("--sources", default=str(DEFAULT_SOURCES),
+                    help="sources.json whose attribution_url fields name the page NOTICE cites (default: the "
+                    "repository's data/sources.json)")
     args = ap.parse_args(argv)
     try:
-        for p in (args.manifest, args.notice):
+        for p in (args.manifest, args.notice, args.sources):
             if Path(p).stat().st_size > _MAX_BYTES:
                 raise ValueError("%s is larger than 1 MiB" % p)
         manifest = load_manifest(args.manifest)
         notice = Path(args.notice).read_text(encoding="utf-8")
-        problems = missing(manifest, notice)
+        problems = missing(manifest, notice, attribution_urls(args.sources))
     except (OSError, ValueError) as e:  # json.JSONDecodeError and UnicodeDecodeError are ValueErrors
         print("error: %s" % e, file=sys.stderr)
         return 1

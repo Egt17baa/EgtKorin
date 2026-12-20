@@ -1412,12 +1412,16 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 ### 10.8 Licencias de salida, frases de modificación y textos de «Licencias»
 
 Licencia de cada lista compilada, según sus fuentes (dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §5):
-solo datos permisivos (MIT, Apache-2.0, BSD, ISC, CC0, Unlicense, CC-BY-4.0) → como hoy, con atribuciones;
+solo datos permisivos → la selección y compilación del proyecto se publican bajo Apache-2.0, sin perjuicio de los
+avisos de cada fuente (MIT y BSD: aviso; CC BY 4.0, §3(a)(4): licencia del adaptador compatible), que van en NOTICE.
 CC-BY-SA-4.0 y nada GPL → CC-BY-SA-4.0 con la fuente adjunta; algún dato GPL-3.0 o GPL-3.0-or-later → GPL-3.0-only
 con la fuente adjunta; PSL → fichero separado bajo MPL-2.0, nunca fusionado. Los datos propios de `data/` siguen
-siendo Apache-2.0 y no reciben ninguna entrada de una fuente copyleft. La «fuente adjunta» son las entradas
-descargadas (o su URL y SHA-256 fijados) y la versión del *script* de compilación, en el mismo *release*
-(GPLv3 §6(d); CC BY-SA 4.0 §3(b); MPL-2.0 §3.2).
+siendo Apache-2.0 y no reciben ninguna entrada de una fuente copyleft. La «fuente adjunta» de cada lista copyleft es,
+en el mismo *release*: (1) la lista final en texto, una entrada por línea, que es su forma preferida para
+modificarla; (2) las entradas descargadas de sus fuentes copyleft (o su URL y SHA-256 fijados); (3) `BUILD.json` con
+la versión de `korin` y el *commit* de los *scripts* y de los datos propios usados. La lista de popularidad no forma
+parte de la fuente: solo quita entradas, y la lista final ya refleja su efecto (GPLv3 §6(d); CC BY-SA 4.0 §3(b);
+MPL-2.0 §3.2).
 
 **Frases de modificación** (las escribe `publish_lists.py` en las notas del *release* y en la cabecera de la fuente
 adjunta, Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):

@@ -78,6 +78,7 @@
       "kind": "phishing",
       "format": "domains",
       "url": "https://hole.cert.pl/domains/v2/domains.txt",
+      "attribution_url": "https://cert.pl/en/warning-list/",
       "archive": null,
       "auth": null,
       "max_bytes": 16777216,

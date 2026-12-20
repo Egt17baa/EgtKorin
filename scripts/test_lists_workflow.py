@@ -114,6 +114,9 @@ FILE_READERS = [
      'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"'),
     ('NOTICE covers the built lists',
      'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
+    # Plan 5c Task 13: prints the name, entry count and file count of each source asset; never an entry.
+    ('source assets of copyleft lists',
+     'python3 scripts/publish_lists.py sources --dir "$RUNNER_TEMP/out" --downloads "$RUNNER_TEMP/downloads" --sources data/sources.json --own data/lists --korin-version "$("$KORIN" --version)" --commit "$GITHUB_SHA"'),
     ('publish (dry run)',
      'python3 scripts/publish_lists.py --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/out" --dry-run --expect-live "$EXPECTED_LIVE" ${PREVIOUS:+--previous-manifest "$PREVIOUS"} | tee "$RUNNER_TEMP/publish.log"'),
     ('summary',
@@ -376,10 +379,15 @@ class DryRunWorkflow(unittest.TestCase):
         for c in commands(DRY):
             if "manifest sign" in c:
                 self.assertIn('--secret "$RUNNER_TEMP/dry.key"', c)
-            if "publish_lists.py" in c:
+            # `publish_lists.py sources` (Plan 5c Task 13) writes the source assets into out/ and makes no request:
+            # it has no API client and its step no token. Every other publish_lists.py command is a dry run.
+            if "publish_lists.py sources " in c:
+                self.assertNotIn("--dry-run", c)
+            elif "publish_lists.py" in c:
                 self.assertIn("--dry-run", c, c)
             if re.search(r"\bgh api\b", c):
                 self.assertIsNone(re.search(r"(^|\s)(-X|--method|-f|-F|--field|--raw-field|--input)(\s|=)", c), c)
+        self.assertNotIn("GITHUB_TOKEN", "\n".join(dict(steps(DRY))["source assets of copyleft lists"]))
         # Whatever started it, plan_publish is asked about a push: never SIGN or PUBLISH.
         plan = dict(steps(DRY))["plan"]
         self.assertIn("          EVENT: push", plan)

@@ -14,7 +14,9 @@ import strict_json as _strict_json  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries"}
+OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url"}
+GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
+PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
 DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
 KINDS = {"ads", "trackers", "phishing", "malware", "hashes"}
@@ -80,6 +82,34 @@ def skip_bound_error(s):
             return "max_skipped_ratio must be a number from 0 to %s" % MAX_SKIPPED_CAP
         if ratio > DEFAULT_MAX_SKIPPED and floor is None:
             return "a max_skipped_ratio above %s needs min_entries" % DEFAULT_MAX_SKIPPED
+    return None
+
+
+def attribution_url_error(s):
+    """None if a source names its attribution page as Plan 5c Task 13 asks, else the reason: `attribution_url` is an
+    https URL, and it is required when the download host is not GitHub (check_notice_covers.py never derives a page
+    for another host, dictamen 2026-12-11-ampliacion-de-fuentes §6.1)."""
+    import urllib.parse
+    host = urllib.parse.urlsplit(s.get("url", "")).hostname
+    if "attribution_url" not in s:
+        return None if host in GITHUB_HOSTS else "a source downloaded from %s needs attribution_url" % host
+    a = s["attribution_url"]
+    if not isinstance(a, str) or not a.startswith("https://") or len(a) <= 8 or any(c.isspace() for c in a):
+        return "attribution_url must be an https URL"
+    return None
+
+
+def source_rule_error(s):
+    """None if a source's licence and kind follow the table of §5 (publish_lists.output_licence): a licence the
+    pipeline knows (never CC BY-SA 3.0 or earlier, NC or ND), MPL-2.0 only in `psl`, and a `psl` source only from
+    publicsuffix.org."""
+    import publish_lists
+    if s.get("kind") == "psl" and s.get("url") != PSL_URL:
+        return "a psl source is downloaded only from %s" % PSL_URL
+    try:
+        publish_lists.output_licence({s.get("license")}, s.get("kind"))
+    except ValueError as e:
+        return str(e)
     return None
 
 
@@ -232,6 +262,46 @@ class SourcesJson(unittest.TestCase):
             prefix = "docs/legal/fuentes-de-datos.md#"
             self.assertTrue(s["legal"].startswith(prefix), sid)
             self.assertIn(s["legal"][len(prefix):], anchors, sid)
+
+    def test_attribution_url_and_licence_rules(self):
+        for s in self.doc["sources"]:
+            self.assertIsNone(attribution_url_error(s), s["id"])
+            self.assertIsNone(source_rule_error(s), s["id"])
+        cert = next(s for s in self.doc["sources"] if s["id"] == "cert-polska")
+        self.assertEqual(cert["attribution_url"], "https://cert.pl/en/warning-list/")
+
+    def test_non_github_source_without_attribution_url_fails(self):
+        base = {"id": "x", "kind": "psl", "license": "MPL-2.0", "url": PSL_URL}
+        self.assertIsNotNone(attribution_url_error(base))
+        self.assertIsNone(attribution_url_error(dict(base, attribution_url="https://publicsuffix.org/")))
+        for bad in ("http://publicsuffix.org/", "", None, "https://", "https://x y/"):
+            self.assertIsNotNone(attribution_url_error(dict(base, attribution_url=bad)), bad)
+        for url in ("https://raw.githubusercontent.com/o/r/main/x", "https://github.com/o/r/archive/x.zip"):
+            self.assertIsNone(attribution_url_error({"url": url}), url)
+        for url in ("https://easylist.to/easylist/easylist.txt", "https://gitlab.com/o/r/-/raw/x",
+                    "https://codeberg.org/o/r/raw/x", "https://raw.githubusercontent.com.evil.example/o/r/x"):
+            self.assertIsNotNone(attribution_url_error({"url": url}), url)
+
+    def test_cc_by_sa_3_is_rejected(self):
+        for lic in ("CC-BY-SA-3.0", "CC-BY-SA-2.5", "CC-BY-SA-2.0", "CC-BY-3.0"):
+            self.assertIsNotNone(source_rule_error({"kind": "ads", "license": lic, "url": "https://github.com/o/r"}),
+                                 lic)
+        self.assertIsNone(source_rule_error({"kind": "ads", "license": "CC-BY-SA-4.0",
+                                             "url": "https://github.com/o/r"}))
+
+    def test_nc_and_nd_are_rejected(self):
+        for lic in ("CC-BY-NC-4.0", "CC-BY-ND-4.0", "CC-BY-NC-SA-4.0", "CC-BY-NC-ND-4.0"):
+            self.assertIsNotNone(source_rule_error({"kind": "trackers", "license": lic,
+                                                    "url": "https://github.com/o/r"}), lic)
+
+    def test_psl_source_url_is_exactly_publicsuffix_org(self):
+        self.assertIsNone(source_rule_error({"kind": "psl", "license": "MPL-2.0", "url": PSL_URL}))
+        for url in (PSL_URL + "?", "https://publicsuffix.org/list/effective_tld_names.dat",
+                    "https://raw.githubusercontent.com/publicsuffix/list/main/public_suffix_list.dat"):
+            self.assertIsNotNone(source_rule_error({"kind": "psl", "license": "MPL-2.0", "url": url}), url)
+        # MPL-2.0 only in psl, and psl only MPL-2.0 (§5: a separate file, never merged).
+        self.assertIsNotNone(source_rule_error({"kind": "ads", "license": "MPL-2.0", "url": "https://github.com/o/r"}))
+        self.assertIsNotNone(source_rule_error({"kind": "psl", "license": "MIT", "url": PSL_URL}))
 
     def test_skip_bounds(self):
         # decisions-7 §14: a per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.

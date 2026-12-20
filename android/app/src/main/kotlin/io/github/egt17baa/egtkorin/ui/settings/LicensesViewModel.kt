@@ -30,17 +30,20 @@ data class LicensesState(
     /** The app's versionName, and where the source code of this build is ([sourceUrl]). */
     val version: String = "",
     val sourceUrl: String = SOURCE_REPOSITORY,
+    /** The licence of each bundled list ([LIST_LICENCES_ASSET]); null when the APK has none or it is unreadable. */
+    val listLicences: List<ListLicence>? = null,
 )
 
 /**
- * Reads the [notice] and the full licence [documents] off the main thread, once; a failure is logged and shown, never
- * thrown. A document that cannot be read does not hide the others.
+ * Reads the [notice], the full licence [documents] and the [listLicences] off the main thread, once; a failure is
+ * logged and shown, never thrown. A document that cannot be read does not hide the others.
  */
 class LicensesViewModel(
     private val notice: Notice,
     private val documents: Map<LegalDocumentKind, Notice> = emptyMap(),
     private val version: String = "",
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val listLicences: Notice? = null,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
 ) : ViewModel() {
     private val scope =
@@ -66,6 +69,7 @@ class LicensesViewModel(
                     documents = docs,
                     loading = false,
                     failed = sections == null,
+                    listLicences = listLicences?.let(::readListLicences),
                 )
         }
     }
@@ -83,6 +87,20 @@ class LicensesViewModel(
             LegalDocument(kind, null)
         }
 
+    private fun readListLicences(file: Notice): List<ListLicence>? {
+        val parsed =
+            try {
+                parseListLicences(file.text())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                log("$LIST_LICENCES_ASSET unreadable", e)
+                return null
+            }
+        if (parsed == null) log("$LIST_LICENCES_ASSET unreadable", null)
+        return parsed
+    }
+
     private fun fail(e: Throwable) {
         log("licences unreadable", e)
         mutableState.value = mutableState.value.copy(sections = emptyList(), loading = false, failed = true)
@@ -97,9 +115,10 @@ class LicensesViewModel(
             notice: () -> Notice,
             documents: () -> Map<LegalDocumentKind, Notice>,
             version: String,
+            listLicences: () -> Notice? = { null },
         ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { LicensesViewModel(notice(), documents(), version) }
+                initializer { LicensesViewModel(notice(), documents(), version, listLicences = listLicences()) }
             }
     }
 }

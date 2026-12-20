@@ -297,6 +297,13 @@
     <string name="licenses_source">Código fuente de esta versión: %1$s</string>
     <string name="licenses_gpl_open">Licencia de EgtKorin (GNU GPL v3)</string>
     <string name="licenses_apache_title">Licencia Apache 2.0 (ficheros de datos propios y librerías con licencia Apache)</string>
+    <string name="licenses_mpl_title">Mozilla Public License 2.0 (Public Suffix List)</string>
+    <string name="licenses_cc_by_sa_title">Creative Commons Atribución-CompartirIgual 4.0 (listas con datos CC BY-SA)</string>
+    <string name="licenses_unicode_title">Licencia Unicode v3 (datos de Unicode)</string>
+    <string name="licenses_lists_title">Licencias de las listas incluidas</string>
+    <string name="licenses_list">Lista %1$s: %2$s</string>
+    <string name="licenses_list_with_source">Lista %1$s: %2$s (su fuente está en la publicación de las listas)</string>
+    <string name="licenses_lists_see_release">Licencia de la lista: ver la release</string>
     <string name="licenses_rust_title">Licencias del código de terceros: motor Rust</string>
     <string name="licenses_android_title">Licencias del código de terceros: librerías de Android</string>
     <string name="licenses_show">Mostrar el texto completo</string>

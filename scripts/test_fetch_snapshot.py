@@ -286,6 +286,117 @@ class DownloadTests(Base):
         self.assertEqual(code, 1)
 
 
+def make_kinds_release(dest, lists, licences=None, bundles=None):
+    """A signed release whose lists have the kind of their name's prefix, plus list-licences.json (licences: the
+    parsed document, or None for none) and the source assets in `bundles` ({name: bytes})."""
+    dest.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for name, data in lists.items():
+        (dest / name).write_bytes(data)
+        entries.append({"id": name.split("-")[0], "kind": name.split("-")[0], "file": name,
+                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                        "sources": [{"name": "Test", "url": "https://example.org/x", "license": "MIT"}]})
+    (dest / "manifest.json").write_text(json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z",
+                                                    "lists": entries}, indent=2) + "\n")
+    sign(dest / "manifest.json", dest / "manifest.sig")
+    if licences is not None:
+        (dest / "list-licences.json").write_text(json.dumps(licences, indent=2) + "\n")
+    for name, data in (bundles or {}).items():
+        (dest / name).write_bytes(data)
+
+
+KLISTS = {"ads-aaaaaaaaaaaaaaaa.kfl": b"ads list\n", "trackers-cccccccccccccccc.kfl": b"trackers list\n"}
+BUNDLE_NAME = "source-trackers-cccccccccccccccc.tar.gz"
+BUNDLE = b"\x1f\x8b fabricated source asset"
+
+
+def licences_doc(bundle=BUNDLE, name=BUNDLE_NAME, trackers_file="trackers-cccccccccccccccc.kfl"):
+    return {"format": 1, "lists": {
+        "ads": {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "license": "Apache-2.0", "source": None},
+        "trackers": {"file": trackers_file, "license": "GPL-3.0-only",
+                     "source": {"name": name, "sha256": hashlib.sha256(bundle).hexdigest()}}}}
+
+
+class ListLicencesTests(Base):
+    """Plan 5c Task 13: list-licences.json and the source assets of the snapshot's copyleft lists go next to the
+    snapshot (--legal-out), never inside it, for the APK release to attach."""
+
+    def setUp(self):
+        super().setUp()
+        self.rel = self.root / "rel"
+        self.legal = self.root / "legal"
+
+    def run_from(self):
+        return self.cli("--from", str(self.rel), "--legal-out", str(self.legal))
+
+    def test_snapshot_fetch_keeps_source_bundles_of_its_copyleft_lists(self):
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE})
+        code, err = self.run_from()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *KLISTS]))
+        self.assertEqual(sorted(p.name for p in self.legal.iterdir()), sorted(["list-licences.json", BUNDLE_NAME]))
+        self.assertEqual((self.legal / BUNDLE_NAME).read_bytes(), BUNDLE)
+        self.assertEqual(json.loads((self.legal / "list-licences.json").read_text()), licences_doc())
+
+    def test_source_bundle_whose_sha256_does_not_match_writes_nothing(self):
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE + b"x"})
+        code, err = self.run_from()
+        self.assertEqual(code, 1)
+        self.assertIn("sha256", err)
+        self.assertNothingWritten()
+        self.assertFalse(self.legal.exists())
+
+    def test_list_licences_must_name_the_signed_manifest_files(self):
+        for doc in (licences_doc(trackers_file="trackers-dddddddddddddddd.kfl"),
+                    licences_doc(name="source-trackers-dddddddddddddddd.tar.gz"),
+                    licences_doc(name="../x.tar.gz"),
+                    {"format": 1, "lists": {"ads": {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "license": "GPL-3.0-only",
+                                                    "source": None}}},
+                    {"format": 1, "lists": {"ads": {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "license": "Apache-2.0",
+                                                    "source": {"name": "source-ads-aaaaaaaaaaaaaaaa.tar.gz",
+                                                               "sha256": "0" * 64}}}},
+                    {"format": 2, "lists": {}}, {"lists": {}}, [], {"format": 1, "lists": {"ads": "x"}}):
+            with self.subTest(doc=doc):
+                make_kinds_release(self.rel, KLISTS, doc, {BUNDLE_NAME: BUNDLE})
+                code, err = self.run_from()
+                self.assertEqual(code, 1, err)
+                self.assertIn("list-licences.json", err)
+                self.assertNothingWritten()
+        (self.rel / "list-licences.json").write_text('{"format": 1, "format": 1, "lists": {}}')
+        self.assertEqual(self.run_from()[0], 1)
+
+    def test_without_list_licences_the_legal_dir_is_empty(self):
+        make_kinds_release(self.rel, KLISTS)
+        code, err = self.run_from()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(list(self.legal.iterdir()), [])
+        # Without --legal-out nothing of it is read or written (today's builds).
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE + b"x"})
+        code, err = self.cli("--from", str(self.rel))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *KLISTS]))
+
+    def test_download_keeps_source_bundles_and_tolerates_a_release_without_list_licences(self):
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE})
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        server.files = {"/lists-current/" + p.name: p.read_bytes() for p in self.rel.iterdir()}
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:%d/lists-current/" % server.server_port
+        code, err = self.cli("--base-url", base, "--legal-out", str(self.legal))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.legal / BUNDLE_NAME).read_bytes(), BUNDLE)
+        del server.files["/lists-current/" + BUNDLE_NAME]
+        code, err = self.cli("--base-url", base, "--legal-out", str(self.legal))
+        self.assertEqual(code, 1)
+        self.assertEqual((self.legal / BUNDLE_NAME).read_bytes(), BUNDLE)  # the previous output is kept
+        del server.files["/lists-current/list-licences.json"]
+        code, err = self.cli("--base-url", base, "--legal-out", str(self.legal))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(list(self.legal.iterdir()), [])
+
+
 class LockTests(Base):
     """CRY-004: the bundled snapshot is pinned by android/lists-snapshot.lock."""
 

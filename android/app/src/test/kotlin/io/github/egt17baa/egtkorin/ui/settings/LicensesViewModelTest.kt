@@ -81,6 +81,30 @@ class LicensesViewModelTest {
     }
 
     @Test
+    fun `the list licences come from list-licences_json, and a missing or malformed one is null`() {
+        val notice = Notice { ByteArrayInputStream("EgtKorin\n".toByteArray()) }
+        val json =
+            "{\"format\": 1, \"lists\": {\"ads\": {\"file\": \"ads-aaaaaaaaaaaaaaaa.kfl\", " +
+                "\"license\": \"Apache-2.0\", \"source\": null}}}"
+        val good = Notice { ByteArrayInputStream(json.toByteArray()) }
+        var vm = LicensesViewModel(notice, emptyMap(), "", Dispatchers.Unconfined, good) { _, _ -> }
+        assertEquals(listOf(ListLicence("ads", "Apache-2.0", false)), vm.state.value.listLicences)
+        vm.close()
+        val logged = mutableListOf<String>()
+        for (bad in listOf(
+            Notice { throw FileNotFoundException("list-licences.json") },
+            Notice { ByteArrayInputStream("{}".toByteArray()) },
+            null,
+        )) {
+            vm = LicensesViewModel(notice, emptyMap(), "", Dispatchers.Unconfined, bad) { m, _ -> logged += m }
+            assertEquals(null, vm.state.value.listLicences)
+            assertFalse(vm.state.value.failed)
+            vm.close()
+        }
+        assertEquals(listOf("list-licences.json unreadable", "list-licences.json unreadable"), logged)
+    }
+
+    @Test
     fun `an unreadable NOTICE still shows the full licence texts`() {
         val documents = mapOf(LegalDocumentKind.GPL to Notice { ByteArrayInputStream("GPL\n".toByteArray()) })
         val missing = Notice { throw FileNotFoundException("NOTICE") }

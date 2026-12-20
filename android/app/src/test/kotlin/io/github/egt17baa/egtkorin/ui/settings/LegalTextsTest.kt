@@ -48,6 +48,32 @@ class LegalTextsTest {
     }
 
     @Test
+    fun `list_licences_are_read_from_the_snapshot_file - kind, licence and whether a source asset is attached`() {
+        val text =
+            """{"format": 1, "lists": {
+              "trackers": {"file": "trackers-cccccccccccccccc.kfl", "license": "GPL-3.0-only",
+                           "source": {"name": "source-trackers-cccccccccccccccc.tar.gz", "sha256": "${"0".repeat(64)}"}},
+              "ads": {"file": "ads-aaaaaaaaaaaaaaaa.kfl", "license": "Apache-2.0", "source": null}}}"""
+        assertEquals(
+            listOf(ListLicence("ads", "Apache-2.0", false), ListLicence("trackers", "GPL-3.0-only", true)),
+            parseListLicences(text),
+        )
+        for (bad in listOf(
+            "",
+            "[]",
+            "{\"format\": 2, \"lists\": {}}",
+            "{\"format\": 1}",
+            "{\"format\": 1, \"lists\": {\"ads\": {\"file\": \"x\", \"source\": null}}}",
+            "{\"format\": 1, \"lists\": {\"ads\": {\"file\": \"x\", \"license\": \"\u202eMIT\", \"source\": null}}}",
+            "{\"format\": 1, \"lists\": {\"ads\": {\"file\": \"x\", \"license\": \"MIT\", \"source\": 5}}}",
+            "{\"format\": 1, \"lists\": {\"a d\": {\"file\": \"x\", \"license\": \"MIT\", \"source\": null}}}",
+            "not json",
+        )) {
+            assertEquals(bad, null, parseListLicences(bad))
+        }
+    }
+
+    @Test
     fun `source_url_names_the_tag_the_commit_or_the_repository`() {
         assertEquals("https://github.com/Egt17baa/EgtKorin/tree/v1.2.3", sourceUrl("1.2.3"))
         assertEquals(

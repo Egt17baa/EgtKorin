@@ -32,8 +32,9 @@ import io.github.egt17baa.egtkorin.ui.theme.LocalAuroraColors
  * EgtKorin's Appropriate Legal Notices (GPLv3 sections 0 and 5(d); dictamen 2026-12-11-cambio-a-gpl-3.0-only, section
  * 5.2), in this order: the NOTICE header (copyright, no warranty, GPL-3.0-only, source code) with the version and the
  * source code of this build; the full GNU GPL v3; the rest of NOTICE (section 7 terms, third-party notices, data);
- * the Apache License 2.0 text and the third-party licence texts. All of it is selectable and never summarised; the
- * full texts open on demand.
+ * the licence of each bundled list (list-licences.json, Plan 5c Task 13); the Apache License 2.0 text, the licence
+ * texts of bundled data (MPL-2.0, CC BY-SA 4.0, Unicode) and the third-party licence texts. All of it is selectable
+ * and never summarised; the full texts open on demand.
  */
 @Composable
 fun LicensesScreen(
@@ -65,8 +66,43 @@ fun LicensesScreen(
         }
         documents[LegalDocumentKind.GPL]?.let { document(it, LegalDocumentKind.GPL.name in open, text, toggle) }
         rest.forEach { section(it, text) }
-        listOf(LegalDocumentKind.APACHE, LegalDocumentKind.RUST, LegalDocumentKind.ANDROID).forEach { kind ->
+        if (!state.loading) item { ListLicencesCard(state.listLicences, text) }
+        LegalDocumentKind.entries.filter { it != LegalDocumentKind.GPL }.forEach { kind ->
             documents[kind]?.let { document(it, kind.name in open, text, toggle) }
+        }
+    }
+}
+
+/**
+ * The licence of each list bundled in the APK, from list-licences.json; without it, where to look (never a guess: it
+ * is legal information, not a security result).
+ */
+@Composable
+private fun ListLicencesCard(
+    licences: List<ListLicence>?,
+    text: Color,
+) {
+    val lines =
+        licences?.map {
+            stringResource(
+                if (it.hasSource) R.string.licenses_list_with_source else R.string.licenses_list,
+                it.kind,
+                it.license,
+            )
+        }
+    GlassCard {
+        Text(
+            stringResource(R.string.licenses_lists_title),
+            color = text,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        SelectionContainer {
+            Text(
+                lines?.joinToString("\n") ?: stringResource(R.string.licenses_lists_see_release),
+                color = text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
@@ -158,6 +194,9 @@ private fun LegalDocumentKind.title(): Int =
     when (this) {
         LegalDocumentKind.GPL -> R.string.licenses_gpl_open
         LegalDocumentKind.APACHE -> R.string.licenses_apache_title
+        LegalDocumentKind.MPL -> R.string.licenses_mpl_title
+        LegalDocumentKind.CC_BY_SA -> R.string.licenses_cc_by_sa_title
+        LegalDocumentKind.UNICODE -> R.string.licenses_unicode_title
         LegalDocumentKind.RUST -> R.string.licenses_rust_title
         LegalDocumentKind.ANDROID -> R.string.licenses_android_title
     }
