@@ -301,7 +301,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data check_clean; do
             case "$t" in
               # The committed seeds (forwarder_ops: cap_crossing_ops, checked by tunnel_props.rs; hash_csv: a
               # quoted "x",SHA256 header and an Echap-shaped CRLF file; tracker_db: the top-level array of
@@ -309,9 +309,10 @@ jobs:
               # u64::MAX, checked by file_scan.rs; psl_load: a KPS1 with every rule form and a .dat with both
               # sections, checked by check_psl.rs; check_extract: every wrapped link form and item source in
               # one text, checked by check_extract.rs; check_data: a marcas.json and a parameter list that load,
-              # checked by check_lists.rs) as a second corpus directory;
+              # checked by check_lists.rs; check_clean: a link with tracking parameters among kept ones and one whose
+              # every parameter goes, checked by check_clean.rs) as a second corpus directory;
               # libFuzzer writes to the first, which must exist.
-              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load|check_extract|check_data)
+              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load|check_extract|check_data|check_clean)
                 mkdir -p "corpus/$t"
                 cargo "+$NIGHTLY" fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time="$FUZZ_SECONDS" ;;
               *) cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS" ;;

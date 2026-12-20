@@ -5,6 +5,8 @@
 //!
 //! - [`data`]: the checker's own data files, the brands and the tracking parameters
 //!   ([`parse_brands`], [`parse_tracking_params`]).
+//! - [`clean`]: tracking parameter removal from a link, which never changes the level
+//!   ([`clean_url`], [`CleanOutcome`]).
 //! - [`confusables`]: confusable skeletons from Unicode's `confusables.txt` ([`skeleton`]).
 //! - [`extract`](mod@extract): links, bare domains and e-mail domains in a text ([`extract()`],
 //!   [`Extracted`]).
@@ -20,6 +22,7 @@
 //! - [`url`]: the bounded, WHATWG-style URL and host parser ([`parse_url`], [`parse_host`]).
 //! - [`verdict`]: the level aggregator ([`Level`], [`level_of`]).
 
+pub mod clean;
 pub mod confusables;
 pub mod data;
 pub mod extract;
@@ -31,6 +34,7 @@ pub mod signals;
 pub mod url;
 pub mod verdict;
 
+pub use clean::{CleanOutcome, clean_url};
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
 pub use extract::{Extracted, ItemSource, RawItem, extract};

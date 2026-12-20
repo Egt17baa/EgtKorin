@@ -204,3 +204,10 @@ path = "fuzz_targets/check_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_clean"
+path = "fuzz_targets/check_clean.rs"
+test = false
+doc = false
+bench = false

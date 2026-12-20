@@ -537,6 +537,39 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 antiguo, incompleto o no verificable se convierte en un resultado de seguridad positivo. Una señal
 sigue contando aunque haya problemas (una `caution` con una lista ausente es `caution`).
 
+### Limpieza del enlace (`check::clean`)
+
+`check::clean_url(enlace, parámetros, límites)` quita del enlace los parámetros de rastreo para «Copiar
+enlace limpio» (diseño 5c §13.4). **No es un resultado de seguridad:** no lee más lista que la de
+parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe la lleva aparte (Tarea 8).
+
+- Solo se limpia un enlace `http` o `https` con host; cualquier otro es `not_applicable`.
+- El query se parte por `&`; el nombre de cada segmento es lo que va antes de su primer `=` (el segmento
+  entero si no tiene). Se corta, con un `&`, cada segmento cuyo nombre, decodificado por porcentaje para
+  comparar, casa con `TrackingParams::matches`. Todo lo demás queda **byte a byte**: esquema, autoridad
+  tal como se escribió, ruta, los segmentos que quedan (su codificación, `%2F` o `%2f`, `+`, segmentos
+  vacíos) y el fragmento. Si no queda ningún segmento con algo dentro, se quita también el `?`. El
+  enlace de partida es `ParsedUrl::input`: sin los espacios de los extremos ni tabuladores ni saltos de
+  línea, como lo lee un navegador.
+- `removed` da el nombre de cada segmento cortado tal como estaba escrito (sin decodificar), en el orden
+  del enlace, una vez por segmento.
+- **`not_cleaned`** («no se ha podido limpiar») cuando no se puede partir sin ambigüedad: sin lista de
+  parámetros (y sin problema en `issues`); un `;` en el query; un `%` en un nombre que no va seguido de
+  dos cifras hexadecimales; un nombre que se decodifica a `&`, `=` o `;`; un resultado que un navegador
+  recortaría (acabaría en espacio o carácter de control); o un `ParsedUrl` que no es el que da
+  `parse_url` para su propio `input`. Un `+` en un nombre no necesita regla: `+` y el espacio que lee un
+  formulario están los dos fuera del alfabeto de la lista. Un byte decodificado fuera de ASCII nunca
+  casa con uno de la lista, sea UTF-8 válido o no; lo que va antes sigue contando para un prefijo.
+- Un enlace limpio vuelve a dar con `parse_url` el mismo esquema, host, puerto y userinfo, tal como se
+  escribe (nada que recortar), y es más corto que el de partida.
+
+| Código | Qué dice |
+|---|---|
+| `cleaned` | se quitaron parámetros de rastreo: `url` es el enlace sin ellos y `removed` sus nombres |
+| `unchanged` | el enlace no tiene parámetros de rastreo |
+| `not_cleaned` | no se ha podido limpiar |
+| `not_applicable` | no es un enlace `http` o `https` con host |
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma
