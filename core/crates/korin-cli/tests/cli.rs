@@ -3301,7 +3301,13 @@ fn caution_kinds_skip_never_block() {
         "{out}"
     );
     assert!(
-        stdout_line(&out, "hosting").contains("entries=2 skipped=0 removed_never_block=0"),
+        stdout_line(&out, "hosting").contains("entries=1 skipped=0 removed_never_block=0"),
+        "{out}"
+    );
+    // `pages.dev` (never-block, not a public suffix here) is taken out by the hosting guard
+    // (decisions-7 §115.4), not by never-block; `github.io` is a public suffix and stays.
+    assert!(
+        out.contains("\nfp-guard ho rule=h3 not_a_platform=1\n"),
         "{out}"
     );
     // `github.io` is a public suffix: the false-positive control takes it out of phishing first (rule 1).
@@ -3313,7 +3319,7 @@ fn caution_kinds_skip_never_block() {
     assert!(f.domain_set("shorteners").matches("bit.ly"));
     let hosting = f.domain_set("hosting");
     assert!(hosting.matches_proper_parent("user.github.io").is_some());
-    assert!(hosting.matches_proper_parent("x.pages.dev").is_some());
+    assert!(hosting.matches_proper_parent("x.pages.dev").is_none());
     assert!(!f.domain_set("phishing").matches("github.io"));
     // Kinds in their fixed manifest order, the caution kinds after the blocking ones.
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
@@ -3722,11 +3728,52 @@ fn hosting_source_listing_a_protected_name_keeps_rule_3() {
     assert!(!set.matches("evil.protegida.example"));
     assert!(!set.matches("x.sub.oficial.example"));
     assert!(set.matches("evil.libre.example"));
+    // Coordinator's ruling on m-2 of the review of FP-3 (decisions-7 §115.4): the guarded names
+    // leave the published `hosting` list too, or the checker would call an official subdomain a
+    // free-hosting one; the others stay.
+    let hosting = f.domain_set("hosting");
     assert!(
-        f.domain_set("hosting")
+        hosting
             .matches_proper_parent("a.protegida.example")
-            .is_some()
+            .is_none()
     );
+    assert!(
+        hosting
+            .matches_proper_parent("y.sub.oficial.example")
+            .is_none()
+    );
+    assert!(hosting.matches_proper_parent("a.libre.example").is_some());
+}
+
+/// Review of FP-3, I-2: a `hosting` source held for growth is no platform for the control: what
+/// it lists is not taken out of `phishing` by rule 1.
+#[test]
+fn held_hosting_source_is_no_platform_for_the_control() {
+    let mut f = BuildFixture::new("fp3-held-hosting");
+    f.source(
+        "ho",
+        "hosting",
+        "domains",
+        "estafa.test
+otra.test
+",
+    )
+    .source(
+        "p",
+        "phishing",
+        "domains",
+        "estafa.test
+x.otra.test
+",
+    );
+    growth(&mut f, "ho", "ho", 1);
+    let own = f.file("alojamientos.txt", "propio.example\n");
+    let arg = format!("hosting={own}");
+    let out = assert_ok(&f.run(&["--own", &arg]));
+    assert_eq!(lines_with(&out, "held "), ["held ho growth"]);
+    assert!(fp_lines(&out).is_empty(), "{out}");
+    let set = f.domain_set("phishing");
+    assert!(set.matches("estafa.test") && set.matches("x.otra.test"));
 }
 
 #[test]

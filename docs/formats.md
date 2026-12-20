@@ -1567,7 +1567,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 - **Guarda de alojamiento** (revisión de FP-1, m-4): una entrada de una fuente ajena de `hosting` que es un
   nombre protegido (nunca bloquear u oficial de `marcas.json`) o un padre de uno, y que no es un sufijo
   público, no cuenta como plataforma para el control de falsos positivos (la regla 3 sigue protegiendo sus
-  subdominios); se publica igual en la lista `hosting`. Línea `fp-guard <id> rule=h3 not_a_platform=<n>`.
+  subdominios) y tampoco se publica en la lista `hosting` (decisiones-7 §115.4: si no, el comprobador
+  llamaría «alojamiento gratuito» a los subdominios de un nombre oficial). Línea `fp-guard <id> rule=h3
+  not_a_platform=<n>`. Las entradas de una fuente de `hosting` **retenida** no cuentan como plataforma
+  (revisión de FP-3, I-2), ni para el control ni para esta guarda.
 - **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1)
   y que la CI no escribe ni sube (R-143; solo en una compilación local): una fila
   `source\tname\trule\trank\tmatched` por entrada quitada (`rank` solo regla 5; `matched`, el nombre de la

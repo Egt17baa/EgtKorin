@@ -1985,13 +1985,19 @@ fn read_fp_file<T>(
 
 /// The `hosting` set of this build, as the control reads it: every source entry (all suffixes,
 /// `caution_entries`) not named in `--caution-exclude`, and the own suffix entries.
-fn hosting_set(input: Option<&KindInput>, exclude: Option<&HashSet<String>>) -> HashSet<String> {
+fn hosting_set(
+    input: Option<&KindInput>,
+    exclude: Option<&HashSet<String>>,
+    held: &BTreeMap<String, &'static str>,
+) -> HashSet<String> {
     let Some(input) = input else {
         return HashSet::new();
     };
+    // Review of FP-3, I-2: a held source decides nothing, so its entries are no platforms.
     let foreign = input
         .foreign
         .iter()
+        .filter(|(id, _)| !held.contains_key(id))
         .flat_map(|(_, entries)| entries)
         .map(|(n, _)| n)
         .filter(|n| !exclude.is_some_and(|ex| ex.contains(*n)));
@@ -2100,11 +2106,13 @@ fn apply_fp(
         })?;
         let brand_official = read_fp_file("--brands", &files.brands, fp::read_brand_official)?;
         // Review of FP-1, m-4: a hosting entry that is a protected name, or under one, would cut
-        // rule 3's chain below it: it is not taken as a platform for R(E) (it stays in the
-        // published `hosting` list, which the checker reads for its own caution).
+        // rule 3's chain below it: it is not taken as a platform for R(E), and (decisions-7
+        // §115.4) a foreign one leaves the published `hosting` list too, or the checker would
+        // call the protected name's subdomains free hosting.
         let mut hosting = hosting_set(
             inputs.get(&ListKind::Hosting),
             caution_exclude.get(&ListKind::Hosting),
+            held,
         );
         let hidden: Vec<(String, String)> = hosting
             .iter()
@@ -2121,6 +2129,7 @@ fn apply_fp(
                 .and_then(|i| {
                     i.foreign
                         .iter()
+                        .filter(|(id, _)| !held.contains_key(id))
                         .find(|(_, e)| e.iter().any(|(n, _)| *n == h))
                         .map(|(id, _)| id.clone())
                 })
@@ -2203,7 +2212,11 @@ fn apply_fp(
                     continue;
                 }
                 let Some(ctx) = ctx.as_ref().filter(|_| is_danger(kind) || is_group_c(kind)) else {
-                    kept.insert(id.clone(), entries.clone());
+                    let mut keep = entries.clone();
+                    if let Some(rows) = guard.get(id) {
+                        keep.retain(|(n, _)| !rows.iter().any(|r| r.name == *n));
+                    }
+                    kept.insert(id.clone(), keep);
                     continue;
                 };
                 let this = danger_sources.iter().find(|d| d.id == id);
