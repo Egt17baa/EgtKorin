@@ -101,8 +101,13 @@ OWN_URL = "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/%s.txt"
 OWN_LINE = {"es": "- **lista del propio proyecto**: se tiene en cuenta en la revisión periódica de las listas",
             "en": "- **the project's own list**: taken into account in the periodic review of the lists"}
 # The published «Precaución» lists of the link checker (docs/formats.md): a name in them is in a published list, so
-# it is never «no figura»; there is no text yet to say it is in one, so the answer is T9b (review FP-5b, I1).
+# it is never «no figura» (review FP-5b, I1). In exactly one of them, and in no blocking list of a publication that
+# brings every blocking kind, it is counsel's T5p with this `<lista>`; otherwise T9b. In the app they only warn: the
+# filter's configuration takes the blocking kinds alone (EngineConfig.json) and the checker's signals for them are
+# «Precaución» (korin-core check/signals.rs).
 CAUTION_KINDS = ("shorteners", "hosting")
+CAUTION_NAMES = {"shorteners": ("acortadores de enlaces", "link shorteners"),
+                 "hosting": ("alojamientos gratuitos", "free hosting")}
 READ_KINDS = tuple(LIST_NAMES) + CAUTION_KINDS
 MANIFEST_KEYS = {"format", "generated_at", "lists"}
 MANIFEST_OPTIONAL = {"withheld"}
@@ -134,6 +139,13 @@ class Refusal:
 
 IGNORE = object()  # an issue that is not a false-positive report: the workflow leaves it alone
 UNKNOWN = object()  # the publication, read, cannot tell whether a name is listed: T9b, never T5 or T7 (Invariant 1)
+
+
+@dataclasses.dataclass(frozen=True)
+class Caution:
+    """A name (or a parent, `listed`) in one «Precaución» list and nothing else: T5p."""
+    kind: str
+    listed: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -467,10 +479,12 @@ def vias_from_sources(doc):
 def lookup(release, name, vias):
     """[(kind, listed name, sources)] for every blocking list of the publication that lists `name`; `sources` is
     every source the manifest names for the kind, in its order, each [name, via] or None for the project's own
-    list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; UNKNOWN
-    otherwise: a withheld kind (amendment 67: the source may still list it), a name only in a «Precaución» list, a
-    danger kind with several sources (which of them lists the name is not known: §114.1 (A)), a kind whose one
-    source is the project's own list (never named as a source), or none."""
+    list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; Caution
+    for counsel's T5p (no kind withheld, every blocking kind published, in none of them, in exactly one «Precaución»
+    list); UNKNOWN otherwise: a withheld kind (amendment 67: the source may still list it), a name in both
+    «Precaución» lists or in one of a publication without every blocking kind, a danger kind with several sources
+    (which of them lists the name is not known: §114.1 (A)), a kind whose one source is the project's own list (never
+    named as a source)."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -487,10 +501,17 @@ def lookup(release, name, vias):
             else:
                 named = [None if u == OWN_URL % kind else [s, vias.get(s) or via_for(u)] for s, u in sources]
             found.append((kind, listed, named))
-    if not found and (release.withheld or any(_listed_in(release.lists[k][0], name)
-                                              for k in CAUTION_KINDS if k in release.lists)):
+    if found:
+        return found
+    if release.withheld:
         return UNKNOWN
-    return found
+    caution = [(k, _listed_in(release.lists[k][0], name)) for k in CAUTION_KINDS if k in release.lists]
+    caution = [(k, listed) for k, listed in caution if listed]
+    if not caution:
+        return found
+    if len(caution) == 1 and all(k in release.lists for k in LIST_NAMES):
+        return Caution(*caution[0])
+    return UNKNOWN
 
 
 # --- Texts -----------------------------------------------------------------------------------------------------------
@@ -622,6 +643,8 @@ def triage(report, release, vias, others, now):
     pairs = lookup(release, name, vias)
     if pairs is UNKNOWN:
         return _inconclusive(n, name, release, _title(name))
+    if isinstance(pairs, Caution):
+        return _caution(n, name, pairs, release, _title(name))
     if not pairs:
         return _closed(n, "not_listed", reply("not_listed", dict(base, fecha=release.date),
                                               state={"name": name, "state": "closed"}), _title(name))
@@ -637,6 +660,15 @@ def _inconclusive(number, name, release, title=None):
     return Action(number, "lists_inconclusive",
                   reply("lists_inconclusive", {"dominio": "`%s`" % name, "fecha": release.date}, state=state),
                   title=title)
+
+
+def _caution(number, name, caution, release, title=None):
+    """T5p, a final answer like T5: closed."""
+    values_es = {"dominio": "`%s`" % caution.listed, "fecha": release.date, "lista": CAUTION_NAMES[caution.kind][0]}
+    values_en = dict(values_es, lista=CAUTION_NAMES[caution.kind][1])
+    comment = "\n\n".join((marker({"name": name, "state": "closed"}), fill(text("caution_only", "es"), values_es),
+                            CLOSING["es"], fill(text("caution_only", "en"), values_en), CLOSING["en"])) + "\n"
+    return _closed(number, "caution_only", comment, title)
 
 
 def _own_records(comments):
@@ -678,6 +710,8 @@ def daily_look(issue, comments, release, vias, now):
         if read and not said:
             return _inconclusive(n, name, release)
         return None
+    if isinstance(pairs, Caution):
+        return _caution(n, name, pairs, release)
     base = {"dominio": "`%s`" % name, "fecha": release.date}
     if not pairs:
         tid = "not_listed" if last["state"] == "pending" else "left_lists"

@@ -482,6 +482,59 @@ class Unreadable(unittest.TestCase):
         moved = release(lists={"phishing": [("otro.test", False)], "hosting": [("listado.test", False)]})
         self.assertIsNone(fp.daily_look(issue, comments, moved, VIAS, NOW + datetime.timedelta(days=3)))
 
+    def full(self, **extra):
+        """Every blocking kind published, and both «Precaución» lists."""
+        lists = {"phishing": [("listado.test", False)], "malware": [("malo.test", False)],
+                 "ads": [("anuncio.test", False)], "trackers": [("rastreo.test", False)],
+                 "shorteners": [("corto.test", False), ("doble.test", False)],
+                 "hosting": [("aloja.test", True), ("doble.test", False)]}
+        lists.update(extra)
+        return release(lists={k: v for k, v in lists.items() if v is not None})
+
+    def test_name_only_in_one_caution_list_gets_t5p_and_is_closed(self):
+        a = fp.triage(report("corto.test"), self.full(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "caution_only")
+        self.assertTrue(a.close and a.lock)
+        self.assertEqual(a.add_labels, ())
+        self.assertEqual(state_of(a)["state"], "closed")
+        flat = " ".join(a.comment.split())
+        self.assertIn("Según las listas publicadas por EgtKorin el 2026-12-19, `corto.test` no figura en ninguna "
+                      "lista de peligro, pero figura en la lista de «Precaución» de acortadores de enlaces.", flat)
+        self.assertIn("`corto.test` is not in any danger list, but it is in the \"Caution\" list of link shorteners.",
+                      flat)
+        self.assertIn("En EgtKorin produce un aviso de precaución, no un bloqueo.", flat)
+        self.assertTrue(a.comment.rstrip().endswith(fp.CLOSING["en"]))
+        b = fp.triage(report("x.aloja.test"), self.full(), VIAS, [], NOW)
+        self.assertEqual(b.text_id, "caution_only")
+        self.assertIn("`aloja.test` no figura en ninguna lista de peligro, pero figura en la lista de «Precaución» "
+                      "de alojamientos gratuitos.", " ".join(b.comment.split()))
+        self.assertIn("\"Caution\" list of free hosting.", " ".join(b.comment.split()))
+
+    def test_t5p_only_when_its_conditions_hold(self):
+        self.assertEqual(fp.triage(report("doble.test"), self.full(), VIAS, [], NOW).text_id, "lists_inconclusive")
+        for kind in ("phishing", "malware", "ads", "trackers"):
+            rel = self.full(**{kind: None})
+            self.assertEqual(fp.triage(report("corto.test"), rel, VIAS, [], NOW).text_id, "lists_inconclusive", kind)
+        lists = {"malware": [("malo.test", False)], "ads": [("anuncio.test", False)],
+                 "trackers": [("rastreo.test", False)], "shorteners": [("corto.test", False)]}
+        withheld = release(lists=lists, manifest_extra={"withheld": ["phishing"]})
+        self.assertEqual(fp.triage(report("corto.test"), withheld, VIAS, [], NOW).text_id, "lists_inconclusive")
+        danger = self.full(phishing=[("corto.test", False)])
+        self.assertEqual(fp.triage(report("corto.test"), danger, VIAS, [], NOW).text_id, "listed_facts")
+        parent = self.full(malware=[("aloja.test", False)])
+        self.assertEqual(fp.triage(report("x.aloja.test"), parent, VIAS, [], NOW).text_id, "listed_facts")
+        self.assertEqual(fp.triage(report("otro.test"), self.full(), VIAS, [], NOW).text_id, "not_listed")
+
+    def test_t5p_is_a_final_answer_in_the_daily_look(self):
+        issue = {"number": 7, "created_at": NOW}
+        for first in (fp.triage(report("corto.test"), fp.Unreadable("x"), VIAS, [], NOW),
+                      fp.triage(report("corto.test"), self.full(phishing=[("corto.test", False)]), VIAS, [], NOW)):
+            end = fp.daily_look(issue, [{"author": fp.BOT, "body": first.comment}], self.full(), VIAS,
+                                NOW + datetime.timedelta(days=2))
+            self.assertEqual(end.text_id, "caution_only")
+            self.assertTrue(end.close and end.lock)
+            self.assertEqual(end.add_labels, ())
+
     def test_caution_list_that_does_not_match_its_manifest_is_unreadable(self):
         bad = release(lists={"phishing": [("listado.test", False)], "hosting": b"KFL3" + bytes(40)})
         self.assertIsInstance(bad, fp.Unreadable)
