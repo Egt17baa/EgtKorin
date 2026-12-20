@@ -3,14 +3,18 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests of scripts/fp_triage.py and .github/workflows/fp-triage.yml (Plan 5c Task FP-5b; counsel's round 3).
 Standard library only; nothing here talks to the network."""
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import re
 import struct
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -87,6 +91,80 @@ def report(name="listado.test", ask="remove", author="alguien", number=7, create
 
 def state_of(action):
     return fp.read_marker(action.comment)
+
+
+def stamp(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class FakeApi(fp.Api):
+    """GitHub's REST API in memory: issues, comments, labels, locks. `fail`: (method, path prefix) that raise."""
+
+    def __init__(self, fail=()):
+        self.issues, self.notes = {}, {}
+        self.fail = list(fail)
+        self.log = []
+
+    def issue(self, number, text, author="alguien", created=NOW - datetime.timedelta(hours=2), state="open",
+              labels=(), title="x"):
+        self.issues[number] = {"number": number, "title": title, "body": text, "user": {"login": author},
+                               "created_at": stamp(created), "state": state, "locked": False,
+                               "labels": [{"name": n} for n in labels]}
+        self.notes[number] = []
+        return self
+
+    def note(self, number, text, author=fp.BOT, created=NOW - datetime.timedelta(hours=1)):
+        self.notes[number].append({"user": {"login": author}, "body": text, "created_at": stamp(created)})
+        return self
+
+    def bot_issues(self):
+        return [i["number"] for i in self.issues.values() if i["user"]["login"] == fp.BOT]
+
+    def call(self, method, path, payload=None):
+        self.log.append((method, path, payload))
+        for m, prefix in self.fail:
+            if method == m and path.startswith(prefix):
+                raise urllib.error.HTTPError(path, 403, "refused", {}, None)
+        url = urllib.parse.urlsplit(path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        parts = [p for p in url.path.split("/") if p]
+        if parts == ["issues"] and method == "GET":
+            if q.get("page", "1") != "1":
+                return []
+            out = []
+            for i in sorted(self.issues.values(), key=lambda i: -i["number"]):
+                if q.get("state", "open") not in ("all", i["state"]):
+                    continue
+                if "creator" in q and i["user"]["login"] != q["creator"]:
+                    continue
+                if "labels" in q and q["labels"] not in [x["name"] for x in i["labels"]]:
+                    continue
+                out.append(i)
+            return out
+        if parts == ["issues"] and method == "POST":
+            n = max(self.issues, default=0) + 1
+            self.issue(n, payload.get("body"), author=fp.BOT, created=NOW, title=payload["title"])
+            return {"number": n}
+        n = int(parts[1])
+        rest = parts[2:]
+        if rest == ["comments"] and method == "GET":
+            return [] if q.get("page", "1") != "1" else list(self.notes[n])
+        if rest == ["comments"] and method == "POST":
+            self.note(n, payload["body"], created=NOW)
+            return {}
+        if rest == [] and method == "PATCH":
+            self.issues[n].update(payload)
+            return {}
+        if rest == ["lock"]:
+            self.issues[n]["locked"] = True
+            return None
+        if rest == ["labels"] and method == "POST":
+            self.issues[n]["labels"] += [{"name": x} for x in payload["labels"]]
+            return {}
+        if rest[:1] == ["labels"] and method == "DELETE":
+            self.issues[n]["labels"] = [x for x in self.issues[n]["labels"] if x["name"] != rest[1]]
+            return None
+        raise AssertionError((method, path))
 
 
 class Vectors(unittest.TestCase):
@@ -516,6 +594,70 @@ class Relisted(unittest.TestCase):
         for rel in (fp.Unreadable("x"), release(counts="missing")):
             t = fp.watchdog_relisted(rel, None, NOW)
             self.assertIn("no ha podido leer los recuentos de la publicación vigente", t)
+
+
+DAY1 = datetime.datetime(2027, 1, 1, 6, 17, tzinfo=datetime.timezone.utc)
+
+
+def run_schedule(api, rel, now):
+    """on_schedule, with what it prints."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        fp.on_schedule(api, rel, VIAS, now)
+    return out.getvalue()
+
+
+class Schedule(unittest.TestCase):
+    def test_report_with_no_first_comment_is_answered_by_the_daily_look(self):
+        api = FakeApi().issue(5, body("listado.test")).issue(6, body("otro.test"))
+        api.issue(8, body("listado.test"), created=NOW - datetime.timedelta(minutes=20))
+        log = run_schedule(api, release(), NOW)
+        record = fp._own_records(api.comments(5))[0]
+        self.assertEqual((record["name"], record["state"]), ("listado.test", "listed"))
+        self.assertEqual(api.issues[5]["title"], "Aviso de falso positivo: listado.test")
+        self.assertEqual(api.issues[5]["state"], "open")
+        self.assertEqual((api.issues[6]["state"], api.issues[6]["locked"]), ("closed", True))
+        self.assertIn("`otro.test` no figura", api.notes[6][0]["body"])
+        self.assertEqual(api.notes[8], [])  # less than an hour: the run at opening may still be on it
+
+    def test_report_recorded_closed_but_still_open_is_closed_again(self):
+        a = fp.triage(report("otro.test", number=5), release(), VIAS, [], NOW)
+        api = FakeApi().issue(5, body("otro.test")).note(5, a.comment)
+        log = run_schedule(api, release(), NOW)
+        self.assertEqual((api.issues[5]["state"], api.issues[5]["locked"]), ("closed", True))
+        self.assertEqual(len(api.notes[5]), 1)
+
+    def test_unanswered_reports_do_not_hold_the_limit_forever(self):
+        api = FakeApi()
+        for k in range(1, 23):
+            api.issue(k, body("n%d.test" % k), author="u%d" % k)
+        log = run_schedule(api, release(), NOW)
+        for k in range(1, 23):
+            self.assertEqual(api.issues[k]["state"], "closed", k)
+
+    def test_one_failing_report_does_not_stop_the_others_or_the_watchdogs(self):
+        api = FakeApi(fail=[("GET", "/issues/5/comments")]).issue(5, body("otro.test")).issue(6, body("otro.test"))
+        log = run_schedule(api, release(counts="missing"), NOW)
+        self.assertEqual(api.issues[6]["state"], "closed")
+        self.assertIn("::warning::fp-triage: look at #5 failed: HTTPError", log)
+        (tracking,) = api.bot_issues()
+        self.assertIn("no ha podido leer los recuentos", api.notes[tracking][-1]["body"])
+
+    def test_a_failing_relation_does_not_stop_the_relisted_watchdog(self):
+        api = FakeApi(fail=[("GET", "/issues?state=closed")])
+        log = run_schedule(api, release(counts="missing"), DAY1)
+        (tracking,) = api.bot_issues()
+        self.assertIn("no ha podido leer los recuentos", api.notes[tracking][-1]["body"])
+
+    def test_a_failing_t7_in_the_relation_does_not_stop_the_others(self):
+        api = FakeApi(fail=[("DELETE", "/issues/3/")])
+        for k, name in ((3, "ido.test"), (4, "ido2.test")):
+            api.issue(k, body(name), state="closed", labels=[fp.LABEL_STILL])
+            api.note(k, fp.marker({"name": name, "state": "listed"}))
+        log = run_schedule(api, release(), DAY1)
+        self.assertEqual(api.issues[4]["labels"], [])
+        (tracking,) = api.bot_issues()
+        self.assertTrue(any("Relación del 2027-01-01" in c["body"] for c in api.notes[tracking]))
 
 
 class Workflow(unittest.TestCase):

@@ -55,6 +55,7 @@ CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply fr
 MAX_PER_ACCOUNT_24H = 3
 MAX_OPEN = 20
 LOOK_DAYS = 14
+RECOVER_AFTER = datetime.timedelta(hours=1)  # a report with no reply of the workflow's after this: answered late
 REVIEW_DAYS = 45
 RELISTED_DAYS = 7
 MAX_BODY = 8192  # bytes: the form's own text is far below; anything longer is not the form (§65.4)
@@ -770,10 +771,21 @@ def _record_name(api, number):
     return records[0]["name"] if records else None
 
 
+def _warn(what, error):
+    """A failure the run survives: written as a warning of the run, on one line, and the run goes on."""
+    line = "%s: %s: %s" % (what, type(error).__name__, error)
+    print("::warning::fp-triage: " + " ".join(line.split()).replace("::", ": :"))
+
+
 def on_opened(api, event, release, vias, now):
     report = parse_report(event)
     if report is IGNORE:
         return
+    answer(api, report, release, vias, now)
+
+
+def answer(api, report, release, vias, now):
+    """The reply to a report as if just opened (at opening, or late by the daily look: review FP-5b, I2)."""
     since = (now - datetime.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     others = {}
     for i in api.pages("/issues?state=all&since=%s&creator=%s" % (since, urllib.parse.quote(report.author)), 3):
@@ -787,7 +799,10 @@ def on_opened(api, event, release, vias, now):
     if len(opened) <= MAX_OPEN:
         for i in opened:
             if i["number"] != report.number:
-                others[i["number"]]["name"] = _record_name(api, i["number"])
+                try:  # unread, it is just not seen as a duplicate (two replies with the same facts)
+                    others[i["number"]]["name"] = _record_name(api, i["number"])
+                except Exception as e:  # noqa: BLE001
+                    _warn("record of #%d not read" % i["number"], e)
     api.apply(triage(report, release, vias, list(others.values()), now))
 
 
@@ -803,35 +818,51 @@ def _tracking_issue(api, create):
     return number
 
 
-def on_schedule(api, release, vias, now):
-    for i in api.pages("/issues?state=open", 5):
-        if _is_report(i):
-            action = daily_look({"number": i["number"], "created_at": _time(i["created_at"])},
-                                api.comments(i["number"]), release, vias, now)
-            if action is not None:
-                api.apply(action)
-    try:
-        record = REVIEW_FILE.read_text(encoding="utf-8")
-    except OSError:
-        record = ""
-    if now.day == 1:
-        labelled = []
-        for i in api.pages("/issues?state=closed&labels=%s" % LABEL_STILL, 20):
-            name = _record_name(api, i["number"])
-            if name:
-                labelled.append({"number": i["number"], "name": name})
-        relation = monthly_relation(labelled, release, now)
-        for action in relation.actions:
-            try:  # amendment 73: a comment on a closed, locked report is not yet seen to work
-                api.call("POST", "/issues/%d/comments" % action.number, {"body": action.comment})
-            except (urllib.error.URLError, OSError) as e:
-                print("fp-triage: no T7 on #%d (%s)" % (action.number, e))
+def _look(api, issue, release, vias, now):
+    """The daily look at one open report. A report the workflow never answered (the run at opening failed before
+    its first comment) is answered now, once, as if just opened; one recorded closed but still open is closed."""
+    number, created = issue["number"], _time(issue["created_at"])
+    comments = api.comments(number)
+    records = _own_records(comments)
+    if not records:
+        if now - created < RECOVER_AFTER:
+            return
+        report = parse_report({"issue": issue})
+        if report is not IGNORE:
+            answer(api, report, release, vias, now)
+        return
+    if records[-1].get("state") == "closed":
+        api.apply(Action(number, "closed", "", close=True, lock=True))
+        return
+    action = daily_look({"number": number, "created_at": created}, comments, release, vias, now)
+    if action is not None:
+        api.apply(action)
+
+
+def _relation(api, release, now, record):
+    labelled = []
+    for i in api.pages("/issues?state=closed&labels=%s" % LABEL_STILL, 20):
+        name = _record_name(api, i["number"])
+        if name:
+            labelled.append({"number": i["number"], "name": name})
+    relation = monthly_relation(labelled, release, now)
+    for action in relation.actions:
+        try:  # amendment 73: a comment on a closed, locked report is not yet seen to work
+            api.call("POST", "/issues/%d/comments" % action.number, {"body": action.comment})
+        except Exception as e:  # noqa: BLE001 — logged, and the label still goes
+            _warn("no T7 on #%d" % action.number, e)
+        try:
             api.call("DELETE", "/issues/%d/labels/%s" % (action.number, LABEL_STILL))
-        tracking = _tracking_issue(api, create=True)
-        api.call("POST", "/issues/%d/comments" % tracking, {"body": relation.text})
-        warning = watchdog(relation, last_review(record), now)
-        if warning:
-            api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+        except Exception as e:  # noqa: BLE001
+            _warn("label not removed from #%d" % action.number, e)
+    tracking = _tracking_issue(api, create=True)
+    api.call("POST", "/issues/%d/comments" % tracking, {"body": relation.text})
+    warning = watchdog(relation, last_review(record), now)
+    if warning:
+        api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+
+
+def _relisted(api, release, now, record):
     tracking = _tracking_issue(api, create=False)
     posted = None
     if tracking is not None:
@@ -842,6 +873,33 @@ def on_schedule(api, release, vias, now):
     if warning:
         tracking = tracking or _tracking_issue(api, create=True)
         api.call("POST", "/issues/%d/comments" % tracking, {"body": warning})
+
+
+def on_schedule(api, release, vias, now):
+    """The daily run. A failure on one report or in one block is logged and the rest goes on (review FP-5b, I2)."""
+    try:
+        issues = [i for i in api.pages("/issues?state=open", 5) if _is_report(i)]
+    except Exception as e:  # noqa: BLE001
+        _warn("open reports not listed", e)
+        issues = []
+    for i in issues:
+        try:
+            _look(api, i, release, vias, now)
+        except Exception as e:  # noqa: BLE001
+            _warn("look at #%s failed" % i.get("number"), e)
+    try:
+        record = REVIEW_FILE.read_text(encoding="utf-8")
+    except OSError:
+        record = ""
+    if now.day == 1:
+        try:
+            _relation(api, release, now, record)
+        except Exception as e:  # noqa: BLE001
+            _warn("monthly relation failed", e)
+    try:
+        _relisted(api, release, now, record)
+    except Exception as e:  # noqa: BLE001
+        _warn("relisted watchdog failed", e)
 
 
 def main():
