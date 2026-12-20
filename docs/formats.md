@@ -529,13 +529,21 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
 - **El texto del mensaje.** `check::item_spans(text, psl, limits)` da los intervalos en bytes de
   **todos** los enlaces, dominios y correos escritos (también los que pasan de `items`), con el mismo
   escáner que `extract`, en orden y sin solaparse: un enlace desde su prefijo hasta su corte (antes de
-  quitar la puntuación final), la tira de un dominio suelto entera, un correo desde su parte local.
-  Esos intervalos se tapan; un nombre escrito dentro de una dirección no nombra la marca.
+  quitar la puntuación final), la tira de un dominio suelto entera, un correo desde el principio de su
+  parte local (aunque empiece antes de otros intervalos: se juntan con ellos; revisión m-6). Esos
+  intervalos se tapan; un nombre escrito dentro de una dirección no nombra la marca, y las palabras de
+  un nombre nunca cruzan un intervalo tapado («Banco <enlace> Lindera» no es «Banco Lindera»; revisión
+  m-1), así que `part` nunca lleva un enlace dentro.
 - **Palabras:** secuencias máximas de letras (alfabéticas Unicode) y dígitos `0-9`, que siguen a
-  través de los caracteres que no se ven (los de `extract`: `U+00AD`, `U+034F`, `U+180B`–`U+180F`,
-  `U+200B`–`U+200D`, `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`) y de los acentos combinantes
-  `U+0300`–`U+036F`. Se comparan con `check::fold_for_match` (sin esos caracteres, minúsculas, sin
-  acentos latinos, `skeleton`, minúsculas). Un nombre de `n` palabras casa con `n` palabras seguidas
+  través de los caracteres que no se ven y de los acentos combinantes `U+0300`–`U+036F`, y acaban en
+  su última letra, dígito o acento. «Los que no se ven» (`is_invisible_in_text`, §106.1) son los que
+  `extract` ignora dentro de un nombre (`U+00AD`, `U+034F`, `U+180B`–`U+180F`, `U+200B`–`U+200D`,
+  `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los que UTS-46 ignora) **y** los controles de dirección
+  `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069`. `extract` sigue cortando un host
+  en un control de dirección (UTS-46 los prohíbe: ningún navegador abre ese nombre). Se comparan con
+  `check::fold_for_match` (sin esos caracteres, minúsculas, sin acentos latinos, `skeleton`,
+  minúsculas). Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
+  junto a él puede mostrar una dirección distinta de la comprobada; 5c no añade señal por ello. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
   palabras en el texto tienen que estarlo.
@@ -545,12 +553,22 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   final). Así «booking.com: …» o «entra en <dominio oficial>» junto a un enlace acortado nombran la
   marca. Un elemento así es oficial de la marca que nombra, así que él mismo nunca da
   `brand_named_elsewhere`.
-- **Posición de remitente:** la primera línea con algo (ya tapada), recortada, es exactamente un
-  nombre de la marca; o tiene `:` y antes del primer `:` hay como mucho 4 palabras y una de ellas
-  abre un nombre de `names`. Un nombre de `names_cased` solo está en posición de remitente si es
-  **todo** el texto antes del primer `:` o toda la línea («Correos:» sí; «Correos electrónicos:»,
-  «Aviso de Correos:» no; §105.2). Un elemento oficial está en posición de remitente si es toda la
-  primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
+- **Posición de remitente (§106.2, §105.2).** En la primera línea con algo (ya tapada), recortada de
+  espacios y de los caracteres que no se ven (un BOM o un `U+200B` delante no cuentan; revisión I-1),
+  el nombre está en una de estas formas:
+  - **toda la línea**, con o sin un `.`, `!` o `:` final («Bultrek», «Bultrek.»);
+  - **entre corchetes o paréntesis al principio**: «[Bultrek] …», «(Bultrek) …»;
+  - **al principio y seguido de un guion con espacio a cada lado** (` - `, ` – `, ` — `): solo nombres
+    de `names`, nunca de `names_cased` («Santander - Bilbao: horarios» es una ruta);
+  - **antes del primer `:`**, con como mucho 4 palabras antes de él: un nombre de `names` que abre la
+    línea o que solo tiene delante palabras de la lista cerrada `aviso`, `avisos`, `info`,
+    `informacion`, `notificacion`, `alerta`, `mensaje`, `comunicado`, `de`, `del` (comparadas
+    plegadas: «Información del Bultrek:», «Aviso de Bultrek:», «Bultrek informa:» sí; «Tu pedido con
+    Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:` («Correos:»
+    sí; «Correos electrónicos:», «Aviso de Correos:» no).
+
+  Un elemento oficial está en posición de remitente si es toda la primera línea con algo (del texto
+  sin tapar) o si la abre y lo siguiente tras él es `:`.
 - **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada o cuelga
   de él (nunca sus `homonyms`) y no está en `shorteners` (`matches_normalized`) ni en `hosting`
   (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
@@ -559,13 +577,18 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   marca nombrada, y hay una marca nombrada en posición de remitente o el host está en `shorteners`
   o `hosting` (subdominio o entrada exacta). `part`: el nombre tal como está escrito, el de la
   posición de remitente si lo hay, si no el primero del texto.
+  Límite aceptado para la lista R (§106.3): la marca de verdad, como remitente, enlazando a otro
+  dominio suyo que no está en `domains` (una encuesta de satisfacción) da la señal igual que la forma
+  falsificada; se arregla con datos, añadiendo el dominio oficial verificado.
 - **`brand_in_path`:** solo si el host está en `shorteners` o `hosting` (subdominio o entrada
   exacta). La ruta (sin consulta ni fragmento) se parte por `/` y `\`, cada trozo por `.`; cada pieza,
   y si tiene `-` cada parte entre guiones, se compara en minúsculas ASCII con todos los `tokens` de
   todas las marcas: igual; o igual tras `skeleton`; o igual tras quitar letras repetidas seguidas a los
   dos lados (`pppaquetix` ⇒ `paquetix`). Un token de 3 caracteres solo casa igual. `part`: la primera
   pieza o parte que casa, tal como está escrita. Las secuencias `%XX` de la ruta no se decodifican
-  (`%70aquetix` no casa): límite aceptado (§105.4).
+  (`%70aquetix` no casa) y un carácter que no se ve dentro de una pieza la esconde
+  (`paque%E2%80%8Btix` o un `U+200B` escrito): límites aceptados para la lista R (§105.4, revisión
+  m-2).
 - **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal; sin
   `shorteners` o `hosting`, su problema.
 

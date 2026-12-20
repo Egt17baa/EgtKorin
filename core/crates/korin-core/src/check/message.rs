@@ -17,9 +17,10 @@
 //! **Matching a name** ([`message_context`], one pass): the text with the item spans of
 //! [`item_spans`](super::item_spans) masked; its words are the maximal runs of letters (Unicode
 //! alphabetic) and ASCII digits, running across the characters that do not show
-//! ([`is_zero_width`]) and combining accents; each word is compared by [`fold_for_match`]. A name
-//! of `n` words matches `n` words in a row whose folded forms are its own (whole words, never a
-//! substring). A `names_cased` name also needs its first word to start with a capital or be all
+//! ([`is_invisible_in_text`], with the bidirectional controls: director §106.1) and combining
+//! accents; each word is compared by [`fold_for_match`]. A name of `n` words matches `n` words in a
+//! row whose folded forms are its own (whole words, never a substring), with no masked span
+//! between them (review m-1). A `names_cased` name also needs its first word to start with a capital or be all
 //! in capitals; one written all in capitals matches only words all in capitals. An index of
 //! first folded words keeps the pass linear in the text for a given `marcas.json`.
 //!
@@ -27,10 +28,12 @@
 //! official of a brand ([`is_official`], never a homonym) and in no shortener or hosting list
 //! names that brand, the item as written (without its trailing punctuation) being the name.
 //!
-//! **Sender position:** the first line with something on it (after masking), trimmed, is exactly
-//! a name of the brand; or it has a `:` and the words before its first `:` are at most four and
-//! one of them starts a `names` name of the brand, or a `names_cased` name is the whole text
-//! before it (§105.2). An official item is in the sender position when it is the whole first line
+//! **Sender position** (director §106.2, §105.2; see [`sender_of`]): on the first line with
+//! something on it (masked, trimmed of white space and invisible characters), the name is the
+//! whole line (a final `.`, `!` or `:` allowed); or it is in brackets at the very start; or a
+//! `names` name starts the line followed by a spaced dash; or it is before the first `:` with at
+//! most four words there, a `names` name with only lead-in words before it, a `names_cased` name
+//! as the whole text before it. An official item is in the sender position when it is the whole first line
 //! with something on it (unmasked), or starts that line with a `:` next after it.
 //!
 //! **Official of a named brand:** the host is one of the brand's `domains` or under one (never
@@ -47,7 +50,7 @@ use std::ops::Range;
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
 use super::extract::{Extracted, ItemSource, ItemSpan, extract_with_spans};
-use super::fold::{fold_for_match, is_combining_accent, is_zero_width};
+use super::fold::{fold_for_match, is_combining_accent, is_invisible_in_text};
 use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
 use super::run::parse_item;
@@ -147,26 +150,27 @@ fn is_all_caps(s: &str) -> bool {
 }
 
 /// The byte ranges of the words of `s` (see the [module](self)): a word starts at a letter or an
-/// ASCII digit and runs over letters, digits, characters that do not show and combining accents.
+/// ASCII digit and runs over letters, digits, invisible characters ([`is_invisible_in_text`]) and
+/// combining accents; it ends after its last letter, digit or accent (an invisible character
+/// after it is not part of it).
 fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || {
-        let start = loop {
+        let (first, mut end) = loop {
             let (i, c) = chars.next()?;
             if is_name_alnum(c) {
-                break i;
+                break (i, i + c.len_utf8());
             }
         };
-        let mut end = s.len();
         while let Some(&(i, c)) = chars.peek() {
-            if is_name_alnum(c) || is_zero_width(c) || is_combining_accent(c) {
-                chars.next();
-            } else {
-                end = i;
+            if is_name_alnum(c) || is_combining_accent(c) {
+                end = i + c.len_utf8();
+            } else if !is_invisible_in_text(c) {
                 break;
             }
+            chars.next();
         }
-        Some(start..end)
+        Some(first..end)
     })
 }
 
@@ -258,6 +262,18 @@ pub(crate) fn context_of(
         .map(|r| fold_for_match(masked.get(r.clone()).unwrap_or_default()))
         .collect();
     let word = |i: usize| masked.get(ranges[i].clone()).unwrap_or_default();
+    // The number of masked spans before each word: the words of one name never cross one
+    // (review m-1), so a name is never shown with a link inside it.
+    let mut before = 0;
+    let segment: Vec<usize> = ranges
+        .iter()
+        .map(|r| {
+            while spans.get(before).is_some_and(|s| s.range.end <= r.start) {
+                before += 1;
+            }
+            before
+        })
+        .collect();
     let mut found = Vec::new();
     for (i, first) in folded.iter().enumerate() {
         let Some(candidates) = names.by_first.get(first) else {
@@ -269,7 +285,7 @@ pub(crate) fn context_of(
             let Some(window) = folded.get(i..i + len) else {
                 continue;
             };
-            if window != name.words.as_slice() {
+            if window != name.words.as_slice() || segment[i] != segment[i + len - 1] {
                 continue;
             }
             if name.cased {
@@ -290,7 +306,7 @@ pub(crate) fn context_of(
     }
     let official = official_items(text, extracted, spans, brands, lists, limits);
     let sender = [
-        sender_of(&masked, &ranges, &found),
+        sender_of(&masked, &ranges, &folded, &found),
         official_sender(text, &official),
     ]
     .into_iter()
@@ -372,17 +388,35 @@ fn in_link_lists(host: &str, lists: &CheckLists) -> bool {
 /// sender line.
 const TRAILING: [char; 12] = ['.', ',', ';', ':', '!', '?', ')', ']', '}', '»', '"', '\''];
 
-/// `range` of `text` trimmed of white space, and of [`TRAILING`] punctuation at its end.
-fn without_trailing_punctuation(text: &str, range: Range<usize>) -> Range<usize> {
+/// White space or a character that does not show ([`is_invisible_in_text`]): what the sender
+/// line is trimmed of (review I-1: a BOM or U+200B before the name).
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || is_invisible_in_text(c)
+}
+
+/// `range` of `text` without [`is_blank`] characters at either end, nor combining accents at its
+/// start (an accent ends a word, it never starts one).
+fn trim_blank(text: &str, range: Range<usize>) -> Range<usize> {
     let Some(s) = text.get(range.clone()) else {
         return range;
     };
-    let lead = s.len() - s.trim_start().len();
-    let kept = s.trim_end().trim_end_matches(TRAILING).trim_end();
-    range.start + lead..range.start + kept.len().max(lead)
+    let start = s.trim_start_matches(|c| is_blank(c) || is_combining_accent(c));
+    let lead = s.len() - start.len();
+    let kept = start.trim_end_matches(is_blank);
+    range.start + lead..range.start + lead + kept.len()
 }
 
-/// The first line of `text` with something on it, as a range.
+/// `range` of `text` trimmed as [`trim_blank`], and of [`TRAILING`] punctuation at its end.
+fn without_trailing_punctuation(text: &str, range: Range<usize>) -> Range<usize> {
+    let range = trim_blank(text, range);
+    let Some(s) = text.get(range.clone()) else {
+        return range;
+    };
+    let kept = s.trim_end_matches(|c| is_blank(c) || TRAILING.contains(&c));
+    range.start..range.start + kept.len()
+}
+
+/// The first line of `text` with something on it (more than [`is_blank`] characters), as a range.
 fn first_line(text: &str) -> Option<Range<usize>> {
     let mut start = 0;
     text.split('\n')
@@ -391,7 +425,7 @@ fn first_line(text: &str) -> Option<Range<usize>> {
             start += l.len() + 1;
             range
         })
-        .find(|r| !text.get(r.clone()).unwrap_or_default().trim().is_empty())
+        .find(|r| !trim_blank(text, r.clone()).is_empty())
 }
 
 /// The first official item in the sender position: it is the whole first line with something on
@@ -408,7 +442,7 @@ fn official_sender<'f>(text: &str, official: &'f [Found]) -> Option<&'f Found> {
                     && f.range.end <= line.end
                     && text
                         .get(f.range.end..line.end)
-                        .is_some_and(|after| after.trim_start().starts_with(':')))
+                        .is_some_and(|after| after.trim_start_matches(is_blank).starts_with(':')))
         })
         .min_by_key(|f| f.range.start)
 }
@@ -430,38 +464,99 @@ fn mask(text: &str, spans: &[ItemSpan]) -> String {
     out
 }
 
-/// The first name found in the sender position (see the [module](self)), if any. A
-/// `names_cased` name is there only as the whole first line or the whole text before its first
-/// `:` (director §105.2).
-fn sender_of<'f>(masked: &str, words: &[Range<usize>], found: &'f [Found]) -> Option<&'f Found> {
+/// The words that may come before a `names` name before the colon of the sender line (director
+/// §106.2), as written; compared folded.
+const LEAD_IN: [&str; 10] = [
+    "aviso",
+    "avisos",
+    "info",
+    "informacion",
+    "notificacion",
+    "alerta",
+    "mensaje",
+    "comunicado",
+    "de",
+    "del",
+];
+
+/// Dashes that, with a space on each side, may follow a `names` name at the start of the sender
+/// line.
+const DASHES: [char; 3] = ['-', '\u{2013}', '\u{2014}'];
+
+/// The first name found in the sender position (director §106.2, §105.2), if any. On the first line
+/// with something on it (masked, trimmed of [`is_blank`] characters), one of:
+///
+/// - the name is the whole line, with or without a final `.`, `!` or `:`;
+/// - the line starts with `[` or `(` and the name, closed right after by `]` or `)`;
+/// - a `names` name starts the line and a dash with a space on each side follows it;
+/// - the line has a `:` with at most [`SENDER_WORDS`] words before it, and the name is before it:
+///   a `names_cased` name as the whole text before it; a `names` name with only words of
+///   [`LEAD_IN`] before it in the line.
+fn sender_of<'f>(
+    masked: &str,
+    words: &[Range<usize>],
+    folded: &[String],
+    found: &'f [Found],
+) -> Option<&'f Found> {
     let line = first_line(masked)?;
-    let text = masked.get(line.clone()).unwrap_or_default();
-    let lead = text.len() - text.trim_start().len();
-    let trimmed = line.start + lead..line.start + text.trim_end().len();
-    let in_order = |f: &&Found| f.range.start;
-    if let Some(f) = found
-        .iter()
-        .filter(|f| f.range == trimmed)
-        .min_by_key(in_order)
-    {
-        return Some(f);
-    }
-    let colon = line.start + text.find(':')?;
-    let before = words
-        .iter()
-        .filter(|w| w.start >= line.start && w.start < colon)
-        .count();
-    if before > SENDER_WORDS {
-        return None;
-    }
-    let prefix = masked.get(line.start..colon).unwrap_or_default();
-    let lead = prefix.len() - prefix.trim_start().len();
-    let whole = line.start + lead..line.start + prefix.trim_end().len();
+    let trimmed = trim_blank(masked, line.clone());
+    let get = |r: Range<usize>| masked.get(r).unwrap_or_default();
+    let colon = get(line.clone()).find(':').map(|c| line.start + c);
+    let lead_in: Vec<String> = LEAD_IN.iter().map(|w| fold_for_match(w)).collect();
+    let is_sender = |f: &Found| {
+        let after = get(f.range.end..trimmed.end);
+        let before = get(trimmed.start..f.range.start);
+        // The whole line.
+        if f.range.start == trimmed.start
+            && matches!(after.trim_matches(is_blank), "" | "." | "!" | ":")
+        {
+            return true;
+        }
+        // In brackets at the very start.
+        let opened = before.trim_end_matches(is_blank);
+        let closed = after.trim_start_matches(is_blank);
+        if (opened == "[" && closed.starts_with(']')) || (opened == "(" && closed.starts_with(')'))
+        {
+            return true;
+        }
+        // At the very start, followed by a spaced dash (never a `names_cased` name).
+        if !f.cased && f.range.start == trimmed.start {
+            let mut rest = after.chars();
+            if rest.next().is_some_and(char::is_whitespace) {
+                let rest = rest.as_str().trim_start();
+                let mut dash = rest.chars();
+                if dash.next().is_some_and(|c| DASHES.contains(&c))
+                    && dash.next().is_some_and(char::is_whitespace)
+                {
+                    return true;
+                }
+            }
+        }
+        // Before the colon.
+        let Some(colon) = colon else {
+            return false;
+        };
+        if f.range.end > colon {
+            return false;
+        }
+        let in_prefix = |w: &&Range<usize>| w.start >= line.start && w.start < colon;
+        if words.iter().filter(in_prefix).count() > SENDER_WORDS {
+            return false;
+        }
+        if f.cased {
+            return f.range == trim_blank(masked, line.start..colon);
+        }
+        words
+            .iter()
+            .zip(folded)
+            .filter(|(w, _)| w.start >= line.start && w.start < f.range.start)
+            .all(|(_, folded)| lead_in.contains(folded))
+    };
     found
         .iter()
-        .filter(|f| f.range.start >= line.start && f.range.start < colon)
-        .filter(|f| !f.cased || f.range == whole)
-        .min_by_key(in_order)
+        .filter(|f| f.range.start >= trimmed.start && f.range.end <= trimmed.end)
+        .filter(|f| is_sender(f))
+        .min_by_key(|f| f.range.start)
 }
 
 /// One family of message signals. Like an [`Analyzer`](super::Analyzer), it only **appends** to

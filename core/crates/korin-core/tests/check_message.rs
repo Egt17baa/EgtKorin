@@ -937,3 +937,238 @@ fn cased_name_is_sender_only_as_the_whole_prefix() {
         );
     }
 }
+
+// --- Round 1 of the review (director §106) ------------------------------------------------------
+
+/// The bidirectional controls of §106.1, which the message matcher skips and `extract` does not.
+const BIDI_CONTROLS: [char; 12] = [
+    '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// `text` has a sender for the message matcher, and the link to `otra.test` gets
+/// `brand_named_elsewhere`.
+fn assert_sender(text: &str, sender: bool) {
+    let lists = Data::default().load();
+    let msg = message_context(text, &lists, &CheckLimits::default());
+    assert_eq!(msg.has_sender(), sender, "{text:?}: {msg:?}");
+    let report = check(text, &lists);
+    assert_eq!(
+        has(item(&report, "otra.test"), SignalCode::BrandNamedElsewhere),
+        sender,
+        "{text:?}"
+    );
+}
+
+/// Review I-1 (probe RS1): a BOM or a zero-width character around the sender line.
+#[test]
+fn sender_line_with_leading_bom_or_zero_width_is_still_sender() {
+    for text in [
+        "\u{FEFF}Paquetix\nSu paquete no pudo entregarse. Actualice: https://otra.test/d",
+        "\u{200B}Paquetix\nSu paquete no pudo entregarse. Actualice: https://otra.test/d",
+        "\u{FEFF} \u{200B}Paquetix\u{200B}\nSu paquete no pudo entregarse: https://otra.test/d",
+        "\u{FEFF}Ejemplo: su cita https://otra.test/d",
+        "\u{200B}\n\u{FEFF}Paquetix\nSu paquete https://otra.test/d",
+    ] {
+        assert_sender(text, true);
+    }
+    let msg = message_context(
+        "\u{FEFF}Paquetix\u{200B}\nSu paquete https://otra.test/d",
+        &Data::default().load(),
+        &CheckLimits::default(),
+    );
+    assert_eq!(msg.part(), Some("Paquetix"));
+}
+
+/// §106.1 (probe RS3): each bidirectional control inside a name, before it or after it.
+#[test]
+fn bidi_controls_never_hide_a_name() {
+    for c in BIDI_CONTROLS {
+        for text in [
+            format!("Paque{c}tix: su paquete no pudo entregarse. https://otra.test/d"),
+            format!("{c}Paquetix{c}\nSu paquete no pudo entregarse. https://otra.test/d"),
+            format!("Ejem{c}plo: su cita https://otra.test/d"),
+        ] {
+            assert_sender(&text, true);
+        }
+        assert_eq!(
+            fold_for_match(&format!("Paque{c}tix")),
+            fold_for_match("paquetix"),
+            "{c:?}"
+        );
+    }
+}
+
+/// §106.1: `extract` still ends a host at a bidirectional control (UTS-46 disallows them), while
+/// it still ignores a zero-width character.
+#[test]
+fn extract_still_ends_a_host_at_a_bidi_control() {
+    let limits = CheckLimits::default();
+    let psl = psl();
+    for c in BIDI_CONTROLS {
+        let text = format!("entra en https://paque{c}tix.test/a o paque{c}tix.test");
+        let got = extract(&text, Some(&psl), &limits);
+        assert!(
+            got.items.iter().all(|i| !i.text.contains("paquetix")),
+            "{c:?}: {:?}",
+            got.items
+        );
+    }
+    let got = extract("entra en paque\u{200B}tix.test", Some(&psl), &limits);
+    assert!(
+        got.items.iter().any(|i| i.text.contains("tix.test")),
+        "{:?}",
+        got.items
+    );
+}
+
+/// §106.2, the whole first line: the name alone, with or without a final `.`, `!` or `:`.
+#[test]
+fn sender_form_whole_line() {
+    for text in [
+        "Paquetix\nSu envio https://otra.test/x",
+        "Paquetix.\nSu envio https://otra.test/x",
+        "Paquetix!\nSu envio https://otra.test/x",
+        "Paquetix:\nSu envio https://otra.test/x",
+        "Ejemplo.\nSu cita https://otra.test/x",
+    ] {
+        assert_sender(text, true);
+    }
+}
+
+#[test]
+fn sender_form_whole_line_refusals() {
+    for text in [
+        "Paquetix envios\nSu envio https://otra.test/x",
+        "Paquetix?\nSu envio https://otra.test/x",
+        "Paquetix..\nSu envio https://otra.test/x",
+        "Hola\nPaquetix\nSu envio https://otra.test/x",
+    ] {
+        assert_sender(text, false);
+    }
+}
+
+/// §106.2, in brackets at the very start.
+#[test]
+fn sender_form_in_brackets() {
+    for text in [
+        "[Paquetix] Su envio esta retenido https://otra.test/x",
+        "(Paquetix) Su envio esta retenido https://otra.test/x",
+        "( Ejemplo ) Su cita https://otra.test/x",
+    ] {
+        assert_sender(text, true);
+    }
+}
+
+#[test]
+fn sender_form_in_brackets_refusals() {
+    for text in [
+        "Hola [Paquetix] su envio esta retenido https://otra.test/x",
+        "[Paquetix envios] Su envio esta retenido https://otra.test/x",
+        "[Paquetix) Su envio esta retenido https://otra.test/x",
+        "{Paquetix} Su envio esta retenido https://otra.test/x",
+    ] {
+        assert_sender(text, false);
+    }
+}
+
+/// §106.2, at the very start followed by a spaced dash: `names` names only.
+#[test]
+fn sender_form_spaced_dash() {
+    for text in [
+        "Paquetix - multa pendiente de pago. Evite el recargo https://otra.test/x",
+        "Paquetix \u{2013} su envio https://otra.test/x",
+        "Paquetix  \u{2014}  su envio https://otra.test/x",
+    ] {
+        assert_sender(text, true);
+    }
+}
+
+#[test]
+fn sender_form_spaced_dash_refusals() {
+    for text in [
+        // A `names_cased` name: a route, not a sender.
+        "Ejemplo - Norte: horarios de la linea https://otra.test/x",
+        "Paquetix-envios su paquete https://otra.test/x",
+        "Paquetix -envios su paquete https://otra.test/x",
+        "Hola Paquetix - su paquete https://otra.test/x",
+    ] {
+        assert_sender(text, false);
+    }
+}
+
+/// §106.2, before the colon: at most four words; a `names` name opens the line or follows only
+/// lead-in words; a `names_cased` name is the whole text before it (§105.2).
+#[test]
+fn sender_form_before_a_colon() {
+    for text in [
+        "Paquetix: su envio https://otra.test/x",
+        "Aviso de Paquetix: su envio https://otra.test/x",
+        "Paquetix informa: su envio https://otra.test/x",
+        "Información del Paquetix: su envio https://otra.test/x",
+        "ALERTA Paquetix: su envio https://otra.test/x",
+        "¡Paquetix!: su envio https://otra.test/x",
+        "Ejemplo: su cita https://otra.test/x",
+    ] {
+        assert_sender(text, true);
+    }
+}
+
+#[test]
+fn sender_form_before_a_colon_refusals() {
+    for text in [
+        // RL1: a shop naming its courier.
+        "Tu pedido con Paquetix: llegara manana https://otra.test/x",
+        "Paquetix envia hoy tu paquete: llega manana https://otra.test/x",
+        "Aviso de envios de Paquetix: su envio https://otra.test/x",
+        "Aviso de Ejemplo: su cita https://otra.test/x",
+        "Ejemplo informa: su cita https://otra.test/x",
+        "Su envio: Paquetix lo tiene https://otra.test/x",
+    ] {
+        assert_sender(text, false);
+    }
+}
+
+/// Review m-1: the words of a name never cross a masked link, so `part` never holds one.
+#[test]
+fn multi_word_name_never_crosses_a_masked_link() {
+    let brands = r#"{"version":1,"brands":[{"id":"paquex","tokens":["paquex"],"domains":["paquex.test"],"names":["Banco Paquex"]}]}"#;
+    let lists = Data::brands(brands).load();
+    let limits = CheckLimits::default();
+    let msg = message_context(
+        "Banco https://x.test/aaaa Paquex: hola https://otra.test/y",
+        &lists,
+        &limits,
+    );
+    assert!(msg.named_brands().is_empty(), "{msg:?}");
+    assert_eq!(msg.part(), None);
+    let msg = message_context(
+        "Banco paquex.test Paquex: hola https://otra.test/y",
+        &lists,
+        &limits,
+    );
+    assert_eq!(msg.named_brands(), [0]);
+    assert_eq!(msg.part(), Some("paquex.test"));
+    let msg = message_context("Banco Paquex: hola https://otra.test/y", &lists, &limits);
+    assert_eq!(msg.part(), Some("Banco Paquex"));
+}
+
+/// Review m-6: an e-mail's range covers its whole local part, also when the local part starts
+/// before earlier ranges.
+#[test]
+fn email_span_covers_its_whole_local_part() {
+    let psl = psl();
+    let limits = CheckLimits::default();
+    let text = "Paquetix+a.test+b@c.test";
+    let spans = item_spans(text, Some(&psl), &limits);
+    assert_eq!((spans.len(), spans.first()), (1, Some(&(0..text.len()))));
+    let text = "hola x.test+y.test+b@c.test y";
+    let spans = item_spans(text, Some(&psl), &limits);
+    assert_eq!((spans.len(), spans.first()), (1, Some(&(5..27))));
+    let msg = message_context(
+        "Paquetix+a.test+b@c.test https://otra.test/y",
+        &Data::default().load(),
+        &limits,
+    );
+    assert!(msg.named_brands().is_empty(), "{msg:?}");
+}

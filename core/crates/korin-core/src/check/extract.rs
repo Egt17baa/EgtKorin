@@ -219,20 +219,21 @@ pub(crate) fn extract_with_spans(
     (extracted, spans)
 }
 
-/// Appends `range` and the items `out` recorded for it to `spans`, merged with the last one if
-/// they touch or overlap.
-fn push_span(spans: &mut Vec<ItemSpan>, range: Range<usize>, out: &mut Collector) {
-    let items = std::mem::take(&mut out.recorded);
+/// Appends `range` and the items `out` recorded for it to `spans`, merged with every last one it
+/// touches or overlaps (an e-mail's range goes back over its local part, which may start before
+/// earlier ranges: review m-6).
+fn push_span(spans: &mut Vec<ItemSpan>, mut range: Range<usize>, out: &mut Collector) {
+    let mut items = std::mem::take(&mut out.recorded);
     if range.is_empty() {
         return;
     }
-    match spans.last_mut() {
-        Some(last) if range.start <= last.range.end => {
-            last.range.end = last.range.end.max(range.end);
-            last.items.extend(items);
-        }
-        _ => spans.push(ItemSpan { range, items }),
+    while let Some(last) = spans.pop_if(|last| range.start <= last.range.end) {
+        range = last.range.start.min(range.start)..last.range.end.max(range.end);
+        let mut merged = last.items;
+        merged.extend(items);
+        items = merged;
     }
+    spans.push(ItemSpan { range, items });
 }
 
 /// The scan of [`extract`]; with `spans`, also the ranges of [`item_spans`].

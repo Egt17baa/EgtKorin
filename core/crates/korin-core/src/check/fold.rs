@@ -8,8 +8,9 @@ use super::confusables::skeleton;
 
 /// The characters that do not show: the soft hyphen, the combining grapheme joiner, the Mongolian
 /// free variation selectors, the zero-width space, non-joiner and joiner, the word joiner, the
-/// variation selectors and the BOM. [`fold_for_match`] drops them, the message's words run across
-/// them, and the extractor ignores them inside a link (`check::extract`): one list for all three.
+/// variation selectors and the BOM: the code points UTS-46 **ignores**. The extractor ignores
+/// them inside a link (`check::extract`), so that one inside a name does not hide the name a
+/// browser opens; the message matcher skips them too, through [`is_invisible_in_text`].
 pub(crate) fn is_zero_width(c: char) -> bool {
     matches!(c,
         '\u{00AD}'
@@ -21,14 +22,30 @@ pub(crate) fn is_zero_width(c: char) -> bool {
         | '\u{FEFF}')
 }
 
+/// What the message matcher skips (director §106.1): [`is_zero_width`] and the bidirectional
+/// controls U+200E, U+200F, U+061C, U+202A–U+202E and U+2066–U+2069, which do not show either.
+/// UTS-46 **disallows** the controls, so the extractor still ends a host at one (a name no browser
+/// opens is not checked as if it were another); only the words of a message, [`fold_for_match`]
+/// and the trim of the sender line skip them.
+pub(crate) fn is_invisible_in_text(c: char) -> bool {
+    is_zero_width(c)
+        || matches!(c,
+            '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}')
+}
+
 /// A combining diacritical mark of U+0300–U+036F: the accents of text written decomposed (`a`
 /// followed by U+0301). [`fold_for_match`] drops them, and the message's words run across them.
 pub(crate) fn is_combining_accent(c: char) -> bool {
     matches!(c, '\u{0300}'..='\u{036F}')
 }
 
-/// `s` folded for matching: lowercase, without the zero-width characters of
-/// [`is_zero_width`] and the combining accents of [`is_combining_accent`], without the diacritics of the Latin letters of U+00C0–U+017F (`á` → `a`,
+/// `s` folded for matching: lowercase, without the invisible characters of
+/// [`is_invisible_in_text`] and the combining accents of [`is_combining_accent`], without the
+/// diacritics of the Latin letters of U+00C0–U+017F (`á` → `a`,
 /// `ñ` → `n`, `ü` → `u`: the fixed table of [`skeleton`]), through [`skeleton`] (look-alikes of
 /// other scripts and widths become their prototype) and lowercase again. Two names that fold the
 /// same are the same name for the matcher. For comparing only, never for showing.
@@ -38,7 +55,7 @@ pub(crate) fn is_combining_accent(c: char) -> bool {
 pub fn fold_for_match(s: &str) -> String {
     let lower: String = s
         .chars()
-        .filter(|&c| !is_zero_width(c) && !is_combining_accent(c))
+        .filter(|&c| !is_invisible_in_text(c) && !is_combining_accent(c))
         .flat_map(char::to_lowercase)
         .collect();
     skeleton(&lower).to_lowercase()
@@ -59,6 +76,8 @@ mod tests {
             "Paque\u{200B}tix",
             "Paque\u{AD}tix\u{FE0F}",
             "Pa\u{301}quetix",
+            "Paque\u{200E}tix\u{2069}",
+            "\u{202E}Paque\u{61C}tix",
         ] {
             assert_eq!(fold_for_match(s), fold_for_match("paquetix"), "{s:?}");
         }
