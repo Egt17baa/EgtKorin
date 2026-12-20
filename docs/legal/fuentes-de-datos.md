@@ -562,9 +562,9 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    director §63.3, §64.1 y §119).** Entre revisiones, cada fuente de `data/sources.json` tiene al menos una huella en
    `docs/legal/huellas-de-licencias.json`: el SHA-256 de su documento de licencia, entero o de la sección entre dos
    marcas literales (así no cuenta lo demás de un README o de una página). Las huellas iniciales y cada huella nueva
-   las aprueba el abogado (`approved`, `by`); mientras una espera su aprobación, o mientras falte el título de la
-   incidencia (texto del abogado), ninguna ejecución publica las listas.
-   - **Cada semana** (`.github/workflows/licence-watch.yml`, `scripts/licence_watch.py`): una huella cambiada o un
+   las aprueba el abogado (`approved`, `by`; las iniciales, el 2026-12-20); si una huella espera su aprobación, o si
+   falta el título de la incidencia (texto del abogado, fijado el 2026-12-20), ninguna ejecución publica las listas.
+   - **Dos veces por semana** (`.github/workflows/licence-watch.yml`, `scripts/licence_watch.py`): una huella cambiada o un
      documento desaparecido (HTTP 404 o 410) ponen la ejecución en rojo y abren o actualizan la incidencia del
      vigilante, que no nombra ninguna fuente.
    - **Cada día, antes de compilar** (`lists.yml`): esa fuente se **retiene** (`korin lists build --hold`) y la
@@ -1891,7 +1891,7 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   medición FP-0b encontró en CrUX de 2026-11 (de «nunca bloquear» y de la muestra de marcas; nunca servidores de
   API), con su porqué en la cabecera.
 - **Vigilancia de la licencia (condición 7):** huella de la sección «License» de la página de metodología en
-  `docs/legal/huellas-de-licencias.json` (tarea 18), pendiente de la aprobación del abogado como las demás. Si la
+  `docs/legal/huellas-de-licencias.json` (tarea 18), aprobada por el abogado el 2026-12-20 como las demás. Si la
   línea cambia, la página desaparece o no puede comprobarse en 14 días, la retención de esta fuente **hace fallar la
   compilación** (`popularity_unusable held`): la regla 5 nunca se desactiva y no se publica nada; los móviles
   conservan las listas anteriores.
