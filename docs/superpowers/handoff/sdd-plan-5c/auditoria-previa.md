@@ -266,7 +266,7 @@ dos están en `android/gradle/verification-metadata.xml`):
   scripts y cron, que usa las *warninglists* de MISP y que hoy solo sigue Adcash). Ficheros:
   - `adcash.txt` en la raíz: **la lista**. URL: `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt`.
     Formato: **un dominio por línea**, sin cabecera, sin comentarios, sin prefijo de hosts ni sintaxis adblock
-    (p. ej. `rapidadexchange.com`, `usrpubtrck.com`, `orgbxuduuaoje.website`). Tamaño 186 750 B (API de Codeberg,
+    (cada línea es un nombre de dominio registrable, en minúsculas). Tamaño 186 750 B (API de Codeberg,
     blob `5a19ceae8f84a481b9a87020d05c8ef9be53dc46`). **Recuento: solo una estimación, «del orden de 9 000»
     dominios**, sacada del tamaño (unos 20 B por línea). No se contó: Codeberg no deja descargar el fichero desde
     este entorno, y WebFetch lo devuelve resumido y cortado a 100 000 caracteres, así que no da un recuento
