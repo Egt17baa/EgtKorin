@@ -188,7 +188,8 @@ class ListsUpdaterTest {
      */
     @Test
     fun withheld_note_days_are_the_kept_copy_threshold() {
-        val script = File("../../scripts/publish_lists.py")
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "NOTICE").isFile }
+        val script = File(root, "scripts/publish_lists.py")
         assertTrue("missing ${script.absolutePath}", script.isFile)
         val line =
             Regex("""(?s)WITHHELD_KIND_LINE = \((.*?)\)\n""")

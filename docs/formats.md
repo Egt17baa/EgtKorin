@@ -1273,42 +1273,41 @@ el JSON.
   de firmar, nunca llega a un móvil como una lista que falta en silencio.
 - `id` no vacío y único; `file` único, 1–128 caracteres de `[A-Za-z0-9._-]`, sin `.` inicial (sin
   rutas); `sha256` y `size` del fichero, que el cliente comprueba al descargarlo.
-- `withheld` (opcional; Plan 5c, Tarea FP-3, enmienda 66): lista de los `kind` que el canal **retuvo** en
-  esta publicación (`kind_withheld` de `korin lists build`, abajo). Es un fallo de esta publicación, nunca
-  «esta generación no trae ese tipo»: el móvil conserva su lista anterior de ese tipo. Solo se escribe si no
-  está vacía. Un `kind` repetido, o a la vez en `lists` y en `withheld`, invalida el manifiesto (`korin
-  manifest check` lo rechaza antes de firmar); un `kind` desconocido en `withheld` se ignora (no cuenta en
-  `ignored`). Todo lector del manifiesto la acepta (`korin`, `fetch_snapshot.py`, `publish_lists.py`,
-  `check_notice_covers.py` y la app: `nativeVerifyManifest` la devuelve y `SignedManifest.kt` la lee,
-  Tarea FP-7). **En la app** (Tarea FP-7): un tipo retenido es un fallo, nunca alcance (el escudo queda
-  parcial y la tarjeta nunca dice «Activo»; el comprobador lo cuenta como `list_missing:<tipo>`), y si
-  la generación activa tenía una lista de ese tipo, la nueva generación **conserva esa copia** y el
-  filtro DNS y el comprobador la siguen usando: «a device that already has one may keep using the copy it
-  downloaded for up to 7 days after that copy's date» (T-WITHHELD-1; los 7 días son
-  `ListsAge.STALE_AFTER_SECONDS`, y una prueba los ata). La copia va aparte de las listas de la generación (`ActiveLists.kept`,
-  nunca `files`): los módulos de apps y de archivos no la leen, y para ellos un `hashes` retenido falta,
-  como antes de FP-7. Junto a la copia se guardan el manifiesto y la firma que la nombraron
-  (`kept-<tipo>.manifest.json` y `kept-<tipo>.manifest.sig` en el directorio de la generación). En cada
-  traspaso, en la reconstrucción del puntero y tras un cambio de claves se vuelven a comprobar con las
-  claves actuales: la firma de ese manifiesto, su entrada del tipo con el nombre de la copia, y el tamaño
-  y el SHA-256 firmados de la copia; en el traspaso, además, el motor la vuelve a cargar. Si algo no
-  verifica, la copia se descarta (fallo cerrado: el tipo sigue siendo un fallo). Si una de esas
-  comprobaciones no puede terminar ahora (almacenamiento, no un veredicto), el resultado es el mismo o
-  ninguno: el traspaso y el cambio de claves no cambian nada y se reintentan (sigue la copia verificada en
-  su traspaso), y la reconstrucción del puntero y la confianza del reinicio de la VPN la dejan fuera
-  (decisiones-7 §121.3). La copia solo se usa mientras la fecha (`generated_at`) de **su** manifiesto
+- `withheld` (opcional; Plan 5c, Tarea FP-3, enmienda 66): lista de los `kind` que el canal **retuvo** en esta
+  publicación (`kind_withheld` de `korin lists build`, abajo). Es un fallo de esta publicación, nunca «esta
+  generación no trae ese tipo»: el móvil conserva su lista anterior de ese tipo. Solo se escribe si no está
+  vacía. Un `kind` repetido, o a la vez en `lists` y en `withheld`, invalida el manifiesto (`korin manifest
+  check` lo rechaza antes de firmar); un `kind` desconocido en `withheld` se ignora (no cuenta en `ignored`).
+  Todo lector del manifiesto la acepta (`korin`, `fetch_snapshot.py`, `publish_lists.py`,
+  `check_notice_covers.py` y la app: `nativeVerifyManifest` la devuelve y `SignedManifest.kt` la lee, Tarea
+  FP-7). **En la app** (Tarea FP-7): un tipo retenido es un fallo, nunca alcance (el escudo queda parcial y la
+  tarjeta nunca dice «Activo»; el comprobador lo cuenta como `list_missing:<tipo>`), y si la generación activa
+  tenía una lista de ese tipo, la nueva generación **conserva esa copia** y el filtro DNS y el comprobador la
+  siguen usando: «a device that already has one may keep using the copy it downloaded for up to 7 days after
+  that copy's date» (T-WITHHELD-1; los 7 días son `ListsAge.STALE_AFTER_SECONDS`, y una prueba los ata). La
+  copia va aparte de las listas de la generación (`ActiveLists.kept`, nunca `files`): los módulos de apps y de
+  archivos no la leen, y para ellos un `hashes` retenido falta, como antes de FP-7. Junto a la copia se
+  guardan el manifiesto y la firma que la nombraron (`kept-<tipo>.manifest.json` y `kept-<tipo>.manifest.sig`
+  en el directorio de la generación). En cada traspaso, en la reconstrucción del puntero y tras un cambio de
+  claves se vuelven a comprobar con las claves actuales: la firma de ese manifiesto, su entrada del tipo con
+  el nombre de la copia, y el tamaño y el SHA-256 firmados de la copia; en el traspaso, además, el motor la
+  vuelve a cargar. Si algo no verifica, la copia se descarta (fallo cerrado: el tipo sigue siendo un fallo).
+  Si una de esas comprobaciones no puede terminar ahora (almacenamiento, no un veredicto), el resultado es el
+  mismo o ninguno: el traspaso y el cambio de claves no cambian nada y se reintentan (sigue la copia
+  verificada en su traspaso), y la reconstrucción del puntero y la confianza del reinicio de la VPN la dejan
+  fuera (decisiones-7 §121.3). La copia solo se usa mientras la fecha (`generated_at`) de **su** manifiesto
   conservado está al día según el umbral de listas antiguas de la app (`ListsAge.STALE_AFTER_SECONDS`, 7
   días); pasado el umbral, sin fecha legible o con una fecha posterior al reloj, ni el filtro ni el
-  comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta
-  (§121.2). Un «Peligro» o un aviso de bloqueo que sale de la copia nombra las fuentes y la fecha de ese
-  manifiesto conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea
-  (§121.1). Si el comprobador usó la copia, la línea del tipo en «Qué no se ha podido comprobar» es
-  `check_issue_list_kept` (comprobado con la copia anterior, que puede no estar al día), no
-  `check_issue_list_missing`; el código sigue siendo `list_missing:<tipo>`, así que nunca sale «Sin
-  coincidencias» (`CheckOutcome.kept`; dictamen del lote 5c, punto 9 (b)). Sin copia utilizable, sigue
-  `check_issue_list_missing`. `publish_lists.py` borra
-  de la release viva los ficheros de un tipo retenido y su copia de fuentes (§ Publicación, paso 5;
-  decisiones-7 §115.1 (b)): la copia conservada solo existe en el móvil.
+  comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta (§121.2). Un
+  «Peligro» o un aviso de bloqueo que sale de la copia nombra las fuentes y la fecha de ese manifiesto
+  conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea (§121.1). Si el
+  comprobador usó la copia, la línea del tipo en «Qué no se ha podido comprobar» es `check_issue_list_kept`
+  (comprobado con la copia anterior, que puede no estar al día), no `check_issue_list_missing`; el código
+  sigue siendo `list_missing:<tipo>`, así que nunca sale «Sin coincidencias» (`CheckOutcome.kept`; dictamen
+  del lote 5c, punto 9 (b)). Sin copia utilizable, o si el motor no pudo leerla (`list_unreadable:<tipo>`),
+  sigue `check_issue_list_missing`. `publish_lists.py` borra de la release viva los ficheros de un tipo
+  retenido y su copia de fuentes (§ Publicación, paso 5; decisiones-7 §115.1 (b)): la copia conservada solo
+  existe en el móvil.
 
 ### Claves
 

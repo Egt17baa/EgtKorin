@@ -179,7 +179,11 @@ class LinkChecker(
                 native.nativeCheckClose(handle)
             }
         val age = ListsAge.state(active?.generatedAtUnix, clock())
-        return CheckResult.Done(CheckReportParser.parse(report, age, config.missing).copy(kept = config.kept), active)
+        val outcome = CheckReportParser.parse(report, age, config.missing)
+        // Review of point 9, I-1: a kept copy the engine could not read was not checked with.
+        val unreadable = (outcome.issues + outcome.links.flatMap { it.issues }).toSet()
+        val kept = config.kept.filterTo(mutableSetOf()) { "list_unreadable:$it" !in unreadable }
+        return CheckResult.Done(outcome.copy(kept = kept), active)
     }
 
     private fun utf8Bytes(s: String): Int = s.toByteArray(Charsets.UTF_8).size
@@ -193,7 +197,10 @@ class LinkChecker(
 internal class CheckConfig private constructor(
     val json: String,
     val missing: List<String>,
-    /** The withheld kinds whose kept copy is sent ([CheckOutcome.kept]; counsel's opinion on lot 5c, point 9 (b)). */
+    /**
+     * The withheld kinds whose kept copy is sent ([CheckOutcome.kept] once the engine read it; counsel's opinion on lot
+     * 5c, point 9 (b)).
+     */
     val kept: Set<String>,
 ) {
     companion object {

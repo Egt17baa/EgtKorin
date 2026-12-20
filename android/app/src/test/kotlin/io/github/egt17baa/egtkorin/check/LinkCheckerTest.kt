@@ -497,6 +497,31 @@ class LinkCheckerTest {
         assertEquals(emptySet<String>(), outcome(runBlocking { checker(active = { notWithheld }).checkText("x") }).kept)
     }
 
+    /**
+     * Review of point 9, I-1: a kept copy that is sent but that the engine could not read
+     * (`list_unreadable:<kind>`) was not checked with: its kind is never in [CheckOutcome.kept], so the screen never
+     * says that part was checked.
+     */
+    @Test
+    fun kept_copy_the_engine_could_not_read_is_not_named_as_checked() {
+        val withoutPhishing = ALL_KINDS - "phishing"
+        val active =
+            lists(withoutPhishing, named = withoutPhishing.toSet(), withheld = setOf("phishing"))
+                .copy(
+                    kept = mapOf("phishing" to File("/data/lists/gen-1/phishing.kfl")),
+                    keptAt = mapOf("phishing" to genAt),
+                )
+        val unreadable =
+            NO_MATCH_REPORT.replaceFirst(
+                "\"complete\":true,\"issues\":[]",
+                "\"complete\":false,\"issues\":[\"list_unreadable:phishing\"]",
+            )
+        val outcome = outcome(runBlocking { checker(FakeCheckNative(unreadable), active = { active }).checkText("x") })
+        assertTrue("list_unreadable:phishing" in outcome.issues)
+        assertEquals(emptySet<String>(), outcome.kept)
+        assertFalse(outcome.heading() == CheckHeading.NO_MATCH)
+    }
+
     @Test
     fun absent_malware_is_not_reported_missing_by_the_app() {
         val withoutMalware = ALL_KINDS - "malware"
