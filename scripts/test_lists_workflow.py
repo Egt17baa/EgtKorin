@@ -115,6 +115,10 @@ FILE_READERS = [
     # nothing is printed.
     ('build lists',
      'while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"'),
+    # Plan 5c Task FP-4: reads the live release and the day's references; prints (and writes to the summary) only
+    # «live-release …» lines: kind, rule and the first 12 hex of a name's SHA-256, never a name (R-143).
+    ('live release check',
+     'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
     # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds and counts on
@@ -130,6 +134,12 @@ FILE_READERS = [
      'python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" --out "$out/build.out"'),
     ('build lists',
      'ls -l "$out"'),
+    # Plan 5c Task FP-4: the exit gate reads the dumps of korin (outside out/) and prints only kind, rule and truncated
+    # SHA-256 per problem, a missing must-have shortener by name, and its totals; the notes step prints a count.
+    ('false-positive exit gate',
+     'python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"'),
+    ('false-positive exit gate',
+     'python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"'),
     ('Echap hashes source',
      'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"'),
     ('NOTICE covers the built lists',

@@ -1435,6 +1435,76 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// Plan 5c Task FP-4: the 90 legitimate names of FP-0 (`scripts/testdata/fp0_regression.tsv`, also read by the
+    /// Python exit gate) are each removed by their expected rule, with the repository's own data, the rules of the
+    /// real PSL they fall under and a fabricated popularity file holding every one. A failure names a hash only.
+    #[test]
+    fn fp0_regression_tsv_agrees() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
+        let read = |p: &str| std::fs::read_to_string(format!("{root}/{p}")).unwrap();
+        let names = |text: String| -> HashSet<String> {
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(str::to_owned)
+                .collect()
+        };
+        let rules = "co com es fi fr in io it jp live me ms net org pl ru site uk us gov ac.uk co.uk gob.es \
+                     amplifyapp.com ind.in myjino.ru servebbs.org torino.it yolasite.com za.com *.ewp.live \
+                     github.io githubusercontent.com googleapis.com pages.dev";
+        let dat = format!(
+            "// ===BEGIN ICANN DOMAINS===\n{}\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n// ===END PRIVATE DOMAINS===\n",
+            rules.split_whitespace().collect::<Vec<_>>().join("\n")
+        );
+        let kps1 = kps1_from_psl_dat(&dat).unwrap();
+        let never_block = names(read("data/never-block.txt"));
+        let brand_official = read_brand_official(&read("data/marcas.json")).unwrap();
+        let hosting: HashSet<String> = names(read("data/alojamientos.txt"))
+            .into_iter()
+            .filter(|h| hosting_entry_hides_protected(&never_block, &brand_official, h).is_none())
+            .collect();
+        let data = FpData {
+            hosting,
+            tenancy: read_tenancy(&read("data/plataformas-multiusuario.txt")).unwrap(),
+            never_block,
+            brand_official,
+            exact_user_content: names(read("data/alojamientos-exactos.txt")),
+            restricted: read_restricted(&read("data/sufijos-restringidos.txt")).unwrap(),
+            false_positives: read_false_positives(
+                &read("data/falsos-positivos.txt"),
+                &PublicSuffixes::from_kps1(&kps1).unwrap(),
+            )
+            .unwrap(),
+        };
+        let mut c = FpContext::new(PublicSuffixes::from_kps1(&kps1).unwrap(), data);
+        let tsv = read("scripts/testdata/fp0_regression.tsv");
+        let mut lines = tsv.lines();
+        assert_eq!(lines.next(), Some("name\texpected_rule\tcrux_2026_11"));
+        let rows: Vec<(&str, &str)> = lines
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                assert_eq!(f.len(), 3, "a line is not three columns");
+                (f[0], f[1])
+            })
+            .collect();
+        assert_eq!(rows.len(), 90);
+        for (name, _) in &rows {
+            c.add_popular(name, 1000);
+        }
+        let hash = |n: &str| {
+            hex::encode(korin_core::hashset::sha256_reader(n.as_bytes()).unwrap())
+                .get(..12)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let wrong: Vec<String> = rows
+            .iter()
+            .filter(|(n, want)| danger_rule(&c, &exact(n), None).map(FpRule::label) != Some(*want))
+            .map(|(n, _)| hash(n))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
     /// Rule 5's report rank is the CrUX bucket: the best bucket among the names of the chain.
     #[test]
     fn popularity_rank_is_the_crux_bucket() {

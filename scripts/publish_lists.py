@@ -578,6 +578,24 @@ def holds_note(build_out, withheld=()):
     return "\n\n".join(parts)
 
 
+# Plan 5c Task FP-4 (decisions-7 §66.3.6): the lines scripts/check_live_release.py adds to the build's report when a
+# danger list of the previous publication blocked a reference name; kind, rule and truncated hash, never the name.
+LIVE_HIT_LINE = re.compile(r"live-release-hit (phishing|malware) rule=(1|3|5|canary) sha256=([0-9a-f]{12})")
+LIVE_NOTE_HEADER = ("Check of the previous publication at the start of this run: its lists below blocked a name the "
+                    "project's publication rules keep out of them; this publication replaces those lists. Each "
+                    "match as list, rule and the first 12 hex of the name's SHA-256 (the name is not published):")
+
+
+def live_note(build_out):
+    """The paragraph of the release notes on the live check's matches (empty without any)."""
+    lines = build_out.decode("utf-8", "replace").split("\n") if isinstance(build_out, bytes) else \
+        (build_out or "").split("\n")
+    hits = [m.groups() for m in map(LIVE_HIT_LINE.fullmatch, lines) if m]
+    if not hits:
+        return ""
+    return LIVE_NOTE_HEADER + "\n" + "\n".join("- %s rule=%s sha256=%s" % h for h in hits)
+
+
 def manifest_withheld(manifest):
     """The kinds a parsed manifest names in `withheld` (plan 5c Task FP-3); anything malformed adds nothing."""
     w = manifest.get("withheld") if isinstance(manifest, dict) else None
@@ -604,8 +622,8 @@ def release_notes(repo, manifest, build_out=None):
     rows = list_rows(manifest)
     date = publication_date(manifest) if any(row[3] for row in rows) else None
     body = release_body(repo, manifest_licences(manifest), withdrawal, rows, date)
-    note = holds_note(build_out, withheld)
-    return body + "\n\n" + note if note else body
+    notes = [n for n in (holds_note(build_out, withheld), live_note(build_out)) if n]
+    return "\n\n".join([body] + notes)
 
 
 class ApiError(PublishError):

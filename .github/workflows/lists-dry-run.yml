@@ -254,6 +254,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
+      # Plan 5c Task FP-4 (decisions-7 §66.3.6): the published lists-current against the day's references (never-block,
+      # official brand domains, PSL, platforms, popularity once it is not pending, canaries). A match goes to the run
+      # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); this
+      # same run replaces the lists. It deletes nothing, switches nothing off and never fails the run.
+      - name: live release check
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          live="$RUNNER_TEMP/live-release"
+          mkdir -p "$live"
+          : > "$RUNNER_TEMP/live-release.txt"
+          # The live manifest.json the previous manifest step downloaded (the bytes this build saw), then its lists.
+          if [ -f "$RUNNER_TEMP/live/manifest.json" ]; then
+            cp "$RUNNER_TEMP/live/manifest.json" "$live/manifest.json"
+            gh release download lists-current --repo "$REPO" --dir "$live" -p '*.kfl' || echo "live release: lists not downloaded"
+          fi
+          python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -290,6 +310,7 @@ jobs:
             --brands data/marcas.json \
             --tenancy data/plataformas-multiusuario.txt \
             --popularity-pending \
+            --dump-entries "$RUNNER_TEMP/fp-dump" \
             --out "$out" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
@@ -312,6 +333,16 @@ jobs:
           # Published as source-counts.json by publish_lists.py (Plan 5c Task FP-2).
           cp "$RUNNER_TEMP/upstream.json" "$out/upstream.json"
           ls -l "$out"
+      # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
+      # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
+      # plus the canaries and the must-have shorteners. Any problem fails the job: nothing is signed or published. It
+      # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included (§66.3.2).
+      # Then the live check's lines go into out/build.out, where the release notes read them.
+      - name: false-positive exit gate
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
       # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed
       # on request, docs/legal/fuentes-de-datos.md §4.3), and fails unless data/sources.json has exactly one Echap

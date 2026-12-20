@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+"""Tests of scripts/cross_check_sources.py (plan 5c Task FP-4): the exit gate, its canaries and vectors, the
+must-have shorteners, never-block's additions, the cross-check and the measurement, and the gate's place in
+lists.yml and lists-dry-run.yml.
+
+R-143: a failing assertion here never prints a name of fp0_regression.tsv, only its truncated SHA-256 (the logs of
+the `scripts` job are public)."""
+import io
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cross_check_sources as ccs  # noqa: E402
+
+ROOT = HERE.parent
+DATA = ROOT / "data"
+WORKFLOWS = ROOT / ".github" / "workflows"
+VECTORS = HERE / "testdata" / "fp_vectors.tsv"
+
+# The rules of the real public suffix list (publicsuffix.org, 2026-12-20) that the names of fp0_regression.tsv, the
+# fixed canaries and APP_AND_SYSTEM_HOSTS fall under; the test needs no download.
+REAL_PSL_RULES = ("co com es fi fr in io it jp live me ms net org pl ru site uk us gov ac.uk co.uk gob.es "
+                  "amplifyapp.com ind.in myjino.ru servebbs.org torino.it yolasite.com za.com *.ewp.live "
+                  "github.io githubusercontent.com googleapis.com pages.dev").split()
+REAL_PSL = ("// ===BEGIN ICANN DOMAINS===\n%s\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n"
+            "// ===END PRIVATE DOMAINS===\n" % "\n".join(REAL_PSL_RULES)).encode()
+FIXTURE_PSL = b"// ===BEGIN ICANN DOMAINS===\ncom\nnet\nes\ngob.es\ntest\n// ===END ICANN DOMAINS===\n" \
+              b"// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n"
+
+
+def repo_context():
+    """The gate's inputs from the repository's own data (as lists.yml passes them) and REAL_PSL."""
+    hosting = ccs.read_names((DATA / "alojamientos.txt").read_text(encoding="utf-8"), "hosting")
+    return dict(
+        psl_dat=REAL_PSL,
+        hosting=hosting | ccs.read_first_field((DATA / "plataformas-multiusuario.txt").read_text(encoding="utf-8"),
+                                               "tenancy", 3),
+        never_block=ccs.read_names((DATA / "never-block.txt").read_text(encoding="utf-8"), "never-block"),
+        brand_official=ccs.read_brand_official((DATA / "marcas.json").read_text(encoding="utf-8")),
+        exact_user_content=ccs.read_names((DATA / "alojamientos-exactos.txt").read_text(encoding="utf-8"), "exact"),
+        restricted=ccs.read_restricted((DATA / "sufijos-restringidos.txt").read_text(encoding="utf-8")),
+        false_positives=ccs.read_first_field((DATA / "falsos-positivos.txt").read_text(encoding="utf-8"), "fp", 4))
+
+
+def fixture_context(**over):
+    ctx = dict(psl_dat=FIXTURE_PSL, hosting={"pages.dev"}, never_block={"protegido.test"},
+               brand_official={"marca.test"}, exact_user_content={"sitio-exacto.test"},
+               restricted=["tld:gov", "cc2:gob"], false_positives={"retirado.test"})
+    ctx.update(over)
+    return ctx
+
+
+def dump(directory, kind, lines):
+    Path(directory, "%s.txt" % kind).write_text("".join(l + "\n" for l in sorted(lines)), encoding="ascii")
+
+
+def gate(directory, entries, popularity=None, **over):
+    dump(directory, "phishing", entries)
+    return ccs.output_gate(directory, popularity=popularity, **fixture_context(**over))
+
+
+class OutputGate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rules_of(self, entries, popularity=None, **over):
+        return {(n, r) for _, n, r in gate(self.dir, entries, popularity, **over)}
+
+    def test_output_gate_catches_rule_1(self):
+        self.assertEqual(self.rules_of(["com", "||gob.es^", "github.io", "pages.dev", "x.pages.dev"]),
+                         {("com", "1"), ("gob.es", "1"), ("github.io", "1"), ("pages.dev", "1")})
+
+    def test_output_gate_catches_rule_1b(self):
+        self.assertEqual(self.rules_of(["23.109.87.170", "0x7f.1", "2130706433", "uno.test"]),
+                         {("23.109.87.170", "1b"), ("0x7f.1", "1b"), ("2130706433", "1b")})
+
+    def test_output_gate_catches_rule_2(self):
+        self.assertEqual(self.rules_of(["sitio-exacto.test", "x.sitio-exacto.test"]), {("sitio-exacto.test", "2")})
+
+    def test_output_gate_catches_rule_3(self):
+        self.assertEqual(self.rules_of(["login.protegido.test", "||protegido.test^", "marca.test", "marca-login.test"]),
+                         {("login.protegido.test", "3"), ("protegido.test", "3"), ("marca.test", "3")})
+
+    def test_official_brand_domain_in_a_danger_list_fails_the_gate(self):
+        # Director §100: no official brand domain in a danger list of the snapshot, as itself or a subdomain.
+        self.assertEqual(self.rules_of(["www.marca.test"]), {("www.marca.test", "3")})
+
+    def test_output_gate_catches_rule_4(self):
+        self.assertEqual(self.rules_of(["x.gov", "ayto.gob.es", "gob.example"]), {("x.gov", "4"), ("ayto.gob.es", "4")})
+
+    def test_output_gate_catches_rule_5(self):
+        self.assertEqual(self.rules_of(["login.famosa.test", "otra.test"], popularity=["www.famosa.test"]),
+                         {("login.famosa.test", "5")})
+
+    def test_output_gate_catches_rule_7(self):
+        self.assertEqual(self.rules_of(["a.retirado.test", "noretirado.test"]), {("a.retirado.test", "7")})
+
+    def test_output_gate_agrees_with_fp_vectors(self):
+        # The shared vectors of FP-1 (also read by korin-cli's fp_vectors_tsv_agrees): the danger kinds.
+        ctx = dict(psl=[], hosting=set(), tenancy=set(), never_block=set(), brand=set(), exact=set(),
+                   restricted=[], false_positive=set(), popular=[])
+        vectors = []
+        for line in VECTORS.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#") or not line:
+                continue
+            f = line.split("\t")
+            if f[0].startswith("@"):
+                key = f[0][1:].replace("-", "_")
+                key = {"never_block": "never_block"}.get(key, key)
+                getattr(ctx[key], "append" if isinstance(ctx[key], list) else "add")(f[1])
+            else:
+                vectors.append(f)
+        psl = ("// ===BEGIN ICANN DOMAINS===\n%s\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n"
+               "// ===END PRIVATE DOMAINS===\n" % "\n".join(ctx["psl"])).encode()
+        rules = ccs.Rules(ccs.read_psl(psl), ctx["hosting"] | ctx["tenancy"], ctx["never_block"], ctx["brand"],
+                          ctx["exact"], ctx["restricted"], ctx["false_positive"], ctx["popular"])
+        checked, wrong = 0, []
+        for entry, kind, want in vectors:
+            if kind not in ccs.DANGER_KINDS:
+                continue
+            suffix = entry.startswith("||") and entry.endswith("^")
+            got = rules.rule(entry[2:-1] if suffix else entry, suffix) or "-"
+            checked += 1
+            if got != want:
+                wrong.append((entry, got, want))
+        self.assertGreater(checked, 40)
+        self.assertEqual(wrong, [])
+
+    def test_output_gate_without_popularity_says_rule_5_unchecked(self):
+        self.assertEqual(self.rules_of(["famosa.test"]), set())
+        out = run_gate_cli(self.dir, ["famosa.test"], pending=True)
+        self.assertEqual(out[0], 0, out)
+        self.assertIn("gate rule=5 unchecked: popularity list pending", out[1])
+
+
+def write_inputs(d):
+    """The control's files of a gate run on the fixture."""
+    files = {"psl": FIXTURE_PSL.decode(), "never-block": "protegido.test\n",
+             "brands": json.dumps({"version": 1, "brands": [{"id": "m", "tokens": ["marca"],
+                                                             "domains": ["marca.test"]}]}),
+             "tenancy": "plataforma.test\thttps://plataforma.test/\t2026-12-20\n",
+             "exact": "sitio-exacto.test\n", "restricted": "tld:gov\ncc2:gob\n",
+             "fp": "retirado.test\t2026-12-20\tretirada:2026-12-20-1\tx\n",
+             "canaries": "protegido.test\nmarca.test\n", "regression": "name\texpected_rule\tcrux_2026_11\n"
+                                                                       "fabricada.test\t5\tnone\n"}
+    for k, v in files.items():
+        Path(d, k).write_text(v, encoding="utf-8")
+    return files
+
+
+def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, regression=None):
+    inputs = Path(d, "in")
+    inputs.mkdir(exist_ok=True)
+    write_inputs(inputs)
+    if regression is not None:
+        Path(inputs, "regression").write_text(regression, encoding="utf-8")
+    dump_dir = Path(d, "dump")
+    dump_dir.mkdir(exist_ok=True)
+    dump(dump_dir, "phishing", entries)
+    dump(dump_dir, "shorteners", ccs.MUST_HAVE_SHORTENERS if shorteners is None else shorteners)
+    dump(dump_dir, "hosting", ["||pages.dev^"])
+    argv = ["gate", "--dump", str(dump_dir), "--psl", str(inputs / "psl"), "--never-block",
+            str(inputs / "never-block"), "--brands", str(inputs / "brands"), "--tenancy", str(inputs / "tenancy"),
+            "--exact-user-content", str(inputs / "exact"), "--restricted", str(inputs / "restricted"),
+            "--false-positives", str(inputs / "fp"), "--canaries", str(inputs / "canaries"),
+            "--regression", str(inputs / "regression")]
+    if pending:
+        argv.append("--popularity-pending")
+    else:
+        Path(inputs, "crux").write_text("origin,rank\n" + "".join("https://%s,1000\n" % h for h in popularity or ()),
+                                        encoding="utf-8")
+        argv += ["--popularity", str(inputs / "crux"), "--popularity-top", "1000000"]
+    lines = []
+    rc = ccs.main(argv, out=lines.append)
+    return rc, "\n".join(lines)
+
+
+class GateCommand(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_danger_list_with_a_protected_name_fails_the_build(self):
+        rc, out = run_gate_cli(self.dir, ["estafa.test", "login.protegido.test"], pending=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-hit phishing rule=3 sha256=%s" % ccs.sha12("login.protegido.test"), out)
+        self.assertNotIn("protegido", out)  # R-143: kind, rule and truncated SHA-256, never the name
+        self.assertIn("gate failed problems=1", out)
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("gate ok problems=0", out)
+
+    def test_canary_in_a_danger_list_fails_the_build_and_uploads_nothing(self):
+        # A canary only a broken control lets through: the gate fails on it as a canary too, by hash.
+        rc, out = run_gate_cli(self.dir, ["||marca.test^"], pending=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-hit phishing rule=canary sha256=%s" % ccs.sha12("marca.test"), out)
+        self.assertNotIn("marca", out)
+        # A fabricated regression name in that day's popularity file is a canary: rule 5 and canary both fire.
+        rc, out = run_gate_cli(self.dir, ["fabricada.test"], popularity=["fabricada.test"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("rule=canary", out)
+        self.assertIn("rule=5", out)
+        # Nothing is uploaded: the gate step of both workflows is before any upload or publish step.
+        for wf in ("lists.yml", "lists-dry-run.yml"):
+            names = step_names(wf)
+            i = names.index(GATE_STEP)
+            later = names[i + 1:]
+            self.assertTrue(all("upload" not in n and "publish" not in n and "sign" not in n
+                                for n in names[:i]), (wf, names[:i]))
+            self.assertTrue(any("publish" in n for n in later), (wf, later))
+
+    def test_canaries_include_fp0_names_in_that_days_popularity_file(self):
+        rows = ccs.read_regression()
+        day = {rows[0][0], rows[1][0], "otra.example"}
+        got = ccs.canaries(day)
+        self.assertTrue(set(ccs.read_canaries()) <= got)
+        self.assertEqual(got - set(ccs.read_canaries()), {rows[0][0], rows[1][0]})
+        self.assertEqual(ccs.canaries(None), set(ccs.read_canaries()))
+
+    def test_missing_must_have_shortener_fails_the_build_and_publishes_nothing(self):
+        short = [s for s in ccs.MUST_HAVE_SHORTENERS if s != "tr.ee"]
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, shorteners=short)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-missing-shortener tr.ee", out)
+        self.assertEqual(ccs.must_have_shorteners_missing(set(short) | {"||x.test^"}), ["tr.ee"])
+        self.assertEqual(ccs.must_have_shorteners_missing(ccs.MUST_HAVE_SHORTENERS), [])
+        # No shorteners dump at all: every one is missing.
+        Path(self.dir, "dump", "shorteners.txt").unlink()
+        lines = []
+        args = ["gate", "--dump", str(Path(self.dir, "dump"))] + [x for k in (
+            "psl", "never-block", "brands", "tenancy") for x in ("--" + k, str(Path(self.dir, "in", k)))]
+        args += ["--exact-user-content", str(Path(self.dir, "in", "exact")), "--restricted",
+                 str(Path(self.dir, "in", "restricted")), "--false-positives", str(Path(self.dir, "in", "fp")),
+                 "--canaries", str(Path(self.dir, "in", "canaries")), "--regression",
+                 str(Path(self.dir, "in", "regression")), "--popularity-pending"]
+        self.assertEqual(ccs.main(args, out=lines.append), 1)
+        self.assertEqual(sum(l.startswith("gate-missing-shortener ") for l in lines), len(ccs.MUST_HAVE_SHORTENERS))
+
+    def test_must_have_shorteners_include_tr_ee(self):
+        self.assertIn("tr.ee", ccs.MUST_HAVE_SHORTENERS)
+        self.assertEqual(len(ccs.MUST_HAVE_SHORTENERS), 10)
+        own = set()
+        for f in ("acortadores.txt", "acortadores-exactos.txt"):
+            own |= ccs.read_names((DATA / f).read_text(encoding="utf-8"), f)
+        self.assertEqual(ccs.must_have_shorteners_missing(own), [])
+
+    def test_unreadable_input_fails_closed(self):
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True)
+        self.assertEqual(rc, 0, out)
+        Path(self.dir, "in", "psl").write_text("com\n", encoding="utf-8")
+        lines = []
+        argv = ["gate", "--dump", str(Path(self.dir, "missing"))] + ["--psl", "x"] * 0
+        self.assertNotEqual(ccs.main(argv + ["--psl", str(Path(self.dir, "in", "psl")), "--never-block", "x",
+                                             "--brands", "x", "--tenancy", "x", "--exact-user-content", "x",
+                                             "--restricted", "x", "--false-positives", "x",
+                                             "--popularity-pending"], out=lines.append), 0)
+        self.assertTrue(lines and lines[-1].startswith("gate failed"), lines)
+
+
+class Fp0Regression(unittest.TestCase):
+    def test_fp0_regression_has_names_and_expected_rule_only(self):
+        text = ccs.REGRESSION_FILE.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "name\texpected_rule\tcrux_2026_11")
+        self.assertNotIn("#", text)
+        self.assertEqual(len(lines) - 1, 90)  # FP-0 §0.1 (37) and §0.3 (53), never its appendix A
+        names = set()
+        for line in lines[1:]:
+            name, rule, crux = line.split("\t")
+            self.assertEqual(ccs.normalise(name), name, ccs.sha12(name))
+            self.assertIn(rule, ("1", "1b", "2", "3", "4", "5", "7"), ccs.sha12(name))
+            self.assertIn(crux, ("1", "5", "none"), ccs.sha12(name))
+            names.add(name)
+        self.assertEqual(len(names), 90)
+        self.assertEqual(lines[1:], sorted(lines[1:]))  # sorted: the order says nothing of where a name was listed
+        with self.assertRaises(ccs.GateError):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "r.tsv").write_text("name\texpected_rule\tcrux_2026_11\tsource\nx.test\t5\tnone\tz\n")
+                ccs.read_regression(Path(d, "r.tsv"))
+
+    def test_fp0_regression_vectors_each_removed_by_its_rule(self):
+        # The repository's own data and the real PSL's rules, with a fabricated popularity file holding every name
+        # (the real CrUX does not see 39 of them: crux_2026_11 keeps that limit of R-133 in view).
+        rows = ccs.read_regression()
+        c = repo_context()
+        rules = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=[n for n, _, _ in rows], **c)
+        wrong = [ccs.sha12(n) for n, want, _ in rows if rules.rule(n) != want]
+        self.assertEqual(wrong, [])
+        # And the gate catches every one of them in a danger list, by hash only.
+        with tempfile.TemporaryDirectory() as d:
+            dump(d, "malware", [n for n, _, _ in rows])
+            hits = ccs.output_gate(d, popularity=[n for n, _, _ in rows], **repo_context())
+        self.assertEqual(len(hits), 90)
+        crux = {}
+        for _, _, c2 in rows:
+            crux[c2] = crux.get(c2, 0) + 1
+        self.assertEqual(crux, {"1": 7, "5": 44, "none": 39})  # FP-0b §4.1, without the tenancy file
+
+    def test_every_fixed_canary_is_removed_by_a_rule(self):
+        # A canary is a sample of what the control removes, never a forbidden name of its own (§64.6).
+        c = repo_context()
+        rules = ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=None, **c)
+        self.assertEqual([n for n in ccs.read_canaries() if rules.rule(n) is None], [])
+
+
+def never_block_text():
+    return (DATA / "never-block.txt").read_text(encoding="utf-8")
+
+
+# data/never-block.txt before FP-4: grouped under one comment each. Every other line is an addition (§64.3).
+NEVER_BLOCK_BEFORE_FP4 = {
+    "github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com", "dns.quad9.net", "one.one.one.one", "cloudflare-dns.com", "f-droid.org",
+    "connectivitycheck.gstatic.com", "clients3.google.com", "google.com", "apple.com", "microsoft.com",
+    "wikipedia.org", "api.pwnedpasswords.com"}
+
+
+def additions(text):
+    """[(name, the line before it)] of every never-block name that is not in NEVER_BLOCK_BEFORE_FP4."""
+    lines = text.splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s and not s.startswith("#") and s not in NEVER_BLOCK_BEFORE_FP4:
+            out.append((s, lines[i - 1].strip() if i else ""))
+    return out
+
+
+def registrable_addition_problems(text, psl):
+    """The additions that are a registrable domain of their own without `# director §<n>` on the line before."""
+    rules = ccs.Rules(psl)
+    return [n for n, before in additions(text)
+            if rules.registrable(n) == n and not re.match(r"#.*\bdirector §[0-9]+", before)]
+
+
+class NeverBlock(unittest.TestCase):
+    def test_never_block_has_app_and_system_hosts(self):
+        names = ccs.read_names(never_block_text(), "never-block")
+        missing = [h for h in ccs.APP_AND_SYSTEM_HOSTS if h not in names
+                   and not any(p in names for p in ccs.proper_parents(h))]
+        self.assertEqual(missing, [])
+        self.assertLessEqual(len(never_block_text().encode()), 64 * 1024)
+
+    def test_every_never_block_addition_is_justified(self):
+        adds = additions(never_block_text())
+        self.assertIn("time.android.com", [n for n, _ in adds])
+        self.assertEqual([n for n, before in adds if not before.startswith("#")], [])
+        bad = never_block_text() + "nuevo.example\n"
+        self.assertEqual([n for n, b in additions(bad) if not b.startswith("#")], ["nuevo.example"])
+
+    def test_registrable_never_block_addition_has_director_mark(self):
+        psl = ccs.read_psl(REAL_PSL)
+        self.assertEqual(registrable_addition_problems(never_block_text(), psl), [])
+        bad = never_block_text() + "# a reason\nplay.googleapis.com\n# a reason\nsub.example.com\n"
+        self.assertEqual(registrable_addition_problems(bad, psl), ["play.googleapis.com"])
+        ok = never_block_text() + "# a reason; director §101\nplay.googleapis.com\n"
+        self.assertEqual(registrable_addition_problems(ok, psl), [])
+
+
+class Cross(unittest.TestCase):
+    def test_cross_reports_never_block_brand_and_app_hosts(self):
+        got = ccs.cross({"s": {"github.com", "marca.test", "time.android.com", "estafa.test"}},
+                        {"github.com"}, {"marca.test"}, ccs.APP_AND_SYSTEM_HOSTS)
+        self.assertEqual(sorted(got), [("s", "github.com", "app-and-system"), ("s", "github.com", "never-block"),
+                                       ("s", "marca.test", "brand-official"),
+                                       ("s", "time.android.com", "app-and-system")])
+        self.assertEqual(ccs.PROTECTED_SETS, ("never-block", "brand-official", "app-and-system"))
+
+    def test_cross_reports_subdomain_of_protected_name(self):
+        got = ccs.cross({"a": {"login.marca.test"}, "b": {"x.y.protegido.test", "protegido.test.evil"}},
+                        {"protegido.test"}, {"marca.test"}, ())
+        self.assertEqual(got, [("a", "login.marca.test", "brand-official"),
+                               ("b", "x.y.protegido.test", "never-block")])
+
+
+class Measure(unittest.TestCase):
+    def ctx(self):
+        c = fixture_context()
+        return ccs.Rules(ccs.read_psl(c.pop("psl_dat")), popularity=None, **c)
+
+    def test_measure_reports_hits_per_rule_and_top_bucket(self):
+        popularity = [("top.test", 1000), ("mid.test", 50_000), ("far.test", 500_000)]
+        r = ccs.measure("src", {"com", "x.gov", "login.protegido.test", "www.top.test", "mid.test", "far.test",
+                                "a.retirado.test", "nadie.test"}, popularity, None, self.ctx())
+        self.assertEqual(r["per_rule"], {"1": 1, "4": 1, "3": 1, "5": 3, "7": 1})
+        self.assertEqual(r["top"], {10_000: 1, 100_000: 2, 1_000_000: 3})
+        self.assertEqual(sorted(r["first_100k"]), [("mid.test", 50_000), ("www.top.test", 1000)])
+        self.assertEqual(r["rule7_relisted"], ["a.retirado.test"])
+        self.assertIsNone(r["union_rule5"])
+
+    def test_measure_reports_100k_to_1m_and_twelve_month_union(self):
+        months = [["viejo.test"], ["www.otro.test"]] + [[]] * 10
+        r = ccs.measure("src", {"far.test", "viejo.test", "a.otro.test", "nadie.test"}, ["far.test"] * 0 +
+                        [("far.test", 500_000)], months, self.ctx())
+        self.assertEqual(r["from_100k_to_1m"], [("far.test", 500_000)])
+        self.assertEqual(r["union_rule5"], 2)
+        with tempfile.TemporaryDirectory() as d:
+            summary = ccs.write_measure(r, d)
+            self.assertEqual(summary["from_100k_to_1m"], 1)
+            self.assertIn("far.test", Path(d, "measure-src.tsv").read_text(encoding="utf-8"))
+        with self.assertRaises(ccs.GateError):
+            ccs.write_measure(r, DATA / "x")
+
+
+GATE_STEP = "false-positive exit gate"
+
+
+def step_names(wf):
+    return re.findall(r"^      - name: (.+)$", (WORKFLOWS / wf).read_text(encoding="utf-8"), re.M)
+
+
+def step_text(wf, name):
+    text = (WORKFLOWS / wf).read_text(encoding="utf-8")
+    start = text.index("      - name: %s\n" % name)
+    ends = [i for i in (text.find("\n      - name: ", start + 1), text.find("\n      #", start + 1)) if i >= 0]
+    return text[start:min(ends) if ends else len(text)]
+
+
+class Workflows(unittest.TestCase):
+    def test_lists_yml_runs_output_gate_in_dry_run_too(self):
+        for wf in ("lists.yml", "lists-dry-run.yml"):
+            names = step_names(wf)
+            self.assertIn(GATE_STEP, names, wf)
+            self.assertEqual(names.index(GATE_STEP), names.index("build lists") + 1, wf)
+            step = step_text(wf, GATE_STEP)
+            self.assertNotIn("if:", step)  # every run: push, dry run, dispatch and bootstrap alike
+            self.assertIn("scripts/cross_check_sources.py gate", step)
+            build = step_text(wf, "build lists")
+            self.assertIn('--dump-entries "$RUNNER_TEMP/fp-dump"', build)
+            self.assertNotIn("/out/fp-dump", build)
+
+    def test_recovery_publish_still_runs_the_fp_gate(self):
+        # §66.3.2: `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.
+        text = (WORKFLOWS / "lists.yml").read_text(encoding="utf-8")
+        users = [n for n in step_names("lists.yml") if "INPUT_BOOTSTRAP" in step_text("lists.yml", n)]
+        self.assertEqual(users, ["previous manifest"])
+        self.assertNotIn("bootstrap", step_text("lists.yml", GATE_STEP))
+        self.assertNotIn("bootstrap", step_text("lists.yml", "build lists"))
+        # The gate fails on a protected name whatever the baseline: it reads only the dump and the day's data.
+        with tempfile.TemporaryDirectory() as d:
+            rc, _ = run_gate_cli(d, ["protegido.test"], pending=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("bootstrap", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

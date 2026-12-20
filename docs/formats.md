@@ -1322,7 +1322,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
   [--max-excluded-ratio <0..1, por defecto 0.2>] [--max-skipped-ratio <0..1, por defecto 0.5>] \
   [--hold <id>:<licence|gone|unverified|stale|stale_unknown|exclude_unreadable>]... \
-  [--fp-report <file fuera de --out>] [--previous-counts <source-counts.json>]
+  [--fp-report <file fuera de --out>] [--previous-counts <source-counts.json>] \
+  [--dump-entries <dir fuera de --out>]
 ```
 
 - **Límites por fuente** (auditoría CI I1, I2, M7). Cualquiera que se rompa hace fallar la compilación
@@ -1608,6 +1609,13 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   llamaría «alojamiento gratuito» a los subdominios de un nombre oficial). Línea `fp-guard <id> rule=h3
   not_a_platform=<n>`. Las entradas de una fuente de `hosting` **retenida** no cuentan como plataforma
   (revisión de FP-3, I-2), ni para el control ni para esta guarda.
+- **Volcado para la puerta de salida (`--dump-entries`, plan 5c Tarea FP-4)**: directorio que **nunca** puede
+  estar dentro de `--out` (error 1, la misma comprobación que `--fp-report`). Con la compilación correcta, escribe
+  `<tipo>.txt` de cada tipo de peligro (`phishing`, `malware`) y de `shorteners` y `hosting` compilados: las entradas
+  finales en texto ordenado, una por línea, `||nombre^` si es de sufijo y el nombre si es exacta. Solo lo lee
+  `scripts/cross_check_sources.py gate`, la segunda implementación en Python de la PSL y de las reglas 1, 1b, 2–5 y
+  7 (más los canarios y los acortadores imprescindibles); la CI nunca lo sube ni lo imprime (R-143). No es el
+  `entries-<tipo>.txt` de la Tarea 13 (la lista final de un tipo copyleft como fuente adjunta).
 - **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1;
   se comprueba con los enlaces simbólicos resueltos)
   y que la CI no escribe ni sube (R-143; solo en una compilación local): una fila

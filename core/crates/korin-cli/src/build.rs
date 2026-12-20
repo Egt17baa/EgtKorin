@@ -223,6 +223,9 @@ struct BuildArgs {
     fp_report: Option<PathBuf>,
     /// `--previous-counts <source-counts.json>`: the growth alarm's baseline.
     previous_counts: Option<PathBuf>,
+    /// `--dump-entries <dir>` (plan 5c Task FP-4): the final entries of the danger kinds, of
+    /// `shorteners` and of `hosting`, for the exit gate; never inside `--out` (R-143).
+    dump_entries: Option<PathBuf>,
 }
 
 /// The reasons `--hold` takes (plan 5c Task FP-3; decisions-7 §72.2). The build adds `alarm`,
@@ -343,7 +346,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 30] = [
+    const NAMES: [&str; 31] = [
         "--sources",
         "--downloads",
         "--own",
@@ -374,8 +377,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--popularity-canaries",
         "--fp-report",
         "--previous-counts",
+        "--dump-entries",
     ];
-    let mut vals: [Option<&str>; 30] = [None; 30];
+    let mut vals: [Option<&str>; 31] = [None; 31];
     let mut holds: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut pending = false;
@@ -531,6 +535,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         holds,
         fp_report: vals[28].map(PathBuf::from),
         previous_counts: vals[29].map(PathBuf::from),
+        dump_entries: vals[30].map(PathBuf::from),
     })
 }
 
@@ -2493,6 +2498,31 @@ struct Built {
     bytes: Vec<u8>,
     report: ListReport,
     entry: ListEntry,
+    /// The final entries as `--dump-entries` writes them (plan 5c Task FP-4), when asked.
+    dump: Option<String>,
+}
+
+/// The kinds `--dump-entries` writes: the danger kinds (the gate's rules) and the two caution
+/// kinds the gate reads (`shorteners`: the must-have shorteners; `hosting`: the platform apexes).
+fn dumped(kind: ListKind) -> bool {
+    is_danger(kind) || matches!(kind, ListKind::Shorteners | ListKind::Hosting)
+}
+
+/// Sorted text, one entry per line: `||name^` for a suffix entry, the name for an exact one.
+fn dump_text(entries: &[(String, MatchKind)]) -> String {
+    let mut lines: Vec<String> = entries
+        .iter()
+        .map(|(n, k)| {
+            if *k == MatchKind::Suffix {
+                format!("||{n}^")
+            } else {
+                n.clone()
+            }
+        })
+        .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines.iter().map(|l| format!("{l}\n")).collect()
 }
 
 fn finish(
@@ -2502,7 +2532,10 @@ fn finish(
     allowed: &HashSet<Sha256>,
     previous: Option<&[u8]>,
     caution_exclude: Option<&HashSet<String>>,
+    dump: bool,
 ) -> Result<Built, BuildError> {
+    let dump = dump && dumped(kind);
+    let mut dumped_text = None;
     let mut removed_excluded = input.removed_excluded;
     let mut removed_allowed = 0;
     let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Psl {
@@ -2516,6 +2549,9 @@ fn finish(
     } else if kind.is_caution() {
         let (kept, excluded) = caution_entries(kind, input.domains, input.own, caution_exclude);
         removed_excluded += excluded;
+        if dump {
+            dumped_text = Some(dump_text(&kept));
+        }
         // Never-block is not for these kinds: nothing protected to check a reused key against.
         let reused = previous.and_then(|p| reuse_previous(kind, p, &kept, &HashSet::new()));
         let set = match reused {
@@ -2540,6 +2576,9 @@ fn finish(
         (bytes, set.len(), input.skipped + dropped, 0, "khs")
     } else {
         let (kept, removed) = apply_never_block(input.domains, protected);
+        if dump {
+            dumped_text = Some(dump_text(&kept));
+        }
         let reused = previous.and_then(|p| reuse_previous(kind, p, &kept, protected));
         let set = match reused {
             Some(set) => set,
@@ -2585,6 +2624,7 @@ fn finish(
         bytes,
         report,
         entry,
+        dump: dumped_text,
     })
 }
 
@@ -3100,7 +3140,7 @@ fn write_fp_report(
 }
 
 /// `--fp-report` must not be inside `--out` (R-143: the per-name report is never published).
-fn check_fp_report_path(report: &Path, out: &Path) -> Result<(), BuildError> {
+fn check_fp_report_path(flag: &str, report: &Path, out: &Path) -> Result<(), BuildError> {
     // Review of FP-3, m-6: the deepest existing ancestor is resolved (symbolic links followed),
     // so a link cannot put the report inside `--out`.
     let resolved = |p: &Path| {
@@ -3122,7 +3162,7 @@ fn check_fp_report_path(report: &Path, out: &Path) -> Result<(), BuildError> {
     };
     if resolved(report).starts_with(resolved(out)) {
         return Err(usage(format!(
-            "--fp-report {} is inside --out: the per-name report is never published",
+            "{flag} {} is inside --out: what it writes names entries and is never published",
             report.display()
         )));
     }
@@ -3169,7 +3209,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let a = parse_args(args)?;
     check_out_dir(&a.out)?;
     if let Some(report) = &a.fp_report {
-        check_fp_report_path(report, &a.out)?;
+        check_fp_report_path("--fp-report", report, &a.out)?;
+    }
+    if let Some(dir) = &a.dump_entries {
+        check_fp_report_path("--dump-entries", dir, &a.out)?;
     }
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
@@ -3323,6 +3366,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                     &allowed,
                     prev,
                     caution_exclude.get(&kind),
+                    a.dump_entries.is_some(),
                 )?);
             }
             continue;
@@ -3340,6 +3384,7 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
                     &allowed,
                     prev,
                     caution_exclude.get(&kind),
+                    a.dump_entries.is_some(),
                 )?)
             }
             None => None,
@@ -3423,6 +3468,16 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     manifest.withheld = withheld;
     let mut reports = Vec::with_capacity(built.len());
     let mut files = Vec::with_capacity(built.len());
+    if let Some(dir) = &a.dump_entries {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| input(format!("cannot create {}: {e}", dir.display())))?;
+        for b in &built {
+            if let Some(text) = &b.dump {
+                let dest = dir.join(format!("{}.txt", kind_name(b.entry.kind)));
+                crate::write_atomic(&dest.to_string_lossy(), text.as_bytes()).map_err(input)?;
+            }
+        }
+    }
     for b in built {
         manifest.lists.push(b.entry);
         reports.push(b.report);

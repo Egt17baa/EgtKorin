@@ -888,6 +888,18 @@ class PublishTests(unittest.TestCase):
                          ["ads-aaaaaaaaaaaaaaaa.kfl (named by the manifest, not in the release)"])
         self.assertEqual(pl.served_defects(m, assets[1:]), [])
 
+    def test_release_notes_carry_live_release_hits_by_hash(self):
+        # Plan 5c Task FP-4 (§66.3.6): the live check's matches, added to the build's report by
+        # check_live_release.py notes, go to the notes as list, rule and truncated hash; a malformed line is dropped.
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        report = "live-release-hit phishing rule=3 sha256=0123456789ab\nlive-release-hit phishing rule=3 " \
+            "sha256=ejemplo.test\n" + REPORT
+        notes = pl.release_notes("o/r", doc, report.encode())
+        self.assertIn("\n\n" + pl.LIVE_NOTE_HEADER + "\n- phishing rule=3 sha256=0123456789ab", notes)
+        self.assertNotIn("ejemplo.test", notes)
+        self.assertEqual(pl.live_note(REPORT), "")
+        self.assertNotIn(pl.LIVE_NOTE_HEADER, pl.release_notes("o/r", doc, REPORT.encode()))
+
     def test_release_notes_name_each_held_source_and_withheld_kind(self):
         # Plan 5c Task FP-3, with counsel's texts (textos-FP-3 §1-§2): every held source and every withheld kind is
         # named with the same neutral text whatever the reason (T-HOLD-1, T-HOLD-3, T-WITHHELD-1), then T-HOLD-2

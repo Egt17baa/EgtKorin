@@ -215,7 +215,9 @@ class Workflow(unittest.TestCase):
             self.assertEqual(step_lines(workflow, STEP), ["      - name: %s" % STEP, "        run: " + COMMAND])
             names = re.findall(r"^      - name: (.+)$", text, re.M)
             i = names.index(STEP)
-            self.assertEqual((names[i - 1], names[i + 1]), ("build lists", "NOTICE covers the built lists"))
+            # Plan 5c Task FP-4: the false-positive exit gate sits between the build and this step.
+            self.assertEqual((names[i - 2], names[i - 1], names[i + 1]),
+                             ("build lists", "false-positive exit gate", "NOTICE covers the built lists"))
 
     def test_fdd_names_the_echap_step_as_lists_yml_does(self):
         text = (WORKFLOWS / "lists.yml").read_text(encoding="utf-8")

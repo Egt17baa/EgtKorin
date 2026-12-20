@@ -5299,6 +5299,20 @@ fn ci_output_of_fp_control_names_no_domain() {
         }
     }
     assert!(names.len() > 40, "{names:?}");
+    // Plan 5c Task FP-4: the 90 names of fp0_regression.tsv too, in a danger source of their own, with a fabricated
+    // popularity file that holds them all. A failure prints the hash of a name, never the name (R-143).
+    let regression = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../scripts/testdata/fp0_regression.tsv"
+    ))
+    .unwrap();
+    let fp0: Vec<String> = regression
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split('\t').next())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(fp0.len(), 90);
     let mut f = BuildFixture::new("fp3-r143");
     f.source(
         "p",
@@ -5307,15 +5321,67 @@ fn ci_output_of_fp_control_names_no_domain() {
         &format!("{danger}||estafa.test^\n"),
     )
     .source("k", "phishing", "domains", "estafa1.test\nestafa2.test\n")
-    .source("a", "ads", "adblock", &format!("{ads}||anuncio.test^\n"));
+    .source("a", "ads", "adblock", &format!("{ads}||anuncio.test^\n"))
+    .source(
+        "r",
+        "malware",
+        "domains",
+        &format!("{}\nestafa3.test\n", fp0.join("\n")),
+    );
+    let crux = f.dir.join("202611.csv");
+    std::fs::write(
+        &crux,
+        format!(
+            "origin,rank\n{}",
+            fp0.iter()
+                .map(|n| format!("https://{n},1000\n"))
+                .collect::<String>()
+        ),
+    )
+    .unwrap();
+    let canaries = f.dir.join("canaries.txt");
+    std::fs::write(&canaries, fp0.join("\n")).unwrap();
     let report = f.dir.join("fp-local").join("fp-report.tsv");
-    let res = f.run(&["--fp-report", report.to_str().unwrap()]);
+    let dumps = f.dir.join("fp-dump");
+    let res = f.run(&[
+        "--fp-report",
+        report.to_str().unwrap(),
+        "--dump-entries",
+        dumps.to_str().unwrap(),
+        "--popularity",
+        crux.to_str().unwrap(),
+        "--popularity-format",
+        "crux-csv",
+        "--popularity-top",
+        "1000000",
+        "--popularity-expected",
+        "90",
+        "--popularity-month",
+        "2026-11",
+        "--popularity-max-age-days",
+        "60",
+        "--popularity-canaries",
+        canaries.to_str().unwrap(),
+    ]);
     let out = assert_ok(&res);
     let err = stderr_of(&res);
     for n in &names {
         assert!(!out.contains(n.as_str()), "{n} on stdout: {out}");
         assert!(!err.contains(n.as_str()), "{n} on stderr: {err}");
     }
+    let hash = |n: &str| {
+        hex::encode(korin_core::hashset::sha256_reader(n.as_bytes()).unwrap())
+            .get(..12)
+            .unwrap()
+            .to_owned()
+    };
+    for n in &fp0 {
+        assert!(!out.contains(n.as_str()), "fp0 name {} on stdout", hash(n));
+        assert!(!err.contains(n.as_str()), "fp0 name {} on stderr", hash(n));
+    }
+    // The control removed every one of them: the malware list keeps only the fabricated name.
+    let dumped = std::fs::read_to_string(dumps.join("malware.txt")).unwrap();
+    assert_eq!(dumped, "estafa3.test\n");
     // The local report has them (that is its purpose).
     assert!(
         std::fs::read_to_string(&report)
@@ -5742,4 +5808,53 @@ fn fp5c_override_on_foreign_hosting_apex_is_refused() {
         &["algo.alojamiento.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
     );
     assert_ok(&f.run(&[]));
+}
+
+/// Plan 5c Task FP-4: `--dump-entries <dir>` writes the final entries of each danger kind, of `shorteners` and of
+/// `hosting` as sorted text (`||name^` for a suffix entry), for the exit gate only; never inside `--out`.
+#[test]
+fn dump_entries_writes_final_lists_outside_out() {
+    let mut f = BuildFixture::new("fp4-dump");
+    f.source(
+        "p",
+        "phishing",
+        "adblock",
+        "||zeta.test^\n||protegido.test^\n",
+    )
+    .source(
+        "p2",
+        "phishing",
+        "domains",
+        "alfa.test\nlogin.protegido.test\n",
+    )
+    .source("m", "malware", "domains", "malo.test\n")
+    .source("s", "shorteners", "domains", "corto.test\n")
+    .source("a", "ads", "domains", "anuncio.test\n");
+    let dumps = f.dir.join("fp-dump");
+    let out = assert_ok(&f.run(&["--dump-entries", dumps.to_str().unwrap()]));
+    assert_eq!(
+        std::fs::read_to_string(dumps.join("phishing.txt")).unwrap(),
+        "alfa.test\n||zeta.test^\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dumps.join("malware.txt")).unwrap(),
+        "malo.test\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dumps.join("shorteners.txt")).unwrap(),
+        "corto.test\n"
+    );
+    // Only those kinds; nothing of it on stdout.
+    let mut names: Vec<String> = std::fs::read_dir(&dumps)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["malware.txt", "phishing.txt", "shorteners.txt"]);
+    assert!(!out.contains("alfa.test"), "{out}");
+    // Inside --out: refused before anything is built.
+    let inside = f.out().join("dump");
+    let res = f.run(&["--dump-entries", inside.to_str().unwrap()]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(stderr_of(&res).contains("--dump-entries"), "{res:?}");
 }
