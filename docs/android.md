@@ -696,10 +696,15 @@ imagen (`image/…` y `content://`) pregunta «Analizar el archivo» o «Leer el
 21); y «Comprobar con EgtKorin» (`ui.check.ProcessTextActivity`, Plan 5c tarea 23) acepta solo `PROCESS_TEXT` de
 `text/plain`: lee `EXTRA_PROCESS_TEXT` como `CharSequence` no fiable y se queda con su texto plano (los enlaces
 escondidos en sus *spans* no cuentan), ignora `EXTRA_PROCESS_TEXT_READONLY` (siempre solo lectura) y **nunca** llama
-a `setResult`. Las dos enseñan ellas mismas el resultado de una sola vez, no reenvían el intent ni abren nada, no
-tienen «Escanear QR» (ninguna entrada del sistema abre la cámara ni pide `CAMERA`, enmienda 71), no toman permisos
-persistentes y no cambian ajustes, listas, resultados ni el estado de la protección; las dos están fuera de Recientes y
-de la tarea de la app (`taskAffinity=""`). La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+a `setResult`. Las dos enseñan ellas mismas el resultado de una sola vez y no reenvían el intent ni abren nada por sí
+mismas. Su pantalla es la del comprobador, con «Escanear QR» si hay cámara: `CAMERA` se comprueba y se pide solo al
+tocar el botón, y nada arranca la captura ni pide el permiso sin ese toque (ni el intent compartido ni el texto
+seleccionado). No toman permisos persistentes y no cambian ajustes, listas, resultados ni el estado de la protección.
+Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre dentro de la tarea de la app que llama (el
+texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
+no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
+`setRecentsScreenshotEnabled(false)`: el sistema no hace captura de la pantalla para Recientes, así que la miniatura no
+enseña ni guarda en disco el texto comprobado ni el veredicto. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,

@@ -24,6 +24,7 @@ import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.check.CheckEntry
 import io.github.egt17baa.egtkorin.ui.check.CheckEntryRoute
 import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
+import io.github.egt17baa.egtkorin.ui.check.keepOutOfRecentsThumbnail
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,13 +145,15 @@ internal class ShareModeViewModel : ViewModel() {
  * `SEND` and `SEND_MULTIPLE` of any type, nothing else. It treats the intent as hostile ([ShareIntake]):
  * - files: it analyses at most [MAX_SHARED] `content://` files it was granted to read (not this app's own
  *   providers), read-only, and shows the result itself;
- * - a text: the link checker, without the camera (`CheckEntryRoute`); one over 65 536 bytes is refused, never cut;
+ * - a text: the link checker (`CheckEntryRoute`); one over 65 536 bytes is refused, never cut;
  * - one image: it asks «Analizar el archivo» (as files) or «Leer el QR» (the image's QR in `:analyzer`, Task 21);
- *   never the camera.
+ *   the image is never a reason to open the camera.
+ * The checker's «Escanear QR» asks for `CAMERA` and starts the camera only on its own tap, never from the share.
  *
  * It never forwards the intent or starts anything, never takes a persistable permission (the temporary grant ends
  * with this screen), and changes no setting, list, result or protection state: nothing is stored, and a move to the
- * quarantine happens only on a tap here.
+ * quarantine happens only on a tap here. The share sheet starts it in the sharing app's task, where
+ * `excludeFromRecents` does nothing: `keepOutOfRecentsThumbnail` keeps the screen out of that task's thumbnail.
  */
 class ShareActivity : ComponentActivity() {
     private val model by viewModels<PickedResultViewModel> {
@@ -161,9 +164,11 @@ class ShareActivity : ComponentActivity() {
     }
     private val check by viewModels<CheckViewModel> { CheckEntry.factory(application) }
     private val share by viewModels<ShareModeViewModel>()
+    private val liveScan = CheckEntry.liveScan()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        keepOutOfRecentsThumbnail()
         enableEdgeToEdge()
         // A recreated screen already read its share (the view models kept the results). One share per screen: the
         // launch mode is standard, so a later share opens another screen and this one never reads a second intent.
@@ -185,7 +190,7 @@ class ShareActivity : ComponentActivity() {
                     }
 
                     ShareMode.Check -> {
-                        CheckEntryRoute(check, ::finish)
+                        CheckEntryRoute(check, liveScan, ::finish)
                     }
 
                     is ShareMode.AskImage -> {

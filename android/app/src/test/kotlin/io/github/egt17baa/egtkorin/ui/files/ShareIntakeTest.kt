@@ -106,6 +106,28 @@ class ShareIntakeTest {
     }
 
     @Test
+    fun hostile_characters_in_a_shared_text_reach_the_checker_whole() {
+        // Review of Task 23, M2: controls, bidi overrides and isolates, lone surrogates. Never cleaned or cut here,
+        // never a crash: the engine sees the text as sent, and its answer (a result or a refusal) is what is shown.
+        for ((text, answer) in HOSTILE_TEXTS.zip(listOf(DONE, REFUSED, DONE, REFUSED))) {
+            fakes.calls.clear()
+            fakes.textResult = answer
+            assertEquals(SharedInput.Text(text), ShareIntake.read(sendText(text)))
+
+            val vm = checked(share(sendText(text)))
+
+            assertEquals(listOf("text:$text"), fakes.calls)
+            assertEquals("the input holds the text as sent", text, vm.state.value.text)
+            val view = vm.state.value.view
+            if (answer == REFUSED) {
+                assertEquals(CheckView.Refused(Refusal.FAILED), view)
+            } else {
+                assertTrue("$view", view is CheckView.Result)
+            }
+        }
+    }
+
+    @Test
     fun single_image_share_asks() {
         assertEquals(SharedInput.Image(image), ShareIntake.read(sendStream("image/png", image)))
         // The stream wins over a text beside it; the type is the sender's, compared as Android normalises it.
@@ -238,7 +260,17 @@ class ShareIntakeTest {
         } while (System.currentTimeMillis() < deadline)
     }
 
-    private companion object {
+    internal companion object {
+        /** Texts with controls, bidi characters and lone surrogates (review of Task 23, M2). */
+        val HOSTILE_TEXTS =
+            listOf(
+                "\u202Ehttps://ejemplo.test\u0000\uD800",
+                "mira \u2066https://ejemplo.test/a\u2069 \u0007\u001B[31m\u007F",
+                "\uDC00https://ejemplo.test/\u200F\u202Dabc\u202C\uD83D",
+                "\u0000",
+            )
+        private val DONE = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
+        private val REFUSED = CheckResult.Refused(Refusal.FAILED)
         const val HUGE_BYTES = 200 * 1024
         const val UNDER_LIMIT_CHARS = 40_000 // 80 000 bytes of UTF-8
         const val FITTING_REPEATS = 2_000 // 46 000 bytes

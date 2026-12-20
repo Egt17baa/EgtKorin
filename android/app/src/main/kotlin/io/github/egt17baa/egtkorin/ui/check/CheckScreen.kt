@@ -470,17 +470,17 @@ fun CheckRoute(
 
 /**
  * The check screen of the system entries (Plan 5c Task 23: «Compartir» with a text or an image, «Comprobar con
- * EgtKorin»): the same screen without «Escanear QR», so no entry from another app can open the camera or ask for
- * `CAMERA` (amendment 71, §87.2.3); the live scan starts only from the app's own screen ([CheckRoute]).
+ * EgtKorin»): the same screen and the same rules as the app's own ([CheckRoute]). «Escanear QR» is there on a phone
+ * with a camera, and `CAMERA` is checked and asked for only in its tap (spec §2.1, §13.5.3: the live scan is started
+ * only by the tap on the screen's button, never by the shared intent or the selection itself). Nothing here starts the
+ * capture or asks for the permission without that tap.
  */
 @Composable
 fun CheckEntryRoute(
     vm: CheckViewModel,
+    liveScan: LiveQrScan,
     back: () -> Unit,
-) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    CheckRouteContent(vm, state, back, onScan = null)
-}
+) = CheckRoute(vm, liveScan, back)
 
 /** The screen with the clipboard (read only on «Pegar») and the photo picker, and [onScan] if there is one. */
 @Composable

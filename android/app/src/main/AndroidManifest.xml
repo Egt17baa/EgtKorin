@@ -87,9 +87,11 @@
         <!-- «Compartir con EgtKorin» (Plan 5b §5.8, Task 24; Plan 5c Task 23, the only share target): exported, reviewed
              in android/expected-exported.txt. SEND and SEND_MULTIPLE of any type and nothing else; it reads only
              content:// streams it was granted, at most 20, read-only, or one shared text (the link checker), and asks
-             about one image («Analizar el archivo» or «Leer el QR», never the camera). It shows the one-off result
-             itself, never forwards the intent and changes nothing (docs/android.md, "Seguridad"). Out of the recents
-             and of this app's task. -->
+             about one image («Analizar el archivo» or «Leer el QR»). The checker's «Escanear QR» asks for CAMERA only on
+             its own tap; the share never starts the camera. It shows the one-off result itself, never forwards the
+             intent and changes nothing (docs/android.md, "Seguridad"). The share sheet starts it in the sharing app's
+             task, where excludeFromRecents does nothing: no recents snapshot is taken of it
+             (setRecentsScreenshotEnabled(false)). -->
         <activity
             android:name=".ui.files.ShareActivity"
             android:excludeFromRecents="true"
@@ -110,8 +112,10 @@
 
         <!-- «Comprobar con EgtKorin» in a text selection's menu (Plan 5c Task 23): exported, reviewed in
              android/expected-exported.txt. PROCESS_TEXT of text/plain and nothing else; it checks the selected text
-             read-only (never a setResult), shows the result itself, never forwards the intent, never opens the camera
-             and changes nothing (docs/android.md, "Seguridad"). Out of the recents and of this app's task. -->
+             read-only (never a setResult), shows the result itself, never forwards the intent, never starts the camera
+             (only a tap on «Escanear QR» does) and changes nothing (docs/android.md, "Seguridad"). Started for a
+             result, it runs in the caller's task, where excludeFromRecents does nothing: no recents snapshot is taken
+             of it (setRecentsScreenshotEnabled(false)). -->
         <activity
             android:name=".ui.check.ProcessTextActivity"
             android:excludeFromRecents="true"
