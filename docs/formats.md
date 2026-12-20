@@ -1195,9 +1195,11 @@ fuente de `phishing` o `malware`, el día en que cambió su origen por última v
 GitHub o Codeberg para la ruta del fichero (`raw.githubusercontent.com`, `github.com/…/archive/refs/heads/…`,
 `codeberg.org/…/raw/branch/…`; la clave de GitHub solo va a `api.github.com` y nunca se imprime) y, en otro host,
 de la cabecera `Last-Modified`. Si la consulta falla, vale la fecha que anotó la publicación anterior
-(`source-counts.json`); sin ella, la descarga sale con 1 y no se compila nada. Solo una fuente cuyo host no tiene
+(`source-counts.json`); sin ella, la descarga sale con 1 y no se compila nada. Una fecha posterior a hoy más un
+día (`FUTURE_MARGIN_DAYS`, por las zonas horarias) no se cree: cuenta como consulta fallida, y una fecha futura en
+el `source-counts.json` anterior se descarta. Solo una fuente cuyo host no tiene
 API y cuya respuesta no trae `Last-Modified` es `"no_date"`. Se **retiene** (`holds()`) una fuente sin cambios en
-origen durante más de 180 días (`STALE_SOURCE_DAYS`) y una `"no_date"`; hasta que la Tarea FP-3 pase las
+origen durante más de 180 días (`STALE_SOURCE_DAYS`) o fechada en el futuro (`stale`), y una `"no_date"`; hasta que la Tarea FP-3 pase las
 retenciones a `korin lists build --hold`, una fuente retenida hace salir la descarga con 1 (no se compila nada).
 `lists.yml` copia el fichero a `<out>/upstream.json` y `scripts/publish_lists.py` lo publica como
 `source-counts.json` (`{"version":1,"sources":{"<id>":{"upstream_changed_at":…}}}`), que la ejecución siguiente

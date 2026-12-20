@@ -641,10 +641,10 @@ class UpstreamDates(unittest.TestCase):
         gh = danger(url="https://raw.githubusercontent.com/o/r/main/list.txt")
         body = json.dumps([{"commit": {"committer": {"date": "2026-12-01T23:30:00-02:00"}}}]).encode()
         fetch = self.answering({fs._commits_api(gh["url"]): ({}, body)})
-        self.assertEqual(fs.upstream_changed_at(gh, fetch, {}), datetime.date(2026, 12, 2))
+        self.assertEqual(fs.upstream_changed_at(gh, fetch, {}, self.TODAY), datetime.date(2026, 12, 2))
         plain = danger()
         fetch = self.answering({plain["url"]: ({"Last-Modified": "Sun, 20 Dec 2026 14:50:07 GMT"}, b"")})
-        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}), datetime.date(2026, 12, 20))
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}, self.TODAY), datetime.date(2026, 12, 20))
         self.assertEqual(fetch.calls, [(plain["url"], True)])
 
     def test_stale_source_is_held(self):
@@ -658,23 +658,23 @@ class UpstreamDates(unittest.TestCase):
         import datetime
         plain = danger()
         fetch = self.answering({plain["url"]: OSError("timeout")})
-        self.assertEqual(fs.upstream_changed_at(plain, fetch, {"p": datetime.date(2026, 12, 1)}),
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {"p": datetime.date(2026, 12, 1)}, self.TODAY),
                          datetime.date(2026, 12, 1))
         gh = danger(url="https://raw.githubusercontent.com/o/r/main/list.txt")
         fetch = self.answering({fs._commits_api(gh["url"]): ({}, b"<html>rate limited</html>")})
-        self.assertEqual(fs.upstream_changed_at(gh, fetch, {"p": datetime.date(2026, 11, 2)}),
+        self.assertEqual(fs.upstream_changed_at(gh, fetch, {"p": datetime.date(2026, 11, 2)}, self.TODAY),
                          datetime.date(2026, 11, 2))
         with tempfile.TemporaryDirectory() as d:
             counts = Path(d) / "source-counts.json"
             counts.write_text(json.dumps({"version": 1, "sources": {"p": {"upstream_changed_at": "2026-12-01"},
                                                                      "q": {"upstream_changed_at": "no_date"}}}))
-            self.assertEqual(fs.read_previous_counts(counts), {"p": datetime.date(2026, 12, 1)})
-            self.assertEqual(fs.read_previous_counts(Path(d) / "absent.json"), {})
+            self.assertEqual(fs.read_previous_counts(counts, self.TODAY), {"p": datetime.date(2026, 12, 1)})
+            self.assertEqual(fs.read_previous_counts(Path(d) / "absent.json", self.TODAY), {})
 
     def test_failed_date_lookup_without_previous_date_fails_the_build(self):
         plain = danger()
         fetch = self.answering({plain["url"]: OSError("timeout")})
-        self.assertIsNone(fs.upstream_changed_at(plain, fetch, {}))
+        self.assertIsNone(fs.upstream_changed_at(plain, fetch, {}, self.TODAY))
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "sources.json"
             src.write_text(json.dumps({"version": 1, "sources": [plain]}))
@@ -685,7 +685,7 @@ class UpstreamDates(unittest.TestCase):
     def test_source_without_any_date_is_held(self):
         plain = danger()
         fetch = self.answering({plain["url"]: ({"Content-Type": "text/plain"}, b"")})
-        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}), "no_date")
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}, self.TODAY), "no_date")
         self.assertEqual(fs.holds([plain], {"p": "no_date"}, self.TODAY), {"p": "no_date"})
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "sources.json"
@@ -695,6 +695,38 @@ class UpstreamDates(unittest.TestCase):
                 fs.write_upstream(src, out, None, fetch, self.TODAY)
             self.assertIn("held: p no_date", str(cm.exception))
             self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"}})
+
+    def test_future_upstream_date_is_not_trusted(self):
+        """Review of FP-2, I-1: a date after today plus one day (a wrong server clock, an invented committer date,
+        or a previous release that recorded one) never counts: it is a failed lookup, the previous release's
+        date holds, without one the build fails; a future previous date is dropped; holds() holds a future date."""
+        import datetime
+        plain = danger()
+        tomorrow, later = "Mon, 21 Dec 2026 10:00:00 GMT", "Tue, 22 Dec 2026 00:00:00 GMT"
+        fetch = self.answering({plain["url"]: ({"Last-Modified": tomorrow}, b"")})
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}, self.TODAY), datetime.date(2026, 12, 21))
+        fetch = self.answering({plain["url"]: ({"Last-Modified": later}, b"")})
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {"p": datetime.date(2026, 12, 1)}, self.TODAY),
+                         datetime.date(2026, 12, 1))
+        self.assertIsNone(fs.upstream_changed_at(plain, fetch, {}, self.TODAY))
+        self.assertIsNone(fs.upstream_changed_at(plain, fetch, {"p": datetime.date(2027, 6, 1)}, self.TODAY))
+        gh = danger(url="https://raw.githubusercontent.com/o/r/main/list.txt")
+        body = json.dumps([{"commit": {"committer": {"date": "2099-01-01T00:00:00Z"}}}]).encode()
+        fetch = self.answering({fs._commits_api(gh["url"]): ({}, body)})
+        self.assertIsNone(fs.upstream_changed_at(gh, fetch, {}, self.TODAY))
+        self.assertEqual(fs.holds([plain], {"p": datetime.date(2026, 12, 22)}, self.TODAY), {"p": "stale"})
+        self.assertEqual(fs.holds([plain], {"p": datetime.date(2026, 12, 21)}, self.TODAY), {})
+        with tempfile.TemporaryDirectory() as d:
+            counts = Path(d) / "source-counts.json"
+            counts.write_text(json.dumps({"version": 1, "sources": {"p": {"upstream_changed_at": "2099-01-01"},
+                                                                     "q": {"upstream_changed_at": "2026-12-21"}}}))
+            self.assertEqual(fs.read_previous_counts(counts, self.TODAY), {"q": datetime.date(2026, 12, 21)})
+            src = Path(d) / "sources.json"
+            src.write_text(json.dumps({"version": 1, "sources": [plain]}))
+            fetch = self.answering({plain["url"]: ({"Last-Modified": later}, b"")})
+            with self.assertRaises(fs.FetchError) as cm:
+                fs.write_upstream(src, Path(d) / "upstream.json", counts, fetch, self.TODAY)
+            self.assertIn("nothing is built", str(cm.exception))
 
     def test_write_upstream_dates_danger_sources_only(self):
         plain = danger()

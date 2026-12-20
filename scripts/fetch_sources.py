@@ -10,7 +10,8 @@ this run is removed. Standard library only. Never prints URLs, queries or secret
 With --upstream-out (plan 5c Task FP-2; decisions-7 §64.6, §65.4) it also writes, for every danger source
 (phishing, malware), the date its upstream last changed: the GitHub or Codeberg commits API for the file's path,
 else the Last-Modified header; when that lookup fails, the date --previous-counts (the previous release's
-source-counts.json) recorded; with neither, exit 1 (nothing is built). A source with no API and no Last-Modified
+source-counts.json) recorded; with neither, exit 1 (nothing is built). A date after today plus
+FUTURE_MARGIN_DAYS is never trusted (a failed lookup; dropped from --previous-counts). A source with no API and no Last-Modified
 is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days, or "no_date", is held (holds()); until
 Task FP-3 passes holds to `korin lists build --hold`, a held source makes this run exit 1.
 """
@@ -67,6 +68,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # A danger source whose upstream has not changed for more than this many days is held (decisions-7 §64.6).
 STALE_SOURCE_DAYS = 180
+FUTURE_MARGIN_DAYS = 1
 GITHUB_API = "https://api.github.com"
 CODEBERG_API = "https://codeberg.org/api/v1"
 
@@ -289,12 +291,19 @@ def _commit_date(body):
         return None
 
 
-def upstream_changed_at(entry, fetch, previous):
+def _future(day, today):
+    """True for a date after `today` plus FUTURE_MARGIN_DAYS (time zones): a server clock or a committer date
+    can say anything, and a future date would never become stale (review of FP-2, I-1)."""
+    return (day - today).days > FUTURE_MARGIN_DAYS
+
+
+def upstream_changed_at(entry, fetch, previous, today):
     """The day the upstream of `entry` last changed (decisions-7 §64.6 and §65.4, decision (d) as changed):
     the commits API for a GitHub or Codeberg file, else the Last-Modified header of the URL. `fetch(url, head)`
     returns (headers, body) or raises. When the lookup fails, the date `previous` (id -> date, from the previous
     release's source-counts.json) holds for this id, and None without one: the build then fails, nothing is
-    published. "no_date" only for a source whose host has no commits API and whose answer has no Last-Modified."""
+    published. A date after `today` (plus FUTURE_MARGIN_DAYS) is not trusted: it counts as a failed lookup.
+    "no_date" only for a source whose host has no commits API and whose answer has no Last-Modified."""
     sid, url = entry["id"], entry["url"]
     api = _commits_api(url)
     try:
@@ -308,14 +317,15 @@ def upstream_changed_at(entry, fetch, previous):
             day = parsed.astimezone(datetime.timezone.utc).date() if parsed.tzinfo else None
     except Exception:  # any failed lookup: the previous release's date, or the build fails
         day = None
-    if day is not None:
+    if day is not None and not _future(day, today):
         return day
-    return previous.get(sid)
+    day = previous.get(sid)
+    return None if day is None or _future(day, today) else day
 
 
 def holds(sources, fetched, today):
     """id -> "stale" | "no_date" for every danger source held today: unchanged upstream for more than
-    STALE_SOURCE_DAYS days, or without any possible date (decisions-7 §64.6; §65.4). `fetched`: id -> date or
+    STALE_SOURCE_DAYS days or dated in the future ("stale"), or without any possible date (decisions-7 §64.6; §65.4). `fetched`: id -> date or
     "no_date" (upstream_changed_at, never None: a source without a date fails the build first). Consumed by Task
     FP-3's `korin lists build --hold`."""
     out = {}
@@ -326,20 +336,21 @@ def holds(sources, fetched, today):
         day = fetched.get(sid)
         if day == "no_date":
             out[sid] = "no_date"
-        elif day is None or (today - day).days > STALE_SOURCE_DAYS:
+        elif day is None or _future(day, today) or (today - day).days > STALE_SOURCE_DAYS:
             out[sid] = "stale"
     return out
 
 
-def read_previous_counts(path):
+def read_previous_counts(path, today):
     """id -> date from the previous release's source-counts.json ({"version": 1, "sources": {id:
-    {"upstream_changed_at": "YYYY-MM-DD" | "no_date"}}}); an absent, unreadable or malformed file gives none."""
+    {"upstream_changed_at": "YYYY-MM-DD" | "no_date"}}}); an absent, unreadable or malformed file gives none, and
+    a date after `today` (plus FUTURE_MARGIN_DAYS) is dropped."""
     try:
         doc = strict_json.loads(Path(path).read_bytes())
         out = {}
         for sid, row in doc["sources"].items():
             day = _date(row.get("upstream_changed_at")) if isinstance(row, dict) else None
-            if day is not None:
+            if day is not None and not _future(day, today):
                 out[sid] = day
         return out
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -363,12 +374,12 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today):
     "no_date"}}). FetchError when a source has no date at all, or when a source is held (until Task FP-3 passes
     holds to `korin lists build --hold`, nothing is built with a held source)."""
     entries = load_entries(sources_path)
-    previous = read_previous_counts(previous_path) if previous_path else {}
+    previous = read_previous_counts(previous_path, today) if previous_path else {}
     fetched = {}
     for entry in entries:
         if entry["kind"] not in DANGER_KINDS:
             continue
-        day = upstream_changed_at(entry, fetch, previous)
+        day = upstream_changed_at(entry, fetch, previous, today)
         if day is None:
             raise FetchError("source %s: its upstream date cannot be read today and the previous release recorded "
                              "none; nothing is built" % entry["id"])
