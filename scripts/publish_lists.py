@@ -58,8 +58,13 @@ TIMEOUT = 120
 ATTEMPTS = 3
 USER_AGENT = "EgtKorin-lists"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-# <kind>-<16 hex>.kfl|.khs (docs/formats.md); also the only names step 4 may delete.
-FILE_RE = re.compile(r"^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\.(kfl|khs)$")
+# The list kinds of the signed manifest this version knows (docs/formats.md): the blocking ones and, since Plan 5c
+# Task 11, the caution kinds of the link checker (shorteners, hosting, psl). A manifest entry of any other kind is
+# ignored whole (director §99.4).
+LIST_KINDS = ("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
+# <kind>-<16 hex>.kfl|.khs|.kps (docs/formats.md); also the only names step 4 may delete. Which extension goes with
+# which kind is korin's to check (`korin manifest check`).
+FILE_RE = re.compile(r"^(%s)-[0-9a-f]{16}\.(kfl|khs|kps)$" % "|".join(LIST_KINDS))
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 # The source asset of a copyleft list (Plan 5c Task 13): its kind and the 16 hex of its list file, so it goes when that
 # list file goes (step 4). Also the only source names step 4 may delete.

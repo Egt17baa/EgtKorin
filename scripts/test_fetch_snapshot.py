@@ -461,6 +461,56 @@ class ListLicencesTests(Base):
         self.assertEqual(list(self.legal.iterdir()), [])
 
 
+class CautionKindsTests(Base):
+    """Plan 5c Task 11: a snapshot with the caution kinds of the link checker (shorteners, hosting, psl) verifies with
+    korin and is written whole; an entry of a kind this version does not know is neither fetched nor written
+    (director §99.4: ignored whole; the app ignores it too)."""
+
+    CAUTION = {"ads-aaaaaaaaaaaaaaaa.kfl": b"ads list\n", "shorteners-bbbbbbbbbbbbbbbb.kfl": b"shorteners list\n",
+               "hosting-cccccccccccccccc.kfl": b"hosting list\n", "psl-dddddddddddddddd.kps": b"KPS1\ncom\n"}
+    LICENCES = {"shorteners": ["Unlicense", "Apache-2.0"], "hosting": ["Unlicense", "Apache-2.0"], "psl": ["MPL-2.0"]}
+
+    def setUp(self):
+        super().setUp()
+        self.rel = self.root / "rel"
+        self.legal = self.root / "legal"
+
+    def test_snapshot_with_caution_kinds_verifies(self):
+        bundle_name, bundle = "source-psl-dddddddddddddddd.tar.gz", b"\x1f\x8b fabricated psl source asset"
+        make_kinds_release(self.rel, self.CAUTION, kind_licences=self.LICENCES)
+        rows = fsn.publish_lists.list_rows(json.loads((self.rel / "manifest.json").read_text()))
+        self.assertEqual([r[0] for r in rows], ["ads", "shorteners", "hosting", "psl"])
+        self.assertEqual([r[3] for r in rows], [None, None, None, bundle_name])
+        (self.rel / "list-licences.json").write_bytes(fsn.publish_lists.list_licences_json(rows, {bundle_name: bundle}))
+        (self.rel / bundle_name).write_bytes(bundle)
+        code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *self.CAUTION]))
+        for name, data in self.CAUTION.items():
+            self.assertEqual((self.out / name).read_bytes(), data)
+        self.assertEqual(sorted(p.name for p in self.legal.iterdir()), sorted(["list-licences.json", bundle_name]))
+
+    def test_unknown_kind_entry_is_neither_fetched_nor_written(self):
+        self.rel.mkdir()
+        data = b"ads list\n"
+        (self.rel / "ads-aaaaaaaaaaaaaaaa.kfl").write_bytes(data)
+        entries = [
+            {"id": "ads", "kind": "ads", "file": "ads-aaaaaaaaaaaaaaaa.kfl", "sha256": hashlib.sha256(data).hexdigest(),
+             "size": len(data), "sources": [{"name": "T", "url": "https://example.org/a", "license": "MIT"}]},
+            # Absent from the release, and with fields no known entry has: it is not even looked for.
+            {"id": "ads", "kind": "future", "file": "future-eeeeeeeeeeeeeeee.bin", "sha256": "0" * 64, "size": 5,
+             "mirrors": ["https://example.org/f"]},
+            {"kind": "later"},
+        ]
+        (self.rel / "manifest.json").write_text(json.dumps({"format": 1, "generated_at": "2026-12-04T00:00:00Z",
+                                                            "lists": entries}, indent=2) + "\n")
+        sign(self.rel / "manifest.json", self.rel / "manifest.sig")
+        code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), ["ads-aaaaaaaaaaaaaaaa.kfl", "manifest.json", "manifest.sig"])
+        self.assertEqual(list(self.legal.iterdir()), [])
+
+
 class LockTests(Base):
     """CRY-004: the bundled snapshot is pinned by android/lists-snapshot.lock."""
 

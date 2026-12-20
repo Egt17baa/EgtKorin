@@ -1339,6 +1339,30 @@ class ReleaseStateTests(unittest.TestCase):
         self.assertEqual(st(["phishing-3333333333333333.kfl", "NOTICE.txt"]), "incomplete")
 
 
+class CautionKindsTests(unittest.TestCase):
+    """Plan 5c Task 11: the three caution kinds of the link checker are list files the publisher handles (and step 4
+    may delete), with korin's extensions: .kfl for shorteners and hosting, .kps for psl."""
+
+    def test_file_re_accepts_caution_kinds(self):
+        for name in ("shorteners-0123456789abcdef.kfl", "hosting-0123456789abcdef.kfl", "psl-0123456789abcdef.kps",
+                     "ads-0123456789abcdef.kfl", "hashes-0123456789abcdef.khs"):
+            self.assertTrue(pl.FILE_RE.match(name), name)
+        for name in ("future-0123456789abcdef.kfl", "psl-0123456789abcdef.dat", "shorteners-0123456789ABCDEF.kfl",
+                     "hosting-0123456789abcde.kfl", "psl-0123456789abcdef.kps.tmp", "x/psl-0123456789abcdef.kps",
+                     "source-psl-0123456789abcdef.tar.gz"):
+            self.assertFalse(pl.FILE_RE.match(name), name)
+
+    def test_publish_dir_with_caution_kinds_is_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "shorteners-bbbbbbbbbbbbbbbb.kfl": b"BB",
+                     "hosting-cccccccccccccccc.kfl": b"C"}
+            d = make_dir(tmp, files)
+            manifest, _, loaded, _ = pl.load_local(d)
+            self.assertEqual(sorted(loaded), sorted(files))
+            self.assertEqual(pl._manifest_files(json.loads(manifest)), set(files))
+            self.assertEqual(pl.release_state(["shorteners-bbbbbbbbbbbbbbbb.kfl"]), "incomplete")
+
+
 class Server:
     """Minimal GitHub stand-in. Records (method, path, content-type); reflects auth in errors."""
 

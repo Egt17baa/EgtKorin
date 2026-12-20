@@ -236,6 +236,17 @@ def _load(manifest_path):
         raise SnapshotError("manifest.json: unreadable structure")
     if not isinstance(doc, dict):
         raise SnapshotError("manifest.json: unreadable structure")
+    return _known_kinds(doc)
+
+
+def _known_kinds(doc):
+    """`doc` without the list entries of a kind this version does not know: korin verified the manifest and ignores
+    them whole (director §99.4), so nothing of them is fetched, written or matched against list-licences.json. An
+    entry that is not an object with a string kind stays, for _entries to refuse."""
+    lists = doc.get("lists")
+    if isinstance(lists, list):
+        doc = dict(doc, lists=[e for e in lists if not (isinstance(e, dict) and isinstance(e.get("kind"), str)
+                                                        and e["kind"] not in publish_lists.LIST_KINDS)])
     return doc
 
 

@@ -1267,9 +1267,10 @@ lecturas; sin token imprime el plan a partir de `--dir` con el estado previo vac
 se imprime ni aparece en los mensajes de error.
 
 Antes de tocar nada se valida `--dir`: `manifest.sig` de exactamente 64 bytes, y cada `file` del
-manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de `ads`, `trackers`,
-`phishing`, `malware`, `hashes`; hex en minúsculas; sin rutas), existir y coincidir en `size` y
-`sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
+manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs|.kps` (`kind` uno de `ads`, `trackers`,
+`phishing`, `malware`, `hashes` o, desde el Plan 5c, de los tipos de «Precaución» `shorteners`, `hosting`, `psl`; hex
+en minúsculas; sin rutas; qué extensión va con cada tipo lo comprueba `korin manifest check`), existir y coincidir en
+`size` y `sha256`; si no, error 1. También debe poder leerse el fichero `--notice` (por defecto `NOTICE` del
 repositorio) y no estar vacío. `build.out` (la salida de `korin lists build` con una primera línea
 `manifest-sha256 <hex>` del `manifest.json` de `--dir`, escrita por `scripts/plan_publish.py stamp`) es
 obligatorio y debe tener esa línea correcta y al menos una línea `source <id> entries=<n> skipped=<m>`
@@ -1326,6 +1327,15 @@ puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `
 si y solo si es copyleft. Sin el fichero, o con uno que no cumple esto, dice que no puede verificar la licencia de las
 listas y remite a la publicación de esa versión.
 
+**Un tipo nuevo solo se publica cuando la app lo acepta** (director §99.1). Un manifiesto nombra un tipo solo cuando
+el *commit* de la app que acepta los nombres de fichero de ese tipo está en `main`. Una app anterior ignora entera la
+entrada de un tipo que no conoce (§«Tipo desconocido»); este orden evita publicar un tipo que ninguna app instala ni
+comprueba. En la V1 el orden es: fusionar, publicar las listas con los tipos nuevos (`shorteners`, `hosting`,
+`psl`) y después compilar la release de la app que las incluye. `lists.yml` los compila con `--own
+shorteners=data/acortadores.txt --own hosting=data/alojamientos.txt --own-exact hosting=data/alojamientos-exactos.txt
+--caution-exclude data/no-precaucion.txt`. `scripts/fetch_snapshot.py` no descarga ni escribe nada de una entrada de
+tipo desconocido, ni la busca en `list-licences.json`.
+
 Orden obligatorio:
 
 1. Crear la release si no existe. Sus notas dicen que las listas derivan de fuentes de terceros, cada
@@ -1358,7 +1368,7 @@ Orden obligatorio:
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
-   `<kind>-<16 hex>.kfl|.khs` y las fuentes adjuntas `source-<kind>-<16 hex>.tar.gz` cuyo fichero de lista se
+   `<kind>-<16 hex>.kfl|.khs|.kps` y las fuentes adjuntas `source-<kind>-<16 hex>.tar.gz` cuyo fichero de lista se
    borra (la fuente adjunta sigue mientras su lista siga en la release); cualquier otro asset de la release
    (incluidos `NOTICE.txt`, `list-licences.json` y `build.out`) se deja intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
