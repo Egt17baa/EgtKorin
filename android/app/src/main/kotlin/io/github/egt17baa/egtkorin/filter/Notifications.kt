@@ -12,6 +12,8 @@ import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.listSourcesLine
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -218,8 +220,11 @@ class FilterNotifications internal constructor(
     context: Context,
     private val ledger: DangerLedger,
     private val activeDangerIds: (() -> List<Int>)?,
+    /** The installed lists, whose signed manifest names a block's sources (Task 23c); null: none installed. */
+    private val installedLists: () -> ActiveLists? = { null },
 ) : DangerNotifier {
-    constructor(context: Context) : this(context, ledgerFor(context), null)
+    constructor(context: Context, installedLists: () -> ActiveLists?) :
+        this(context, ledgerFor(context), null, installedLists)
 
     private val ctx = context.applicationContext
     private val manager = ctx.getSystemService(NotificationManager::class.java)
@@ -299,7 +304,7 @@ class FilterNotifications internal constructor(
         val blocked = DisplayText.label(appLabel)?.let { ctx.getString(R.string.danger_from_app, what, it) } ?: what
         // No «Permitir este dominio» (engine review I5): an exception covers ads and trackers only, so it would not
         // let this domain through; the alert says so instead of offering it.
-        val text = blocked + " " + ctx.getString(R.string.danger_not_allowable)
+        val text = lines(blocked, sourcesLine(category), ctx.getString(R.string.danger_not_allowable))
         // A flood of blocks must not use up Android's 50 notifications per app (general audit A-I6): at most
         // MAX_LIVE_DANGER live alerts in one group, the oldest cancelled first, under one silent summary. The count
         // is this process's own record (review andc I2), never only the system's list, which may lag.
@@ -325,7 +330,9 @@ class FilterNotifications internal constructor(
         domain: String?,
     ) {
         val reason = ctx.getString(R.string.danger_not_allowable)
-        val text = domain?.let { ctx.getString(R.string.danger_text, DisplayText.domain(it)) + " " + reason } ?: reason
+        // The old alert's category is not known here: the sources line can only give the date (Task 23c).
+        val blocked = domain?.let { ctx.getString(R.string.danger_text, DisplayText.domain(it)) }
+        val text = blocked?.let { lines(it, sourcesLine(null), reason) } ?: reason
         val builder =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(R.string.app_name))
@@ -333,6 +340,30 @@ class FilterNotifications internal constructor(
                 .setOnlyAlertOnce(true)
         manager?.notify(id, builder.build())
     }
+
+    /**
+     * The line right after `danger_text` (Plan 5c Task 23c; opinion 2026-12-20, §5 and C11): the sources the installed
+     * signed manifest gives for the list of [category]'s kind and the lists' date, or the date only. Null when no
+     * lists are installed, or when they cannot be read: the alert is posted all the same.
+     */
+    @Suppress("TooGenericExceptionCaught") // An unreadable manifest must never cost the alert itself.
+    private fun sourcesLine(category: FilterCategory?): String? {
+        val kind =
+            when (category) {
+                FilterCategory.PHISHING -> "phishing"
+                FilterCategory.MALWARE -> "malware"
+                else -> null
+            }
+        return try {
+            listSourcesLine(ctx.resources, installedLists(), kind)
+        } catch (e: Exception) {
+            safeLog("danger alert: list sources unreadable", e)
+            null
+        }
+    }
+
+    /** The alert's own lines, one per line; a missing one leaves no gap. */
+    private fun lines(vararg parts: String?): String = parts.filterNotNull().joinToString("\n")
 
     /** The live danger alerts (not the summary), oldest first; none when the list cannot be read. */
     @Suppress("TooGenericExceptionCaught") // An unreadable list only means nothing is cancelled now.

@@ -76,7 +76,7 @@ class EgtKorinVpnService :
 
     override fun onCreate() {
         super.onCreate()
-        notifications = FilterNotifications(this)
+        notifications = FilterNotifications(this) { graph.listsStore.active() }
         val cm = getSystemService(ConnectivityManager::class.java)
         monitor = PrivateDnsMonitor(cm)
         vpnNetwork =

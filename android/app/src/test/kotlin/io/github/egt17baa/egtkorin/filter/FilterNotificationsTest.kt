@@ -9,20 +9,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.foregroundServiceBehavior
+import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.ListFileNames
 import io.github.egt17baa.egtkorin.settings.FilterCategory
+import io.github.egt17baa.egtkorin.ui.Formats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** CRY-009 and CRY-014 on the real notification objects (Robolectric, API 35). */
 @RunWith(RobolectricTestRunner::class)
@@ -43,6 +50,75 @@ class FilterNotificationsTest {
 
     @Before
     fun channels() = notifications.createChannels()
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /**
+     * An installed generation whose signed manifest gives [names] as the sources of its `phishing` list (none: an
+     * entry without sources), beside an empty phishing file.
+     */
+    private fun installed(vararg names: String): ActiveLists {
+        val dir = tmp.newFolder()
+        val file = File(dir, PHISHING_FILE).apply { writeBytes(ByteArray(1)) }
+        val sources = names.joinToString(",") { """{"name":"$it","url":"https://example.org/","license":"MIT"}""" }
+        File(dir, ListFileNames.MANIFEST).writeText(
+            """{"format":1,"generated_at":"2026-12-20T00:00:00Z","lists":[{"id":"p","kind":"phishing",""" +
+                """"file":"$PHISHING_FILE","sha256":"${"0".repeat(HEX)}","size":1,"sources":[$sources]}]}""",
+        )
+        return ActiveLists(GENERATED_AT, mapOf("phishing" to file))
+    }
+
+    private fun bigText(alert: Notification) = alert.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+
+    /**
+     * Plan 5c Task 23c (opinion 2026-12-20, §5, C11): right after `danger_text` the block notice says the list's
+     * sources, from the installed signed manifest for the list's kind, and its date (`check_list_sources`).
+     */
+    @Test
+    fun block_notice_names_the_manifest_sources() {
+        val lists = installed("CERT Polska", "Example Feed")
+        val withSources = FilterNotifications(context, DangerLedger(), activeDangerIds = null) { lists }
+
+        withSources.danger("evil.example", FilterCategory.PHISHING, "Browser")
+
+        val lines = bigText(posted().single()).lines()
+        assertEquals(
+            listOf(
+                "Blocked because it is in one of EgtKorin's lists: evil.example (app: Browser)",
+                "List sources: CERT Polska and Example Feed · lists of ${Formats.date(GENERATED_AT)}",
+                context.getString(R.string.danger_not_allowable),
+            ),
+            lines,
+        )
+    }
+
+    /**
+     * Task 23c: with no readable source name for the list's kind (an entry without sources, a list of another kind,
+     * an old alert whose category is unknown), the line is the date only (`check_list_sources_date_only`).
+     */
+    @Test
+    fun block_notice_without_sources_gives_the_date_only() {
+        val none = installed()
+        val noNames = FilterNotifications(context, DangerLedger(), activeDangerIds = null) { none }
+        val dateOnly = "Lists of ${Formats.date(GENERATED_AT)}"
+
+        noNames.danger("evil.example", FilterCategory.PHISHING, null)
+        assertEquals(dateOnly, bigText(posted().single()).lines()[1])
+
+        manager.cancelAll()
+        val phishingOnly = installed("CERT Polska")
+        val otherKind = FilterNotifications(context, DangerLedger(), activeDangerIds = null) { phishingOnly }
+        otherKind.danger("bad.example", FilterCategory.MALWARE, null)
+        val malware = bigText(posted().single())
+        assertEquals(dateOnly, malware.lines()[1])
+        assertFalse(malware, malware.contains("CERT Polska"))
+
+        otherKind.notAllowable(0x1234, "old.example")
+        val old = bigText(checkNotNull(shadowOf(manager).getNotification(0x1234)))
+        val oldBlock = "Blocked because it is in one of EgtKorin's lists: old.example"
+        assertEquals(listOf(oldBlock, dateOnly), old.lines().take(2))
+    }
 
     @Test
     fun `the danger alert is private and its public version hides the domain and the app`() {
@@ -76,7 +152,10 @@ class FilterNotificationsTest {
                 .extras
                 .getCharSequence(Notification.EXTRA_BIG_TEXT)
                 .toString()
-        assertFalse(text, text.contains('\n') || text.contains('\u202E') || text.any { it.isISOControl() })
+        // Its own lines only (the block, then why it cannot be allowed): nothing the label or the domain brought.
+        assertTrue(text, text.lines().size <= 3)
+        assertFalse(text, text.lines().any { line -> line.contains('\u202E') || line.any { it.isISOControl() } })
+        assertTrue(text, text.lines().first().contains("x Falso positivo"))
         assertTrue(text, text.contains("x Falso positivo"))
         assertFalse(text, text.contains("y".repeat(40)))
         // Bounded: the cleaned label and domain, and the fixed sentence that it cannot be allowed from here.
@@ -300,5 +379,11 @@ class FilterNotificationsTest {
         assertTrue(alert.text(), alert.text().contains("evil.example"))
         assertTrue(alert.actions == null || alert.actions.isEmpty())
         assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+    }
+
+    private companion object {
+        const val PHISHING_FILE = "phishing-fedcba9876543210.kfl"
+        const val GENERATED_AT = 1_797_984_000L
+        const val HEX = 64
     }
 }

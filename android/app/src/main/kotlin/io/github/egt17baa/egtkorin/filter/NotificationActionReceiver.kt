@@ -31,7 +31,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 app.graph.filter.launch { commands ->
                     try {
                         val dismiss = handleAction(action, duration, domain, commands)
-                        val notifications = FilterNotifications(app)
+                        val notifications = FilterNotifications(app) { app.graph.listsStore.active() }
                         // An old danger alert's «Permitir» (re-review andc N3): it says why instead of vanishing.
                         if (action == ACTION_ALLOW) notifications.notAllowable(notificationId, domain)
                         if (dismiss) notifications.cancel(notificationId)

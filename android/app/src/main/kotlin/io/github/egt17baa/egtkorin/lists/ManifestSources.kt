@@ -4,6 +4,8 @@ package io.github.egt17baa.egtkorin.lists
 
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.Formats
 import java.io.File
 import java.io.IOException
 
@@ -72,6 +74,28 @@ fun knownMatchSentence(
     return res.getString(withSources, joinSourceNames(names, spanish))
 }
 
+/**
+ * The line that follows a «Peligro» or a block notice (Plan 5c Tasks 22 and 23c, opinion 2026-12-20 §5):
+ * `check_list_sources`, the [manifestSources] of the list [kind] joined ([joinSourceNames]) and the installed
+ * generation's date, or, with no readable name (or [kind] unknown), `check_list_sources_date_only`. Null when no
+ * generation is installed: there is no date to give. Reads a file: off the main thread.
+ */
+fun listSourcesLine(
+    res: Resources,
+    installed: ActiveLists?,
+    kind: String?,
+): String? {
+    if (installed == null) return null
+    val date = Formats.date(installed.generatedAtUnix)
+    val names = kind?.let { manifestSources(installed, it) }.orEmpty()
+    val spanish = res.getString(R.string.check_list_sources).contains(SPANISH_MARK, ignoreCase = true)
+    return if (names.isEmpty()) {
+        res.getString(R.string.check_list_sources_date_only, date)
+    } else {
+        res.getString(R.string.check_list_sources, joinSourceNames(names, spanish), date)
+    }
+}
+
 /** The source names of the one entry of [kind] whose file is [fileName]; empty unless every name is readable. */
 private fun sourcesOf(
     json: String,
@@ -90,5 +114,8 @@ private fun sourcesOf(
 
 private const val MAX_MANIFEST_BYTES = 1 shl 20
 
-/** Only the Spanish form of the two sentences says «fuentes de la lista» (values-es, lane L §4.11). */
+/**
+ * Only the Spanish forms say «fuentes de la lista» (values-es: the two sentences of lane L §4.11 and, capitalised,
+ * `check_list_sources`).
+ */
 private const val SPANISH_MARK = "fuentes de la lista"

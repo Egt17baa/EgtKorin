@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.ui.Formats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -119,6 +120,27 @@ class ManifestSourcesTest {
                 "(fuentes de la lista: ESET, Cisco Talos y Echap)",
             sentence(listOf("ESET", "Cisco Talos", "Echap")),
         )
+    }
+
+    /** Task 23c: the sources line joins the names of the list's kind with the language's «y», then the date. */
+    @Test
+    @Config(qualifiers = "es")
+    fun list_sources_line_joins_the_way_of_the_language() {
+        val installed =
+            generation(
+                manifest(entry("phishing", phishingFile, "CERT Polska", "Otra Fuente")),
+                mapOf("phishing" to phishingFile),
+            )
+        val date = Formats.date(GENERATED_AT)
+        val res = context.resources
+
+        assertEquals(
+            "Fuentes de la lista: CERT Polska y Otra Fuente · listas del $date",
+            listSourcesLine(res, installed, "phishing"),
+        )
+        assertEquals("Listas del $date", listSourcesLine(res, installed, "malware"))
+        assertEquals("Listas del $date", listSourcesLine(res, installed, null))
+        assertEquals(null, listSourcesLine(res, null, "phishing"))
     }
 
     @Test
