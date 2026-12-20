@@ -1414,8 +1414,12 @@ adjunta, Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):
   con fecha; §6(d): fuente en el mismo lugar.)
 - **MPL-2.0:** «This file is the Public Suffix List (https://publicsuffix.org/), Mozilla Foundation and
   contributors, licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Modified by EgtKorin
-  on AAAA-MM-DD (comments removed, converted to the EgtKorin format); its Source Code Form is attached to this
-  release.» (MPL-2.0 §3.2(a): informar de cómo obtener la forma fuente; §3.4: no se quitan los avisos.)
+  on AAAA-MM-DD: the comment lines of the list body (section notes and contributors' names and e-mail addresses)
+  were removed and the list was converted to the EgtKorin format; the licence notice at the top of the original file
+  is kept unchanged in this file. Its Source Code Form is attached to this release.» (MPL-2.0 §3.2(a): informar de
+  cómo obtener la forma fuente; §3.4: no se quitan ni se alteran los avisos de licencia. Se quitan solo los
+  comentarios del cuerpo de la lista, condición 4 de la ficha `publicsuffix-list`; la cabecera de licencia MPL-2.0 se
+  conserva.)
 - Si una lista solo tiene datos permisivos, sigue la frase de hoy (`CC_BY_SENTENCE` cuando hay una fuente
   CC-BY-4.0).
 
@@ -1610,7 +1614,8 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   separado (MPL §3.2), nunca fusionado con otra lista; (3) si se transforma (formato binario o recortado), el
   fichero transformado es «Modification» (MPL §1.10) y se publica también su forma fuente bajo MPL-2.0, con el mismo
   adjunto de `publish_lists.py`; (4) no se meten en la app ni se muestran los comentarios (nombres y correos): se
-  quitan al transformar; (5) prohibido obtener la PSL a través de un *crate* que la incruste sin un dictamen
+  quitan al transformar los comentarios del cuerpo de la lista, y se conserva sin cambios la cabecera de licencia
+  MPL-2.0 (MPL §3.4); (5) prohibido obtener la PSL a través de un *crate* que la incruste sin un dictamen
   nominativo.
 - **Uso:** no es lista de bloqueo: da el dominio registrable para el motor y para el control de falsos positivos.
   C0.2: no aplica.
@@ -1742,7 +1747,8 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
     (`check_notice_covers.py`) busca hoy la frase BSD-3 sin errata, y la tarea que active la fuente la adapta sin
     alterar el texto de ET.
 - **Veredicto:** **admitida con condiciones, solo el subconjunto (a)–(d)**. El fichero completo y
-  la extracción de tweedge: **dudosas — no usar**. Valor práctico bajo (unos 80 dominios).
+  la extracción de tweedge: *[no se usan: el fichero completo no cumple las condiciones (a)–(d) y la extracción de
+  tweedge no aplica (b) ni (c); antes, «dudosas — no usar»]*. Valor práctico bajo (unos 80 dominios).
 
 ### ublock-badware
 
@@ -1918,6 +1924,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Base, adservers)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-base-adservers-firstparty
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1927,6 +1934,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Base, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-mobile-adservers
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1936,6 +1944,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Mobile, adservers)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-spanish-adservers
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1945,6 +1954,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-spanish-adservers-firstparty
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1954,6 +1964,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-tracking-servers
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1963,6 +1974,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-tracking-servers-firstparty
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1972,6 +1984,7 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
 ### adguard-mobile-tracking
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.

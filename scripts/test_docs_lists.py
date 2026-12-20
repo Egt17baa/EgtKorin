@@ -255,15 +255,38 @@ class PendientesPlan5b(unittest.TestCase):
 
 
 # Director ruling §76 (2026-12-20): these opinions name third parties with a judgement and are never committed, whole
-# or redacted; their conclusions and conditions are in docs/legal/fuentes-de-datos.md §10.
+# or redacted; their conclusions and conditions are in docs/legal/fuentes-de-datos.md §10. They are matched by file
+# name and by the SHA-256 of the private originals (hard-coded here, so the test never needs .superpowers/).
 UNPUBLISHED_OPINION_PATTERNS = ("*c02-tres-fuentes*", "*c02-ronda2*", "*residuo-tranco*")
+UNPUBLISHED_OPINION_SHA256 = frozenset({
+    "386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74",  # dictamen-c02-tres-fuentes.md
+    "24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc",  # dictamen-c02-ronda2.md
+    "260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0",  # dictamen-residuo-tranco.md
+})
 
 
-def unpublished_opinions(root):
-    """Paths under `root` whose file name matches one of the unpublished opinions, sorted."""
+def tracked_files(root):
+    """Every file git tracks under `root`, as paths relative to it (AssertionError if git cannot list them)."""
+    import subprocess
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=False)
+    if out.returncode != 0:
+        raise AssertionError("git ls-files failed: %s" % out.stderr.decode("utf-8", "replace"))
+    return [Path(n) for n in out.stdout.decode("utf-8").split("\0") if n]
+
+
+def unpublished_opinions(root, paths):
+    """The `paths` (relative to `root`) that are an unpublished opinion by file name or by content hash, sorted."""
+    import fnmatch
+    import hashlib
     found = set()
-    for pattern in UNPUBLISHED_OPINION_PATTERNS:
-        found.update(p for p in root.rglob(pattern) if p.is_file())
+    for rel in paths:
+        if any(fnmatch.fnmatch(rel.name, pattern) for pattern in UNPUBLISHED_OPINION_PATTERNS):
+            found.add(rel)
+            continue
+        full = root / rel
+        if full.is_file() and not full.is_symlink():
+            if hashlib.sha256(full.read_bytes()).hexdigest() in UNPUBLISHED_OPINION_SHA256:
+                found.add(rel)
     return sorted(found)
 
 
@@ -283,18 +306,33 @@ def human_promises(item):
 
 class LegalRegister(unittest.TestCase):
     def test_unpublished_opinions_are_not_in_the_repository(self):
-        self.assertEqual([], unpublished_opinions(ROOT / "docs"))
+        paths = tracked_files(ROOT)
+        self.assertGreater(len(paths), 100)
+        self.assertEqual([], unpublished_opinions(ROOT, paths))
 
     def test_unpublished_opinions_self_test(self):
+        import hashlib
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "legal" / "dictamenes").mkdir(parents=True)
-            (root / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md").write_text("x")
-            self.assertEqual([], unpublished_opinions(root))
-            for name in ("2026-12-20-c02-tres-fuentes.md", "x-c02-ronda2-redactado.md", "dictamen-residuo-tranco.md"):
-                (root / "legal" / "dictamenes" / name).write_text("x")
-            self.assertEqual(3, len(unpublished_opinions(root)))
+            (root / "legal").mkdir()
+            names = [Path("legal/2026-12-20-c02-ronda3.md"), Path("legal/other.md")]
+            for n in names:
+                (root / n).write_text("x")
+            self.assertEqual([], unpublished_opinions(root, names))
+            bad = [Path("legal/2026-12-20-c02-tres-fuentes.md"), Path("a/x-c02-ronda2-redactado.md"),
+                   Path("dictamen-residuo-tranco.md")]
+            self.assertEqual(sorted(bad), unpublished_opinions(root, names + bad))  # by name, even if not on disk
+            # By content: a renamed copy whose bytes hash to a private original is found.
+            probe = b"probe"
+            saved = UNPUBLISHED_OPINION_SHA256
+            try:
+                globals()["UNPUBLISHED_OPINION_SHA256"] = frozenset({hashlib.sha256(probe).hexdigest()})
+                (root / "renamed.md").write_bytes(probe)
+                self.assertEqual([Path("renamed.md")], unpublished_opinions(root, names + [Path("renamed.md")]))
+            finally:
+                globals()["UNPUBLISHED_OPINION_SHA256"] = saved
+        self.assertEqual(3, len(UNPUBLISHED_OPINION_SHA256))
 
     def test_hash_section_promises_no_human_confirmation(self):
         item = wrong_app_item(legal_section("## 4. "))
