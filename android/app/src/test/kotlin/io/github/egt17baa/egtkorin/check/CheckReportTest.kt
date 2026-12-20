@@ -222,6 +222,18 @@ class CheckReportTest {
         val more = parse(report(more = 3))
         assertEquals(CheckLevel.UNCHECKED, more.level)
         assertTrue("too_many_items" in more.issues)
+        // Review I-1: «complete»:false naming no issue anywhere is not understood, and no link of it is «Sin
+        // coincidencias» either, nor complete.
+        val silent = parse(report(complete = false))
+        assertEquals(listOf(CheckReportParser.REPORT_UNREADABLE), silent.issues)
+        val twoLinks = parse(report(complete = false, items = listOf(item(), item(host = "y.test"))))
+        for (outcome in listOf(silent, twoLinks, more)) {
+            assertFalse(outcome.complete)
+            for (link in outcome.links) {
+                assertNotEquals(link.text, CheckHeading.NO_MATCH, outcome.headingOf(link))
+                assertFalse(link.text, outcome.isCompleteFor(link))
+            }
+        }
     }
 
     // --- §63.2: «Precaución» of an incomplete check is «No se pudo comprobar del todo» --------------------------

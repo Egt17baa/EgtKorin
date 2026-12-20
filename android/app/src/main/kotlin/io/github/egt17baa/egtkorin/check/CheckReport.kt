@@ -219,7 +219,11 @@ object CheckReportParser {
         return CheckOutcome(level, complete, global, raw.more, links, raw.qr, raw.notes)
     }
 
-    /** The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. */
+    /**
+     * The report's issues, the app's [missing] ones it lacks, `too_many_items` for `more`, and [LISTS_OLD]. A report
+     * that says `complete: false` and yet names no issue anywhere is not understood (review I-1): it gets
+     * [REPORT_UNREADABLE], so that no link of it is complete or «Sin coincidencias» either.
+     */
     private fun globalIssues(
         raw: CheckOutcome,
         age: ListsAgeState,
@@ -229,7 +233,9 @@ object CheckReportParser {
         val issues = raw.issues + missing.filter { it !in seen }
         val more = listOf("too_many_items").takeIf { raw.more > 0 }.orEmpty()
         val old = listOf(LISTS_OLD).takeIf { age != ListsAgeState.CURRENT }.orEmpty()
-        return (issues + more + old).distinct()
+        val global = (issues + more + old).distinct()
+        val silent = !raw.complete && global.isEmpty() && seen.isEmpty()
+        return if (silent) listOf(REPORT_UNREADABLE) else global
     }
 
     /** «Sin coincidencias» only for a complete check of at least one link; «Nada que comprobar» only with none. */
