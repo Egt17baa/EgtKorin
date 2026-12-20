@@ -30,10 +30,11 @@ ET; Wikidata) y `docs/legal/dictamenes/2026-12-11-ampliacion-de-fuentes.md` (las
 del 2026-12-11; condiciones C0 y §3.x). Reglas de datos: `docs/legal/fuentes-de-datos.md`. Invariante y lista
 adversarial: `.superpowers/director/arquitectura.md`. Deuda con casa en el 5c:
 `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md` (5C-01, 5C-02, CORE-P06, CORE-P08, CORE-P09, CORE-P28;
-CORE-P05 ya está cerrada). Riesgos: `.superpowers/director/registro-de-riesgos.md` (R-20 a R-24, R-127 a R-134). Nueva
+CORE-P05 ya está cerrada). Riesgos: `.superpowers/director/registro-de-riesgos.md` (R-20 a R-24, R-127 a R-137). Nueva
 C0.2 y veredicto de ScamSniffer, NetAPI y AdGuard: dictamen del abogado del 2026-12-20
-(`docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md`, Tarea 1). Quien ejecute una tarea lee también la sección de
-la spec y del dictamen que cita.
+(`docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md`, Tarea 1). Lista de popularidad (CrUX), reglas 1 a 7, canal
+de avisos y apps de monitorización: segundo dictamen del 2026-12-20 (`docs/legal/dictamenes/2026-12-20-c02-ronda2.md`,
+Tarea 1). Quien ejecute una tarea lee también la sección de la spec y del dictamen que cita.
 
 **Enmienda del 2026-12-20 (vinculante):** dictamen del director `decisions-7.md` §63 sobre este plan (1f375ae) y la
 respuesta del titular **O2** «Sí, retenerla» (una fuente cuya licencia no se puede comprobar durante 14 días seguidos
@@ -53,6 +54,24 @@ Resultado: ScamSniffer **fuera** de la V1; AdGuard **dentro** (las ocho seccione
 dictamen); NetAPI **fuera para siempre**, como fuente de amenazas y como lista de popularidad (su Top 1M); y un **control de
 falsos positivos** en el canal (Tareas FP-1 a FP-6, §64.6): **la precisión va antes que la cobertura** en toda lista
 de peligro. Las Notas al director dicen dónde quedó cada punto.
+
+**Enmienda 65 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §65 (segundo dictamen del abogado,
+apps de monitorización, canal de avisos totalmente automático, lectura de la enmienda 64) y §66 (medición FP-0,
+retirada de la lista `malware` publicada, fallo fuente por fuente, prevención). Decisiones del titular del 2026-12-20,
+literales:
+- «NetAPI fuera definitivamente»;
+- «Nada de IA entonces»;
+- «Ya tenemos en la V3 lo de la IA»;
+- «Retira ya la lista de malware publicada»;
+- «También quiero que no vuelva a pasar esto».
+
+Resultado: **sin IA** en el canal de avisos ni en ninguna parte del 5c (la IA sigue siendo solo la hipótesis de la
+V3); el canal de avisos es **totalmente automático** y **ningún aviso retira nada** (FP-5a a FP-5d); de las fuentes
+de peligro queda solo `cert-polska` (`confirmed`); `shadowwhisperer-malware`, `shadowwhisperer-scam`,
+`infinitytec-scams`, `durablenapkin-scam` y `nocoin` salen de la V1 y `echap-stalkerware-domains` sale de `malware`
+(Tarea FP-R); CrUX es la lista de popularidad propuesta (espera al titular, Q1); y la prevención del §66.3 (Tareas
+FP-2 a FP-4 y FP-6). `lists.yml` sigue **desactivado** hasta que el control esté en el mismo commit que lo reactive
+(elemento de la puerta de salida, FP-6). La retirada en `main` (§66.1) la lleva el coordinador fuera de este plan.
 
 ## Restricciones globales (Global Constraints)
 
@@ -140,14 +159,34 @@ de peligro. Las Notas al director dicen dónde quedó cada punto.
   lleva en `data/sources.json` su base de C0.2.b (`c02b_basis`) y su naturaleza (`confidence`); una sin ellas se
   rechaza (prueba, FP-2 y FP-6).
 - **Control de falsos positivos (§64.6; órdenes del titular del 2026-12-20):** vive **entero en la compilación del
-  canal** (`korin-cli` y `scripts/`): la app y su motor no cambian, el filtro y el comprobador leen las mismas listas
-  limpias y la instantánea del APK lo hereda. Reglas 1 a 7 en ese orden sobre **toda** fuente de peligro, antigua o
+  canal** (`korin-cli` y `scripts/`): la app y su motor no cambian (salvo el texto del aviso, FP-5a, y la categoría
+  sin lista, FP-7), el filtro y el comprobador leen las mismas listas limpias y la instantánea del APK lo hereda. Reglas
+  1 a 7 en ese orden sobre **toda** fuente de peligro, antigua o
   nueva; una entrada quitada **no da nada** (ni alarma ni «Precaución») y queda en el informe de la compilación; las
   comprobaciones son de **fallo cerrado** (la compilación falla, no se publica nada y siguen las listas anteriores);
   quitar cualquiera de las reglas pone una prueba en rojo. Llega a las listas publicadas solo cuando cambia `main`
   (PR de la V1); antes, manda R-132. **Grupo (c)** (todas las fuentes de `ads`, `trackers` y `shorteners`): fuera
   sufijos públicos y dominios genéricos de plataformas, fuera los dominios registrables en las secciones de solo
   subdominios, y alarma de crecimiento que retiene la fuente (FP-1, FP-3).
+- **Fuentes de peligro de la V1 (§66.2, enmienda 65):** `cert-polska` (`phishing`, `confirmed`) es la única que se
+  queda. **Fuera de la V1:** `shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`,
+  `durablenapkin-scam` y `nocoin` (unos 41 000 nombres; Q2 del titular puede cambiarlo, y entonces vuelve como otra
+  enmienda). `echap-stalkerware-domains` **sale de `malware`** y de toda lista hasta que exista el tipo neutro «App de
+  vigilancia del móvil» (Plan (ii), Q3); una fuente de apps de monitorización nunca va a un tipo de peligro (Tarea
+  FP-R). `malware` queda en la V1 casi vacío (uBlock revisado, unas 50 reglas, si entra: Tarea 16) y **una categoría
+  sin lista nunca se muestra como protegida** (Tarea FP-7). Ninguna fuente de peligro nueva se activa hasta que la
+  regla 5 tenga entrada (CrUX, Q1).
+- **Sin IA (titular, 2026-12-20: «Nada de IA entonces»; «Ya tenemos en la V3 lo de la IA»):** ninguna tarea del 5c
+  usa un modelo de IA, una clave de un servicio de IA ni un modelo local; el canal de avisos son reglas fijas.
+- **Prevención (§66.3; titular: «También quiero que no vuelva a pasar esto»):** (1) ninguna lista de peligro se
+  publica desde `main` sin sus fuentes medidas, y `lists.yml` sigue **desactivado** hasta que el commit que lo
+  reactive (el PR de la V1) contenga el control (elemento de la puerta de salida, FP-6 Paso 5); (2) fallo cerrado en
+  toda vía de publicación, también la de recuperación (`bootstrap`), FP-4; (3) vectores de regresión y canarios sobre
+  la salida real antes de subir, **nunca** una lista fija de nombres que no se pueden listar, FP-4; (4) ninguna fuente
+  sin medición (`cross_check_sources.py --measure`, `definition_sha256` en `c02b_basis`), FP-2 y FP-4; (5) más de 3
+  reglas de sufijo sobre un sufijo público, una plataforma o un nombre popular de una fuente en una compilación ⇒
+  alarma, FP-3; (6) la release viva se comprueba al empezar cada ejecución, **sin** borrado automático y **sin**
+  interruptor de apagado, FP-4.
 - **Vigilante de licencias (O2, §63.3, §64.1):** una fuente cuya licencia no se puede comprobar (fallo de red) durante
   más de **`HOLD_AFTER_DAYS = 14`** días seguidos (fijo; sin ronda del abogado) se **retiene** hasta revisarla. **Esto
   sustituye, para este caso, «avisa sin detener nada» de la spec §13.2** (decisión del titular O2, 2026-12-20; el
@@ -176,7 +215,10 @@ de peligro. Las Notas al director dicen dónde quedó cada punto.
   revisor contesta cada una con sí/no y `fichero:línea`. Un informe que afirma un comportamiento lo hace con
   `fichero:línea` y la prueba que lo muestra. **Menores (§63.6, §60.3):** un Menor solo se descarta si es un fallo
   raro **y** está fuera de las cuatro clases (puede dañar datos, un archivo infectado o cambiado sin verse, algo
-  peligroso que parece limpio, explotable); cualquier otro se arregla o se aparca con fila.
+  peligroso que parece limpio, explotable); cualquier otro se arregla o se aparca con fila. **Pregunta fija de toda
+  revisión de una tarea que toca una fuente de datos (§66.3.4, R-82):** «¿qué contienen los datos, medidos contra
+  nombres legítimos conocidos, y dónde está el informe?»; sin informe de `cross_check_sources.py --measure` (o la
+  medición de FP-0 citada), la tarea no se aprueba.
 - **R-04 (§63.6):** una tarea que añade un valor de enum del motor que cruza JNI lleva su prueba Kotlin (Tareas 10 y
   20: `every_engine_code_has_a_kotlin_mapping`).
 - **Coste de CI (§63.6):** se sube según el «Plan de subidas» (al final), con el menor número de ejecuciones de la
@@ -216,8 +258,11 @@ Entradas que la spec no nombra y que más morderán a quien use el comprobador; 
    compilación la quita y la anota, y nada de lo publicado la nombra (R-132, §64.6). → FP-1,
    `subdomain_of_single_owner_name_is_removed` y `names_compared_normalised`; FP-4,
    `danger_list_with_a_protected_name_fails_the_build`.
+8. **Un móvil con listas que no traen `malware`** (la V1 sale casi sin lista de malware, §66.2; R-137): la categoría
+   nunca sale como protegida ni como «se están preparando» cuando la generación instalada simplemente no la trae. →
+   FP-7, `category_without_a_list_is_not_shown_as_protecting`.
 
-## Notas al director: cómo quedó cada una (dictamen `decisions-7.md` §63, 2026-12-19; titular O2 y órdenes del 2026-12-20; dictamen §64)
+## Notas al director: cómo quedó cada una (dictamen `decisions-7.md` §63, 2026-12-19; titular O2 y órdenes del 2026-12-20; dictámenes §64, §65, §66 y §68.2)
 
 Las diez notas de la tabla del §63.1, con su resolución y dónde está en el plan.
 
@@ -295,26 +340,93 @@ Menores, coste de CI, primera matriz con `nonutf8-nd`, o-3, R-04) → Restriccio
   cerrado → FP-2; informe y alarma de fuente → FP-3; puerta de salida → FP-4; canal de avisos de error → FP-5;
   documentos, valores del §65, ensayo real y puerta de la V1 → FP-6. **FP-0** (medición sin cambios en el
   repositorio) no es tarea de este plan: la hace el analista y la falla el director en el §65.
-- **En espera:** la **identidad de la lista de popularidad** es un parámetro (`--popularity`, `--popularity-format`)
+- **En espera (superado por la enmienda 65: ver «Qué espera a quién» abajo):** la **identidad de la lista de
+  popularidad** es un parámetro (`--popularity`, `--popularity-format`)
   hasta que el titular la elija tras la segunda ronda del abogado; esperan esa decisión el paso de la fuente real de
   FP-2 y la puerta de la V1 de FP-6; la NetAPI Top 1M ya no es candidata. Esperan el §65 (fallo del director con las cifras de FP-0) los
   valores de `confidence`, `copies`, alarmas y edades (FP-6). Esperan al abogado (2.ª ronda) los textos y los días del
   canal de avisos (FP-5); los días los acepta el titular.
 
-**Decisiones del planificador que el director lee en el diff** (no vienen del §64 y pueden cambiarse):
+**Decisiones del planificador de la enmienda 64** (el §65.4 las lee): (a), (b), (c), (f), (g) y (h) **acordadas**;
+(e) **acordada con su coste**; (d) **cambiada por el director**.
 (a) mientras no haya lista de popularidad, la compilación con `--popularity-pending` solo vale en `--dry-run` y nunca
 se publica (FP-2); (b) la comprobación de salida de FP-4 es una **segunda implementación en Python**, independiente de
 la de Rust, con vectores compartidos; (c) los dominios oficiales de `marcas.json` protegen `ads`/`trackers` en la
 compilación con la semántica de hoy de nunca bloquear (exacto y padres), **sin** copiarlos a `never-block.txt` (lo que
-cubriría en tiempo de ejecución todos sus subdominios contra anuncios y rastreo, `engine.rs:212-232`); (d) la fecha del
-último cambio de una fuente sale de su propio origen y, si no se puede saber, la fuente se retiene; (e) la revisión una
-a una se fija con el SHA-256 del conjunto revisado: si cambia, la fuente se retiene; (f) sin cuentas por fuente de la
-release anterior, la alarma de crecimiento solo aplica el tope absoluto y las notas lo dicen; (g) la entrada
-`publicsuffix-list` pasa de la Tarea 15 a FP-1 y `cross_check_sources.py` de la Tarea 15 a FP-4 (las dos se necesitan
-antes); (h) el `--hold` y el suelo por tipo pasan de la Tarea 18 a FP-3 (la alarma de fuente los usa antes).
+cubriría en tiempo de ejecución todos sus subdominios contra anuncios y rastreo, `engine.rs:212-232`); **(d), como la
+cambió el director (§65.4):** «no se puede preguntar la fecha hoy» no es «la fuente no tiene fecha»: si la consulta
+falla, la compilación usa la fecha anotada en la release anterior (`source-counts.json`, campo `upstream_changed_at`)
+y, sin ella, **falla** (no se publica nada); solo una fuente que de verdad no tiene fecha (ni API de commits ni
+`Last-Modified`) se retiene (FP-2); (e) la revisión una a una se fija con el SHA-256 del conjunto revisado: si cambia,
+la fuente se retiene; **coste (§65.4):** uBlock badware queda retenida cada vez que cambia su conjunto revisado; si el
+ensayo muestra que está retenida más veces que no, sale de la V1 por fallo del director (FP-6 Paso 3); (f) sin
+cuentas por fuente de la release anterior, la alarma de crecimiento solo aplica el tope absoluto y las notas lo dicen;
+(g) la entrada `publicsuffix-list` pasa de la Tarea 15 a FP-1 y `cross_check_sources.py` de la Tarea 15 a FP-4 (las
+dos se necesitan antes); (h) el `--hold` y el suelo por tipo pasan de la Tarea 18 a FP-3 (la alarma de fuente los usa
+antes).
 
-**Arranque (§64.4):** pueden empezar la Tarea 0b y el carril A (Tareas 6 a 11), además de las 0, 2, 3, 4 y 5. La
-Tarea 1, las 12 a 18, la 21 y las FP esperan a que el director lea el diff de la enmienda 64.
+**Dictámenes §65 y §66 (enmienda 65)** y su sitio:
+- **§65 titular:** «NetAPI fuera definitivamente» → cabecera, Restricciones globales; sin Tarea 12b ni O3.
+- **§65.1** apps de monitorización: (1) `echap-stalkerware-domains` fuera de `malware`, primer commit de datos del
+  carril B, `monitoring_source_is_not_in_a_danger_kind` → **Tarea FP-R**; (2) hashes de Echap sin las muestras de las
+  apps del fichero de *watchware* de Echap, de Traccar y de Bark; fichero ilegible ⇒ fuente de hashes retenida →
+  **FP-3** (necesita `--hold`); (3) tipo neutro → Plan (ii), **Q3**.
+- **§65.2** CrUX: normalización origen → host → dominio registrable, las dos pruebas del §3.2 del abogado, 60 días
+  desde el último día del mes del dato, canario, SHA-256 y mes en el informe, atribución, vigilancia de la licencia
+  que falla cerrada, `rank` = tramo de CrUX, sin segunda lista ni reserva, regla 5 en 1 000 000 → **FP-2** (Paso 6
+  espera **Q1**), Tarea 18; las cifras de 100 000–1 000 000 y de los últimos 12 meses → `--measure` (FP-4); regla 6:
+  **una fuente retenida no corrobora nada** → FP-2.
+- **§65.3** canal de avisos totalmente automático, sin poder de retirada y **sin IA** → **FP-5a** (formulario,
+  `config.yml`, frase del §4.3 en la app), **FP-5b** (flujo, lector, mirada diaria, pruebas hostiles), **FP-5c**
+  (cuarto campo de la regla 7 y su caducidad), **FP-5d** (manual de operación); los dos dictámenes, sin cambios →
+  Tarea 1 Paso 0; §4.4 del abogado → Tarea 1 Paso 4; primer ejercicio real tras el PR de la V1 → FP-6 Paso 5.
+- **§65.4** (d) cambiada → FP-2 y arriba; (e) con su coste → FP-6 Paso 3.
+- **§66.1** retirada en `main` (PR de un elemento, publicación manual de recuperación): **fuera de este plan**, la
+  lleva el coordinador con el sí del titular (Q0, «Sí, cambio pequeño ahora»). La rama la sigue en FP-R.
+- **§66.2** fuentes fuera de la V1 y sus fichas → FP-R y Tarea 1 Paso 1 (solo totales de FP-0, nunca su apéndice);
+  `cert-polska` `confirmed` → FP-2 (valor provisional) y FP-6; categoría sin lista → **FP-7**
+  (`category_without_a_list_is_not_shown_as_protecting`, con lo que hace hoy la app, `fichero:línea`); regla 1b →
+  FP-1 (`ip_literal_entry_is_dropped_and_counted`); fichero de multiinquilino solo de compilación → FP-1
+  (`tenant_of_listed_platform_is_its_own_registrable`, `tenancy_file_is_never_an_app_asset`); revisión una a una =
+  confirmación → FP-2 (`one_by_one_reviewed_entry_enters_alone`), Tarea 16; las 6 webs de desinformación de uBlock por
+  líneas de la regla 7 → Tarea 16 Paso 2b; regla 5 nunca en `ads`/`trackers` → FP-2
+  (`popularity_rule_never_applies_to_ads_or_trackers`); FP-0b → el analista, no es tarea; sus cifras van a FP-6.
+- **§66.3** prevención: (1) → FP-6 Paso 5 (puerta de salida); (2) `recovery_publish_still_runs_the_fp_gate` → FP-4;
+  (3) vectores (los 90 de FP-0) y canarios → FP-4; (4) `cross_check_sources.py --measure` → FP-4,
+  `danger_source_changed_without_new_measurement` → FP-2, pregunta fija de revisión → Restricciones globales; (5) más
+  de 3 reglas de sufijo → FP-3; (6) release viva al empezar cada ejecución → FP-4.
+- **§68.2** (fusible de 7 días, llegado mientras se escribía esta enmienda): la Tarea 24 no depende de ninguna
+  publicación y el producto **no** tiene forma de falsear la hora; listas de prueba generadas y firmadas en la misma
+  ejecución, aserción previa de «listas de prueba y al día», `old_lists_never_show_no_match_end_to_end` → **Tarea 24**
+  (Pasos 0 y 2b). **§68.4** «listas publicadas como mucho 6 días antes de compilar la release» → Tarea 25 Paso 4
+  (elemento de la puerta de la V1, Plan 6).
+
+**Qué espera a quién (enmienda 65):**
+
+| Espera | Qué | Lo demás de la tarea |
+|---|---|---|
+| **Q1** (CrUX) | FP-2 Paso 6; FP-6 Paso 5; las fuentes de peligro nuevas de las Tareas 15 (`et-open-phishing`) y 16 (`ublock-badware`) | sigue con ficheros de popularidad fabricados |
+| **Q2** (las cinco listas de voluntarios) | nada: FP-R las saca ya (fallo del director); otra respuesta que «Sí, así» vuelve como enmienda | — |
+| **Q3** (tipo neutro) | nada del 5c: el tipo es del Plan (ii); FP-R y la regla de hashes de FP-3 no esperan | — |
+| **Abogado, ronda 3** | la cabecera del formulario (FP-5a) y los ocho textos fijos (FP-5b): sin ellos no hay commit de FP-5a ni de FP-5b; si dice que una persona debe mirar los casos listados, **vuelve al director** antes de construir nada | FP-5b se construye con textos de prueba marcados |
+| **Director** | valores de FP-6 (alarmas con FP-0b); las adiciones registrables a nunca bloquear (FP-4); una segunda compilación del APK para `old_lists_never_show_no_match_end_to_end` si hiciera falta (Tarea 24) | — |
+
+**Preguntas al director (decisiones nuevas del planificador, pueden cambiarse):**
+(i) el mes del dato de CrUX: la compilación lista `data/global/` del volcado por la API de GitHub, toma el
+`AAAAMM.csv.gz` más reciente y descarga **ese** fichero (no `current.csv.gz`, que no lleva fecha); listado ilegible ⇒
+falla cerrada (FP-2); (j) el flujo de avisos responde «qué lista y qué fuente» buscando el nombre en las listas
+publicadas con un lector KFL2 en Python (biblioteca estándar, vectores generados por `korin-cli`) y nombrando las
+fuentes de ese tipo según `list-licences.json` de la release (con una sola fuente, como `phishing` en la V1, es
+exacto); no se publica ningún índice nuevo nombre → fuente (FP-5b); (k) FP-7 distingue «la generación instalada no
+trae esa lista» de «aún no hay listas» con un texto nuevo; hoy los dos dicen «se están preparando»; (l) **conflicto
+que el director decide:** las Restricciones globales exigen las cinco listas, `malware` incluida, para «Sin
+coincidencias»; si la V1 sale sin lista `malware` (uBlock retenida o sin el visto del abogado en la Tarea 19), el
+comprobador **nunca** dirá «Sin coincidencias» en un móvil real. El plan no lo cambia (es el lado seguro del
+Invariante 1); si el director quiere otra cosa, es otra enmienda.
+
+**Arranque (§65.4):** pueden empezar, además de lo ya abierto (0, 0b, 2–11), las Tareas 12, 13, 14 y 21. Con esta
+enmienda leída: FP-R, Tarea 1, FP-1 a FP-5d y FP-7 (lo que no espera, según la tabla). Siguen esperando lo que dice
+la tabla, FP-6 (valores del director tras FP-0b) y las Tareas 15 a 18 detrás de FP-1 a FP-4.
 
 ---
 
@@ -388,8 +500,10 @@ ORD-4405 con o-3). Skills: `desarrollo-movil-senior`.
 de revisión por licencia, fichas `shadowwhisperer-*`, `et-open-phishing`, `wikidata-p856`. Skills:
 `abogado-digital:despacho-digital`, `abogado-digital:propiedad-intelectual-ia` (implementa el abogado, opus).
 
-**Ficheros:** crear `docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md` (copia sin cambios; Paso 0),
-`docs/legal/fuentes-de-datos.md` (§1.1, §2, fichas nuevas, ficha `unit42-timely-threat-intel`),
+**Ficheros:** crear `docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md` y
+`docs/legal/dictamenes/2026-12-20-c02-ronda2.md` (copias sin cambios; Paso 0),
+`docs/legal/fuentes-de-datos.md` (§1.1, §2, §4.2, fichas nuevas, fichas de las fuentes fuera de la V1, ficha
+`unit42-timely-threat-intel`),
 `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md` (§1, §3.1, §4, §8.4, texto literal del dictamen §3.20),
 `NOTICE`, crear `LICENSES/MPL-2.0.txt`, `LICENSES/CC-BY-SA-4.0.txt`, `LICENSES/Unicode-3.0.txt`.
 
@@ -414,8 +528,11 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   `fuentes-de-datos.md`, citado literal y con la fecha; vale para **todas** las fuentes, antiguas y nuevas. La lectura
   de los textos por tipo de la nota 3 del §63.1 (incluido `ublock-badware` en `malware`) se hace en la Tarea 19, que
   saca de su tipo a la fuente que no cumpla. **Ninguna fuente nueva entra en `data/sources.json` antes de este
-  commit** (las Tareas 15–17 y FP-1 lo citan). Commit `docs(legal): counsel's C0.2 opinion of 2026-12-20, unchanged
-  (director §64.3)`.
+  commit** (las Tareas 15–17 y FP-1 lo citan). **Enmienda 65 (§65.4):** en el mismo commit, también
+  `.superpowers/director/dictamen-c02-ronda2.md` a `docs/legal/dictamenes/2026-12-20-c02-ronda2.md`, byte a byte,
+  con su §6 («Qué está verificado y qué no») y su §8 («Límites»), `cmp` sin salida y SHA-256 en el informe; los dos
+  dictámenes **sin cambios** (también la cabecera del formulario de su §4.2, que el canal no usa tal cual: FP-5a).
+  Commit `docs(legal): counsel's C0.2 opinions of 2026-12-20 (two rounds), unchanged (director §64.3, §65.4)`.
 
 - [ ] **Paso 1: Fichas.** Pegar las del dictamen de revisión (cuatro) y redactar las del dictamen de ampliación con
   sus condiciones, más las filas del §2. Echap: la ficha de `echap-stalkerware-websites` cubre **solo** `websites`
@@ -428,6 +545,13 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   una a una con fecha y número (la hace la Tarea 16), retenida por encima de 2 000. `echap-stalkerware-websites`: el
   Plan (ii) no la activa sin el control de falsos positivos o una revisión una a una del campo `websites` exacto, y
   allí se decide «Riesgo» o `malware` (§64.3 (a)).
+  **Enmienda 65 (§66.2, §65.1):** las fichas de `shadowwhisperer-malware`, `shadowwhisperer-scam`,
+  `infinitytec-scams`, `durablenapkin-scam` y `nocoin` pasan a **«fuera de la V1»** con el motivo del §66.2 y **solo
+  los totales** de FP-0 (`.superpowers/director/fp0-medicion.md` §2.2 y §4: coincidencias entre los 100 000 primeros,
+  legítimas, dudosas, corroboración, edad); **nunca** su apéndice A ni ningún nombre de él calificado de malicioso
+  (es una estimación). `echap-stalkerware-domains`: «fuera de toda lista hasta el tipo neutro del Plan (ii)», con el
+  §5 del segundo dictamen. `echap-stalkerware-hashes`: la regla de *watchware*, Traccar y Bark (FP-3). `cert-polska`:
+  `confirmed`, con los totales de FP-0 (503 coincidencias, 0 legítimas). La ficha de CrUX la escribe FP-2 Paso 6.
 - [ ] **Paso 2: Excepción de confusables.** Ficha `unicode-confusables`: decisión del usuario del 2026-12-09, solo la
   tabla oficial, versión fijada (la de la Tarea 4), aviso de licencia copiado a `NOTICE` y `LICENSES/Unicode-3.0.txt`.
 - [ ] **Paso 3: Datos propios del 5c.** Una sección con el método de `data/marcas.json`, `data/acortadores.txt`,
@@ -437,6 +561,10 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
 - [ ] **Paso 4: Enmiendas.** §1.1 de `fuentes-de-datos.md` (EasyList levantada el 2026-12-11; AdGuard con la salvedad
   literal) y los cuatro cambios literales del diseño v1 del dictamen §3.20, con fecha. Ficha de Unit 42: el motivo
   vigente es el del dictamen §3.10 (calidad, binarios legítimos, posibles datos personales), no «GPL» (spec §13.3).
+  **§4.4 del segundo dictamen:** el §4.2 de `fuentes-de-datos.md` deja de mandar una retirada a `data/never-block.txt`;
+  la herramienta propia es `data/falsos-positivos.txt` (regla 7, FP-5c), que **no** responde a avisos (§65.3.5), y
+  `never-block.txt` queda para hosts del sistema, de la app y de marcas; la plantilla P6-02 y el registro los escribe
+  FP-5d.
 - [ ] **Paso 5: Textos de atribución y modificación.** En la ficha correspondiente, la frase de modificación de cada
   licencia de salida (CC-BY-SA-4.0, GPL-3.0-only, MPL-2.0), que usará `publish_lists.py` (Tarea 13), y el texto de cada
   lista compilada para la pantalla «Licencias». Añadir a `NOTICE` las atribuciones y avisos (MIT de Perflyst y Zscaler,
@@ -1074,26 +1202,58 @@ que EgtKorin lo analice y salte una alarma»; «Vamos a intentar que no haya fal
 toda lista de peligro, fuente antigua o nueva, **la precisión va antes que la cobertura**.
 
 **Común a FP-1 a FP-6.** Todo en la compilación del canal (`korin-cli`, `scripts/`, `lists.yml`); `korin-core`, el
-motor y la app no cambian (salvo el texto de FP-5). Tipos de peligro: `phishing`, `malware`; grupo (c): `ads`,
-`trackers`, `shorteners`; `hashes`, `psl`, `hosting` y `exclude` no pasan por el control.
+motor y la app no cambian (salvo el texto de FP-5a y la categoría sin lista de FP-7). Tipos de peligro: `phishing`,
+`malware`; grupo (c): `ads`, `trackers`, `shorteners`; `hashes`, `psl`, `hosting` y `exclude` no pasan por el control.
 Definiciones (`E` una entrada ya normalizada, ASCII, minúsculas, sin punto final): `R(E)` = su dominio registrable
 según la PSL (secciones ICANN y PRIVATE) **más** el conjunto `hosting` de la misma compilación (propio de la Tarea 14
-y, desde la Tarea 15, ShadowWhisperer Dynamic y Free) tratado como sufijos; «cadena» = `E` y sus padres hasta `R(E)`,
+y, desde la Tarea 15, ShadowWhisperer Dynamic y Free) **más** `data/plataformas-multiusuario.txt` (solo de
+compilación, FP-1; §66.2), todos tratados como sufijos; «cadena» = `E` y sus padres hasta `R(E)`,
 nunca más arriba. Reglas en este orden; una entrada sale por la **primera** que la toca, y esa es la que se anota.
 Una entrada quitada **no da nada** (ni alarma ni «Precaución»): no se convierte en otro tipo. Cada regla tiene una
 prueba en la que solo esa regla quita la entrada (quitar la regla la pone en rojo). FP-0 (la medición del analista)
 no es tarea de este plan; sus cifras llegan con el fallo del director (§65), que da los valores de FP-6.
+**Enmienda 65:** FP-0 está hecha y fallada (§66; solo sus totales entran en el repositorio). Se añaden la Tarea FP-R
+(retiradas de fuentes, primer commit de datos del carril B), FP-5 pasa a ser FP-5a a FP-5d (§65.3) y la Tarea FP-7
+(categoría sin lista, app). Nada de este bloque usa IA («Nada de IA entonces»).
 
 ---
 
-### Task FP-1: Dominio registrable con la PSL real; reglas 1 a 4 y 7; grupo (c) estático
+### Task FP-R: Fuentes fuera de la V1 y Echap fuera de `malware`
 
-**Spec:** decisions-7 §64.6 (reglas 1–4, 7; FP-1), §64.3 (AdGuard: PSL real); dictamen del abogado §5.3.2, §5.3.4, §6
-C0.2.c. Skills: Doctor Rust (`doctor-rust`).
+**Spec:** decisions-7 §66.2 (tabla), §65.1 punto 1; segundo dictamen §5; R-132, R-135, R-137. **Primer commit de
+datos del carril B** (antes de la Tarea 1; no espera a Q2 ni a Q3). Skills: `desarrollo-movil-senior`.
+
+**Ficheros:** `data/sources.json` (salen `shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`,
+`durablenapkin-scam`, `nocoin` y `echap-stalkerware-domains`), lo que en `scripts/`, `docs/` y las pruebas los nombre
+como activos (`grep -rn` de los seis ids; las fichas las cambia la Tarea 1 Paso 1), `scripts/test_data_files.py`.
+
+**Interfaces (Produces):** `OUT_OF_V1_SOURCES` (en `scripts/test_data_files.py`): `netapi-compromised`,
+`scamsniffer-domains`, los cinco de arriba; `MONITORING_SOURCES`: `echap-stalkerware-domains`,
+`echap-stalkerware-websites`. Tras esta tarea `phishing` = `cert-polska` y `malware` no tiene fuentes (la Tarea 16
+puede añadir `ublock-badware`); la compilación sin fuentes de un tipo no lo construye (`build.rs:1432-1445`). Si el
+PR de un elemento del §66.1 ya llegó a la rama por un merge de `main`, `shadowwhisperer-malware` ya no está: la prueba
+es la misma.
+
+- [ ] **Paso 1: Pruebas que fallan:** `monitoring_source_is_not_in_a_danger_kind` (ningún id de
+  `MONITORING_SOURCES` en `phishing` ni `malware`), `no_out_of_v1_source_in_sources_json` (pasa aquí desde la Tarea 15;
+  ningún id de `OUT_OF_V1_SOURCES` ni `echap-stalkerware-websites`).
+- [ ] **Paso 2: Verlas fallar** (`python3 -m unittest discover -s scripts`).
+- [ ] **Paso 3: Quitar** las seis entradas y sus menciones como activas.
+- [ ] **Paso 4: Verificar** scripts; `lists.yml --dry-run` en CI: `phishing` solo con `cert-polska`, sin `malware`.
+- [ ] **Paso 5: Commit** `feat(lists): five volunteer danger sources out of V1, Echap domains out of malware`.
+
+---
+
+### Task FP-1: Dominio registrable con la PSL real; reglas 1, 1b, 2 a 4 y 7; multiinquilino; grupo (c) estático
+
+**Spec:** decisions-7 §64.6 (reglas 1–4, 7; FP-1), §64.3 (AdGuard: PSL real), §66.2 (regla 1b, fichero de
+multiinquilino), §65.3.5 (formato de la regla 7); dictamen del abogado §5.3.2, §5.3.4, §6 C0.2.c. Skills: Doctor Rust
+(`doctor-rust`).
 
 **Ficheros:** crear `core/crates/korin-cli/src/fp.rs`; `core/crates/korin-cli/src/{build.rs,main.rs}`; crear
-`data/sufijos-restringidos.txt` y `data/falsos-positivos.txt` (propios, Apache-2.0, cabecera SPDX; `EXCEPTIONS` de
-`scripts/check_spdx_headers.py`); `data/sources.json` (entrada `publicsuffix-list`, que **pasa aquí desde la Tarea 15**:
+`data/sufijos-restringidos.txt`, `data/falsos-positivos.txt` y `data/plataformas-multiusuario.txt` (propios,
+Apache-2.0, cabecera SPDX; `EXCEPTIONS` de `scripts/check_spdx_headers.py`); `data/sources.json` (entrada
+`publicsuffix-list`, que **pasa aquí desde la Tarea 15**:
 `psl`, `MPL-2.0`, `max_bytes` 1 MiB, URL solo `https://publicsuffix.org/list/public_suffix_list.dat`; campo nuevo
 `subdomains_only`); `scripts/fetch_sources.py` (campos admitidos), `docs/formats.md` («Control de falsos positivos»);
 crear `scripts/testdata/fp_vectors.tsv` (vectores compartidos con FP-4); pruebas en `korin-cli` y
@@ -1104,29 +1264,44 @@ crear `scripts/testdata/fp_vectors.tsv` (vectores compartidos con FP-4); pruebas
   `data/alojamientos.txt`, `data/alojamientos-exactos.txt` (T14); `data/never-block.txt` (existente).
 - Produces:
 ```rust
-pub enum FpRule { SuffixOrPlatform = 1, ExactUserContent = 2, Protected = 3, Restricted = 4,
-                  Popular = 5, Confidence = 6, FalsePositive = 7 }          // 5 y 6: FP-2
+pub enum FpRule { SuffixOrPlatform /* "1" */, IpLiteral /* "1b" */, ExactUserContent /* "2" */,
+                  Protected /* "3" */, Restricted /* "4" */, Popular /* "5" */, Confidence /* "6" */,
+                  FalsePositive /* "7" */ }                                  // 5 y 6: FP-2; el informe usa la etiqueta
 pub enum GroupCRule { SuffixOrPlatform, RegistrableInSubdomainsOnly, BrandOfficial }
-pub struct FpContext { /* psl, hosting, never_block, brand_official, exact_user_content, restricted, false_positives */ }
+pub struct FpContext { /* psl, hosting, tenancy, never_block, brand_official, exact_user_content, restricted,
+                          false_positives */ }
 pub fn registrable(ctx: &FpContext, name: &str) -> Option<String>;          // R(E); None if `name` is a suffix
 pub fn chain<'a>(name: &'a str, registrable: &str) -> Vec<&'a str>;          // E .. R(E)
 pub fn danger_rule(ctx: &FpContext, entry: &Entry) -> Option<FpRule>;
 pub fn group_c_rule(ctx: &FpContext, src: &SourceSpec, entry: &Entry) -> Option<GroupCRule>;
 ```
-  `korin build --restricted <fichero> --false-positives <fichero> --exact-user-content <fichero> --brands <marcas.json>`;
+  `korin build --restricted <fichero> --false-positives <fichero> --exact-user-content <fichero> --brands <marcas.json>
+  --tenancy <data/plataformas-multiusuario.txt>`;
   la PSL sale del fichero descargado de la fuente `publicsuffix-list` de la misma compilación. **Sin PSL legible y con
   alguna fuente de peligro o del grupo (c): la compilación falla** (`fp_psl_missing`). Campo `"subdomains_only": true`
   en `data/sources.json` (solo grupo (c)).
 
-Reglas de peligro: (1) `E` es un sufijo público o el apex de una plataforma de `hosting` (`pages.dev`, `web.app`);
-(2) `E` está en `data/alojamientos-exactos.txt` (el comprobador conserva su propia «Precaución» para esos hosts,
+Reglas de peligro: (1) `E` es un sufijo público o el apex de una plataforma de `hosting` o del fichero de
+multiinquilino (`pages.dev`, `web.app`); **(1b) `E` es una dirección IP literal** (IPv4 con puntos, cualquier forma
+que `normalize` acepte con todas las etiquetas numéricas, o IPv6): fuera y contada (las direcciones se reasignan;
+§66.2; uBlock trae `23.109.87.170`); (2) `E` está en `data/alojamientos-exactos.txt` (el comprobador conserva su propia
+«Precaución» para esos hosts,
 §63.5.1); (3) un nombre de la cadena está en nunca bloquear o es un dominio oficial de `marcas.json` (da a los nombres
 protegidos la cobertura de subdominios que `build.rs:999` no da); una entrada de sufijo padre de un nombre protegido
 sale como hoy; (4) `R(E)` está bajo un sufijo restringido; (7) `E` es o está bajo un nombre de
 `data/falsos-positivos.txt`. `data/sufijos-restringidos.txt`: una regla por línea, `tld:<label>` (`gov`, `edu`, `mil`,
 `int`) o `cc2:<label>` (`gov`, `gob`, `edu`, `ac` como segunda etiqueta bajo cualquier TLD de dos letras).
-`data/falsos-positivos.txt`: `<nombre>\t<AAAA-MM-DD>\t<referencia del aviso>`; una línea que es un sufijo público o
-sin fecha o sin referencia invalida el fichero.
+`data/falsos-positivos.txt` (§65.3.5; herramienta propia del proyecto, **nunca** respuesta a un aviso):
+`<nombre>\t<AAAA-MM-DD>\t<referencia>\t<ids de las fuentes que lo listaban, separados por comas>`; `referencia` es
+una sección de `decisions-7.md`, la revisión semestral o una reclamación legal formal (nunca un número de aviso como
+motivo); una línea que es un sufijo público, sin fecha, sin referencia o sin el cuarto campo invalida el fichero. La
+caducidad del cuarto campo y la negativa sobre plataformas y nombres protegidos son de FP-5c.
+`data/plataformas-multiusuario.txt` (§66.2; **solo de compilación, nunca un activo de la app**: no cambia la
+«Precaución» de alojamientos del comprobador): `<apex>\t<URL de la página propia de la plataforma>\t<AAAA-MM-DD>`, una
+plataforma cuyos subdominios son de clientes distintos; cada línea es el nombre **más estrecho** cuyos hijos son
+inquilinos (p. ej. no `windows.net` si los inquilinos viven bajo `blob.core.windows.net`). Se suma a la PSL y a
+`hosting` al calcular `R(E)` (así `x.firebaseio.com` es su propio `R(E)` y la regla 5 no lo quita por el puesto de
+`firebaseio.com`); FP-0 midió que conserva unas 600 entradas de inquilinos de CERT.
 Grupo (c): fuera la entrada que es un sufijo público o el apex de una plataforma de `hosting`; con `subdomains_only`,
 fuera la que es su propio `R(E)` (solo quedan subdominios estrictos: `metrics.empresa.com` sí, `empresa.com` no); y los
 dominios oficiales de `marcas.json` quitan de `ads`/`trackers` la entrada igual y la de sufijo padre (la semántica de
@@ -1144,61 +1319,99 @@ hoy de nunca bloquear, **sin** subdominios y sin copiarlos a `never-block.txt`; 
   `group_c_drops_public_suffix_and_platform_apex`, `subdomains_only_drops_registrable_keeps_strict_subdomain`,
   `apex_drop_uses_psl_not_label_count` (`x.github.io` y `empresa.com.es` fuera; `a.empresa.com.es` dentro: la
   aproximación de dos etiquetas fallaría las dos primeras), `brand_official_removes_exact_and_parent_not_subdomain_in_ads`,
-  `danger_rules_never_touch_hashes_or_caution_kinds`; `fp_vectors_tsv_agrees` (Rust lee `scripts/testdata/fp_vectors.tsv`:
-  entrada, tipo, regla esperada); Python `own_fp_files_validate` y `publicsuffix_source_url_is_exact`.
+  `danger_rules_never_touch_hashes_or_caution_kinds`; `ip_literal_entry_is_dropped_and_counted` (§66.2: IPv4, IPv6 y
+  una forma numérica rara; el resumen la cuenta como `1b`), `tenant_of_listed_platform_is_its_own_registrable` (§66.2:
+  `x.firebaseio.com` con `firebaseio.com` en el fichero ⇒ `R` = `x.firebaseio.com`; sin la línea, `firebaseio.com`),
+  `false_positive_line_without_sources_field_is_rejected`; `fp_vectors_tsv_agrees` (Rust lee
+  `scripts/testdata/fp_vectors.tsv`:
+  entrada, tipo, regla esperada); Python `own_fp_files_validate` (también el fichero de multiinquilino: tres campos,
+  URL `https://`, fecha), `publicsuffix_source_url_is_exact` y `tenancy_file_is_never_an_app_asset` (§66.2: ni en la
+  copia de activos de `android/app/build.gradle.kts` ni en `src/main/assets`, y ningún código de la app lo nombra).
+- [ ] **Paso 1b: Fichero de multiinquilino, línea a línea.** Partida: el conjunto del director
+  `.superpowers/director/fp0-plataformas-medidas.txt`, **SIN VETAR** (lo midió el analista; no es una lista aprobada).
+  Cada candidato entra solo si la **página propia de la plataforma** (documentación, condiciones o página de
+  producto, nunca una lista ajena) muestra que reparte subdominios a clientes distintos; URL y fecha en la línea. En la
+  duda, fuera (una línea mala saca de la regla 5 los subdominios de una empresa). No son plataformas, por lo que se ve
+  en el propio conjunto: dominios de instituciones (`*.ac.id`, `*.go.id`) y nombres genéricos sin página que lo pruebe.
+  El informe lista los candidatos descartados con el motivo; el revisor comprueba 20 líneas al azar contra su URL.
 - [ ] **Paso 2: Verlas fallar** (`cargo test -p korin-cli`, `python3 -m unittest discover -s scripts`).
 - [ ] **Paso 3: Implementar** `fp.rs` y su llamada en `build.rs` después de leer las fuentes y antes de la unión;
   cada quitada se cuenta por fuente y regla (el informe lo escribe FP-3). `lists.yml` pasa los ficheros nuevos.
 - [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI.
-- [ ] **Paso 5: Commit** `feat(cli): false-positive control rules 1-4 and 7, real-PSL registrable domains, group (c) drops`.
+- [ ] **Paso 5: Commit** `feat(cli): false-positive control rules 1-4, 1b and 7, tenancy set, real-PSL registrable
+  domains, group (c) drops`.
 
 ---
 
 ### Task FP-2: Popularidad (regla 5), naturaleza de la fuente (regla 6), fuente parada y fallo cerrado
 
-**Spec:** §64.6 (reglas 5, 6, umbrales; FP-2), §64.3 (base de C0.2.b como campo). Skills: Doctor Rust,
-`desarrollo-movil-senior` (scripts).
+**Spec:** §64.6 (reglas 5, 6, umbrales; FP-2), §64.3 (base de C0.2.b como campo), §65.2 (CrUX), §65.4 (decisión (d)
+cambiada), §66.2 (revisión una a una = confirmación; regla 5 nunca en `ads`/`trackers`), §66.3.4 (medición ligada a la
+definición); segundo dictamen §2.4 y §3.2. Skills: Doctor Rust, `desarrollo-movil-senior` (scripts).
 
 **Ficheros:** `core/crates/korin-cli/src/{fp.rs,build.rs,main.rs}`, `scripts/fetch_sources.py`,
 `scripts/publish_lists.py`, `data/sources.json` (valores provisionales, abajo), `docs/formats.md`; pruebas en
 `korin-cli`, `scripts/test_fetch_sources.py`, `scripts/test_publish_lists.py`, `scripts/test_data_files.py`.
 
 **Interfaces (Produces):**
-- `korin build --popularity <fichero> --popularity-format <csv-rank-domain|lines> --popularity-top 1000000
-  --popularity-expected <n> --popularity-max-age-days 45` o, en su lugar, `--popularity-pending`. **La identidad de la
-  lista (URL, licencia, formato) es un parámetro hasta que el titular la elija** tras la segunda ronda del abogado; el
-  fichero nunca entra en el repositorio. **La NetAPI Top 1M no es candidata** (titular, 2026-12-20: «NetAPI fuera
-  definitivamente»).
+- `korin build --popularity <fichero> --popularity-format crux-csv --popularity-top 1000000 --popularity-expected
+  1000000 --popularity-month <AAAA-MM> --popularity-max-age-days 60 --popularity-canaries <fichero>` o, en su lugar,
+  `--popularity-pending`. **Lista propuesta (§65.2, segundo dictamen §2.4): CrUX, primer millón, del volcado mensual
+  `zakird/crux-top-lists`; entra solo con el sí del titular (Q1)**; hasta entonces la regla 5 no tiene entrada y no se
+  activa ninguna fuente de peligro nueva. Sin segunda lista ni reserva en la V1 (Majestic solo por fallo del director
+  y palabra del titular); NetAPI Top 1M nunca («NetAPI fuera definitivamente»). **`crux-csv`:** cada fila
+  `origen,tramo`; del origen se toma el host (sin esquema ni puerto, minúsculas, punycode, sin punto final) y al
+  conjunto popular se añaden **el host y su `R(host)`** (PSL + `hosting` + multiinquilino): `https://www.bark.us`
+  protege `bark.us`; `https://algo.pages.dev` protege solo `algo.pages.dev`, nunca `pages.dev`. `rank` del informe =
+  el tramo de CrUX. **Frescura:** 60 días contados desde el **último día del mes del dato** (no 45); el mes sale del
+  nombre del fichero descargado (decisión (i) de las Notas), nunca de la fecha de descarga. **Canario:** el fichero
+  debe contener un conjunto fijo de nombres muy conocidos (`--popularity-canaries`, sacado de nunca bloquear,
+  comprometido en `scripts/testdata/` con su porqué); falta uno ⇒ falla cerrada. El fichero de popularidad **nunca**
+  en el repositorio, en un artefacto ni en una release (como mucho, la caché de Actions); el informe anota su SHA-256 y
+  su mes y lleva la atribución literal del §2.4.6 del segundo dictamen.
 - Campos de `data/sources.json` para las fuentes de peligro:
 ```json
 "confidence": "confirmed" | "community" | "heuristic",
 "copies": ["<id>", "..."],
 "c02b_basis": {"via": "source-filter" | "one-by-one" | "channel", "date": "AAAA-MM-DD", "ref": "<ficha o dictamen>",
-               "count": 57, "reviewed_sha256": "<64 hex>"},
+               "count": 57, "reviewed_sha256": "<64 hex>", "definition_sha256": "<64 hex>",
+               "measured": "<ruta del informe de --measure o sección de FP-0>"},
 "max_entry_age_days": 540
 ```
   `count` y `reviewed_sha256` (SHA-256 del conjunto ordenado de entradas revisadas, sin copiar las entradas) solo y
   siempre con `via: "one-by-one"`, y `count` ≤ 2 000. `copies` es simétrica a efectos de corroboración.
   `max_entry_age_days` solo en formatos con fecha por entrada (hoy `suricata-et`); en otro, error de configuración.
+  **`definition_sha256` (§66.3.4):** SHA-256 de la definición de la fuente (el objeto JSON canónico de su entrada en
+  `data/sources.json` sin `c02b_basis`: `url`, `format`, `kind`, `archive`, `members` y demás); si cambia la
+  definición sin una medición nueva, la prueba falla.
 ```python
 STALE_SOURCE_DAYS = 180
 def validate_source(entry: dict) -> list[str]          # fetch_sources.py; non-empty ⇒ the build stops
-def upstream_changed_at(entry: dict, fetch) -> date | None   # GitHub/Codeberg commits API for the path, else Last-Modified
-def holds(sources, fetched, today) -> dict[str, str]   # id -> "stale" | "stale_unknown"; consumed by FP-3's --hold
+def upstream_changed_at(entry: dict, fetch, previous: dict[str, date]) -> date | None | Literal["no_date"]
+    # GitHub/Codeberg commits API for the path, else Last-Modified; on a failed lookup the date recorded for this id in
+    # the previous release's source-counts.json (`previous`); None ⇒ the build fails (nothing published);
+    # "no_date" only for a source that truly has neither API nor Last-Modified (decision (d) as changed in §65.4)
+def holds(sources, fetched, today) -> dict[str, str]   # id -> "stale" | "no_date"; consumed by FP-3's --hold
 ```
 Regla 5: un nombre de la cadena está entre los primeros `--popularity-top` (1 000 000) ⇒ fuera, para **toda** fuente
-de peligro. Una página real bajo una plataforma se queda por construcción (la cadena acaba en `R(E)`). Regla 6:
-`confirmed` entra sola; `community` solo si otra fuente de un tipo de peligro que no está en su relación `copies` la
-lista también (mismo nombre, o una entrada de sufijo que la cubre); sola, **fuera** (las otras opciones del titular,
+de peligro y **nunca** para `ads` ni `trackers` (§66.2: les quitaría un 36 %). Una página real bajo una plataforma se
+queda por construcción (la cadena acaba en `R(E)`). Regla 6:
+`confirmed` entra sola, y también una fuente con `c02b_basis.via = "one-by-one"` cuyo conjunto no cambió (§66.2: la
+revisión una a una es confirmación); `community` solo si otra fuente de un tipo de peligro que no está en su relación
+`copies` **y no está retenida** la lista también (mismo nombre, o una entrada de sufijo que la cubre; §65.4: una fuente
+retenida no corrobora nada); sola, **fuera** (las otras opciones del titular,
 «solo Precaución» o «bloqueo como hoy», necesitarían otra enmienda); `heuristic` en un tipo DNS es un error de
-configuración. Fuente parada: sin cambios en origen durante más de 180 días ⇒ retenida; fecha que no se puede saber ⇒
-retenida (`stale_unknown`; decisión (d) de las Notas). **Fallo cerrado:** fichero de popularidad ausente, con más de 45
-días o con menos del 90 % de `--popularity-expected` ⇒ la compilación falla (`popularity_unusable <motivo>`); el
-control nunca se salta. `--popularity-pending` (decisión (a) de las Notas): la compilación corre sin la regla 5, el
+configuración. Fuente parada: sin cambios en origen durante más de 180 días ⇒ retenida; fecha que no se puede consultar
+hoy ⇒ la
+de la release anterior, y sin ella la compilación **falla**; fuente sin fecha posible ⇒ retenida (`no_date`; decisión
+(d) cambiada, §65.4). `publish_lists.py` escribe `upstream_changed_at` de cada fuente en `source-counts.json`. **Fallo
+cerrado:** fichero de popularidad ausente, con mes ilegible, con más de 60 días desde el final de su mes, con menos del
+90 % de `--popularity-expected` o sin un canario ⇒ la compilación falla (`popularity_unusable <motivo>`); el control
+nunca se salta. `--popularity-pending` (decisión (a) de las Notas): la compilación corre sin la regla 5, el
 informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca** publica una compilación así.
-**Valores provisionales hasta el §65:** las siete fuentes de peligro activas reciben `confidence: "community"` y
-`c02b_basis: {"via": "channel", "date": <día del commit>, "ref": "decisions-7 §64.6, provisional hasta §65"}`; FP-6 los
-sustituye por los del director.
+**Valores tras el §66 (FP-R ya quitó seis):** `cert-polska` recibe `confidence: "confirmed"` y `c02b_basis: {"via":
+"channel", "date": <día del commit>, "ref": "decisions-7 §66.2; FP-0", "measured": "fp0-medicion.md §2–§4 (totales)",
+"definition_sha256": …}`; FP-6 completa los valores del director (alarmas).
 
 - [ ] **Paso 1: Pruebas que fallan** (§64.6): `name_within_first_million_is_removed`,
   `community_entry_alone_is_not_listed`, `community_entry_with_independent_second_source_is_listed`,
@@ -1207,23 +1420,38 @@ sustituye por los del director.
   `real_phishing_under_popular_platform_is_kept` (`evil.pages.dev` con `pages.dev` en el puesto 50),
   `unknown_upstream_date_holds_source`, `entry_older_than_max_age_is_dropped`,
   `danger_source_without_c02b_basis_is_refused`, `danger_source_without_confidence_is_refused`,
-  `one_by_one_basis_over_2000_or_without_hash_is_refused`, `popularity_pending_build_is_never_published`.
+  `one_by_one_basis_over_2000_or_without_hash_is_refused`, `popularity_pending_build_is_never_published`; enmienda 65:
+  `crux_www_origin_protects_registrable_domain` y `crux_platform_origin_does_not_protect_platform_apex` (las dos del
+  §3.2 del segundo dictamen: `evil.pages.dev` no queda protegido por `https://algo.pages.dev`),
+  `popularity_age_counts_from_end_of_data_month` (mes 2026-11: vale el 2027-01-29, falla el 2027-01-31),
+  `popularity_without_a_canary_fails_closed`, `popularity_rank_is_the_crux_bucket`,
+  `build_report_has_popularity_sha256_month_and_attribution`, `popularity_rule_never_applies_to_ads_or_trackers`,
+  `held_source_corroborates_nothing`, `one_by_one_reviewed_entry_enters_alone`,
+  `failed_date_lookup_uses_previous_release_date`, `failed_date_lookup_without_previous_date_fails_the_build`,
+  `source_without_any_date_is_held` (estas tres sustituyen a `unknown_upstream_date_holds_source`), Python
+  `danger_source_changed_without_new_measurement` (§66.3.4: se cambia la `url` de `cert-polska` en una copia de
+  `sources.json` sin tocar `c02b_basis` ⇒ rojo).
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar** con ficheros de popularidad fabricados en las pruebas; valores provisionales en
   `data/sources.json`; `lists.yml` usa `--popularity-pending` en `--dry-run`.
 - [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI.
 - [ ] **Paso 5: Commit** `feat(cli): popularity, source confidence, stale-source hold and fail-closed checks`.
-- [ ] **Paso 6 (EN ESPERA de la elección del titular tras la 2.ª ronda del abogado):** la fuente de popularidad real
-  (`kind` propio que nunca se publica, ficha, atribución y licencia que diga el abogado, `--popularity-expected`
-  medido) entra en `data/sources.json` y `lists.yml` deja `--popularity-pending`. Prueba
-  `popularity_source_is_never_a_published_kind`. Commit `feat(lists): popularity list for the false-positive control`.
+- [ ] **Paso 6 (EN ESPERA de Q1, el sí del titular a CrUX):** entrada `crux-top-1m` (`kind` propio que nunca se
+  publica, `crux-csv`, `CC-BY-4.0`), ficha en `fuentes-de-datos.md` con el §2.4 entero, atribución en `NOTICE`,
+  huella de la línea de licencia de la página de metodología de Google en el vigilante (Tarea 18) **que falla cerrada**:
+  sin poder comprobarla 14 días, la compilación falla (la regla 5 nunca se desactiva; segundo dictamen §2.4.7). La
+  descarga lista `data/global/` y baja el `AAAAMM.csv.gz` más reciente (decisión (i)); `lists.yml` deja
+  `--popularity-pending`. Pruebas `popularity_source_is_never_a_published_kind`,
+  `popularity_file_is_never_an_artifact_or_asset`, `crux_licence_unverifiable_fails_closed`. Commit
+  `feat(lists): CrUX popularity list for the false-positive control`.
 
 ---
 
 ### Task FP-3: Informe de quitadas, retención con suelo por tipo, alarma de fuente y de crecimiento
 
 **Spec:** §64.6 (informe, alarma de fuente, FP-3), §64.3 (AdGuard: retención por crecimiento por la lógica del suelo;
-uBlock por encima de 2 000), §63.3 (suelo); dictamen del abogado §5.3.5, §6 C0.2.c. **El `--hold` y el suelo por tipo
+uBlock por encima de 2 000), §63.3 (suelo); §65.1 punto 2 (hashes de Echap), §65.3.1 (crecimiento de una fuente de
+peligro), §66.3.5 (reglas de sufijo); dictamen del abogado §5.3.5, §6 C0.2.c. **El `--hold` y el suelo por tipo
 pasan aquí desde la Tarea 18** (decisión (h) de las Notas); la Tarea 18 los consume. Skills: Doctor Rust,
 `desarrollo-movil-senior`.
 
@@ -1238,6 +1466,7 @@ grupo (c), también las seis de `ads`/`trackers` ya activas), `docs/formats.md`;
 // korin build: --hold <id>:<reason> (repeatable; reason: licence|gone|unverified|stale|stale_unknown).
 // The build itself also holds: alarm (fp_alarm passed), growth (growth_alarm passed), reviewed_set_changed
 // (via one-by-one and the SHA-256 of the built set differs from reviewed_sha256), over_reviewed_cap (> 2 000).
+// Amendment 65 adds: suffix_rules (more than 3 suffix rules removed by rule 1 or 5), exclude_unreadable (Echap hashes).
 // A held source is not built into its kind, is reported as `held <id> <reason>` (not as a missing source to
 // `check_previous_sources`, build.rs:1323-1340), and its floor still counts in its kind's floor:
 // floor(kind) = max( Σ over every source of the kind in sources.json of max(min_entries, --source-min-entries),
@@ -1250,8 +1479,19 @@ grupo (c), también las seis de `ads`/`trackers` ya activas), `docs/formats.md`;
 línea que la quitó), ordenado; más un resumen por fuente (entradas, quitadas por regla, quitadas entre los 10 000
 primeros, proporción quitada). Campos: `"fp_alarm": {"max_removed_top10k": n, "max_removed_share": x}` (fuentes de
 peligro; valores del §65 en FP-6) y `"growth_alarm": {"group": "<g>", "max_entries": n, "max_growth": 0.5}` (grupo
-(c); `group` suma varias fuentes: las ocho de AdGuard con `max_entries` 25 000 y `max_growth` 0,5, dictamen §5.3.5;
-el resto, `max_growth` 0,5 y `max_entries` = 2 × las entradas medidas el día del commit). El crecimiento se mide frente
+(c) **y también de peligro**, §65.3.1: un envenenamiento por la lista de origen se nota como crecimiento; `group` suma
+varias fuentes: las ocho de AdGuard con `max_entries` 25 000 y `max_growth` 0,5, dictamen §5.3.5; el resto,
+`max_growth` 0,5 y `max_entries` = 2 × las entradas medidas el día del commit; valores de peligro en FP-6).
+**Reglas de sufijo (§66.3.5):** más de 3 reglas de sufijo de una fuente en una compilación quitadas por la regla 1 o
+la 5 (sufijo público, plataforma o nombre popular) ⇒ alarma de la fuente (retenida, motivo `suffix_rules`): es la
+marca de una lista descuidada. **Hashes de Echap (§65.1 punto 2, hasta que el abogado dictamine su texto):**
+`echap-stalkerware-hashes` gana `"exclude_apps": {"column": "<columna del nombre de la app en samples.csv>",
+"names_from": "<URL de watchware.yaml de Echap>", "names_also": ["Traccar", "Bark"]}`; `fetch_sources.py` baja
+`watchware.yaml` y saca los nombres con un lector de líneas fijo (sin crate ni módulo YAML; el formato se comprueba
+en el fichero real en el Paso 1, y si no hay columna de app en `samples.csv` la tarea para y va al director); la
+compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres y cuenta las quitadas por app en
+el informe (FP-0 las cuenta); fichero ilegible o con cero nombres ⇒ `--hold
+echap-stalkerware-hashes:exclude_unreadable`. El crecimiento se mide frente
 a `source-counts.json` de la release anterior; ausente o ilegible ⇒ solo el tope absoluto, y las notas lo dicen
 (decisión (f)). uBlock badware: `c02b_basis.via = "one-by-one"` y retenida por encima de 2 000 reglas puras.
 
@@ -1262,7 +1502,11 @@ a `source-counts.json` de la release anterior; ausente o ilegible ⇒ solo el to
   `group_c_source_over_growth_alarm_is_held`, `adguard_group_over_25000_is_held`,
   `missing_previous_counts_applies_only_the_cap`, `one_by_one_source_with_changed_set_is_held`,
   `ublock_over_2000_pure_rules_is_held`, `release_notes_name_each_held_source_and_withheld_kind` (cada motivo),
-  `fp_report_is_an_artifact_not_a_release_asset`; Python `every_group_c_source_has_growth_alarm`.
+  `fp_report_is_an_artifact_not_a_release_asset`; Python `every_group_c_source_has_growth_alarm`; enmienda 65:
+  `danger_source_over_growth_limit_is_held`,
+  `more_than_three_suffix_rules_on_suffix_platform_or_popular_name_raise_the_alarm`
+  (3 no, 4 sí), `echap_hashes_drop_watchware_traccar_and_bark_samples`, `echap_hashes_held_when_watchware_unreadable`,
+  `watchware_reader_reads_names_of_fabricated_file`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar.**
 - [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI con el artefacto del informe.
@@ -1270,16 +1514,19 @@ a `source-counts.json` de la release anterior; ausente o ilegible ⇒ solo el to
 
 ---
 
-### Task FP-4: Puerta de salida y ampliación de nunca bloquear
+### Task FP-4: Puerta de salida, prevención y ampliación de nunca bloquear
 
-**Spec:** §64.6 (umbrales, FP-4), §64.3 (adiciones a `never-block.txt`), §63.5.4 (cruce); dictamen del abogado §5.3.3,
-§6 C0.2.a. **`scripts/cross_check_sources.py` pasa aquí desde la Tarea 15** (decisión (g)). Skills:
+**Spec:** §64.6 (umbrales, FP-4), §64.3 (adiciones a `never-block.txt`), §63.5.4 (cruce), **§66.3 puntos 2, 3, 4 y 6**,
+§65.2 (iii); dictamen del abogado §5.3.3, §6 C0.2.a. **`scripts/cross_check_sources.py` pasa aquí desde la Tarea 15**
+(decisión (g)). Skills:
 `desarrollo-movil-senior`.
 
 **Ficheros:** crear `scripts/cross_check_sources.py`, `scripts/test_cross_check_sources.py`;
 `scripts/testdata/fp_vectors.tsv` (de FP-1); `core/crates/korin-cli/src/{build.rs,main.rs}` (`--dump-entries <dir>`:
 entradas finales de cada tipo de peligro en texto ordenado, solo para la puerta, nunca publicado);
-`.github/workflows/lists.yml` (paso de puerta después de compilar, también en `--dry-run`); `data/never-block.txt`.
+`.github/workflows/lists.yml` (paso de puerta después de compilar, también en `--dry-run` y con `bootstrap`; paso de
+la release viva al empezar); `data/never-block.txt`; crear `scripts/testdata/fp0_regression.tsv` (vectores) y
+`scripts/testdata/fp_canaries.txt` (canarios fijos), `scripts/check_live_release.py` y su prueba.
 
 **Interfaces (Produces, para FP-6 y las Tareas 15–17):**
 ```python
@@ -1289,10 +1536,29 @@ def cross(entries_by_source: dict[str, set[str]], never_block: set[str], brand_o
 APP_AND_SYSTEM_HOSTS: tuple[str, ...]   # hosts the app's list updater fetches from + Android connectivity/NTP/update hosts, each with a source comment
 def output_gate(dump_dir: Path, psl_dat: bytes, hosting: set[str], never_block: set[str], brand_official: set[str],
                 exact_user_content: set[str], restricted: list[str], false_positives: set[str],
-                popularity: list[str] | None) -> list[tuple[str, str, int]]   # (kind, name, rule) still matching 1-5 or 7
+                popularity: list[str] | None) -> list[tuple[str, str, int]]   # (kind, name, rule) still matching 1, 1b, 2-5 or 7
+def measure(source_id: str, entries: set[str], popularity: list[str], popularity_union: list[list[str]] | None,
+            ctx) -> dict   # `--measure <id>` (§66.3.4): hits per rule (1, 1b, 2–5, 7); hits at 10 000 / 100 000 /
+                           # 1 000 000; own-name hits in the first 100 000 (listed for one-by-one review); what lies
+                           # between 100 000 and 1 000 000; what rule 5 would remove with the union of the last 12
+                           # monthly files (`--popularity-union`, §65.2 (iii)); writes a TSV + summary outside data/
+def canaries(day_popularity: set[str]) -> set[str]   # fp_canaries.txt (never-block, brand, institutional, suffix and
+                           # platform samples) ∪ the names of fp0_regression.tsv present in that day's popularity file
+def check_live_release(release_dir: Path, references) -> list[tuple[str, str, str]]   # (kind, name, why)
 ```
+**Vectores (§66.3.3a):** `fp0_regression.tsv` = los 90 nombres legítimos de FP-0 (los 37 del §0.1 y los 53 del §0.3
+de `fp0-medicion.md`; **nunca** su apéndice A), cada uno con una fuente fabricada, un fichero de popularidad fabricado y
+la regla que debe quitarlo; los leen la prueba de Rust y `output_gate`. **Canarios (§66.3.3b):** sobre la salida real,
+antes de subir: un canario en una lista de peligro es un fallo del control ⇒ la compilación falla y no se sube nada.
+**Nunca** una lista fija de nombres que «no se pueden listar» (sería la lista prohibida del §64.6 y una forma de parar
+toda publicación desde fuera). **Recuperación (§66.3.2):** `bootstrap` solo se salta las comprobaciones contra el
+manifiesto anterior, **nunca** el control ni esta puerta. **Release viva (§66.3.6):** al empezar cada ejecución,
+`check_live_release.py` baja la `lists-current` publicada y la compara con las referencias del día (nunca bloquear,
+marcas, PSL, multiinquilino, popularidad si la hay, canarios); un acierto va al resumen de la ejecución y a las notas de
+la release, y la misma ejecución sustituye las listas. **Sin** borrado automático de activos publicados y **sin** un
+flujo con poder de apagar otros: un interruptor nuevo es una cosa nueva que atacar.
 `output_gate` es una **segunda implementación**, en Python y sin usar `korin-cli` (decisión (b)), del algoritmo de la
-PSL y de las reglas 1–5 y 7; cualquier resultado ⇒ salida 1, la compilación falla y no se publica nada. Con
+PSL y de las reglas 1, 1b, 2–5 y 7; cualquier resultado ⇒ salida 1, la compilación falla y no se publica nada. Con
 `--popularity-pending`, la regla 5 no se comprueba y el informe lo dice. **Nunca bloquear:** se añaden
 `APP_AND_SYSTEM_HOSTS`; cada adición es el host **más estrecho** que cubre la necesidad, justificado en un comentario
 en la línea anterior del propio fichero; una adición que es un dominio registrable lleva `# director §<n>` (va al
@@ -1304,7 +1570,13 @@ director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y 
   `output_gate_agrees_with_fp_vectors`, `output_gate_without_popularity_says_rule_5_unchecked`,
   `cross_reports_never_block_brand_and_app_hosts`, `cross_reports_subdomain_of_protected_name`,
   `never_block_has_app_and_system_hosts`, `every_never_block_addition_is_justified`,
-  `registrable_never_block_addition_has_director_mark`, `lists_yml_runs_output_gate_in_dry_run_too`.
+  `registrable_never_block_addition_has_director_mark`, `lists_yml_runs_output_gate_in_dry_run_too`; enmienda 65:
+  `recovery_publish_still_runs_the_fp_gate` (con `bootstrap`, una lista con un nombre protegido falla igual),
+  `fp0_regression_vectors_each_removed_by_its_rule`, `canary_in_a_danger_list_fails_the_build_and_uploads_nothing`,
+  `canaries_include_fp0_names_in_that_days_popularity_file`, `measure_reports_hits_per_rule_and_top_bucket`,
+  `measure_reports_100k_to_1m_and_twelve_month_union`, `live_release_hit_goes_to_summary_and_release_notes`,
+  `live_release_check_never_deletes_assets` (estática: el paso no llama a ningún borrado ni a `gh workflow disable`),
+  `output_gate_catches_rule_1b`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar**; las adiciones registrables a nunca bloquear van al director antes del commit.
 - [ ] **Paso 4: Verificar** scripts y Rust; `lists.yml --dry-run` en CI con la puerta en verde.
@@ -1312,43 +1584,148 @@ director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y 
 
 ---
 
-### Task FP-5: Canal de avisos de falso positivo
+### Canal de avisos de falso positivo (Tareas FP-5a a FP-5d; §65.3)
 
-**Spec:** §64.6 (FP-5), dictamen del abogado C0.3 y §5.3.7; R-133. Skills: `abogado-digital:despacho-digital`
-(textos), `desarrollo-movil-senior`. **EN ESPERA (parcial):** los textos y la propuesta de días esperan la 2.ª ronda
-del abogado; los días, la aceptación del titular. El formulario y el proceso se pueden preparar antes; no se hace el
-commit hasta tener los dos.
+**Titular (2026-12-20), literales:** «No quiero tener problemas con eso porque algún programa malicioso puede hacer de
+las suyas…»; «todo en automático que yo no tenga que hacer nada»; «Nada de IA entonces». **Fallo (§65.3): cero trabajo
+del titular, reglas fijas, sin IA.** **Principio: un aviso señala un nombre; no decide nada y nada de lo que dice es
+prueba.** Ningún aviso, ni ningún número de avisos, retira una entrada, ni a mano ni por máquina; una entrada sale de
+una lista de peligro solo por motivos que quien avisa no controla (reglas 1 a 6 cada día; la fuente la retira y la
+compilación siguiente la sigue). Mientras, el usuario tiene «Permitir este dominio». Solo se atienden peticiones de
+**quitar**; una petición de añadir se cierra con un texto fijo. Ningún paso de estas tareas usa un modelo de IA, una
+clave ni un servicio externo (R-136). **EN ESPERA:** la cabecera del formulario y los **ocho textos fijos** son de la
+**ronda 3 del abogado** (§65.3.7: si un canal que nunca juzga un dominio es diligencia defendible; los ocho textos; la
+cabecera **sin** «revisamos cada aviso a mano», con «Comprobación automática diaria durante 14 días» como objetivo, no
+garantía). Sin ellos no hay commit de FP-5a ni de FP-5b; si el abogado dice que una persona debe mirar los casos
+listados, **vuelve al director** antes de construir nada sobre ello.
 
-**Ficheros:** crear `.github/ISSUE_TEMPLATE/falso-positivo.yml`, `docs/legal/falsos-positivos.md` (proceso, días,
-registro de casos); `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/Notifications.kt` y
-`res/values{,-es}/strings.xml` (`fp_report_where`); `scripts/test_data_files.py`; test
-`android/app/src/test/kotlin/io/github/egt17baa/egtkorin/filter/NotificationsTest.kt` (o el existente del aviso).
+### Task FP-5a: Formulario, `config.yml` y la frase de la app
 
-**Interfaces (Produces):** `fp_report_where` (la dirección del formulario, solo texto; la app no envía nada), que la
-Tarea 19 relee y la Tarea 22 muestra en «Peligro» junto a `check_rectify`. Proceso: un nombre se quita **solo tras
-revisión**, nunca por la petición sola (un estafador también puede pedirlo); cada caso queda en
-`data/falsos-positivos.txt` (fecha y referencia del aviso) y, si se rechaza, en `docs/legal/falsos-positivos.md`;
-remisión al canal de la fuente cuando el error es de origen.
+**Spec:** §65.3 puntos 1, 3 y 7; segundo dictamen §4.2 (campos) y §4.3 (frase). Skills: `desarrollo-movil-senior`.
+
+**Ficheros:** crear `.github/ISSUE_TEMPLATE/falso-positivo.yml` y `.github/ISSUE_TEMPLATE/config.yml`
+(`blank_issues_enabled: false`); `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/Notifications.kt` y
+`res/values{,-es}/strings.xml` (`fp_report_where`); `scripts/test_data_files.py`; prueba en
+`android/app/src/test/kotlin/io/github/egt17baa/egtkorin/filter/NotificationsTest.kt` (o la existente del aviso).
+
+**Interfaces (Produces):** el formulario con los seis campos del §4.2 (dominio sin `https://` ni ruta; qué muestra
+EgtKorin; categoría opcional; por qué; relación; casilla de datos personales) y la cabecera de la ronda 3;
+`fp_report_where` = la frase literal del §4.3 (ES «¿Crees que es un error? Puedes permitir este dominio o avisarnos en
+github.com/Egt17baa/EgtKorin/issues.»; EN «Think this is a mistake? You can allow this domain or tell us at
+github.com/Egt17baa/EgtKorin/issues.»), solo texto (la app no envía nada), que la Tarea 19 relee y la Tarea 22 muestra
+en «Peligro» junto a `check_rectify`.
 
 - [ ] **Paso 1: Pruebas que fallan:** `issue_form_asks_name_list_and_reason_without_personal_data`,
+  `blank_issues_are_disabled`, `issue_form_header_promises_no_manual_review` (ni «a mano» ni «by hand»),
   `block_notice_shows_report_address`, `report_address_is_not_a_link_to_the_blocked_name`.
 - [ ] **Paso 2: Verlas fallar.**
-- [ ] **Paso 3: Implementar** con el texto y los días del abogado (y el visto del titular a los días).
+- [ ] **Paso 3: Implementar** con la cabecera de la ronda 3 (EN ESPERA).
 - [ ] **Paso 4: Verificar** scripts, Kotlin local; CI.
-- [ ] **Paso 5: Commit** `feat: false-positive report channel (issue form, process, address in the block notice)`.
+- [ ] **Paso 5: Commit** `feat: false-positive report form (no blank issues) and the report address in the block
+      notice`.
+
+### Task FP-5b: El flujo automático, su lector y la mirada diaria
+
+**Spec:** §65.3 puntos 1 a 4 y 7; R-136. Skills: `desarrollo-movil-senior`, `auditoria-seguridad:auditoria-seguridad`
+(el flujo lee texto de un desconocido).
+
+**Ficheros:** crear `.github/workflows/fp-triage.yml`, `scripts/fp_triage.py`, `scripts/test_fp_triage.py`,
+`scripts/testdata/kfl2_lookup.tsv` (vectores generados por `korin-cli`), `docs/legal/textos-avisos.md` (los ocho
+textos del abogado, ES y EN).
+
+**Interfaces (Produces):**
+```python
+TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "listed_facts", "left_lists",
+         "still_listed_closed")             # the lawyer's eight fixed texts, read from docs/legal/textos-avisos.md
+MAX_PER_ACCOUNT_24H = 3; MAX_OPEN = 20; LOOK_DAYS = 14
+def parse_report(event: dict) -> Report | Refusal   # reads $GITHUB_EVENT_PATH only; takes the name ONCE
+def normalise(name: str) -> str | None              # IDNA/punycode, lowercase, no trailing dot; homoglyphs → their
+                                                    # punycode form; None ⇒ malformed
+def kfl_contains(kfl: bytes, name: str) -> bool     # KFL2 lookup (docs/formats.md), exact and suffix, stdlib only
+def triage(report, lists_dir, licences: dict, open_issues, now) -> Action   # reply text id + facts + close?
+def daily_look(issue, first_comment: str, lists_dir, licences, now) -> Action   # reads the workflow's own first
+                                                    # comment (checked by author), never the issue body
+```
+Al abrir: mal formado, duplicado, por encima del límite, petición de añadir o nombre que no está en las listas
+actuales ⇒ texto fijo y **cerrado al momento** (esto es también la respuesta pública a un aviso falso para desacreditar
+el proyecto). Nombre listado ⇒ el flujo escribe en su **primer comentario** el nombre normalizado y los hechos (qué
+lista; qué fuente, según `list-licences.json` de la release, decisión (j); dónde pedir la corrección a esa fuente;
+«Permitir este dominio»), y mira otra vez tras cada compilación diaria durante 14 días: si salió, «ya no figura desde la
+compilación del <fecha>» y cerrado; a los 14 días, cerrado con los mismos hechos. **Inundación:** más de 3 avisos de una
+cuenta en 24 h, o más de 20 abiertos ⇒ cerrado con texto fijo; la palanca del titular, si alguna vez la quiere, es el
+límite de interacción de GitHub (FP-5d). Ningún texto acusa, promete ni cita a quien avisa. **El flujo es un blanco:**
+`permissions: {issues: write}` y nada más (ni `contents: write` ni otro), sin secretos, acciones fijadas por SHA, un
+checkout solo de la rama por defecto del proyecto (nunca nada del aviso), el aviso leído del fichero del evento y nunca
+interpolado (`${{ github.event.issue.* }}`) en un `run:`; disparadores `issues: [opened]` y `schedule` diario después
+de la hora de `lists.yml`; ejecutor estándar, menos de un minuto (`timeout-minutes: 2`).
+
+- [ ] **Paso 1: Pruebas que fallan**, con entradas hostiles (§65.4): `shell_characters_in_report_are_inert`
+  (`$(id)`, comillas, saltos de línea, `;`), `one_mib_body_is_refused_as_malformed`, `homoglyph_name_is_normalised`,
+  `body_edited_after_first_look_changes_nothing` (la mirada siguiente lee el primer comentario),
+  `every_report_ends_closed_by_the_workflow`, `no_reply_contains_reporter_text`,
+  `add_request_is_closed_with_fixed_text`,
+  `name_not_in_lists_is_closed_at_once`, `flood_over_three_per_account_or_twenty_open_is_closed`,
+  `listed_name_gets_facts_and_daily_look_for_14_days`, `left_lists_is_closed_with_build_date`,
+  `first_comment_from_another_author_is_ignored`, `kfl_contains_agrees_with_korin_cli_vectors`; estática
+  `fp_triage_workflow_writes_only_issues_and_never_interpolates_issue_text` (permisos, sin `secrets.`, sin
+  `github.event.issue` en `run:`, acciones por SHA), `fp_triage_uses_no_ai_and_no_secret`.
+- [ ] **Paso 2: Verlas fallar.**
+- [ ] **Paso 3: Implementar** con los ocho textos del abogado (EN ESPERA; hasta entonces, textos de prueba marcados
+  `PENDIENTE-ABOGADO` que la prueba `no_pending_lawyer_text_in_triage_texts` prohíbe en el commit final).
+- [ ] **Paso 4: Verificar** scripts; el flujo **no** puede ejercitarse antes del PR de la V1 (los flujos de
+  incidencias corren solo desde `main`): primer ejercicio real tras el merge (FP-6 Paso 5).
+- [ ] **Paso 5: Commit** `ci: automatic false-positive triage (no removal power, no secrets, fixed texts)`.
+
+### Task FP-5c: Regla 7, cuarto campo y caducidad
+
+**Spec:** §65.3 puntos 5 y 6. Skills: Doctor Rust.
+
+**Ficheros:** `core/crates/korin-cli/src/fp.rs`, `scripts/test_data_files.py`, `docs/formats.md`.
+
+**Interfaces:** formato de FP-1 (`<nombre>\t<fecha>\t<referencia>\t<fuentes>`). Si una fuente que **no** está en el
+cuarto campo lista el nombre en una compilación posterior, la compilación **ignora la línea** y lo dice en el informe
+(`override_lapsed <nombre> <fuente>`); una línea que nombra un sufijo público, una plataforma (`hosting` o
+multiinquilino) o un nombre protegido (nunca bloquear, marcas) invalida el fichero. Se usa en la revisión semestral o
+ante una reclamación legal formal (la prepara una sesión, abogado primero), **nunca** como respuesta a un aviso.
+
+- [ ] **Paso 1: Pruebas que fallan:** `override_lapses_when_a_new_source_lists_the_name`,
+  `override_on_platform_or_protected_name_is_refused`.
+- [ ] **Paso 2: Verlas fallar.**
+- [ ] **Paso 3: Implementar.**
+- [ ] **Paso 4: Verificar** las puertas Rust y scripts.
+- [ ] **Paso 5: Commit** `feat(cli): false-positive overrides record their sources and lapse on a new source`.
+
+### Task FP-5d: Manual de operación del canal
+
+**Spec:** §65.3 puntos 3, 5, 6 y 7; segundo dictamen §4.4. Skills: `abogado-digital:despacho-digital`.
+
+**Ficheros:** crear `docs/legal/falsos-positivos.md`; `scripts/test_docs_lists.py`.
+
+Contenido: el principio del §65.3; qué hace el flujo y qué no (sin retirada, sin IA); la palanca de inundación
+(límite de interacción de GitHub, cómo activarlo); la **reclamación legal formal** (lo único que llega al titular en
+persona: abogado primero, una sesión prepara la línea de la regla 7); la revisión semestral; el registro de casos
+(aviso, fechas, regla, fuente; sin datos personales); la plantilla P6-02 con los textos de la ronda 3.
+
+- [ ] **Paso 1: Prueba que falla:** `fp_runbook_names_no_removal_power_and_legal_demand_path`.
+- [ ] **Paso 2: Escribir** el manual.
+- [ ] **Paso 3: Verificar** scripts.
+- [ ] **Paso 4: Commit** `docs(legal): false-positive channel runbook`.
 
 ---
 
 ### Task FP-6: Valores del director, documentos, ensayo con datos reales y puerta de la V1
 
-**Spec:** §64.6 (FP-6, puerta de la V1), §64.3 (base de C0.2.b de cada fuente de peligro); R-132, R-133. **EN ESPERA:**
-del §65 (valores) para los Pasos 1–4; de la lista de popularidad (FP-2 Paso 6) para el Paso 5. Skills:
-`abogado-digital:despacho-digital`, `desarrollo-movil-senior`.
+**Spec:** §64.6 (FP-6, puerta de la V1), §64.3 (base de C0.2.b de cada fuente de peligro), §66.2 (valores), §66.3.1
+(puerta), §65.3 (primer ejercicio del canal); R-132, R-133, R-137. **EN ESPERA:** de los valores del director tras
+FP-0b (alarmas) para los Pasos 1–4; de Q1 (FP-2 Paso 6) para el Paso 5. Skills: `abogado-digital:despacho-digital`,
+`desarrollo-movil-senior`.
 
-**Ficheros:** `data/sources.json` (valores del §65 en las siete fuentes activas: `confidence`, `copies`,
-`c02b_basis`, `fp_alarm`, `max_entry_age_days` donde aplique; o su retirada si el director la falla),
-`docs/legal/fuentes-de-datos.md` (sección «Control de falsos positivos»: método, reglas 1–7 con lo que cuesta cada una
-en cobertura según FP-0, el residuo de R-133 dicho tal cual, y la base de C0.2.b de cada fuente de peligro),
+**Ficheros:** `data/sources.json` (valores del director en las fuentes de peligro que quedan tras FP-R, hoy
+`cert-polska` `confirmed`: `fp_alarm`, `growth_alarm`, `c02b_basis` completo), `docs/legal/fuentes-de-datos.md`
+(sección «Control de falsos positivos»: método, reglas 1, 1b, 2–7 con lo que cuesta cada una en cobertura según FP-0
+**en totales** (nunca su apéndice), las cinco fuentes fuera de la V1 y lo que cuesta (unos 41 000 nombres; `malware`
+casi vacío en la V1, R-137, dicho tal cual), el residuo de R-133 dicho tal cual, la base de C0.2.b de cada fuente de
+peligro),
 `docs/release-gate.toml`, `scripts/test_data_files.py`, `scripts/test_docs_lists.py`.
 
 - [ ] **Paso 1: Prueba que falla:** `every_danger_source_has_c02b_basis_and_confidence` (sobre el `data/sources.json`
@@ -1356,11 +1733,49 @@ en cobertura según FP-0, el residuo de R-133 dicho tal cual, y la base de C0.2.
 - [ ] **Paso 2: Escribir** los valores del §65 y la sección de `fuentes-de-datos.md`.
 - [ ] **Paso 3: Ensayo con datos reales:** `lists.yml --dry-run` en CI; el resumen por fuente y el `fp-report.tsv` van
   al director **antes de activar ninguna fuente nueva de peligro** (Tareas 15 `et-open-phishing` y 16
-  `ublock-badware`).
+  `ublock-badware`), con cuántas veces quedó retenida uBlock por cambio de su conjunto revisado: retenida más veces que
+  no ⇒ sale de la V1 por fallo del director (decisión (e), §65.4).
 - [ ] **Paso 4: Commit** `docs(legal): false-positive control method, per-source values and V1 gate`.
-- [ ] **Paso 5 (EN ESPERA de la lista de popularidad): puerta de la V1** en `release-gate.toml`: el control corre en
-  `lists.yml` en la cabeza de la V1 **sin** `--popularity-pending` y el informe del ensayo da **0** en la puerta de
-  salida; abierta hasta entonces.
+- [ ] **Paso 5 (EN ESPERA de Q1): puerta de la V1** en `release-gate.toml`, tres elementos abiertos hasta cumplirse:
+  (1) el control corre en `lists.yml` en la cabeza de la V1 **sin** `--popularity-pending` y el informe del ensayo da
+  **0** en la puerta de salida; (2) **`lists.yml` sigue desactivado hasta que el commit que lo reactiva contiene el
+  control** (§66.3.1; titular: «También quiero que no vuelva a pasar esto»): el titular lo activa solo tras el merge
+  del PR de la V1, y la primera ejecución tras activarlo da 0 en la puerta y en los canarios; (3) **después del merge**,
+  el proyecto abre un aviso de prueba y el flujo de FP-5b lo contesta y lo cierra solo (los flujos de incidencias corren
+  solo desde `main`). Pruebas `release_gate_has_lists_yml_enable_item` y `release_gate_has_first_report_exercise_item`.
+
+---
+
+### Task FP-7: Una categoría sin lista nunca sale como protegida
+
+**Spec:** §66.2 («A kind with no list must say so»), Invariante 1, R-137. Skills: `desarrollo-movil-senior`. Texto
+nuevo releído por el abogado en la Tarea 19.
+
+**Lo que hace hoy la app con un tipo que falta en la generación instalada:** `EngineConfig.missing`
+(`filter/EngineConfig.kt:112-115`) cuenta la categoría sin fichero como ausente; `FilterRunner.kt:451` la pone en
+`FilterState.Active(missing)`; `HomeState.activeShield` (`ui/home/HomeState.kt:264-282`) da `Shield.Partial` con la
+categoría en `notReady` (nunca «Protección activa»); la tarjeta da `ModuleStatus.NotReady` (`HomeState.kt:332`); el
+texto es `shield_detail_not_ready` (`ui/home/ShieldTexts.kt:99`; `res/values-es/strings.xml:66`: «Aún no disponible
+(las listas se están preparando): %1$s»). Es decir: **no** sale como protegida, pero el motivo es falso cuando la
+generación instalada simplemente no trae esa lista (en la V1 no llegará). Rutas relativas a
+`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/`.
+
+**Ficheros:** `ui/home/HomeState.kt` (`Shield.Partial` gana `noList: Set<FilterCategory>`: categoría activada, con
+generación instalada (`listsInstalledAtUnix` no nulo) que no trae su fichero; `notReady` queda para «aún no hay
+listas»),
+`ui/home/ShieldTexts.kt`, `res/values{,-es}/strings.xml` (`shield_detail_no_list`: ES «Sin lista en esta versión:
+%1$s», EN «No list in this version: %1$s», hasta la lectura del abogado), la tarjeta del módulo
+(`ModuleStatus.NoList`); pruebas en `android/app/src/test/kotlin/io/github/egt17baa/egtkorin/ui/home/HomeStateTest.kt`
+(o la existente).
+
+- [ ] **Paso 1: Pruebas que fallan:** `category_without_a_list_is_not_shown_as_protecting` (generación instalada sin
+  `malware`, filtro activo, listas al día: el escudo no es `Protected`, la tarjeta de «Sitios de malware» no es
+  `Active`, y el detalle nombra la categoría con `shield_detail_no_list`), `no_lists_yet_still_says_preparing`
+  (sin generación: `shield_detail_not_ready` como hoy).
+- [ ] **Paso 2: Verlas fallar.**
+- [ ] **Paso 3: Implementar.**
+- [ ] **Paso 4: Verificar** Kotlin local; CI (Robolectric).
+- [ ] **Paso 5: Commit** `fix(app): a category with no list in the installed lists says so, never protected`.
 
 ---
 
@@ -1387,13 +1802,15 @@ ET.
 - [ ] **Paso 1: Prueba que falla:** `checker_sources_present_with_fichas` (cada id tiene su ficha y su `legal`), y que
   `shorteners`/`hosting`/`psl` no tienen fuentes de otro tipo; `cross_reports_never_block_brand_and_app_hosts` y
   `cross_reports_subdomain_of_protected_name` (`test_cross_check_sources.py`, de FP-4, siguen verdes);
-  `no_out_of_v1_source_in_sources_json` (ningún id `netapi-compromised` ni `scamsniffer-domains`, fuera de la V1;
-  ningún `echap-stalkerware-websites`, Plan (ii); las tres `adguard-*-firstparty` **salen** de la lista prohibida,
-  §64.3).
+  `no_out_of_v1_source_in_sources_json` (ahora de FP-R) sigue verde; las tres `adguard-*-firstparty` no están en
+  `OUT_OF_V1_SOURCES` (§64.3).
 - [ ] **Paso 2: Ejecutar `korin build` en local** sobre las descargas reales (scratchpad) y anotar `entries`/`skipped`
   por fuente. Para ET: la lista de dominios con su `sid` va al abogado (condición (i)) y se mide el solapamiento con
   las otras fuentes de phishing; la fuente no se añade hasta su visto bueno. `cross_check_sources.py` sobre
-  `et-open-phishing`: un cruce no vacío va al director antes de seguir.
+  `et-open-phishing`: un cruce no vacío va al director antes de seguir. **Enmienda 65:** `et-open-phishing` es una
+  fuente de peligro nueva: **espera a Q1** (sin regla 5 no entra ninguna) y a su medición
+  `cross_check_sources.py --measure et-open-phishing` con cada coincidencia de nombre propio entre los 100 000 primeros
+  revisada una a una; el informe va a la ficha (fecha y resultado) y su ruta a `c02b_basis.measured` (§66.3.4).
 - [ ] **Paso 3: Añadir** las entradas.
 - [ ] **Paso 4: Verificar** scripts y, en CI, `lists.yml` en modo de prueba con las 23 fuentes: verde, licencias por
   lista correctas y asset de fuente de `shorteners` (CC-BY-SA) y `psl` (MPL).
@@ -1426,7 +1843,12 @@ manual).
   `no_out_of_v1_source_in_sources_json` sigue verde.
 - [ ] **Paso 2b: Revisión una a una** de las reglas puras de uBlock: cada dominio con su motivo en un anexo del
   dictamen de la ficha (no en `data/`); un dominio legítimo conocido va al director y la fuente no se añade sin su
-  palabra; se anotan número, fecha y SHA-256 del conjunto.
+  palabra; se anotan número, fecha y SHA-256 del conjunto. **Enmienda 65 (§66.2):** la revisión una a una **cuenta
+  como confirmación** (`c02b_basis.via = "one-by-one"`, entra sola por la regla 6, FP-2); las **6 webs de
+  desinformación** que FP-0 señaló (no son estafa, anuncio malicioso ni phishing; `fp0-medicion.md` §2.5) salen por
+  **líneas de la regla 7** en `data/falsos-positivos.txt` (referencia `decisions-7 §66.2`, cuarto campo
+  `ublock-badware`); la entrada con forma de IP sale por la regla 1b. Puerta añadida: **espera a Q1** (fuente de
+  peligro nueva) y a `cross_check_sources.py --measure ublock-badware`.
 - [ ] **Paso 3: Medir** (`korin build` local): `entries`/`skipped` y `scripts/cross_check_sources.py` (nunca bloquear,
   dominios oficiales de `data/marcas.json`, hosts de la app y del sistema); un cruce no vacío va al director antes de
   seguir. Zscaler: el abogado lee la lista de hashes extraída con el fichero de origen de cada uno.
@@ -1516,6 +1938,9 @@ fuente retenida sigue en el suelo de su tipo; por debajo del suelo, o con todas 
 se publica** (falta en el manifiesto nuevo; la app dice que falta esa lista, nunca «Sin coincidencias»).
 **Avisos (§63.3.2):** las notas de la versión y la incidencia nombran **cada** fuente retenida (id, motivo: cambiada,
 desaparecida o sin comprobar desde `AAAA-MM-DD`/nunca) y cada tipo no publicado.
+**CrUX (§65.2, enmienda 65):** la huella de su licencia (línea de la página de metodología de Google) es la única
+que **no retiene**: sin poder comprobarla durante 14 días, la compilación **falla** (la regla 5 nunca se desactiva;
+segundo dictamen §2.4.7); prueba `crux_licence_unverifiable_fails_closed` (de FP-2 Paso 6, que la entrada añade).
 **Días (§64.1):** `HOLD_AFTER_DAYS = 14`, fijo: es el número de la pregunta que contestó el titular y el que usa el
 dictamen (§2.6, §5.2.6); se escribe en la sección del vigilante de `fuentes-de-datos.md`.
 
@@ -1556,7 +1981,8 @@ Añadidos por el §63: `check_level_caution_incomplete` (encabezado de una «Pre
 literalmente «No se pudo comprobar del todo», §63.2); `check_signal_user_content_host` («en este sitio cualquiera puede
 publicar páginas», o la redacción del abogado con ese sentido, §63.5.1); `check_qr_busy` (lectura del QR que esperó
 demasiado detrás de un análisis de archivos: «No se pudo leer el QR ahora; inténtalo en un momento», Tarea 21).
-Añadido por el §64.6: el abogado relee `fp_report_where` (FP-5) y su lugar junto a `check_rectify`.
+Añadido por el §64.6: el abogado relee `fp_report_where` (FP-5a) y su lugar junto a `check_rectify`. Añadido por la
+enmienda 65: también `shield_detail_no_list` (FP-7) y su lugar en el escudo y la tarjeta.
 **Textos por tipo (§63.1 nota 3):** un texto de `check_signal_list_phishing`/`check_signal_list_malware` cierto para
 todas las fuentes de su tipo; el abogado comprueba en su dictamen, fuente por fuente, que el texto del tipo **y los
 textos existentes del filtro** (`danger_title_phishing`, `danger_title_malware`, `danger_summary`,
@@ -1847,14 +2273,18 @@ exportada, `PROCESS_TEXT` con `mimeType="text/plain"`, etiqueta «Comprobar con 
 
 ### Task 24: Emulador: el comprobador de punta a punta
 
-**Spec:** §4, §5, §11 bis.3; riesgos R-22 (cero red), R-23, R-129, R-130; dictamen §63.4, §63.5.2, §63.5.3, §63.5.5.
-Skills: `desarrollo-movil-senior`, `android-qa-libre:probar-android`.
+**Spec:** §4, §5, §11 bis.3; riesgos R-22 (cero red), R-23, R-129, R-130; dictamen §63.4, §63.5.2, §63.5.3, §63.5.5,
+**§68.2** (fusible de 7 días: ninguna dependencia de una publicación, sin reloj falso en el producto). Skills:
+`desarrollo-movil-senior`, `android-qa-libre:probar-android`.
 
 **Ficheros:** crear `android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/check/{CheckEndToEndTest.kt,
-QrEndToEndTest.kt,HostParityTest.kt,CheckCostTest.kt}`, `…/androidTest/…/filter/FilterCostTest.kt`, una carpeta de
-listas de prueba firmadas con la clave de prueba (como la de los emuladores del 5b, por `-PlistsSnapshotDir`: la vía
-**solo de pruebas** del §38.5, nunca la instantánea que se publica) con `phishing-ejemplo.test` y los tres tipos
-nuevos; `scripts/make_big_test_lists.py` (+ `scripts/test_make_big_test_lists.py`), `.github/workflows/android.yml`
+QrEndToEndTest.kt,HostParityTest.kt,CheckCostTest.kt,OldListsEndToEndTest.kt}`,
+`…/androidTest/…/filter/FilterCostTest.kt`, una carpeta de listas de prueba con `phishing-ejemplo.test` y los tres
+tipos nuevos, **generada en la misma ejecución de CI** (§68.2), firmada con la clave de prueba y con `generated_at` =
+la hora de esa ejecución, pasada por `-PlistsSnapshotDir` (la vía **solo de pruebas** del §38.5); **nunca** una carpeta
+comprometida con fecha fija ni la `lists-current` real, y **ningún** reloj falso ni ajuste de «ahora» en el producto
+(haría pasar listas viejas por actuales, Invariante 1); `scripts/make_big_test_lists.py` (+
+`scripts/test_make_big_test_lists.py`), `.github/workflows/android.yml`
 (pasar la carpeta y las listas grandes; las cinco filas de la matriz); `core/crates/korin-core/tests/data/host_corpus.tsv`
 (la tabla fija de la Tarea 2, exportada para compartirla).
 
@@ -1864,6 +2294,11 @@ nuevos; `scripts/make_big_test_lists.py` (+ `scripts/test_make_big_test_lists.py
 prueba; `n = ceil(1.5 × máx(entries de cada tipo en el manifiesto de la release de listas más reciente y en la ejecución
 en seco de la Tarea 17))`, anotado en el informe.
 
+- [ ] **Paso 0: Aserción previa (§68.2).** Toda prueba de esta tarea que afirma «Sin coincidencias» o una
+  «Precaución» a secas afirma **antes** que las listas instaladas son las de prueba (huella de la clave de prueba) y
+  están al día (`ListsAgeState.CURRENT`), y si no, falla con un mensaje que lo dice
+  (`assertTestListsCurrent()` en un ayudante común). **Defecto:** una prueba que pasaría con la instantánea real, o
+  que se pone roja solo porque pasaron días.
 - [ ] **Paso 1: Pruebas** (en las **cinco** versiones: 34, 35, 36, 37.0 y 37.2): `listed_domain_is_danger_end_to_end`,
   `shared_text_from_another_app_is_checked` (`am start` con `SEND`), `process_text_from_a_text_field`,
   `qr_screenshot_from_picker_is_read`, `hostile_images_never_crash` (enorme, truncada, no imagen, QR > 4 KiB),
@@ -1871,6 +2306,11 @@ en seco de la Tarea 17))`, anotado en el informe.
   un dominio único, el stub no lo ha visto), `nothing_persisted_after_check` (Room, `filesDir`, `cacheDir` y logcat sin
   el dominio), `analyzer_killed_mid_qr_is_unreadable_not_a_crash`, `memory_of_one_check_is_bounded` (pico medido con
   `nativeHeapTakePeakBytes`, anotado).
+- [ ] **Paso 1b: El lado viejo, de punta a punta (§68.2):** `old_lists_never_show_no_match_end_to_end`: las listas se
+  vuelven a apuntar a un `generated_at` de hace **8 días** con `ListsStore.repoint`, como hace `E2eEicarList`
+  (`androidTest/…/files/E2eEicarList.kt`), y un enlace limpio muestra «No se pudo comprobar del todo», nunca «Sin
+  coincidencias»; restaura al acabar. Es lo que caza un comprobador cableado a un «al día» constante. **Si no puede
+  hacerse sin una segunda compilación del APK, va al director antes de quitarla.**
 - [ ] **Paso 2: QR y análisis de archivos en serie (§63.4):** `analyzer_killed_by_qr_next_file_analysis_is_complete`
   (una imagen que mata `:analyzer`, después un archivo de prueba por la cola real: su fila llega a completa con su
   resultado correcto, ninguna fila de archivo se pierde ni queda completa por error: filas de Room antes y después),
@@ -1900,7 +2340,7 @@ en seco de la Tarea 17))`, anotado en el informe.
   va al director con las cifras.
 - [ ] **Paso 5: Ejecutar** en CI (cinco versiones); un rojo se trata con `superpowers:systematic-debugging` antes de
   tocar nada.
-- [ ] **Paso 6: Commit** `test(android): link checker end to end, host parity, cost with real-size lists`.
+- [ ] **Paso 6: Commit** `test(android): link checker end to end, old lists, host parity, cost with real-size lists`.
 
 ---
 
@@ -1934,7 +2374,10 @@ su evidencia), `scripts/test_docs_lists.py`.
   móvil: QR de fotos reales, «Compartir» desde WhatsApp, Gmail y el navegador, «Comprobar con EgtKorin» en Chrome y
   en Mensajes; y **D1 (§64.1): una comprobación cronometrada** de un enlace con las listas reales en el móvil del
   titular (defecto: más de 5 s, o «No se pudo comprobar del todo» con un dominio de prueba que está en la lista).
-  `release-gate.toml` gana también el elemento del control de falsos positivos (FP-6 Paso 5). En el informe al titular, en palabras llanas (§63.1 nota 9): «en un móvil real el comprobador dirá "No
+  `release-gate.toml` gana también los elementos del control de falsos positivos (FP-6 Paso 5) y, por el **§68.4**,
+  «listas publicadas como mucho **6 días** antes de compilar la release» (Plan 6; hoy la compilación no pone edad
+  máxima a las listas que mete en el APK). En el informe al titular, en palabras llanas (§63.1 nota 9): «en un móvil
+  real el comprobador dirá "No
   se pudo comprobar del todo" hasta las primeras listas publicadas desde `main` (V1)», y «la lista de webs de Echap
   entra con el Plan (ii)».
 - [ ] **Paso 5:** CI en verde en las cinco versiones (34, 35, 36, 37.0, 37.2), o cada rojo juzgado por el director.
@@ -1945,19 +2388,23 @@ su evidencia), `scripts/test_docs_lists.py`.
 Después de la Tarea 25: revisión final de la rama, una ola de correcciones y re-revisión; el director escribe las
 listas F y R (funcionamiento y resistencia) con su evidencia. **Sin menú de ramas ni PR.**
 
-**Orden de ejecución y dependencias.** En serie por defecto: 0 → 0b → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 →
-12 → 13 → 14 → FP-1 → FP-2 → FP-3 → FP-4 → FP-5 → FP-6 → 15 → 16 → 17 → 18 → 19 → 20 → 21 → 22 → 23 → 24 → 25.
-**Arranque (§64.4):** 0b y el carril A (6–11) ya pueden empezar, además de 0, 2, 3, 4 y 5; 1, 12–18, 21 y las FP
-esperan a que el director lea el diff de la enmienda 64. FP-2 Paso 6, FP-5 y FP-6 tienen pasos **en espera** (lista de
-popularidad, segunda ronda del abogado, §65); lo que no espera sigue, y las Tareas 15 (`et-open-phishing`) y 16 esperan
-el ensayo de FP-6 Paso 3. Dos carriles posibles sin ficheros comunes: carril A (motor) 2–10 y después
-11–12; carril B 1, 13, 14 (en ese orden; tocan `scripts/`, `data/`, `NOTICE`, `docs/legal/`). Dependencias que el
+**Orden de ejecución y dependencias.** En serie por defecto: 0 → 0b → FP-R → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10
+→ 11 → 12 → 13 → 14 → FP-1 → FP-2 → FP-3 → FP-4 → FP-5a → FP-5b → FP-5c → FP-5d → FP-6 → FP-7 → 15 → 16 → 17 → 18 →
+19 → 20 → 21 → 22 → 23 → 24 → 25.
+**Arranque (§65.4, enmienda 65):** 0, 0b, 2–11, 12, 13, 14 y 21 pueden empezar; con esta enmienda leída, FP-R, 1, FP-1
+a FP-5d y FP-7 en lo que no espera. **En espera** (tabla «Qué espera a quién» de las Notas): FP-2 Paso 6, FP-6 Paso 5 y
+las fuentes de peligro nuevas de 15 y 16 (Q1); los textos de FP-5a y FP-5b (abogado, ronda 3); FP-6 Pasos 1–4 (valores
+del director tras FP-0b); 15 (`et-open-phishing`) y 16 esperan además el ensayo de FP-6 Paso 3. Dos carriles posibles
+sin ficheros comunes: carril A (motor) 2–10 y después 11–12; carril B FP-R, 1, 13, 14 (en ese orden; tocan
+`scripts/`, `data/`, `NOTICE`, `docs/legal/`). Dependencias que el
 orden respeta: 0b antes de cualquier otro commit de documentos o del arnés del 5c; 3 antes de 5 y 7; 6 antes de 7–10;
 10 antes de 11 (los dos tocan `korin-jni`); 11 antes de 12 y 18 (`build.rs`); 1 (con su Paso 0, el dictamen de C0.2 en el repositorio)
 antes de 13–17, de FP-1 y de **toda** entrada nueva de `data/sources.json`; 3, 11, 13 y 14 antes de FP-1 (PSL, tipo
 `psl`, licencia `MPL-2.0` solo en `psl`, `marcas.json` y alojamientos); FP-1 a FP-4 antes de 15–17
 (`cross_check_sources.py`, grupo (c), PSL real antes de la primera `*_firstparty`); FP-3 antes de 18 (`--hold`, suelo);
-FP-6 Paso 3 antes de las fuentes nuevas de peligro de 15 y 16; 17 antes de 24 (tamaño de `ads`/`trackers`); 7 antes de 19 (códigos fijos); 10, 11, 14 y 19
+FP-6 Paso 3 antes de las fuentes nuevas de peligro de 15 y 16; FP-1 antes de FP-5c (formato de la regla 7); FP-5a antes
+de 19 y 22 (`fp_report_where`); FP-7 antes de 19 (`shield_detail_no_list`); 17 antes de 24 (tamaño de `ads`/`trackers`);
+7 antes de 19 (códigos fijos); 10, 11, 14 y 19
 antes de 20; 0 antes de 21; 19, 20 y 21 antes de 22; 22 antes de 23; 15 y 23 antes de 24.
 
 ## Plan de subidas (§63.6: el menor número de ejecuciones de la matriz)
@@ -1969,8 +2416,8 @@ subida que **no** toca `android/`, `core/` ni un activo que la app copia (`data/
 | Subida | Contenido | Matriz | Puerta |
 |---|---|---|---|
 | 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va al director; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
-| 2 | Tareas 1, 6–14 (dictamen de C0.2, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
-| 3 | Tareas FP-1 a FP-6 (lo que no espera) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | sí si FP-4, FP-5 o la Tarea 17 tocan `never-block.txt` o `android/`; si no, cancelada por id | `core`, `scripts`, `lists.yml --dry-run` verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
+| 2 | Tareas FP-R, 1, 6–14 (fuentes fuera de la V1, los dos dictámenes de C0.2, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
+| 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists.yml --dry-run` verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
 | 4 | Tareas 19–24 (textos, app, QR, pantalla, entradas, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host y costes) |
 | 5 | Tarea 25 y la ola de correcciones | sí | CI final en las cinco versiones; lista F/R del director |
 
@@ -1996,9 +2443,16 @@ Una subida solo de documentos entre medias (p. ej. una adenda del abogado suelta
   T1, T12, T15–T17, FP-1–FP-4, FP-6; §64.4 grupo (c) → FP-1, FP-3, T15, T17; §64.6 → FP-1 a FP-6. R-132 → FP-1–FP-6;
   R-133 → FP-5, FP-6 (residuo declarado); R-134 → T21 Paso 0. NetAPI: ninguna tarea (titular, «NetAPI fuera
   definitivamente»).
+- **Dictámenes §65, §66 y §68 (enmienda 65):** §65.1 → FP-R, FP-3, Tarea 1; §65.2 → FP-2, FP-4 (`--measure`), T18;
+  §65.3 → FP-5a–FP-5d, T1 Paso 0 y 4, FP-6 Paso 5; §65.4 → Notas (d), (e), FP-2, FP-6; §66.2 → FP-R, T1 Paso 1, FP-1,
+  FP-2, FP-6, FP-7, T16; §66.3 (1)–(6) → FP-6, FP-4, FP-4, FP-2/FP-4, FP-3, FP-4; §68.2 → T24 Pasos 0 y 1b; §68.4 →
+  T25 Paso 4. R-135 → FP-R, FP-3; R-136 → FP-5b; R-137 → FP-7, FP-6. Sin IA en ninguna tarea («Nada de IA
+  entonces»).
 - **Tipos:** `registrable`/`chain`/`danger_rule`/`group_c_rule` (FP-1) en FP-2, FP-3; `holds()` (FP-2) en FP-3, T18;
   `--hold`/suelo (FP-3) en T18; `cross`/`output_gate`/`APP_AND_SYSTEM_HOSTS` (FP-4) en FP-6, T15–T17; `fp_report_where`
-  (FP-5) en T19, T22; `DomainSet::matches_exact_entry` (T6) en T7; `SignalCode::UserContentHost` (T7) en T19, T20;
+  (FP-5a) en T19, T22; `shield_detail_no_list`/`ModuleStatus.NoList` (FP-7) en T19; `kfl_contains` (FP-5b) con los
+  vectores de `korin-cli`; formato de cuatro campos de la regla 7 (FP-1) en FP-5c, T16; `DomainSet::matches_exact_entry`
+  (T6) en T7; `SignalCode::UserContentHost` (T7) en T19, T20;
   `cross` (T15) en T16, T17; `CheckHeading`/`isCompleteFor` (T20) en T22; `QrRead.Busy`/`QR_QUEUE_WAIT_MS` (T21) en
   T19, T22, T24; `CheckTexts.COPY_CLEAN_ON_CAUTION` (T22, valor del dictamen de T19);
   `CheckLimits`/`ParsedUrl`/`Host` (T2) en T5, T7, T8, T10; `PublicSuffixes` (T3) en T5, T6, T7, T11;
@@ -2006,5 +2460,6 @@ Una subida solo de documentos entre medias (p. ej. una adenda del abogado suelta
   `SignalCode`/`IssueCode`/`Level` (T7) en T9, T10, T19; `CleanOutcome` (T8) en T10; `QrSummary` (T9) en T10;
   `nativeCheck*` (T10) en T20; `CAUTION_KINDS` (T11) en T20; `QrRead` (T21) en T22; `CheckResult`/`CheckOutcome`
   (T20) en T22; `SharedInput` (T23) usa `SharedFiles` existente.
-- **Puntos de revisión:** cada uno con su prueba en la tarea dueña (T2 y T24, T5, T20, T23/T5, T21, T7/T11, FP-1/FP-4).
+- **Puntos de revisión:** cada uno con su prueba en la tarea dueña (T2 y T24, T5, T20, T23/T5, T21, T7/T11, FP-1/FP-4,
+  FP-7).
 - **Proporción:** firmas, reglas, valores y nombres de prueba; ningún cuerpo de función.
