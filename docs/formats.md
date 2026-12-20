@@ -1556,8 +1556,10 @@ el *commit* de la app que acepta los nombres de fichero de ese tipo está en `ma
 entrada de un tipo que no conoce (§«Tipo desconocido»); este orden evita publicar un tipo que ninguna app instala ni
 comprueba. En la V1 el orden es: fusionar, publicar las listas con los tipos nuevos (`shorteners`, `hosting`,
 `psl`) y después compilar la release de la app que las incluye. `lists.yml` los compila con `--own
-shorteners=data/acortadores.txt --own hosting=data/alojamientos.txt --own-exact hosting=data/alojamientos-exactos.txt
---caution-exclude data/no-precaucion.txt`. `scripts/fetch_snapshot.py` no descarga ni escribe nada de una entrada de
+shorteners=data/acortadores.txt --own-exact shorteners=data/acortadores-exactos.txt --own hosting=data/alojamientos.txt
+--own-exact hosting=data/alojamientos-exactos.txt --caution-exclude data/no-precaucion.txt`. Un acortador propio
+exacto cuenta solo con su nombre: sus subdominios son enlaces propios del proveedor (`maps.app.goo.gl`; director
+§105.3). `scripts/fetch_snapshot.py` no descarga ni escribe nada de una entrada de
 tipo desconocido, ni la busca en `list-licences.json`.
 
 Orden obligatorio:

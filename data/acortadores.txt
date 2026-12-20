@@ -3,11 +3,11 @@
 # Written by the project (docs/legal/datos-propios-comprobador.md gives the page and date of each entry);
 # not copied from any other list.
 # Inclusion criterion: a host whose provider's own page shows it as a public link shortener.
-# Format: one host per line, matched as the name itself; '#' starts a comment.
+# Format: one host per line, matched as the name and every name under it; '#' starts a comment. A host whose
+# subdomains are the provider's own links goes in acortadores-exactos.txt instead.
 bit.ly
 tinyurl.com
 t.co
-goo.gl
 ow.ly
 is.gd
 v.gd

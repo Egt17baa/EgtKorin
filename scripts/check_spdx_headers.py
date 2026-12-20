@@ -25,6 +25,7 @@ SOURCE_SUFFIXES = (".kt", ".kts", ".rs", ".py", ".sh", ".yml", ".yaml", ".toml",
 EXCEPTIONS = {
     "data/hashes-allow.txt": "Apache-2.0",  # own data: Apache-2.0 (owner decision 2026-12-11, option A)
     "data/acortadores.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
+    "data/acortadores-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14, director §105.3)
     "data/alojamientos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/alojamientos-exactos.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)
     "data/no-precaucion.txt": "Apache-2.0",  # own data of the checker (Plan 5c Task 14)

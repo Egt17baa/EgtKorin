@@ -892,9 +892,14 @@ class DomainFiles(unittest.TestCase):
 # --- Plan 5c Task 14: the checker's own data (docs/legal/datos-propios-comprobador.md) -----------------------------
 
 CHECKER_REGISTER = ROOT / "docs" / "legal" / "datos-propios-comprobador.md"
-# The five own text files of the checker, Apache-2.0 with an SPDX header (data/marcas.json admits no comment).
-CHECKER_TEXT_FILES = ("acortadores.txt", "alojamientos.txt", "alojamientos-exactos.txt", "no-precaucion.txt",
-                      "parametros-de-rastreo.txt")
+# The six own text files of the checker, Apache-2.0 with an SPDX header (data/marcas.json admits no comment).
+CHECKER_TEXT_FILES = ("acortadores.txt", "acortadores-exactos.txt", "alojamientos.txt", "alojamientos-exactos.txt",
+                      "no-precaucion.txt", "parametros-de-rastreo.txt")
+# Each own caution list and the `korin lists build` argument that brings it into the published list (§99, §105.3).
+OWN_CAUTION_ARGS = (("acortadores.txt", "--own shorteners=data/acortadores.txt"),
+                    ("acortadores-exactos.txt", "--own-exact shorteners=data/acortadores-exactos.txt"),
+                    ("alojamientos.txt", "--own hosting=data/alojamientos.txt"),
+                    ("alojamientos-exactos.txt", "--own-exact hosting=data/alojamientos-exactos.txt"))
 # Neutral list of brand ids the file must carry, each with a name (director §96.1.1; Task 10b checks the same ids).
 MUST_HAVE_BRANDS = ("correos", "seur", "mrw", "dhl", "bbva", "santander", "caixabank")
 # FP-4 (amendment 73, §93.1): the output gate fails without any of these in the compiled `shorteners` list.
@@ -1179,8 +1184,8 @@ class CheckerOwnData(unittest.TestCase):
     def test_no_homonym_is_a_public_suffix_or_own_list_entry(self):
         # A homonym silences one brand's host signals under it: never a public suffix (it would cover every site
         # registered under it) and never a shortener, hosting or user-content entry (those keep their own signals).
-        listed = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt")) | set(
-            self.own("alojamientos-exactos.txt"))
+        listed = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
+            self.own("alojamientos.txt")) | set(self.own("alojamientos-exactos.txt"))
         homonyms = sorted((b["id"], h) for b in self.brands() for h in b.get("homonyms", []))
         for bid, h in homonyms:
             labels = h.split(".")
@@ -1217,7 +1222,7 @@ class CheckerOwnData(unittest.TestCase):
         self.assertEqual(set(rows), pairs)
 
     def test_own_lists_are_normalised_domains(self):
-        for name in ("acortadores.txt", "alojamientos.txt", "alojamientos-exactos.txt"):
+        for name in ("acortadores.txt", "acortadores-exactos.txt", "alojamientos.txt", "alojamientos-exactos.txt"):
             entries = self.own(name)
             self.assertTrue(entries, name)
             self.assertEqual(len(entries), len(set(entries)), name)
@@ -1248,9 +1253,28 @@ class CheckerOwnData(unittest.TestCase):
             assert_checked(self, cells[1], cells[2], cells[0])
         self.assertEqual([c[0] for c in rows], self.own("alojamientos-exactos.txt"))
 
+    def test_every_exact_shortener_entry_has_a_provider_page(self):
+        # Director §105.3: an own shortener entry whose subdomains are the provider's own first-party links (goo.gl:
+        # maps.app.goo.gl, photos.app.goo.gl) is exact, so those links are not «enlace acortado».
+        rows = register_rows("Acortadores exactos")
+        for cells in rows:
+            self.assertEqual(len(cells), 4, cells)
+            assert_checked(self, cells[1], cells[2], cells[0])
+        exact = self.own("acortadores-exactos.txt")
+        self.assertEqual([c[0] for c in rows], exact)
+        self.assertIn("goo.gl", exact)
+        self.assertFalse(set(exact) & set(self.own("acortadores.txt")), "two lists, two meanings")
+
+    def test_own_caution_lists_reach_the_build(self):
+        for workflow in ("lists.yml", "lists-dry-run.yml"):
+            text = " ".join((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8").split())
+            for name, arg in OWN_CAUTION_ARGS:
+                self.assertTrue((ROOT / "data" / name).is_file(), name)
+                self.assertIn(arg + " \\", text, "%s: %s" % (workflow, arg))
+
     def test_must_have_shorteners_are_in_own_list(self):
-        own = self.own("acortadores.txt")
-        paged = {c[0] for c in register_rows("Acortadores")}
+        own = self.own("acortadores.txt") + self.own("acortadores-exactos.txt")
+        paged = {c[0] for c in register_rows("Acortadores") + register_rows("Acortadores exactos")}
         for name in MUST_HAVE_SHORTENERS:
             self.assertIn(name, own)
             self.assertIn(name, paged)
@@ -1284,8 +1308,8 @@ class CheckerOwnData(unittest.TestCase):
 
     def test_brand_domain_is_not_a_shortener_or_hosting_entry(self):
         # §96.1.5: an official domain in one of these lists would never count as official.
-        listed = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt")) | set(
-            self.own("alojamientos-exactos.txt"))
+        listed = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
+            self.own("alojamientos.txt")) | set(self.own("alojamientos-exactos.txt"))
         suffixes = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt"))
         for b in self.brands():
             for d in b["domains"]:

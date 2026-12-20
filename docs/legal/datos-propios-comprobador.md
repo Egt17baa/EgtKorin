@@ -3,11 +3,11 @@
 # Registro de los datos propios del comprobador (Plan 5c)
 
 - **Qué es:** el registro por entrada de los datos que el proyecto escribe para el comprobador de enlaces, mensajes y
-  QR: `data/marcas.json`, `data/acortadores.txt`, `data/alojamientos.txt`, `data/alojamientos-exactos.txt`,
-  `data/no-precaucion.txt` y `data/parametros-de-rastreo.txt`. Para cada entrada, la página consultada (URL) y la
+  QR: `data/marcas.json`, `data/acortadores.txt`, `data/acortadores-exactos.txt`, `data/alojamientos.txt`,
+  `data/alojamientos-exactos.txt`, `data/no-precaucion.txt` y `data/parametros-de-rastreo.txt`. Para cada entrada, la página consultada (URL) y la
   fecha de consulta, como pide el método del §12 de `docs/legal/fuentes-de-datos.md`.
-- **Licencia:** los seis ficheros son datos propios del proyecto bajo la licencia Apache-2.0
-  (`LICENSES/Apache-2.0.txt`), no bajo la GPL. Los cinco de texto llevan la cabecera
+- **Licencia:** los siete ficheros son datos propios del proyecto bajo la licencia Apache-2.0
+  (`LICENSES/Apache-2.0.txt`), no bajo la GPL. Los seis de texto llevan la cabecera
   `SPDX-License-Identifier: Apache-2.0`; `data/marcas.json`, que no admite comentarios, declara su licencia aquí y en
   `NOTICE`.
 - **Criterio de entrada y descargo (`data/marcas.json`):** figuran entidades, públicas o privadas, a las que suelen
@@ -172,7 +172,6 @@ Dominios de otro titular con el mismo nombre que una marca (punto 6 del método)
 | `bit.ly` | <https://dev.bitly.com/docs/tutorials/shorten-customize-links/> | 2026-12-20 | Bitly: «the resulting short link will default to bit.ly» |
 | `tinyurl.com` | <https://tinyurl.com/> | 2026-12-20 | página del servicio, título «URL Shortener, Branded Short Links & Analytics \| TinyURL» |
 | `t.co` | <https://help.x.com/en/using-x/url-shortener> | 2026-12-20 | título de la página del proveedor visto en los resultados de un buscador el 2026-12-20: «About X's link service (http://t.co)»; la página no se pudo abrir en directo (403); se reintenta en directo en la primera revisión mensual |
-| `goo.gl` | <https://developers.googleblog.com/en/google-url-shortener-links-will-no-longer-be-available/> | 2026-12-20 | Google: los enlaces goo.gl con actividad se conservan y siguen funcionando |
 | `ow.ly` | <https://hootsuite.com/pages/owly> | 2026-12-20 | Hootsuite: «Ow.ly is Hootsuite's built-in URL shortener» |
 | `is.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: sección de desarrolladores de sus acortadores is.gd y v.gd |
 | `v.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: v.gd e is.gd comparten servicio y API |
@@ -180,6 +179,14 @@ Dominios de otro titular con el mismo nombre que una marca (punto 6 del método)
 | `rebrand.ly` | <https://support.rebrandly.com/en/articles/758665-why-can-t-i-use-rebrand-ly-in-more-than-one-workspace> | 2026-12-20 | Rebrandly: «The rebrand.ly domain is the free, shared domain…» |
 | `t.ly` | <https://t.ly/blog/worlds-shortest-url-shortener-t-ly> | 2026-12-20 | título de la página del proveedor visto en los resultados de un buscador el 2026-12-20: «Why T.LY is the World's Shortest URL Shortener»; la página no se pudo abrir en directo (verificación anti-bots); se reintenta en directo en la primera revisión mensual |
 | `tr.ee` | <https://linktr.ee/help/en/articles/8133719-how-to-shorten-and-share-links-with-tr-ee-links> | 2026-12-20 | Linktree: «Create a tr.ee short link…» |
+
+## Acortadores exactos (`data/acortadores-exactos.txt`)
+
+Acortadores cuyos subdominios llevan enlaces propios del proveedor: cuentan como acortador solo con el nombre exacto.
+
+| Acortador | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|
+| `goo.gl` | <https://developers.googleblog.com/en/google-url-shortener-links-will-no-longer-be-available/> | 2026-12-20 | Google: los enlaces del acortador tenían la forma «https://goo.gl/*», y «goo.gl links generated via Google apps (such as Maps sharing) will continue to function» |
 
 ## Alojamientos (`data/alojamientos.txt`)
 

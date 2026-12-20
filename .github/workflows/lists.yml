@@ -287,6 +287,7 @@ jobs:
             --downloads "$RUNNER_TEMP/downloads" \
             --own data/lists \
             --own shorteners=data/acortadores.txt \
+            --own-exact shorteners=data/acortadores-exactos.txt \
             --own hosting=data/alojamientos.txt \
             --own-exact hosting=data/alojamientos-exactos.txt \
             --caution-exclude data/no-precaucion.txt \

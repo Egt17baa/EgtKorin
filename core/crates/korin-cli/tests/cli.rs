@@ -4367,3 +4367,48 @@ fn one_by_one_basis_is_refused() {
         "{res:?}"
     );
 }
+
+/// Director §105.3: an own exact shortener (`--own-exact shorteners=`, `data/acortadores-exactos.txt`)
+/// gives `shortener` on its own name only; its subdomains, the provider's own links
+/// (`maps.app.goo.gl`), give no `shortener`. An own suffix entry still covers its subdomains.
+#[test]
+fn own_exact_shortener_covers_only_its_name() {
+    use korin_core::check::{
+        CheckLimits, CheckLists, CheckListsInput, ListInput, SignalCode, check_text,
+    };
+    let mut f = BuildFixture::new("shortener-exact");
+    f.source("short", "shorteners", "domains", "tinyurl.com\n");
+    let exact = f.file("acortadores-exactos.txt", "goo.gl\n");
+    let own = f.file("acortadores.txt", "bit.ly\n");
+    let exact_arg = format!("shorteners={exact}");
+    let own_arg = format!("shorteners={own}");
+    assert_ok(&f.run(&["--own-exact", &exact_arg, "--own", &own_arg]));
+    let shorteners = f.list_bytes("shorteners");
+    let psl = b"KPS1\ncom\ngl\nly\n";
+    let lists = CheckLists::load(CheckListsInput {
+        phishing: ListInput::NotGiven,
+        malware: ListInput::NotGiven,
+        shorteners: ListInput::Bytes(&shorteners),
+        hosting: ListInput::NotGiven,
+        psl: ListInput::Bytes(psl),
+        brands: ListInput::NotGiven,
+        params: ListInput::NotGiven,
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    });
+    let shortener = |url: &str| -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let r = check_text(&lists, url, deadline, &CheckLimits::default());
+        let it = r
+            .items
+            .iter()
+            .find(|i| i.text == url)
+            .unwrap_or_else(|| panic!("no item {url}: {r:#?}"));
+        it.signals.iter().any(|s| s.code == SignalCode::Shortener)
+    };
+    assert!(shortener("https://goo.gl/abc"));
+    assert!(!shortener("https://maps.app.goo.gl/abc"));
+    assert!(!shortener("https://photos.app.goo.gl/abc"));
+    assert!(shortener("https://bit.ly/abc"));
+    assert!(shortener("https://x.bit.ly/abc"));
+}
