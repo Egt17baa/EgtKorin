@@ -191,6 +191,37 @@ fn typed_xn_is_recorded() {
         let host = parse(input).expect("parses").host.expect("host");
         assert_eq!(host.typed_xn, typed, "{input:?}");
     }
+    // Review I-1: what UTS-46 maps onto `x`, `n` and `-`, or ignores, before it decodes punycode is
+    // still a label typed as `xn--`.
+    for input in [
+        "https://\u{FF58}\u{FF4E}\u{FF0D}\u{FF0D}80ak6aa92e.com/",
+        "https://%EF%BD%98n--80ak6aa92e.com/",
+        "https://x\u{AD}n--80ak6aa92e.com/",
+        "https://\u{AD}xn--80ak6aa92e.com/",
+        "https://x\u{200B}n--80ak6aa92e.com/",
+        "https://x\u{FE0F}n--80ak6aa92e.com/",
+        "https://\u{24E7}\u{24DD}--80ak6aa92e.com/",
+        "https://\u{2179}n--80ak6aa92e.com/",
+        "https://xn\u{FE63}-80ak6aa92e.com/",
+        "https://xn--80ak6aa92e.com/",
+    ] {
+        let host = parse(input).expect("parses").host.expect("host");
+        assert_eq!(host.ascii, "xn--80ak6aa92e.com", "{input:?}");
+        assert!(host.typed_xn, "{input:?}");
+    }
+    // Labels typed in Unicode stay unmarked, whatever their script.
+    for input in [
+        "https://\u{430}\u{440}\u{440}\u{4CF}\u{435}.com/",
+        "https://b\u{FC}cher.example/",
+        "https://B\u{DC}CHER.example/",
+        "https://\u{5D0}\u{5D1}.example/",
+        "https://\u{4F8B}\u{3048}.test/",
+        "https://x.n--a.example/",
+        "https://axn--b.example/",
+    ] {
+        let host = parse(input).expect("parses").host.expect("host");
+        assert!(!host.typed_xn, "{input:?}");
+    }
     let typed = parse_host("xn--bcher-kva.example").expect("parses");
     assert!(typed.typed_xn);
     assert_eq!(typed.unicode, "bücher.example");

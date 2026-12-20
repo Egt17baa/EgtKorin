@@ -6,6 +6,7 @@
 //! `domain::normalize` keeps as is, or an IP address.
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
 use korin_core::check::{CheckLimits, Host, HostKind, UrlError, parse_host, parse_url};
 use korin_core::domain::normalize;
 use libfuzzer_sys::fuzz_target;
@@ -31,6 +32,10 @@ fn check_host(host: &Host) {
             assert!(!host.typed_xn);
         }
     }
+    // Only a name with an `xn--` label can have been typed as one (review I-1).
+    if host.typed_xn {
+        assert!(host.ascii.split('.').any(|l| l.starts_with("xn--")));
+    }
     // A parsed host parses again to itself.
     let again = parse_host(&host.ascii).expect("a parsed host parses again");
     assert_eq!(again.ascii, host.ascii);
@@ -55,7 +60,7 @@ fuzz_target!(|data: &[u8]| {
     }
     match parse_host(&text) {
         Ok(host) => check_host(&host),
-        Err(UrlError::TooLong) => assert!(text.len() > 4096),
+        Err(UrlError::TooLong) => assert!(text.len() > MAX_HOST_INPUT_BYTES),
         Err(_) => {}
     }
 });

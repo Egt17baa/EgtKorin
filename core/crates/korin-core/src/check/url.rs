@@ -23,9 +23,16 @@
 //! `[a-z0-9-_.]`) is [`UrlError::BadHost`]. The `file` scheme and the opaque hosts of non-special
 //! schemes are not parsed: they have no host here.
 //!
+//! Some inputs a browser may open are refused here, and so end up unchecked, never clean. One
+//! example is a label that breaks the UTS-46 CheckBidi rule (RFC 5893 rule 1, which WHATWG requires).
+//! A lone U+0661 ARABIC-INDIC DIGIT ONE is `Unparsable`, even though some engines (ada, used by
+//! Node) accept it. Another is a name the URL Standard accepts that is not a DNS name (`a!b.example`,
+//! an empty label), which is `BadHost`.
+//!
 //! Every input is bounded before any work ([`CheckLimits::link_bytes`],
-//! [`MAX_HOST_INPUT_BYTES`]), every step is linear in it, and nothing indexes or unwraps data
-//! derived from it.
+//! [`MAX_HOST_INPUT_BYTES`]), and so is the work: the parser's own steps are linear. Punycode
+//! encoding and decoding inside `idna` is quadratic per label, but idna caps label lengths and
+//! the input is at most 4096 bytes. Nothing indexes or unwraps data derived from the input.
 use std::borrow::Cow;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
@@ -56,8 +63,16 @@ pub enum Scheme {
     Https,
     /// One of the [`DangerousScheme`]s. Such a link has no host.
     Dangerous(DangerousScheme),
-    /// Any other scheme, lowercase, at most [`MAX_SCHEME_BYTES`] bytes. `ftp`, `ws` and `wss` have a
-    /// host; the rest do not.
+    /// Any other scheme, lowercase, at most [`MAX_SCHEME_BYTES`] bytes. This covers two cases
+    /// (review M-1):
+    /// - the special schemes `ftp`, `ws` and `wss`, parsed like `http`: [`ParsedUrl::host`] is
+    ///   `Some`, and the default ports 21, 80 and 443 are no port;
+    /// - every non-special scheme (`mailto`, `tel`, `foo`…): the URL Standard gives these an opaque
+    ///   host, which is not parsed here. [`ParsedUrl::host`] is `None`, `userinfo` is `false` and
+    ///   `port` is `None`; only the query is filled in.
+    ///
+    /// Whether a link has a host can only be read from [`ParsedUrl::host`], never from the scheme.
+    /// A link without one has not been checked against any list.
     Other(String),
 }
 
@@ -84,8 +99,10 @@ pub struct Host {
     pub unicode: String,
     /// Domain or address.
     pub kind: HostKind,
-    /// A label was typed as `xn--…` (in any letter case, or percent-encoded), as opposed to typed
-    /// in Unicode and converted by IDNA.
+    /// A label was typed as `xn--…`, as opposed to typed in Unicode and converted by IDNA. The check
+    /// looks at the label after UTS-46 mapping, so it covers any letter case, percent-encoding,
+    /// full-width or circled letters, other hyphen forms, and ignored code points within the
+    /// prefix.
     pub typed_xn: bool,
 }
 
@@ -230,7 +247,7 @@ pub fn parse_host(raw: &str) -> Result<Host, UrlError> {
         ascii: name.to_string(),
         unicode,
         kind: HostKind::Domain,
-        typed_xn: typed_xn(&decoded),
+        typed_xn: typed_xn(&decoded, name),
     })
 }
 
@@ -370,16 +387,28 @@ fn is_dns_name(name: &str) -> bool {
         })
 }
 
-/// A label of the percent-decoded host was typed as `xn--` (any letter case). Labels are split at
-/// the separators UTS-46 maps to `.`.
-fn typed_xn(decoded: &[u8]) -> bool {
+/// A label of the percent-decoded host was typed as `xn--`: its UTS-46 mapping starts with `xn--`.
+/// The check runs after the mapping, so full-width or circled letters, small or full-width
+/// hyphens, and ignored code points (soft hyphen, ZWSP, variation selectors) in the prefix count
+/// as the `xn--` they turn into (review I-1).
+///
+/// Each label `L` (split at the separators UTS-46 maps to `.`) is mapped as `"a" + L`: the `a`
+/// keeps the mapped label from being an ACE label that IDNA would decode, so a label whose mapping
+/// is `xn--…` comes out as `axn--…`, and a Unicode label comes out as `xn--…` punycode instead.
+/// Only reached when `ascii` has an `xn--` label (a typed one always leaves one there); one IDNA
+/// call per label of an input bounded by [`MAX_HOST_INPUT_BYTES`].
+fn typed_xn(decoded: &[u8], ascii: &str) -> bool {
+    if !ascii.split('.').any(|label| label.starts_with("xn--")) {
+        return false;
+    }
     String::from_utf8_lossy(decoded)
         .split(['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'])
         .any(|label| {
-            label
-                .as_bytes()
-                .get(..4)
-                .is_some_and(|p| p.eq_ignore_ascii_case(b"xn--"))
+            let mut probe = Vec::with_capacity(label.len() + 1);
+            probe.push(b'a');
+            probe.extend_from_slice(label.as_bytes());
+            idna::domain_to_ascii_cow(&probe, idna::AsciiDenyList::URL)
+                .is_ok_and(|mapped| mapped.starts_with("axn--"))
         })
 }
 
