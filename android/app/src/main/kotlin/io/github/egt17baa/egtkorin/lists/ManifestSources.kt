@@ -46,7 +46,8 @@ data class ListOrigin(
  * The [ListOrigin] of the list of [kind] in [installed]. For a copy kept for a withheld kind ([ActiveLists.kept]): the
  * sources and the `generated_at` of the signed manifest kept with it (`kept-<kind>.manifest.json`,
  * [ActiveLists.keptAt]), never those of the active generation; null if that date is not known (then no line is
- * written: the active generation's date would be another list's). Otherwise, the active generation's own
+ * written: the active generation's date would be another list's). A withheld kind without its copy (dropped, stale
+ * or never there; review m-r2-1): null too, for the same reason. Otherwise, the active generation's own
  * ([manifestSources], with [ActiveLists.generatedAtUnix]), as before. Reads a file: off the main thread.
  */
 fun listOrigin(
@@ -54,7 +55,9 @@ fun listOrigin(
     kind: String?,
 ): ListOrigin? {
     val copy = kind?.let { installed.kept[it] }
-    return if (kind == null || copy == null) {
+    return if (kind != null && copy == null && kind in installed.withheld.orEmpty()) {
+        null
+    } else if (kind == null || copy == null) {
         ListOrigin(kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
     } else {
         installed.keptAt[kind]?.let { at ->

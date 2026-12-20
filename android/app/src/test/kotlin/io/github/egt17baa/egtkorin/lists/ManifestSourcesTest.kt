@@ -196,6 +196,28 @@ class ManifestSourcesTest {
         assertEquals(null, listOrigin(lists.copy(keptAt = emptyMap()), "malware"))
     }
 
+    /**
+     * FP-7 round 3 (review m-r2-1, director §121.1): a withheld kind whose kept copy is no longer loaded (dropped,
+     * stale or never there) takes neither the active generation's sources nor its date: no line at all.
+     */
+    @Test
+    @Config(qualifiers = "es")
+    fun withheld_kind_without_its_copy_names_no_date() {
+        val installed =
+            generation(
+                manifest(
+                    entry("phishing", phishingFile, "CERT Polska"),
+                    entry("malware", "malware-0123456789abcdef.kfl", "Fuente Activa"),
+                ),
+                mapOf("phishing" to phishingFile),
+            )
+        val lists = installed.copy(named = setOf("phishing"), withheld = setOf("malware"))
+
+        assertEquals(null, listOrigin(lists, "malware"))
+        assertEquals(null, listSourcesLine(context.resources, lists, "malware"))
+        assertEquals(ListOrigin(listOf("CERT Polska"), GENERATED_AT), listOrigin(lists, "phishing"))
+    }
+
     /** Review M-4: the sources go only to a match of the installed generation; another or unknown: none. */
     @Test
     fun hash_sources_name_only_a_match_of_the_installed_generation() {
