@@ -414,6 +414,29 @@ class LoadSources(Base):
             self.load([self.csv(column="\u00e9" * 33)], allow_insecure_localhost=True)
 
 
+    # Plan 5c Task 13: `attribution_url` (optional, https) names the page NOTICE cites for a source whose download
+    # host is not GitHub; test_data_files requires it for every such source of data/sources.json.
+    def test_attribution_url_is_an_optional_https_string(self):
+        ok = self.load([src(self.base, attribution_url="https://publicsuffix.org/")], allow_insecure_localhost=True)
+        self.assertEqual([s.id for s in ok], ["a"])
+        for bad in ("http://publicsuffix.org/", "", None, 5, "https://", "https://u@x.example/", "https://x y/",
+                    "http://127.0.0.1/"):
+            with self.assertRaises(fs.FetchError, msg=repr(bad)):
+                self.load([src(self.base, attribution_url=bad)], allow_insecure_localhost=True)
+
+    def test_psl_source_url_is_exactly_publicsuffix_org(self):
+        # dictamen 2026-12-11-ampliacion-de-fuentes §3.4 (plan, Restricciones globales): the PSL is downloaded only
+        # from this URL, never through a crate or a mirror.
+        psl = "https://publicsuffix.org/list/public_suffix_list.dat"
+        ok = self.load([src(psl, path="", kind="psl", format="psl", attribution_url="https://publicsuffix.org/")])
+        self.assertEqual([s.url for s in ok], [psl])
+        for bad in (psl + "?x=1", "https://publicsuffix.org/list/effective_tld_names.dat",
+                    "https://raw.githubusercontent.com/publicsuffix/list/main/public_suffix_list.dat",
+                    "https://PUBLICSUFFIX.org/list/public_suffix_list.dat", self.base + "/psl"):
+            with self.assertRaises(fs.FetchError, msg=bad):
+                self.load([src(bad, path="", kind="psl", format="psl")], allow_insecure_localhost=True)
+
+
 class Cli(Base):
     def test_success_writes_all(self):
         self.route("/a", b"a.example\n")

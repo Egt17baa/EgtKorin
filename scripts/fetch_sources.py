@@ -36,12 +36,17 @@ CHUNK = 64 * 1024
 LOCAL_HOSTS = {"127.0.0.1"}
 REQUIRED = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
 # max_skipped_ratio and min_entries are build bounds: korin lists build checks them, the fetcher only accepts them.
-OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries"}
+# attribution_url (Plan 5c Task 13): the https page NOTICE cites for the source (check_notice_covers.py); required for a
+# source whose download host is not GitHub, which test_data_files checks on data/sources.json.
+OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url"}
 # Fields that must be non-empty strings (id is checked against ID_RE, url and column on their own).
 STRINGS = {"kind", "format", "url", "name", "license", "legal"}
 U64_MAX = (1 << 64) - 1
 COLUMN_MAX_BYTES = 64
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
+# The one URL the Public Suffix List is downloaded from (dictamen 2026-12-11-ampliacion-de-fuentes §3.4; never a
+# mirror or a crate): a source of kind "psl" with any other URL is refused.
+PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 
 
 class FetchError(Exception):
@@ -114,6 +119,11 @@ def load_sources(path, allow_insecure_localhost=False):
         url = raw["url"]
         if not isinstance(url, str) or not url_allowed(url, allow_insecure_localhost):
             raise FetchError("source %s: url must be https" % sid)
+        if raw["kind"] == "psl" and url != PSL_URL:
+            raise FetchError("source %s: a psl source is downloaded only from publicsuffix.org" % sid)
+        if "attribution_url" in raw and not (isinstance(raw["attribution_url"], str)
+                                             and url_allowed(raw["attribution_url"], False)):
+            raise FetchError("source %s: attribution_url must be an https url" % sid)
         if raw["archive"] not in (None, "zip"):
             raise FetchError("source %s: archive must be null or zip" % sid)
         members = raw.get("members")

@@ -370,7 +370,7 @@ struct SourceSpec {
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 15] = [
+const SOURCE_FIELDS: [&str; 16] = [
     "id",
     "kind",
     "format",
@@ -386,6 +386,7 @@ const SOURCE_FIELDS: [&str; 15] = [
     "column",
     "max_skipped_ratio",
     "min_entries",
+    "attribution_url",
 ];
 
 /// Rejects unknown fields and missing required ones (everything except
@@ -472,6 +473,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "column",
             "max_skipped_ratio",
             "min_entries",
+            "attribution_url",
         ],
         &what,
     )?;
@@ -524,6 +526,17 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     if !valid_https_url(url) {
         return Err(format!(
             "{what}: url must be https://<host>[...] without userinfo, spaces or control characters"
+        ));
+    }
+
+    // Plan 5c Task 13: the https page NOTICE cites for the source (scripts/check_notice_covers.py). Only its
+    // shape is checked here; nothing of the build reads it.
+    if obj
+        .get("attribution_url")
+        .is_some_and(|v| !v.as_str().is_some_and(valid_https_url))
+    {
+        return Err(format!(
+            "{what}: attribution_url must be https://<host>[...] without userinfo, spaces or control characters"
         ));
     }
 
