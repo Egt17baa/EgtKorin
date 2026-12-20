@@ -2092,9 +2092,11 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
     rejilla (el detector los descarta sin dejar rastro; por eso una pasada con patrones y sin símbolo no anula el
     texto que leyó la otra), da el texto del primero. Micro QR y rMQR no se leen (ZXing no los tiene). Por eso la
     pantalla del resultado (tarea 22) enseña el enlace decodificado, para que el usuario vea qué se ha comprobado
-    («Contenido leído», como texto escapado y aislado, nunca pulsable). Un contenido con la marca `WIFI` (sus letras,
-    con cualquier cosa entre ellas) no se enseña en bruto, porque podría llevar la contraseña: solo los campos del
-    motor y «La contraseña de la red no se muestra.».
+    («Contenido leído», como texto escapado y aislado, nunca pulsable). La pantalla no decide sola si un contenido
+    puede llevar la contraseña de un wifi: usa lo que dice el motor (`qr.kind` = `wifi` o `qr.redacted`, que sigue
+    su marca `WIFI`; docs/formats.md, «Informe»). Entonces no se enseña en bruto: solo los campos del motor y «La
+    contraseña de la red no se muestra.». Sin `qr` (el motor no dijo qué es) no se enseña nada del contenido
+    (revisión de la tarea 22, C-1 e I-1).
   - **En el cliente**: espera la cerradura de llamadas como mucho 5 s (`QR_QUEUE_WAIT_MS`); si sigue ocupada por un
     análisis de archivo o de app ⇒ `Busy`, sin enlazar. Ningún resultado de un QR cuenta para la pausa de 10 minutos
     ni la reinicia (C1: una imagen hostil leída tres veces no para el análisis de archivos), y durante la pausa es

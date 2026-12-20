@@ -80,6 +80,9 @@ pub struct QrReport {
     pub fields: Vec<(&'static str, Vec<String>)>,
     /// The QR's own signals (an open wifi, a premium number).
     pub signals: Vec<Signal>,
+    /// Whether the raw content may hold a wifi password the report left out
+    /// ([`QrSummary::redacted`](super::qr::QrSummary::redacted)): then it is never shown.
+    pub redacted: bool,
 }
 
 /// One link, bare domain or e-mail domain, checked.
@@ -143,6 +146,7 @@ pub fn check_qr(
         kind: summary.kind,
         fields: group(summary.fields),
         signals: summary.signals,
+        redacted: summary.redacted,
     };
     Ok(run(
         lists,
@@ -364,6 +368,7 @@ struct QrJson<'a> {
     kind: &'static str,
     fields: FieldsJson<'a>,
     signals: Vec<SignalJson<'a>>,
+    redacted: bool,
 }
 
 /// `{"<key>":["…",…]}`, keys in the order of [`QrReport::fields`].
@@ -472,6 +477,7 @@ impl Parts<'_> {
                 kind: q.kind.code(),
                 fields: FieldsJson(&q.fields),
                 signals: signals_json(&q.signals),
+                redacted: q.redacted,
             }),
             items: self.items,
         };

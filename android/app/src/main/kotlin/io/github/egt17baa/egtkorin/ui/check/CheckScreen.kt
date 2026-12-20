@@ -205,7 +205,7 @@ private fun Result(
         Heading(heading, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Body(stringResource(CheckTexts.headingDetail(heading)), GlassLevel.Medium)
         NoListNote(outcome)
-        view.content?.let { ContentRead(it) }
+        view.content?.let { ContentRead(it, outcome.qr) }
         outcome.qr?.let { QrBlock(it, hideWifi = view.content == null) }
     }
     if (!outcome.complete) Partial(outcome)
@@ -238,14 +238,27 @@ private fun Heading(
     )
 }
 
-/** What the QR held (N-1): beside the heading, as text, never a link; a wifi's raw content never (its password). */
+/**
+ * What the QR held (N-1): beside the heading, as text, never a link. Shown raw only as [CheckTexts.showsRawContent]
+ * says, from the engine's `qr.redacted`, which follows its `WIFI` marker (`is_skipped` in
+ * core/crates/korin-core/src/check/qr.rs; docs/formats.md, «marca `WIFI`»): a wifi's raw content never (its password).
+ * Without a word from the engine (no [qr]) nothing of it is shown.
+ */
 @Composable
-private fun ContentRead(content: String) {
-    Label(stringResource(R.string.check_content_read))
-    if (CheckTexts.mayHoldWifiPassword(content)) {
-        Body(stringResource(R.string.check_qr_wifi_password_hidden), GlassLevel.Medium)
-    } else {
-        Body(CheckTexts.untrusted(content, keepLines = true), GlassLevel.Medium)
+private fun ContentRead(
+    content: String,
+    qr: QrInfo?,
+) {
+    when {
+        CheckTexts.showsRawContent(qr) -> {
+            Label(stringResource(R.string.check_content_read))
+            Body(CheckTexts.untrusted(content, keepLines = true), GlassLevel.Medium)
+        }
+
+        qr != null -> {
+            Label(stringResource(R.string.check_content_read))
+            Body(stringResource(R.string.check_qr_wifi_password_hidden), GlassLevel.Medium)
+        }
     }
 }
 

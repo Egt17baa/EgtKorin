@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.check.CheckReportParser
 import io.github.egt17baa.egtkorin.check.CheckSignal
 import io.github.egt17baa.egtkorin.check.CheckedLink
 import io.github.egt17baa.egtkorin.check.QrRead
+import io.github.egt17baa.egtkorin.check.QrInfo
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.check.Severity
 import io.github.egt17baa.egtkorin.check.headingOf
@@ -285,11 +286,11 @@ object CheckTexts {
         }
 
     /**
-     * Whether the raw content read from a QR may hold a wifi password (docs/formats.md, «Wifi»: a `WIFI` mark, with
-     * any characters between its letters): then it is never shown, only the engine's fields, which never hold one.
-     * Wider than the engine's mark on purpose: showing less is never a positive.
+     * Whether the raw content read from a QR is shown: only when the engine said what it is ([qr] is not null), it is
+     * no wifi and the engine redacted nothing (`qr.redacted`, docs/formats.md, «Informe»). The screen never decides on
+     * its own whether a content holds a wifi password: the `WIFI` marker is the engine's (review of Task 22, C-1).
      */
-    fun mayHoldWifiPassword(content: String): Boolean = "wifi" in content.filter(Char::isLetter).lowercase()
+    fun showsRawContent(qr: QrInfo?): Boolean = qr != null && qr.kind != "wifi" && !qr.redacted
 
     /**
      * The attacker's [text] as the screen shows it (docs/formats.md, «Texto del atacante»): every control, format

@@ -487,13 +487,22 @@ fn report_json_round_trips_schema() {
     let v = json(&r);
     assert_eq!(
         keys(&v["qr"]),
-        BTreeSet::from(["kind", "fields", "signals"])
+        BTreeSet::from(["kind", "fields", "signals", "redacted"])
     );
+    assert_eq!(v["qr"]["redacted"], true);
     assert_eq!(v["qr"]["kind"], "wifi");
     assert_eq!(v["qr"]["fields"]["ssid"], serde_json::json!(["Cafe"]));
     assert_eq!(v["qr"]["signals"][0]["code"], "qr_wifi_open");
     assert_eq!(v["qr"]["signals"][0]["severity"], "caution");
     assert_eq!(v["qr"]["signals"][0]["part"], "Cafe");
+    // A text with a `WIFI` marker behind an invisible filler: the engine says it redacted, so a
+    // screen never shows the raw content (review of Task 22, C-1); a plain text says it did not.
+    let v = json(&qr(&lists, "W\u{3164}IFI:S:red;T:WPA;P:secreto;;"));
+    assert_eq!(v["qr"]["kind"], "text");
+    assert_eq!(v["qr"]["redacted"], true);
+    assert!(!v.to_string().contains("secreto"));
+    let v = json(&qr(&lists, "how I find it"));
+    assert_eq!(v["qr"]["redacted"], false);
 }
 
 #[test]

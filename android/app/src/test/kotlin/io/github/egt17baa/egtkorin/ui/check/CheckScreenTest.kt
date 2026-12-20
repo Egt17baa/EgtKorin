@@ -572,7 +572,11 @@ class CheckScreenTest {
     @Test
     fun live_result_shows_the_content_read() {
         val payload = "https://ejemplo.test/en-directo"
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.CAUTION, links = listOf(link(text = payload))), null)
+        fakes.qrResult =
+            CheckResult.Done(
+                outcome(CheckLevel.CAUTION, links = listOf(link(text = payload)), qr = QrInfo("url", emptyMap(), redacted = false)),
+                null,
+            )
         val vm = fakes.vm()
         route(vm)
 
@@ -587,7 +591,11 @@ class CheckScreenTest {
     fun image_result_shows_the_content_read() {
         val payload = "https://ejemplo.test/imagen"
         fakes.read = QrRead.Text(payload)
-        fakes.qrResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x"))), null)
+        fakes.qrResult =
+            CheckResult.Done(
+                outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = QrInfo("url", emptyMap(), redacted = false)),
+                null,
+            )
         val vm = fakes.vm()
         route(vm)
 
@@ -605,7 +613,7 @@ class CheckScreenTest {
     @Test
     fun qr_clean_result_speaks_of_the_link_not_the_image() {
         val payload = "https://ejemplo.test/qr"
-        val qr = QrInfo("url", emptyMap())
+        val qr = QrInfo("url", emptyMap(), redacted = false)
         showResult(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = payload)), qr = qr), content = payload)
 
         assertShown(str(R.string.check_level_no_match))
@@ -622,11 +630,85 @@ class CheckScreenTest {
         assertShown(payload)
     }
 
+    /** Shows each result of [results] (outcome to content read) in turn on one screen, calling [check] after each. */
+    private fun showEach(
+        results: List<Pair<CheckOutcome, String>>,
+        check: (String) -> Unit,
+    ) {
+        var state by mutableStateOf(CheckUiState())
+        rule.setContent { AuroraTheme { CheckScreen(state, CheckActions()) } }
+        for ((outcome, content) in results) {
+            state = CheckUiState(view = CheckView.Result(outcome, ListSources(), content))
+            rule.waitForIdle()
+            check(content)
+        }
+    }
+
+    /** Every text and description on screen, merged (what TalkBack reads) and unmerged (every node). */
+    private fun everyLabel(): List<String> =
+        listOf(true, false).flatMap { unmerged ->
+            rule
+                .onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = unmerged)
+                .fetchSemanticsNodes()
+                .map(::labelOf)
+        }
+
+    /**
+     * Review of Task 22, C-1: the engine said it redacted (a `WIFI` marker behind a hangul filler, which Java reads as
+     * a letter): the raw content never shows, in no node and in nothing TalkBack reads.
+     */
+    @Test
+    fun redacted_qr_never_shows_the_raw_content() {
+        val qr = QrInfo("text", emptyMap(), redacted = true)
+        val results =
+            listOf('\u115F', '\u1160', '\u3164', '\uFFA0').map { filler ->
+                outcome(CheckLevel.NOTHING_FOUND, links = emptyList(), qr = qr) to "W${filler}IFI:S:red;T:WPA;P:secreto;;"
+            }
+        showEach(results) { payload ->
+            assertShown(str(R.string.check_content_read))
+            assertShown(str(R.string.check_qr_wifi_password_hidden))
+            val leaked = everyLabel().filter { "secreto" in it }
+            assertTrue("$payload leaked: $leaked", leaked.isEmpty())
+        }
+    }
+
+    /** Review of Task 22, I-1: with no word from the engine, the content read is shown and no password is spoken of. */
+    @Test
+    fun unredacted_qr_shows_its_content_even_with_wifi_letters() {
+        val results =
+            listOf("text" to "how I find it", "url" to "https://hotel.example/wifi-login").map { (kind, payload) ->
+                val qr = QrInfo(kind, emptyMap(), redacted = false)
+                outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = qr) to payload
+            }
+        showEach(results) { payload ->
+            assertShown(str(R.string.check_content_read))
+            assertShown(payload)
+            assertNotShown(str(R.string.check_qr_wifi_password_hidden))
+        }
+    }
+
+    /** A wifi is never shown raw, whatever `redacted` says; nor is a content the engine said nothing of (no `qr`). */
+    @Test
+    fun wifi_kind_or_missing_qr_never_shows_the_raw_content() {
+        val payload = "WIFI:S:red;T:WPA;P:secreto;;"
+        val wifi = QrInfo("wifi", mapOf("ssid" to listOf("red")), redacted = false)
+        val results =
+            listOf(
+                outcome(CheckLevel.NOTHING_FOUND, links = emptyList(), qr = wifi) to payload,
+                outcome(CheckLevel.UNCHECKED, complete = false, links = emptyList(), qr = null) to payload,
+            )
+        showEach(results) {
+            val leaked = everyLabel().filter { "secreto" in it }
+            assertTrue("leaked: $leaked", leaked.isEmpty())
+        }
+        assertNotShown(str(R.string.check_content_read))
+    }
+
     @Test
     fun wifi_password_address_issue_is_shown() {
         val password = "https://clave.example/p"
         val payload = "WIFI:S:red;T:WPA;P:$password;;"
-        val qr = QrInfo("wifi", mapOf("ssid" to listOf("red"), "security" to listOf("WPA")))
+        val qr = QrInfo("wifi", mapOf("ssid" to listOf("red"), "security" to listOf("WPA")), redacted = true)
         val wifi =
             outcome(
                 CheckLevel.UNCHECKED,

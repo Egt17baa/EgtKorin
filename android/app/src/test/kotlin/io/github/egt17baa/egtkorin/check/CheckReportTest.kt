@@ -182,7 +182,7 @@ class CheckReportTest {
                 report().replace("\"allowed_by_user\":false", "\"allowed_by_user\":false,\"allowed_by_user\":false"),
                 report(items = listOf(item(source = "sms"))),
                 report(items = listOf(item(clean = """{"status":"shiny","url":null,"removed":[]}"""))),
-                report(qr = """{"kind":"hologram","fields":{},"signals":[]}"""),
+                report(qr = """{"kind":"hologram","fields":{},"signals":[],"redacted":false}"""),
             )
         for (json in bad) {
             val outcome = parse(json)
@@ -209,7 +209,7 @@ class CheckReportTest {
             assertEquals(other, CheckLevel.UNCHECKED, outcome.links[1].level)
             assertTrue(other, REPORT_UNREADABLE in outcome.links[1].issues)
         }
-        val qr = """{"kind":"hologram","fields":{},"signals":[]}"""
+        val qr = """{"kind":"hologram","fields":{},"signals":[],"redacted":false}"""
         assertEquals(CheckLevel.DANGER, parse(report("danger", qr = qr, items = listOf(danger))).level)
         assertEquals(CheckLevel.DANGER, parse(report("strange", items = listOf(danger))).level)
     }
@@ -333,17 +333,40 @@ class CheckReportTest {
 
     // --- the QR (amendments 71 and §89.3) -----------------------------------------------------------------------
 
+    /** Review of Task 22, C-1: the engine's own word on a raw content that may hold a wifi password. */
+    @Test
+    fun qr_redacted_is_read_and_required() {
+        val redacted = """{"kind":"text","fields":{},"signals":[],"redacted":true}"""
+        assertEquals(true, parse(report(level = "empty", qr = redacted, items = emptyList())).qr?.redacted)
+        val plain = """{"kind":"text","fields":{},"signals":[],"redacted":false}"""
+        assertEquals(false, parse(report(level = "empty", qr = plain, items = emptyList())).qr?.redacted)
+        val broken =
+            listOf(
+                """{"kind":"text","fields":{},"signals":[]}""",
+                """{"kind":"text","fields":{},"signals":[],"redacted":"false"}""",
+                """{"kind":"text","fields":{},"signals":[],"redacted":null}""",
+            )
+        for (bad in broken) {
+            val o = parse(report(level = "empty", qr = bad, items = emptyList()))
+            assertEquals(bad, CheckLevel.UNCHECKED, o.level)
+            assertFalse(bad, o.complete)
+        }
+    }
+
     @Test
     fun repeated_qr_fields_keep_every_value() {
-        val qr = """{"kind":"contact","fields":{"name":["Ana"],"tel":["1","2"]},"signals":[]}"""
+        val qr = """{"kind":"contact","fields":{"name":["Ana"],"tel":["1","2"]},"signals":[],"redacted":false}"""
         val outcome = parse(report(level = "empty", qr = qr, items = emptyList()))
-        assertEquals(QrInfo("contact", mapOf("name" to listOf("Ana"), "tel" to listOf("1", "2"))), outcome.qr)
+        assertEquals(
+            QrInfo("contact", mapOf("name" to listOf("Ana"), "tel" to listOf("1", "2")), redacted = false),
+            outcome.qr,
+        )
         val notStrings =
             listOf(
-                """{"kind":"tel","fields":{"tel":"1"},"signals":[]}""",
-                """{"kind":"tel","fields":{"tel":[1]},"signals":[]}""",
-                """{"kind":"tel","fields":{"tel":[null]},"signals":[]}""",
-                """{"kind":"tel","fields":[],"signals":[]}""",
+                """{"kind":"tel","fields":{"tel":"1"},"signals":[],"redacted":false}""",
+                """{"kind":"tel","fields":{"tel":[1]},"signals":[],"redacted":false}""",
+                """{"kind":"tel","fields":{"tel":[null]},"signals":[],"redacted":false}""",
+                """{"kind":"tel","fields":[],"signals":[],"redacted":false}""",
             )
         for (bad in notStrings) {
             val o = parse(report(level = "empty", qr = bad, items = emptyList()))
@@ -354,7 +377,7 @@ class CheckReportTest {
 
     @Test
     fun qr_signals_raise_the_level() {
-        val qr = """{"kind":"tel","fields":{"tel":["803"]},"signals":[${signal("qr_premium_number", part = "803")}]}"""
+        val qr = """{"kind":"tel","fields":{"tel":["803"]},"signals":[${signal("qr_premium_number", part = "803")}],"redacted":false}"""
         val outcome = parse(report(level = "caution", qr = qr, items = emptyList()))
         assertEquals(CheckLevel.CAUTION, outcome.level)
         assertEquals(listOf(CheckSignal("qr_premium_number", Severity.CAUTION, "803")), outcome.qr?.signals)
@@ -364,7 +387,7 @@ class CheckReportTest {
 
     @Test
     fun wifi_password_address_issue_is_never_no_match() {
-        val qr = """{"kind":"wifi","fields":{"ssid":["Casa"]},"signals":[]}"""
+        val qr = """{"kind":"wifi","fields":{"ssid":["Casa"]},"signals":[],"redacted":false}"""
         val link = item(host = "router.test")
         val issue = listOf("wifi_password_holds_address")
         val outcome = parse(report("unchecked", false, issue, qr = qr, items = listOf(link)))
@@ -444,7 +467,7 @@ class CheckReportTest {
             assertTrue(code, REPORT_UNREADABLE !in outcome.issues)
         }
         for (code in byField.getValue("qr.kind")) {
-            val qr = """{"kind":${q(code)},"fields":{},"signals":[]}"""
+            val qr = """{"kind":${q(code)},"fields":{},"signals":[],"redacted":false}"""
             assertEquals(code, CheckLevel.NOTHING_FOUND, parse(report("empty", qr = qr, items = emptyList())).level)
         }
         for (code in byField.getValue("clean.status")) {

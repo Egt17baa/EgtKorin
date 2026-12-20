@@ -1276,3 +1276,34 @@ proptest! {
         assert_no_secret(&s, SENTINEL);
     }
 }
+
+/// `redacted` is the engine's own word on whether the raw content may hold a wifi password: a
+/// screen that shows the content reads it instead of guessing (review of Task 22, C-1 and I-1).
+#[test]
+fn redacted_follows_the_wifi_marker_with_its_skipped_characters() {
+    for filler in ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}', '\u{E0020}'] {
+        let payload = format!("W{filler}IFI:S:red;T:WPA;P:secreto;;");
+        let s = qr(&payload);
+        assert!(s.redacted, "{payload:?}");
+        assert_no_secret(&s, "secreto");
+    }
+    assert!(qr("WIFI:S:red;T:nopass;;").redacted);
+    assert!(qr("hola wifi: S:red;P:secreto;;").redacted);
+    // A password cut off a decoded value: the raw content holds it percent-encoded.
+    let s = qr("sms:+34600000000?body=WIFI%3AS%3Ared%3BP%3Asecreto");
+    assert!(s.redacted, "{s:?}");
+    assert_no_secret(&s, "secreto");
+}
+
+#[test]
+fn redacted_is_false_without_a_marker() {
+    for payload in [
+        "how I find it",
+        "https://hotel.example/wifi-login",
+        "https://ejemplo.test/qr",
+        "tel:+34600000000",
+        "wifi gratis en el bar",
+    ] {
+        assert!(!qr(payload).redacted, "{payload:?}");
+    }
+}

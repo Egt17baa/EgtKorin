@@ -161,6 +161,12 @@ pub struct QrSummary {
     /// The problems that keep the result from being the clean one: at most one,
     /// [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
+    /// Whether the raw content may hold a wifi password this summary left out: it is a
+    /// [`QrKind::Wifi`], it or one of its values holds a `WIFI` marker (with the white space and
+    /// invisible characters the redaction ignores), or something was left out as a possible
+    /// password. Whoever shows the
+    /// QR then never shows its raw content, only these fields (`docs/formats.md`, «Informe»).
+    pub redacted: bool,
 }
 
 /// Why a QR code's content was not classified.
@@ -445,12 +451,14 @@ impl<'l> Out<'l> {
         } else {
             Vec::new()
         };
+        let redacted = kind == QrKind::Wifi || armed || !hidden.is_empty();
         QrSummary {
             kind,
             fields,
             signals,
             text_for_links,
             issues,
+            redacted,
         }
     }
 }

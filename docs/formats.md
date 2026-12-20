@@ -1008,14 +1008,20 @@ Siempre estas claves, en este orden, y ninguna más:
 | `complete` | `true` solo si no hay ningún problema, ni en `issues` ni en el de ningún elemento; `more > 0` siempre trae `too_many_items` |
 | `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
-| `qr` | `null` en un texto; en un QR, `{"kind","fields","signals"}` |
+| `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto |
 
 - **`qr`**: `kind` (§ Contenido de un QR); `fields`, un objeto cuyas claves son las de `QrSummary.fields`
   y cuyos valores son **siempre listas** de cadenas, en su orden (una clave puede repetirse hasta 5
   veces: `{"tel":["+34…","+34…"]}`); `signals`, las señales del propio QR (`qr_wifi_open`,
-  `qr_wifi_weak`, `qr_premium_number`) con la forma de las de un elemento. La contraseña de un wifi
-  nunca está en el informe.
+  `qr_wifi_weak`, `qr_premium_number`) con la forma de las de un elemento; `redacted`, `true` si el
+  contenido leído puede llevar una contraseña de wifi que el informe quitó: es un `wifi`, el contenido o
+  alguno de sus valores tiene la **marca `WIFI`** (§ Contenido de un QR, con los caracteres que la
+  redacción ignora, como los rellenos hangul U+115F, U+1160, U+3164 y U+FFA0) o se quitó algo por poder
+  ser una contraseña (`QrSummary::redacted`). Con `true`, quien muestra el QR **nunca enseña el
+  contenido en bruto**, solo los campos; con `false` lo enseña (escapado): así la pantalla no repite la
+  regla de la marca y no puede separarse de ella (revisión de la Tarea 22, C-1). La contraseña de un
+  wifi nunca está en el informe.
 - **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
   `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
   problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);

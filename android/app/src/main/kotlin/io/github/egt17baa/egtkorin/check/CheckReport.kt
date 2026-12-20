@@ -44,12 +44,14 @@ data class CheckedLink(
 /**
  * What a QR code holds: its [kind] and its [fields], each with every value in the order the code gave them
  * (amendment 71), and the QR's own [signals] (`qr_wifi_open`, `qr_wifi_weak`, `qr_premium_number`; review of Task 10,
- * concern 1). A Wi-Fi password is never there.
+ * concern 1). A Wi-Fi password is never there. [redacted] is the engine's word that the raw content may hold one it
+ * left out (docs/formats.md, «Informe», `qr.redacted`): then the raw content is never shown (review of Task 22, C-1).
  */
 data class QrInfo(
     val kind: String,
     val fields: Map<String, List<String>>,
     val signals: List<CheckSignal> = emptyList(),
+    val redacted: Boolean,
 )
 
 /**
@@ -380,11 +382,12 @@ private object ReportReader {
     /** The QR, and whether something of it was not understood (its kind, a signal's severity). */
     private fun qr(value: Any?): Pair<QrInfo, Boolean> {
         val o = obj(value)
-        if (o.keys != setOf("kind", "fields", "signals")) bad("qr keys")
+        if (o.keys != setOf("kind", "fields", "signals", "redacted")) bad("qr keys")
         val kind = string(o["kind"])
         val fields = obj(o["fields"]).mapValues { strings(it.value) }
         val signals = list(o["signals"]).map(::signal)
-        return QrInfo(kind, fields, signals.filterNotNull()) to (kind !in CheckReportParser.QR_KINDS || null in signals)
+        val redacted = o["redacted"] as? Boolean ?: bad("redacted")
+        return QrInfo(kind, fields, signals.filterNotNull(), redacted) to (kind !in CheckReportParser.QR_KINDS || null in signals)
     }
 
     /** A signal, or null if its severity is unknown (its link or QR is then not understood: never lower). */
