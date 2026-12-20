@@ -220,11 +220,14 @@ class FilterNotifications internal constructor(
     context: Context,
     private val ledger: DangerLedger,
     private val activeDangerIds: (() -> List<Int>)?,
-    /** The installed lists, whose signed manifest names a block's sources (Task 23c); null: none installed. */
-    private val installedLists: () -> ActiveLists? = { null },
+    /**
+     * The lists the filter has loaded ([FilterRunner.loadedLists]), whose signed manifest names a block's sources and
+     * whose date the notice gives (Task 23c, review M-10); null: not known, and then no line.
+     */
+    private val filterLists: () -> ActiveLists? = { null },
 ) : DangerNotifier {
-    constructor(context: Context, installedLists: () -> ActiveLists?) :
-        this(context, ledgerFor(context), null, installedLists)
+    constructor(context: Context, filterLists: () -> ActiveLists?) :
+        this(context, ledgerFor(context), null, filterLists)
 
     private val ctx = context.applicationContext
     private val manager = ctx.getSystemService(NotificationManager::class.java)
@@ -344,9 +347,10 @@ class FilterNotifications internal constructor(
     }
 
     /**
-     * The line right after `danger_text` (Plan 5c Task 23c; opinion 2026-12-20, §5 and C11): the sources the installed
-     * signed manifest gives for the list of [category]'s kind and the lists' date, or the date only. Null when no
-     * lists are installed, or when they cannot be read: the alert is posted all the same.
+     * The line right after `danger_text` (Plan 5c Task 23c; opinion 2026-12-20, §5 and C11): the sources the signed
+     * manifest of the lists the filter has loaded gives for the list of [category]'s kind, and those lists' date, or
+     * the date only (review M-10: never the installed generation's, which the filter may not have loaded yet). Null
+     * when the loaded lists are not known, or cannot be read: the alert is posted all the same.
      */
     @Suppress("TooGenericExceptionCaught") // An unreadable manifest must never cost the alert itself.
     private fun sourcesLine(category: FilterCategory): String? {
@@ -357,7 +361,7 @@ class FilterNotifications internal constructor(
                 else -> null
             }
         return try {
-            listSourcesLine(ctx.resources, installedLists(), kind)
+            listSourcesLine(ctx.resources, filterLists(), kind)
         } catch (e: Exception) {
             safeLog("danger alert: list sources unreadable", e)
             null

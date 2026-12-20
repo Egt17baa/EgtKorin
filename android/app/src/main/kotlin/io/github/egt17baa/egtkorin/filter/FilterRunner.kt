@@ -123,6 +123,15 @@ class FilterRunner(
     private var deferredRetryAt = 0L
     private var deferredBackoffMs = DEFERRED_FIRST_RETRY_MS
 
+    /**
+     * The lists the engine has loaded: those of the last configuration it took (start or reload), without the ones
+     * left out as unusable; null before any. Not the installed generation: between an install and the reload, the
+     * engine still blocks with the previous lists, and a block notice names these (review M-10). Read from any thread.
+     */
+    @Volatile
+    var loadedLists: ActiveLists? = null
+        private set
+
     /** The running filter's handle (not the pass-through's), for the event pump; 0 if none. */
     val filterHandle: Long get() = if (passthrough) 0L else handle
 
@@ -444,6 +453,7 @@ class FilterRunner(
     ) {
         applied = inputs
         appliedJson = json
+        loadedLists = inputs.lists
         reloadRetryAt = 0L
         reloadBackoffMs = RELOAD_FIRST_RETRY_MS
         val until = inputs.settings.pausedUntilMs

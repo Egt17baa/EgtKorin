@@ -31,7 +31,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 app.graph.filter.launch { commands ->
                     try {
                         val dismiss = handleAction(action, duration, domain, commands)
-                        val notifications = FilterNotifications(app) { app.graph.listsStore.active() }
+                        // No danger alert is posted from here: no lists, so no line of sources (review M-10).
+                        val notifications = FilterNotifications(app) { null }
                         // An old danger alert's «Permitir» (re-review andc N3): it says why instead of vanishing.
                         if (action == ACTION_ALLOW) notifications.notAllowable(notificationId, domain)
                         if (dismiss) notifications.cancel(notificationId)

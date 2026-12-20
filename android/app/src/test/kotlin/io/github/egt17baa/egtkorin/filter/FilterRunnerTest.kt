@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.settings.Upstream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -529,6 +530,28 @@ class FilterRunnerTest {
         runner.tick() // failure 4 within 10 minutes: give up
         assertTrue(status.state.value is FilterState.Error)
         assertEveryHandleStopped()
+    }
+
+    /**
+     * Review M-10 (lane C): the block notice names the sources and date of the lists the engine has loaded, never
+     * those of a generation installed after it: until a reload succeeds, the loaded lists stay the previous ones.
+     */
+    @Test
+    fun loaded_lists_are_the_ones_the_engine_took_not_the_installed_ones() {
+        assertNull(runner.loadedLists)
+        val first = testLists("phishing", "malware")
+        runner.apply(inputs(lists = first))
+        assertEquals(first, runner.loadedLists)
+
+        val file = File("/data/lists/gen-1/phishing-0123456789abcdef.kfl")
+        val newer = ActiveLists(1_796_100_000L, mapOf("phishing" to file))
+        native.failUpdate = true
+        runner.apply(inputs(lists = newer)) // installed, but the engine kept the previous lists
+        assertEquals(first, runner.loadedLists)
+
+        native.failUpdate = false
+        runner.apply(inputs(lists = newer))
+        assertEquals(newer, runner.loadedLists)
     }
 
     @Test
