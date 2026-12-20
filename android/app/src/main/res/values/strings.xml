@@ -635,6 +635,7 @@
     <string name="check_signal_unknown_caution">EgtKorin found a sign that this version of the app cannot describe. Update the app to see the details.</string>
     <!-- Problemas (§4.5). -->
     <string name="check_issue_list_missing">The %1$s list is missing: that part has not been checked.</string>
+    <string name="check_issue_list_kept">The latest list publication does not include the %1$s list: that part was checked against the previous copy on this phone, which may not be up to date.</string>
     <string name="check_issue_list_unreadable">The %1$s list could not be read: that part has not been checked.</string>
     <string name="check_list_label_phishing">phishing</string>
     <string name="check_list_label_malware">malware</string>

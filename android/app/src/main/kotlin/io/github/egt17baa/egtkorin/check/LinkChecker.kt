@@ -179,7 +179,7 @@ class LinkChecker(
                 native.nativeCheckClose(handle)
             }
         val age = ListsAge.state(active?.generatedAtUnix, clock())
-        return CheckResult.Done(CheckReportParser.parse(report, age, config.missing), active)
+        return CheckResult.Done(CheckReportParser.parse(report, age, config.missing).copy(kept = config.kept), active)
     }
 
     private fun utf8Bytes(s: String): Int = s.toByteArray(Charsets.UTF_8).size
@@ -193,6 +193,8 @@ class LinkChecker(
 internal class CheckConfig private constructor(
     val json: String,
     val missing: List<String>,
+    /** The withheld kinds whose kept copy is sent ([CheckOutcome.kept]; counsel's opinion on lot 5c, point 9 (b)). */
+    val kept: Set<String>,
 ) {
     companion object {
         /** The list kinds the checker reads, in the order of its `lists` object. */
@@ -260,7 +262,8 @@ internal class CheckConfig private constructor(
                     if (absent) append(",\"absent_by_manifest\":").append(jsonArray(listOf(MALWARE)))
                     append('}')
                 }
-            return CheckConfig(json, missing)
+            val kept = KINDS.filter { it in withheld && files[it] != null }.toSet()
+            return CheckConfig(json, missing, kept)
         }
 
         private fun String?.json(): String = this?.let(::jsonString) ?: "null"

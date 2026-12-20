@@ -641,6 +641,7 @@
     <string name="check_signal_unknown_caution">EgtKorin ha encontrado una señal que esta versión de la app no sabe describir. Actualiza la app para ver el detalle.</string>
     <!-- Problemas (§4.5). -->
     <string name="check_issue_list_missing">Falta la lista de %1$s: esa parte no se ha comprobado.</string>
+    <string name="check_issue_list_kept">La última publicación de listas no incluye la de %1$s: esa parte se ha comprobado con la copia anterior que tenía este móvil, que puede no estar al día.</string>
     <string name="check_issue_list_unreadable">La lista de %1$s no se ha podido leer: esa parte no se ha comprobado.</string>
     <string name="check_list_label_phishing">phishing</string>
     <string name="check_list_label_malware">malware</string>

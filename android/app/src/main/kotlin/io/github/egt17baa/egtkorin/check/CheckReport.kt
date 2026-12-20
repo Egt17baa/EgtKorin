@@ -66,6 +66,11 @@ data class CheckOutcome(
     val links: List<CheckedLink>,
     val qr: QrInfo?,
     val notes: List<String>,
+    /**
+     * The withheld kinds whose `list_missing` part was checked with the copy the phone kept (FP-7; counsel's opinion
+     * on lot 5c, point 9 (b)): their line is `check_issue_list_kept`. Their code stays in [issues] all the same.
+     */
+    val kept: Set<String> = emptySet(),
 )
 
 /** What a check gave: an [Outcome][Done], or why it could not run. */

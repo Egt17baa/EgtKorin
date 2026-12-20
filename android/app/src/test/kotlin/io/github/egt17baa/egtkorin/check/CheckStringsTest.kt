@@ -95,7 +95,12 @@ class CheckStringsTest {
                 listOf("check_signal_unknown_danger", "check_signal_unknown_caution") +
                 ISSUES.map(::issueKey) +
                 LIST_SLOTS.map { "check_list_label_$it" } +
-                listOf("check_issue_list_missing", "check_issue_list_unreadable", "check_issue_unknown") +
+                listOf(
+                    "check_issue_list_missing",
+                    "check_issue_list_kept",
+                    "check_issue_list_unreadable",
+                    "check_issue_unknown",
+                ) +
                 QR_KINDS.map { "check_qr_kind_$it" } +
                 QR_READS.mapNotNull(::qrReadKey)
         for (dir in languages) {
@@ -254,11 +259,14 @@ class CheckStringsTest {
         const val PHISHING_SCOPE = "lists_phishing_scope"
         const val COPY_CLEAN_LINK = "check_copy_clean_link"
 
-        /** The two SHA-256 of the checker's strings as counsel read them (`name\tvalue\n`, sorted by name). */
+        /**
+         * The two SHA-256 of the checker's strings as counsel read them (`name\tvalue\n`, sorted by name), with
+         * `check_issue_list_kept` as counsel's opinion on lot 5c, point 9 (b), writes it.
+         */
         val COUNSEL_READ =
             mapOf(
-                "values" to "2bb318dede5b50ca507143b83058851e060993b6de5bf33933beffc0db1deea6",
-                "values-es" to "428cab0b965083d3772d18f70782a88f364f1eb1439cb168ca82d10d3c8fa6c1",
+                "values" to "26c1d306765c2bbf4fe45dfab320c879b2dc534ee8b1c2b43ec99c4d10f04e39",
+                "values-es" to "c6765802933f17324950597d7108598adc754cb55731adb5739a16a925cb45b1",
             )
 
         /** docs/formats.md § Niveles: the code and the key of its heading. */

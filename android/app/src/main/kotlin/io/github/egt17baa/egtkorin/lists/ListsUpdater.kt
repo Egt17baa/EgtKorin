@@ -422,7 +422,7 @@ class ListsUpdater(
 private fun abort(reason: UpdateFailure): Nothing = throw UpdateAbort(reason)
 
 /**
- * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for each kind in [withheld] the
+ * FP-7 (T-WITHHELD-1, «may keep using the copy it downloaded for up to 7 days»): for each kind in [withheld] the
  * [active] generation has a file for, named by its own signed manifest ([ActiveLists.files]) or kept already
  * ([ActiveLists.kept]), that file goes into [stage] under its own name (hard-linked, or copied), together with the
  * signed manifest and signature that named it as [ListFileNames.keptManifest] and [ListFileNames.keptSignature].

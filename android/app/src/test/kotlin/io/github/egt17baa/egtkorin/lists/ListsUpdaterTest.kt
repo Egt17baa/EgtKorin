@@ -5,6 +5,7 @@ package io.github.egt17baa.egtkorin.lists
 import io.github.egt17baa.egtkorin.core.KorinErrorKind
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -22,6 +23,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.OutputStream
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 
 /** Stands in for the process being killed: an Error that the updater does not catch. */
 private class SimulatedKill : Error("killed")
@@ -180,7 +182,28 @@ class ListsUpdaterTest {
     }
 
     /**
-     * FP-7 and T-WITHHELD-1 («a device that already has one keeps the copy it downloaded»): a publication that
+     * Counsel's opinion on lot 5c, point 9 (a): the «7 days» of T-WITHHELD-1 (`WITHHELD_KIND_LINE` in
+     * scripts/publish_lists.py) is the app's stale threshold, the bound past which a kept copy is no longer used
+     * ([ListsAge.STALE_AFTER_SECONDS], `usableKept`). If the threshold changes, the text goes back to counsel.
+     */
+    @Test
+    fun withheld_note_days_are_the_kept_copy_threshold() {
+        val script = File("../../scripts/publish_lists.py")
+        assertTrue("missing ${script.absolutePath}", script.isFile)
+        val line =
+            Regex("""(?s)WITHHELD_KIND_LINE = \((.*?)\)\n""")
+                .find(script.readText())
+                ?.groupValues
+                ?.get(1)
+                ?.let { Regex("\"\\s*\"").replace(it, "") }
+        assertNotNull(line)
+        val days = Regex("""may keep using the copy it downloaded for up to (\d+) days after that copy's date\.""")
+        val said = days.find(checkNotNull(line))?.groupValues?.get(1)?.toLong()
+        assertEquals(line, ListsAge.STALE_AFTER_SECONDS, TimeUnit.DAYS.toSeconds(checkNotNull(said) { line }))
+    }
+
+    /**
+     * FP-7 and T-WITHHELD-1 («may keep using the copy it downloaded for up to 7 days»): a publication that
      * withholds `malware` installs, the new generation keeps the active generation's malware file (same bytes, nothing
      * downloaded for it), and the store records that the manifest names `ads` and withholds `malware`.
      */

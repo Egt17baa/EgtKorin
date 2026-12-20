@@ -43,7 +43,7 @@ data class ActiveLists(
      */
     val withheld: Set<String>? = null,
     /**
-     * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for a kind in [withheld], the
+     * FP-7 (T-WITHHELD-1, «may keep using the copy it downloaded for up to 7 days»): for a kind in [withheld], the
      * copy an earlier generation had, kept with the signed manifest that named it and verified against it with the
      * keys of now at every switch (fix round 1, I-1). Not a list of [generatedAtUnix]: only the DNS filter and the
      * link checker read it, and both count its kind as missing. The app and file modules never do (fix round 1,

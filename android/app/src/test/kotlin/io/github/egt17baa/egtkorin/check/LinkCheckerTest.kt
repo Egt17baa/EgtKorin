@@ -471,6 +471,32 @@ class LinkCheckerTest {
         }
     }
 
+    /**
+     * Counsel's opinion on lot 5c, point 9 (b): the result says which withheld kinds were checked with the copy the
+     * phone kept ([CheckOutcome.kept], for `check_issue_list_kept`): only while that copy is current, the very rule of
+     * what is sent. Their code stays `list_missing`, so with a copy or without it the result is never «Sin
+     * coincidencias».
+     */
+    @Test
+    fun outcome_names_the_kinds_checked_with_their_kept_copy() {
+        val withoutPhishing = ALL_KINDS - "phishing"
+        val kept = File("/data/lists/gen-1/phishing.kfl")
+        val lastCurrent = nowMs / 1000 - ListsAge.STALE_AFTER_SECONDS
+        for ((keptAt, used) in listOf(lastCurrent to true, lastCurrent - 1 to false, null to false)) {
+            val active =
+                lists(withoutPhishing, named = withoutPhishing.toSet(), withheld = setOf("phishing"))
+                    .copy(kept = mapOf("phishing" to kept), keptAt = listOfNotNull(keptAt).associateBy { "phishing" })
+            val outcome = outcome(runBlocking { checker(FakeCheckNative(), active = { active }).checkText("x.test") })
+            assertEquals("$keptAt", if (used) setOf("phishing") else emptySet<String>(), outcome.kept)
+            assertTrue("$keptAt", "list_missing:phishing" in outcome.issues)
+            assertFalse("$keptAt", outcome.complete)
+            assertFalse("$keptAt", outcome.heading() == CheckHeading.NO_MATCH)
+        }
+        // A kept copy of a kind the channel did not withhold is never named (it is not sent either).
+        val notWithheld = lists(ALL_KINDS, named = ALL_KINDS.toSet(), withheld = emptySet())
+        assertEquals(emptySet<String>(), outcome(runBlocking { checker(active = { notWithheld }).checkText("x") }).kept)
+    }
+
     @Test
     fun absent_malware_is_not_reported_missing_by_the_app() {
         val withoutMalware = ALL_KINDS - "malware"

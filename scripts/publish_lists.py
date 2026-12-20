@@ -154,11 +154,13 @@ HOLD_NOTE_SENTENCE = (
 HOLD_LOG_LINE = ("source %s: not used in this publication (project publication rules; not an assessment of the "
                  "source or its data)")
 # §2, T-WITHHELD-1 (condition (d): true only because the same run deletes the kind's files from the live release,
-# decisions-7 §115 (b); condition (e): «keeps the copy it downloaded» describes the app of FP-7).
+# decisions-7 §115 (b); condition (e): the copy the app of FP-7 keeps, and its 7 days, counsel's opinion on lot 5c
+# point 9 (a): the app's stale threshold `ListsAge.STALE_AFTER_SECONDS`, tied by ListsUpdaterTest; if it changes, the
+# text goes back to counsel).
 WITHHELD_KIND_LINE = (
     "- list %(kind)s: not included in this publication. The previous %(kind)s list is no longer offered for "
-    "download here; a device that already has one keeps the copy it downloaded. A later publication may include "
-    "the list again.")
+    "download here; a device that already has one may keep using the copy it downloaded for up to 7 days after "
+    "that copy's date. A later publication may include the list again.")
 # Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
 # these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
 # lawyer has read it again (§6.4, the lawyer's note under it; decisions-7 §72).

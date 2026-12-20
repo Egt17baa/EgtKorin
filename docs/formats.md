@@ -1283,8 +1283,9 @@ el JSON.
   Tarea FP-7). **En la app** (Tarea FP-7): un tipo retenido es un fallo, nunca alcance (el escudo queda
   parcial y la tarjeta nunca dice «Activo»; el comprobador lo cuenta como `list_missing:<tipo>`), y si
   la generación activa tenía una lista de ese tipo, la nueva generación **conserva esa copia** y el
-  filtro DNS y el comprobador la siguen usando: «a device that already has one keeps the copy it
-  downloaded» (T-WITHHELD-1). La copia va aparte de las listas de la generación (`ActiveLists.kept`,
+  filtro DNS y el comprobador la siguen usando: «a device that already has one may keep using the copy it
+  downloaded for up to 7 days after that copy's date» (T-WITHHELD-1; los 7 días son
+  `ListsAge.STALE_AFTER_SECONDS`, y una prueba los ata). La copia va aparte de las listas de la generación (`ActiveLists.kept`,
   nunca `files`): los módulos de apps y de archivos no la leen, y para ellos un `hashes` retenido falta,
   como antes de FP-7. Junto a la copia se guardan el manifiesto y la firma que la nombraron
   (`kept-<tipo>.manifest.json` y `kept-<tipo>.manifest.sig` en el directorio de la generación). En cada
@@ -1301,7 +1302,11 @@ el JSON.
   comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta
   (§121.2). Un «Peligro» o un aviso de bloqueo que sale de la copia nombra las fuentes y la fecha de ese
   manifiesto conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea
-  (§121.1). `publish_lists.py` borra
+  (§121.1). Si el comprobador usó la copia, la línea del tipo en «Qué no se ha podido comprobar» es
+  `check_issue_list_kept` (comprobado con la copia anterior, que puede no estar al día), no
+  `check_issue_list_missing`; el código sigue siendo `list_missing:<tipo>`, así que nunca sale «Sin
+  coincidencias» (`CheckOutcome.kept`; dictamen del lote 5c, punto 9 (b)). Sin copia utilizable, sigue
+  `check_issue_list_missing`. `publish_lists.py` borra
   de la release viva los ficheros de un tipo retenido y su copia de fuentes (§ Publicación, paso 5;
   decisiones-7 §115.1 (b)): la copia conservada solo existe en el móvil.
 

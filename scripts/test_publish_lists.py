@@ -936,8 +936,8 @@ class PublishTests(unittest.TestCase):
             "- source s-uno: not used in this publication\n"
             "- source s-dos: not used in this publication\n"
             "- list hosting: not included in this publication. The previous hosting list is no longer offered for "
-            "download here; a device that already has one keeps the copy it downloaded. A later publication may "
-            "include the list again.\n\n"
+            "download here; a device that already has one may keep using the copy it downloaded for up to 7 days "
+            "after that copy's date. A later publication may include the list again.\n\n"
             "Sources and lists are left out of a publication under the project's own publication rules. Leaving one "
             "out is not an assessment of the source, of its maintainers or of its data, and says nothing about any "
             "particular entry.", notes)

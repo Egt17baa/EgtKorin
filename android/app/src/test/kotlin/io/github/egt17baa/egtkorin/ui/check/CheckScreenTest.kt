@@ -158,6 +158,61 @@ class CheckScreenTest {
         assertShown(str(R.string.check_issue_unknown))
     }
 
+    /**
+     * Counsel's opinion on lot 5c, point 9 (b): a «Peligro» from the copy the phone kept for a withheld kind says that
+     * part was checked with that copy (`check_issue_list_kept`), never that the list is missing and that part was not
+     * checked; the code still counts as missing, so the result is never «Sin coincidencias».
+     */
+    @Test
+    fun danger_from_a_kept_copy_says_it_was_checked_with_that_copy() {
+        showResult(
+            outcome(
+                CheckLevel.DANGER,
+                complete = false,
+                issues = listOf("list_missing:phishing"),
+                signals = listOf(phishing),
+                kept = setOf("phishing"),
+            ),
+        )
+
+        val label = str(R.string.check_list_label_phishing)
+        assertShown(str(R.string.check_level_danger))
+        assertShown(str(R.string.check_issue_list_kept, label))
+        assertNotShown(str(R.string.check_issue_list_missing, label))
+        assertNotShown(str(R.string.check_level_no_match))
+    }
+
+    /** Point 9 (b): with no usable copy (past the 7 days, or none), the kind is still `check_issue_list_missing`. */
+    @Test
+    fun withheld_kind_without_a_usable_copy_is_still_missing() {
+        showResult(outcome(CheckLevel.CAUTION, complete = false, issues = listOf("list_missing:phishing")))
+
+        val label = str(R.string.check_list_label_phishing)
+        assertShown(str(R.string.check_issue_list_missing, label))
+        assertNotShown(str(R.string.check_issue_list_kept, label))
+        assertShown(str(R.string.check_level_caution_incomplete))
+        assertNotShown(str(R.string.check_level_no_match))
+    }
+
+    /** Point 9 (b): a kind checked with its kept copy is not one of the lists «not on this phone yet». */
+    @Test
+    fun kept_copy_is_not_counted_among_the_lists_not_on_the_phone() {
+        val kinds = listOf("phishing", "malware", "shorteners", "hosting", "psl")
+        showResult(
+            outcome(
+                CheckLevel.DANGER,
+                complete = false,
+                issues = kinds.map { "list_missing:$it" },
+                signals = listOf(phishing),
+                kept = setOf("phishing"),
+            ),
+        )
+
+        assertNotShown(str(R.string.check_lists_missing))
+        assertShown(str(R.string.check_issue_list_kept, str(R.string.check_list_label_phishing)))
+        assertShown(str(R.string.check_issue_list_missing, str(R.string.check_list_label_malware)))
+    }
+
     @Test
     fun registrable_is_highlighted_in_ascii() {
         val host =
@@ -692,4 +747,5 @@ internal fun outcome(
     links: List<CheckedLink> = listOf(link(level = level, signals = signals)),
     qr: QrInfo? = null,
     notes: List<String> = emptyList(),
-): CheckOutcome = CheckOutcome(level, complete, issues, 0, links, qr, notes)
+    kept: Set<String> = emptySet(),
+): CheckOutcome = CheckOutcome(level, complete, issues, 0, links, qr, notes, kept)

@@ -173,11 +173,19 @@ object CheckTexts {
             "params" to R.string.check_list_label_params,
         )
 
-    /** An issue's sentence: its text and, for a list's template, the list's label; unknown ⇒ the generic one. */
-    fun issueText(code: String): Pair<Int, Int?> {
+    /**
+     * An issue's sentence: its text and, for a list's template, the list's label; unknown ⇒ the generic one. A missing
+     * kind checked with the copy the phone kept ([kept], [CheckOutcome.kept]) says so (counsel's opinion on lot 5c,
+     * point 9 (b)).
+     */
+    fun issueText(
+        code: String,
+        kept: Set<String> = emptySet(),
+    ): Pair<Int, Int?> {
         val slot = code.substringAfter(':', "")
         val template =
             when {
+                code.startsWith("list_missing:") && slot in kept -> R.string.check_issue_list_kept
                 code.startsWith("list_missing:") -> R.string.check_issue_list_missing
                 code.startsWith("list_unreadable:") -> R.string.check_issue_list_unreadable
                 else -> null

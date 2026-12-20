@@ -290,13 +290,14 @@ private fun QrBlock(
 @Composable
 private fun Partial(outcome: CheckOutcome) {
     val issues = (outcome.issues + outcome.links.flatMap { it.issues }).distinct()
-    val allListsMissing = LIST_KINDS.all { "list_missing:$it" in issues }
+    // A kind checked with its kept copy is not one of the lists «not on this phone yet» (point 9 (b)).
+    val allListsMissing = LIST_KINDS.all { "list_missing:$it" in issues && it !in outcome.kept }
     GlassCard(level = GlassLevel.Medium) {
         Label(stringResource(R.string.check_partial_heading))
         if (allListsMissing) Body(stringResource(R.string.check_lists_missing), GlassLevel.Medium)
         val shown = if (allListsMissing) issues - LIST_KINDS.map { "list_missing:$it" }.toSet() else issues
         for (code in shown) {
-            val (text, label) = CheckTexts.issueText(code)
+            val (text, label) = CheckTexts.issueText(code, outcome.kept)
             Body(label?.let { stringResource(text, stringResource(it)) } ?: stringResource(text), GlassLevel.Medium)
         }
     }
