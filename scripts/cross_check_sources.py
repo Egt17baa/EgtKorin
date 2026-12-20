@@ -47,6 +47,9 @@ import strict_json  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 CANARIES_FILE = TESTDATA / "fp_canaries.txt"
+# The names of fp0_regression.tsv are test vectors: each is a name that the rule in its second column must remove
+# from a danger list, and the third column is what a public popularity list (CrUX, 2026-11) did with it. Being in
+# that file says nothing else about a site: it is no judgement of it and no statement that it is safe.
 REGRESSION_FILE = TESTDATA / "fp0_regression.tsv"
 REGRESSION_HEADER = "name\texpected_rule\tcrux_2026_11"
 

@@ -531,9 +531,12 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
    `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
    referencia, sin datos personales; la referencia es la misma para toda retirada y no dice su motivo; ese fichero
-   no responde a avisos: lo edita el proyecto en la revisión mensual o ante una reclamación formal, nunca el proceso
-   automático. Retirada previa ante una reclamación formal y revisión
-   mensual: revisión del abogado del 2026-12-20, §10.7.]*
+   no responde a avisos y el proceso automático nunca lo toca: lo edita el proyecto ante una reclamación formal sobre
+   un dominio de una lista de peligro (la única retirada que va antes del estudio), ante una oposición al tratamiento
+   de un dominio que identifica a quien la ejerce (§4.8), cuando revisa los nombres retirados que una fuente vuelve a
+   listar (`falsos-positivos.md`, apartado 4) y en la revisión mensual. Retirada previa ante una reclamación formal y
+   revisión mensual: revisión del abogado del 2026-12-20, §10.7; nombres vueltos a listar y oposición:
+   `falsos-positivos.md`, apartados 2.C, 3 y 4.]*
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
    `data/sources.json` y la siguiente compilación la elimina. Los datos ya publicados bajo la

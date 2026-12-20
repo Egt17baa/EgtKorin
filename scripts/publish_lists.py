@@ -582,7 +582,7 @@ def holds_note(build_out, withheld=()):
 # danger list of the previous publication blocked a reference name; kind, rule and truncated hash, never the name.
 LIVE_HIT_LINE = re.compile(r"live-release-hit (phishing|malware) rule=(1|3|5|canary) sha256=([0-9a-f]{12})")
 LIVE_NOTE_HEADER = ("Check of the previous publication at the start of this run: its lists below blocked a name the "
-                    "project's publication rules keep out of them; this publication replaces those lists. Each "
+                    "project's publication rules keep out of them; this publication replaces or removes those lists. Each "
                     "match as list, rule and the first 12 hex of the name's SHA-256 (the name is not published):")
 
 
