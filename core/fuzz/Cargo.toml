@@ -197,3 +197,10 @@ path = "fuzz_targets/check_extract.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_data"
+path = "fuzz_targets/check_data.rs"
+test = false
+doc = false
+bench = false

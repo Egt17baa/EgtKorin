@@ -64,3 +64,27 @@ pub const MAX_PROTOTYPE_CHARS: usize = 18;
 /// never longer than `s.len()` times this. Version 18.0.0 needs 10 (U+FDFA, 3 bytes, becomes 30);
 /// a test over every scalar value checks it is enough and reached.
 pub const MAX_SKELETON_BYTES_PER_INPUT_BYTE: usize = 10;
+
+/// Bytes of a `marcas.json` given to [`crate::check::parse_brands`] (plan 5c, «Límites»). More is
+/// rejected before it is parsed.
+pub const MAX_BRANDS_JSON_BYTES: usize = 256 * 1024;
+/// Brands in a `marcas.json` (plan 5c, «Límites»). The project's list has about forty.
+pub const MAX_BRANDS: usize = 500;
+/// Tokens of one brand. Not a number of the plan: it bounds the work of the brand analyzer per
+/// link (500 brands × 32 tokens) whatever the file holds.
+pub const MAX_BRAND_TOKENS: usize = 32;
+/// Official domains of one brand. Not a number of the plan, for the same reason as
+/// [`MAX_BRAND_TOKENS`].
+pub const MAX_BRAND_DOMAINS: usize = 64;
+/// Bytes of a brand id.
+pub const MAX_BRAND_ID_BYTES: usize = 64;
+/// Characters of a brand token, at least (plan 5c, «Límites»: a shorter token is too common a word
+/// to name a brand).
+pub const MIN_BRAND_TOKEN_CHARS: usize = 4;
+/// Bytes of a tracking parameter list given to [`crate::check::parse_tracking_params`] (plan 5c,
+/// «Límites»). More is rejected before it is read.
+pub const MAX_PARAMS_BYTES: usize = 64 * 1024;
+/// Lines of a tracking parameter list, comments and blank lines included (plan 5c, «Límites»).
+pub const MAX_PARAMS_LINES: usize = 1000;
+/// Bytes of one tracking parameter name or prefix (without its `*`).
+pub const MAX_PARAM_BYTES: usize = 64;

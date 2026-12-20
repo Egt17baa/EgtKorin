@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The lists one check reads ([`CheckLists`]), loaded once per context (`docs/formats.md`,
+//! «Comprobador: contexto de listas»).
+//!
+//! - **Danger** (spec 5c §2.3, §11 bis.2): [`CheckLists::danger`] is a [`DnsEngine`] with only the
+//!   `phishing` and `malware` lists and, as its allowlist, the never-block names granted for every
+//!   category, as the app configures the DNS filter. A host is «Danger» exactly when
+//!   [`DnsEngine::blocking_entry`] gives a category: the filter's own matching and precedence
+//!   rules, so the checker and the filter never contradict each other.
+//! - **The user's exceptions** (spec 5c §11 bis.3): [`CheckLists::user`] is a [`DnsEngine`] with no
+//!   list and the user's allowlist. «You allowed this domain» is
+//!   `user.allow_depth_for(host, cat) >= depth`, the filter's rule for phishing and malware, for
+//!   the `(cat, depth)` the danger context gave. It never changes the level.
+//! - **Caution lists and data**: the shortener and hosting lists (KFL2), the Public Suffix List
+//!   (KPS1), the brands (`marcas.json`) and the tracking parameters.
+//!
+//! **Missing is never empty.** A list that was not given, could not be read, or does not validate
+//! is recorded in [`CheckLists::missing`] with its [`MissingWhy`], and its accessor gives `None`
+//! (for `phishing` and `malware`, the danger context simply has no such list, and only `missing`
+//! says so). A caller must report every missing slot; it can never mistake a list that failed to
+//! load for a list in which nothing matched.
+
+use super::data::{Brand, TrackingParams, parse_brands, parse_tracking_params};
+use super::psl::PublicSuffixes;
+use crate::dns::{AllowEntry, BlockMode, Category, DnsEngine};
+use crate::filter::DomainSet;
+
+/// What a never-block name is granted for: every category, as the app sends it to the filter
+/// (`EngineConfig.kt`, `AllowEntry.neverBlock`).
+const ALL_CATEGORIES: [Category; 4] = [
+    Category::Malware,
+    Category::Phishing,
+    Category::Trackers,
+    Category::Ads,
+];
+
+/// One list or data file of the checker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListSlot {
+    Phishing,
+    Malware,
+    Shorteners,
+    Hosting,
+    Psl,
+    Brands,
+    Params,
+}
+
+impl ListSlot {
+    /// Every slot, in this order.
+    pub const ALL: [ListSlot; 7] = [
+        ListSlot::Phishing,
+        ListSlot::Malware,
+        ListSlot::Shorteners,
+        ListSlot::Hosting,
+        ListSlot::Psl,
+        ListSlot::Brands,
+        ListSlot::Params,
+    ];
+
+    /// The slot's name in reports and in the configuration (`docs/formats.md`), in snake case.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            ListSlot::Phishing => "phishing",
+            ListSlot::Malware => "malware",
+            ListSlot::Shorteners => "shorteners",
+            ListSlot::Hosting => "hosting",
+            ListSlot::Psl => "psl",
+            ListSlot::Brands => "brands",
+            ListSlot::Params => "params",
+        }
+    }
+}
+
+/// Why a slot of [`CheckLists`] has no list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MissingWhy {
+    /// The caller gave nothing for it.
+    NotGiven,
+    /// The caller gave it, but it could not be read or does not validate.
+    Unreadable,
+}
+
+/// What the caller has for one slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ListInput<'a> {
+    /// Nothing ([`MissingWhy::NotGiven`]).
+    #[default]
+    NotGiven,
+    /// Given, but the caller could not read it (a file that does not open, for example):
+    /// [`MissingWhy::Unreadable`].
+    Unreadable,
+    /// The file's bytes: KFL2 for `phishing`, `malware`, `shorteners` and `hosting`; KPS1 for
+    /// `psl`; UTF-8 text for `brands` (`marcas.json`) and `params`. Bytes that do not validate are
+    /// [`MissingWhy::Unreadable`].
+    Bytes(&'a [u8]),
+}
+
+/// Everything [`CheckLists::load`] reads.
+#[derive(Debug, Clone, Default)]
+pub struct CheckListsInput<'a> {
+    pub phishing: ListInput<'a>,
+    pub malware: ListInput<'a>,
+    pub shorteners: ListInput<'a>,
+    pub hosting: ListInput<'a>,
+    pub psl: ListInput<'a>,
+    pub brands: ListInput<'a>,
+    pub params: ListInput<'a>,
+    /// The user's exceptions of the DNS filter, each with the categories it was granted for.
+    /// Invalid names are dropped, as in [`DnsEngine::set_allow_entries`].
+    pub allow: Vec<AllowEntry>,
+    /// The never-block names (`data/never-block.txt`). Each is granted for every category in the
+    /// danger context, as the app sends it to the filter. Invalid names are dropped.
+    pub never_block: Vec<String>,
+}
+
+/// The lists of one checker context. Built once by [`CheckLists::load`], then read-only.
+#[derive(Debug)]
+pub struct CheckLists {
+    danger: DnsEngine,
+    user: DnsEngine,
+    shorteners: Option<DomainSet>,
+    hosting: Option<DomainSet>,
+    psl: Option<PublicSuffixes>,
+    brands: Option<Vec<Brand>>,
+    params: Option<TrackingParams>,
+    missing: Vec<(ListSlot, MissingWhy)>,
+}
+
+/// Parses one slot's input with `parse`; records it in `missing` if it is not there.
+fn load_slot<T>(
+    slot: ListSlot,
+    input: ListInput<'_>,
+    parse: impl FnOnce(&[u8]) -> Option<T>,
+    missing: &mut Vec<(ListSlot, MissingWhy)>,
+) -> Option<T> {
+    let loaded = match input {
+        ListInput::NotGiven => Err(MissingWhy::NotGiven),
+        ListInput::Unreadable => Err(MissingWhy::Unreadable),
+        ListInput::Bytes(b) => parse(b).ok_or(MissingWhy::Unreadable),
+    };
+    loaded.map_err(|why| missing.push((slot, why))).ok()
+}
+
+fn kfl2(b: &[u8]) -> Option<DomainSet> {
+    DomainSet::from_bytes(b).ok()
+}
+
+fn utf8(b: &[u8]) -> Option<&str> {
+    std::str::from_utf8(b).ok()
+}
+
+impl CheckLists {
+    /// Loads every slot of `input`. Never fails: a slot that is not given, cannot be read or does
+    /// not validate goes to [`CheckLists::missing`] (see the module documentation).
+    #[must_use]
+    pub fn load(input: CheckListsInput<'_>) -> CheckLists {
+        let mut missing = Vec::new();
+        let phishing = load_slot(ListSlot::Phishing, input.phishing, kfl2, &mut missing);
+        let malware = load_slot(ListSlot::Malware, input.malware, kfl2, &mut missing);
+        let shorteners = load_slot(ListSlot::Shorteners, input.shorteners, kfl2, &mut missing);
+        let hosting = load_slot(ListSlot::Hosting, input.hosting, kfl2, &mut missing);
+        let psl = load_slot(
+            ListSlot::Psl,
+            input.psl,
+            |b| PublicSuffixes::from_kps1(b).ok(),
+            &mut missing,
+        );
+        let brands = load_slot(
+            ListSlot::Brands,
+            input.brands,
+            |b| parse_brands(utf8(b)?).ok(),
+            &mut missing,
+        );
+        let params = load_slot(
+            ListSlot::Params,
+            input.params,
+            |b| parse_tracking_params(utf8(b)?).ok(),
+            &mut missing,
+        );
+
+        // The block mode is never used: the checker only asks `blocking_entry`.
+        let mut danger = DnsEngine::new(BlockMode::NxDomain);
+        if let Some(set) = phishing {
+            danger.set_list(Category::Phishing, set);
+        }
+        if let Some(set) = malware {
+            danger.set_list(Category::Malware, set);
+        }
+        danger.set_allow_entries(
+            input
+                .never_block
+                .iter()
+                .map(|name| AllowEntry::new(name, &ALL_CATEGORIES))
+                .collect(),
+        );
+        let mut user = DnsEngine::new(BlockMode::NxDomain);
+        user.set_allow_entries(input.allow);
+
+        CheckLists {
+            danger,
+            user,
+            shorteners,
+            hosting,
+            psl,
+            brands,
+            params,
+            missing,
+        }
+    }
+
+    /// The danger context: `phishing` and `malware` with never-block as their allowlist. Its
+    /// [`DnsEngine::blocking_entry`] decides «Danger». A missing `phishing` or `malware` list is
+    /// absent here and named in [`CheckLists::missing`].
+    #[must_use]
+    pub fn danger(&self) -> &DnsEngine {
+        &self.danger
+    }
+
+    /// The user context: no list, the user's exceptions as its allowlist. Only
+    /// [`DnsEngine::allow_depth_for`] means anything here.
+    #[must_use]
+    pub fn user(&self) -> &DnsEngine {
+        &self.user
+    }
+
+    /// The shortener list (KFL2), unless missing.
+    #[must_use]
+    pub fn shorteners(&self) -> Option<&DomainSet> {
+        self.shorteners.as_ref()
+    }
+
+    /// The free hosting and dynamic DNS list (KFL2), unless missing. Its exact entries for hosts
+    /// where anyone can publish under a path are read with [`DomainSet::matches_exact_entry`],
+    /// the rest only for subdomains, with [`DomainSet::matches_proper_parent`].
+    #[must_use]
+    pub fn hosting(&self) -> Option<&DomainSet> {
+        self.hosting.as_ref()
+    }
+
+    /// The Public Suffix List, unless missing.
+    #[must_use]
+    pub fn psl(&self) -> Option<&PublicSuffixes> {
+        self.psl.as_ref()
+    }
+
+    /// The brands of `marcas.json`, unless missing (never an empty slice).
+    #[must_use]
+    pub fn brands(&self) -> Option<&[Brand]> {
+        self.brands.as_deref()
+    }
+
+    /// The tracking parameters, unless missing.
+    #[must_use]
+    pub fn params(&self) -> Option<&TrackingParams> {
+        self.params.as_ref()
+    }
+
+    /// Every slot that has no list, once each, in [`ListSlot::ALL`] order.
+    #[must_use]
+    pub fn missing(&self) -> &[(ListSlot, MissingWhy)] {
+        &self.missing
+    }
+
+    /// Why `slot` has no list; `None` if it has one.
+    #[must_use]
+    pub fn missing_why(&self, slot: ListSlot) -> Option<MissingWhy> {
+        self.missing
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|&(_, why)| why)
+    }
+}

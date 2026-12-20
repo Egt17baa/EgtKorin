@@ -219,12 +219,24 @@ impl DnsEngine {
             .map(|(_, n)| u8::try_from(n).unwrap_or(u8::MAX))
     }
 
-    /// Decision for a normalised query name.
-    fn decide(&self, name: &str) -> Decision {
-        for cat in PRIORITY {
-            let Some(block) = self.sets[idx(cat)].matches_normalized(name) else {
-                continue;
-            };
+    /// The label count of the most specific allowlist entry granted for `cat` that is equal to the
+    /// normalised `name` or to a parent of it with at least two labels (the entry that may override
+    /// a block of `cat`, see the module documentation). `None` if there is none.
+    pub fn allow_depth_for(&self, name: &str, cat: Category) -> Option<u8> {
+        self.allow_depth(name, bit(cat))
+    }
+
+    /// The block the filter applies to the normalised name `name`: the first category in priority
+    /// order (malware, phishing, trackers, ads) whose list matches `name` and whose block no
+    /// allowlist entry overrides, with the label count of the most specific matching entry of that
+    /// list. `None` if the filter lets `name` through.
+    ///
+    /// The DNS filter's own rule ([`DnsEngine::decide_packet`] blocks exactly these names), so
+    /// the link checker can never contradict it (spec 5c §11 bis.2). A name that is not normalised
+    /// gives an unspecified result (never a panic).
+    pub fn blocking_entry(&self, name: &str) -> Option<(Category, u8)> {
+        PRIORITY.into_iter().find_map(|cat| {
+            let block = self.sets[idx(cat)].matches_normalized(name)?;
             // Only an entry granted for this category may override its block.
             let allow = self.allow_depth(name, bit(cat));
             let overridden = match (allow, cat) {
@@ -232,9 +244,14 @@ impl DnsEngine {
                 (Some(a), Category::Malware | Category::Phishing) => a >= block,
                 (Some(_), Category::Trackers | Category::Ads) => true,
             };
-            if !overridden {
-                return Decision::Blocked(cat);
-            }
+            (!overridden).then_some((cat, block))
+        })
+    }
+
+    /// Decision for a normalised query name.
+    fn decide(&self, name: &str) -> Decision {
+        if let Some((cat, _)) = self.blocking_entry(name) {
+            return Decision::Blocked(cat);
         }
         if self.allow_depth(name, u8::MAX).is_some() {
             Decision::AllowedByUser

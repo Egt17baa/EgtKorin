@@ -272,6 +272,37 @@ impl DomainSet {
         }
         None
     }
+
+    /// Matches only the proper parents of an already normalised name `q` and returns the label
+    /// count of the most specific matching parent.
+    ///
+    /// Each proper parent of `q` with at least two labels and at most `max_labels` labels matches
+    /// an entry of **either** kind; `q` itself is never looked up. So an entry `duckdns.org`
+    /// (exact or suffix) matches `x.duckdns.org` but not `duckdns.org`. For lists whose entries
+    /// only name the subdomains under them (the checker's free hosting and dynamic DNS lists,
+    /// spec 5c §6). A name that is not normalised gives an unspecified result (never a panic).
+    pub fn matches_proper_parent(&self, q: &str) -> Option<u8> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let max = usize::from(self.max_labels);
+        name_and_parents(q)
+            .skip(1)
+            .filter(|&(_, labels)| labels <= max)
+            .find(|(name, _)| {
+                let h = siphash24(&self.key, name.as_bytes()) & !1;
+                self.contains(h) || self.contains(h | 1)
+            })
+            .map(|(_, labels)| depth(labels))
+    }
+
+    /// Whether the already normalised name `q` is itself an [`MatchKind::Exact`] entry. A suffix
+    /// entry for `q`, and any entry for a parent of `q`, is not. A name that is not normalised
+    /// gives an unspecified result (never a panic).
+    pub fn matches_exact_entry(&self, q: &str) -> bool {
+        !self.values.is_empty()
+            && self.contains((siphash24(&self.key, q.as_bytes()) & !1) | MatchKind::Exact.bit())
+    }
 }
 
 #[cfg(test)]

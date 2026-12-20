@@ -58,6 +58,16 @@ Para un nombre consultado normalizado `q` con `L` etiquetas:
 El resultado es el número de etiquetas de la coincidencia más específica (la primera encontrada,
 de `q` hacia sus padres), que el motor usa para la precedencia frente a la lista blanca.
 
+El comprobador de enlaces añade dos búsquedas más sobre el mismo conjunto (§ Comprobador: contexto de
+listas), con `q` también normalizado:
+
+- `matches_proper_parent(q)`: solo los padres propios `p` de `q` con `2 ≤ etiquetas(p) ≤ max_labels`,
+  y cada uno coincide con una entrada de **cualquiera** de los dos tipos (`h(p) | 0` o `h(p) | 1`);
+  `q` nunca se busca. Una entrada `duckdns.org` (exacta o de sufijo) da `x.duckdns.org` y no
+  `duckdns.org`. Devuelve las etiquetas del padre más específico que coincide.
+- `matches_exact_entry(q)`: `q` es él mismo una entrada **exacta** (`h(q) | 0`). Una entrada de sufijo
+  para `q` o cualquier entrada de un padre de `q` no lo es.
+
 ### Rechazos al cargar
 
 Magic o versión distintos; cualquier byte reservado distinto de cero; longitud distinta de
@@ -279,6 +289,104 @@ una combinación que UTS #39 «Highly Restrictive» permite: `{Latin, Han, Hirag
 `{Latin, Han, Bopomofo}` o `{Latin, Han, Hangul}` (o un subconjunto). `Other` junto a cualquier otra clase es
 mezcla. Dos alfabetos que caen los dos en `Other` (tamil y etíope, por ejemplo) parecen uno: un `false` solo dice
 que esta tabla no ve mezcla, **nunca** que la etiqueta sea segura (invariante 1).
+
+## Comprobador: contexto de listas
+
+`check::CheckLists` reúne lo que lee cada comprobación del comprobador de enlaces, mensajes y QR (plan
+5c, Tarea 6). Se carga una vez por contexto con `CheckLists::load` y después solo se lee. Cada hueco
+(`ListSlot`, con su código en `snake_case`) es una lista o un fichero de datos:
+
+| Hueco | Código | Formato | Uso |
+|---|---|---|---|
+| `Phishing` | `phishing` | KFL2 | contexto `danger` |
+| `Malware` | `malware` | KFL2 | contexto `danger` |
+| `Shorteners` | `shorteners` | KFL2 | acortadores («Precaución») |
+| `Hosting` | `hosting` | KFL2 | alojamientos gratuitos y DNS dinámico («Precaución») |
+| `Psl` | `psl` | KPS1 | dominio registrable |
+| `Brands` | `brands` | `marcas.json` (UTF-8) | marcas («Precaución») |
+| `Params` | `params` | lista de parámetros (UTF-8) | limpieza del enlace |
+
+Para cada hueco quien llama da `NotGiven` (nada), `Unreadable` (lo tenía, pero no pudo leerlo; por
+ejemplo, un fichero que no abre) o los bytes del fichero. **Ausente nunca es vacío:** un hueco sin dar
+queda en `missing` como `(hueco, NotGiven)`; uno que no se pudo leer, o cuyos bytes no validan (KFL2 o
+KPS1 con cualquier rechazo de su formato, texto que no es UTF-8, `marcas.json` o parámetros que no
+cumplen lo de abajo), como `(hueco, Unreadable)`, y su acceso da `None`. `load` nunca falla. Un
+fichero válido sin entradas solo existe en KFL2 (`count = 0`); KPS1, `marcas.json` y la lista de
+parámetros sin entradas no validan. Quien llama debe informar de cada hueco de `missing`: una lista
+que no cargó nunca pasa por una lista en la que nada coincide.
+
+### Peligro y permisos del usuario
+
+- **`danger`**: un `DnsEngine` con **solo** las listas `phishing` y `malware` y, como lista de
+  permitidos, cada nombre de nunca bloquear concedido para **todas** las categorías, igual que la app
+  configura el filtro DNS. «Peligro» es `danger.blocking_entry(host)`: la primera categoría en orden de
+  prioridad (malware, phishing) cuya lista casa con `host` según § KFL2, «Búsqueda», y cuyo bloqueo no
+  anula ningún permiso, con las etiquetas de la entrada más específica que casa. Son las mismas reglas
+  del filtro (`DnsEngine::decide` llama a `blocking_entry`), así que el comprobador y el filtro no se
+  contradicen nunca (diseño 5c §11 bis.2). Una lista `phishing` o `malware` ausente no está en
+  `danger`, y solo `missing` lo dice.
+- **`user`**: un `DnsEngine` sin listas, con las excepciones del usuario (`allow`, cada una con sus
+  categorías; una sin categorías es solo para `trackers` y `ads`). «Tú permitiste este dominio en el
+  filtro» es `user.allow_depth_for(host, cat) >= depth` para el `(cat, depth)` que dio `danger`: la
+  regla del filtro para phishing y malware. **No cambia el nivel** (diseño 5c §11 bis.3). Nunca bloquear
+  no es una excepción del usuario y no entra en `user`.
+
+### Qué cubre nunca bloquear
+
+Comprobado contra el árbol de este cambio:
+
+- **En la compilación** (`core/crates/korin-cli/src/build.rs:999-1015`, `apply_never_block`, llamada en
+  `:1051` para todos los tipos de dominios): quita la entrada **igual** a un nombre protegido y la
+  entrada de **sufijo** que es padre propio de uno (`proper_parents`, `:991-994`). **No** quita un
+  subdominio de un nombre protegido: una entrada `x.google.com` de una fuente se queda. Los tipos de
+  «Precaución» no pasan por ella (Tarea 11).
+- **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:212-220`,
+  `allow_depth`; `:237-249`, `blocking_entry`; `:252-261`, `decide`): cada nombre de nunca bloquear se
+  envía como permiso de todas las categorías
+  (`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt:65`, el primero en
+  `:129`) y casa con su nombre y **todos sus subdominios**. Contra `ads`/`trackers` siempre gana
+  (`engine.rs:245`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
+  entrada que bloquea (`engine.rs:244`): `google.com` no tapa una entrada de phishing
+  `sites.google.com`.
+- Por tanto nunca bloquear **no da «Peligro» ni lo quita** en un subdominio más profundo listado, y
+  **no dice nada** de una página bajo el host de una plataforma grande: eso es la sección de sitios
+  exactos de `hosting` (Tareas 7, 11 y 14), que se lee con `matches_exact_entry`; el resto de
+  `hosting` solo vale para subdominios (`matches_proper_parent`).
+
+### `marcas.json`
+
+```json
+{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}
+```
+
+`check::parse_brands` acepta el fichero entero o nada (`CheckDataError`):
+
+- a lo sumo **256 KiB** (`MAX_BRANDS_JSON_BYTES`), medido antes de leerlo (`TooLarge`);
+- JSON con exactamente esa forma: objetos (nunca la forma de *array* de un `struct`), sin campos
+  desconocidos, ausentes ni repetidos (`Json`); `version` es **1** (`UnsupportedVersion`);
+- de **1** a **500** marcas (`MAX_BRANDS`; ninguna es `Empty`, más es `TooMany`);
+- `id`: de 1 a 64 bytes de `[a-z0-9-]` (`BadId`), sin repetir en el fichero (`DuplicateId`);
+- `tokens`: de 1 a **32** (`MAX_BRAND_TOKENS`), distintos, cada uno de **4** (`MIN_BRAND_TOKEN_CHARS`)
+  a 63 caracteres de `[a-z0-9]` (`BadToken`);
+- `domains`: de 1 a **64** (`MAX_BRAND_DOMAINS`), distintos, cada uno ya normalizado
+  (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
+  bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`).
+
+Los errores dan el índice de la marca (desde 0), nunca su contenido. Los topes de 32 tokens y 64
+dominios por marca no son cifras del plan: acotan el trabajo del analizador de marcas por enlace.
+
+### Parámetros de rastreo
+
+Texto UTF-8, una entrada por línea: un nombre (`fbclid`) o un prefijo terminado en `*` (`utm_*`), de
+1 a 64 bytes de `[a-z0-9_.-]` antes del `*`. `#` empieza un comentario hasta el final de la línea; se
+ignoran los espacios ASCII (espacio, tabulador, `\r`, salto de página) alrededor de la entrada, las
+líneas vacías y una marca de orden de bytes al principio. `check::parse_tracking_params` acepta el
+fichero entero o nada: a lo sumo **64 KiB** (`MAX_PARAMS_BYTES`, medido antes de leerlo) y **1 000**
+líneas (`MAX_PARAMS_LINES`, contando comentarios y vacías), al menos una entrada (`Empty`), sin repetir
+un nombre ni un prefijo (`DuplicateParam { line }`); cualquier otra línea es `BadParam { line }` (la
+línea se cuenta desde 1). `TrackingParams::matches(nombre)` compara el nombre ya decodificado con cada
+nombre exacto y cada prefijo sin distinguir mayúsculas ASCII (`UTM_Source` casa con `utm_*`); un byte
+fuera de ASCII no casa nunca.
 
 ## Manifiesto firmado
 

@@ -1,0 +1,6 @@
+﻿# fuzz seed: exact names and prefixes
+utm_*
+fbclid   # Meta
+gclid
+
+	mc_cid	

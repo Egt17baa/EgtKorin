@@ -19,6 +19,7 @@ pub mod tunnel;
 // (an `Rc`, a `Cell`, a raw pointer) fails the build here instead of at the JNI boundary.
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<check::CheckLists>();
     assert_send_sync::<dns::DnsEngine>();
     assert_send_sync::<filter::DomainSet>();
     assert_send_sync::<hashset::HashSet256>();
