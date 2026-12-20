@@ -40,6 +40,8 @@ import io.github.egt17baa.egtkorin.apps.followAppScanSetting
 import io.github.egt17baa.egtkorin.apps.scanCursorDataStore
 import io.github.egt17baa.egtkorin.apps.sweepsOnPermissionRead
 import io.github.egt17baa.egtkorin.apps.untrustWithoutAlert
+import io.github.egt17baa.egtkorin.check.ApkCheckerAssets
+import io.github.egt17baa.egtkorin.check.LinkChecker
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NativeLoader
@@ -91,6 +93,7 @@ import io.github.egt17baa.egtkorin.files.WatchedFolders
 import io.github.egt17baa.egtkorin.files.WatchedRoot
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
+import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
@@ -194,6 +197,26 @@ class AppGraph(
 
     /** The project's tracker signatures, the APK asset `trackers.json` (read once, at most 1 MiB). */
     val trackerSignatures: TrackerSignatures by lazy { TrackerSignatures { appContext.assets.open(TRACKERS_ASSET) } }
+
+    /**
+     * The link checker (Plan 5c Task 20): each check reads the installed lists, the user's exceptions and the assets
+     * of that moment, and keeps nothing. It does not depend on the filter being on (§11 bis.3).
+     */
+    val linkChecker: LinkChecker by lazy {
+        LinkChecker(
+            native = native,
+            lists = { listsStore.active() },
+            allowed = {
+                db
+                    .allowedDomains()
+                    .all()
+                    .first()
+                    .map { UserException(it.domain, it.categories) }
+            },
+            assets = ApkCheckerAssets { appContext.assets.open(it) },
+            clock = System::currentTimeMillis,
+        )
+    }
 
     /** Generations of verified lists, in no-backup storage (spec §6.2, CRY-003). */
     val listsStore: ListsStore by lazy { FileListsStore(File(appContext.noBackupFilesDir, LISTS_DIR)) }

@@ -198,9 +198,9 @@ object EngineConfig {
             .toList()
 }
 
-private fun jsonArray(items: List<String>): String = items.joinToString(",", "[", "]") { jsonString(it) }
+internal fun jsonArray(items: List<String>): String = items.joinToString(",", "[", "]") { jsonString(it) }
 
-private fun jsonString(s: String): String =
+internal fun jsonString(s: String): String =
     buildString {
         append('"')
         s.forEach { c ->

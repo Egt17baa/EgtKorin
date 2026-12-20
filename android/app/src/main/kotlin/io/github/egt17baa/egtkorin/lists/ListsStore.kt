@@ -27,6 +27,13 @@ data class ActiveLists(
      * know: [ListFileNames.KINDS]).
      */
     val files: Map<String, File>,
+    /**
+     * The kinds the generation's signed manifest names (FP-7), or null while that is not recorded: unknown, and so
+     * never read as «absent by the manifest» (Invariant 1). Computed from the manifest, never from [files].
+     */
+    val named: Set<String>? = null,
+    /** The kinds the channel withheld in that publication (FP-3, FP-7), or null while that is not recorded. */
+    val withheld: Set<String>? = null,
 )
 
 /**
