@@ -175,9 +175,10 @@ class Action:
 
 @dataclasses.dataclass(frozen=True)
 class Relation:
-    still: list  # issue numbers still listed
+    still: list  # issue numbers checked still listed
     actions: list  # T7 for those that left
     text: str
+    unchecked: list = ()  # read but not answered by the publication (T9b's cases, T5p's): in neither count, kept
 
 
 # --- KFL2 (docs/formats.md) ------------------------------------------------------------------------------------------
@@ -732,35 +733,40 @@ def _both(tid, values_es, values_en=None):
 
 def monthly_relation(labelled, release, now):
     """Day 1 of each month (C5, amendment 70): the reports closed still listed (label `sigue-listado`;
-    {number, name}) re-read against the current publication. Numbers only, never a domain."""
+    {number, name}) re-read against the current publication. Numbers only, never a domain. R2's «siguen listados»
+    counts only the reports checked still listed (review FP-5b, R1-m2): one the publication cannot answer about, or
+    whose name is now only in a «Precaución» list, is in neither count, keeps its label and gets no T7."""
     today = now.date().isoformat()
     numbers = sorted(r["number"] for r in labelled)
     if isinstance(release, Unreadable):
         return Relation(numbers, [], _both("relation_unreadable", {"fecha-hoy": today}))
-    still, actions = [], []
+    still, actions, unchecked = [], [], []
     for r in sorted(labelled, key=lambda r: r["number"]):
         found = lookup(release, r["name"], {})
-        if found is UNKNOWN or found:
+        if found is UNKNOWN or isinstance(found, Caution):
+            unchecked.append(r["number"])
+        elif found:
             still.append(r["number"])
         else:
             actions.append(Action(r["number"], "left_lists",
                                   reply("left_lists", {"dominio": "`%s`" % r["name"], "fecha": release.date},
                                         state={"name": r["name"], "state": "closed"}),
                                   remove_labels=(LABEL_STILL,)))
-    if not still and not actions:
+    if not still and not actions and not unchecked:
         return Relation([], [], _both("relation_empty", {"fecha-hoy": today}))
     values = {"fecha-hoy": today, "fecha": release.date, "n": str(len(still)), "m": str(len(actions)),
               "numeros": ", ".join("#%d" % k for k in still) or "—"}
-    return Relation(still, actions, _both("relation", values))
+    return Relation(still, actions, _both("relation", values), unchecked)
 
 
 def watchdog(relation, last_record, now):
-    """R5: reports in the relation and no review recorded in docs/legal/revision-mensual.md for 45 days."""
-    if not relation.still:
+    """R5: reports in the relation (still listed or not checked) and no review recorded in
+    docs/legal/revision-mensual.md for 45 days."""
+    if not relation.still and not relation.unchecked:
         return None
     if last_record is not None and (now.date() - last_record).days <= REVIEW_DAYS:
         return None
-    n = str(len(relation.still))
+    n = str(len(relation.still) + len(relation.unchecked))
     last = last_record.isoformat() if last_record else None
     return _both("watchdog", {"n": n, "ultima": last or "ninguna"}, {"n": n, "ultima": last or "none"})
 

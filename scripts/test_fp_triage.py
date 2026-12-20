@@ -462,7 +462,7 @@ class Unreadable(unittest.TestCase):
 
     def test_withheld_kind_keeps_the_report_in_the_relation(self):
         r = fp.monthly_relation([{"number": 12, "name": "listado.test"}], self.withheld(), NOW)
-        self.assertEqual((r.still, r.actions), ([12], []))
+        self.assertEqual((r.still, r.actions, r.unchecked), ([], [], [12]))
 
     def test_withheld_kind_still_answers_a_name_in_a_list_present(self):
         a = fp.triage(report("anuncio.test"), self.withheld(), VIAS, [], NOW)
@@ -783,6 +783,25 @@ class Monthly(unittest.TestCase):
         r = fp.monthly_relation(self.labelled(), fp.Unreadable("x"), NOW)
         self.assertEqual((r.still, r.actions), ([12, 31], []))
         self.assertIn("no ha podido consultar las listas publicadas", r.text)
+
+    def test_relation_never_counts_a_report_it_could_not_check_as_still_listed(self):
+        rel = release(lists={"phishing": [("listado.test", False)], "malware": [], "ads": [], "trackers": [],
+                             "shorteners": [("corto.test", False), ("doble.test", False)],
+                             "hosting": [("doble.test", False)]})
+        labelled = self.labelled() + [{"number": 44, "name": "corto.test"}, {"number": 45, "name": "doble.test"}]
+        r = fp.monthly_relation(labelled, rel, NOW)
+        self.assertEqual((r.still, [a.number for a in r.actions], r.unchecked), ([12], [31], [44, 45]))
+        self.assertIn("Avisos que siguen listados: 1 (#12).", r.text)
+        self.assertIn("desde la relación anterior: 1.", r.text)
+        self.assertNotIn("#44", r.text)
+        self.assertNotIn("#45", r.text)
+        self.assertIn("Hay 3 avisos en la relación", fp.watchdog(r, None, NOW))
+        withheld = release(lists={"ads": [("anuncio.test", False)]}, manifest_extra={"withheld": ["phishing"]})
+        r = fp.monthly_relation([{"number": 12, "name": "listado.test"}], withheld, NOW)
+        self.assertEqual((r.still, r.actions, r.unchecked), ([], [], [12]))
+        self.assertIn("Avisos que siguen listados: 0 (—).", r.text)
+        self.assertNotIn("no hay avisos que sigan listados", r.text)
+        self.assertIn("Hay 1 avisos en la relación", fp.watchdog(r, None, NOW))
 
     def test_relation_names_no_domain(self):
         for rel in (release(), fp.Unreadable("x")):
