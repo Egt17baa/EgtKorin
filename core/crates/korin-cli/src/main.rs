@@ -15,7 +15,7 @@ use korin_core::scan::{Limits, ScanContext, TrackerDb, Verdict as ScanVerdict, s
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] [--min-ratio <0..1>] [--hashes-allow <file>] [--source-min-ratio <0..1>] [--source-min-entries <n>] [--max-excluded-ratio <0..1>] [--max-skipped-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin manifest check <manifest.json> --max-future-hours <n>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
+const USAGE: &str = "usage: korin --version\n       korin lists compile --format <hosts|domains|adblock> --out <file.kfl> <input>...\n       korin lists build --sources <sources.json> --downloads <dir> --own <dir> [--own <shorteners|hosting>=<file>]... [--own-exact <shorteners|hosting>=<file>]... [--caution-exclude <file>] --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] [--min-ratio <0..1>] [--hashes-allow <file>] [--source-min-ratio <0..1>] [--source-min-entries <n>] [--max-excluded-ratio <0..1>] [--max-skipped-ratio <0..1>]\n       korin hashes compile --out <file.khs> <input>...\n       korin keygen --public <out.pub> --secret <out.key>\n       korin manifest sign --secret <key> --out <m.sig> <manifest.json>\n       korin manifest verify --public <pub> --sig <m.sig> <manifest.json>\n       korin manifest check <manifest.json> --max-future-hours <n>\n       korin scan --hashes <file.khs> [--trackers <trackers.json>] [--max-full-scan <bytes>] <path>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -431,8 +431,9 @@ const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 /// `korin manifest check <manifest.json> --max-future-hours <n>`: the
 /// pre-signing check of the lists workflow. Accepts only what `lists build`
 /// produces: a valid manifest (`format` 1, known fields, a published `kind`
-/// only, so never `exclude`), at least one list, `id` = `kind`, file name
-/// `<kind>-<first 16 hex of sha256>.kfl` (`.khs` for `hashes`), and
+/// only, so never `exclude` nor a kind this version does not know), at least
+/// one list, `id` = `kind`, file name `<kind>-<first 16 hex of sha256>.kfl`
+/// (`.khs` for `hashes`, `.kps` for `psl`), and
 /// `generated_at` at most `n` hours after the current time.
 fn manifest_check(args: &[String]) -> Result<Verdict, String> {
     let (v, input) = parse_opts(args, &["--max-future-hours"], true)?;
@@ -457,12 +458,19 @@ fn manifest_check(args: &[String]) -> Result<Verdict, String> {
     if m.lists.is_empty() {
         return Ok(Verdict::Rejected(format!("{input}: no lists")));
     }
+    // `lists build` writes only kinds it knows: an entry this version would ignore is not signed.
+    if m.ignored > 0 {
+        return Ok(Verdict::Rejected(format!(
+            "{input}: {} list(s) of an unknown kind",
+            m.ignored
+        )));
+    }
     for l in &m.lists {
         let kind = build::kind_name(l.kind);
-        let ext = if l.kind == ListKind::Hashes {
-            "khs"
-        } else {
-            "kfl"
+        let ext = match l.kind {
+            ListKind::Hashes => "khs",
+            ListKind::Psl => "kps",
+            _ => "kfl",
         };
         let want = format!("{kind}-{}.{ext}", l.sha256.get(..16).unwrap_or_default());
         if l.id != kind || l.file != want {

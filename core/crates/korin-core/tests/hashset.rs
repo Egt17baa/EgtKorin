@@ -492,9 +492,11 @@ fn csv_bom_crlf_comments_tolerated() {
         fake(1),
         fake(2)
     );
+    // The comment before the header is tolerated; the `#` row after it is skipped and counted
+    // (CORE-P28).
     assert_eq!(
         parse_hash_csv_column(&txt, "SHA256").unwrap(),
-        (vec![h(&fake(1)), h(&fake(2))], 0)
+        (vec![h(&fake(1)), h(&fake(2))], 1)
     );
 }
 

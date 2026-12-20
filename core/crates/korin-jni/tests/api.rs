@@ -76,6 +76,7 @@ fn valid_manifest_is_summarised() {
                     license: "Apache-2.0".into(),
                 }],
             }],
+            ignored: 0,
         }
     );
 }
@@ -88,8 +89,46 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}]}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0}}"#
         )
+    );
+}
+
+/// Plan 5c Task 11: the summary has only the kinds this version knows, the three caution kinds
+/// among them, and counts the rest in `ignored`; an ignored entry never reaches the app.
+#[test]
+fn manifest_info_has_known_kinds_and_counts_ignored() {
+    let entry = |kind: &str, file: &str| {
+        format!(
+            r#"{{"id":"{kind}","kind":"{kind}","file":"{file}","sha256":"{SHA_ABC}","size":3,"sources":[]}}"#
+        )
+    };
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{},{},{},{},{}]}}"#,
+        entry("shorteners", "shorteners-ba7816bf8f01cfea.kfl"),
+        entry("future", "future-ba7816bf8f01cfea.bin"),
+        entry("hosting", "hosting-ba7816bf8f01cfea.kfl"),
+        entry("psl", "psl-ba7816bf8f01cfea.kps"),
+        entry("later", "later.bin"),
+    )
+    .into_bytes();
+    let (public, sig) = signed(&m);
+    let info = verify_manifest(&[&public], &sig, &m).expect("valid");
+    assert_eq!(info.ignored, 2);
+    let kinds: Vec<ListKind> = info.lists.iter().map(|l| l.kind).collect();
+    assert_eq!(
+        kinds,
+        [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl]
+    );
+    let json = serde_json::to_string(&info).expect("json");
+    assert!(json.ends_with(r#","ignored":2}"#), "{json}");
+    assert!(
+        json.contains(r#""kind":"psl","file":"psl-ba7816bf8f01cfea.kps""#),
+        "{json}"
+    );
+    assert!(
+        !json.contains("future") && !json.contains("later"),
+        "{json}"
     );
 }
 
@@ -747,6 +786,33 @@ fn validate_list_file_rejects_truncated_kfl() {
     assert!(err.starts_with("invalid list"), "{err}");
     let header_only = dir.write("hdr.kfl", &good[..10]);
     assert!(validate_list_file("malware", &header_only).is_err());
+}
+
+/// Plan 5c Task 11: `shorteners` and `hosting` are KFL2 sets and `psl` a KPS1 file, each loaded
+/// as the link checker loads it; the wrong format for the kind is refused.
+#[test]
+fn validate_list_file_checks_caution_kinds() {
+    let dir = TempDir::new("validate-caution");
+    let set = kfl(&["bit.ly", "github.io"]);
+    let kfl_path = dir.write("ok.kfl", &set);
+    for kind in ["shorteners", "hosting"] {
+        assert_eq!(validate_list_file(kind, &kfl_path), Ok(()), "{kind}");
+    }
+    let cut = dir.write("cut.kfl", &set[..set.len() - 1]);
+    let err = validate_list_file("hosting", &cut).unwrap_err().message;
+    assert!(err.starts_with("invalid list"), "{err}");
+    let kps = dir.write("ok.kps", b"KPS1\nco.uk\ncom\nuk\n");
+    assert_eq!(validate_list_file("psl", &kps), Ok(()));
+    let bad = dir.write("bad.kps", b"KPS1\nco.uk\n.com\n");
+    let err = validate_list_file("psl", &bad).unwrap_err().message;
+    assert!(err.starts_with("invalid list"), "{err}");
+    // A KPS1 file is not a KFL2 set, and the other way round.
+    assert!(validate_list_file("shorteners", &kps).is_err());
+    assert!(validate_list_file("psl", &kfl_path).is_err());
+    assert_eq!(
+        validate_list_file("psl", "relative.kps").unwrap_err(),
+        "list path must be absolute"
+    );
 }
 
 #[test]

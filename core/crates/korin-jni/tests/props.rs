@@ -72,6 +72,9 @@ fn kind() -> impl Strategy<Value = ListKind> {
         Just(ListKind::Phishing),
         Just(ListKind::Malware),
         Just(ListKind::Hashes),
+        Just(ListKind::Shorteners),
+        Just(ListKind::Hosting),
+        Just(ListKind::Psl),
     ]
 }
 
@@ -164,6 +167,7 @@ proptest! {
         let v: Value = serde_json::from_str(&out).expect("re-parse");
         prop_assert_eq!(v["generated_at_unix"].as_i64(), Some(unix));
         prop_assert_eq!(v["lists"].as_array().expect("lists"), &lists);
+        prop_assert_eq!(v["ignored"].as_u64(), Some(0));
         // P7: deterministic.
         prop_assert_eq!(verify_manifest(&[&public], &sig, &m), Ok(info));
     }

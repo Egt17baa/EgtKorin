@@ -270,7 +270,9 @@ fn split_csv_line(line: &str) -> CsvLine {
 /// The header is the first line that is not blank and does not start with
 /// `#`; the column is the header field equal to `column` (exact, after
 /// trimming spaces and quotes). Only that field of each row is read, never
-/// another column. A leading BOM, CRLF and `#` comment lines are tolerated.
+/// another column. A leading BOM, CRLF, blank lines and `#` comment lines
+/// before the header are tolerated. After the header, a row that starts
+/// with `#` is skipped and counted (CORE-P28: never dropped silently).
 /// A row is skipped (counted) if it has an unterminated quote, more than
 /// [`CSV_MAX_LINE`] bytes, more than [`CSV_MAX_FIELDS`] fields, a field
 /// count other than the header's, or a column value that is not exactly 64
@@ -284,10 +286,11 @@ pub fn parse_hash_csv_column(
     column: &str,
 ) -> Result<(Vec<Sha256>, usize), CsvHashError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'));
-    let header = lines.next().ok_or(CsvHashError::NoHeader)?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header = lines
+        .by_ref()
+        .find(|l| !l.trim().starts_with('#'))
+        .ok_or(CsvHashError::NoHeader)?;
     if header.len() > CSV_MAX_LINE {
         return Err(CsvHashError::HeaderTooLarge);
     }
@@ -307,6 +310,10 @@ pub fn parse_hash_csv_column(
     let mut hashes = Vec::new();
     let mut skipped = 0;
     for line in lines {
+        if line.trim().starts_with('#') {
+            skipped += 1;
+            continue;
+        }
         let hash = match (line.len() <= CSV_MAX_LINE).then(|| split_csv_line(line)) {
             Some(CsvLine::Fields(f)) if f.len() == names.len() => {
                 f.get(index).and_then(|v| parse_hex64(v))

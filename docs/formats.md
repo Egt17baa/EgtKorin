@@ -111,7 +111,9 @@ Entrada: un hash hexadecimal de 64 caracteres por línea, o líneas CSV en las q
 Entrada por columna (`format: "hashes-csv"` de `sources.json`, `parse_hash_csv_column`): la cabecera es
 la primera línea no vacía que no empieza por `#`, y solo se lee el campo de la columna cuyo nombre es
 exactamente `column` (tras quitar espacios y comillas); **nunca** se mira otra columna. Se toleran un
-BOM inicial, el fin de línea CRLF y las líneas `#`. Comillas RFC 4180 en una sola línea: un campo
+BOM inicial, el fin de línea CRLF, las líneas vacías y las líneas `#` antes de la cabecera. Tras la
+cabecera, una fila que empieza por `#` se salta y **cuenta** en `skipped` (pendiente CORE-P28: nunca se
+pierde en silencio). Comillas RFC 4180 en una sola línea: un campo
 entre comillas dobles admite comas y `""` es una comilla; una comilla solo abre un campo al principio
 de este, y tras la de cierre solo puede haber espacios antes de la coma. Una fila se **salta** (cuenta
 en `skipped`) si tiene una comilla sin cerrar o texto tras la de cierre, más de `CSV_MAX_LINE` (64 KiB)
@@ -353,11 +355,12 @@ que no cargó nunca pasa por una lista en la que nada coincide.
 
 Comprobado contra el árbol de este cambio:
 
-- **En la compilación** (`core/crates/korin-cli/src/build.rs:999-1015`, `apply_never_block`, llamada en
-  `:1051` para todos los tipos de dominios): quita la entrada **igual** a un nombre protegido y la
-  entrada de **sufijo** que es padre propio de uno (`proper_parents`, `:991-994`). **No** quita un
+- **En la compilación** (`core/crates/korin-cli/src/build.rs:1287-1303`, `apply_never_block`, llamada en
+  `:1361` para los tipos de dominios que bloquean): quita la entrada **igual** a un nombre protegido y la
+  entrada de **sufijo** que es padre propio de uno (`proper_parents`, `:1279-1282`). **No** quita un
   subdominio de un nombre protegido: una entrada `x.google.com` de una fuente se queda. Los tipos de
-  «Precaución» no pasan por ella (Tarea 11).
+  «Precaución» (`shorteners`, `hosting`, `psl`) no pasan por ella (`caution_entries`, llamada en
+  `:1336`; «Compilación de listas», «Tipos de Precaución»).
 - **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:212-220`,
   `allow_depth`; `:237-252`, `blocking_entries`; `:262-264`, `blocking_entry`; `:267-276`, `decide`):
   cada nombre de nunca bloquear que cabe en el tope se envía como permiso de todas las categorías
@@ -980,7 +983,17 @@ el JSON.
   con los valores de los campos es un error) y `kind` es una cadena (`{"ads":null}` es un error).
   `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
   el cliente rechaza un manifiesto que no sea más reciente que el instalado (anti-rollback).
-- `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2) o `hashes` (KHS1).
+- `kind`: `ads`, `trackers`, `phishing`, `malware` (ficheros KFL2), `hashes` (KHS1), y los tres tipos
+  de «Precaución» del comprobador (Plan 5c, Tarea 11): `shorteners` y `hosting` (KFL2) y `psl` (KPS1).
+  Los de «Precaución» no bloquean nada: nunca pasan por la lista de nunca bloquear ni entran en la
+  configuración del filtro DNS.
+- **Tipo desconocido (compatibilidad hacia delante).** Una lista cuyo `kind` es otra cadena no invalida
+  ni la firma ni el manifiesto: se comprueba con las mismas reglas que las demás (los mismos campos y
+  ninguno más, `id`, `file`, `sha256`, unicidad) y después se aparta: no figura en las listas del
+  manifiesto leído y se cuenta en `ignored` (`Manifest::ignored`, `"ignored"` de `nativeVerifyManifest`).
+  La app no la descarga ni la instala, y nunca cuenta como lista instalada (invariante 1). `korin
+  manifest check` la rechaza: el canal solo firma tipos que conoce. Un `kind` que no es una cadena
+  sigue siendo un error.
 - `id` no vacío y único; `file` único, 1–128 caracteres de `[A-Za-z0-9._-]`, sin `.` inicial (sin
   rutas); `sha256` y `size` del fichero, que el cliente comprueba al descargarlo.
 
@@ -1031,14 +1044,14 @@ prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_
 |-------------|------------------------------------------------------------------------------------------|
 | `version`   | entero 1                                                                                 |
 | `id`        | `[a-z0-9-]{1,32}`, único                                                                 |
-| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
-| `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna») |
+| `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
+| `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna»), `psl` (el texto de `public_suffix_list.dat`, que se convierte a KPS1: KPS1, «Conversión desde `public_suffix_list.dat`») |
 | `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
 | `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` rechaza cualquier otra) |
 | `attribution_url` | opcional: la página que `NOTICE` cita para la fuente, con la misma forma que `url`. **Obligatorio** si el host de `url` no es `github.com` ni `raw.githubusercontent.com` (lo comprueba `scripts/test_data_files.py`): `scripts/check_notice_covers.py` deriva el repositorio solo de una URL de GitHub y, si la fuente tiene `attribution_url`, busca esa en `NOTICE` y no la derivada. `korin lists build` solo comprueba su forma. **No** pasa al manifiesto |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
-| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes` o `hashes-csv`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
+| `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes`, `hashes-csv` o `psl`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
 | `auth`      | solo `null`: ninguna fuente puede requerir clave (abuse.ch queda fuera, no hay ruta de autenticación) |
 | `max_bytes` | entero positivo: tope de la descarga **y** del texto ya descomprimido (miembros del zip unidos); el descargador aplica ambos y `korin lists build` rechaza un fichero descargado mayor |
 | `max_skipped_ratio` | opcional: número de 0 a 0,95 (nunca 1) que sustituye a `--max-skipped-ratio` para esta fuente. Por encima de 0,5 exige `min_entries`; sin él `korin lists build` rechaza el fichero (1) y `scripts/test_data_files.py` también. Para fuentes que mezclan formatos por diseño, no para tapar un cambio de formato |
@@ -1073,6 +1086,8 @@ las anteriores. Una caída de varios días de una fuente congela así todas las 
 
 ```
 korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> \
+  [--own <shorteners|hosting>=<file>]... [--own-exact <shorteners|hosting>=<file>]... \
+  [--caution-exclude <file>] \
   --never-block <file> --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
   [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
   [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
@@ -1123,10 +1138,37 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   conserva. Las fuentes `kind: "exclude"` no generan lista ni aparecen en `sources` del
   manifiesto. Hoy ninguna fuente de `data/sources.json` usa `exclude`: la que lo usaba salió de la V1 con la
   tarea FP-R del Plan 5c (`docs/legal/fuentes-de-datos.md#norwegianlist`).
+- **Tipos de Precaución** (Plan 5c, Tarea 11: `shorteners`, `hosting`, `psl`). No bloquean nada:
+  **no** pasan por never-block (`removed_never_block` es siempre 0) y nunca entran en la configuración
+  del filtro.
+  - `psl`: una sola fuente, `format: "psl"`; el texto se convierte a KPS1 con `kps1_from_psl_dat` (KPS1,
+    «Conversión desde `public_suffix_list.dat`»). Una línea mala hace fallar la compilación con 2
+    (`source <id>: not a usable public_suffix_list.dat: …`): la lista nunca se publica a medias.
+    `entries` y las entradas de la fuente son las reglas; `skipped` es 0.
+  - Listas propias: `--own <kind>=<fichero>` (cada línea, una entrada de **sufijo**) y
+    `--own-exact <kind>=<fichero>` (cada línea, una entrada **exacta**; §63.5.1: la sección de sitios
+    exactos de contenido de usuario de `hosting`, `data/alojamientos-exactos.txt`), con `kind`
+    `shorteners` o `hosting`, una vez por tipo cada opción (otra forma es error 1; un valor sin
+    `<kind>=` sigue siendo el directorio de las listas propias de los tipos que bloquean). Formato
+    `domains`; cualquier línea inválida, un fichero ausente o un nombre a la vez en `--own` y en
+    `--own-exact` del mismo tipo es error 1 (los datos propios nunca se leen a medias). Se añaden con
+    `{"name":"EgtKorin (lista propia)","license":"Apache-2.0"}` y
+    `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/<nombre del fichero>`, primero la de
+    `--own` y después la de `--own-exact`. **Tienen preferencia:** una entrada de una fuente con el mismo
+    nombre que una propia se descarta (gana la propia, con su tipo de coincidencia).
+  - `--caution-exclude <fichero>` (`data/no-precaucion.txt`): una línea `<tipo> <dominio>` (`tipo`
+    `shorteners` o `hosting`), `#` comenta; cualquier otra línea es error 1. Quita de ese tipo la
+    entrada de una **fuente** con ese nombre (exacta o de sufijo) y la cuenta en `removed_excluded`;
+    **nunca** toca las listas propias (tampoco la sección de sitios exactos).
+  - En `hosting`, toda entrada que no venga de `--own-exact` se guarda como **sufijo**, sea cual sea
+    el formato de su fuente: las fuentes de alojamiento gratuito valen solo para subdominios
+    (condición (b) de `shadowwhisperer-free`), y una entrada exacta de `hosting` significa un sitio
+    exacto de contenido de usuario (`matches_exact_entry`, señal `user_content_host`).
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
-  `ads, trackers, phishing, malware, hashes`, con `id` = `kind`. Las fuentes de cada lista aparecen en
-  el orden de `sources.json` y la propia al final. Nombre del fichero:
-  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2) o `.khs` (KHS1 para `hashes`).
+  `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl`, con `id` = `kind`. Las fuentes
+  de cada lista aparecen en el orden de `sources.json` y la propia al final. Nombre del fichero:
+  `<kind>-<16 primeros hex del sha256 del fichero>.kfl` (KFL2), `.khs` (KHS1 para `hashes`) o `.kps`
+  (KPS1 para `psl`).
 - **Never-block.** Cada línea del fichero debe ser un dominio válido (una línea inválida es un error,
   para que una errata no anule una protección). Tras normalizar y deduplicar, se elimina toda entrada
   (exacta o sufijo) cuyo nombre esté protegido y toda entrada de **sufijo** que sea padre de un
@@ -1159,7 +1201,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   sigue el patrón, contenido cambiado) la lista se compila con una clave aleatoria nueva y se avisa
   por stderr (`warning: <id>: …`, o `<id>: changed: …`); la reutilización nunca hace fallar la
   compilación. Si se conserva, stderr dice `<id>: unchanged: keeping the previous file`. Los `.khs`
-  no se leen: KHS1 es determinista, así que una lista de hashes sin cambios ya da el mismo fichero.
+  y `.kps` no se leen: KHS1 y KPS1 son deterministas, así que una lista sin cambios ya da el mismo
+  fichero. En `shorteners` y `hosting` la condición 3 no aplica (no pasan por never-block).
   El fichero conservado tiene el mismo nombre que el publicado, así que `publish_lists.py` no lo
   vuelve a subir y el móvil no lo vuelve a descargar.
 
@@ -1186,7 +1229,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   listas y al final `manifest.json` (JSON con sangría y salto de línea final). Por lista se imprime
   `<id> entries=<n> skipped=<m> removed_never_block=<r> removed_excluded=<x> removed_allowed=<a> bytes=<b>`
   (entradas únicas; `removed_never_block` cuenta entradas únicas eliminadas; `removed_excluded`,
-  entradas de las fuentes, antes de deduplicar, quitadas por `exclude`; `removed_allowed`, hashes
+  entradas de las fuentes, antes de deduplicar, quitadas por `exclude`, más las entradas únicas de las
+  fuentes quitadas por `--caution-exclude`; `removed_allowed`, hashes
   únicos quitados por `--hashes-allow`). Después, en la misma salida y en el orden de `sources.json`,
   una línea por fuente publicada (no las listas propias ni las fuentes `exclude`):
   `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
@@ -1203,8 +1247,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block o `--hashes-allow` inválido, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación
 
@@ -1980,7 +2024,7 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 | `nativeVerifyManifest(publicKeysHex: Array<String>, sig: ByteArray, manifest: ByteArray): String` | `([Ljava/lang/String;[B[B)Ljava/lang/String;` | JSON compacto de `ManifestInfo`. |
 | `nativeCheckListFile(sha256Hex: String, size: Long, bytes: ByteArray)` | `(Ljava/lang/String;J[B)V` | Nada si `bytes` tiene exactamente `size` bytes y ese SHA-256. |
 | `nativeCheckListFileAt(sha256Hex: String, size: Long, path: String)` | `(Ljava/lang/String;JLjava/lang/String;)V` | Lo mismo que `nativeCheckListFile`, leyendo el fichero desde su ruta. |
-| `nativeValidateListFile(kind: String, path: String)` | `(Ljava/lang/String;Ljava/lang/String;)V` | Nada si la lista carga como en el filtro. |
+| `nativeValidateListFile(kind: String, path: String)` | `(Ljava/lang/String;Ljava/lang/String;)V` | Nada si la lista carga como en el filtro (o en el comprobador, para los tipos de «Precaución»). |
 | `nativeFilterStart(tunFd: Int, configJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del filtro (> 0). |
 | `nativePassthroughStart(tunFd: Int, upstreamJson: String): Long` | `(ILjava/lang/String;)J` | Identificador del paso directo de reserva (> 0). |
 | `nativeFilterUpdate(handle: Long, configJson: String)` | `(JLjava/lang/String;)V` | Nada; recarga en caliente. |
@@ -2002,11 +2046,13 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 
 `nativeVerifyManifest` verifica la firma (ver «Manifiesto firmado») y después valida el JSON. Su
 resultado refleja los campos por lista del manifiesto (`sources` incluido, para mostrar fuente y
-licencia), con `generated_at` convertido a segundos Unix y sin `format`:
+licencia), con `generated_at` convertido a segundos Unix y sin `format`. `lists` lleva **solo** los
+tipos que esta versión conoce (los tres de «Precaución» incluidos); `ignored` cuenta las listas de un
+tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»):
 
 ```json
 {"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
- "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0}
 ```
 
 La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la
@@ -2179,8 +2225,9 @@ de `ads`/`trackers` es el que se descarta, y uno nuevo de peligro descarta el de
 El orden de los que quedan se conserva. El formato de la respuesta no cambia.
 
 `nativeValidateListFile(kind, path)` carga el fichero (ruta absoluta, como mucho 64 MiB) igual que
-el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`) o como conjunto KHS1
-(`hashes`) y lo descarta. Errores, por este orden: `unknown list kind`, `list path too long`, `list
+el filtro (`ads|trackers|phishing|malware`: KFL2 con `load_engine`), como conjunto KHS1
+(`hashes`) o como el comprobador (`shorteners|hosting`: KFL2 con `DomainSet::from_bytes`; `psl`: KPS1
+con `PublicSuffixes::from_kps1`) y lo descarta. Errores, por este orden: `unknown list kind`, `list path too long`, `list
 path must be absolute`, `cannot read list …`, `list … is larger than 67108864 bytes`, `invalid list
 …`.
 

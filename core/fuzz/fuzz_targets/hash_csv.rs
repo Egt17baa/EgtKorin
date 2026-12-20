@@ -27,12 +27,10 @@ fuzz_target!(|data: &[u8]| {
     let Ok((hashes, skipped)) = result else {
         return;
     };
-    // At most one hash per data line; the header is not a data line.
+    // At most one hash or skip per non-blank line after the header (a `#` row there counts as
+    // skipped, CORE-P28); the header is not a data line.
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let data_lines = body
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
-        .count();
+    let data_lines = body.lines().filter(|l| !l.trim().is_empty()).count();
     assert!(hashes.len() + skipped < data_lines.max(1));
     // Each hash is 64 hex characters present in the input.
     let lowered = text.to_ascii_lowercase();

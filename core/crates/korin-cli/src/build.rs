@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! `korin lists build`: turns downloaded blocklist sources into the published
-//! artefacts (one `KFL2`/`KHS1` file per list kind plus `manifest.json`).
+//! artefacts (one `KFL2`/`KHS1`/`KPS1` file per list kind plus `manifest.json`).
 //!
 //! Everything is computed in memory and checked before anything is written:
 //! a failed safety check (empty list, shrinkage, rollback, missing kind)
 //! leaves the output directory untouched. The rules are specified in
 //! `docs/formats.md`, section «Compilación de listas».
 
+use korin_core::check::kps1_from_psl_dat;
 use korin_core::filter::{DomainSet, MatchKind};
 use korin_core::hashset::{
     EMPTY_SHA256, HashSet256, Sha256, parse_hash_csv_column, parse_hash_lines, sha256_reader,
@@ -23,6 +24,11 @@ use std::path::{Path, PathBuf};
 const OWN_NAME: &str = "EgtKorin";
 const OWN_LICENSE: &str = "Apache-2.0";
 const OWN_URL_PREFIX: &str = "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/";
+/// URL prefix of every file of `data/`: the own lists of `--own <dir>` and of the caution kinds
+/// (`--own <kind>=<file>`, `--own-exact <kind>=<file>`). No upstream source has it.
+const OWN_DATA_URL_PREFIX: &str = "https://github.com/Egt17baa/EgtKorin/blob/main/data/";
+/// Name of the project's own caution lists in the manifest (plan 5c Task 11).
+const OWN_CAUTION_NAME: &str = "EgtKorin (lista propia)";
 const LEGAL_PREFIX: &str = "docs/legal/fuentes-de-datos.md#";
 const DEFAULT_MIN_RATIO: f64 = 0.5;
 /// Default of `--source-min-ratio`: a source may not drop below half of its
@@ -147,6 +153,10 @@ struct BuildArgs {
     sources: PathBuf,
     downloads: PathBuf,
     own: PathBuf,
+    /// `--own <kind>=<file>` and `--own-exact <kind>=<file>`: the caution kinds' own lists.
+    own_caution: Vec<OwnFile>,
+    /// `--caution-exclude`: names dropped from the sources of a caution kind.
+    caution_exclude: Option<PathBuf>,
     never_block: PathBuf,
     out: PathBuf,
     generated_at: String,
@@ -156,6 +166,48 @@ struct BuildArgs {
     previous_dir: Option<PathBuf>,
     previous_sources: Option<PathBuf>,
     bounds: SourceBounds,
+}
+
+/// One own list of a caution domain kind (`shorteners`, `hosting`).
+struct OwnFile {
+    kind: ListKind,
+    path: PathBuf,
+    /// `--own-exact`: every line is an [`MatchKind::Exact`] entry (the exact user-content sites
+    /// of `hosting`, §63.5.1); `--own`: every line is a [`MatchKind::Suffix`] entry.
+    exact: bool,
+}
+
+/// The caution domain kinds that take own lists and `--caution-exclude` lines.
+fn caution_domain_kind(s: &str) -> Option<ListKind> {
+    match s {
+        "shorteners" => Some(ListKind::Shorteners),
+        "hosting" => Some(ListKind::Hosting),
+        _ => None,
+    }
+}
+
+/// `<kind>=<file>` of `--own` and `--own-exact`, if `v` has that form: a non-empty run of
+/// lowercase ASCII letters, `=`, and a non-empty path. The kind must be a caution domain kind.
+fn parse_own_file(arg: &str, v: &str, exact: bool) -> Result<Option<OwnFile>, BuildError> {
+    let Some((kind, path)) = v
+        .split_once('=')
+        .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase()))
+    else {
+        return Ok(None);
+    };
+    let kind = caution_domain_kind(kind).ok_or_else(|| {
+        usage(format!(
+            "{arg} {v:?}: own lists by kind are for \"shorteners\" and \"hosting\" only"
+        ))
+    })?;
+    if path.is_empty() {
+        return Err(usage(format!("{arg} {v:?}: missing file")));
+    }
+    Ok(Some(OwnFile {
+        kind,
+        path: path.into(),
+        exact,
+    }))
 }
 
 /// Per-source safety bounds (CI audit I1, I2, M7): a source that breaks one
@@ -174,7 +226,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 15] = [
+    const NAMES: [&str; 16] = [
         "--sources",
         "--downloads",
         "--own",
@@ -190,19 +242,48 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--source-min-entries",
         "--max-excluded-ratio",
         "--max-skipped-ratio",
+        "--caution-exclude",
     ];
-    let mut vals: [Option<&str>; 15] = [None; 15];
+    let mut vals: [Option<&str>; 16] = [None; 16];
+    let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        let i = NAMES
-            .iter()
-            .position(|n| n == arg)
-            .ok_or_else(|| usage(format!("unexpected argument: {arg}")))?;
+        let own_exact = arg == "--own-exact";
+        let i = NAMES.iter().position(|n| n == arg);
+        if i.is_none() && !own_exact {
+            return Err(usage(format!("unexpected argument: {arg}")));
+        }
         // A value that looks like an option means the real value is missing.
         let v = it
             .next()
             .filter(|v| !v.starts_with("--"))
             .ok_or_else(|| usage(format!("{arg} needs a value")))?;
+        // `--own <kind>=<file>` and `--own-exact <kind>=<file>` repeat, once per kind each;
+        // `--own <dir>` is the directory of the blocking kinds' own lists.
+        if own_exact || arg == "--own" {
+            match parse_own_file(arg, v, own_exact)? {
+                Some(f) => {
+                    if own_caution
+                        .iter()
+                        .any(|o| o.kind == f.kind && o.exact == f.exact)
+                    {
+                        return Err(usage(format!(
+                            "{arg} {}=... given twice",
+                            kind_name(f.kind)
+                        )));
+                    }
+                    own_caution.push(f);
+                    continue;
+                }
+                None if own_exact => {
+                    return Err(usage(format!("--own-exact {v:?}: expected <kind>=<file>")));
+                }
+                None => {}
+            }
+        }
+        let Some(i) = i else {
+            continue;
+        };
         if let Some(slot) = vals.get_mut(i)
             && slot.replace(v).is_some()
         {
@@ -266,6 +347,8 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
         own: req(2)?.into(),
+        own_caution,
+        caution_exclude: vals[15].map(PathBuf::from),
         never_block: req(3)?.into(),
         out: req(4)?.into(),
         generated_at,
@@ -283,6 +366,7 @@ fn manifest_at(generated_at: &str) -> Manifest {
         format: 1,
         generated_at: generated_at.to_owned(),
         lists: Vec::new(),
+        ignored: 0,
     }
 }
 
@@ -290,13 +374,17 @@ fn manifest_at(generated_at: &str) -> Manifest {
 // sources.json
 // ---------------------------------------------------------------------------
 
-/// Kinds in their fixed manifest order.
-const KINDS: [ListKind; 5] = [
+/// Kinds in their fixed manifest order: the blocking kinds, then the caution kinds of the link
+/// checker.
+const KINDS: [ListKind; 8] = [
     ListKind::Ads,
     ListKind::Trackers,
     ListKind::Phishing,
     ListKind::Malware,
     ListKind::Hashes,
+    ListKind::Shorteners,
+    ListKind::Hosting,
+    ListKind::Psl,
 ];
 
 /// The `kind` string of `sources.json` and the manifest (`id` = kind).
@@ -307,6 +395,9 @@ pub(crate) fn kind_name(kind: ListKind) -> &'static str {
         ListKind::Phishing => "phishing",
         ListKind::Malware => "malware",
         ListKind::Hashes => "hashes",
+        ListKind::Shorteners => "shorteners",
+        ListKind::Hosting => "hosting",
+        ListKind::Psl => "psl",
     }
 }
 
@@ -316,7 +407,7 @@ fn parse_kind(s: &str) -> Option<ListKind> {
 
 /// What a source is used for: a published list kind, or `kind: "exclude"`
 /// (downloaded only to be subtracted from other sources, never published).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Role {
     Publish(ListKind),
     Exclude,
@@ -329,12 +420,19 @@ enum SourceFormat {
     Hashes,
     /// One named CSV column of SHA-256 hashes (`column` in `sources.json`).
     HashesCsv,
+    /// `public_suffix_list.dat`, built into KPS1 (kind `psl` only).
+    Psl,
 }
 
 impl SourceFormat {
     /// True for the formats of the `hashes` kind.
     fn is_hashes(self) -> bool {
         matches!(self, SourceFormat::Hashes | SourceFormat::HashesCsv)
+    }
+
+    /// True for the formats of a domain list (`hosts`, `domains`, `adblock`).
+    fn is_domains(self) -> bool {
+        matches!(self, SourceFormat::Domains(_))
     }
 }
 
@@ -499,6 +597,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "adblock" => SourceFormat::Domains(ListFormat::Adblock),
         "hashes" => SourceFormat::Hashes,
         "hashes-csv" => SourceFormat::HashesCsv,
+        "psl" => SourceFormat::Psl,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
     if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
@@ -506,14 +605,19 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "{what}: kind \"hashes\" requires format \"hashes\" or \"hashes-csv\" and vice versa"
         ));
     }
-    if role == Role::Exclude && format.is_hashes() {
+    if (role == Role::Publish(ListKind::Psl)) != (format == SourceFormat::Psl) {
+        return Err(format!(
+            "{what}: kind \"psl\" requires format \"psl\" and vice versa"
+        ));
+    }
+    if role == Role::Exclude && !format.is_domains() {
         return Err(format!(
             "{what}: kind \"exclude\" needs a domain format (hosts, domains or adblock)"
         ));
     }
     let exclude = parse_exclude(obj.get("exclude"), id, &what)?;
     let column = parse_column(obj.get("column"), format, &what)?;
-    if !exclude.is_empty() && format.is_hashes() {
+    if !exclude.is_empty() && !format.is_domains() {
         return Err(format!("{what}: exclude only applies to domain sources"));
     }
     if !exclude.is_empty() && role == Role::Exclude {
@@ -671,9 +775,10 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
                         s.id
                     ));
                 }
-                Some(o) if o.format.is_hashes() => {
+                Some(o) if !o.format.is_domains() => {
+                    let what = if o.format.is_hashes() { "hash" } else { "psl" };
                     return Err(format!(
-                        "source {:?}: exclude names hash source {ex:?}",
+                        "source {:?}: exclude names {what} source {ex:?}",
                         s.id
                     ));
                 }
@@ -689,6 +794,15 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
             "source {:?}: kind \"exclude\" but no source excludes it",
             s.id
         ));
+    }
+    // A public suffix list is one file: two cannot be merged.
+    if sources
+        .iter()
+        .filter(|s| s.role == Role::Publish(ListKind::Psl))
+        .count()
+        > 1
+    {
+        return Err("only one source may have kind \"psl\"".into());
     }
     Ok(())
 }
@@ -781,7 +895,12 @@ fn read_hashes_allow(path: &Path) -> Result<HashSet<Sha256>, BuildError> {
 #[derive(Default)]
 struct KindInput {
     domains: Vec<(String, MatchKind)>,
+    /// The own entries of a caution domain kind (`--own`, `--own-exact`): kept as they are and
+    /// preferred to a source's entry of the same name.
+    own: Vec<(String, MatchKind)>,
     hashes: Vec<Sha256>,
+    /// The KPS1 bytes of kind `psl`.
+    psl: Option<Vec<u8>>,
     skipped: usize,
     removed_excluded: usize,
     sources: Vec<SourceInfo>,
@@ -861,6 +980,7 @@ fn collect_inputs(
     sources: &SourcesFile,
     downloads: &Path,
     own: &Path,
+    own_caution: &[OwnFile],
     bounds: SourceBounds,
 ) -> Result<(HashMap<ListKind, KindInput>, Vec<SourceReport>), BuildError> {
     // Domains of every source named in some `exclude`, read once.
@@ -927,6 +1047,23 @@ fn collect_inputs(
                 acc.hashes.extend(h);
                 (n, skipped)
             }
+            SourceFormat::Psl => {
+                // Any bad line fails the whole file: a public suffix list is never published in
+                // part. `parse_sources` allows one PSL source only.
+                let kps1 = kps1_from_psl_dat(&text).map_err(|e| {
+                    BuildError::Safety(format!(
+                        "source {}: not a usable public_suffix_list.dat: {e}",
+                        s.id
+                    ))
+                })?;
+                let rules = kps1
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
+                    .saturating_sub(1);
+                acc.psl = Some(kps1);
+                (rules, 0)
+            }
         };
         if valid == 0 {
             return Err(BuildError::Safety(format!(
@@ -977,7 +1114,12 @@ fn collect_inputs(
     if !own.is_dir() {
         return Err(input(format!("--own {} is not a directory", own.display())));
     }
-    for kind in KINDS.into_iter().filter(|k| *k != ListKind::Hashes) {
+    // `<own>/<kind>.txt` is for the blocking domain kinds only; the caution kinds name their own
+    // files (`--own <kind>=<file>`).
+    for kind in KINDS
+        .into_iter()
+        .filter(|k| *k != ListKind::Hashes && !k.is_caution())
+    {
         let file = format!("{}.txt", kind_name(kind));
         let path = own.join(&file);
         if !path.is_file() {
@@ -993,7 +1135,153 @@ fn collect_inputs(
             license: OWN_LICENSE.into(),
         });
     }
+    // The caution kinds' own lists: `--own` (suffix entries) before `--own-exact` (exact ones).
+    let mut ordered: Vec<&OwnFile> = own_caution.iter().collect();
+    ordered.sort_by_key(|f| (f.kind == ListKind::Hosting, f.exact));
+    for f in ordered {
+        let (name, entries) = read_own_caution(f)?;
+        let acc = by_kind.entry(f.kind).or_default();
+        if let Some((dup, _)) = entries
+            .iter()
+            .find(|(n, _)| acc.own.iter().any(|(o, _)| o == n))
+        {
+            return Err(input(format!(
+                "{}: {dup:?} is already an own entry of {} (in --own and --own-exact)",
+                f.path.display(),
+                kind_name(f.kind)
+            )));
+        }
+        acc.own.extend(entries);
+        acc.sources.push(SourceInfo {
+            name: OWN_CAUTION_NAME.into(),
+            url: format!("{OWN_DATA_URL_PREFIX}{name}"),
+            license: OWN_LICENSE.into(),
+        });
+    }
     Ok((by_kind, reports))
+}
+
+/// Reads an own list of a caution kind: its file name (for the manifest's URL) and its entries,
+/// all [`MatchKind::Exact`] for `--own-exact` and [`MatchKind::Suffix`] for `--own`. Any invalid
+/// line is an error, like never-block: the project's own data is never read in part.
+fn read_own_caution(f: &OwnFile) -> Result<(String, Vec<(String, MatchKind)>), BuildError> {
+    let arg = if f.exact { "--own-exact" } else { "--own" };
+    let name = f
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| {
+            n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .ok_or_else(|| {
+            input(format!(
+                "{arg} {}: the file name must be ASCII letters, digits, '.', '_' or '-'",
+                f.path.display()
+            ))
+        })?
+        .to_owned();
+    let report = parse_list(&read_text(&f.path, LOCAL_MAX_BYTES)?, ListFormat::Domains);
+    if report.skipped > 0 {
+        return Err(input(format!(
+            "{arg} {}: {} invalid line(s)",
+            f.path.display(),
+            report.skipped
+        )));
+    }
+    let match_kind = if f.exact {
+        MatchKind::Exact
+    } else {
+        MatchKind::Suffix
+    };
+    let mut seen = HashSet::new();
+    let entries = report
+        .domains
+        .into_iter()
+        .filter(|(d, _)| seen.insert(d.clone()))
+        .map(|(d, _)| (d, match_kind))
+        .collect();
+    Ok((name, entries))
+}
+
+/// Parses `--caution-exclude`: one `<kind> <domain>` per line, `kind` being `shorteners` or
+/// `hosting`; `#` starts a comment. Any other line is an error: a typo must not keep a name a
+/// source has by mistake.
+fn read_caution_exclude(path: &Path) -> Result<HashMap<ListKind, HashSet<String>>, BuildError> {
+    let text = read_text(path, LOCAL_MAX_BYTES)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut out: HashMap<ListKind, HashSet<String>> = HashMap::new();
+    let mut invalid = 0usize;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let parsed = match (parts.next(), parts.next(), parts.next()) {
+            (Some(kind), Some(domain), None) => {
+                caution_domain_kind(kind).zip(single_domain(domain))
+            }
+            _ => None,
+        };
+        match parsed {
+            Some((kind, domain)) => {
+                out.entry(kind).or_default().insert(domain);
+            }
+            None => invalid += 1,
+        }
+    }
+    if invalid > 0 {
+        return Err(input(format!(
+            "--caution-exclude {}: {invalid} invalid line(s): expected \"<shorteners|hosting> <domain>\"",
+            path.display()
+        )));
+    }
+    Ok(out)
+}
+
+/// `domain` normalised, if it is one valid domain.
+fn single_domain(domain: &str) -> Option<String> {
+    let mut r = parse_list(domain, ListFormat::Domains);
+    match (r.skipped, r.domains.len()) {
+        (0, 1) => r.domains.pop().map(|(d, _)| d),
+        _ => None,
+    }
+}
+
+/// The entries of a caution domain kind (plan 5c Task 11): never through never-block (they block
+/// nothing). A source's entry whose name is an own entry is dropped (the own list has
+/// preference); then a source's entry named in `--caution-exclude` for this kind is dropped and
+/// counted. Every `hosting` entry but the own exact ones is a suffix: the checker reads the free
+/// hosting list for subdomains only, and an `Exact` entry there means an exact user-content
+/// site (§63.5.1). Returns the unique entries and the number excluded.
+fn caution_entries(
+    kind: ListKind,
+    foreign: Vec<(String, MatchKind)>,
+    own: Vec<(String, MatchKind)>,
+    exclude: Option<&HashSet<String>>,
+) -> (Vec<(String, MatchKind)>, usize) {
+    let own_names: HashSet<&str> = own.iter().map(|(n, _)| n.as_str()).collect();
+    let foreign: HashSet<(String, MatchKind)> = foreign
+        .into_iter()
+        .filter(|(n, _)| !own_names.contains(n.as_str()))
+        .map(|(n, k)| {
+            let k = if kind == ListKind::Hosting {
+                MatchKind::Suffix
+            } else {
+                k
+            };
+            (n, k)
+        })
+        .collect();
+    let before = foreign.len();
+    let mut kept: Vec<(String, MatchKind)> = foreign
+        .into_iter()
+        .filter(|(n, _)| !exclude.is_some_and(|ex| ex.contains(n)))
+        .collect();
+    let removed = before - kept.len();
+    kept.extend(own);
+    (kept, removed)
 }
 
 // ---------------------------------------------------------------------------
@@ -1045,10 +1333,32 @@ fn finish(
     protected: &HashSet<String>,
     allowed: &HashSet<Sha256>,
     previous: Option<&[u8]>,
+    caution_exclude: Option<&HashSet<String>>,
 ) -> Result<Built, BuildError> {
-    let removed_excluded = input.removed_excluded;
+    let mut removed_excluded = input.removed_excluded;
     let mut removed_allowed = 0;
-    let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Hashes {
+    let (bytes, entries, skipped, removed, ext) = if kind == ListKind::Psl {
+        let bytes = input.psl.unwrap_or_default();
+        let rules = bytes
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+            .saturating_sub(1);
+        (bytes, rules, input.skipped, 0, "kps")
+    } else if kind.is_caution() {
+        let (kept, excluded) = caution_entries(kind, input.domains, input.own, caution_exclude);
+        removed_excluded += excluded;
+        // Never-block is not for these kinds: nothing protected to check a reused key against.
+        let reused = previous.and_then(|p| reuse_previous(kind, p, &kept, &HashSet::new()));
+        let set = match reused {
+            Some(set) => set,
+            None => DomainSet::build(kept).map_err(|e| input_err(kind, &e.to_string()))?,
+        };
+        let bytes = set
+            .to_bytes()
+            .map_err(|e| input_err(kind, &e.to_string()))?;
+        (bytes, set.len(), input.skipped, 0, "kfl")
+    } else if kind == ListKind::Hashes {
         let mut unique: HashSet<Sha256> = input.hashes.into_iter().collect();
         let before = unique.len();
         unique.retain(|h| !allowed.contains(h));
@@ -1153,11 +1463,15 @@ fn reuse_previous(
 /// those that match the previous manifest exactly: name
 /// `<kind>-<16 hex of sha256>.kfl`, `size` and `sha256`. Anything else is a
 /// warning and that list is rebuilt under a fresh key; reuse never fails the
-/// build. `.khs` files are not read: KHS1 is deterministic, so an unchanged
-/// hash list gets the same bytes and name anyway.
+/// build. `.khs` and `.kps` files are not read: KHS1 and KPS1 are
+/// deterministic, so an unchanged list gets the same bytes and name anyway.
 fn load_previous_files(prev: &Manifest, dir: &Path) -> HashMap<ListKind, Vec<u8>> {
     let mut out = HashMap::new();
-    for l in prev.lists.iter().filter(|l| l.kind != ListKind::Hashes) {
+    for l in prev
+        .lists
+        .iter()
+        .filter(|l| !matches!(l.kind, ListKind::Hashes | ListKind::Psl))
+    {
         let id = kind_name(l.kind);
         let want = format!("{id}-{}.kfl", l.sha256.get(..16).unwrap_or_default());
         let why = if l.id != id || l.file != want || l.sha256.len() != 64 {
@@ -1274,7 +1588,22 @@ pub fn fuzz_parsers(data: &[u8]) {
             assert!(ids.insert(s.id.as_str()), "repeated id {}", s.id);
             assert!(valid_https_url(&s.url), "{}", s.url);
             assert!(!s.exclude.contains(&s.id), "{} excludes itself", s.id);
+            // Kind `psl` and format `psl` go together (plan 5c Task 11).
+            assert_eq!(
+                s.role == Role::Publish(ListKind::Psl),
+                s.format == SourceFormat::Psl,
+                "{}",
+                s.id
+            );
+            assert!(s.exclude.is_empty() || s.format.is_domains(), "{}", s.id);
         }
+        assert!(
+            file.sources
+                .iter()
+                .filter(|s| s.role == Role::Publish(ListKind::Psl))
+                .count()
+                <= 1
+        );
     }
     let Ok(text) = std::str::from_utf8(data) else {
         return;
@@ -1307,7 +1636,7 @@ fn check_previous_sources_cover(
     specs: &[SourceSpec],
 ) -> Result<(), BuildError> {
     for info in manifest.lists.iter().flat_map(|l| &l.sources) {
-        if info.url.starts_with(OWN_URL_PREFIX) {
+        if info.url.starts_with(OWN_DATA_URL_PREFIX) {
             continue;
         }
         // Review N6: every source with that URL, not the first: one left
@@ -1415,6 +1744,10 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
     let protected = read_never_block(&a.never_block)?;
+    let caution_exclude = match &a.caution_exclude {
+        Some(p) => read_caution_exclude(p)?,
+        None => HashMap::new(),
+    };
     let allowed = match &a.hashes_allow {
         Some(p) => read_hashes_allow(p)?,
         None => HashSet::new(),
@@ -1428,7 +1761,8 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         (Some(path), Some(sha)) => Some(read_previous_sources(path, sha)?),
         _ => None,
     };
-    let (mut inputs, source_reports) = collect_inputs(&sources, &a.downloads, &a.own, a.bounds)?;
+    let (mut inputs, source_reports) =
+        collect_inputs(&sources, &a.downloads, &a.own, &a.own_caution, a.bounds)?;
     if let Some(prev) = &previous_sources {
         if prev.is_empty() {
             return Err(BuildError::Safety(
@@ -1450,7 +1784,14 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     for kind in KINDS {
         if let Some(i) = inputs.remove(&kind) {
             let prev = previous_files.get(&kind).map(Vec::as_slice);
-            built.push(finish(kind, i, &protected, &allowed, prev)?);
+            built.push(finish(
+                kind,
+                i,
+                &protected,
+                &allowed,
+                prev,
+                caution_exclude.get(&kind),
+            )?);
         }
     }
     if built.is_empty() {
@@ -1506,6 +1847,30 @@ mod tests {
             parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
                 .is_err()
         );
+    }
+
+    /// The committed seeds of the `build_sources` fuzz target parse, the caution kinds and the
+    /// `psl` format among them (plan 5c Task 11).
+    #[test]
+    fn fuzz_seeds_parse() {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fuzz/seeds/build_sources"
+        );
+        let mut kinds = HashSet::new();
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+            let path = entry.expect("entry").path();
+            let bytes = std::fs::read(&path).expect("read");
+            let file = parse_sources(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            fuzz_parsers(&bytes);
+            kinds.extend(file.sources.iter().map(|s| s.role));
+        }
+        for kind in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
+            assert!(
+                kinds.contains(&Role::Publish(kind)),
+                "no seed with {kind:?}"
+            );
+        }
     }
 
     /// The shared fixtures of sources.json (`fixtures/json/sources/`, decisions-7 §18.4): the build

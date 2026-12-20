@@ -2930,3 +2930,335 @@ mod per_source_skip_bound {
         assert_eq!(f.run(&[]).status.code(), Some(1));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Caution kinds: shorteners, hosting, psl (plan 5c Task 11)
+// ---------------------------------------------------------------------------
+
+/// A small `public_suffix_list.dat` with both sections.
+const PSL_DAT: &str = "// comentario\n// ===BEGIN ICANN DOMAINS===\ncom\nuk\nco.uk\n\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n";
+
+impl BuildFixture {
+    /// Writes `content` to `name` in the fixture's directory and returns its path as a string.
+    fn file(&self, name: &str, content: &str) -> String {
+        let path = self.dir.join(name);
+        std::fs::write(&path, content).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+}
+
+#[test]
+fn psl_format_builds_kps1() {
+    let mut f = BuildFixture::new("psl");
+    f.source("psl", "psl", "psl", PSL_DAT);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        stdout_line(&out, "psl"),
+        "psl entries=4 skipped=0 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=28"
+    );
+    assert!(out.contains("source psl entries=4 skipped=0"), "{out}");
+    let m = f.manifest();
+    assert_eq!(m.lists.len(), 1);
+    let psl = &m.lists[0];
+    assert_eq!(psl.id, "psl");
+    assert_eq!(psl.kind, korin_core::manifest::ListKind::Psl);
+    assert_eq!(psl.file, format!("psl-{}.kps", &psl.sha256[..16]));
+    let bytes = f.list_bytes("psl");
+    assert_eq!(
+        bytes,
+        korin_core::check::kps1_from_psl_dat(PSL_DAT).unwrap()
+    );
+    assert_eq!(bytes, b"KPS1\nco.uk\ncom\ngithub.io\nuk\n");
+    korin_core::check::PublicSuffixes::from_kps1(&bytes).unwrap();
+
+    // The format and the kind go together; one PSL source only; a bad file fails closed.
+    let code = |edit: &dyn Fn(&mut BuildFixture)| {
+        let mut f = BuildFixture::new("psl-bad");
+        edit(&mut f);
+        f.run(&[]).status.code()
+    };
+    assert_eq!(
+        code(&|f| {
+            f.source("p", "psl", "domains", "com\n");
+        }),
+        Some(1)
+    );
+    assert_eq!(
+        code(&|f| {
+            f.source("p", "shorteners", "psl", PSL_DAT);
+        }),
+        Some(1)
+    );
+    assert_eq!(
+        code(&|f| {
+            f.source("p", "psl", "psl", PSL_DAT)
+                .source("q", "psl", "psl", PSL_DAT);
+        }),
+        Some(1)
+    );
+    assert_eq!(
+        code(&|f| {
+            f.source("p", "psl", "psl", "com\nuk\n");
+        }),
+        Some(2)
+    );
+}
+
+#[test]
+fn own_shorteners_are_kept_and_excluded_names_dropped() {
+    let mut f = BuildFixture::new("own-caution");
+    f.source(
+        "sh",
+        "shorteners",
+        "domains",
+        "bit.ly\nfoo.example\nbar.example\nkept.example\n",
+    );
+    let own = f.file("acortadores.txt", "# propios\nbit.ly\nowned.example\n");
+    let exclude = f.file(
+        "no-precaucion.txt",
+        "# tipo dominio\nshorteners foo.example\nshorteners bit.ly\nshorteners owned.example\n\nhosting bar.example\n",
+    );
+    let own_arg = format!("shorteners={own}");
+    let out = assert_ok(&f.run(&["--own", &own_arg, "--caution-exclude", &exclude]));
+    assert_eq!(
+        stdout_line(&out, "shorteners"),
+        "shorteners entries=4 skipped=0 removed_never_block=0 removed_excluded=1 removed_allowed=0 bytes=68"
+    );
+    let m = f.manifest();
+    let sh = m.lists.iter().find(|l| l.id == "shorteners").unwrap();
+    assert!(sh.file.starts_with("shorteners-") && sh.file.ends_with(".kfl"));
+    let names: Vec<(&str, &str)> = sh
+        .sources
+        .iter()
+        .map(|s| (s.name.as_str(), s.license.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Source sh", "MIT"),
+            ("EgtKorin (lista propia)", "Apache-2.0")
+        ]
+    );
+    assert_eq!(
+        sh.sources[1].url,
+        "https://github.com/Egt17baa/EgtKorin/blob/main/data/acortadores.txt"
+    );
+    let set = f.domain_set("shorteners");
+    // The own entries are kept although `--caution-exclude` names them, and win over a source's
+    // entry of the same name: `--own` entries are suffixes, so `bit.ly` is no longer exact.
+    assert!(set.matches_normalized("x.bit.ly").is_some());
+    assert!(!set.matches_exact_entry("bit.ly"));
+    assert!(set.matches_normalized("x.owned.example").is_some());
+    // The excluded name of a source is dropped, the rest kept as the source has it (exact); the
+    // exclusion is per kind.
+    assert!(set.matches_normalized("foo.example").is_none());
+    assert!(set.matches_exact_entry("bar.example"));
+    assert!(set.matches_normalized("x.bar.example").is_none());
+    assert!(set.matches_exact_entry("kept.example"));
+
+    // Arguments: a kind that is not a caution domain kind, twice the same kind, a missing or
+    // invalid own file, and a bad exclusion line are refused.
+    let bad = f.file("bad.txt", "ok.example\nnot a domain!\n");
+    let missing = f.dir.join("missing.txt").to_string_lossy().into_owned();
+    for extra in [
+        vec!["--own".to_owned(), format!("ads={own}")],
+        vec!["--own".to_owned(), format!("psl={own}")],
+        vec!["--own-exact".to_owned(), format!("phishing={own}")],
+        vec![
+            "--own".to_owned(),
+            own_arg.clone(),
+            "--own".to_owned(),
+            own_arg.clone(),
+        ],
+        vec!["--own".to_owned(), format!("shorteners={missing}")],
+        vec!["--own".to_owned(), format!("shorteners={bad}")],
+        vec![
+            "--caution-exclude".to_owned(),
+            exclude.clone(),
+            "--caution-exclude".to_owned(),
+            exclude.clone(),
+        ],
+    ] {
+        let args: Vec<&str> = extra.iter().map(String::as_str).collect();
+        assert_eq!(f.run(&args).status.code(), Some(1), "{extra:?}");
+    }
+    for line in [
+        "phishing evil.example",
+        "shorteners",
+        "shorteners a.example b.example",
+        "hosting not a domain!",
+        "psl com",
+    ] {
+        let ex = f.file("ex.txt", &format!("{line}\n"));
+        assert_eq!(
+            f.run(&["--caution-exclude", &ex]).status.code(),
+            Some(1),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn caution_kinds_skip_never_block() {
+    let mut f = BuildFixture::new("caution-never");
+    f.source("sh", "shorteners", "domains", "bit.ly\n")
+        .source("ho", "hosting", "adblock", "||github.io^\n||pages.dev^\n")
+        .source("ph", "phishing", "domains", "github.io\nevil.example\n");
+    f.never_block("github.io\nbit.ly\npages.dev\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        stdout_line(&out, "shorteners").contains("entries=1 skipped=0 removed_never_block=0"),
+        "{out}"
+    );
+    assert!(
+        stdout_line(&out, "hosting").contains("entries=2 skipped=0 removed_never_block=0"),
+        "{out}"
+    );
+    assert!(
+        stdout_line(&out, "phishing").contains("entries=1 skipped=0 removed_never_block=1"),
+        "{out}"
+    );
+    assert!(f.domain_set("shorteners").matches("bit.ly"));
+    let hosting = f.domain_set("hosting");
+    assert!(hosting.matches_proper_parent("user.github.io").is_some());
+    assert!(hosting.matches_proper_parent("x.pages.dev").is_some());
+    assert!(!f.domain_set("phishing").matches("github.io"));
+    // Kinds in their fixed manifest order, the caution kinds after the blocking ones.
+    let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
+    assert_eq!(ids, ["phishing", "shorteners", "hosting"]);
+}
+
+/// CORE-P28: a CSV row that starts with `#` after the header is a rejected row, counted in
+/// `skipped` like any other, never dropped silently.
+#[test]
+fn csv_comment_rows_are_counted() {
+    let mut f = BuildFixture::new("csv-comment");
+    let (a, b) = ("ab".repeat(32), "cd".repeat(32));
+    f.source(
+        "csv",
+        "hashes",
+        "hashes-csv",
+        &format!("# cabecera comentada\nSHA256,x\n{a},uno\n# {b},dos\n\n"),
+    );
+    f.sources[0]["column"] = serde_json::json!("SHA256");
+    let out = assert_ok(&f.run(&[]));
+    assert!(out.contains("source csv entries=1 skipped=1"), "{out}");
+    assert!(
+        stdout_line(&out, "hashes").starts_with("hashes entries=1 skipped=1 "),
+        "{out}"
+    );
+}
+
+/// Review point 6 (§63.5.1): an exact user-content site in `hosting` stays an `Exact` entry even
+/// when the never-block list has it and its parent: the caution kinds never go through
+/// never-block, and `--caution-exclude` never touches the own lists.
+#[test]
+fn exact_hosting_entry_survives_never_block_parent() {
+    let mut f = BuildFixture::new("exact-hosting");
+    f.source(
+        "ho",
+        "hosting",
+        "adblock",
+        "||github.io^\n||sites.google.com^\n",
+    );
+    f.never_block("google.com\nsites.google.com\n");
+    let exact = f.file("alojamientos-exactos.txt", "sites.google.com\n");
+    let own = f.file("alojamientos.txt", "netlify.app\n");
+    let exclude = f.file("no-precaucion.txt", "hosting sites.google.com\n");
+    let exact_arg = format!("hosting={exact}");
+    let own_arg = format!("hosting={own}");
+    let out = assert_ok(&f.run(&[
+        "--own-exact",
+        &exact_arg,
+        "--own",
+        &own_arg,
+        "--caution-exclude",
+        &exclude,
+    ]));
+    assert!(
+        stdout_line(&out, "hosting").contains("entries=3 skipped=0 removed_never_block=0"),
+        "{out}"
+    );
+    let set = f.domain_set("hosting");
+    assert!(set.matches_exact_entry("sites.google.com"));
+    assert!(set.matches_normalized("x.sites.google.com").is_none());
+    assert!(set.matches_proper_parent("sites.google.com").is_none());
+    assert!(set.matches_proper_parent("x.netlify.app").is_some());
+    assert!(set.matches_proper_parent("x.github.io").is_some());
+    let m = f.manifest();
+    let urls: Vec<&str> = m.lists[0].sources.iter().map(|s| s.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://lists.example/ho.txt",
+            "https://github.com/Egt17baa/EgtKorin/blob/main/data/alojamientos.txt",
+            "https://github.com/Egt17baa/EgtKorin/blob/main/data/alojamientos-exactos.txt",
+        ]
+    );
+}
+
+#[test]
+fn manifest_check_accepts_caution_kinds_and_refuses_unknown_ones() {
+    let at = timestamp(now_unix());
+    let lists = [
+        list_json(
+            "shorteners",
+            "shorteners",
+            "shorteners-275a021bbfb6489e.kfl",
+        ),
+        list_json("hosting", "hosting", "hosting-275a021bbfb6489e.kfl"),
+        list_json("psl", "psl", "psl-275a021bbfb6489e.kps"),
+    ]
+    .join(",");
+    let res = check_manifest(
+        "caution",
+        &manifest_with(&at, &lists),
+        &["--max-future-hours", "48"],
+    );
+    assert_eq!(res.status.code(), Some(0), "{res:?}");
+    for (name, extra) in [
+        (
+            "psl-kfl",
+            list_json("psl", "psl", "psl-275a021bbfb6489e.kfl"),
+        ),
+        (
+            "hosting-kps",
+            list_json("hosting", "hosting", "hosting-275a021bbfb6489e.kps"),
+        ),
+        (
+            "unknown",
+            list_json("future", "future", "future-275a021bbfb6489e.kfl"),
+        ),
+    ] {
+        let json = manifest_with(
+            &at,
+            &[list_json("ads", "ads", "ads-275a021bbfb6489e.kfl"), extra].join(","),
+        );
+        let res = check_manifest(name, &json, &["--max-future-hours", "48"]);
+        assert_eq!(res.status.code(), Some(2), "{name}: {res:?}");
+    }
+}
+
+/// Conditions (b) of the free hosting sources (dictamen 2026-12-10): a source of `hosting` names
+/// the domain under which anyone gets a subdomain, never an exact user-content site. Its entries
+/// are suffixes whatever its format, so none reads as `Exact` (the checker's user-content rule);
+/// only `--own-exact` gives `Exact` entries, and `--own` gives suffixes.
+#[test]
+fn hosting_source_entries_are_never_exact() {
+    let mut f = BuildFixture::new("hosting-suffix");
+    f.source("free", "hosting", "domains", "blogspot.com\nwixsite.com\n")
+        .source("h", "hosting", "hosts", "0.0.0.0 weebly.com\n");
+    let own = f.file("alojamientos.txt", "github.io\n");
+    let own_arg = format!("hosting={own}");
+    assert_ok(&f.run(&["--own", &own_arg]));
+    let set = f.domain_set("hosting");
+    for name in ["blogspot.com", "wixsite.com", "weebly.com", "github.io"] {
+        assert!(!set.matches_exact_entry(name), "{name} must not be exact");
+        assert!(
+            set.matches_proper_parent(&format!("x.{name}")).is_some(),
+            "{name}"
+        );
+        assert!(set.matches_proper_parent(name).is_none(), "{name}");
+    }
+    assert_eq!(set.kind_counts(), (0, 4));
+}

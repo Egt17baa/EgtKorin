@@ -1,0 +1,6 @@
+{"version":1,"sources":[
+{"id":"psl","kind":"psl","format":"psl","url":"https://publicsuffix.org/list/public_suffix_list.dat","archive":null,"auth":null,"max_bytes":8388608,"name":"Public Suffix List","license":"MPL-2.0","legal":"docs/legal/fuentes-de-datos.md#psl"},
+{"id":"acortadores","kind":"shorteners","format":"domains","url":"https://lists.example/acortadores.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"Acortadores de ejemplo","license":"Unlicense","legal":"docs/legal/fuentes-de-datos.md#acortadores","exclude":["no-acortadores"]},
+{"id":"no-acortadores","kind":"exclude","format":"adblock","url":"https://lists.example/no.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"Exclusiones de ejemplo","license":"MIT","legal":"docs/legal/fuentes-de-datos.md#no-acortadores"},
+{"id":"alojamientos","kind":"hosting","format":"domains","url":"https://lists.example/alojamientos.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"Alojamientos de ejemplo","license":"Unlicense","legal":"docs/legal/fuentes-de-datos.md#alojamientos","max_skipped_ratio":0.6,"min_entries":10}
+]}

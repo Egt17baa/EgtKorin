@@ -190,8 +190,11 @@ fn tunnel_error(e: &TunnelError) -> ApiError {
 pub struct ManifestInfo {
     /// `generated_at` as Unix seconds (for the anti-rollback check).
     pub generated_at_unix: i64,
-    /// Published lists.
+    /// Published lists of the kinds this version knows.
     pub lists: Vec<ListInfo>,
+    /// Entries of a kind this version does not know: valid and signed, but never a list (the
+    /// app neither downloads nor installs them).
+    pub ignored: usize,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -377,6 +380,7 @@ pub fn verify_manifest(
     Ok(ManifestInfo {
         generated_at_unix,
         lists,
+        ignored: m.ignored,
     })
 }
 
@@ -857,9 +861,13 @@ pub fn check_list_path(sha256_hex: &str, size: i64, path: &str) -> Result<(), Ap
 }
 
 /// Loads the list at `path` exactly as the filter (or the scanner, for
-/// `hashes`) would, and discards it: `ads`, `trackers`, `phishing` and
-/// `malware` are KFL2 domain sets loaded with
-/// [`korin_core::tunnel::load_engine`]; `hashes` is a KHS1 hash set.
+/// `hashes`, or the link checker, for the caution kinds) would, and discards
+/// it: `ads`, `trackers`, `phishing` and `malware` are KFL2 domain sets loaded
+/// with [`korin_core::tunnel::load_engine`]; `hashes` is a KHS1 hash set;
+/// `shorteners` and `hosting` are KFL2 sets read with
+/// [`DomainSet::from_bytes`](korin_core::filter::DomainSet::from_bytes); `psl`
+/// is a KPS1 file read with
+/// [`PublicSuffixes::from_kps1`](korin_core::check::PublicSuffixes::from_kps1).
 ///
 /// # Errors
 ///
@@ -873,6 +881,8 @@ pub fn validate_list_file(kind: &str, path: &str) -> Result<(), ApiError> {
         "phishing" => Some(Category::Phishing),
         "malware" => Some(Category::Malware),
         "hashes" => None,
+        "shorteners" | "hosting" => return load_caution_list(path, CautionFormat::Kfl2),
+        "psl" => return load_caution_list(path, CautionFormat::Kps1),
         _ => return Err(ApiError::argument("unknown list kind")),
     };
     let Some(category) = category else {
@@ -893,6 +903,33 @@ pub fn validate_list_file(kind: &str, path: &str) -> Result<(), ApiError> {
     load_engine(&[ListFile { category, path }], Vec::new(), &cfg)
         .map(drop)
         .map_err(|e| tunnel_error(&e))
+}
+
+/// File format of a caution list kind.
+#[derive(Clone, Copy)]
+enum CautionFormat {
+    /// `shorteners`, `hosting`.
+    Kfl2,
+    /// `psl`.
+    Kps1,
+}
+
+/// Reads the caution list at `path` (at most [`MAX_LIST_BYTES`]) and loads it
+/// in `format`, as `CheckLists::load` would; any parse error is
+/// [`ErrorKind::Content`].
+fn load_caution_list(path: &str, format: CautionFormat) -> Result<(), ApiError> {
+    let path = list_path(path)?;
+    let bytes = read_bounded(&path)?;
+    let invalid =
+        |e: &dyn std::fmt::Display| ApiError::content(format!("invalid list {path:?}: {e}"));
+    match format {
+        CautionFormat::Kfl2 => korin_core::filter::DomainSet::from_bytes(&bytes)
+            .map(drop)
+            .map_err(|e| invalid(&e)),
+        CautionFormat::Kps1 => korin_core::check::PublicSuffixes::from_kps1(&bytes)
+            .map(drop)
+            .map_err(|e| invalid(&e)),
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

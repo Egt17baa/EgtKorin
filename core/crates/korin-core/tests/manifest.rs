@@ -203,6 +203,7 @@ fn generated_at_unix_is_none_when_invalid() {
             format: 1,
             generated_at: bad.to_string(),
             lists: Vec::new(),
+            ignored: 0,
         };
         assert_eq!(m.generated_at_unix(), None, "{bad:?}");
     }
@@ -420,4 +421,107 @@ fn shared_json_level_fixtures_agree() {
     }
     assert!(seen >= 30, "only {seen} fixtures in {dir}");
     assert!(wrong.is_empty(), "disagree with the file name: {wrong:#?}");
+}
+
+fn lists_manifest(entries: &[(&str, &str, &str)]) -> Vec<u8> {
+    let lists: Vec<String> = entries
+        .iter()
+        .map(|(id, kind, file)| {
+            format!(
+                r#"{{"id":"{id}","kind":{kind},"file":"{file}","sha256":"{SHA}","size":12,"sources":[]}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{}]}}"#,
+        lists.join(",")
+    )
+    .into_bytes()
+}
+
+/// Forward compatibility (plan 5c Task 11): a kind this version does not know neither breaks the
+/// signature nor the manifest. Its entry is counted in `ignored` and is not in `lists`, so it is
+/// never installed; the entry still follows every rule of the format.
+#[test]
+fn manifest_with_unknown_kind_verifies_and_ignores_it() {
+    let m = lists_manifest(&[
+        ("ads", r#""ads""#, "ads.kfl"),
+        ("future", r#""future""#, "future.bin"),
+        ("other", r#""ADS""#, "other.bin"),
+    ]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!(v.ignored, 2);
+    assert_eq!(v.lists.len(), 1);
+    assert_eq!(v.lists[0].kind, ListKind::Ads);
+    assert_eq!(validate_manifest_json(&m).expect("valid").ignored, 2);
+
+    // The three caution kinds are known kinds, not ignored ones.
+    let m = lists_manifest(&[
+        ("shorteners", r#""shorteners""#, "s.kfl"),
+        ("hosting", r#""hosting""#, "h.kfl"),
+        ("psl", r#""psl""#, "p.kps"),
+    ]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!(v.ignored, 0);
+    let kinds: Vec<ListKind> = v.lists.iter().map(|l| l.kind).collect();
+    assert_eq!(
+        kinds,
+        [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl]
+    );
+    // A known manifest has nothing ignored.
+    assert_eq!(
+        verify_signed(&manifest(1, "a", "a.kfl", SHA))
+            .unwrap()
+            .ignored,
+        0
+    );
+
+    // An ignored entry is still checked: file name, hash, ids and files unique.
+    let invalid = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Invalid(_)));
+    assert!(invalid(lists_manifest(&[("f", r#""future""#, "../x")])));
+    assert!(invalid(lists_manifest(&[("", r#""future""#, "f.bin")])));
+    assert!(invalid(lists_manifest(&[
+        ("a", r#""ads""#, "a.kfl"),
+        ("a", r#""future""#, "f.bin"),
+    ])));
+    assert!(invalid(lists_manifest(&[
+        ("a", r#""ads""#, "a.kfl"),
+        ("f", r#""future""#, "a.kfl"),
+    ])));
+    // The kind is still a string, and the entry has no other field.
+    let json = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Json(_)));
+    assert!(json(lists_manifest(&[("f", "1", "f.bin")])));
+    assert!(json(lists_manifest(&[(
+        "f",
+        r#"{"future":null}"#,
+        "f.bin"
+    )])));
+    assert!(json(lists_manifest(&[("f", "null", "f.bin")])));
+    let extra = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"f","kind":"future","file":"f.bin","sha256":"{SHA}","size":1,"sources":[],"x":1}}]}}"#
+    );
+    assert!(json(extra.into_bytes()));
+}
+
+/// The committed seeds of the `manifest_verify` fuzz target are manifests that verify, with the
+/// caution kinds and an unknown kind among them.
+#[test]
+fn manifest_verify_fuzz_seeds_verify() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/manifest_verify"
+    );
+    let mut kinds = std::collections::HashSet::new();
+    let mut ignored = 0;
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
+        let path = entry.expect("entry").path();
+        let m = verify_signed(&std::fs::read(&path).expect("read"))
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        kinds.extend(m.lists.iter().map(|l| l.kind));
+        ignored += m.ignored;
+    }
+    for k in [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl] {
+        assert!(kinds.contains(&k), "no seed with {k:?}");
+    }
+    assert!(ignored > 0, "no seed with an unknown kind");
 }

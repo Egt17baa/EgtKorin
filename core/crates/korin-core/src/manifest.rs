@@ -17,7 +17,12 @@ use std::io::Read;
 pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
 
 /// Signed manifest describing the published lists.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+///
+/// Read only through [`verify_manifest`] or [`validate_manifest_json`]: an entry whose `kind` this
+/// version does not know is checked like any other, then left out of [`Manifest::lists`] and
+/// counted in [`Manifest::ignored`] (forward compatibility: a newer channel can add a kind
+/// without breaking older apps, which never install it).
+#[derive(Serialize, Debug, PartialEq)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct Manifest {
     /// Manifest format version; must be 1.
@@ -27,8 +32,11 @@ pub struct Manifest {
     /// is not newer than the one already installed (enforced by the Android
     /// downloader).
     pub generated_at: String,
-    /// Published lists.
+    /// Published lists of a known kind.
     pub lists: Vec<ListEntry>,
+    /// Entries of a kind this version does not know: valid, but never a list (not written).
+    #[serde(skip)]
+    pub ignored: usize,
 }
 
 /// One downloadable list.
@@ -92,6 +100,25 @@ pub enum ListKind {
     Malware,
     /// Malware file hashes.
     Hashes,
+    /// URL shortener domains (KFL2): a «Caution» signal of the link checker, never blocked.
+    Shorteners,
+    /// Free hosting domains (KFL2), with the exact user-content sites: «Caution» only, never
+    /// blocked.
+    Hosting,
+    /// The Public Suffix List as KPS1, for the link checker's registrable domain.
+    Psl,
+}
+
+impl ListKind {
+    /// The «Caution» kinds of the link checker: they block nothing, so they never go through the
+    /// never-block list nor into the DNS filter's configuration.
+    #[must_use]
+    pub fn is_caution(self) -> bool {
+        matches!(
+            self,
+            ListKind::Shorteners | ListKind::Hosting | ListKind::Psl
+        )
+    }
 }
 
 /// Upstream source of a list.
@@ -108,7 +135,6 @@ pub struct SourceInfo {
 
 // Objects and plain strings only: not the array of field values, nor the `{"ads":null}` variant,
 // that a derive also accepts (strict_json).
-crate::strict_json!(object Manifest);
 crate::strict_json!(serialize Manifest);
 crate::strict_json!(object ListEntry);
 crate::strict_json!(serialize ListEntry);
@@ -116,6 +142,58 @@ crate::strict_json!(name ListKind);
 crate::strict_json!(serialize ListKind);
 crate::strict_json!(object SourceInfo);
 crate::strict_json!(serialize SourceInfo);
+
+/// The manifest as read, before entries of an unknown kind are set aside.
+#[derive(Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+struct RawManifest {
+    format: u32,
+    generated_at: String,
+    lists: Vec<RawEntry>,
+}
+
+/// A [`ListEntry`] whose kind may be one this version does not know.
+#[derive(Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
+struct RawEntry {
+    id: String,
+    kind: RawKind,
+    file: String,
+    sha256: String,
+    size: u64,
+    sources: Vec<SourceInfo>,
+}
+
+/// The `kind` string of an entry: a [`ListKind`], or any other string.
+enum RawKind {
+    Known(ListKind),
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for RawKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = RawKind;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<RawKind, E> {
+                // The inherent function of `#[serde(remote = "Self")]`: exact names only.
+                Ok(
+                    ListKind::deserialize(serde::de::value::StrDeserializer::<E>::new(s))
+                        .map_or(RawKind::Unknown, RawKind::Known),
+                )
+            }
+        }
+        d.deserialize_str(V)
+    }
+}
+
+crate::strict_json!(object RawManifest);
+crate::strict_json!(object RawEntry);
 
 /// Why a manifest was rejected.
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -206,10 +284,34 @@ pub fn verify_manifest(
 /// for unsigned input you are about to sign yourself; consumers must call
 /// [`verify_manifest`].
 pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, ManifestError> {
-    let manifest: Manifest =
+    let raw: RawManifest =
         serde_json::from_slice(manifest_bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
-    validate(&manifest)?;
-    Ok(manifest)
+    validate(&raw)?;
+    let mut ignored = 0;
+    let lists = raw
+        .lists
+        .into_iter()
+        .filter_map(|l| match l.kind {
+            RawKind::Known(kind) => Some(ListEntry {
+                id: l.id,
+                kind,
+                file: l.file,
+                sha256: l.sha256,
+                size: l.size,
+                sources: l.sources,
+            }),
+            RawKind::Unknown => {
+                ignored += 1;
+                None
+            }
+        })
+        .collect();
+    Ok(Manifest {
+        format: raw.format,
+        generated_at: raw.generated_at,
+        lists,
+        ignored,
+    })
 }
 
 impl Manifest {
@@ -280,7 +382,8 @@ fn valid_file_name(f: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-fn validate(m: &Manifest) -> Result<(), ManifestError> {
+/// The rules of every entry, known kind or not.
+fn validate(m: &RawManifest) -> Result<(), ManifestError> {
     if m.format != 1 {
         return Err(ManifestError::Invalid("unsupported format"));
     }
