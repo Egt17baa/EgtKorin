@@ -53,13 +53,16 @@ class QrReaderTest {
         var answer: QrCall,
     ) : QrAnalyzer {
         val budgets: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+        val remaining: MutableList<Long> = Collections.synchronizedList(mutableListOf())
         val readBytes: MutableList<ByteArray> = Collections.synchronizedList(mutableListOf())
 
         override suspend fun decodeQr(
             fd: ParcelFileDescriptor,
             budgetMs: Long,
+            remainingMs: () -> Long,
         ): QrCall {
             budgets += budgetMs
+            remaining += remainingMs()
             readBytes += ParcelFileDescriptor.AutoCloseInputStream(fd.dup()).use { it.readBytes() }
             return answer
         }
@@ -128,9 +131,58 @@ class QrReaderTest {
 
             assertSame(QrRead.Unreadable, reader(analyzer, ownProviderCheck(app)).read(own))
             assertTrue("never opened, never sent", analyzer.budgets.isEmpty())
+            // A user id before the authority (`0@…`): the resolver strips it and would open the provider with
+            // EgtKorin's rights, while the authority would match no own provider (Task 21 review M-4).
+            val opened = mutableListOf<Uri>()
+            val open: suspend (Uri, Long) -> ParcelFileDescriptor = { uri, _ ->
+                opened += uri
+                ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            for (prefixed in listOf("content://0@$AUTHORITY/image.png", "content://u:p@$AUTHORITY/image.png")) {
+                assertSame(prefixed, QrRead.Unreadable, QrReader(analyzer, open, { false }).read(Uri.parse(prefixed)))
+            }
+            assertTrue("never opened, never sent: $opened", opened.isEmpty() && analyzer.budgets.isEmpty())
             // (Robolectric files a test's providers under this app's own package: an unknown authority stands in.)
             val other = Uri.parse("content://org.example.other/x")
             assertFalse("another app's provider is not refused", ownProviderCheck(app)(other))
+        }
+
+    @Test
+    fun own_provider_check_runs_off_the_callers_thread() =
+        runBlocking {
+            // A package-manager Binder call: never on the caller's thread, which may be the main one (review M-5).
+            val caller = Thread.currentThread()
+            val threads = Collections.synchronizedList(mutableListOf<Thread>())
+            val analyzer = FakeAnalyzer(reply(0, 'x'.code))
+            val own: (Uri) -> Boolean = {
+                threads += Thread.currentThread()
+                false
+            }
+
+            assertEquals(QrRead.Text("x"), reader(analyzer, own).read(imageUri))
+            assertTrue(threads.toString(), threads.single() !== caller)
+        }
+
+    @Test
+    fun one_deadline_from_the_tap_covers_the_open_and_the_call() =
+        runBlocking {
+            // Task 21 review I-2: the 40 s bound is one deadline set when the read starts. The open waits at most
+            // min(10 s, what is left); the analyzer gets what is left after it (and pays its queue, bind and version
+            // check out of it, see AnalyzerClientTest).
+            var now = 5_000_000L
+            val timeouts = mutableListOf<Long>()
+            val analyzer = FakeAnalyzer(reply(0, 'x'.code))
+            val slowOpen: suspend (Uri, Long) -> ParcelFileDescriptor = { _, timeoutMs ->
+                timeouts += timeoutMs
+                now += timeoutMs // The provider took its whole time.
+                ParcelFileDescriptor.open(image, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            val reader = QrReader(analyzer, slowOpen, { false }, nowMs = { now })
+
+            assertEquals(QrRead.Text("x"), reader.read(imageUri))
+            assertEquals(listOf(QR_OPEN_BUDGET_MS), timeouts)
+            assertEquals(listOf(QR_READ_BOUND_MS - QR_OPEN_BUDGET_MS), analyzer.remaining)
+            assertEquals(listOf(QR_BUDGET_MS), analyzer.budgets)
         }
 
     @Test
@@ -179,6 +231,8 @@ class QrReaderTest {
     fun limits_are_the_specs() {
         assertEquals(5_000L, io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS)
         assertEquals(10_000L, QR_BUDGET_MS)
+        assertEquals(10_000L, QR_OPEN_BUDGET_MS)
+        assertEquals("from the tap to the result (I-2)", 40_000L, QR_READ_BOUND_MS)
         assertEquals(4_096, QrReply.MAX_TEXT_BYTES)
     }
 

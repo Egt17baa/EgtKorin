@@ -77,7 +77,7 @@ class QrImageDecoder(
     ): ByteArray {
         val deadlineMs = nowMs() + budgetMs
         return safely {
-            // Not closed: the descriptor is the caller's (a FileInputStream over a FileDescriptor would close it).
+            // Not closed: the descriptor is the caller's.
             val input = FileInputStream(fd.fileDescriptor)
             // Grows as the image does (most are a few hundred KiB), up to one byte past the limit to see it crossed.
             var buffer = ByteArray(INITIAL_BUFFER)

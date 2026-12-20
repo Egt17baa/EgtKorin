@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.QrAnalyzer
 import io.github.egt17baa.egtkorin.analyzer.QrCall
@@ -14,7 +15,9 @@ import io.github.egt17baa.egtkorin.analyzer.QrReply
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -59,20 +62,29 @@ const val QR_BUDGET_MS = 10_000L
 const val QR_OPEN_BUDGET_MS = 10_000L
 
 /**
+ * From the tap to the result, at most (Plan 5c Task 21; review I-2): one deadline, which the open, the queue behind a
+ * file analysis, the bind, the version check and the decoding with the client's margin are all paid out of.
+ */
+const val QR_READ_BOUND_MS = 40_000L
+
+/**
  * Reads the QR of an image picked or shared by the user (Plan 5c Task 21; spec §5). The app only opens it, read-only,
  * and hands the descriptor to the isolated analyzer ([QrAnalyzer]), which decodes it; the app never decodes an image
  * itself, not even when the analyzer is unavailable.
  *
  * - Only `content://` with an authority, never one of this app's own providers ([isOwnProvider]: never read with
  *   EgtKorin's own rights for someone else).
- * - The provider is opened on [ProviderGate]'s own threads within [QR_OPEN_BUDGET_MS]: a provider that never answers is
- *   abandoned, never waited for.
+ * - One deadline, [QR_READ_BOUND_MS] from when the read starts (the tap): everything below is paid out of it.
+ * - The provider is opened on [ProviderGate]'s own threads within [QR_OPEN_BUDGET_MS] (and never past the deadline): a
+ *   provider that never answers is abandoned, never waited for.
+ * - The URI checks ask the package manager (a Binder call): on [Dispatchers.IO], never on the caller's thread.
  * - The analyzer's reply is untrusted: [QrReplyParser].
  */
 class QrReader internal constructor(
     private val analyzer: QrAnalyzer,
-    private val open: suspend (Uri) -> ParcelFileDescriptor,
+    private val open: suspend (Uri, Long) -> ParcelFileDescriptor,
     private val isOwnProvider: (Uri) -> Boolean,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     constructor(
         analyzer: QrAnalyzer,
@@ -81,8 +93,8 @@ class QrReader internal constructor(
         isOwnProvider: (Uri) -> Boolean,
     ) : this(
         analyzer,
-        { uri ->
-            gate.call(QR_OPEN_BUDGET_MS, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->
+        { uri, timeoutMs ->
+            gate.call(timeoutMs, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->
                 resolver.openFileDescriptor(uri, "r", signal) ?: throw FileNotFoundException("no descriptor")
             }
         },
@@ -91,8 +103,11 @@ class QrReader internal constructor(
 
     /** The QR of the image at [uri]; never throws for what the provider, the image or the analyzer does. */
     suspend fun read(uri: Uri): QrRead {
-        val fd = if (readable(uri)) opened(uri) else null
-        val call = fd?.use { analyzer.decodeQr(it, QR_BUDGET_MS) } ?: return QrRead.Unreadable
+        val deadline = nowMs() + QR_READ_BOUND_MS
+        val remainingMs = { deadline - nowMs() }
+        val readable = withContext(Dispatchers.IO) { readable(uri) }
+        val fd = if (readable) opened(uri, minOf(QR_OPEN_BUDGET_MS, remainingMs())) else null
+        val call = fd?.use { analyzer.decodeQr(it, QR_BUDGET_MS, remainingMs) } ?: return QrRead.Unreadable
         return when (call) {
             QrCall.Busy -> {
                 QrRead.Busy
@@ -104,18 +119,26 @@ class QrReader internal constructor(
 
                     AnalyzerOutcome.TimedOut -> QrRead.TimedOut
 
+                    // The image killed the analyzer: it was not read.
                     AnalyzerOutcome.Died -> QrRead.Unreadable
 
-                    // The image killed the analyzer: it was not read.
                     AnalyzerOutcome.Unavailable -> QrRead.Unavailable
                 }
             }
         }
     }
 
-    /** `content://` with an authority, and not one of this app's own providers. */
+    /**
+     * `content://` with an authority, no user id before it (`0@…`: the resolver strips it, so the authority would
+     * match no own provider and still open one; review M-4), and not one of this app's own providers.
+     */
     private fun readable(uri: Uri): Boolean {
-        val content = uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrEmpty()
+        val authority = uri.authority
+        val content =
+            uri.scheme == ContentResolver.SCHEME_CONTENT &&
+                !authority.isNullOrEmpty() &&
+                uri.userInfo == null &&
+                '@' !in authority
         val own = content && isOwnProvider(uri)
         if (own) safeLog("qr: refused, one of this app's own providers")
         return content && !own
@@ -123,9 +146,12 @@ class QrReader internal constructor(
 
     /** The image opened read-only, or null (logged, never with the URI) if its provider failed or was too slow. */
     @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then the image is not readable.
-    private suspend fun opened(uri: Uri): ParcelFileDescriptor? =
+    private suspend fun opened(
+        uri: Uri,
+        timeoutMs: Long,
+    ): ParcelFileDescriptor? =
         try {
-            open(uri)
+            open(uri, timeoutMs)
         } catch (e: TimeoutCancellationException) {
             safeLog("qr: the provider did not open the image in time", e)
             null
