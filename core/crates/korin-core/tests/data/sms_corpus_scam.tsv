@@ -47,3 +47,7 @@ S45	subscription	brand_named_elsewhere,brand_in_path,asks_action	ONDALIA: su lí
 S46	subscription	brand_named_elsewhere,asks_action	Pantallix\nNo hemos podido cobrar su cuota. Su cuenta será suspendida hoy: https://docs.nubeofi.test/renovar
 S47	subscription	brand_named_elsewhere	Su suscripción a Pantallix vence hoy. Actualice la tarjeta para no perder el acceso: https://pantallix.paginas-gratis.test/tarjeta
 S48	subscription	brand_in_path,asks_action	Suscripción caducada. Su acceso está bloqueado hasta que renueve: https://enlace-breve.test/ondalia
+SR01	delivery	brand_named_elsewhere	﻿Bultrek\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
+SR02	delivery	brand_named_elsewhere	Bultrek.\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
+SR03	delivery	brand_named_elsewhere	Bul‎trek: su paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
+SR08	traffic_fine	brand_named_elsewhere	Circulex - multa pendiente de pago. Evite el recargo: https://circulex-pagos.test/m
