@@ -9,10 +9,10 @@ director §114.1). T9b, su cierre y T5p: texto del abogado para una publicación
 para un nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`,
 con sus condiciones de uso); T9 y su cierre quedan para cuando no se puede leer la publicación. R0 a R5, R9′ y R10:
 textos del abogado para la revisión mensual y los vigilantes (R2 sin la última frase de su segunda viñeta, enmienda
-73). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`, `<fuentes>`,
-`<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`, `<ultima>`) por datos propios y añade a T1 a T9 (T6m,
-T8m, T9b, su cierre y T5p incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from
-EgtKorin.».
+73; su línea «sin comprobar»: `docs/legal/dictamenes/2026-12-20-r2-sin-comprobar.md`). El flujo solo sustituye los
+marcadores (`<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`, `<fuentes>`, `<fecha>`, `<numero>`, `<fecha-hoy>`,
+`<n>`, `<m>`, `<numeros>`, `<sin-comprobar>`, `<ultima>`) por datos propios y añade a T1 a T9 (T6m, T8m, T9b, su
+cierre y T5p incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.».
 
 ## T1 · `malformed`
 
@@ -331,6 +331,21 @@ EgtKorin.».
 > This list only checks whether each domain is still in the lists. It does not assess any website and removes nothing.
 >
 > Automatic reply from EgtKorin.
+
+## R2, sin comprobar · `relation_unchecked`
+
+Línea de R2 solo cuando `<sin-comprobar>` > 0 (avisos de la relación que este mes recibieron T9b o T5p; no entran
+en `<n>`): va justo después de la viñeta de «siguen listados» y antes de la de `<m>`. Si `<n>` = 0, se quita la
+viñeta de «siguen listados». R3 nunca mientras `<sin-comprobar>` > 0
+(`docs/legal/dictamenes/2026-12-20-r2-sin-comprobar.md`).
+
+**Español:**
+
+> - Avisos que no se han podido comprobar con esta publicación y siguen en la relación: `<sin-comprobar>`.
+
+**English:**
+
+> - Reports that could not be checked with this publication and remain in this list: `<sin-comprobar>`.
 
 ## R3 · `relation_empty`
 

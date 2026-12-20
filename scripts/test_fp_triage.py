@@ -25,6 +25,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "fp-triage.yml"
 ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
 MULTI = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t6m-t8m.md"
 INCONCLUSIVE = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t9b-t5p.md"
+UNCHECKED = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-r2-sin-comprobar.md"
 VECTORS = Path(__file__).resolve().parent / "testdata" / "kfl2_lookup.tsv"
 NOW = datetime.datetime(2026, 12, 20, 6, 0, tzinfo=datetime.timezone.utc)
 KEY = bytes(range(16))
@@ -747,6 +748,15 @@ class Texts(unittest.TestCase):
         self.assertIn("lists_inconclusive", fp.OTHER_TEXTS)
         assert_counsels_text(self, INCONCLUSIVE, ("lists_inconclusive", "lists_inconclusive_closed", "caution_only"))
 
+    def test_r2_unchecked_line_matches_counsels_text(self):
+        self.assertIn("relation_unchecked", fp.OTHER_TEXTS)
+        text = UNCHECKED.read_text(encoding="utf-8")
+        texts = fp.load_texts()
+        for lang, head in (("es", "**Español:**"), ("en", "**English:**")):
+            part = text[text.index(head) + len(head):].strip().splitlines()[0]
+            self.assertTrue(part.startswith("> - "), lang)
+            self.assertEqual(texts["relation_unchecked"][lang], part[2:], lang)
+
     def test_no_pending_lawyer_text_in_triage_texts(self):
         raw = fp.TEXTS_FILE.read_text(encoding="utf-8")
         self.assertNotIn("PENDIENTE-ABOGADO", raw)
@@ -791,17 +801,31 @@ class Monthly(unittest.TestCase):
         labelled = self.labelled() + [{"number": 44, "name": "corto.test"}, {"number": 45, "name": "doble.test"}]
         r = fp.monthly_relation(labelled, rel, NOW)
         self.assertEqual((r.still, [a.number for a in r.actions], r.unchecked), ([12], [31], [44, 45]))
-        self.assertIn("Avisos que siguen listados: 1 (#12).", r.text)
-        self.assertIn("desde la relación anterior: 1.", r.text)
+        self.assertIn("- Avisos que siguen listados: 1 (#12).\n- Avisos que no se han podido comprobar con esta "
+                      "publicación y siguen en la relación: 2.\n- Avisos cuyo dominio ha salido de las listas desde "
+                      "la relación anterior: 1.", r.text)
+        self.assertIn("- Reports still listed: 1 (#12).\n- Reports that could not be checked with this publication "
+                      "and remain in this list: 2.\n- Reports whose domain has left the lists", r.text)
         self.assertNotIn("#44", r.text)
         self.assertNotIn("#45", r.text)
         self.assertIn("Hay 3 avisos en la relación", fp.watchdog(r, None, NOW))
         withheld = release(lists={"ads": [("anuncio.test", False)]}, manifest_extra={"withheld": ["phishing"]})
         r = fp.monthly_relation([{"number": 12, "name": "listado.test"}], withheld, NOW)
         self.assertEqual((r.still, r.actions, r.unchecked), ([], [], [12]))
-        self.assertIn("Avisos que siguen listados: 0 (—).", r.text)
-        self.assertNotIn("no hay avisos que sigan listados", r.text)
+        for absent in ("siguen listados", "still listed", "no hay avisos que sigan listados", "(—)"):
+            self.assertNotIn(absent, r.text)
+        self.assertIn("Relación del 2026-12-20, hecha con la publicación de las listas del 2026-12-19.\n\n"
+                      "- Avisos que no se han podido comprobar con esta publicación y siguen en la relación: 1.\n"
+                      "- Avisos cuyo dominio ha salido de las listas desde la relación anterior: 0.", r.text)
+        self.assertIn("- Reports that could not be checked with this publication and remain in this list: 1.\n"
+                      "- Reports whose domain has left", r.text)
         self.assertIn("Hay 1 avisos en la relación", fp.watchdog(r, None, NOW))
+
+    def test_relation_without_unchecked_reports_has_no_unchecked_line(self):
+        r = fp.monthly_relation(self.labelled(), release(), NOW)
+        self.assertIn("- Avisos que siguen listados: 1 (#12).\n- Avisos cuyo dominio ha salido", r.text)
+        self.assertNotIn("no se han podido comprobar", r.text)
+        self.assertNotIn("could not be checked", r.text)
 
     def test_relation_names_no_domain(self):
         for rel in (release(), fp.Unreadable("x")):

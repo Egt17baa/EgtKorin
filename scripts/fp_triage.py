@@ -52,7 +52,7 @@ TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "l
 # counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
 OTHER_TEXTS = ("listed_facts_multi", "still_listed_closed_multi", "lists_unreadable_closed", "lists_inconclusive",
                "lists_inconclusive_closed", "caution_only", "tracking_title",
-               "tracking_body", "relation", "relation_empty",
+               "tracking_body", "relation", "relation_unchecked", "relation_empty",
                "relation_unreadable", "watchdog", "watchdog_relisted", "watchdog_relisted_unreadable")
 CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply from EgtKorin."}  # rule 4.1.5
 
@@ -535,7 +535,7 @@ def load_texts(path=TEXTS_FILE):
 
 _TEXTS = None
 PLACEHOLDER = re.compile(
-    r"<(dominio|lista|fuentes|fuente|via-fuente|fecha|numero|fecha-hoy|n|m|numeros|ultima|via-formal)>")
+    r"<(dominio|lista|fuentes|fuente|via-fuente|fecha|numero|fecha-hoy|n|m|numeros|sin-comprobar|ultima|via-formal)>")
 
 
 def text(tid, lang):
@@ -755,8 +755,18 @@ def monthly_relation(labelled, release, now):
     if not still and not actions and not unchecked:
         return Relation([], [], _both("relation_empty", {"fecha-hoy": today}))
     values = {"fecha-hoy": today, "fecha": release.date, "n": str(len(still)), "m": str(len(actions)),
-              "numeros": ", ".join("#%d" % k for k in still) or "—"}
-    return Relation(still, actions, _both("relation", values), unchecked)
+              "numeros": ", ".join("#%d" % k for k in still) or "—", "sin-comprobar": str(len(unchecked))}
+    texts = [_relation_text(lang, len(still), len(unchecked)) for lang in ("es", "en")]
+    return Relation(still, actions, fill(texts[0], values) + "\n\n" + fill(texts[1], values) + "\n", unchecked)
+
+
+def _relation_text(lang, n, unchecked):
+    """R2 with counsel's «sin comprobar» line (only if `unchecked` > 0) right after the «siguen listados» bullet,
+    which goes when `n` is 0 (docs/legal/dictamenes/2026-12-20-r2-sin-comprobar.md)."""
+    lines = text("relation", lang).split("\n")
+    at = next(i for i, line in enumerate(lines) if line.startswith("- ") and "`<n>`" in line)
+    extra = [text("relation_unchecked", lang)] if unchecked else []
+    return "\n".join(lines[:at] + (lines[at:at + 1] if n or not unchecked else []) + extra + lines[at + 1:])
 
 
 def watchdog(relation, last_record, now):
