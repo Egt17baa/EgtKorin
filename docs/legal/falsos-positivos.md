@@ -51,17 +51,22 @@ coincidencia) y, si llega como reclamación formal, el texto fijo B6.
 ### 1.3 Palanca ante una inundación de avisos
 
 Los límites del apartado 1.2 (3 avisos por cuenta en 24 horas, 20 abiertos) frenan una inundación sin que nadie
-intervenga. Si el titular quiere cortarla del todo, la palanca es el límite de interacción de GitHub, que impide
-durante un tiempo abrir avisos y comentar a quien no cumple la condición elegida:
+intervenga. Si el titular quiere cortarla del todo, la palanca es el límite de interacción de GitHub. Durante un
+tiempo, quien no cumple la condición elegida no puede abrir avisos, comentar, reaccionar ni editar:
 
-- en la web: *Settings* del repositorio → *Moderation options* → *Interaction limits*, y elegir «Limit to prior
-  contributors» o «Limit to repository collaborators» y la duración (24 horas, 3 días, 1 semana, 1 mes o 6 meses);
-- o, con `gh` y la cuenta del titular:
-  `gh api --method PUT repos/Egt17baa/EgtKorin/interaction-limits -f limit=collaborators_only -f expiry=one_week`;
-  se quita con `gh api --method DELETE repos/Egt17baa/EgtKorin/interaction-limits`.
+- en la web: *Settings* del repositorio → *Moderation options* → *Interaction limits* → *Temporary interaction
+  limits*, y elegir la condición y la duración (24 horas, 3 días, 1 semana, 1 mes o 6 meses). La más suave, «Limit
+  to existing users» (`existing_users`), solo frena a las cuentas creadas hace menos de 24 horas y sin
+  contribuciones: corta una inundación de cuentas nuevas sin cerrar el formulario a todos. Las otras son «Limit to
+  prior contributors» (`contributors_only`) y «Limit to repository collaborators» (`collaborators_only`);
+- o, con `gh` y una cuenta propietaria o administradora del repositorio:
+  `gh api --method PUT repos/Egt17baa/EgtKorin/interaction-limits -f limit=existing_users -f expiry=one_week`;
+  se quita con `gh api --method DELETE repos/Egt17baa/EgtKorin/interaction-limits`. Si la cuenta del titular tiene un
+  límite de interacción a nivel de cuenta, esas dos llamadas devuelven el error 409 y el límite se cambia en el de la
+  cuenta (`user/interaction-limits`).
 
-Mientras dura, quien no cumple la condición no puede abrir un aviso; la vía formal (apartado 2) sigue abierta. Activarla no es
-obligatorio: es una opción del titular.
+Mientras dura, la vía formal (apartado 2) sigue abierta. Activarla no es obligatorio: es una opción del titular, o de
+una sesión con permiso de administración del repositorio.
 
 ## 2. La vía formal: el buzón
 
@@ -69,15 +74,16 @@ La vía formal es el buzón seguridad.egt17baa@gmail.com. Vive en una sola const
 `scripts/fp_triage.py`, y todo fichero publicado que la necesita la escribe igual. Por ahí llegan solo las
 reclamaciones formales y las solicitudes de protección de datos.
 
-**Lo único que hace el titular** es abrir una sesión del proyecto cuando llega algo al buzón. No contesta, no
+Ante el buzón, **lo único que hace el titular** es abrir una sesión del proyecto cuando llega algo. No contesta, no
 valora el mensaje y no decide la retirada: lo hace la sesión con el abogado, y los textos que se envían son fijos
-(el titular solo pulsa «enviar»). Ante una reclamación formal, lo primero es **retirar** el dominio, no discutir; el
-caso se estudia después.
+(el titular solo pulsa «enviar»). Ante una reclamación formal sobre un dominio de una lista de peligro (`phishing` o
+`malware`), lo primero es **retirarlo**, no discutir; el caso se estudia después. En las demás listas se estudia sin
+retirada previa.
 
 ### 2.A Respuesta automática del buzón
 
-La activa el titular en Gmail, una sola vez (respuesta automática, sin fecha de fin). Es igual para todo mensaje: no hay
-IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cuatro días a cada remitente, y no a lo que va a
+La activa el titular en Gmail, una sola vez (respuesta automática, sin fecha de fin). Es igual para todo mensaje:
+no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cuatro días a cada remitente, y no a lo que va a
 «Spam». Es la respuesta fija a todo lo que no llega a reclamación formal: remite al formulario «Falso positivo».
 
 **Asunto:** «EgtKorin: respuesta automática / automatic reply»

@@ -461,12 +461,18 @@ class FalsePositiveRunbook(unittest.TestCase):
         self.assertIn("**Ningún aviso, ni ningún número de avisos, retira una entrada**", self.flat)
         self.assertIn("sale de ella en la **publicación siguiente** de las listas, por una línea de la regla 7",
                       self.flat)
-        self.assertIn("lo primero es **retirar** el dominio, no discutir", self.flat)
-        self.assertIn("Lo único que hace el titular** es abrir una sesión del proyecto cuando llega algo al buzón",
-                      self.flat)
+        # Prior removal only in the danger lists (owner, 2026-12-20: «Solo listas de peligro»).
+        self.assertIn("Ante una reclamación formal sobre un dominio de una lista de peligro (`phishing` o `malware`), "
+                      "lo primero es **retirarlo**, no discutir; el caso se estudia después. En las demás listas se "
+                      "estudia sin retirada previa.", self.flat)
+        self.assertNotIn("lo primero es **retirar** el dominio", self.flat)
+        self.assertIn("Ante el buzón, **lo único que hace el titular** es abrir una sesión del proyecto cuando llega "
+                      "algo.", self.flat)
         self.assertIn("`%s`" % fp_triage.LABEL_STILL, self.text)
         self.assertIn("no usa ninguna IA", self.flat)
         self.assertIn("Interaction limits", self.text)
+        for flood in ("`existing_users`", "409", "no puede abrir avisos, comentar, reaccionar ni editar"):
+            self.assertIn(flood, self.flat)
         self.assertIn("el dueño de una web peligrosa puede sacarla de las listas con una reclamación formal de verdad",
                       self.flat)
 
