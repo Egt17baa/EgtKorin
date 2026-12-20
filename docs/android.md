@@ -2027,11 +2027,14 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   aislado no tiene permisos, ni red, ni acceso a los datos de la app ni a la cuarentena: si un archivo lo hace caer o
   lo cuelga, solo muere ese proceso; el filtro, la vigilancia y la cuarentena siguen.
 - **El contrato** es la interfaz AIDL `IFileAnalyzer` (`app/src/main/aidl`, `buildFeatures.aidl = true`):
-  `protocolVersion()`, `analyzeFile(fd, budgetMs)` y `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)`. Solo recibe
-  descriptores de solo lectura abiertos por la app; nunca una ruta, un nombre, la lista `hashes` ni datos de la app.
-  `ANALYZER_PROTOCOL` (1) es el `PROTOCOL_VERSION` del motor (`KorinNativeHostTest` lo comprueba con la biblioteca
-  real). Lo que devuelve no es fiable: la app lo valida con `nativeParseAnalysis` («Respuesta del analizador» en
-  `docs/formats.md`).
+  `protocolVersion()`, `analyzeFile(fd, budgetMs)`, `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)` y, desde el
+  Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`. Solo recibe descriptores de solo lectura abiertos por la app; nunca
+  una ruta, un nombre, la lista `hashes` ni datos de la app. `ANALYZER_PROTOCOL` (2 desde la tarea 21) es la versión
+  de este contrato, la que da `protocolVersion()`; no es la del motor. El `"v"` de las respuestas de archivo y de app
+  es `ANALYZER_REPLY_VERSION` (1), igual al `PROTOCOL_VERSION` del motor (`KorinNativeHostTest` lo comprueba con la
+  biblioteca real); el formato de esas respuestas no cambió, ni `ANALYZER_VERSION`, así que no se vuelve a analizar
+  nada guardado. Lo que devuelve no es fiable: la app lo valida con `nativeParseAnalysis` («Respuesta del analizador»
+  en `docs/formats.md`), y la respuesta de `decodeQr` con `QrReplyParser`.
 - **El servicio** abre su contexto de análisis una vez, en la primera llamada (un hilo Binder, nunca el principal): el
   motor debe cargar, pasar la autocomprobación de SHA-256 y aceptar el asset `trackers.json` de la propia APK
   (`nativeScanOpen(json, null)`: la lista `hashes` nunca entra en el proceso aislado). Si algo de eso falla, el
@@ -2063,6 +2066,48 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   un analizador comprometido nunca recibe un descriptor con el que pueda escribir en un archivo del usuario.
   Cualquier cosa que lance la llamada Binder en su hilo, también un `Error`, es `Unavailable`: nada escapa del hilo
   `analyzer-call`, porque en Android eso mataría el proceso de la app y el filtro con él.
+- **QR de una imagen** (Plan 5c, tarea 21; `QrReader` en la app, `QrImageDecoder` en `:analyzer`): la app solo abre
+  la imagen (`content://` con autoridad, sin `usuario@` delante de ella, nunca un proveedor de la propia app; en los
+  hilos de `ProviderGate`, y la consulta al gestor de paquetes en `Dispatchers.IO`) y pasa el descriptor de solo
+  lectura a `decodeQr`; **nunca decodifica una imagen**, tampoco si el analizador no está disponible (`Unavailable`).
+  En el proceso aislado el decodificador corre en un hilo propio bajo el vigilante, con tres límites: la imagen se lee
+  entera hasta 32 MiB (más ⇒ `TOO_LARGE`), Android la decodifica en software reducida a 2 048 px por el lado mayor
+  antes de que ZXing la vea, y el texto de un código ocupa como mucho 4 096 bytes UTF-8 (más ⇒ `TOO_LARGE`). La
+  respuesta es un byte de estado: 0 texto (seguido del texto), 1 ningún código, 2 varios (seguido del número), 3 no se
+  pudo leer, 4 demasiado grande, 5 fuera de plazo; otra cosa, o una longitud que no cuadra, es «no se pudo leer».
+  Cómo se decide: ZXing (`MultiDetector` y luego el `Decoder` de QR de cada símbolo, `TRY_HARDER`) pasa dos veces, la
+  imagen y la imagen invertida (códigos claros sobre pantalla oscura), dentro del mismo presupuesto. Un símbolo
+  detectado que no se lee, que da un texto vacío o que es parte de un *structured append* ⇒ «no se pudo leer», aunque
+  haya al lado otro código legible: una lectura parcial nunca sale como un único texto limpio. Sin ningún texto
+  leído, patrones de localización vistos en cualquiera de las dos pasadas ⇒ «no se pudo leer»; «ningún código» solo
+  si ninguna pasada vio patrones. Con textos, los distintos de las dos pasadas: uno ⇒ texto, más ⇒ «varios» (nunca se
+  elige uno).
+  - **Lo que queda sin ver** (límite declarado, revisión de la tarea 21, I-1): junto a un código que sí se lee, un
+    segundo código cuyos patrones de localización ZXing no encuentra, o encuentra pero no consigue convertir en una
+    rejilla (el detector los descarta sin dejar rastro; por eso una pasada con patrones y sin símbolo no anula el
+    texto que leyó la otra), da el texto del primero. Micro QR y rMQR no se leen (ZXing no los tiene). Por eso la
+    pantalla del resultado (tarea 22) enseña el enlace decodificado, para que el usuario vea qué se ha comprobado.
+  - **En el cliente**: espera la cerradura de llamadas como mucho 5 s (`QR_QUEUE_WAIT_MS`); si sigue ocupada por un
+    análisis de archivo o de app ⇒ `Busy`, sin enlazar. Ningún resultado de un QR cuenta para la pausa de 10 minutos
+    ni la reinicia (C1: una imagen hostil leída tres veces no para el análisis de archivos), y durante la pausa es
+    `Unavailable` al momento. Al terminar, sea cual sea el resultado, desenlaza salvo que otra llamada espere la
+    cerradura (C2: `:analyzer` no queda vivo tras una lectura); tras una respuesta 5 desenlaza siempre, porque el hilo
+    del decodificador puede seguir ocupado y el archivo que espera debe recibir un proceso nuevo, no ese.
+  - **Un solo plazo desde el toque** (`QR_READ_BOUND_MS`, 40 s): `QrReader` lo fija al empezar y todo sale de él. La
+    apertura espera como mucho min(10 s, lo que queda) (`QR_OPEN_BUDGET_MS`); el presupuesto de la llamada es min(10 s,
+    lo que queda − 15 s de margen) (`QR_BUDGET_MS`, `ANALYZER_MARGIN_MS`); la cola, el enlace y la comprobación de
+    versión se pagan de él, cada uno esperando como mucho lo que queda, como en `analyzeAppFilesWithin`. Sin
+    presupuesto, antes de la cerradura o con ella ⇒ `TimedOut` sin llamar al decodificador. Así la espera más larga
+    del cliente (presupuesto más margen) acaba como tarde a los 40 s del toque.
+  - **El motor**: `decodeQr` no lo usa, pero el cliente comprueba `protocolVersion()` en cada enlace, y eso abre el
+    motor en el proceso aislado (`AnalyzerEndToEndTest` se apoya en ello). Si el motor falla, la lectura es
+    `Unavailable`, que es la dirección segura; el texto del QR necesita el motor de todos modos, en el proceso de la
+    app, para clasificarse (`check::classify_qr`).
+  - **Dependencia**: **ZXing core** 3.5.4 (`com.google.zxing:core`, Apache-2.0, sin dependencias transitivas; fijada
+    en 3.5.4, C4, y verificada en `verification-metadata.xml`). Decodifica imágenes solo en `:analyzer`
+    (`analyzer/QrImageDecoder.kt`); fuera de ahí solo la usa la captura con la cámara, en su propio proceso `:scan`
+    (`scan/zxing/`, a través de ZXing Android Embedded 4.3.0, con `core` fijada `strictly` en 3.5.4). Nunca en el
+    proceso principal de la app (`QrReaderTest` lo comprueba en el código fuente). Su línea está en `NOTICE`.
 - **El vigilante** (`AnalyzerWatchdog`, dentro del proceso aislado) [B1]: si una llamada dura `budgetMs + 15 s + 15 s`
   (30 s tras el presupuesto), el proceso se mata a sí mismo (`Process.killProcess(myPid())`). Siempre después de que el
   cliente desenlace: desenlazar es la primera muerte, y la que hay que comprobar en el emulador; el vigilante es la
