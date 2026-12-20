@@ -653,12 +653,15 @@ fn parse_kind(s: &str) -> Option<ListKind> {
     KINDS.into_iter().find(|k| kind_name(*k) == s)
 }
 
-/// What a source is used for: a published list kind, or `kind: "exclude"`
-/// (downloaded only to be subtracted from other sources, never published).
+/// What a source is used for: a published list kind, `kind: "exclude"` (downloaded only to be
+/// subtracted from other sources, never published) or `kind: "popularity"` (rule 5's list, plan 5c
+/// Task FP-2 Step 6: never read as a source nor published; its file reaches the build only through
+/// `--popularity`, and a hold on it fails the build, `popularity_unusable held`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Role {
     Publish(ListKind),
     Exclude,
+    Popularity,
 }
 
 /// Format of a source file.
@@ -677,6 +680,9 @@ enum SourceFormat {
     HashesText,
     /// `public_suffix_list.dat`, built into KPS1 (kind `psl` only).
     Psl,
+    /// A CrUX top list, `origin,rank` (kind `popularity` only; read by `--popularity`, never as a
+    /// source of a list).
+    CruxCsv,
 }
 
 impl SourceFormat {
@@ -726,7 +732,8 @@ impl SourceFormat {
             SourceFormat::Hashes
             | SourceFormat::HashesCsv
             | SourceFormat::HashesText
-            | SourceFormat::Psl => None,
+            | SourceFormat::Psl
+            | SourceFormat::CruxCsv => None,
         }
     }
 }
@@ -949,6 +956,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let kind_s = non_empty_str(obj, "kind", &what)?;
     let role = match kind_s {
         "exclude" => Role::Exclude,
+        "popularity" => Role::Popularity,
         k => Role::Publish(parse_kind(k).ok_or(format!("{what}: unknown kind {kind_s:?}"))?),
     };
     let format = match non_empty_str(obj, "format", &what)? {
@@ -961,6 +969,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         "hashes-csv" => SourceFormat::HashesCsv,
         "hashes-text" => SourceFormat::HashesText,
         "psl" => SourceFormat::Psl,
+        "crux-csv" => SourceFormat::CruxCsv,
         other => return Err(format!("{what}: unknown format {other:?}")),
     };
     if (role == Role::Publish(ListKind::Hashes)) != format.is_hashes() {
@@ -971,6 +980,11 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     if (role == Role::Publish(ListKind::Psl)) != (format == SourceFormat::Psl) {
         return Err(format!(
             "{what}: kind \"psl\" requires format \"psl\" and vice versa"
+        ));
+    }
+    if (role == Role::Popularity) != (format == SourceFormat::CruxCsv) {
+        return Err(format!(
+            "{what}: kind \"popularity\" requires format \"crux-csv\" and vice versa"
         ));
     }
     if role == Role::Exclude && format.list_format().is_none() {
@@ -1133,7 +1147,7 @@ fn parse_alarms(
 ) -> Result<(Option<GrowthAlarm>, Option<FpAlarm>), String> {
     let kind = match role {
         Role::Publish(k) => Some(k),
-        Role::Exclude => None,
+        Role::Exclude | Role::Popularity => None,
     };
     let growth = match obj.get("growth_alarm") {
         None => None,
@@ -1423,6 +1437,8 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
                     } else if o.format.is_domains() {
                         // Only hosts, domains and adblock are subtracted (`parse_exclusion`).
                         "echap-websites or suricata-et"
+                    } else if o.format == SourceFormat::CruxCsv {
+                        "popularity"
                     } else {
                         "psl"
                     };
@@ -1481,6 +1497,15 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
         > 1
     {
         return Err("only one source may have kind \"psl\"".into());
+    }
+    // Rule 5 reads one popularity list (`--popularity`).
+    if sources
+        .iter()
+        .filter(|s| s.role == Role::Popularity)
+        .count()
+        > 1
+    {
+        return Err("only one source may have kind \"popularity\"".into());
     }
     Ok(())
 }
@@ -1832,6 +1857,8 @@ fn collect_inputs(
                 acc.psl = Some(kps1);
                 (rules, 0)
             }
+            // Only kind `popularity` has this format (`parse_source`), and it is skipped above.
+            SourceFormat::CruxCsv => continue,
         };
         if valid == 0 {
             return Err(BuildError::Safety(format!(
@@ -3361,6 +3388,22 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     }
     let sources = parse_sources(&read_capped(&a.sources, LOCAL_MAX_BYTES)?)
         .map_err(|e| input(format!("{}: {e}", a.sources.display())))?;
+    // A hold on the popularity list's source fails the build (plan 5c Task FP-2 Step 6; second
+    // opinion §2.4.7, `fuentes-de-datos.md` §10.2 condition 7): rule 5 is never switched off, so
+    // a licence that cannot be checked, a changed one or a gone document stops every publication
+    // rather than leaving the list out. The message names neither the source nor the reason
+    // (counsel's T-HOLD, condition (a)).
+    if a.holds.keys().any(|id| {
+        sources
+            .sources
+            .iter()
+            .any(|s| &s.id == id && s.role == Role::Popularity)
+    }) {
+        return Err(popularity_unusable(
+            "held",
+            "the popularity list's source is held today and rule 5 is never left out",
+        ));
+    }
     // A hold names a published source of this file.
     for id in a.holds.keys() {
         if !sources
@@ -3790,7 +3833,8 @@ mod tests {
     }
 
     /// The committed seeds of the `build_sources` fuzz target parse, the caution kinds and the
-    /// `psl` format among them (plan 5c Task 11), and the formats of Task 12.
+    /// `psl` format among them (plan 5c Task 11), the formats of Task 12 and the popularity
+    /// source (Task FP-2 Step 6).
     #[test]
     fn fuzz_seeds_parse() {
         let dir = concat!(
@@ -3842,6 +3886,12 @@ mod tests {
                 "no seed with {kind:?}"
             );
         }
+        // And the popularity list's source (plan 5c Task FP-2 Step 6).
+        assert!(kinds.contains(&Role::Popularity), "no seed with popularity");
+        assert!(
+            formats.contains(&SourceFormat::CruxCsv),
+            "no seed with crux-csv"
+        );
     }
 
     /// The shared fixtures of sources.json (`fixtures/json/sources/`, decisions-7 §18.4): the build

@@ -1565,7 +1565,7 @@ fn real_data_files_are_accepted() {
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
-    // Every published source is attributed; the kind "exclude" ones never are.
+    // Every published source is attributed; the kind "exclude" and "popularity" ones never are.
     let names: Vec<&str> = m
         .lists
         .iter()
@@ -1575,7 +1575,7 @@ fn real_data_files_are_accepted() {
         let name = s["name"].as_str().unwrap();
         assert_eq!(
             names.contains(&name),
-            s["kind"] != "exclude",
+            s["kind"] != "exclude" && s["kind"] != "popularity",
             "{name} in manifest"
         );
     }
@@ -4298,6 +4298,142 @@ fn popularity_pending_build_is_never_published() {
     let res = f.run(&["--popularity-top", "1000000"]);
     assert_eq!(res.status.code(), Some(1), "{res:?}");
     assert!(stderr_of(&res).contains("missing --popularity "), "{res:?}");
+}
+
+impl BuildFixture {
+    /// Adds the popularity list's source (kind `popularity`, format `crux-csv`; plan 5c Task FP-2
+    /// Step 6) without any download: the build never reads it as a source.
+    fn popularity_source(&mut self, id: &str) -> &mut Self {
+        self.sources
+            .push(Self::source_json(id, "popularity", "crux-csv"));
+        self.edit(id, |s| s["license"] = "CC-BY-4.0".into())
+    }
+}
+
+/// Plan 5c Task FP-2 Step 6: the popularity list's source has a kind of its own that is never a
+/// list: never read as a source, built, attributed in the manifest nor counted in the report; its
+/// file reaches the build only through `--popularity`. Its kind and format go together, and there
+/// is one at most.
+#[test]
+fn popularity_source_is_never_a_published_kind() {
+    let mut f = BuildFixture::new("fp2-pop-kind");
+    f.source("p", "phishing", "domains", "popular.test\nestafa.test\n")
+        .popularity_source("crux-top-1m");
+    assert!(!f.dir.join("downloads").join("crux-top-1m").exists());
+    let out = assert_ok(&f.run_popular(&[("www.popular.test", 1000)], "2026-11", GEN_AT));
+    assert!(out.ends_with("publishable true\n"), "{out}");
+    assert!(!out.contains("crux-top-1m"), "{out}");
+    let m = f.manifest();
+    let ids: Vec<&str> = m.lists.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["phishing", "psl"]);
+    assert!(
+        m.lists
+            .iter()
+            .flat_map(|l| l.sources.iter())
+            .all(|s| s.name != "Source crux-top-1m"),
+        "{m:?}"
+    );
+    assert!(!f.domain_set("phishing").matches("popular.test"));
+    for entry in std::fs::read_dir(f.out()).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(
+            name == "manifest.json" || name.starts_with("phishing-") || name.starts_with("psl-"),
+            "{name}"
+        );
+    }
+    // Kind and format together; one popularity source at most; never a kind of the manifest.
+    for (edit, why) in [
+        (
+            serde_json::json!({"format": "domains"}),
+            "kind \"popularity\" requires format \"crux-csv\"",
+        ),
+        (
+            serde_json::json!({"kind": "ads"}),
+            "kind \"popularity\" requires format \"crux-csv\"",
+        ),
+    ] {
+        let mut g = BuildFixture::new("fp2-pop-kind-bad");
+        g.source("p", "phishing", "domains", "estafa.test\n")
+            .popularity_source("crux-top-1m")
+            .edit("crux-top-1m", |s| {
+                for (k, v) in edit.as_object().unwrap() {
+                    s[k] = v.clone();
+                }
+            });
+        let res = g.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{res:?}");
+        assert!(stderr_of(&res).contains(why), "{res:?}");
+    }
+    let mut g = BuildFixture::new("fp2-pop-kind-two");
+    g.source("p", "phishing", "domains", "estafa.test\n")
+        .popularity_source("crux-a")
+        .popularity_source("crux-b");
+    let res = g.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("only one source may have kind \"popularity\""),
+        "{res:?}"
+    );
+    let lists = [
+        list_json("ads", "ads", "ads-275a021bbfb6489e.kfl"),
+        list_json(
+            "popularity",
+            "popularity",
+            "popularity-275a021bbfb6489e.kfl",
+        ),
+    ]
+    .join(",");
+    let res = check_manifest(
+        "fp2-pop-kind",
+        &manifest_with(&timestamp(now_unix()), &lists),
+        &["--max-future-hours", "48"],
+    );
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+}
+
+/// Plan 5c Task FP-2 Step 6 (`fuentes-de-datos.md` §10.2, condition 7; second opinion §2.4.7):
+/// the licence watch holds the popularity source when its licence line cannot be checked for 14
+/// days, changed or is gone, and a hold on it fails the build with nothing written: rule 5 is
+/// never left out. The message names neither the source nor the reason (counsel's T-HOLD (a)).
+#[test]
+fn crux_licence_unverifiable_fails_closed() {
+    let mut f = BuildFixture::new("fp2-crux-held");
+    f.source("p", "phishing", "domains", "estafa.test\n")
+        .popularity_source("crux-top-1m");
+    for reason in ["unverified", "licence", "gone", "stale"] {
+        let hold = format!("crux-top-1m:{reason}");
+        for extra in [
+            vec!["--hold", hold.as_str()],
+            vec!["--hold", hold.as_str(), "--popularity-pending"],
+        ] {
+            let res = if extra.len() == 2 {
+                let canaries = f.dir.join("canarios.txt");
+                std::fs::write(&canaries, "canario.test\n").unwrap();
+                let mut args: Vec<String> = popularity_args(
+                    &f.dir,
+                    &crux(&[("canario.test", 1000)]),
+                    "2026-11",
+                    1,
+                    canaries.to_str().unwrap(),
+                )
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect();
+                args.extend(extra.iter().map(|a| (*a).to_owned()));
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                f.run(&refs)
+            } else {
+                f.run(&extra)
+            };
+            assert_eq!(res.status.code(), Some(2), "{reason}: {res:?}");
+            let err = stderr_of(&res);
+            assert!(err.contains("popularity_unusable held"), "{err}");
+            assert!(!err.contains("crux-top-1m"), "{err}");
+            assert!(no_hold_reason(&err), "{err}");
+            assert!(out_is_empty(&f), "{reason}");
+            assert!(String::from_utf8_lossy(&res.stdout).is_empty(), "{res:?}");
+        }
+    }
 }
 
 #[test]

@@ -118,6 +118,18 @@
         "approved": null,
         "by": "pending: counsel"
       }
+    ],
+    "crux-top-1m": [
+      {
+        "url": "https://developer.chrome.com/docs/crux/methodology",
+        "extract": {
+          "start": "CrUX datasets by Google are licensed under",
+          "end": "</p>"
+        },
+        "sha256": "6f638df12cb7e78cbdb2bf2c99b4a1e3ed189848dce5b15819e8a4cb52183fa0",
+        "approved": null,
+        "by": "pending: counsel"
+      }
     ]
   }
 }

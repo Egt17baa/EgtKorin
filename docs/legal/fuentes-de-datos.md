@@ -103,7 +103,9 @@ Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los d
 2026-12-11 y de las decisiones del titular y del director del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
 Ninguna tiene aún entrada en `data/sources.json`: la añade la tarea del Plan 5c que la activa, con su fila del §5, y
 solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`, `suricata-et`, `hashes-text`,
-`echap-websites`; `shorteners`, `hosting`, `psl`) los define el Plan 5c en `docs/formats.md`.
+`echap-websites`, `crux-csv`; `shorteners`, `hosting`, `psl`, `popularity`) los define el Plan 5c en `docs/formats.md`.
+`crux-top-1m` (tarea FP-2 del Plan 5c, paso 6) es la lista de popularidad de la regla 5: su tipo propio, `popularity`,
+nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 
 | `id` | Nombre (manifiesto) | `kind` | URL de descarga exacta | Formato | Licencia (SPDX) | Acceso | Veredicto |
 |---|---|---|---|---|---|---|---|
@@ -141,6 +143,7 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 | [`shadowwhisperer-free`](#shadowwhisperer-free) | ShadowWhisperer BlockLists (Free) | hosting | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free` | domains | Unlicense | libre, sin registro | **admitida con condiciones** (solo «Precaución», solo subdominios) |
 | [`peterdavehello-shorteners`](#peterdavehello-shorteners) | PeterDaveHello url-shorteners | shorteners | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` | domains | CC-BY-SA-4.0 | libre, sin registro | **admitida con condiciones** (solo «Precaución») |
 | [`publicsuffix-list`](#publicsuffix-list) | Public Suffix List (Mozilla Foundation) | psl | `https://publicsuffix.org/list/public_suffix_list.dat` | psl | MPL-2.0 | libre, sin registro | **admitida con condiciones** (fichero separado) |
+| [`crux-top-1m`](#crux-top-1m) | Chrome UX Report (CrUX) top 1M origins (Google) | popularity | `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/` (el `AAAAMM.csv.gz` más reciente) | crux-csv | CC-BY-4.0 | libre, sin registro | **admitida con condiciones** (2026-12-20; solo regla 5, nunca publicada; §10.2) |
 | [`et-open-phishing`](#et-open-phishing) | Emerging Threats Open (phishing rules, ET-authored subset) | phishing | `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules` | suricata-et | BSD-3-Clause | libre, sin registro | **admitida con condiciones** (subconjunto; espera su medición, §1.5) |
 | [`ublock-badware`](#ublock-badware) | uBlock Origin uAssets (Badware risks) | malware | `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`echap-stalkerware-websites`](#echap-stalkerware-websites) | Echap stalkerware-indicators (websites) | — | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml` (solo `websites`) | echap-websites | CC-BY-4.0 | libre, sin registro | **no activable** en la V1 (§10.3); sin entrada |
@@ -660,6 +663,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 | `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
 | `echap-stalkerware-hashes` | hashes | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` |
 | `publicsuffix-list` | psl | psl | null | null | MPL-2.0 | `https://publicsuffix.org/list/public_suffix_list.dat` |
+| `crux-top-1m` | popularity | crux-csv | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/` |
 
 *[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
 y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). La tarea FP-R del Plan 5c quitó sus filas de esta tabla
@@ -1736,6 +1740,50 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   literal del dictamen: «Public Suffix List, Mozilla Foundation and contributors, MPL-2.0, https://publicsuffix.org/»,
   con el texto de la MPL en `LICENSES/MPL-2.0.txt`.
 - **Veredicto:** **admitida con condiciones**.
+
+### crux-top-1m
+
+- **Qué es y por qué:** la lista de popularidad de la regla 5 del control de falsos positivos (§10.2: elección,
+  condiciones 1 a 9 y coste aceptado; aquí no se copian). Aprobada por el titular el 2026-12-20 (respuesta «Sí» a
+  la pregunta Q1). No es una lista de bloqueo ni entra en ninguna: solo quita de las listas de peligro los nombres
+  populares.
+- **Fuentes primarias (2026-12-20):** la página de metodología de Google,
+  `https://developer.chrome.com/docs/crux/methodology`, sección «License»: «CrUX datasets by Google are licensed
+  under a Creative Commons Attribution 4.0 International License» (enmienda 70, M-7; si otra página describe otra
+  licencia, manda esta, §10.2). El volcado mensual `https://github.com/zakird/crux-top-lists`, carpeta
+  `data/global/`: un `AAAAMM.csv.gz` por mes y `current.csv.gz`, sin fecha; cabecera `origin,rank` y una fila por
+  origen con su tramo (1 000, 5 000, 10 000, 50 000, 100 000, 500 000, 1 000 000). El volcado no lleva fichero de
+  licencia propio (§10.2).
+- **Entrada de `data/sources.json`:** `kind: "popularity"`, un tipo propio que nunca se compila, nunca se publica y
+  nunca va al manifiesto (no `kind: "exclude"`, que resta una fuente de otra; así lo pide la tarea FP-2 del Plan 5c,
+  paso 6, y así se lee la última frase del §10.2); `format: "crux-csv"`; `url`: la carpeta
+  `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/`; `archive: null` (el `.gz` lo
+  descomprime la descarga); `max_bytes`: 128 MiB, comprimido y descomprimido; `attribution_url`: la página de
+  metodología.
+- **Descarga (condición 1):** `scripts/fetch_sources.py`, en Actions y sin clave (el *token* de la ejecución solo
+  para listar la carpeta en la API de GitHub): lista `data/global/`, toma el `AAAAMM.csv.gz` más reciente (el mes
+  sale del nombre, nunca de la fecha de descarga; decisión (i) del Plan 5c), lo descomprime y lo deja en la carpeta
+  temporal de descargas de la ejecución. `korin lists build --popularity` anota su SHA-256 y su mes en el informe y
+  falla cerrada en los casos de las condiciones 4 y 5 y con un mes posterior al mes en curso (`docs/formats.md`,
+  «Popularidad»).
+- **Nunca en el repositorio, en un artefacto ni en una publicación (condición 2):** el fichero vive solo en la
+  carpeta temporal de la ejecución, fuera de las carpetas que se suben; tampoco va a la caché de Actions. Lo que la
+  ejecución imprime son totales (filas, mes, SHA-256), nunca una fila.
+- **Canarios (condición 5):** `scripts/testdata/popularidad-canarios.txt`, elegidos entre los nombres que la
+  medición FP-0b encontró en CrUX de 2026-11 (de «nunca bloquear» y de la muestra de marcas; nunca servidores de
+  API), con su porqué en la cabecera.
+- **Vigilancia de la licencia (condición 7):** huella de la sección «License» de la página de metodología en
+  `docs/legal/huellas-de-licencias.json` (tarea 18), pendiente de la aprobación del abogado como las demás. Si la
+  línea cambia, la página desaparece o no puede comprobarse en 14 días, la retención de esta fuente **hace fallar la
+  compilación** (`popularity_unusable held`): la regla 5 nunca se desactiva y no se publica nada; los móviles
+  conservan las listas anteriores.
+- **Licencia:** `CC-BY-4.0`, la declarada por Google (arriba); también licencia el derecho *sui generis* (§10.2).
+- **Atribución (condición 6):** en `NOTICE` (sección «Data sources approved for Plan 5c») y en el informe de cada
+  compilación (`popularity-attribution`), con el texto literal del §10.2, condición 6; `NOTICE` cita además la
+  declaración de Google.
+- **Retirada:** la general de esta sección; si la licencia de Google deja de ser CC BY 4.0, la compilación falla
+  (arriba) hasta un dictamen.
+- **Veredicto:** **admitida con condiciones** (2026-12-20), solo como lista de popularidad de la regla 5.
 
 ### et-open-phishing
 

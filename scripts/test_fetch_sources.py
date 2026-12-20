@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -329,7 +330,7 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 11)
+        self.assertEqual(len(sources), 12)
         by_id = {s.id: s for s in sources}
         # Plan 5c FP-1: the PSL of the false-positive control, from publicsuffix.org only.
         self.assertEqual(by_id["publicsuffix-list"].url, fs.PSL_URL)
@@ -338,6 +339,13 @@ class LoadSources(Base):
         talos = by_id["talos-iocs"]
         self.assertEqual((talos.archive, talos.members), ("zip", "*.txt"))
         self.assertIn("echap-stalkerware-hashes", by_id)  # Plan 5b Task 7c: hashes-csv with column SHA256
+        # Plan 5c FP-2 Step 6: rule 5's list, fetched by month from its GitHub directory.
+        crux = by_id["crux-top-1m"]
+        self.assertTrue(crux.popularity)
+        self.assertEqual(crux.url, "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/")
+        self.assertEqual(fs._listing_api(crux.url),
+                         "https://api.github.com/repos/zakird/crux-top-lists/contents/data/global?ref=main")
+        self.assertEqual([s.id for s in sources if s.popularity], ["crux-top-1m"])
         # Plan 5c FP-R: the Echap domains and norwegianlist (subtracted only from durablenapkin-scam) are gone.
         self.assertNotIn("echap-stalkerware-domains", by_id)
         self.assertNotIn("norwegianlist", by_id)
@@ -845,6 +853,124 @@ class AppNames(Base):
         code, out, err, d = self.run_echap(404, b"", holds_out=False)
         self.assertEqual(code, 1)
         self.assertFalse(d.exists() and any(d.iterdir()))
+
+
+CRUX_DIR = "https://raw.githubusercontent.com/o/top/main/data/global/"
+BUILD_OPENER = fs.build_opener
+
+
+def crux_listing(*names, kind="file"):
+    return json.dumps([{"name": n, "type": kind, "path": "data/global/" + n} for n in names]).encode()
+
+
+def gz(data):
+    import gzip
+    return gzip.compress(data)
+
+
+class Popularity(Base):
+    """Plan 5c Task FP-2 Step 6 (fuentes-de-datos.md §10.2, conditions 1 and 2; decision (i)): the popularity
+    source's newest AAAAMM.csv.gz, written decompressed as <id>-<AAAAMM>.csv, never anywhere else."""
+
+    def opener(self):
+        """api.github.com and raw.githubusercontent.com, served by the local server (paths kept)."""
+        real, base = BUILD_OPENER(allow_insecure_localhost=True), self.base
+        seen = self.seen = []
+
+        class Local:
+            def open(self, req, timeout=None):
+                url = req.full_url if isinstance(req, urllib.request.Request) else req
+                seen.append((url, dict(req.header_items()) if isinstance(req, urllib.request.Request) else {}))
+                for host in ("https://api.github.com", "https://raw.githubusercontent.com"):
+                    if url.startswith(host):
+                        url = base + url[len(host):]
+                if isinstance(req, urllib.request.Request):
+                    return real.open(urllib.request.Request(url, headers=dict(req.header_items())), timeout=timeout)
+                return real.open(url, timeout=timeout)
+        return Local()
+
+    def entry(self, **kw):
+        d = {"id": "crux", "kind": "popularity", "format": "crux-csv", "url": CRUX_DIR, "archive": None,
+             "auth": None, "max_bytes": 4096, "name": "Popularity", "license": "CC-BY-4.0",
+             "legal": "docs/legal/fuentes-de-datos.md#crux"}
+        d.update(kw)
+        return d
+
+    def serve(self, names, files):
+        self.route("/repos/o/top/contents/data/global", crux_listing(*names))
+        for name, body in files.items():
+            self.route("/o/top/main/data/global/" + name, body)
+
+    def run_popularity(self, sources, token=None):
+        env = self.tmpdir / "github.env"
+        with mock.patch.object(fs, "build_opener", lambda insecure=False: self.opener()), \
+                mock.patch.dict(os.environ, {"GITHUB_TOKEN": token} if token else {}):
+            code, o, e, out = self.run_main(sources, extra=["--allow-insecure-localhost", "--popularity-env", str(env)])
+        return code, o, e, out, env.read_text() if env.exists() else None
+
+    def test_newest_month_is_downloaded_and_written_decompressed(self):
+        csv = b"origin,rank\nhttps://www.ejemplo.test,1000\n"
+        self.serve(["202609.csv.gz", "202611.csv.gz", "202610.csv.gz", "current.csv.gz", "README.md"],
+                   {"202611.csv.gz": gz(csv)})
+        code, o, e, out, env = self.run_popularity([self.entry()], token=SECRET)
+        self.assertEqual(code, 0, e)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["crux-202611.csv"])
+        self.assertEqual((out / "crux-202611.csv").read_bytes(), csv)
+        self.assertEqual(env, "POPULARITY=%s\nPOPULARITY_MONTH=2026-11\n" % (out / "crux-202611.csv").resolve())
+        self.assertIn("crux ok bytes=%d month=2026-11" % len(csv), o)
+        # Totals only: no row of the file, no URL, no token.
+        for word in ("ejemplo", "https://", SECRET):
+            self.assertNotIn(word, o + e)
+        # The token goes only to the listing on api.github.com, never to the download.
+        auth = [(u, h.get("Authorization")) for u, h in self.seen]
+        self.assertEqual(auth[0], ("https://api.github.com/repos/o/top/contents/data/global?ref=main",
+                                   "Bearer " + SECRET))
+        self.assertEqual(auth[1], (CRUX_DIR + "202611.csv.gz", None))
+
+    def test_listing_without_a_month_file_fails_closed(self):
+        for names in ([], ["current.csv.gz"], ["2026-11.csv.gz", "202613.csv.gz", "20261.csv.gz", "202611.csv"]):
+            self.serve(names, {})
+            code, o, e, out, env = self.run_popularity([self.entry()])
+            self.assertEqual(code, 1, names)
+            self.assertIn("no AAAAMM.csv.gz", e)
+            self.assertFalse(out.exists() and any(out.iterdir()))
+            self.assertIsNone(env)
+        # A directory entry named like a month file is not a file.
+        self.route("/repos/o/top/contents/data/global", crux_listing("202611.csv.gz", kind="dir"))
+        self.assertEqual(self.run_popularity([self.entry()])[0], 1)
+        self.route("/repos/o/top/contents/data/global", b"{}")
+        self.assertEqual(self.run_popularity([self.entry()])[0], 1)
+
+    def test_bad_or_large_gzip_fails_closed(self):
+        for body in (b"origin,rank\n", gz(b"x" * 5000), gz(b"origin,rank\n")[:-6]):
+            self.serve(["202611.csv.gz"], {"202611.csv.gz": body})
+            code, o, e, out, env = self.run_popularity([self.entry()])
+            self.assertEqual(code, 1, body[:8])
+            self.assertFalse(out.exists() and any(out.iterdir()))
+            self.assertIsNone(env)
+
+    def test_popularity_source_shape(self):
+        load = lambda *e: fs.load_sources(self.write_sources(list(e)))  # noqa: E731
+        self.assertEqual([s.popularity for s in load(self.entry())], [True])
+        for bad in (self.entry(format="domains"), self.entry(kind="ads"),
+                    self.entry(url="https://raw.githubusercontent.com/o/top/main/data/global/202611.csv.gz"),
+                    self.entry(url="https://github.com/o/top/tree/main/data/global/"),
+                    self.entry(url="https://raw.githubusercontent.com/o/top/main/"),
+                    self.entry(archive="zip", members="*")):
+            with self.assertRaises(fs.FetchError, msg=bad):
+                load(bad)
+        with self.assertRaises(fs.FetchError):
+            load(self.entry(), self.entry(id="crux-2", url=CRUX_DIR + "otro/"))
+
+    def test_popularity_file_is_never_an_artifact_or_asset(self):
+        # The file is written in --out of the fetch (the downloads, outside every uploaded folder; the workflow
+        # tests check the folders), only as <id>-<AAAAMM>.csv, and is removed with every other file on a failure.
+        self.serve(["202611.csv.gz"], {"202611.csv.gz": gz(b"origin,rank\n")})
+        self.route("/a", b"", status=404)
+        code, o, e, out, env = self.run_popularity([self.entry(), src(self.base)])
+        self.assertEqual(code, 1)
+        self.assertFalse(out.exists() and any(out.iterdir()))
+        self.assertIsNone(env)
 
 
 if __name__ == "__main__":

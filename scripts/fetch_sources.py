@@ -22,12 +22,22 @@ downloaded or read, or that names no app, holds the source ("exclude_unreadable"
 
 With --holds-out every hold of this run is written there, one "<id>:<reason>" per line (the workflow passes each
 to `korin lists build --hold`), and the run goes on; without it a held source makes this run exit 1.
+
+The source of kind "popularity" (format "crux-csv"; plan 5c Task FP-2 Step 6, fuentes-de-datos.md §10.2) is rule 5's
+list, never a list of its own: its url is a GitHub directory (https://raw.githubusercontent.com/<owner>/<repo>/<ref>/
+<dir>/), whose listing (the contents API, with GITHUB_TOKEN when set) gives the newest AAAAMM.csv.gz (decision (i):
+the data month comes from the file name, never from the download date; current.csv.gz has none). The file is
+downloaded (at most max_bytes), decompressed (at most max_bytes) and written as <out>/<id>-<AAAAMM>.csv; with
+--popularity-env the lines POPULARITY=<path> and POPULARITY_MONTH=<AAAA-MM> are appended there (the workflow passes
+$GITHUB_ENV). `korin lists build --popularity` checks its month, age, size and canaries and fails closed. The file
+never leaves the run: --out is outside every uploaded folder, and nothing here prints a row of it.
 """
 import datetime
 import email.utils
 import json
 import argparse
 import fnmatch
+import gzip
 import hashlib
 import http.client
 import os
@@ -78,7 +88,13 @@ DANGER_KINDS = {"phishing", "malware"}
 # The longest max_entry_age_days of a suricata-et source: the shortest 18 months (formats.rs ET_MAX_ENTRY_AGE_DAYS).
 ET_MAX_ENTRY_AGE_DAYS = 546
 FORMATS = {"hosts", "domains", "adblock", "echap-websites", "suricata-et", "hashes", "hashes-csv", "hashes-text",
-           "psl"}
+           "psl", "crux-csv"}
+# Rule 5's list (plan 5c Task FP-2 Step 6): kind "popularity" <-> format "crux-csv", one source at most, never
+# published. Its url is a GitHub directory; the month files of a CrUX dump are AAAAMM.csv.gz.
+POPULARITY_KIND = "popularity"
+POPULARITY_FORMAT = "crux-csv"
+CRUX_MONTH_FILE = re.compile(r"^(\d{4})(0[1-9]|1[0-2])\.csv\.gz$")
+LISTING_MAX_BYTES = 1 << 20
 GROUP_C_KINDS = {"ads", "trackers", "shorteners"}
 GROUP_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 # The names file of an exclude_apps source (watchware.yaml) is read up to this size.
@@ -105,6 +121,7 @@ class Source:
     members: object
     max_bytes: int
     names_from: object = None
+    popularity: bool = False
 
 
 def url_allowed(url, allow_insecure_localhost):
@@ -321,6 +338,11 @@ def load_sources(path, allow_insecure_localhost=False):
             raise FetchError("source %s: url must be https" % sid)
         if raw["kind"] == "psl" and url != PSL_URL:
             raise FetchError("source %s: a psl source is downloaded only from publicsuffix.org" % sid)
+        if (raw["kind"] == POPULARITY_KIND) != (raw["format"] == POPULARITY_FORMAT):
+            raise FetchError('source %s: kind "popularity" requires format "crux-csv" and vice versa' % sid)
+        if raw["kind"] == POPULARITY_KIND and (raw["archive"] is not None or _listing_api(url) is None):
+            raise FetchError("source %s: a popularity source is a GitHub directory "
+                             "(raw.githubusercontent.com/<owner>/<repo>/<ref>/<dir>/) with archive null" % sid)
         if "attribution_url" in raw and not (isinstance(raw["attribution_url"], str)
                                              and url_allowed(raw["attribution_url"], False)):
             raise FetchError("source %s: attribution_url must be an https url" % sid)
@@ -357,7 +379,7 @@ def load_sources(path, allow_insecure_localhost=False):
         copies.append((sid, raw.get("copies", [])))
         raws.append(raw)
         names_from = raw["exclude_apps"]["names_from"] if "exclude_apps" in raw else None
-        out.append(Source(sid, url, raw["archive"], members, mb, names_from))
+        out.append(Source(sid, url, raw["archive"], members, mb, names_from, raw["kind"] == POPULARITY_KIND))
     # Every excluded id is another source of this file (downloaded too, so the
     # build can subtract it).
     for sid, exclude in excludes:
@@ -376,6 +398,8 @@ def load_sources(path, allow_insecure_localhost=False):
                                  % (groups[g["group"]][0], r["id"], g["group"]))
     if sum(1 for r in raws if r["kind"] == "psl") > 1:
         raise FetchError("only one source may have kind psl")
+    if sum(1 for r in raws if r["kind"] == POPULARITY_KIND) > 1:
+        raise FetchError("only one source may have kind popularity")
     return out
 
 
@@ -401,6 +425,93 @@ def _commits_api(url):
         return "%s/repos/%s/%s/commits?sha=%s&path=%s&limit=1" % (
             CODEBERG_API, q(segs[0]), q(segs[1]), q(segs[4], safe=""), q("/".join(segs[5:])))
     return None
+
+
+def _listing_api(url):
+    """The contents API URL that lists the GitHub directory `url` names (https://raw.githubusercontent.com/<owner>/
+    <repo>/<ref>/<dir>/, ending in a slash), or None for any other URL."""
+    parts = urllib.parse.urlsplit(url)
+    segs = [urllib.parse.unquote(p) for p in parts.path.split("/") if p]
+    if (parts.scheme != "https" or parts.hostname != "raw.githubusercontent.com" or parts.port is not None
+            or parts.query or parts.fragment or not parts.path.endswith("/") or len(segs) < 4
+            or any(s in (".", "..") for s in segs)):
+        return None
+    q = urllib.parse.quote
+    return "%s/repos/%s/%s/contents/%s?ref=%s" % (GITHUB_API, q(segs[0], safe=""), q(segs[1], safe=""),
+                                                  q("/".join(segs[3:])), q(segs[2], safe=""))
+
+
+def newest_crux_month(listing):
+    """The newest AAAAMM.csv.gz file name of a contents API listing (bytes), with its month as AAAA-MM. FetchError
+    when the listing is not a JSON array of entries or names no such file (a dump that changed its layout is never
+    guessed at)."""
+    try:
+        doc = json.loads(listing)
+    except ValueError:
+        raise FetchError("the popularity directory listing is not JSON")
+    if not isinstance(doc, list):
+        raise FetchError("the popularity directory listing is not an array")
+    names = sorted(e["name"] for e in doc if isinstance(e, dict) and e.get("type") == "file"
+                   and isinstance(e.get("name"), str) and CRUX_MONTH_FILE.match(e["name"]))
+    if not names:
+        raise FetchError("the popularity directory lists no AAAAMM.csv.gz file")
+    m = CRUX_MONTH_FILE.match(names[-1])
+    return names[-1], "%s-%s" % (m.group(1), m.group(2))
+
+
+def _gunzip(src, dest, max_bytes):
+    """Decompresses the gzip file `src` into `dest`, at most `max_bytes`. FetchError when it is not gzip, is
+    truncated or is larger."""
+    total = 0
+    try:
+        with gzip.open(src, "rb") as g, open(dest, "wb") as f:
+            while True:
+                chunk = g.read(CHUNK)
+                if not chunk:
+                    return
+                total += len(chunk)
+                if total > max_bytes:
+                    raise FetchError("decompressed size exceeds max_bytes")
+                f.write(chunk)
+    except (OSError, EOFError, zlib.error):
+        raise FetchError("not a valid gzip file")
+
+
+def fetch_popularity(source, out_dir, opener, token=None, sleep=time.sleep, deadline=DEADLINE, clock=time.monotonic):
+    """Downloads the newest month of the popularity source (its directory's listing, then AAAAMM.csv.gz) and writes
+    it decompressed as <out_dir>/<id>-<AAAAMM>.csv. Returns (path, "AAAA-MM"). Raises FetchError. The GitHub token,
+    when given, goes only to the listing on api.github.com."""
+    out_dir = Path(out_dir)
+    deadline_at = clock() + deadline
+    listing_url = _listing_api(source.url)
+    if listing_url is None:
+        raise FetchError("not a GitHub directory")
+    headers = {"Accept": "application/vnd.github+json"}
+    if token and urllib.parse.urlsplit(listing_url).hostname == "api.github.com":
+        headers["Authorization"] = "Bearer " + token
+    paths = []
+    try:
+        fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
+        os.close(fd)
+        paths.append(Path(raw))
+        _download(Source(source.id, listing_url, None, None, LISTING_MAX_BYTES), opener, paths[-1], sleep,
+                  deadline_at, clock, headers)
+        name, month = newest_crux_month(paths[-1].read_bytes())
+        fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
+        os.close(fd)
+        paths.append(Path(raw))
+        _download(Source(source.id, source.url + name, None, None, source.max_bytes), opener, paths[-1], sleep,
+                  deadline_at, clock)
+        fd, raw = tempfile.mkstemp(prefix=".%s." % source.id, suffix=".part", dir=out_dir)
+        os.close(fd)
+        paths.append(Path(raw))
+        _gunzip(paths[-2], paths[-1], source.max_bytes)
+        final = out_dir / ("%s-%s.csv" % (source.id, month.replace("-", "")))
+        os.replace(paths[-1], final)
+        return final, month
+    finally:
+        for p in paths:
+            p.unlink(missing_ok=True)
 
 
 def _commit_date(body):
@@ -554,11 +665,13 @@ def build_opener(allow_insecure_localhost=False):
     return opener
 
 
-def _download(source, opener, dest, sleep, deadline_at, clock):
-    """Stream the body to dest, at most max_bytes. Retry network errors and 5xx."""
+def _download(source, opener, dest, sleep, deadline_at, clock, headers=None):
+    """Stream the body to dest, at most max_bytes. Retry network errors and 5xx. `headers` (the popularity
+    listing's) go with the request; never printed."""
     for attempt in range(ATTEMPTS):
         try:
-            with opener.open(source.url, timeout=TIMEOUT) as resp, open(dest, "wb") as f:
+            req = urllib.request.Request(source.url, headers=headers) if headers else source.url
+            with opener.open(req, timeout=TIMEOUT) as resp, open(dest, "wb") as f:
                 total = 0
                 while True:
                     if clock() > deadline_at:
@@ -667,6 +780,8 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
     ap.add_argument("--previous-counts", help="the previous release's source-counts.json (fallback dates)")
     ap.add_argument("--holds-out", help="write every hold of this run here, one <id>:<reason> per line (Plan 5c "
                                         "FP-3), and go on; without it a held source fails the run")
+    ap.add_argument("--popularity-env", help="append POPULARITY=<path> and POPULARITY_MONTH=<AAAA-MM> of the popularity "
+                                             "source here (Plan 5c FP-2 Step 6; the workflow passes $GITHUB_ENV)")
     args = ap.parse_args(argv)
     out = Path(args.out)
     try:
@@ -690,8 +805,15 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
         try:
             out.mkdir(parents=True, exist_ok=True)
             opener = build_opener(args.allow_insecure_localhost)
+            popularity_env = []
             for s in sources:
                 current = s.id
+                if s.popularity:
+                    p, month = fetch_popularity(s, out, opener, os.environ.get("GITHUB_TOKEN"), sleep=sleep,
+                                                deadline=deadline)
+                    print("%s ok bytes=%d month=%s" % (s.id, p.stat().st_size, month))
+                    popularity_env = ["POPULARITY=%s\n" % p.resolve(), "POPULARITY_MONTH=%s\n" % month]
+                    continue
                 p = fetch(s, out, opener, sleep=sleep, deadline=deadline)
                 print("%s ok bytes=%d" % (s.id, p.stat().st_size))
             held = {}
@@ -716,6 +838,10 @@ def main(argv=None, sleep=time.sleep, deadline=DEADLINE):
                     print("%s upstream_changed_at=%s" % (sid, day if day == "no_date" else day.isoformat()))
                 for sid, reason in dated.items():
                     held.setdefault(sid, reason)
+            if args.popularity_env and popularity_env:
+                current = "popularity env"
+                with open(args.popularity_env, "a", encoding="utf-8") as f:
+                    f.write("".join(popularity_env))
             if args.holds_out:
                 current = "holds"
                 Path(args.holds_out).write_text("".join("%s:%s\n" % kv for kv in sorted(held.items())),

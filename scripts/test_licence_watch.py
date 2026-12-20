@@ -146,6 +146,36 @@ class Fixed(unittest.TestCase):
         with self.assertRaises(lw.WatchError):
             lw.check(ids + ["new-source"], prints, lambda url: b"", TODAY, {})
 
+    def test_crux_licence_unverifiable_fails_closed(self):
+        # Plan 5c Task FP-2 Step 6 (fuentes-de-datos.md §10.2, condition 7; second opinion §2.4.7): the licence line
+        # of Google's methodology page is watched like every source. Unreachable for more than 14 days (or with no
+        # state), changed or gone, the popularity source is held; korin refuses a hold on it
+        # (`popularity_unusable held`; cli.rs crux_licence_unverifiable_fails_closed), so the build fails and nothing
+        # is published: rule 5 is never left out.
+        prints = lw.load_prints((ROOT / "docs" / "legal" / "huellas-de-licencias.json").read_bytes())
+        rows = prints["crux-top-1m"]
+        self.assertEqual([(r["url"], r["extract"], r["approved"], r["by"]) for r in rows],
+                         [("https://developer.chrome.com/docs/crux/methodology",
+                           {"start": "CrUX datasets by Google are licensed under", "end": "</p>"}, None, lw.PENDING_BY)])
+        page = (b'<h2 id="license">License</h2>\n\n<p>CrUX datasets by Google are licensed under a <a href="https://'
+                b'creativecommons.org/licenses/by/4.0/">Creative Commons Attribution 4.0 International License</a>.</p>'
+                b'\n<p>Except as otherwise noted</p>')
+        self.assertEqual(lw.fingerprint(page, rows[0]["extract"]), rows[0]["sha256"])
+
+        def unreachable(url):
+            raise lw.Unreachable()
+        sub = {"crux-top-1m": rows}
+        day = datetime.timedelta(days=1)
+        for state, held in (({"crux-top-1m": TODAY - 14 * day}, {}),
+                            ({"crux-top-1m": TODAY - 15 * day}, {"crux-top-1m": lw.REASON_UNVERIFIED}),
+                            ({}, {"crux-top-1m": lw.REASON_UNVERIFIED}), (None, {"crux-top-1m": lw.REASON_UNVERIFIED})):
+            self.assertEqual(lw.check(["crux-top-1m"], sub, unreachable, TODAY, state).held, held, state)
+        self.assertEqual(lw.check(["crux-top-1m"], sub, lambda url: page.replace(b"4.0 International", b"4.0 NC"),
+                                  TODAY, {}).held, {"crux-top-1m": lw.REASON_CHANGED})
+        self.assertEqual(lw.merge_holds("", {"crux-top-1m": "unverified"}), "crux-top-1m:unverified\n")
+        build = (ROOT / "core" / "crates" / "korin-cli" / "src" / "build.rs").read_text(encoding="utf-8")
+        self.assertRegex(build, r'(?s)s\.role == Role::Popularity\)\s*\}\) \{\s*return Err\(popularity_unusable\(\s*"held"')
+
     def test_prints_file_is_strict(self):
         good = {"url": "https://x.test/L", "extract": "whole", "sha256": "0" * 64, "approved": None,
                 "by": lw.PENDING_BY}

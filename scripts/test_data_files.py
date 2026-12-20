@@ -28,7 +28,11 @@ HASH_FORMATS = {"hashes", "hashes-csv", "hashes-text"}
 # suricata-et (Plan 5c Task 12) are domain formats that are never subtracted.
 SUBTRACTED_FORMATS = {"hosts", "domains", "adblock"}
 DOMAIN_FORMATS = SUBTRACTED_FORMATS | {"echap-websites", "suricata-et"}
-FORMATS = DOMAIN_FORMATS | HASH_FORMATS | {"psl"}
+FORMATS = DOMAIN_FORMATS | HASH_FORMATS | {"psl", "crux-csv"}
+# Rule 5's list (Plan 5c Task FP-2 Step 6; fuentes-de-datos.md §10.2): kind "popularity" <-> format "crux-csv", one
+# source at most, never a list kind (never built, published, attributed in a manifest nor sent to a phone).
+POPULARITY_KIND = "popularity"
+POPULARITY_SOURCES = {"crux-top-1m"}
 APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
@@ -39,6 +43,8 @@ APPROVED = {
     "echap-stalkerware-hashes",
     # Plan 5c Task FP-1 (from Task 15): the PSL of the false-positive control and of the checker.
     "publicsuffix-list",
+    # Plan 5c Task FP-2 Step 6 (second opinion of 2026-12-20 §2.4; owner's Q1 «Sí»): rule 5's popularity list.
+    "crux-top-1m",
 }
 # Sources out of V1 (decisions-7 §66.2, §80.2.3; Plan 5c Task FP-R): no entry in data/sources.json, no attribution
 # in NOTICE or README.md. Task 15 adds the three adguard-*-firstparty ids.
@@ -130,10 +136,12 @@ def sources_shape_error(sources):
     formats = {o.get("id"): o.get("format") for o in sources}
     for s in sources:
         sid, kind, fmt = s.get("id"), s.get("kind"), s.get("format")
-        if kind not in KINDS | {"exclude"} or fmt not in FORMATS:
+        if kind not in KINDS | {"exclude", POPULARITY_KIND} or fmt not in FORMATS:
             return "source %s: unknown kind or format" % sid
         if (kind == "psl") != (fmt == "psl"):
             return "source %s: kind \"psl\" requires format \"psl\" and vice versa" % sid
+        if (kind == POPULARITY_KIND) != (fmt == "crux-csv"):
+            return "source %s: kind \"popularity\" requires format \"crux-csv\" and vice versa" % sid
         if (kind == "hashes") != (fmt in HASH_FORMATS):
             return "source %s: kind \"hashes\" requires a hash format and vice versa" % sid
         if kind == "exclude" and fmt not in SUBTRACTED_FORMATS:
@@ -147,6 +155,8 @@ def sources_shape_error(sources):
                 return "source %s: exclude names a source that is not hosts, domains or adblock" % sid
     if sum(s.get("kind") == "psl" for s in sources) > 1:
         return "only one source may have kind \"psl\""
+    if sum(s.get("kind") == POPULARITY_KIND for s in sources) > 1:
+        return "only one source may have kind \"popularity\""
     return None
 
 
@@ -279,6 +289,8 @@ class SourcesJson(unittest.TestCase):
             if sid in EXCLUDE_ONLY:
                 self.assertEqual(s["kind"], "exclude", sid)
                 self.assertNotIn(s["format"], HASH_FORMATS, sid)
+            elif sid in POPULARITY_SOURCES:
+                self.assertEqual((s["kind"], s["format"]), (POPULARITY_KIND, "crux-csv"), sid)
             else:
                 self.assertIn(s["kind"], KINDS, sid)
             self.assertIn(s["format"], FORMATS, sid)
@@ -352,6 +364,11 @@ class SourcesJson(unittest.TestCase):
               src("h", "hashes", "hashes-text")]
         self.assertIsNone(sources_shape_error(ok))
         self.assertIsNone(sources_shape_error(self.doc["sources"]))
+        self.assertIsNone(sources_shape_error(ok + [src("i", "popularity", "crux-csv")]))
+        for bad in ([src("a", "popularity", "domains")], [src("a", "ads", "crux-csv")],
+                    [src("a", "popularity", "crux-csv"), src("b", "popularity", "crux-csv")],
+                    [src("a", "exclude", "crux-csv")]):
+            self.assertIsNotNone(sources_shape_error(bad), bad)
         for bad in ([src("a", "psl", "domains")], [src("a", "ads", "psl")], [src("a", "shorteners", "hashes")],
                     [src("a", "psl", "psl", exclude=["b"]), src("b", "ads", "domains")],
                     [src("a", "psl", "psl"), src("b", "psl", "psl")], [src("a", "short", "domains")],
@@ -1721,6 +1738,39 @@ class FalsePositiveControlData(unittest.TestCase):
             "name": "Public Suffix List (Mozilla Foundation)", "license": "MPL-2.0",
             "legal": "docs/legal/fuentes-de-datos.md#publicsuffix-list",
         })
+
+    def test_popularity_source_is_never_a_published_kind(self):
+        # Plan 5c Task FP-2 Step 6 (fuentes-de-datos.md §10.2, conditions 1, 2 and 6): CrUX, approved by the owner
+        # (Q1 «Sí»), is rule 5's list and nothing else. Its own kind is no list kind anywhere: not in korin's KINDS
+        # (build.rs), nor in the names publish_lists.py uploads, nor in the kinds a manifest may hold (manifest.rs),
+        # so it is never built, published, attributed in a manifest nor sent to a phone.
+        import publish_lists
+        doc = strict_json((ROOT / "data" / "sources.json").read_bytes())
+        pop = [s for s in doc["sources"] if s["kind"] == POPULARITY_KIND]
+        self.assertEqual(pop, [{
+            "id": "crux-top-1m", "kind": "popularity", "format": "crux-csv",
+            "url": "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/",
+            "attribution_url": "https://developer.chrome.com/docs/crux/methodology", "archive": None, "auth": None,
+            "max_bytes": 134217728, "name": "Chrome UX Report (CrUX) top 1M origins (Google)",
+            "license": "CC-BY-4.0", "legal": "docs/legal/fuentes-de-datos.md#crux-top-1m",
+        }])
+        self.assertNotIn(POPULARITY_KIND, KINDS)
+        self.assertNotIn(POPULARITY_KIND, publish_lists.LIST_KINDS)
+        for name in ("crux-top-1m-202611.csv", "202611.csv.gz", "popularity-0123456789abcdef.kfl"):
+            self.assertIsNone(publish_lists.FILE_RE.fullmatch(name), name)
+        build = (ROOT / "core" / "crates" / "korin-cli" / "src" / "build.rs").read_text(encoding="utf-8")
+        kinds = re.search(r"fn kind_name\(kind: ListKind\) -> &'static str \{(.*?)\n\}", build, re.S).group(1)
+        self.assertEqual(sorted(re.findall(r'=> "([a-z]+)"', kinds)), sorted(KINDS))
+        manifest = (ROOT / "core" / "crates" / "korin-core" / "src" / "manifest.rs").read_text(encoding="utf-8")
+        variants = re.search(r"pub enum ListKind \{(.*?)\n\}", manifest, re.S).group(1)
+        self.assertEqual(sorted(v.lower() for v in re.findall(r"^    ([A-Z][a-z]+),$", variants, re.M)),
+                         sorted(KINDS))
+        # Its licence is one the project accepts (never NC or ND), and its card gives Google's statement.
+        self.assertIsNone(source_rule_error(pop[0]))
+        card = flat(legal_section("### crux-top-1m"))
+        self.assertIn("CrUX datasets by Google are licensed under a Creative Commons Attribution 4.0 International "
+                      "License", card)
+        self.assertIn("§10.2", card)
 
     def test_subdomains_only_is_an_unknown_field(self):
         # Amendment 70, D2: no section of subdomains only is built, so the field does not exist anywhere.

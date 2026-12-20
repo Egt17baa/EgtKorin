@@ -1,0 +1,4 @@
+{"version":1,"sources":[
+{"id":"popular","kind":"popularity","format":"crux-csv","url":"https://raw.githubusercontent.com/example/top-lists/main/data/global/","archive":null,"auth":null,"max_bytes":134217728,"name":"Lista de popularidad de ejemplo","license":"CC-BY-4.0","legal":"docs/legal/fuentes-de-datos.md#popular","attribution_url":"https://lists.example/metodologia"},
+{"id":"cortos","kind":"shorteners","format":"domains","url":"https://lists.example/cortos.txt","archive":null,"auth":null,"max_bytes":1048576,"name":"Acortadores de ejemplo","license":"Unlicense","legal":"docs/legal/fuentes-de-datos.md#cortos"}
+]}

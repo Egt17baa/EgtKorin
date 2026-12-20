@@ -538,6 +538,7 @@ class Measure(unittest.TestCase):
 
 
 GATE_STEP = "false-positive exit gate"
+LIVE_STEP = "live release check"
 
 
 def step_names(wf):
@@ -565,20 +566,29 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("/out/fp-dump", build)
 
     def test_gate_and_korin_use_the_same_popularity(self):
-        # Review of FP-4, I-3: the day korin takes CrUX (FP-2 Step 6), the gate must take the same file and cut, or
-        # rule 5 loses its second check. Either both say --popularity-pending, or both give the same --popularity and
-        # --popularity-top; in both workflows.
+        # Review of FP-4, I-3: since korin takes CrUX (FP-2 Step 6), the gate must take the same file and cut, or rule 5
+        # loses its second check; and so must the check of the live release (the item of FP-4 parked until Step 6). In
+        # both workflows, the three steps give the same --popularity and --popularity-top, and none is pending.
         def form(step):
             pending = "--popularity-pending" in step
             given = tuple(re.findall(r"--popularity(?:-top)?[ =](\S+)", step))
             return pending, given
         for wf in ("lists.yml", "lists-dry-run.yml"):
-            build, gate_step = form(step_text(wf, "build lists")), form(step_text(wf, GATE_STEP))
-            self.assertEqual(build, gate_step, wf)
-            self.assertTrue(build[0] != bool(build[1]), (wf, build))  # pending, or a file: never both, never none
-        bad = step_text("lists.yml", GATE_STEP).replace("--popularity-pending",
-                                                        '--popularity "$P" --popularity-top 1000000')
-        self.assertNotEqual(form(step_text("lists.yml", "build lists")), form(bad))
+            build = form(step_text(wf, "build lists"))
+            self.assertEqual(build, (False, ('"$POPULARITY"', "1000000")), wf)
+            for other in (GATE_STEP, LIVE_STEP):
+                self.assertEqual(form(step_text(wf, other)), build, (wf, other))
+            # The file is the one the fetch named, from the same run, before all three.
+            names = step_names(wf)
+            self.assertIn('--popularity-env "$GITHUB_ENV"', step_text(wf, "fetch sources"))
+            for other in ("build lists", GATE_STEP, LIVE_STEP):
+                self.assertLess(names.index("fetch sources"), names.index(other), (wf, other))
+        for other in (GATE_STEP, LIVE_STEP):
+            for old, new in (('--popularity "$POPULARITY"', '--popularity "$OTHER"'),
+                             ("--popularity-top 1000000", "--popularity-top 10000"),
+                             ('--popularity "$POPULARITY" --popularity-top 1000000', "--popularity-pending")):
+                bad = step_text("lists.yml", other).replace(old, new)
+                self.assertNotEqual(form(step_text("lists.yml", "build lists")), form(bad), (other, new))
 
     def test_recovery_publish_still_runs_the_fp_gate(self):
         # §66.3.2: `bootstrap` only skips the checks against the previous manifest, never the control nor the gate.

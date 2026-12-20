@@ -266,12 +266,16 @@ jobs:
       # source-counts.json; GITHUB_TOKEN goes only to api.github.com (the commits API), never printed. --holds-out
       # (Plan 5c Task FP-3): every hold of the fetch (stale, stale_unknown, exclude_unreadable), one <id>:<reason> per line,
       # passed to the build as --hold; the file is neither printed nor uploaded (the reasons stay in the run).
+      # --popularity-env (Plan 5c Task FP-2 Step 6, fuentes-de-datos.md §10.2): the newest month of CrUX (data/sources.json,
+      # kind popularity) is written decompressed into $RUNNER_TEMP/downloads, a folder nothing uploads, and POPULARITY
+      # (its path) and POPULARITY_MONTH (from its file name) go to $GITHUB_ENV for the steps below; the run prints its
+      # size and month only. It is never cached, uploaded or published.
       - name: fetch sources
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
       # Plan 5c Task FP-4 (decisions-7 §66.3.6): the published lists-current against the day's references (never-block,
-      # official brand domains, PSL, platforms, popularity once it is not pending, canaries). A match goes to the run
+      # official brand domains, PSL, platforms, popularity (the same file and cut as the build and the exit gate), canaries). A match goes to the run
       # summary, and later to the release notes, as kind, rule and truncated SHA-256, never the name (R-143); a
       # publishing run replaces the lists (not a dry run). It deletes nothing, switches nothing off and never fails the run.
       - name: live release check
@@ -289,7 +293,7 @@ jobs:
             cp "$RUNNER_TEMP/live/manifest.json" "$live/manifest.json"
             gh release download lists-current --repo "$REPO" --dir "$live" -p '*.kfl' || echo "live release: lists not downloaded"
           fi
-          python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending
+          python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000
       # Plan 5c Task 18, director §119 (b): the state of the licence watch (licence-check.json, the date of each source's
       # last good check) is never published; it lives in the Actions cache. A new key per run, restored by prefix (the
       # newest one). A miss, or a file the watch finds unusable, makes every source count as never checked. Only runs
@@ -331,6 +335,9 @@ jobs:
           holds=()
           while IFS= read -r h; do holds+=(--hold "$h"); done < "$RUNNER_TEMP/holds.txt"
           if [ -n "${PREVIOUS_COUNTS:-}" ]; then holds+=(--previous-counts "$PREVIOUS_COUNTS"); fi
+          # Rule 5 (Plan 5c Task FP-2 Step 6): the CrUX file of the fetch, its month from its file name, the first million,
+          # 60 days from the end of its month, 90 % of the rows and of the canaries, or the build fails; a hold on its source
+          # (the licence watch) fails it too (popularity_unusable): rule 5 is never left out. Nothing else reads the file.
           # Exit 2: a safety check failed (shrink, floor, exclusion, skipped lines): nothing is published.
           # Exit 1: usage or input error: fix the workflow. Either way the job fails here.
           rc=0
@@ -349,7 +356,13 @@ jobs:
             --exact-user-content data/alojamientos-exactos.txt \
             --brands data/marcas.json \
             --tenancy data/plataformas-multiusuario.txt \
-            --popularity-pending \
+            --popularity "$POPULARITY" \
+            --popularity-format crux-csv \
+            --popularity-top 1000000 \
+            --popularity-expected 1000000 \
+            --popularity-month "$POPULARITY_MONTH" \
+            --popularity-max-age-days 60 \
+            --popularity-canaries scripts/testdata/popularidad-canarios.txt \
             --dump-entries "$RUNNER_TEMP/fp-dump" \
             --out "$out" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -376,13 +389,14 @@ jobs:
       # Plan 5c Task FP-4 (decisions-7 §64.6, §66.3; decision (b)): the exit gate, a second implementation in Python of
       # the PSL and of rules 1, 1b, 2-5 and 7, on the entries korin dumped outside out/ (never uploaded nor printed),
       # plus the canaries and the must-have shorteners, and a dump for every gated kind the manifest publishes (none
-      # for a withheld kind). Any problem fails the job: nothing is signed or published. It
+      # for a withheld kind), with rule 5 on the same popularity file and cut as the build (review of FP-4, I-3). Any problem
+      # fails the job: nothing is signed or published. It
       # prints kind, rule and truncated SHA-256 (a missing shortener by name). Every run, bootstrap included (§66.3.2).
       # Then the live check's lines go into out/build.out, where the release notes read them.
       - name: false-positive exit gate
         run: |
           set -euo pipefail
-          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
       # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed

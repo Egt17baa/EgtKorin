@@ -113,9 +113,10 @@ FILE_READERS = [
      'assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}'),
     ('previous manifest',
      'print(name)'),
-    # Plan 5c Task FP-2: prints, for each danger source, its id and upstream date; never an entry.
+    # Plan 5c Task FP-2: prints, for each danger source, its id and upstream date; never an entry. Step 6: for the
+    # popularity source, its size and data month only, never a row; the path and month go to $GITHUB_ENV.
     ('fetch sources',
-     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
+     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" --holds-out "$RUNNER_TEMP/holds.txt" --popularity-env "$GITHUB_ENV" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
     # Plan 5c Task FP-3: the holds of the fetch (ids and reasons, written by fetch_sources.py) become --hold arguments;
     # nothing is printed.
     ('build lists',
@@ -128,7 +129,7 @@ FILE_READERS = [
     ('licence watch',
      'python3 -I scripts/licence_watch.py gate --sources data/sources.json --prints docs/legal/huellas-de-licencias.json --holds-out "$RUNNER_TEMP/holds.txt" --previous-check "$HOME/licence-state/licence-check.json" --check-out "$HOME/licence-state/licence-check.json" --summary "$GITHUB_STEP_SUMMARY" --publish "$PUBLISH"'),
     ('live release check',
-     'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity-pending'),
+     'python3 -I scripts/check_live_release.py check --release-dir "$live" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --hosting data/alojamientos.txt --out "$RUNNER_TEMP/live-release.txt" --summary "$GITHUB_STEP_SUMMARY" --popularity "$POPULARITY" --popularity-top 1000000'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
     # Plan 5c Task FP-3: the summary gets the control's totals and holds: korin prints ids, kinds and counts on
@@ -148,7 +149,7 @@ FILE_READERS = [
     # SHA-256 per problem, a missing must-have shortener by name, the kind of a missing or unexpected dump (it reads
     # the kinds of out/manifest.json, review of FP-4 I-2), and its totals; the notes step prints a count.
     ('false-positive exit gate',
-     'python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity-pending | tee -a "$GITHUB_STEP_SUMMARY"'),
+     'python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"'),
     ('false-positive exit gate',
      'python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"'),
     ('Echap hashes source',
@@ -612,6 +613,59 @@ class FpReportNeverUploaded(unittest.TestCase):
             for line in text.splitlines():
                 if "GITHUB_STEP_SUMMARY" in line and "grep" in line:
                     self.assertIsNone(re.search(r"[(|]held[|)]", line), (wf, line))
+
+    def test_popularity_file_is_never_an_artifact_or_asset(self):
+        # Plan 5c Task FP-2 Step 6 (fuentes-de-datos.md §10.2, condition 2): the CrUX file is written by the fetch into
+        # $RUNNER_TEMP/downloads and read there by the build, the exit gate and the live check; no upload, cache or
+        # release step of any workflow holds that folder or a popularity file, and the publish job accepts no such name.
+        words = ("downloads", "popularity", "crux", ".csv")
+        for wf in sorted(WORKFLOWS.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            for path in self.upload_paths(text) + self.cache_paths(text):
+                for word in words:
+                    self.assertNotIn(word, path.lower(), (wf.name, path))
+            self.assertNotIn("POPULARITY", "\n".join(l for l in text.splitlines() if "release upload" in l), wf.name)
+        lists_cache = self.cache_paths((WORKFLOWS / LISTS).read_text(encoding="utf-8"))
+        self.assertEqual(lists_cache, ["~/licence-state", "~/licence-state"])  # restore and save, nothing else
+        self.assertIn("|", "\n".join(self.cache_paths("- uses: actions/cache@x\n  with:\n    path: |\n      a|b\n")))
+        for wf in (LISTS, DRY):
+            fetch = "\n".join(dict(steps(wf))["fetch sources"])
+            self.assertIn('--out "$RUNNER_TEMP/downloads"', fetch, wf)
+            self.assertIn('--popularity-env "$GITHUB_ENV"', fetch, wf)
+            build = "\n".join(dict(steps(wf))["build lists"])
+            self.assertIn('out="$RUNNER_TEMP/out"', build, wf)
+        names = PublishJobNames.alternatives(PublishJobNames.name_re("publish", "join and check contents"))
+        for name in names:
+            for word in ("crux", "popularity", "csv"):
+                self.assertNotIn(word, name)
+        # The source assets of the copyleft lists pack only copyleft downloads of a published kind: CrUX is neither.
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import publish_lists
+        self.assertNotIn("CC-BY-4.0", publish_lists.COPYLEFT_SOURCES)
+        self.assertNotIn("popularity", publish_lists.LIST_KINDS)
+
+    @staticmethod
+    def cache_paths(text):
+        """The `path` values of every actions/cache step (restore and save) of a workflow."""
+        out, ls = [], text.splitlines()
+        for i, line in enumerate(ls):
+            if not re.match(r"^\s*(- )?uses: actions/cache", line):
+                continue
+            for j in range(i + 1, min(i + 6, len(ls))):
+                m = re.match(r"^(\s*)path:\s*(.*)$", ls[j])
+                if not m:
+                    continue
+                if m.group(2) in ("|", ">"):
+                    for cur in ls[j + 1:]:
+                        if cur.strip() and len(cur) - len(cur.lstrip(" ")) <= len(m.group(1)):
+                            break
+                        if cur.strip():
+                            out.append(cur.strip())
+                else:
+                    out.append(m.group(2).strip())
+                break
+        return out
 
     def test_no_upload_artifact_path_holds_fp_report_or_dumps(self):
         found = {}

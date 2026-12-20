@@ -185,6 +185,8 @@ Data sources approved for Plan 5c (each attribution applies from the first list 
   Licence text: LICENSES/CC-BY-SA-4.0.txt. Lists that include these entries are published under CC BY-SA 4.0 (or, combined with GPL data, the GNU GPL version 3), with their source attached to the release.
 - Public Suffix List, Mozilla Foundation and contributors, MPL-2.0, https://publicsuffix.org/
   Licence text: LICENSES/MPL-2.0.txt. Distributed as a separate file, never merged with another list; its Source Code Form is attached to the release that ships it.
+- Chrome UX Report (CrUX) by Google, licensed under CC BY 4.0 (https://developer.chrome.com/docs/crux/), top 1M origins via https://github.com/zakird/crux-top-lists; used only to exclude popular sites from EgtKorin's danger lists; not redistributed
+  Google states: "CrUX datasets by Google are licensed under a Creative Commons Attribution 4.0 International License" (https://developer.chrome.com/docs/crux/methodology); licence: https://creativecommons.org/licenses/by/4.0/. No list, release or app contains CrUX data. No cooperation, partnership or endorsement by Google is implied.
 - EasyList and EasyPrivacy, by The EasyList authors (https://easylist.to/), used under the GPL-3.0-or-later branch of their dual licence (domain rules only; modified by EgtKorin) - https://easylist.to/
 - AdGuard Filters (ad server and tracking server sections), by AdGuard Software Ltd and contributors (GPL-3.0; modified by EgtKorin: domain rules only, normalised and deduplicated) - https://github.com/AdguardTeam/AdguardFilters
   No cooperation, partnership or endorsement by AdGuard Software Ltd is implied.

@@ -186,6 +186,19 @@
       "name": "Public Suffix List (Mozilla Foundation)",
       "license": "MPL-2.0",
       "legal": "docs/legal/fuentes-de-datos.md#publicsuffix-list"
+    },
+    {
+      "id": "crux-top-1m",
+      "kind": "popularity",
+      "format": "crux-csv",
+      "url": "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/",
+      "attribution_url": "https://developer.chrome.com/docs/crux/methodology",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 134217728,
+      "name": "Chrome UX Report (CrUX) top 1M origins (Google)",
+      "license": "CC-BY-4.0",
+      "legal": "docs/legal/fuentes-de-datos.md#crux-top-1m"
     }
   ]
 }
