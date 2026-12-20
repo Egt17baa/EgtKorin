@@ -4129,6 +4129,26 @@ fn community_entry_alone_is_not_listed() {
     );
 }
 
+/// Review of FP-2, m-5: a community suffix entry blocks every subdomain, so another source's name
+/// entry for the same name does not back it; another source's suffix entry does.
+#[test]
+fn community_suffix_is_not_corroborated_by_an_exact_entry() {
+    let mut f = BuildFixture::new("fp2-suffix-exact");
+    f.source("c", "phishing", "adblock", "||ancha.test^\n||doble.test^\n")
+        .edit("c", |s| s["confidence"] = "community".into())
+        .source("k", "phishing", "domains", "ancha.test\n")
+        .source("m", "malware", "adblock", "||doble.test^\n");
+    let out = assert_ok(&f.run(&[]));
+    let set = f.domain_set("phishing");
+    assert!(set.matches("ancha.test"));
+    assert!(!set.matches("sub.ancha.test"));
+    assert!(set.matches("sub.doble.test"));
+    assert_eq!(
+        fp_line(&out, "c", "6").as_deref(),
+        Some("fp c rule=6 removed=1")
+    );
+}
+
 #[test]
 fn community_entry_with_independent_second_source_is_listed() {
     let mut f = BuildFixture::new("fp2-second");

@@ -265,7 +265,7 @@ pub fn is_ip_literal(name: &str) -> bool {
 pub fn danger_rule(
     ctx: &FpContext,
     entry: &Entry,
-    corroborated: Option<&dyn Fn(&str) -> bool>,
+    corroborated: Option<&dyn Fn(&Entry) -> bool>,
 ) -> Option<FpRule> {
     let (name, kind) = entry;
     let name = name.as_str();
@@ -292,7 +292,7 @@ pub fn danger_rule(
     if popularity_rank(ctx, name, &r).is_some() {
         return Some(FpRule::Popular);
     }
-    if corroborated.is_some_and(|f| !f(name)) {
+    if corroborated.is_some_and(|f| !f(entry)) {
         return Some(FpRule::Confidence);
     }
     if std::iter::once(name)
@@ -315,7 +315,9 @@ pub fn popularity_rank(ctx: &FpContext, name: &str, registrable: &str) -> Option
 }
 
 /// The names one danger source lists, for rule 6's corroboration: a name entry covers its name;
-/// a suffix entry covers its name and every subdomain.
+/// a suffix entry covers its name and every subdomain. A suffix entry is covered only by a suffix
+/// entry (the same or a parent): a name entry backs that name, never its subdomains (review of
+/// FP-2, m-5).
 #[derive(Debug, Default, Clone)]
 pub struct SourceIndex {
     names: HashSet<String>,
@@ -334,9 +336,17 @@ impl SourceIndex {
         ix
     }
 
-    /// The source lists `name` itself, or a suffix entry that covers it.
-    pub fn covers(&self, name: &str) -> bool {
-        self.names.contains(name) || proper_parents(name).any(|p| self.suffixes.contains(p))
+    /// The source lists `entry`: a suffix entry that covers its name (itself or a parent), or,
+    /// for a name entry, that name itself.
+    pub fn covers(&self, entry: &Entry) -> bool {
+        let (name, kind) = entry;
+        let name = name.as_str();
+        let own = if *kind == MatchKind::Suffix {
+            self.suffixes.contains(name)
+        } else {
+            self.names.contains(name)
+        };
+        own || proper_parents(name).any(|p| self.suffixes.contains(p))
     }
 }
 
@@ -350,16 +360,16 @@ pub struct DangerSource<'a> {
     pub index: SourceIndex,
 }
 
-/// Rule 6: another danger source lists `name` (same name, or a suffix entry that covers it), and it
+/// Rule 6: another danger source lists `entry` ([`SourceIndex::covers`]), and it
 /// is independent of `of` (neither names the other in `copies`: the relation is symmetric) and is
 /// not held.
-pub fn corroborated(sources: &[DangerSource<'_>], of: &DangerSource<'_>, name: &str) -> bool {
+pub fn corroborated(sources: &[DangerSource<'_>], of: &DangerSource<'_>, entry: &Entry) -> bool {
     sources.iter().any(|o| {
         o.id != of.id
             && !o.held
             && !of.copies.iter().any(|c| c == o.id)
             && !o.copies.iter().any(|c| c == of.id)
-            && o.index.covers(name)
+            && o.index.covers(entry)
     })
 }
 
@@ -1254,38 +1264,66 @@ mod tests {
             index: SourceIndex::new([exact("estafa.test")].iter()),
         };
         let held = [source("retenida", none, true, &entries)];
-        assert!(!corroborated(&held, &community, "estafa.test"));
+        assert!(!corroborated(&held, &community, &exact("estafa.test")));
         let free = [source("libre", none, false, &entries)];
-        assert!(corroborated(&free, &community, "estafa.test"));
+        assert!(corroborated(&free, &community, &exact("estafa.test")));
         // A suffix entry covers the name and its subdomains, never a parent.
-        assert!(corroborated(&free, &community, "x.otra.test"));
-        assert!(corroborated(&free, &community, "otra.test"));
-        assert!(!corroborated(&free, &community, "test"));
+        assert!(corroborated(&free, &community, &exact("x.otra.test")));
+        assert!(corroborated(&free, &community, &exact("otra.test")));
+        assert!(!corroborated(&free, &community, &exact("test")));
         // Its own entries never count.
         assert!(!corroborated(
             std::slice::from_ref(&community),
             &community,
-            "estafa.test"
+            &exact("estafa.test")
         ));
         // `copies`, in either direction.
         let copies_community = ["comunidad".to_owned()];
         let copier = [source("copia", &copies_community, false, &entries)];
-        assert!(!corroborated(&copier, &community, "estafa.test"));
+        assert!(!corroborated(&copier, &community, &exact("estafa.test")));
         let copied = ["libre".to_owned()];
         let copying = DangerSource {
             copies: &copied,
             ..community
         };
-        assert!(!corroborated(&free, &copying, "estafa.test"));
+        assert!(!corroborated(&free, &copying, &exact("estafa.test")));
         // In the rule: uncorroborated community entries are rule 6, after rules 1 to 5.
         let c = ctx(|_| {});
-        let alone = |_: &str| false;
-        let listed = |_: &str| true;
+        let alone = |_: &Entry| false;
+        let listed = |_: &Entry| true;
         assert_eq!(
             danger_rule(&c, &exact("estafa.test"), Some(&alone)),
             Some(FpRule::Confidence)
         );
         assert_eq!(danger_rule(&c, &exact("estafa.test"), Some(&listed)), None);
+    }
+
+    /// Review of FP-2, m-5: a community suffix entry blocks every subdomain, so only a suffix
+    /// entry of another source (the same name or a parent) backs it; a name entry backs the name.
+    #[test]
+    fn community_suffix_needs_a_suffix_to_corroborate() {
+        let none: &[String] = &[];
+        let community = DangerSource {
+            id: "comunidad",
+            copies: none,
+            held: false,
+            index: SourceIndex::default(),
+        };
+        let other = |e: &[Entry]| DangerSource {
+            id: "otra",
+            copies: none,
+            held: false,
+            index: SourceIndex::new(e.iter()),
+        };
+        let exact_only = [other(&[exact("x.test")])];
+        assert!(!corroborated(&exact_only, &community, &suffix("x.test")));
+        assert!(corroborated(&exact_only, &community, &exact("x.test")));
+        let same_suffix = [other(&[suffix("x.test")])];
+        assert!(corroborated(&same_suffix, &community, &suffix("x.test")));
+        assert!(corroborated(&same_suffix, &community, &suffix("a.x.test")));
+        assert!(!corroborated(&same_suffix, &community, &suffix("test")));
+        let sub_only = [other(&[suffix("a.x.test")])];
+        assert!(!corroborated(&sub_only, &community, &suffix("x.test")));
     }
 
     /// An entry of a source that dates its entries is dropped after `max_entry_age_days`; an

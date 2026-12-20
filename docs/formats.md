@@ -1368,7 +1368,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     una fuente `community` entra solo si otra fuente de `phishing` o `malware`, que no está en su relación
     `copies` (en ningún sentido) y que no está retenida (la Tarea FP-3 llena las retenidas con `--hold`; una
     fuente retenida no corrobora nada, director §65.4), lista el mismo nombre o una entrada de sufijo que lo
-    cubre. Las entradas de la otra fuente cuentan tal como se leyeron (tras su `exclude`, antes de sus reglas).
+    cubre. Una entrada de sufijo (bloquea todos los subdominios) solo la respalda una entrada de sufijo de la otra
+    fuente, del mismo nombre o de un padre; una entrada exacta respalda solo ese nombre (revisión de FP-2, m-5). Las entradas de la otra fuente cuentan tal como se leyeron (tras su `exclude`, antes de sus reglas).
     Sola, sale (no hay «solo Precaución» ni «bloqueo como hoy»: enmienda 70).
   - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
     la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de

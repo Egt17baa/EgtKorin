@@ -1771,9 +1771,10 @@ fn apply_fp(
                     std::collections::BTreeMap::new();
                 let this = danger_sources.iter().find(|d| d.id == id);
                 let community = trust.get(id.as_str()).is_some_and(|t| t.community);
-                let check =
-                    |name: &str| this.is_some_and(|t| fp::corroborated(&danger_sources, t, name));
-                let corroborated: Option<&dyn Fn(&str) -> bool> =
+                let check = |entry: &fp::Entry| {
+                    this.is_some_and(|t| fp::corroborated(&danger_sources, t, entry))
+                };
+                let corroborated: Option<&dyn Fn(&fp::Entry) -> bool> =
                     if community { Some(&check) } else { None };
                 entries.retain(|e| {
                     let rule = if is_danger(kind) {
