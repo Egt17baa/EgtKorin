@@ -165,6 +165,10 @@ robustez del decodificador (p. ej. «Handle NaN moduleSize in QR Detector», «F
 ECI/QR/DM/MultiFormat/MaxiCode», «Validate … RGBLuminanceSource dimensions against negative/overflow»). Se
 recomienda 3.6.0; la comprobación de «última estable» se repite antes de la Tarea 21 por si sale un 3.6.1.
 
+**Plan B:** 3.5.4 (2025-11-11, etiqueta `zxing-3.5.4`, también en Maven Central), si en la Tarea 21 aparece una
+regresión en 3.6.0. Si sale un 3.6.1, se audita igual que aquí (dos fuentes, licencia, dependencias, API del §2.3)
+antes de fijarlo. En los dos casos la Tarea 21 vuelve a comprobar la API del §2.3 en la versión elegida.
+
 ### 2.2 Licencia y dependencias
 
 - Apache-2.0: `LICENSE` de la etiqueta («Apache License, Version 2.0, January 2004»); `zxing-parent-3.6.0.pom`
@@ -175,7 +179,7 @@ recomienda 3.6.0; la comprobación de «última estable» se repite antes de la 
   (JAR `3edf055e…8b50`, POM `ea2563a5…6dc6`). Los sha256 están en el resumen; la entrada definitiva de
   `verification-metadata.xml` la genera la CI.
 - Bytecode Java 8 (major 52; `Java-Version: 8` en el manifiesto): compatible con D8/minSdk 34.
-- El repositorio tiene un `NOTICE` (avisos de Barcode4J y otros); el JAR no lleva `META-INF/LICENSE` ni
+- El repositorio zxing/zxing tiene un `NOTICE` (avisos de Barcode4J y otros); el JAR no lleva `META-INF/LICENSE` ni
   `NOTICE`. Para `NOTICE` del proyecto: copiar el aviso Apache-2.0 de ZXing y revisar si el `NOTICE` del
   repositorio de ZXing aplica a `core` (Tarea 21, abogado).
 
@@ -191,6 +195,8 @@ Comprobado en el código de la etiqueta y con `javap` sobre el JAR publicado:
 líneas 181–193: repite los lectores con `image.invert()`). `QRCodeMultiReader.decodeMultiple` pasa los `hints` al
 detector y al decodificador, pero **no** prueba la imagen invertida. Y `BinaryBitmap.invert()` es de paquete (no
 pública). Para leer QR invertidos con `QRCodeMultiReader` hay que hacer una segunda pasada a mano con
+`BinaryBitmap(HybridBinarizer(source.invert()))`: `LuminanceSource.invert()` es pública y es lo que usa
+`BinaryBitmap.invert()` por dentro, así que es la opción más simple. También vale
 `BinaryBitmap(HybridBinarizer(InvertedLuminanceSource(source)))` (`InvertedLuminanceSource` es pública). Esto no
 añade dependencias; es un cambio de diseño de la Tarea 21 que se lleva al director.
 
@@ -236,9 +242,18 @@ dos están en `android/gradle/verification-metadata.xml`):
   - Ningún SHA-256 va dentro de una línea de texto que no sea CSV.
 - Encaje con el canal: el formato existente `hashes` (`korin_core::hashset::parse_hash_lines`: ignora `#` y vacías,
   toma el primer campo de 64 hex de cada línea separada por comas y cuenta el resto como `skipped`) lee los 20
-  ficheros tal cual. Propuesta para la Tarea 16: `archive: "zip"`, `members` limitado a `*/hashes.txt` de las
-  carpetas de campaña (comprobar si el patrón de `members` cruza `/`), y valorar si el formato nuevo `hashes-text`
-  del plan sigue haciendo falta. Las URL, dominios y enlaces de Play del repositorio **no** entran (dictamen
+  ficheros tal cual. Propuesta para la Tarea 16: `archive: "zip"` y `members` con **los 20 ficheros útiles de forma
+  explícita** (rutas dentro de la carpeta de campaña del zip):
+  `ares/hashes.txt`, `blackbasta/hashes.txt`, `blackbyte/hashes.txt`, `bruteratel/hashes.txt`,
+  `conti/hashes.txt`, `doppelpaymer/hashes.txt`, `dreambus/hashes.txt`, `emotet/hashes.txt`,
+  `industrialspy/hashes.txt`, `mystic_stealer/hashes.txt`, `nokoyawa/hashes.txt`, `pikabot/hashes.txt`,
+  `privateloader/hashes.txt`, `pryntstealer/hashes.txt`, `purecrypter/hashes.txt`, `qakbot/hashes.txt`,
+  `raccoon/hashes.txt`, `trigona/hashes.txt`, `xenomorph/hashes.txt`, `zloader/hashes.txt`.
+  Hay que comprobar si `members` admite una lista o solo un patrón. Opción B: el patrón `*/hashes.txt`. Lee los
+  mismos 239 SHA-256, pero también abre los 12 ficheros sin SHA-256, y sus líneas MD5 o de texto inflan `skipped`
+  en cada actualización. Los 20 MD5 de `xenomorph` inflan `skipped` en las dos opciones. Hay que comprobar además si
+  el patrón de `members` cruza `/`. Por último, valorar si el formato nuevo `hashes-text` del plan sigue haciendo
+  falta. Las URL, dominios y enlaces de Play del repositorio **no** entran (dictamen
   §3.15).
 
 ### 4.2 jcoscia evasive-ads-blocklist
@@ -252,8 +267,11 @@ dos están en `android/gradle/verification-metadata.xml`):
   - `adcash.txt` en la raíz: **la lista**. URL: `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt`.
     Formato: **un dominio por línea**, sin cabecera, sin comentarios, sin prefijo de hosts ni sintaxis adblock
     (p. ej. `rapidadexchange.com`, `usrpubtrck.com`, `orgbxuduuaoje.website`). Tamaño 186 750 B (API de Codeberg,
-    blob `5a19ceae8f84a481b9a87020d05c8ef9be53dc46`), del orden de 9 000 dominios (estimación por tamaño; no se
-    contó). Encaja en el formato existente `domains`.
+    blob `5a19ceae8f84a481b9a87020d05c8ef9be53dc46`). **Recuento: solo una estimación, «del orden de 9 000»
+    dominios**, sacada del tamaño (unos 20 B por línea). No se contó: Codeberg no deja descargar el fichero desde
+    este entorno, y WebFetch lo devuelve resumido y cortado a 100 000 caracteres, así que no da un recuento
+    fiable. **La Tarea 17 no debe usar esta cifra para fijar límites** (`min_entries`, `max_bytes` u otros): tiene
+    que medirla con `korin build` sobre la descarga real. Encaja en el formato existente `domains`.
   - `hosts/adcash.txt`: 44 B, solo «# This file intentionally left blank for now». **No usar.**
 - **Codeberg bloquea la IP de este entorno** para `git` y HTTP directo (429, «Your IP address has been blocked by
   Codeberg»); los datos de arriba se leyeron con WebFetch (la página del repositorio, `raw/branch/main/…` y la API
