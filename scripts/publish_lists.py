@@ -568,7 +568,7 @@ def holds_note(build_out, withheld=()):
     lines = [HOLD_SOURCE_LINE % sid for sid in held] + [WITHHELD_KIND_LINE % {"kind": k} for k in withheld]
     parts = [HOLD_NOTE_HEADER + "\n" + "\n".join(lines) + "\n\n" + HOLD_NOTE_SENTENCE] if lines else []
     if no_baseline:
-        parts.append("Growth alarm: no previous source counts; only the absolute cap of each source applied.")
+        parts.append("- growth alarm: no previous source counts; only the absolute cap of each source applied")
     return "\n\n".join(parts)
 
 

@@ -908,7 +908,9 @@ class PublishTests(unittest.TestCase):
             "out is not an assessment of the source, of its maintainers or of its data, and says nothing about any "
             "particular entry.", notes)
         self.assertEqual(notes.count("Sources and lists are left out"), 1)
-        self.assertIn("only the absolute cap", notes)
+        # Counsel's condition (c): this line may stay as it was.
+        self.assertIn("\n\n- growth alarm: no previous source counts; only the absolute cap of each source applied",
+                      notes)
         no_holds = dict(doc)
         no_holds.pop("withheld")
         self.assertEqual(pl.release_notes("o/r", no_holds, REPORT.encode()), pl.release_notes("o/r", no_holds))
