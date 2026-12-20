@@ -28,6 +28,7 @@ import io.github.egt17baa.egtkorin.analyzer.AnalyzerClient
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerHangProbe
 import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
 import io.github.egt17baa.egtkorin.analyzer.ServiceAnalyzerBinder
+import io.github.egt17baa.egtkorin.apps.SweepReason
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
@@ -613,10 +614,10 @@ class FileScanEndToEndTest {
         assertEquals("phase a stored the verdict", FileVerdict.RISK, stored.verdict)
         passed("kill_between_file_write_and_alert_phase_a", "RISK stored at ${stored.scannedAtMs}, no alert before")
         val alert = awaitAlert(FileAlerts.pathTag(file.path))
-        E2e.waitUntil("alertedKind written", STEP_TIMEOUT_MS) { fileRow(file)?.alertedKind != null }
+        val mark = awaitMark(file, alert)
         passed(
             "kill_between_file_write_and_alert_phase_b",
-            "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=${fileRow(file)?.alertedKind}",
+            "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=$mark",
         )
     }
 
@@ -764,6 +765,41 @@ class FileScanEndToEndTest {
         return checkNotNull(alertOf(tag))
     }
 
+    /**
+     * Director decisions-7 §83.2: the stored mark of [file]'s [alert], already up, on either path of the product.
+     * Fast: the sweep that posted it found it listed and marked it. Slow (`file alert: not listed by the system yet,
+     * left pending`): the system listed it a moment after `notify`, the alert stays pending and only the next publish
+     * writes the mark (`FileAlerts.postOrConfirm`). The test then causes that publish, the product's own sweep, and
+     * requires the mark and the same notification: same `postTime` and `when`, not posted again. On that path, no
+     * mark or a second post is a product finding (§83.2 point 5), never retried here.
+     */
+    private fun awaitMark(
+        file: File,
+        alert: StatusBarNotification,
+    ): String {
+        // Sweeps run one at a time: once this holds their lock, the sweep that posted the alert has ended.
+        val fast = runBlocking { graph.alertSweeper.exclusive { fileRow(file)?.alertedKind } }
+        if (fast != null) {
+            E2e.log("$TEST mark path=fast alertedKind=$fast postTime=${alert.postTime}")
+            return fast
+        }
+        val sincePostMs = System.currentTimeMillis() - alert.postTime
+        if (sincePostMs < CONFIRM_STEPS_MS) SystemClock.sleep(CONFIRM_STEPS_MS - sincePostMs)
+        runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
+        val mark = fileRow(file)?.alertedKind
+        val now = alertOf(checkNotNull(alert.tag))
+        val line =
+            "alertedKind=$mark postTime=${alert.postTime}->${now?.postTime} " +
+                "when=${alert.notification.`when`}->${now?.notification?.`when`}"
+        E2e.log("$TEST mark path=slow $line")
+        val finding = "[§83.2 product finding] slow path, after the next publish"
+        assertNotNull("$finding: no mark: $line", mark)
+        assertNotNull("$finding: the alert is gone: $line", now)
+        assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)
+        assertEquals("$finding: posted again: $line", alert.notification.`when`, now?.notification?.`when`)
+        return checkNotNull(mark)
+    }
+
     private fun watchServiceRunning(): Boolean =
         E2e
             .shell("dumpsys activity services ${context.packageName}")
@@ -899,6 +935,9 @@ class FileScanEndToEndTest {
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
+
+        /** `FileAlerts.CONFIRM_STEPS_MS` in all (300 + 700 + 2 000 ms), and a margin: its looks are over. */
+        const val CONFIRM_STEPS_MS = 3_000L + 1_000L
 
         /** §42.2 H-8: how long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
         const val MODE_BACK_MS = 30_000L

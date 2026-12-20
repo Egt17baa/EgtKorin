@@ -472,6 +472,38 @@ class FileAlertsTest {
         assertNotNull(heldAlert(ID_1))
     }
 
+    /**
+     * Director decisions-7 §83.2, the slow path of a sweep's post: the system lists the alert only a moment after
+     * `notify`, so the sweep that posted it writes no mark and leaves it pending. The next sweep finds it listed and
+     * writes the mark without posting it again: one `notify`, the same notification, no second sound.
+     */
+    @Test
+    fun an_alert_listed_late_is_marked_by_the_next_sweep_without_a_second_post() {
+        val r = risk("$DOWNLOAD/r.pdf")
+        store(r)
+        val tag = FileAlerts.pathTag(r.path)
+        var lagging = true
+        val late =
+            object : AlertPort by port {
+                override fun active(): List<StatusBarNotification> =
+                    port.active().filter { !lagging || it.id != FileAlerts.ID }
+            }
+        // No confirmation scope: only the next sweep can find the alert listed.
+        val slow = FileAlerts(context, late)
+        val lagged = AlertSweeper(listOf(FileAlertLedger(results, qdao, restored, slow) { filesOn }), late) { true }
+
+        assertEquals(0, runBlocking { lagged.sweep(SweepReason.APP_START) })
+        val posted = checkNotNull(pathAlert(r.path)) { "the first sweep posted the alert" }
+        assertNull("not listed yet: no mark", results.rows.value[r.path]!!.alertedKind)
+
+        lagging = false
+        assertEquals(1, runBlocking { lagged.sweep(SweepReason.PASS_START) })
+
+        assertEquals("RISK", results.rows.value[r.path]!!.alertedKind)
+        assertEquals(listOf("notify $tag ${FileAlerts.ID}"), calls.filter { it.startsWith("notify $tag ") })
+        assertEquals("the same notification, not posted again", posted.`when`, pathAlert(r.path)?.`when`)
+    }
+
     /** Only the alert just posted confirms itself: a live risk alert of the path does not confirm a dropped match. */
     @Test
     fun a_live_alert_of_another_kind_does_not_confirm_a_dropped_one() {

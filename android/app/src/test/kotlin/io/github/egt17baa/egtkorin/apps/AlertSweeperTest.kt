@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.OldDatabases
 import io.github.egt17baa.egtkorin.data.TrustedAppEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -115,6 +116,40 @@ class AlertSweeperTest : AppScannerFixture() {
             assertEquals(1, posted)
             assertNotNull(alertOf("a"))
             assertEquals("KNOWN_MALWARE", mark("a"))
+        }
+
+    /**
+     * Director decisions-7 §83.2, the slow path of a sweep's post: the system lists the alert only a moment after
+     * `notify`, so the sweep that posted it writes no mark and leaves it pending. The next sweep finds it listed and
+     * writes the mark without posting it again: one `notify`, the same notification, no second sound.
+     */
+    @Test
+    fun an_alert_listed_late_is_marked_by_the_next_sweep_without_a_second_post() =
+        runTest {
+            malwareApp("a")
+            results.afterUpsert = { throw ProcessDied() }
+            assertTrue(runCatching { scanner(this).scanPackages(listOf("a")) }.exceptionOrNull() is ProcessDied)
+            results.afterUpsert = {}
+            var lagging = true
+            val late =
+                object : AlertPort by port {
+                    override fun active(): List<StatusBarNotification> =
+                        port.active().filter { !lagging || it.id != AppAlerts.ID_BASE }
+                }
+            // Its delayed confirmations never run: only the next sweep can find the alert listed.
+            appAlerts = AppAlerts(context, late, TestScope())
+            val sweeper = AlertSweeper(listOf(AppAlertLedger(results, trusted, appAlerts)), late, appAlerts::canPost)
+
+            assertEquals(0, sweeper.sweep(SweepReason.APP_START))
+            val posted = checkNotNull(alertOf("a")) { "the first sweep posted the alert" }
+            assertNull("not listed yet: no mark", mark("a"))
+
+            lagging = false
+            assertEquals(1, sweeper.sweep(SweepReason.PASS_START))
+
+            assertEquals("KNOWN_MALWARE", mark("a"))
+            assertEquals(listOf("notify a ${AppAlerts.ID_BASE}"), calls.filter { it.startsWith("notify a ") })
+            assertEquals("the same notification, not posted again", posted.`when`, alertOf("a")?.`when`)
         }
 
     @Test

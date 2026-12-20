@@ -395,11 +395,10 @@ class AnalyzerEndToEndTest {
                 "${stored.status} ${stored.verdict} stored at ${stored.scannedAtMs}, the process died before its alert",
             )
             val alert = awaitAlert(TARGET)
-            E2e.waitUntil("alertedKind written", ALERT_TIMEOUT_MS) { row(graph.db, TARGET).alertedKind != null }
-            val marked = row(graph.db, TARGET)
+            val mark = awaitMark(alert)
             passed(
                 "kill_between_write_and_alert_phase_b",
-                "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=${marked.alertedKind}",
+                "start-up sweep posted ${alert.tag} at ${alert.postTime}, alertedKind=$mark",
             )
         } finally {
             cleanRealRow()
@@ -436,10 +435,10 @@ class AnalyzerEndToEndTest {
             graph.checkAlertPermission()
             val alert = awaitAlert(TARGET)
             val afterMs = SystemClock.elapsedRealtime() - grantedAt
-            E2e.waitUntil("alertedKind written", ALERT_TIMEOUT_MS) { row(graph.db, TARGET).alertedKind != null }
+            val mark = awaitMark(alert)
             passed(
                 "first_permission_read_posts_the_pending_alert",
-                "alert ${alert.tag} $afterMs ms after the grant, alertedKind=${row(graph.db, TARGET).alertedKind}",
+                "alert ${alert.tag} $afterMs ms after the grant, alertedKind=$mark",
             )
         } finally {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, POST_NOTIFICATIONS)
@@ -557,6 +556,38 @@ class AnalyzerEndToEndTest {
         E2e.waitUntil("the alert of $tag", ALERT_TIMEOUT_MS, diagnose = ::diagnostics) { alertOf(tag) != null }
         alertPosted = true
         return checkNotNull(alertOf(tag))
+    }
+
+    /**
+     * Director decisions-7 §83.2: the stored mark of the target's [alert], already up, on either path of the product.
+     * Fast: the sweep that posted it found it listed and marked it. Slow (`app alert: not listed by the system yet,
+     * left pending`): the system listed it a moment after `notify`, the record stays pending and only the next publish
+     * of that kind writes the mark (`AppAlerts.postOrConfirm`). The test then causes that publish, the product's own
+     * sweep, and requires the mark and the same notification: same `postTime` and `when`, not posted again. On that
+     * path, no mark or a second post is a product finding (§83.2 point 5), never retried here.
+     */
+    private fun awaitMark(alert: StatusBarNotification): String {
+        // Sweeps run one at a time: once this holds their lock, the sweep that posted the alert has ended.
+        val fast = runBlocking { graph.alertSweeper.exclusive { row(graph.db, TARGET).alertedKind } }
+        if (fast != null) {
+            E2e.log("$TEST mark path=fast alertedKind=$fast postTime=${alert.postTime}")
+            return fast
+        }
+        val sincePostMs = System.currentTimeMillis() - alert.postTime
+        if (sincePostMs < CONFIRM_DELAYS_MS) SystemClock.sleep(CONFIRM_DELAYS_MS - sincePostMs)
+        runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
+        val mark = row(graph.db, TARGET).alertedKind
+        val now = alertOf(TARGET)
+        val line =
+            "alertedKind=$mark postTime=${alert.postTime}->${now?.postTime} " +
+                "when=${alert.notification.`when`}->${now?.notification?.`when`}"
+        E2e.log("$TEST mark path=slow $line")
+        val finding = "[§83.2 product finding] slow path, after the next publish"
+        assertNotNull("$finding: no mark: $line", mark)
+        assertNotNull("$finding: the alert is gone: $line", now)
+        assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)
+        assertEquals("$finding: posted again: $line", alert.notification.`when`, now?.notification?.`when`)
+        return checkNotNull(mark)
     }
 
     // ---- the module, the filter, the processes ----
@@ -708,6 +739,9 @@ class AnalyzerEndToEndTest {
         const val BUDGET_MS = AppBudget.TIME_MS
         const val STEP_TIMEOUT_MS = 60_000L
         const val ALERT_TIMEOUT_MS = 10_000L
+
+        /** `AppAlerts.CONFIRM_DELAYS_MS` in all (100 + 300 + 800 + 2 000 ms), and a margin: its looks are over. */
+        const val CONFIRM_DELAYS_MS = 3_200L + 1_000L
         const val SETTLE_MS = 2_000L
         const val WATCHDOG_SLACK_MS = 10_000L
         const val CLOCK_SLACK_MS = 500L
