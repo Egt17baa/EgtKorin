@@ -835,7 +835,7 @@ pub fn read_brand_official(json: &str) -> Result<HashSet<String>, String> {
 /// condition 6; second opinion §2.4.6). The build report carries it.
 pub const CRUX_ATTRIBUTION: &str = "Chrome UX Report (CrUX) by Google, licensed under CC BY 4.0 \
 (https://developer.chrome.com/docs/crux/), top 1M origins via https://github.com/zakird/crux-top-lists; \
-used only to exclude popular sites from EgtKorin's danger lists; the dataset itself is not redistributed";
+used only to exclude popular sites from EgtKorin's lists; the dataset itself is not redistributed";
 
 /// The hosts of a `crux-csv` file within the first `top` (by bucket), with their bucket.
 #[derive(Debug, Default)]

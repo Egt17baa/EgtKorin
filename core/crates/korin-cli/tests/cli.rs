@@ -4448,7 +4448,7 @@ fn build_report_has_popularity_sha256_month_and_attribution() {
             .as_str(),
             "popularity-attribution Chrome UX Report (CrUX) by Google, licensed under CC BY 4.0 \
              (https://developer.chrome.com/docs/crux/), top 1M origins via https://github.com/zakird/crux-top-lists; \
-             used only to exclude popular sites from EgtKorin's danger lists; the dataset itself is not redistributed",
+             used only to exclude popular sites from EgtKorin's lists; the dataset itself is not redistributed",
             "publishable true",
         ]
     );

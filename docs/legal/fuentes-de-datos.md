@@ -1379,6 +1379,11 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
      sin pasar de 150 nombres en total; hoy, `scripts/testdata/popularidad-canarios.txt` y la columna `crux_2026_11` de
      `scripts/testdata/fp0_regression.tsv`. Es una parte no sustancial (art. 8.1 Directiva 96/9/CE; art. 134.1 TRLPI) y
      lleva la atribución de `NOTICE`. Nunca el fichero de CrUX, ni una parte con puestos o tramos.]*
+     *[Precisión del 2026-12-20 (lote de cierre del 5c, punto 3): CrUX sirve también, fuera de línea, para encontrar en
+     las fuentes de `ads` y `trackers` entradas cuyo nombre exacto es una web que la gente visita a propósito. Lo único
+     que queda en el repositorio es la decisión del proyecto de poner un nombre en `data/excepciones-anuncios-rastreo.txt`,
+     que no guarda ningún dato de CrUX (ni puesto, ni tramo, ni qué nombres estaban en CrUX). Los recuentos se quedan
+     fuera del repositorio, y ningún texto ni mensaje nuevo dice qué nombres del fichero salieron de ese recuento.]*
   3. **Normalización (requisito de la regla 5).** De cada origen se toma el *host*: sin esquema ni puerto, en
      minúsculas, en punycode y sin punto final. Al conjunto se añaden el *host* y su dominio registrable, según la
      PSL completa (secciones ICANN y privada) más la lista `hosting`. Así, el origen `https://www.example.org`
@@ -1394,7 +1399,7 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
   6. **Atribución**, por cortesía y porque el informe comparte fragmentos. Va en `NOTICE` (cuando la regla 5 entre
      en la compilación, Plan 5c, tarea FP-2) y en la cabecera del informe: «Chrome UX Report (CrUX) by Google,
      licensed under CC BY 4.0 (https://developer.chrome.com/docs/crux/), top 1M origins via
-     https://github.com/zakird/crux-top-lists; used only to exclude popular sites from EgtKorin's danger lists;
+     https://github.com/zakird/crux-top-lists; used only to exclude popular sites from EgtKorin's lists;
      the dataset itself is not redistributed».
   7. **Revisión semestral** de la línea de licencia de la página de metodología de Google, con el vigilante de
      licencias. Si durante 14 días no puede comprobarse, la regla 5 no se desactiva: la compilación falla cerrada.
