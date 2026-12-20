@@ -4771,6 +4771,16 @@ fn every_removed_entry_is_reported_with_its_rule() {
     let inside = f.out().join("fp-report.tsv");
     let res = f.run(&["--fp-report", inside.to_str().unwrap()]);
     assert_eq!(res.status.code(), Some(1), "{res:?}");
+    // Review of FP-3, m-6: nor through a symbolic link to it.
+    #[cfg(unix)]
+    {
+        let link = f.dir.join("enlace");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(f.out(), &link).unwrap();
+        let res = f.run(&["--fp-report", link.join("fp-report.tsv").to_str().unwrap()]);
+        assert_eq!(res.status.code(), Some(1), "{res:?}");
+        assert!(!f.out().join("fp-report.tsv").exists());
+    }
 }
 
 #[test]
@@ -4931,6 +4941,17 @@ fn missing_previous_counts_applies_only_the_cap() {
         lines_with(&out, "growth-baseline"),
         ["growth-baseline previous"]
     );
+    // Review of FP-3, m-4: a group where some source has no previous count says so.
+    growth(&mut f, "a1", "g", 100);
+    growth(&mut f, "a2", "g", 100);
+    let out = assert_ok(&f.run(&["--previous-counts", &counts]));
+    assert!(lines_with(&out, "held ").is_empty(), "{out}");
+    assert_eq!(
+        lines_with(&out, "growth-baseline"),
+        ["growth-baseline partial g", "growth-baseline previous"]
+    );
+    growth(&mut f, "a1", "a1", 100);
+    growth(&mut f, "a2", "a2", 100);
     // 2 × 1.5 = 3 is not over.
     let counts = f.file(
         "source-counts.json",

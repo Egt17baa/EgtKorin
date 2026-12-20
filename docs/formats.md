@@ -1560,7 +1560,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`
   escribe con las líneas `source` de `build.out`). Ausente o ilegible: solo el tope absoluto, y la salida lo
   dice (`growth-baseline none`; con él, `growth-baseline previous`). Un grupo con alguna fuente sin recuento
-  anterior solo se compara con el tope. Una fuente **retenida** (por cualquier motivo) conserva su base
+  anterior solo se compara con el tope, y la salida lo dice (`growth-baseline partial <grupo>`). Una fuente **retenida** (por cualquier motivo) conserva su base
   anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
   entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
   (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente.
@@ -1571,7 +1571,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   llamaría «alojamiento gratuito» a los subdominios de un nombre oficial). Línea `fp-guard <id> rule=h3
   not_a_platform=<n>`. Las entradas de una fuente de `hosting` **retenida** no cuentan como plataforma
   (revisión de FP-3, I-2), ni para el control ni para esta guarda.
-- **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1)
+- **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1;
+  se comprueba con los enlaces simbólicos resueltos)
   y que la CI no escribe ni sube (R-143; solo en una compilación local): una fila
   `source\tname\trule\trank\tmatched` por entrada quitada (`rank` solo regla 5; `matched`, el nombre de la
   cadena o la línea que la quitó), ordenadas; una línea vacía y una fila por fuente

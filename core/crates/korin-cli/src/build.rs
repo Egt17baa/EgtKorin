@@ -2929,13 +2929,15 @@ type GrowthGroup<'a> = (&'a GrowthAlarm, Vec<(&'a str, usize)>);
 
 /// The growth alarm (plan 5c Task FP-3; decisions-7 §64.3, §65.3.1, §81.3.8): the sources of each
 /// `growth_alarm` group, together, past `max_entries` or past `1 + max_growth` times their
-/// previous count (when every one of them has a previous count), are all held (`growth`).
-fn growth_holds(
-    sources: &[SourceSpec],
+/// previous count (when every one of them has a previous count), are all held (`growth`). Also
+/// gives the groups where some source has no previous count (review of FP-3, m-4: only the cap).
+fn growth_holds<'a>(
+    sources: &'a [SourceSpec],
     reports: &[SourceReport],
     previous: Option<&HashMap<String, usize>>,
-) -> BTreeMap<String, &'static str> {
+) -> (BTreeMap<String, &'static str>, Vec<&'a str>) {
     let mut out = BTreeMap::new();
+    let mut partial = Vec::new();
     let mut groups: BTreeMap<&str, GrowthGroup<'_>> = BTreeMap::new();
     for s in sources {
         let (Some(g), Some(r)) = (&s.growth, reports.iter().find(|r| r.id == s.id)) else {
@@ -2947,7 +2949,7 @@ fn growth_holds(
             .1
             .push((s.id.as_str(), r.entries));
     }
-    for (alarm, members) in groups.values() {
+    for (group, (alarm, members)) in &groups {
         let now: usize = members.iter().map(|(_, n)| n).sum();
         let before: Option<usize> = previous.and_then(|p| {
             members
@@ -2955,6 +2957,9 @@ fn growth_holds(
                 .map(|(id, _)| p.get(*id).copied())
                 .sum::<Option<usize>>()
         });
+        if previous.is_some() && before.is_none() {
+            partial.push(*group);
+        }
         // Counts far below 2^53: the casts are exact.
         #[allow(clippy::cast_precision_loss)]
         let grew =
@@ -2965,7 +2970,7 @@ fn growth_holds(
             }
         }
     }
-    out
+    (out, partial)
 }
 
 /// Writes `fp-report.tsv` (plan 5c Task FP-3; R-143: never inside `--out`, never uploaded): one
@@ -3025,8 +3030,26 @@ fn write_fp_report(
 
 /// `--fp-report` must not be inside `--out` (R-143: the per-name report is never published).
 fn check_fp_report_path(report: &Path, out: &Path) -> Result<(), BuildError> {
-    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    if abs(report).starts_with(abs(out)) {
+    // Review of FP-3, m-6: the deepest existing ancestor is resolved (symbolic links followed),
+    // so a link cannot put the report inside `--out`.
+    let resolved = |p: &Path| {
+        let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut rest = Vec::new();
+        let mut head = abs.as_path();
+        loop {
+            if let Ok(real) = head.canonicalize() {
+                return rest.iter().rev().fold(real, |acc, c| acc.join(c));
+            }
+            match (head.parent(), head.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    head = parent;
+                }
+                _ => return abs,
+            }
+        }
+    };
+    if resolved(report).starts_with(resolved(out)) {
         return Err(usage(format!(
             "--fp-report {} is inside --out: the per-name report is never published",
             report.display()
@@ -3137,7 +3160,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     let mut holds = a.holds.clone();
     let has_growth = sources.sources.iter().any(|s| s.growth.is_some());
     let previous_counts = a.previous_counts.as_deref().and_then(read_previous_counts);
-    for (id, reason) in growth_holds(&sources.sources, &source_reports, previous_counts.as_ref()) {
+    let (growth, partial_groups) =
+        growth_holds(&sources.sources, &source_reports, previous_counts.as_ref());
+    for (id, reason) in growth {
         holds.entry(id).or_insert(reason);
     }
     let fp_run = apply_fp(
@@ -3262,6 +3287,11 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         withheld.push(kind);
     }
     if has_growth {
+        hold_lines.extend(
+            partial_groups
+                .iter()
+                .map(|g| format!("growth-baseline partial {g}")),
+        );
         hold_lines.push(format!(
             "growth-baseline {}",
             if previous_counts.is_some() {
