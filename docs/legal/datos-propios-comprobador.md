@@ -10,6 +10,11 @@
   (`LICENSES/Apache-2.0.txt`), no bajo la GPL. Los cinco de texto llevan la cabecera
   `SPDX-License-Identifier: Apache-2.0`; `data/marcas.json`, que no admite comentarios, declara su licencia aquí y en
   `NOTICE`.
+- **Criterio de entrada y descargo (`data/marcas.json`):** figuran entidades, públicas o privadas, a las que suelen
+  nombrar los mensajes sobre los que avisan las autoridades de ciberseguridad o las propias entidades; no se escribe
+  ninguna razón por entidad. Los nombres y dominios de `data/marcas.json` se usan solo para reconocer cuándo un
+  mensaje nombra a una entidad con un enlace que no es suyo. Figurar en él no implica aval ni valoración de la
+  entidad, ni ninguna relación entre ella y EgtKorin.
 - **Prueba automática:** `scripts/test_data_files.py` (`CheckerOwnData`) comprueba que cada marca y dominio de
   `data/marcas.json` y cada entrada de los ficheros de texto tienen aquí su fila con página `https://` y fecha, y que
   los ficheros siguen las reglas del motor; `core/crates/korin-core/tests/check_brands_data.rs` comprueba que ningún

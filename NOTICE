@@ -23,10 +23,14 @@ remain available under it.
 
 The project's own data files (data/lists/*.txt, data/*.txt, data/marcas.json,
 data/trackers.json and data/sources.json, all written by the project) are
-licensed under the
-Apache License, Version 2.0 (LICENSES/Apache-2.0.txt), not under the GPL. The
-text of the Apache License 2.0, which also applies to the Apache-licensed
-components listed below, is in LICENSES/Apache-2.0.txt.
+licensed under the Apache License, Version 2.0 (LICENSES/Apache-2.0.txt), not
+under the GPL. The text of the Apache License 2.0, which also applies to the
+Apache-licensed components listed below, is in LICENSES/Apache-2.0.txt.
+
+The names and domains in data/marcas.json are used only to recognise when a
+message names an entity with a link that is not its own. Being listed there
+implies no endorsement or assessment of the entity, and no relationship between
+it and EgtKorin.
 
 The full licence texts and copyright notices of the third-party code built
 into the app are in LICENSES/third-party-rust.txt (Rust engine) and
