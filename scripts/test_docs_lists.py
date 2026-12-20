@@ -257,11 +257,14 @@ class PendientesPlan5b(unittest.TestCase):
 # Director ruling §76 (2026-12-20): these opinions name third parties with a judgement and are never committed, whole
 # or redacted; their conclusions and conditions are in docs/legal/fuentes-de-datos.md §10. They are matched by file
 # name and by the SHA-256 of the private originals (hard-coded here, so the test never needs .superpowers/).
-UNPUBLISHED_OPINION_PATTERNS = ("*c02-tres-fuentes*", "*c02-ronda2*", "*residuo-tranco*")
+UNPUBLISHED_OPINION_PATTERNS = ("*c02-tres-fuentes*", "*c02-ronda2*", "*residuo-tranco*",
+                                "*phishing-database-reverificacion*")
 UNPUBLISHED_OPINION_SHA256 = frozenset({
     "386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74",  # dictamen-c02-tres-fuentes.md
     "24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc",  # dictamen-c02-ronda2.md
     "260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0",  # dictamen-residuo-tranco.md
+    # «Reverificación: Phishing.Database como fuente de EgtKorin» (2026-12-06), out of the tree on 2026-12-20 (§76)
+    "4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c",
 })
 
 
@@ -332,7 +335,7 @@ class LegalRegister(unittest.TestCase):
                 self.assertEqual([Path("renamed.md")], unpublished_opinions(root, names + [Path("renamed.md")]))
             finally:
                 globals()["UNPUBLISHED_OPINION_SHA256"] = saved
-        self.assertEqual(3, len(UNPUBLISHED_OPINION_SHA256))
+        self.assertEqual(4, len(UNPUBLISHED_OPINION_SHA256))
 
     def test_hash_section_promises_no_human_confirmation(self):
         item = wrong_app_item(legal_section("## 4. "))

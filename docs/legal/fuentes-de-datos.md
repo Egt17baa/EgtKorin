@@ -402,29 +402,24 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
     «any time one of our sources lists a link» sin nombrarlas.
   - `https://phish.co.za/` y las descargas `https://phish.co.za/latest/…`: **503** hoy; no se
     pudieron leer sus condiciones.
-  - Indicio indirecto (búsqueda web; no fuente primaria): un análisis de Bolster AI cifra en un
-    92,68 % el solape con PhishStats. Las condiciones de PhishStats (`https://phishstats.info/terms`,
-    cláusula 5) prohíben «Share, resell, or redistribute raw PhishStats data feeds without our
-    written permission».
-- **Análisis:** el §8.4 condiciona esta fuente a «que se confirme que sus fuentes no imponen
-  condiciones restrictivas». No se puede confirmar: los orígenes no se declaran, el solape
-  sugiere fuentes con condiciones restrictivas y el autor de una recopilación no puede
-  relicenciar en MIT datos ajenos (*nemo dat*). El README tampoco se ha actualizado desde el
-  2026-10-02 y el servidor de descargas no responde.
+- **Análisis:** el §8.4 condiciona esta fuente a que se confirme que sus orígenes no imponen
+  condiciones restrictivas. No se puede confirmar, porque los orígenes no se declaran, y una
+  recopilación solo puede licenciar lo que es suyo (*nemo dat*). [El análisis anterior, que citaba
+  un estudio de terceros, se retira el 2026-12-20: no era necesario para el veredicto.]
 - **Veredicto:** rechazada (no verificable). El usuario decidió el 2026-12-04 no abrir un
   *issue* a los mantenedores. Solo se reconsideraría si ellos publican por su cuenta los orígenes
   y sus licencias.
 - **Re-verificación (2026-12-06, a petición del usuario):** sigue rechazada: orígenes aún no
-  declarados; PhishStats (cl. 5) y OpenPhish prohíben redistribuir; sin actualizaciones desde el
-  2026-10-02; phish.co.za sigue en 503. Dictamen: `dictamenes/2026-12-06-phishing-database-reverificacion.md`.
+  declarados; sin actualizaciones desde el 2026-10-02; phish.co.za sigue en 503 (dictamen no publicado,
+  §10.7).
 
 ### blocklistproject
 
 - **Fuentes primarias consultadas (2026-12-04):** `https://raw.githubusercontent.com/blocklistproject/Lists/master/LICENSE`
   (Unlicense) y `…/README.md`: «Upstream Source Monitoring — Automatically sync with trusted
   upstream blocklists… **Current Sources:** ShadowWhisperer, zachlagden, Hagezi, and more.»
-- **Análisis:** incorpora Hagezi (excluida por el §8.4) y otras sin identificar; la Unlicense del
-  recopilador no cubre esos datos.
+- **Análisis:** su README declara que sincroniza listas de terceros, entre ellas una excluida por el §8.4; con el
+  criterio del §1.1 (*nemo dat*), no se admite.
 - **Veredicto:** rechazada.
 
 ### lightswitch05
@@ -1346,7 +1341,7 @@ medidos no se publican.
 
 | Fuente | Veredicto | Motivo y totales |
 |---|---|---|
-| `scamsniffer-domains` | **fuera de la V1** | Licencia GPL-3.0 compatible, pero de sus 367 237 entradas, 35 están entre los 100 000 primeros de una lista pública de popularidad (120 en el primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos. Las medidas alternativas no bastan para una lista grande que dice «estafa». Vuelta: §11, su ficha. |
+| `scamsniffer-domains` | **fuera de la V1** | Licencia GPL-3.0 compatible, pero de sus 367 237 entradas, 35 están entre los 100 000 primeros de una lista pública de popularidad (120 en el primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos. Con el criterio del §1.5 (precisión antes que cobertura), no se admite en la V1. Vuelta: §11, su ficha. |
 | `netapi-compromised` | **fuera definitivamente** (titular) | El abogado la admitía con condiciones (solo sus 566 entradas de detección propia, 0 entre los 100 000 primeros, solo como «Precaución» del comprobador). El titular la excluye: «NetAPI fuera definitivamente». Su Top 1M tampoco se usa como lista de popularidad. |
 | `adguard-*` (ocho secciones) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c): unas 314 entradas de las secciones `*_firstparty` son dominios registrables y se descartan; ninguna coincide con los *hosts* que necesitan la app o el canal. |
 | `ublock-badware` | **admitida con condiciones** | Grupo b. Con `$doc` hay 2 196 reglas de host; solo entran las reglas puras sin `$doc` (57 el 2026-12-11), revisadas una a una antes de activarla (vía de menos de 2 000 entradas). |
@@ -1388,6 +1383,7 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 | 2026-12-20 | Dictamen: nueva redacción de C0.2 y veredicto sobre ScamSniffer, NetAPI y AdGuard | `386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74` |
 | 2026-12-20 | Dictamen, segunda ronda de C0.2: lista de popularidad, reglas 1 a 7 de §64.6, canal de falsos positivos y apps de monitorización | `24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc` |
 | 2026-12-20 | Nota jurídica: residuo del PR #4 y uso de Tranco en una medición propia fuera de línea | `260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0` |
+| 2026-12-06 | Reverificación: Phishing.Database como fuente de EgtKorin · retirado del árbol el 2026-12-20 (§76; publicado antes de la regla) | `4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c` |
 
 ### 10.8 Licencias de salida, frases de modificación y textos de «Licencias»
 
@@ -1870,8 +1866,8 @@ fuente ni una entrada.
 - **Procedencia:** las secciones de servidores solo tienen `!#include` de la lista MIT `cname-trackers` ya aprobada
   (no se expanden: son comentarios para el compilador) y ninguna mención de EasyList ni de otras listas. Rechazados:
   los filtros compilados Base y Tracking Protection (incluyen EasyList o EasyPrivacy), el AdGuard DNS filter
-  (agregador), Annoyances y URL Tracking. Riesgo residual de copias puntuales de EasyList sin declarar, aceptado como
-  el de uBlock, con retirada inmediata ante cualquier reclamación.
+  (agregador), Annoyances y URL Tracking. Riesgo residual, común a toda lista comunitaria: que una entrada concreta
+  proceda de otra lista sin declararlo; se acepta con retirada inmediata ante cualquier reclamación.
 - **Condiciones del dictamen del 2026-12-11, §3.20, que se mantienen todas:**
   1. solo los ocho ficheros exactos de la rama `master` (reglas puras contadas el 2026-12-11: Base `adservers` 687,
      Base `adservers_firstparty` 315, Mobile `adservers` 881, Spanish `adservers` 49, Spanish `adservers_firstparty` 9,
@@ -2059,8 +2055,8 @@ fuente ni una entrada.
   director del 2026-12-20). Sustituye a la admisión del 2026-12-11. **Porqué** (dictamen del 2026-12-20, §4.1): de
   sus 367 237 entradas, 35 están entre los 100 000 sitios más visitados de una lista pública de popularidad (120 en el
   primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos: el tipo de
-  error que ninguna lista de popularidad detecta. Las medidas alternativas no bastan para una lista grande y
-  heterogénea que dice «estafa» (§10.5).
+  error que ninguna lista de popularidad detecta. Con el criterio del §1.5 (precisión antes que cobertura), no se
+  admite en la V1.
 - **Lo que la traería de vuelta** (dictamen del 2026-12-20, §5.4): que el canal tenga una resta de dominios populares
   y que una medición previa muestre 0 entradas del top 100 000 tras la resta y la exclusión de plataformas; seguirían
   aplicándose las condiciones del dictamen del 2026-12-11 (§3.14), más la exclusión de las plataformas de contenido de
