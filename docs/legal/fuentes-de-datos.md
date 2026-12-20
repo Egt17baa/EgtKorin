@@ -1,11 +1,12 @@
 # Dictamen sobre las fuentes de datos de EgtKorin
 
-- **Proyecto:** EgtKorin (Apache-2.0). Titular y desarrollador: el seudónimo **Egt17baa**.
-  *[Nota 2026-12-11, decisión del titular: código GPL-3.0-only desde el 2026-12-11; datos propios Apache-2.0
-  (`LICENSES/Apache-2.0.txt`). Dictamen: `dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`.]*
+- **Proyecto:** EgtKorin. Código bajo GPL-3.0-only (con los términos adicionales del art. 7 en
+  `NOTICE`) desde el 2026-12-11; versiones anteriores, Apache-2.0. Datos propios de `data/`: Apache-2.0. Titular y
+  desarrollador: el seudónimo **Egt17baa**.
 - **Emisor:** abogado digital del proyecto (borrador profesional; no sustituye la firma de un
   abogado colegiado en la jurisdicción correspondiente).
-- **Fecha de referencia del análisis y de todas las consultas:** 4 de diciembre de 2026.
+- **Fechas de referencia:** cada ficha da la fecha de sus consultas; la versión vigente del
+  documento es la del 2026-12-20.
 - **Alcance:** fuentes candidatas para `data/sources.json` (Plan 2, canal de listas firmadas) y
   fuentes citadas en el diseño (§4, §5, §8.4 y §10 de
   `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md`).
@@ -14,7 +15,15 @@
 
 ## 1. Criterio aplicado
 
-1. **Política del proyecto (§5 del diseño, aprobada por el usuario).** Los datos solo pueden
+1. **Política del proyecto (§5 del diseño, aprobada por el usuario).**
+
+   > **Texto vigente (2026-12-20):** se admiten datos con licencia MIT, Apache-2.0, BSD-2/3-Clause, ISC, CC0-1.0,
+   > Unlicense, CC-BY-4.0, CC-BY-SA-4.0, GPL-3.0(-only/-or-later), LGPL-3.0 y MPL-2.0, con las condiciones del §10.8
+   > para la licencia de salida; más las excepciones nominativas de CERT Polska, ESET, AdGuard cname-trackers y
+   > Unicode confusables. Siguen excluidas las que incorporan una fuente excluida, las NC/ND y CC-BY-SA-3.0 o
+   > anteriores. Lo que sigue es historia.
+
+   Los datos solo pueden
    tener licencia MIT, Apache-2.0, CC0 o dominio público, o ser creados por el proyecto
    (Apache-2.0). Se excluyen siempre StevenBlack (unificada), EasyList, AdGuard, Hagezi,
    Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish y cualquier fuente
@@ -133,18 +142,18 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 | [`peterdavehello-shorteners`](#peterdavehello-shorteners) | PeterDaveHello url-shorteners | shorteners | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` | domains | CC-BY-SA-4.0 | libre, sin registro | **admitida con condiciones** (solo «Precaución») |
 | [`publicsuffix-list`](#publicsuffix-list) | Public Suffix List (Mozilla Foundation) | psl | `https://publicsuffix.org/list/public_suffix_list.dat` | psl | MPL-2.0 | libre, sin registro | **admitida con condiciones** (fichero separado) |
 | [`et-open-phishing`](#et-open-phishing) | Emerging Threats Open (phishing rules, ET-authored subset) | phishing | `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules` | suricata-et | BSD-3-Clause | libre, sin registro | **admitida con condiciones** (subconjunto; espera su medición, §1.5) |
-| [`ublock-badware`](#ublock-badware) | uBlock Origin uAssets (Badware risks) | malware | `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (solo reglas revisadas una a una) |
+| [`ublock-badware`](#ublock-badware) | uBlock Origin uAssets (Badware risks) | malware | `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`echap-stalkerware-websites`](#echap-stalkerware-websites) | Echap stalkerware-indicators (websites) | — | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml` (solo `websites`) | echap-websites | CC-BY-4.0 | libre, sin registro | **no activable** en la V1 (§10.3); sin entrada |
 | [`zscaler-iocs`](#zscaler-iocs) | Zscaler ThreatLabz IOCs | hashes | `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip` | hashes-text (zip, `members: "*/*.txt"`) | MIT | libre, sin registro | **admitida con condiciones** (solo SHA-256) |
 | [`easylist`](#easylist) | EasyList | ads | `https://easylist.to/easylist/easylist.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
 | [`easyprivacy`](#easyprivacy) | EasyPrivacy | trackers | `https://easylist.to/easylist/easyprivacy.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
 | [`adguard-base-adservers`](#adguard-base-adservers) | AdGuard Filters (Base, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
-| [`adguard-base-adservers-firstparty`](#adguard-base-adservers-firstparty) | AdGuard Filters (Base, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-base-adservers-firstparty`](#adguard-base-adservers-firstparty) | AdGuard Filters (Base, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20, decisión del titular) |
 | [`adguard-mobile-adservers`](#adguard-mobile-adservers) | AdGuard Filters (Mobile, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
 | [`adguard-spanish-adservers`](#adguard-spanish-adservers) | AdGuard Filters (Spanish/Portuguese, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
-| [`adguard-spanish-adservers-firstparty`](#adguard-spanish-adservers-firstparty) | AdGuard Filters (Spanish/Portuguese, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-spanish-adservers-firstparty`](#adguard-spanish-adservers-firstparty) | AdGuard Filters (Spanish/Portuguese, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20, decisión del titular) |
 | [`adguard-tracking-servers`](#adguard-tracking-servers) | AdGuard Filters (Tracking Protection, tracking servers) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
-| [`adguard-tracking-servers-firstparty`](#adguard-tracking-servers-firstparty) | AdGuard Filters (Tracking Protection, tracking servers first-party) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-tracking-servers-firstparty`](#adguard-tracking-servers-firstparty) | AdGuard Filters (Tracking Protection, tracking servers first-party) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20, decisión del titular) |
 | [`adguard-mobile-tracking`](#adguard-mobile-tracking) | AdGuard Filters (Tracking Protection, mobile) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
 | [`notrack-trackers`](#notrack-trackers) | NoTrack Tracker Blocklist (QuidsUp) | trackers | `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt` | domains (comentario por línea) | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (2026-12-11) |
 | [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **admitida con condiciones** (2026-12-11) |
@@ -153,9 +162,8 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 | [`scamsniffer-domains`](#scamsniffer-domains) | ScamSniffer scam-database | — | — | — | GPL-3.0 | — | **fuera de la V1** (2026-12-20) |
 | [`netapi-compromised`](#netapi-compromised) | NetAPI (dominios comprometidos) | — | — | — | CC-BY-4.0 | — | **fuera definitivamente** (titular, 2026-12-20) |
 
-**Resultado por tipo de lista:** los cinco tipos (`ads`, `trackers`, `phishing`, `malware` y
-`hashes`) tienen fuentes aprobadas; las de `hashes` son `eset-malware-ioc`, `talos-iocs` y
-`echap-stalkerware-hashes` (ver §6).
+**Resultado por tipo de lista (2026-12-20):** `ads`, `trackers` y `hashes` tienen fuentes aprobadas; `phishing`,
+solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 2026-12-20; la app lo indica).
 
 ## 3. Fichas por fuente
 
@@ -363,6 +371,7 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
   KFL2, filtrarlo, combinarlo) y redistribuirlo públicamente en GitHub Releases y en la APK, a
   terceros indeterminados (algunos usarán la app en un entorno comercial, y el código es
   Apache-2.0). No hay licencia libre ni consentimiento expreso. No cumple el §5.
+  [2026-12-11: el código pasa a GPL-3.0-only; el análisis no cambia.]
 - **Datos técnicos (por si el usuario obtuviera permiso escrito):** la exportación comunitaria es
   `https://urlhaus-api.abuse.ch/v2/files/exports/<AUTH-KEY>/hostfile.txt` (formato `hosts`, sin
   comprimir). **La clave va en la ruta de la URL, no en una cabecera `Auth-Key`**, según la API
@@ -511,15 +520,17 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
    dónde pedir la corrección a la fuente; vuelve a comprobarlo en cada publicación durante un máximo de 14 días y
    cierra el aviso. **Ningún aviso retira por sí solo un dominio.** Un dominio sale de las listas de peligro por
    las reglas fijas del control de falsos positivos o porque su fuente lo retira. Los dominios avisados que siguen
-   listados al cierre se revisan en la revisión semestral (§4.3); en ella, o ante una reclamación formal, el
-   proyecto puede añadir el dominio a `data/falsos-positivos.txt`, con dictamen previo. `data/never-block.txt`
+   listados al cierre se revisan en la revisión mensual. Ante una reclamación formal del titular del dominio por la
+   vía de abajo, el proyecto retira el dominio de las listas de peligro (regla 7, `data/falsos-positivos.txt`) en la
+   publicación siguiente, y después estudia el caso con su abogado. Una retirada así no es una valoración del
+   dominio. `data/never-block.txt`
    queda para los *hosts* del sistema, de la app y de las marcas. Las reclamaciones formales y el ejercicio de
    derechos de protección de datos van por seguridad.egt17baa@gmail.com. Vías de corrección de las fuentes: CERT Polska,
    objeción ante la UKE (art. 21 de la ley polaca de 28-7-2023); las demás, sus *issues* de GitHub.
    *[Texto del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §5.2 y §6.3; sustituye al anterior, que
    mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
    `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
-   referencia, sin datos personales; ese fichero no responde a avisos: lo edita el proyecto en la revisión semestral
+   referencia, sin datos personales; ese fichero no responde a avisos: lo edita el proyecto en la revisión mensual
    o ante una reclamación formal, nunca el proceso automático.]*
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
@@ -584,6 +595,11 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
    > Una reclamación formal va por seguridad.egt17baa@gmail.com.
 
    Este texto lo lee el abogado digital en la Tarea 19 del Plan 5c antes de su publicación en la app.
+8. **Datos personales en las listas.** Un dominio puede ser dato personal (art. 4.1 RGPD). Base: interés legítimo en
+   la seguridad de las redes y de la información (art. 6.1.f y considerando 49 RGPD). Información: este documento y
+   el README (art. 14.5.b). Minimización: solo nombres de dominio, sin comentarios, clasificaciones por empresa ni
+   nombres de personas (PSL, NoTrack, Echap). Derechos (arts. 15 a 21): por seguridad.egt17baa@gmail.com; una
+   oposición se resuelve retirando el dominio (regla 7).
 
 ## 5. Conclusión
 
@@ -1222,7 +1238,7 @@ director del 2026-12-20). Texto literal:
 > les aplica:
 > - se descartan los sufijos públicos y los dominios genéricos de plataformas;
 > - en las secciones pensadas para subdominios (`*_firstparty`), se descarta toda entrada que sea un dominio
->   registrable;
+>   registrable; [En la V1 no entra ninguna sección `*_firstparty`.]
 > - hay una alarma de crecimiento (tope) que retiene la fuente hasta su revisión.
 >
 > d) En todas, el bloqueo es reversible por el usuario («Permitir este dominio»), y se aplican el canal y la
@@ -1253,7 +1269,10 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
 
 - **Elección (dictamen del 2026-12-20; aprobada por el titular el 2026-12-20, respuesta «Sí»):** el tramo de
   1 000 000 de orígenes del Chrome UX Report (CrUX) de Google, en el volcado mensual público
-  `zakird/crux-top-lists`. Licencia: CC BY 4.0, declarada por Google, que licencia también el derecho *sui generis*
+  `zakird/crux-top-lists`. Licencia: CC BY 4.0, declarada por Google («CrUX datasets by Google are licensed under a
+  Creative Commons Attribution 4.0 International License», `https://developer.chrome.com/docs/crux/methodology`,
+  leída el 2026-12-20). Si otra página describe otra licencia, manda la de Google. CC BY 4.0 licencia también el
+  derecho *sui generis*
   (CC BY 4.0, §1(m) y §4). Es la candidata más difícil de manipular, porque mide cargas de página reales y no
   enlaces ni consultas DNS. El volcado no lleva fichero de licencia propio; quien lo vuelca no añade derechos que
   pueda oponer en la UE (un listado de orígenes por tramos no es original, art. 10 TRLPI; dato de residencia fuera
@@ -1262,8 +1281,9 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
   lista en la V1); Tranco (no declara licencia propia y tiene componentes no comerciales; solo para medir fuera de
   línea, §10.6); Cisco Umbrella (sin licencia); la Top 1M de NetAPI (fuera por decisión del titular).
 - **Condiciones de uso** (todas obligatorias):
-  1. **Descarga:** `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz`, en
-     Actions y sin clave. El informe de la compilación anota el SHA-256 del fichero y el mes del dato.
+  1. **Descarga:** el fichero `AAAAMM.csv.gz` más reciente de
+     `https://github.com/zakird/crux-top-lists/tree/main/data/global`, en Actions y sin clave. El informe de la
+     compilación anota el SHA-256 del fichero y el mes del dato.
   2. **Nunca en el repositorio, en un artefacto ni en una publicación.** Como mucho, en la caché de Actions.
   3. **Normalización (requisito de la regla 5).** De cada origen se toma el *host*: sin esquema ni puerto, en
      minúsculas, en punycode y sin punto final. Al conjunto se añaden el *host* y su dominio registrable, según la
@@ -1300,8 +1320,10 @@ propios, incluido el software libre de uso general), **nunca entra en un tipo de
 «Riesgo»). Motivo: `malware` es una afirmación de hecho sobre el software (dice que es código malicioso), y la
 categoría la elige el proyecto, no la fuente; para esas apps la afirmación no se puede probar, porque el mal uso es
 una cualidad del uso, no del código. El riesgo está en la etiqueta (intromisión en el honor de una persona
-jurídica, art. 7.7 LO 1/1982; daños, art. 1902 CC; en otras jurisdicciones, figuras análogas), no en el bloqueo
-reversible en el dispositivo del usuario.
+jurídica, art. 7.7 LO 1/1982; daños, art. 1902 CC; si se apreciara finalidad concurrencial, también art. 9 de la
+Ley 3/1991 de Competencia Desleal (denigración)), no en el bloqueo reversible en el dispositivo del usuario. En
+EE. UU., la protección legal de los filtros de software no ampara una clasificación con motivo competitivo, y EgtKorin
+no compite con nadie.
 
 Lo que se deduce:
 1. **Fuera siempre:** las webs de los vendedores de estas apps (campo `websites` de Echap) y su dominio principal,
@@ -1338,8 +1360,8 @@ medidos no se publican.
 |---|---|---|
 | `scamsniffer-domains` | **fuera de la V1** | Licencia GPL-3.0 compatible, pero de sus 367 237 entradas, 35 están entre los 100 000 primeros de una lista pública de popularidad (120 en el primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos. Con el criterio del §1.5 (precisión antes que cobertura), no se admite en la V1. Vuelta: §11, su ficha. |
 | `netapi-compromised` | **fuera definitivamente** (titular) | El abogado la admitía con condiciones (solo sus 566 entradas de detección propia, 0 entre los 100 000 primeros, solo como «Precaución» del comprobador). El titular la excluye: «NetAPI fuera definitivamente». Su Top 1M tampoco se usa como lista de popularidad. |
-| `adguard-*` (ocho secciones) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c): unas 314 entradas de las secciones `*_firstparty` son dominios registrables y se descartan; ninguna coincide con los *hosts* que necesitan la app o el canal. |
-| `ublock-badware` | **admitida con condiciones** | Grupo b. Con `$doc` hay 2 196 reglas de host; solo entran las reglas puras sin `$doc` (57 el 2026-12-11), revisadas una a una antes de activarla (vía de menos de 2 000 entradas). |
+| `adguard-*` (cinco secciones de servidores) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c). Las tres secciones `*_firstparty` quedan fuera de la V1 (titular). |
+| `ublock-badware` | **fuera de la V1** | Admisión por revisión propia; categoría retirada. |
 | `echap-stalkerware-websites` | **no activable** | Unos 1 971 elementos en el YAML (medición aproximada, sin aislar `websites`), con nombres del primer tramo de popularidad; además, §10.3.1. |
 | `easylist`, `easyprivacy`, `jcoscia-evasive-ads`, `notrack-trackers`, `perflyst-smarttv` | se activan con C0.2.c | Grupo c. |
 | `peterdavehello-shorteners`, `shadowwhisperer-urlshortener` | se activan con C0.2.c | Acortadores, «Precaución» sin texto de estafa: el texto («es un acortador de enlaces») es cierto y neutro. |
@@ -1356,7 +1378,7 @@ estafas) lo fija el abogado en su lectura de los textos por tipo (Plan 5c, tarea
 ### 10.6 Medición de admisión con Tranco, fuera de línea
 
 Una medición de admisión (§1.5) puede usar la lista Tranco como segunda referencia, para los nombres que no son
-webs, solo con estas cinco condiciones (nota jurídica del 2026-12-20):
+webs, solo con estas seis condiciones (nota jurídica del 2026-12-20 y revisión del abogado del 2026-12-20):
 
 a) **Solo en local**, en la máquina de quien mide; nunca en GitHub Actions, en el repositorio, en un artefacto ni en
    una publicación.
@@ -1368,6 +1390,11 @@ d) **Solo como referencia adicional para decidir**, nunca como regla del product
    ni entra en las listas publicadas por estar o no en Tranco. La compilación usa solo CrUX (§10.2).
 e) **Uso no comercial.** Si EgtKorin empieza a tener ingresos, se revisa esta condición antes de la siguiente
    medición.
+f) Antes de cada medición se comprueba que `tranco-list.eu` no ha publicado una reserva de derechos para la minería
+   (condiciones, *robots.txt* o metadatos); si la hay, no se usa.
+
+**Base jurídica:** excepción de minería de textos y datos (art. 4 Directiva (UE) 2019/790; art. 67 RDL 24/2021), que
+cubre también el derecho *sui generis*.
 
 ### 10.7 Dictámenes no publicados
 
@@ -1379,6 +1406,7 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 | 2026-12-20 | Dictamen, segunda ronda de C0.2: lista de popularidad, reglas 1 a 7 de §64.6, canal de falsos positivos y apps de monitorización | `24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc` |
 | 2026-12-20 | Nota jurídica: residuo del PR #4 y uso de Tranco en una medición propia fuera de línea | `260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0` |
 | 2026-12-06 | Reverificación: Phishing.Database como fuente de EgtKorin · retirado del árbol el 2026-12-20 (§76; publicado antes de la regla) | `4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c` |
+| 2026-12-20 | Revisión del "Dictamen sobre las fuentes de datos de EgtKorin" | `e471e0baed189de53251e7437971def6d366f844b2364dce7847376ec1c6cade` |
 
 ### 10.8 Licencias de salida, frases de modificación y textos de «Licencias»
 
@@ -1423,11 +1451,10 @@ muestra junto a `NOTICE`; la licencia exacta de cada lista la calcula `publish_l
 - **Rastreadores (`trackers`):** «Lista de rastreadores: incluye datos de EasyPrivacy, AdGuard Filters y NoTrack
   (GPL), y se publica bajo la GNU GPL versión 3. Es una versión modificada de sus fuentes; la fuente está en la
   publicación de las listas. Atribuciones: ver NOTICE.»
-- **Malware (`malware`):** «Lista de malware: incluye reglas revisadas de uBlock Origin uAssets (GPL), y se publica
-  bajo la GNU GPL versión 3. Es una versión modificada de su fuente; la fuente está en la publicación de las listas.
-  Atribuciones: ver NOTICE.»
-- **Phishing (`phishing`):** «Lista de phishing: datos de CERT Polska y de Emerging Threats Open (BSD), con sus
-  avisos en NOTICE. Es una versión modificada de sus fuentes.»
+- **Phishing (`phishing`):** «Lista de phishing: datos de la Lista de advertencias de CERT Polska (política de uso
+  de datos de NASK-PIB) y, si entra, de Emerging Threats Open (BSD-3-Clause), con sus avisos en NOTICE. Es una
+  versión modificada de sus fuentes.» Mientras Emerging Threats Open no entre, solo la parte de CERT Polska (sin «y,
+  si entra, de Emerging Threats Open (BSD-3-Clause)»).
 - **Acortadores (`shorteners`):** «Lista de acortadores de enlaces: incluye datos de URL Shorteners de Peter Dave
   Hello (CC BY-SA 4.0) y de ShadowWhisperer, y se publica bajo CC BY-SA 4.0. Es una versión modificada de sus
   fuentes; la fuente está en la publicación de las listas. Atribuciones: ver NOTICE.»
@@ -1775,6 +1802,10 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   https://github.com/uBlockOrigin/uAssets, GPL-3.0, modificada»).
 - **Veredicto:** **admitida con condiciones** (solo reglas revisadas una a una).
 
+**Veredicto (2026-12-20): fuera de la V1.** Por prudencia: su admisión dependía de una revisión propia del proyecto,
+entrada por entrada, y la categoría `malware` quedó retirada el 2026-12-20. Volver exigiría una fuente medida para
+esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen.
+
 ### echap-stalkerware-websites
 
 - **Fuente:** `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml`, la misma fuente y
@@ -1848,25 +1879,25 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
 
 ### adguard-filters
 
-Condiciones comunes de las ocho fichas `adguard-*` siguientes; forman parte, enteras, de cada una de ellas. No es una
-fuente ni una entrada.
+Condiciones comunes de las cinco fichas `adguard-*` admitidas (`adguard-base-adservers`, `adguard-mobile-adservers`,
+`adguard-spanish-adservers`, `adguard-tracking-servers`, `adguard-mobile-tracking`); forman parte, enteras, de cada
+una de ellas. No es una fuente ni una entrada.
 
 - **Decisión del titular (2026-12-11), en sus palabras:** «AdGuard pero si es compatible con nuestra licencia y está
   disponible algo de AdGuard si podríamos poner algo que este compatible». Relaja el principio «Nada se copia de
   AdGuard» **solo para listas de datos**; el código, el motor de reglas, la sintaxis propia y el diseño de AdGuard
   siguen sin copiarse (diseño v1, §3.1, modificación del 2026-12-11).
-- **Licencia (2026-12-11; comprobada de nuevo el 2026-12-20):** cada filtro lleva `! License:
-  https://github.com/AdguardTeam/AdguardFilters/blob/master/LICENSE`, texto íntegro de la GPLv3 sin declaración de
-  versión; por GPLv3 §14 se elige la versión 3: `GPL-3.0-only`.
+- **Licencia:** `https://github.com/AdguardTeam/AdguardFilters/blob/master/LICENSE`, texto íntegro de la GPLv3 sin
+  declaración de versión (comprobado el 2026-12-20). Los ficheros de sección no llevan cabecera de licencia; los
+  cubre el `LICENSE` del repositorio. Por GPLv3 §14 se elige la versión 3: `GPL-3.0-only`.
 - **Procedencia:** las secciones de servidores solo tienen `!#include` de la lista MIT `cname-trackers` ya aprobada
   (no se expanden: son comentarios para el compilador) y ninguna mención de EasyList ni de otras listas. Rechazados:
   los filtros compilados Base y Tracking Protection (incluyen EasyList o EasyPrivacy), el AdGuard DNS filter
   (agregador), Annoyances y URL Tracking. Riesgo residual, común a toda lista comunitaria: que una entrada concreta
   proceda de otra lista sin declararlo; se acepta con retirada inmediata ante cualquier reclamación.
 - **Condiciones del dictamen del 2026-12-11, §3.20, que se mantienen todas:**
-  1. solo los ocho ficheros exactos de la rama `master` (reglas puras contadas el 2026-12-11: Base `adservers` 687,
-     Base `adservers_firstparty` 315, Mobile `adservers` 881, Spanish `adservers` 49, Spanish `adservers_firstparty` 9,
-     Spyware `tracking_servers` 1 500, Spyware `tracking_servers_firstparty` 6 112, Spyware `mobile` 1 122);
+  1. solo los cinco ficheros exactos de la rama `master` (reglas puras contadas el 2026-12-11: Base `adservers` 687,
+     Mobile `adservers` 881, Spanish `adservers` 49, Spyware `tracking_servers` 1 500, Spyware `mobile` 1 122);
   2. solo reglas `||dominio^` sin `$` ni ruta; se descartan, no se convierten, `$third-party`, `$domain=`, `@@`, las
      reglas cosméticas y de *scriptlet*, las líneas `!#include` y los comentarios;
   3. atribución en `NOTICE` y en «Licencias» (abajo); la marca «AdGuard» solo ahí, nunca en el nombre, la promoción
@@ -1881,11 +1912,8 @@ fuente ni una entrada.
 - **Condiciones del dictamen del 2026-12-20 (§5.3), enteras:**
   1. **Uso:** solo en las listas `ads` y `trackers`; nunca en `phishing`, `malware` ni «Precaución». Texto: «coincide
      con una lista de servidores de anuncios o de rastreo (AdGuard Filters)».
-  2. **Secciones `*_firstparty`:** se descarta toda entrada que sea, ella misma, un **dominio registrable** (eTLD+1
-     según la Public Suffix List); solo se conservan los subdominios estrictos (`metrics.empresa.example` y no
-     `empresa.example`), para no bloquear la web principal de una empresa. Hoy, unas 314 entradas de unas 10 000. El
-     descarte usa la PSL real del canal (`publicsuffix-list`), no una aproximación de dos etiquetas (director,
-     2026-12-20): las tareas se ordenan para que la PSL esté antes.
+  2. *[Sin objeto desde el 2026-12-20: las tres secciones `*_firstparty` quedan fuera de la V1 (decisión del
+     titular). Se conserva el número para no mover las referencias a las condiciones 3 a 7.]*
   3. **Ampliación de `never-block.txt`** antes de activarla: los *hosts* que necesitan Android y la app
      (actualizaciones del sistema, Play Services y FCM si la app los usa, hora NTP, el canal de listas) y, cuando
      exista `marcas.json`, los dominios oficiales de las marcas. Cada adición se justifica en un comentario del propio
@@ -1893,13 +1921,14 @@ fuente ni una entrada.
      abogado.
   4. **Plataformas y sufijos:** se descarta toda entrada que sea un sufijo público o el dominio genérico de una
      plataforma de alojamiento; los subdominios concretos se conservan.
-  5. **Tope:** una alarma, no un corte. Si el total de las ocho secciones crece más de un 50 % entre dos
-     compilaciones, o pasa de 25 000 reglas puras, la compilación avisa y la fuente se retiene hasta una revisión
-     (por la lógica de suelos de la tarea 18; las fuentes retenidas se nombran).
+  5. **Tope:** una alarma, no un corte. Si el total de las cinco secciones crece más de un 50 % entre dos
+     compilaciones, o pasa de 10 000 reglas puras (escala de las cinco: unas 4 240 reglas puras el 2026-12-11), la
+     compilación avisa y la fuente se retiene hasta una revisión (por la lógica de suelos de la tarea 18; las fuentes
+     retenidas se nombran).
   6. **Reversibilidad:** «Permitir este dominio» siempre visible en el aviso de bloqueo de `ads` y `trackers`.
   7. **Canal:** C0.3, con remisión a los *issues* de AdguardFilters cuando el error venga de la fuente.
 - **Retirada:** la general y, además, retirada inmediata de la sección ante cualquier reclamación de su titular.
-- **Atribución.** `NOTICE` (una línea para las ocho):
+- **Atribución.** `NOTICE` (una línea para las cinco):
   `- AdGuard Filters (ad server and tracking server sections), by AdGuard Software Ltd and contributors (GPL-3.0; modified by EgtKorin: domain rules only, normalised and deduplicated) - https://github.com/AdguardTeam/AdguardFilters`,
   seguida de «No cooperation, partnership or endorsement by AdGuard Software Ltd is implied.». Texto del dictamen
   para «Licencias»: «AdGuard Filters (secciones de servidores de anuncios y de rastreo), AdGuard Software Ltd y
@@ -1925,6 +1954,9 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Base, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
+legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
 
 ### adguard-mobile-adservers
 
@@ -1956,6 +1988,9 @@ fuente ni una entrada.
 - **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
+legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
+
 ### adguard-tracking-servers
 
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
@@ -1975,6 +2010,9 @@ fuente ni una entrada.
   del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
 - **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers first-party)"`, `license: "GPL-3.0-only"`.
 - **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
+legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
 
 ### adguard-mobile-tracking
 
@@ -2143,14 +2181,14 @@ ninguna lista ajena):
   así que no se extrae una parte sustancial de nada; (d) marcas: uso referencial (art. 37.1.c) y
   37.2 Ley 17/2001; dictamen de ampliación §4.4.4).
 - **Condiciones:**
-  - (a) Solo como **ayuda de investigación**: consulta manual y moderada, con *User-Agent*
-    genérico del proyecto (sin datos del titular) y sin automatizar desde la app ni desde el canal.
+  - (a) Solo como **ayuda de investigación**: consulta manual y moderada, con un *User-Agent* del proyecto que dé
+    como contacto la URL del repositorio, nunca datos del titular, y sin automatizar desde la app ni desde el canal.
   - (b) Cada dominio que pase a `data/marcas.json` se **verifica en la web oficial del titular**,
     con URL y fecha, como en `docs/legal/firmas-de-rastreadores.md`. El dato final es del
     proyecto.
   - (c) Solo organizaciones, nunca personas físicas (excluir instancias de Q5).
   - (d) Solo nombres de dominio; sin logotipos, colores ni descripciones.
-  - (e) Atribución de cortesía en la cabecera de `data/marcas.json` («dominios localizados con
-    ayuda de Wikidata (CC0) y verificados en la web de cada titular»). No hace falta en `NOTICE`,
+  - (e) Atribución de cortesía en `docs/legal/datos-propios-comprobador.md` ("dominios localizados con ayuda de
+    Wikidata (CC0) y verificados en la web de cada titular"). No hace falta en `NOTICE`,
     porque no se redistribuye ninguna base de Wikidata.
 - **Veredicto:** **admitida con condiciones**, solo como ayuda para redactar la lista propia.
