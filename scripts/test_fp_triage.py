@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "fp-triage.yml"
 ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
 MULTI = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t6m-t8m.md"
+INCONCLUSIVE = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t9b-t5p.md"
 VECTORS = Path(__file__).resolve().parent / "testdata" / "kfl2_lookup.tsv"
 NOW = datetime.datetime(2026, 12, 20, 6, 0, tzinfo=datetime.timezone.utc)
 KEY = bytes(range(16))
@@ -590,22 +591,27 @@ class Multi(unittest.TestCase):
             self.assertNotIn("Otra", end.comment)
 
     def test_multi_texts_match_counsels_text(self):
-        text = MULTI.read_text(encoding="utf-8")
-        texts = fp.load_texts()
-        for tid in ("listed_facts_multi", "still_listed_closed_multi"):
-            section = text[text.index("`%s`" % tid):]
-            section = section[:section.index("\n## ", 1)] if "\n## " in section else section
-            for lang, head in (("es", "**Español:**"), ("en", "**English:**")):
-                part = section[section.index(head) + len(head):]
-                quote, started = [], False
-                for line in part.splitlines():
-                    if line.startswith(">"):
-                        quote.append(line[2:] if line.startswith("> ") else "")
-                        started = True
-                    elif started and line.strip():
-                        break
-                self.assertEqual(" ".join(texts[tid][lang].split()), " ".join(" ".join(quote).split()),
-                                 (tid, lang))
+        assert_counsels_text(self, MULTI, ("listed_facts_multi", "still_listed_closed_multi"))
+
+
+def assert_counsels_text(test, path, ids):
+    """Each text of `ids` in docs/legal/textos-avisos.md is, word for word, the quoted text of counsel's `path`."""
+    text = path.read_text(encoding="utf-8")
+    texts = fp.load_texts()
+    for tid in ids:
+        section = text[text.index("`%s`" % tid):]
+        section = section[:section.index("\n## ", 1)] if "\n## " in section else section
+        for lang, head in (("es", "**Español:**"), ("en", "**English:**")):
+            part = section[section.index(head) + len(head):]
+            quote, started = [], False
+            for line in part.splitlines():
+                if line.startswith(">"):
+                    quote.append(line[2:] if line.startswith("> ") else "")
+                    started = True
+                elif started and line.strip():
+                    break
+            test.assertTrue(quote, (tid, lang))
+            test.assertEqual(" ".join(texts[tid][lang].split()), " ".join(" ".join(quote).split()), (tid, lang))
 
 
 class Texts(unittest.TestCase):
@@ -627,6 +633,10 @@ class Texts(unittest.TestCase):
             got = " ".join((" ".join(texts[tid]["es"].splitlines()) + " " + " ".join(texts[tid]["en"].splitlines()))
                            .split())
             self.assertEqual(got, want, tid)
+
+    def test_inconclusive_and_caution_texts_match_counsels_text(self):
+        self.assertIn("lists_inconclusive", fp.OTHER_TEXTS)
+        assert_counsels_text(self, INCONCLUSIVE, ("lists_inconclusive", "lists_inconclusive_closed", "caution_only"))
 
     def test_no_pending_lawyer_text_in_triage_texts(self):
         raw = fp.TEXTS_FILE.read_text(encoding="utf-8")

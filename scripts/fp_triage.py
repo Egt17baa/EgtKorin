@@ -47,9 +47,11 @@ FORMAL_ROUTE = "seguridad.egt17baa@gmail.com"
 # T1..T9 of counsel's round 3, §4.3, in order; the texts themselves are read from docs/legal/textos-avisos.md.
 TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "listed_facts", "left_lists",
          "still_listed_closed", "lists_unreadable")
-# T6m and T8m (counsel's text for a kind formed from several sources, director §114.1), T9's closing paragraph and
+# T6m and T8m (counsel's text for a kind formed from several sources, director §114.1), T9's closing paragraph,
+# counsel's T9b, its closing and T5p (a publication read that cannot answer; a name only in a «Precaución» list) and
 # counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
-OTHER_TEXTS = ("listed_facts_multi", "still_listed_closed_multi", "lists_unreadable_closed", "tracking_title",
+OTHER_TEXTS = ("listed_facts_multi", "still_listed_closed_multi", "lists_unreadable_closed", "lists_inconclusive",
+               "lists_inconclusive_closed", "caution_only", "tracking_title",
                "tracking_body", "relation", "relation_empty",
                "relation_unreadable", "watchdog", "watchdog_relisted", "watchdog_relisted_unreadable")
 CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply from EgtKorin."}  # rule 4.1.5

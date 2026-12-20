@@ -5,10 +5,13 @@
 Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la
 tercera ronda de C0.2, §4.3 (`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`), con la vía formal puesta. T6m y T8m:
 texto del abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`,
-director §114.1). R0 a R5, R9′ y R10: textos del abogado para la revisión mensual y los vigilantes (R2 sin la última
-frase de su segunda viñeta, enmienda 73). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`, `<fuente>`,
-`<via-fuente>`, `<fuentes>`, `<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`, `<ultima>`) por datos
-propios y añade a T1 a T9 (T6m y T8m incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from
+director §114.1). T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y
+para un nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`,
+con sus condiciones de uso); T9 y su cierre quedan para cuando no se puede leer la publicación. R0 a R5, R9′ y R10:
+textos del abogado para la revisión mensual y los vigilantes (R2 sin la última frase de su segunda viñeta, enmienda
+73). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`, `<fuentes>`,
+`<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`, `<ultima>`) por datos propios y añade a T1 a T9 (T6m,
+T8m, T9b, su cierre y T5p incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from
 EgtKorin.».
 
 ## T1 · `malformed`
@@ -234,6 +237,50 @@ EgtKorin.».
 
 > It was not possible to read the lists during the checking period. This report is closed without a result. You can
 > open a new one later. Anyone using EgtKorin can tap "Allow this domain".
+
+## T9b · `lists_inconclusive`
+
+**Español:**
+
+> Con las listas publicadas por EgtKorin el `<fecha>` no podemos darte una respuesta sobre `<dominio>`. Esto no es una
+> valoración de la web. El proceso automático volverá a comprobarlo cada vez que se publiquen las listas y te dirá el
+> resultado aquí.
+
+**English:**
+
+> With the lists published by EgtKorin on `<fecha>` we cannot give you an answer about `<dominio>`. This is not an
+> assessment of the website. The automatic process will check again each time the lists are published and will post
+> the result here.
+
+## T9b, cierre · `lists_inconclusive_closed`
+
+**Español:**
+
+> Han terminado las comprobaciones automáticas de este aviso. Con las listas publicadas durante el periodo de
+> comprobación no ha sido posible darte una respuesta sobre `<dominio>`. Este aviso se cierra sin resultado. Puedes
+> abrir uno nuevo más adelante. Quien use EgtKorin puede pulsar «Permitir este dominio».
+
+**English:**
+
+> The automatic checks for this report have ended. With the lists published during the checking period it was not
+> possible to give you an answer about `<dominio>`. This report is closed without a result. You can open a new one
+> later. Anyone using EgtKorin can tap "Allow this domain".
+
+## T5p · `caution_only`
+
+**Español:**
+
+> Según las listas publicadas por EgtKorin el `<fecha>`, `<dominio>` no figura en ninguna lista de peligro, pero
+> figura en la lista de «Precaución» de `<lista>`. Esa lista reúne servicios de ese tipo, con los que se pueden
+> publicar enlaces o webs de terceros; **no es una valoración de la web** ni dice que sea peligrosa. En EgtKorin
+> produce un aviso de precaución, no un bloqueo. Quien use EgtKorin puede pulsar «Permitir este dominio».
+
+**English:**
+
+> According to the lists published by EgtKorin on `<fecha>`, `<dominio>` is not in any danger list, but it is in the
+> "Caution" list of `<lista>`. That list gathers services of that type, which can be used to publish third parties'
+> links or websites; **it is not an assessment of the website** and does not say it is dangerous. In EgtKorin it
+> produces a caution warning, not a block. Anyone using EgtKorin can tap "Allow this domain".
 
 ## R0 · `tracking_title`
 
