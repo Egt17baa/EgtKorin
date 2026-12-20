@@ -757,7 +757,7 @@ class SourcesJson(unittest.TestCase):
     def test_jcoscia_and_smarttv_out_of_v1_keep_their_card(self):
         # Director §123 (D4, D5): out of the V1, each with its card and only its one public phrase, no reason given.
         text = LEGAL.read_text(encoding="utf-8")
-        for sid, phrase in (("jcoscia-evasive-ads", "sin medición en la V1"), ("perflyst-smarttv", "no entra en la V1")):
+        for sid, phrase in (("jcoscia-evasive-ads", "no entra en la V1"), ("perflyst-smarttv", "no entra en la V1")):
             self.assertIn(sid, OUT_OF_V1_SOURCES)
             self.assertNotIn(sid, {s["id"] for s in self.doc["sources"]})
             card = flat(legal_section("### %s\n" % sid))

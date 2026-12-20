@@ -159,7 +159,7 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`adguard-tracking-servers-firstparty`](#adguard-tracking-servers-firstparty) | AdGuard Filters (Tracking Protection, tracking servers first-party) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20, decisión del titular) |
 | [`adguard-mobile-tracking`](#adguard-mobile-tracking) | AdGuard Filters (Tracking Protection, mobile) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
 | [`notrack-trackers`](#notrack-trackers) | NoTrack Tracker Blocklist (QuidsUp) | trackers | `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt` | domains (comentario por línea) | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (2026-12-11) |
-| [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **sin medición en la V1** (2026-12-20) |
+| [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`perflyst-smarttv`](#perflyst-smarttv) | Perflyst PiHoleBlocklist (SmartTV) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt` | domains | MIT | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`unicode-confusables`](#unicode-confusables) | Unicode confusables.txt (UTS #39) | — | `https://www.unicode.org/Public/security/latest/confusables.txt` (versión fijada, ver ficha) | — | Unicode-3.0 (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-09); dato del motor, no del canal |
 | [`scamsniffer-domains`](#scamsniffer-domains) | ScamSniffer scam-database | — | — | — | GPL-3.0 | — | **fuera de la V1** (2026-12-20) |
@@ -1463,7 +1463,7 @@ medidos no se publican.
 | `ublock-badware` | **fuera de la V1** | Admisión por revisión propia; categoría retirada. |
 | `echap-stalkerware-websites` | **no activable** | Unos 1 971 elementos en el YAML (medición aproximada, sin aislar `websites`), con nombres del primer tramo de popularidad; además, §10.3.1. |
 | `easylist`, `easyprivacy`, `notrack-trackers` | se activan con C0.2.c | Grupo c. |
-| `jcoscia-evasive-ads` | **sin medición en la V1** | — |
+| `jcoscia-evasive-ads` | **no entra en la V1** | — |
 | `perflyst-smarttv` | **no entra en la V1** | — |
 | `peterdavehello-shorteners`, `shadowwhisperer-urlshortener` | se activan con C0.2.c | Acortadores, «Precaución» sin texto de estafa: el texto («es un acortador de enlaces») es cierto y neutro. |
 | `publicsuffix-list` | no aplica | No es lista de bloqueo; no contiene dominios. |
@@ -1689,8 +1689,8 @@ sus datos: las reglas quitan también entradas correctas para no arriesgar un fa
 no marcar webs por error sobre la cobertura), no entran en la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
 `infinitytec-scams`, `durablenapkin-scam` y `nocoin`: unos **41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312).
 Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
-dominios de malware**. El análisis de archivos y de apps no cambia. Tampoco entran `jcoscia-evasive-ads` (sin medición en la V1) ni
-`perflyst-smarttv` (no entra en la V1).
+dominios de malware**. El análisis de archivos y de apps no cambia. Tampoco entran en la V1 `jcoscia-evasive-ads` ni
+`perflyst-smarttv`, que no son fuentes de peligro; eso no valora esas fuentes ni sus datos.
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
 confirmada, o dos listas que comparten el mismo error, o una entrada vieja de una lista sin fechas (dominio caducado
@@ -1710,9 +1710,9 @@ Fichas de las fuentes aprobadas por el titular el 2026-12-10 (dictamen
 del 2026-12-20 (§10). Las fichas pegadas se reproducen como las escribió el abogado, salvo lo marcado entre
 corchetes: se quitan los nombres de entradas concretas que el dictamen ponía como ejemplo de entradas que quizá no
 pertenecen a la lista (el criterio del proyecto es no nombrar un sitio con un juicio), el canal del reclamante pasa a ser el
-del §4.2, y se añaden datos comprobados y notas del 2026-12-20. Ninguna fuente de esta sección tiene entrada en
-`data/sources.json`; la añade la tarea del Plan 5c que la activa. Una fuente de peligro necesita además su medición
-(§1.5) y su base C0.2.b (§10.1).
+del §4.2, y se añaden datos comprobados y notas del 2026-12-20. Una fuente de esta sección tiene entrada en
+`data/sources.json` desde la tarea del Plan 5c que la activa; las que no entran en la V1 no la tienen. Una fuente de
+peligro necesita además su medición (§1.5) y su base C0.2.b (§10.1).
 
 **Elementos comunes a todas las fichas de esta sección.** (1) Regla de retirada general: si la fuente cambia a una
 licencia no admitida, cambia sus condiciones o declara incorporar listas ajenas, sale de `data/sources.json` y la
@@ -2338,7 +2338,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Retirada:** la general.
 - **Atribución.** Manifiesto: `name: "evasive-ads-blocklist (jcoscia, Adcash)"`, `license: "CC0-1.0"`. `NOTICE`:
   `- evasive-ads-blocklist, adcash.txt, by jcoscia (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://codeberg.org/jcoscia/evasive-ads-blocklist`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11). **2026-12-20: sin medición en la V1.**
+- **Veredicto:** **admitida con condiciones** (2026-12-11). **2026-12-20: no entra en la V1.**
 
 ### perflyst-smarttv
 
