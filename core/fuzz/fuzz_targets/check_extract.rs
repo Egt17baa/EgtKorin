@@ -61,7 +61,11 @@ fuzz_target!(|data: &[u8]| {
     // is cut, every link found without one is found with one. (Not in the same order: an added
     // link can come before the same link written out later in the text.)
     if with.more == 0 && without.more == 0 {
-        for link in without.items.iter().filter(|i| i.source == ItemSource::Link) {
+        for link in without
+            .items
+            .iter()
+            .filter(|i| i.source == ItemSource::Link)
+        {
             assert!(
                 with.items.contains(link),
                 "{link:?} is found without a PSL but not with one"
@@ -70,7 +74,10 @@ fuzz_target!(|data: &[u8]| {
     }
     // Split at a character boundary chosen by the first byte.
     let cut = text.len() * usize::from(data.first().copied().unwrap_or(0)) / 256;
-    let cut = (0..=cut).rev().find(|&k| text.is_char_boundary(k)).unwrap_or(0);
+    let cut = (0..=cut)
+        .rev()
+        .find(|&k| text.is_char_boundary(k))
+        .unwrap_or(0);
     let (first, second) = text.split_at(cut);
     for psl in [Some(&psl), None] {
         let of_first = extract(first, psl, &limits);

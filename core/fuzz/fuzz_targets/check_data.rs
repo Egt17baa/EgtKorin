@@ -34,13 +34,22 @@ fn check_brands(text: &str) -> bool {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
         );
         assert!(!b.tokens.is_empty() && b.tokens.len() <= MAX_BRAND_TOKENS);
-        assert_eq!(b.tokens.iter().collect::<HashSet<_>>().len(), b.tokens.len());
+        assert_eq!(
+            b.tokens.iter().collect::<HashSet<_>>().len(),
+            b.tokens.len()
+        );
         for t in &b.tokens {
             assert!(t.len() >= MIN_BRAND_TOKEN_CHARS && t.len() <= 63);
-            assert!(t.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+            assert!(
+                t.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            );
         }
         assert!(!b.domains.is_empty() && b.domains.len() <= MAX_BRAND_DOMAINS);
-        assert_eq!(b.domains.iter().collect::<HashSet<_>>().len(), b.domains.len());
+        assert_eq!(
+            b.domains.iter().collect::<HashSet<_>>().len(),
+            b.domains.len()
+        );
         for d in &b.domains {
             assert_eq!(normalize(d).as_deref(), Some(d.as_str()));
             assert!(d.contains('.'));
