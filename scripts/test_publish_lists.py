@@ -64,6 +64,10 @@ def echap_sources():
 REPORT = "source a entries=3 skipped=0\npublishable true\n"
 
 
+# fetch_sources.py --upstream-out (lists.yml copies it to the output; publish_lists.py requires it).
+UPSTREAM_DOC = '{"version": 1, "upstream_changed_at": {}}\n'
+
+
 def make_dir(root, files, sig=b"s" * 64):
     d = Path(root)
     for n, data in files.items():
@@ -71,6 +75,7 @@ def make_dir(root, files, sig=b"s" * 64):
     (d / "manifest.json").write_bytes(manifest_for(files))
     (d / "manifest.sig").write_bytes(sig)
     (d / "build.out").write_text(pp.stamp(REPORT, manifest_for(files)), encoding="utf-8")
+    (d / "upstream.json").write_text(UPSTREAM_DOC, encoding="utf-8")
     return d
 
 
@@ -200,7 +205,7 @@ class PublishTests(unittest.TestCase):
             ("upload", "ads-aaaaaaaaaaaaaaaa.kfl"), ("upload", "malware-bbbbbbbbbbbbbbbb.khs"),
             ("upload", "NOTICE.txt"),
             ("upload", "build.out"), ("upload", "manifest.sig"), ("upload", "manifest.json"),
-            ("upload", "list-licences.json")])
+            ("upload", "list-licences.json"), ("upload", "source-counts.json")])
 
     def test_release_is_prerelease_not_latest(self):
         seen = {}
@@ -261,7 +266,7 @@ class PublishTests(unittest.TestCase):
             ("upload", "build.out"),
             ("delete", "manifest.sig"), ("upload", "manifest.sig"),
             ("delete", "manifest.json"), ("upload", "manifest.json"),
-            ("upload", "list-licences.json"),
+            ("upload", "list-licences.json"), ("upload", "source-counts.json"),
             ("delete", "trackers-2222222222222222.kfl")])
         self.assertIn("ads-1111111111111111.kfl", api.store)
         self.assertNotIn("trackers-2222222222222222.kfl", api.store)
@@ -481,7 +486,8 @@ class PublishTests(unittest.TestCase):
     def test_upload_422_after_landed_retry_counts_as_success(self):
         api = FakeApi(fail_after="malware-bbbbbbbbbbbbbbbb.khs")
         self.assertEqual(self.go(api)[0], 0)
-        self.assertEqual(api.ops()[-2:], [("upload", "manifest.json"), ("upload", "list-licences.json")])
+        self.assertEqual(api.ops()[-3:], [("upload", "manifest.json"), ("upload", "list-licences.json"),
+                                          ("upload", "source-counts.json")])
 
     def test_upload_422_without_matching_asset_fails(self):
         class A(FakeApi):
@@ -768,6 +774,15 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(code, 1, bad)
             self.assertIn("upstream.json", err)
             self.assertEqual(api.ops(), [])
+
+    def test_missing_upstream_dates_publish_nothing(self):
+        # Review of FP-2, m-6: without upstream.json nothing is published (never without the dates, in silence).
+        (self.dir / "upstream.json").unlink()
+        api = FakeApi(release=False)
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1)
+        self.assertIn("upstream.json is missing", err)
+        self.assertEqual(api.ops(), [])
 
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})
@@ -1483,7 +1498,7 @@ class HttpTests(unittest.TestCase):
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
                          ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig",
-                          "manifest.json", "list-licences.json"])
+                          "manifest.json", "list-licences.json", "source-counts.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

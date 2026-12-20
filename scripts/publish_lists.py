@@ -704,11 +704,12 @@ def is_publishable(build_out):
 
 
 def load_source_counts(directory):
-    """source-counts.json for --dir/upstream.json, or None without it: {"version": 1, "sources": {id:
-    {"upstream_changed_at": "YYYY-MM-DD" | "no_date"}}}. A malformed upstream.json publishes nothing."""
+    """source-counts.json for --dir/upstream.json: {"version": 1, "sources": {id: {"upstream_changed_at":
+    "YYYY-MM-DD" | "no_date"}}}. A missing or malformed upstream.json publishes nothing (review of FP-2, m-6: the
+    dates are never dropped in silence; every publishable manifest has a danger list, release_notes)."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
-        return None
+        raise PublishError("%s is missing; nothing published" % UPSTREAM)
     try:
         doc = strict_json.loads(path.read_bytes())
         dates = doc["upstream_changed_at"]
@@ -842,11 +843,11 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
         if not dry_run:
             raise PublishError(NOT_PUBLISHABLE)
         out("not publishable: %s; a real run stops here" % NOT_PUBLISHABLE)
-    source_counts = load_source_counts(directory)
     notice = load_notice(notice_path)
     doc = read_manifest(manifest)
     body = release_notes(repo, doc)
     rows = list_rows(doc)
+    source_counts = load_source_counts(directory)
     bundles = load_sources_assets(directory, rows)
     new_names = set(files)
     verb = "would " if dry_run else ""
@@ -951,13 +952,12 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     else:
         delete(LIST_LICENCES)
         upload(LIST_LICENCES, licences_json)
-    if source_counts is not None:
-        old_counts = by_name.get(SOURCE_COUNTS, [])
-        if len(old_counts) == 1 and intact(old_counts[0], source_counts):
-            out("keep %s (unchanged)" % SOURCE_COUNTS)
-        else:
-            delete(SOURCE_COUNTS)
-            upload(SOURCE_COUNTS, source_counts)
+    old_counts = by_name.get(SOURCE_COUNTS, [])
+    if len(old_counts) == 1 and intact(old_counts[0], source_counts):
+        out("keep %s (unchanged)" % SOURCE_COUNTS)
+    else:
+        delete(SOURCE_COUNTS)
+        upload(SOURCE_COUNTS, source_counts)
     if notes_stale:
         out("%supdate release notes" % verb)
         if not dry_run:

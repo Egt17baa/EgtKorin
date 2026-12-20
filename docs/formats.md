@@ -1491,9 +1491,9 @@ obligatorio y debe tener esa línea correcta y al menos una línea `source <id> 
 bien formada, y la línea `publishable true` sin ninguna otra línea `publishable` (Plan 5c, Tarea FP-2: una
 compilación con `--popularity-pending` acaba `publishable false` y nunca se publica; sin token ni escritura, el
 `--dry-run` lo dice y sigue). Solo se publican esos ficheros más `manifest.json`, `manifest.sig`, `build.out`, las
-fuentes adjuntas, `list-licences.json` (abajo) y, si `--dir` trae `upstream.json` (la salida de
-`fetch_sources.py --upstream-out`), `source-counts.json` justo después de `list-licences.json` (se conserva si no
-cambia; un `upstream.json` mal formado es error 1 sin tocar nada); los bytes subidos son los ya validados. Un
+fuentes adjuntas, `list-licences.json` (abajo) y `source-counts.json`, hecho del `upstream.json` de `--dir` (la
+salida de `fetch_sources.py --upstream-out`), justo después de `list-licences.json` (se conserva si no cambia; un
+`upstream.json` ausente o mal formado es error 1 sin tocar nada); los bytes subidos son los ya validados. Un
 `entries-<kind>.txt` suelto en `--dir` nunca se sube.
 
 **Licencia de cada lista** (Plan 5c, tarea 13; dictamen `2026-12-11-ampliacion-de-fuentes`, §5; `fuentes-de-datos.md`
