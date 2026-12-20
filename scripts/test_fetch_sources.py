@@ -694,7 +694,8 @@ class UpstreamDates(unittest.TestCase):
             with self.assertRaises(fs.FetchError) as cm:
                 fs.write_upstream(src, out, None, fetch, self.TODAY)
             self.assertIn("held: p no_date", str(cm.exception))
-            self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"}})
+            self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"},
+                                                             "url": {"p": plain["url"]}})
 
     def test_future_upstream_date_is_not_trusted(self):
         """Review of FP-2, I-1: a date after today plus one day (a wrong server clock, an invented committer date,

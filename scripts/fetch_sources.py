@@ -371,8 +371,9 @@ def api_fetcher(opener, token=None):
 
 def write_upstream(sources_path, out_path, previous_path, fetch, today):
     """Dates every danger source and writes --upstream-out ({"version": 1, "upstream_changed_at": {id: date |
-    "no_date"}}). FetchError when a source has no date at all, or when a source is held (until Task FP-3 passes
-    holds to `korin lists build --hold`, nothing is built with a held source)."""
+    "no_date"}, "url": {id: url}}: publish_lists.py checks every danger source of the manifest is dated).
+    FetchError when a source has no date at all, or when a source is held (until Task FP-3 passes holds to
+    `korin lists build --hold`, nothing is built with a held source)."""
     entries = load_entries(sources_path)
     previous = read_previous_counts(previous_path, today) if previous_path else {}
     fetched = {}
@@ -384,8 +385,10 @@ def write_upstream(sources_path, out_path, previous_path, fetch, today):
             raise FetchError("source %s: its upstream date cannot be read today and the previous release recorded "
                              "none; nothing is built" % entry["id"])
         fetched[entry["id"]] = day
+    urls = {e["id"]: e["url"] for e in entries}
     doc = {"version": 1, "upstream_changed_at": {
-        k: (v if v == "no_date" else v.isoformat()) for k, v in sorted(fetched.items())}}
+        k: (v if v == "no_date" else v.isoformat()) for k, v in sorted(fetched.items())},
+        "url": {k: urls[k] for k in sorted(fetched)}}
     Path(out_path).write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     held = holds(entries, fetched, today)
     if held:

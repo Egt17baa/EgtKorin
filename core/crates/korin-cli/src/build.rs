@@ -1696,7 +1696,8 @@ fn apply_fp(
             .ok_or_else(|| {
                 BuildError::Safety(
                     "fp_psl_missing: no public suffix list in this build (source of kind \"psl\"): \
-                     refusing to publish danger or group (c) lists without the false-positive control"
+                     refusing to run the false-positive control (danger or group (c) lists, or a \
+                     --popularity file to check) without it"
                         .into(),
                 )
             })?;
@@ -1819,7 +1820,7 @@ fn popularity_unusable(reason: &str, detail: impl std::fmt::Display) -> BuildErr
 
 /// Reads rule 5's popularity list into `ctx` and returns the report's popularity lines. Fails
 /// closed (`popularity_unusable <reason>`) when the file is missing (`missing`), its month is
-/// unreadable or not the one its file name carries (`month`), later than this month (`future`) or more than `max_age_days` past
+/// unreadable or not the only month its file name carries (`month`), later than this month (`future`) or more than `max_age_days` past
 /// (`old`), the file is not `crux-csv` (`format`), it has under 90 % of the expected rows
 /// (`short`), or under 90 % of the canaries are popular (`canaries`).
 fn load_popularity(
@@ -1846,14 +1847,14 @@ fn load_popularity(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if let Some(other) = fp::file_name_months(&name)
-        .into_iter()
-        .find(|m| *m != p.month)
-    {
+    // Exactly one month in the file name, the one of --popularity-month: the month comes from
+    // the downloaded file's name, never from the download date (review of FP-2, m-2 and r1-m1).
+    let months = fp::file_name_months(&name);
+    if months != [p.month.as_str()] {
         return Err(popularity_unusable(
             "month",
             format!(
-                "the file name {name:?} says {other}, --popularity-month says {:?}",
+                "the file name {name:?} must carry exactly the month {:?} (AAAAMM), it carries {months:?}",
                 p.month
             ),
         ));

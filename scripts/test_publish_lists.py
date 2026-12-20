@@ -65,7 +65,8 @@ REPORT = "source a entries=3 skipped=0\npublishable true\n"
 
 
 # fetch_sources.py --upstream-out (lists.yml copies it to the output; publish_lists.py requires it).
-UPSTREAM_DOC = '{"version": 1, "upstream_changed_at": {}}\n'
+UPSTREAM_DOC = json.dumps({"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20"},
+                           "url": {"cert-polska": "https://hole.cert.pl/domains/v2/domains.txt"}}) + "\n"
 
 
 def make_dir(root, files, sig=b"s" * 64):
@@ -755,7 +756,8 @@ class PublishTests(unittest.TestCase):
         # Plan 5c Task FP-2: the upstream date of each danger source goes in source-counts.json, after the manifest;
         # the next run reads it when a date lookup fails.
         (self.dir / "upstream.json").write_text(json.dumps(
-            {"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20", "otra": "no_date"}}))
+            {"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20", "otra": "no_date"},
+             "url": {"cert-polska": CERT["url"], "otra": "https://otra.test/lista.txt"}}))
         api = FakeApi(release=False)
         self.assertEqual(self.go(api)[0], 0)
         ops = api.ops()
@@ -765,15 +767,41 @@ class PublishTests(unittest.TestCase):
         # Unchanged: kept.
         code, out, _ = self.go(api)
         self.assertIn("keep source-counts.json (unchanged)", out)
-        for bad in ({"version": 1, "upstream_changed_at": {"x": "2026-13-01"}},
-                    {"version": 2, "upstream_changed_at": {}}, {"upstream_changed_at": {}},
-                    {"version": 1, "upstream_changed_at": {"X Y": "no_date"}}):
+        u = {"x": "https://otra.test/x.txt"}
+        for bad in ({"version": 1, "upstream_changed_at": {"x": "2026-13-01"}, "url": u},
+                    {"version": 2, "upstream_changed_at": {}, "url": {}}, {"upstream_changed_at": {}, "url": {}},
+                    {"version": 1, "upstream_changed_at": {"X Y": "no_date"}, "url": {"X Y": "https://a.test/"}},
+                    {"version": 1, "upstream_changed_at": {"x": "no_date"}},
+                    {"version": 1, "upstream_changed_at": {"x": "no_date"}, "url": {}},
+                    # Review of FP-2, r1-m3: never an empty source-counts.json.
+                    {"version": 1, "upstream_changed_at": {}, "url": {}}):
             (self.dir / "upstream.json").write_text(json.dumps(bad))
             api = FakeApi(release=False)
             code, _, err = self.go(api)
             self.assertEqual(code, 1, bad)
             self.assertIn("upstream.json", err)
             self.assertEqual(api.ops(), [])
+
+    def test_upstream_without_a_danger_source_of_the_manifest_publishes_nothing(self):
+        # Review of FP-2, r1-m3: every danger source the manifest names has its date in upstream.json.
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        for item in doc["lists"]:
+            if item["kind"] == "malware":
+                item["sources"] = [{"name": "Example list", "url": "https://lists.example/m.txt", "license": "MIT"}]
+        (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(self.dir)
+        api = FakeApi(release=False)
+        code, _, err = self.go(api)
+        self.assertEqual(code, 1, err)
+        self.assertIn("no date for the danger source(s) https://lists.example/m.txt", err)
+        self.assertEqual(api.ops(), [])
+        up = json.loads(UPSTREAM_DOC)
+        up["upstream_changed_at"]["ejemplo"] = "2026-12-18"
+        up["url"]["ejemplo"] = "https://lists.example/m.txt"
+        (self.dir / "upstream.json").write_text(json.dumps(up))
+        api = FakeApi(release=False)
+        code, _, err = self.go(api)
+        self.assertEqual(code, 0, err)
 
     def test_missing_upstream_dates_publish_nothing(self):
         # Review of FP-2, m-6: without upstream.json nothing is published (never without the dates, in silence).
@@ -1249,6 +1277,9 @@ class PublishSourcesTests(unittest.TestCase):
             lst["sources"] = [GPL_SRC, MIT_SRC] if lst["kind"] == "trackers" else [MIT_SRC]
         (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
         restamp(self.dir)
+        up = json.loads(UPSTREAM_DOC)  # the malware list's source is dated (review of FP-2, r1-m3)
+        up["upstream_changed_at"]["mit"], up["url"]["mit"] = "2026-12-18", MIT_SRC["url"]
+        (self.dir / "upstream.json").write_text(json.dumps(up))
         self.bundle_name = "source-trackers-cccccccccccccccc.tar.gz"
         self.bundle = self.make_bundle("trackers")
         (self.dir / self.bundle_name).write_bytes(self.bundle)

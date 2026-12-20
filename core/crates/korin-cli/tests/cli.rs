@@ -4019,7 +4019,7 @@ fn popularity_month_in_the_future_fails_closed() {
     );
 }
 
-/// Review of FP-2, m-2: a file name that carries a month must agree with `--popularity-month`.
+/// Review of FP-2, m-2 and r1-m1: the file name carries exactly one month, `--popularity-month`.
 #[test]
 fn popularity_month_must_match_the_file_name() {
     let mut f = BuildFixture::new("fp2-file-month");
@@ -4046,7 +4046,20 @@ fn popularity_month_must_match_the_file_name() {
     );
     assert!(!f.out().join("manifest.json").exists());
     assert_ok(&named("202611.csv", "2026-11"));
-    assert_ok(&named("crux.csv", "2026-11"));
+    // Review of FP-2, r1-m1: exactly one month; none (CrUX's current.csv.gz) or two fail closed.
+    for name in [
+        "crux.csv",
+        "current.csv",
+        "202611-202611.csv",
+        "202611-202612.csv",
+    ] {
+        let res = named(name, "2026-11");
+        assert_eq!(res.status.code(), Some(2), "{name}: {res:?}");
+        assert!(
+            stderr_of(&res).contains("popularity_unusable month"),
+            "{name}: {res:?}"
+        );
+    }
 }
 
 /// Review of FP-2, m-4: a popularity file given is checked even when no list needs filtering.
@@ -4069,6 +4082,16 @@ fn popularity_is_checked_without_controlled_sources() {
     );
     let out = assert_ok(&f.run_popular_with(&csv, "2026-11", 1, &canaries, "2026-12-20T04:41:00Z"));
     assert!(out.contains("popularity format=crux-csv"), "{out}");
+    // Without a PSL the check cannot run, and the message says why (review of FP-2, r1-m2).
+    let mut g = BuildFixture::new("fp2-no-controlled-no-psl");
+    g.source("h", "hosting", "domains", "alojamiento.test\n");
+    let res = g.run_popular_with(&csv, "2026-11", 1, &canaries, "2026-12-20T04:41:00Z");
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = stderr_of(&res);
+    assert!(
+        err.contains("fp_psl_missing") && err.contains("--popularity file"),
+        "{err}"
+    );
 }
 
 /// Amendment 66: 89 of 100 canaries fail, 90 pass.

@@ -74,6 +74,7 @@ LIST_LICENCES = "list-licences.json"
 # upstream.json) is published as source-counts.json; the next run reads it when a date lookup fails (decision (d)).
 UPSTREAM = "upstream.json"
 SOURCE_COUNTS = "source-counts.json"
+DANGER_KINDS = ("phishing", "malware")  # the kinds whose sources fetch_sources.py dates (--upstream-out)
 # The last line of `korin lists build`'s report: only a build that ran every rule of the false-positive control says
 # `publishable true` (a --popularity-pending build says `publishable false`; decision (a) of the plan's notes).
 PUBLISHABLE_LINE = "publishable true"
@@ -703,17 +704,32 @@ def is_publishable(build_out):
     return marks == [PUBLISHABLE_LINE]
 
 
-def load_source_counts(directory):
-    """source-counts.json for --dir/upstream.json: {"version": 1, "sources": {id: {"upstream_changed_at":
-    "YYYY-MM-DD" | "no_date"}}}. A missing or malformed upstream.json publishes nothing (review of FP-2, m-6: the
-    dates are never dropped in silence; every publishable manifest has a danger list, release_notes)."""
+def danger_source_urls(manifest):
+    """The source URLs of the danger lists (phishing, malware) of a parsed manifest."""
+    lists = manifest.get("lists") if isinstance(manifest, dict) else None
+    urls = set()
+    for item in lists if isinstance(lists, list) else ():
+        if isinstance(item, dict) and item.get("kind") in DANGER_KINDS and isinstance(item.get("sources"), list):
+            urls.update(s.get("url") for s in item["sources"] if isinstance(s, dict))
+    return urls
+
+
+def load_source_counts(directory, manifest):
+    """source-counts.json for --dir/upstream.json ({"version": 1, "upstream_changed_at": {id: date | "no_date"},
+    "url": {id: url}}, fetch_sources.py --upstream-out): {"version": 1, "sources": {id: {"upstream_changed_at":
+    "YYYY-MM-DD" | "no_date"}}}. Publishes nothing when upstream.json is missing or malformed (review of FP-2, m-6:
+    the dates are never dropped in silence; every publishable manifest has a danger list, release_notes), dates no
+    source, or leaves out a danger source the manifest names (r1-m3: a source-counts.json without them would leave
+    the next run without its fallback dates)."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)
     try:
         doc = strict_json.loads(path.read_bytes())
-        dates = doc["upstream_changed_at"]
-        if set(doc) != {"version", "upstream_changed_at"} or doc["version"] != 1 or not isinstance(dates, dict):
+        dates, urls = doc["upstream_changed_at"], doc["url"]
+        if (set(doc) != {"version", "upstream_changed_at", "url"} or doc["version"] != 1
+                or not isinstance(dates, dict) or not isinstance(urls, dict) or set(urls) != set(dates)
+                or not all(isinstance(u, str) for u in urls.values())):
             raise ValueError
         rows = {}
         for sid, day in dates.items():
@@ -726,6 +742,12 @@ def load_source_counts(directory):
             rows[sid] = {"upstream_changed_at": day}
     except (OSError, ValueError, KeyError, TypeError):
         raise PublishError("%s is unreadable or malformed; nothing published" % UPSTREAM)
+    if not rows:
+        raise PublishError("%s dates no source; nothing published" % UPSTREAM)
+    undated = danger_source_urls(manifest) - set(urls.values())
+    if undated:
+        raise PublishError("%s has no date for the danger source(s) %s of %s; nothing published"
+                           % (UPSTREAM, ", ".join(sorted(map(str, undated))), MANIFEST))
     return (json.dumps({"version": 1, "sources": rows}, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
@@ -847,7 +869,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     doc = read_manifest(manifest)
     body = release_notes(repo, doc)
     rows = list_rows(doc)
-    source_counts = load_source_counts(directory)
+    source_counts = load_source_counts(directory, doc)
     bundles = load_sources_assets(directory, rows)
     new_names = set(files)
     verb = "would " if dry_run else ""
