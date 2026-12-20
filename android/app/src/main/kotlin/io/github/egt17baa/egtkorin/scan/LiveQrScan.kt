@@ -17,7 +17,7 @@ sealed interface LiveQrResult {
         val payload: String,
     ) : LiveQrResult
 
-    /** The person left the capture screen without a code. */
+    /** The person left the capture screen without a code, or the code read had no text (nothing to check). */
     data object Cancelled : LiveQrResult
 
     /** The camera permission is not granted (the capture never asks for it). */
@@ -73,7 +73,13 @@ private fun readResult(
     formatName: String?,
 ): LiveQrResult =
     when {
-        contents.isNullOrEmpty() || formatName != LIVE_QR_FORMAT -> LiveQrResult.CameraError
+        contents == null || formatName != LIVE_QR_FORMAT -> LiveQrResult.CameraError
+
+        // The camera did open, so not a camera error; and an empty text has nothing to check, so no verdict either:
+        // «nothing read» (review M-1). (The image path's decoder counts an empty text as unreadable.)
+        contents.isEmpty() -> LiveQrResult.Cancelled
+
         contents.toByteArray(Charsets.UTF_8).size > LIVE_QR_MAX_BYTES -> LiveQrResult.TooLarge
+
         else -> LiveQrResult.Text(contents)
     }

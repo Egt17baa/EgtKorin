@@ -73,6 +73,16 @@ class LiveQrResultTest {
     }
 
     @Test
+    fun empty_qr_text_is_cancelled_never_text_nor_camera_error() {
+        // The camera did open, so never «No se ha podido abrir la cámara»; the code has no content to check, so no
+        // verdict and never a text: «No se ha leído ningún código» (Task 21b review M-1).
+        assertEquals(LiveQrResult.Cancelled, liveQrResultOf(Activity.RESULT_OK, "", "QR_CODE", false))
+        // In another format, or without a format, it stays an error.
+        assertEquals(LiveQrResult.CameraError, liveQrResultOf(Activity.RESULT_OK, "", "CODE_128", false))
+        assertEquals(LiveQrResult.CameraError, liveQrResultOf(Activity.RESULT_OK, "", null, false))
+    }
+
+    @Test
     fun result_image_path_is_ignored() {
         // LiveQrResult has no field for an image: the only data class is Text, with only its payload.
         val fields = LiveQrResult.Text::class.java.declaredFields.map { it.name }.filterNot { it.startsWith("$") }
@@ -107,8 +117,10 @@ class LiveQrResultTest {
             LiveQrResult.CameraError
         } else if (code != Activity.RESULT_OK) {
             LiveQrResult.Cancelled
-        } else if (text.isNullOrEmpty() || format != "QR_CODE") {
+        } else if (text == null || format != "QR_CODE") {
             LiveQrResult.CameraError
+        } else if (text.isEmpty()) {
+            LiveQrResult.Cancelled
         } else if (text.toByteArray(Charsets.UTF_8).size > LIVE_QR_MAX_BYTES) {
             LiveQrResult.TooLarge
         } else {

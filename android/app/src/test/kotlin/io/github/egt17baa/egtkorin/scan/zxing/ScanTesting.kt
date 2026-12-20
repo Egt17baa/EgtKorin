@@ -128,4 +128,16 @@ internal object ScanTesting {
         @Suppress("UNCHECKED_CAST")
         return field.get(manager) as T
     }
+
+    /** Sets a private field of the library's [CaptureManager] (a flag the activity never sets, Task 21b review M-2). */
+    fun setManagerField(
+        manager: CaptureManager,
+        name: String,
+        value: Any,
+    ) {
+        CaptureManager::class.java.getDeclaredField(name).apply { isAccessible = true }.set(manager, value)
+    }
+
+    /** The orientation the manager locked (-1 until `lockOrientation`), which it also asked of the activity. */
+    fun lockedOrientation(manager: CaptureManager): Int = managerField(manager, "orientationLock")
 }

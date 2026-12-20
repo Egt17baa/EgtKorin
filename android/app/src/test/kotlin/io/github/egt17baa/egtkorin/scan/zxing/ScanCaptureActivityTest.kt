@@ -27,6 +27,7 @@ import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -124,12 +125,16 @@ class ScanCaptureActivityTest {
 
     @Test
     fun live_scan_asks_for_no_image_and_no_beep() {
-        val manager = ready().captureManager!!
+        val activity = ready()
+        val manager = activity.captureManager!!
 
         assertFalse(ScanTesting.managerField<BeepManager>(manager, "beepManager").isBeepEnabled)
         assertFalse(ScanTesting.managerField<BeepManager>(manager, "beepManager").isVibrateEnabled)
         assertFalse(ScanTesting.managerField<Boolean>(manager, "returnBarcodeImagePath"))
         assertFalse(ScanTesting.managerField<Boolean>(manager, "showDialogIfMissingCameraPermission"))
+        // The orientation is locked (review M-3).
+        assertNotEquals(-1, ScanTesting.lockedOrientation(manager))
+        assertEquals(ScanTesting.lockedOrientation(manager), activity.requestedOrientation)
     }
 
     @Test
@@ -166,6 +171,9 @@ class ScanCaptureActivityTest {
         assertFalse(ScanTesting.managerField<Boolean>(manager, "returnBarcodeImagePath"))
         assertEquals(activity.getString(R.string.check_qr_scan_prompt), view.statusView.text.toString())
         assertEquals(-1, view.cameraSettings.requestedCameraId)
+        // The orientation stays locked, whatever the launch says (review M-3).
+        assertNotEquals(-1, ScanTesting.lockedOrientation(manager))
+        assertEquals(ScanTesting.lockedOrientation(manager), activity.requestedOrientation)
         // No time limit: an hour later the capture is still there.
         ShadowLooper.idleMainLooper(1, TimeUnit.HOURS)
         assertFalse(activity.isFinishing)
@@ -190,8 +198,12 @@ class ScanCaptureActivityTest {
         val frame = ScanTesting.frame(ScanTesting.qr(payload), 6)
         val source = SourceData(frame, ScanTesting.WIDTH, ScanTesting.HEIGHT, ImageFormat.NV21, 0)
         source.cropRect = ScanTesting.defaultFrame(0.1)
+        // Whatever the flags say: with the library's own image flag on, still no frame and no path (review M-2; the
+        // library's `returnResult` would write the frame to the cache and add its path).
+        val manager = activity.captureManager!!
+        ScanTesting.setManagerField(manager, "returnBarcodeImagePath", true)
 
-        activity.captureManager!!.returnResult(BarcodeResult(result, source))
+        manager.returnResult(BarcodeResult(result, source))
 
         val shadow = shadowOf(activity)
         assertEquals(Activity.RESULT_OK, shadow.resultCode)
@@ -201,6 +213,7 @@ class ScanCaptureActivityTest {
         assertTrue(activity.isFinishing)
         // getBarcodeImagePath was never reached: no frame written to the cache.
         assertEquals(before, activity.cacheDir.list()?.toSet().orEmpty())
+        assertFalse(shadow.resultIntent.hasExtra(Intents.Scan.RESULT_BARCODE_IMAGE_PATH))
         assertEquals(LiveQrResult.Text(payload), scanResultOf(shadow.resultCode, shadow.resultIntent))
     }
 
