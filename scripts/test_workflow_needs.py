@@ -105,5 +105,19 @@ class ListsPerSourceCheck(unittest.TestCase):
         self.assertIn(r"build\.out", publish)
 
 
+class FuzzSmokeCoversEveryTarget(unittest.TestCase):
+    def test_fuzz_loop_names_every_bin_once(self):
+        # The fuzz-smoke loop is a hand-written list; jni_check was a bin for weeks without ever running there.
+        text = (WORKFLOWS / "core.yml").read_text(encoding="utf-8")
+        loops = re.findall(r"^\s*for t in ([a-z0-9_ ]+); do$", text, re.M)
+        self.assertEqual(len(loops), 1, loops)
+        loop = loops[0].split()
+        cargo = (WORKFLOWS.parent.parent / "core" / "fuzz" / "Cargo.toml").read_text(encoding="utf-8")
+        bins = re.findall(r'^\[\[bin\]\]\s*\nname = "([a-z0-9_]+)"', cargo, re.M)
+        self.assertTrue(bins)
+        self.assertEqual(len(loop), len(set(loop)), "a target appears twice in the fuzz loop")
+        self.assertEqual(sorted(loop), sorted(bins))
+
+
 if __name__ == "__main__":
     unittest.main()

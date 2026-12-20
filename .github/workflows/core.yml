@@ -311,7 +311,7 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data check_clean check_qr check_message; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_check jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract check_data check_clean check_qr check_message; do
             case "$t" in
               # The committed seeds (forwarder_ops: cap_crossing_ops, checked by tunnel_props.rs; hash_csv: a
               # quoted "x",SHA256 header and an Echap-shaped CRLF file; tracker_db: the top-level array of
