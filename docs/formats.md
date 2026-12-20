@@ -95,7 +95,10 @@ el error `TooLarge` en lugar de truncar o abortar.
     de una regla cosmética o de una expresión regular; un nombre vacío o inválido tras `||`
     (`||a..example^`); una lista de opciones `$` vacía o cuya primera opción no es un nombre. Es lo
     único que entra en el ratio (`max_skipped_ratio`): un cambio de formato (una página HTML en
-    lugar de la lista) sigue haciendo fallar la compilación.
+    lugar de la lista) sigue haciendo fallar la compilación. Lo que el ratio ya no ve, una lista que
+    pase a tener solo reglas bien formadas pero inútiles (todas `filtered`), lo detectan el suelo de
+    entradas de la fuente (`min_entries` o `--source-min-entries`, y `--source-min-ratio` frente a la
+    compilación anterior) y su alarma de crecimiento (`growth_alarm`).
 
   `!` es comentario y la cabecera `[Adblock Plus 2.0]` no cuenta. Por eso `!#include x.txt`
   (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga nada más que el fichero de

@@ -2325,8 +2325,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
   es automática, con salvaguardas de las *warninglists* de MISP.
 - **Descarga:** `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` (rama `main`, un
   dominio por línea), sin clave, una vez al día como máximo. `kind: "ads"`.
-  `attribution_url: "https://codeberg.org/jcoscia/evasive-ads-blocklist"`. *[El 2026-12-20 Codeberg limitó las
-  descargas desde la sesión (HTTP 429); la CI verifica la descarga.]*
+  `attribution_url: "https://codeberg.org/jcoscia/evasive-ads-blocklist"`.
 - **Licencia:** `CC0-1.0`.
 - **Condiciones** (dictamen del 2026-12-11, §3.7): atribución de cortesía (CC0 no la exige); los dominios son
   efímeros: las entradas que desaparecen de la fuente salen en la compilación siguiente; C0.2 grupo c.
