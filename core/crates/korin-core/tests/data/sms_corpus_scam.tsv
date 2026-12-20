@@ -1,0 +1,49 @@
+id	class	expected	text
+S01	delivery	brand_named_elsewhere,brand_in_path,asks_action	FARDO\nSu paquete tiene una incidencia en la entrega por falta de datos. Actualice aquí: https://corto.test/fffardo-envio
+S02	delivery	brand_named_elsewhere,asks_action	Bultrek: su envío está retenido en aduana. Pague 1,99 EUR de tasas para recibirlo: https://bultrek-entregas.webfacil.test/pago
+S03	delivery	brand_named_elsewhere,asks_action	Aviso Bultrek: no hemos podido entregar su pedido, dirección incompleta. Confirme sus datos en https://bultrek-aviso.test/d
+S04	delivery	brand_named_elsewhere,brand_in_path,asks_action	Su paquete XKV está retenido. Abone las tasas de aduana: https://acorta.test/xkv-tasas
+S05	delivery	brand_named_elsewhere,brand_in_path,asks_action	Correo de Sobres Postal: tiene un envío pendiente con incidencias. Programe la entrega: https://archivos.compartenube.test/sobrespostal/entrega
+S06	delivery	brand_in_path,asks_action	Su pedido figura como no entregado. Reprograme la entrega en 24 h: https://mini.test/bbbultrek
+S07	delivery	brand_named_elsewhere,asks_action	FARDO ENVIOS: paquete retenido por tasas impagadas. Pague hoy: https://enlace-breve.test/x7Kq2
+S08	delivery	asks_action	Tu paquete esta en el almacen con aduanas pendientes: https://pago-aduana.paginas-gratis.test/es
+S09	bank	brand_named_elsewhere,brand_in_path,asks_action	BANCO LINDERA: su tarjeta ha sido bloqueada por un acceso no autorizado. Verifique su identidad: https://corto.test/lindera-seguro
+S10	bank	brand_named_elsewhere,asks_action	LINDERA\nHemos detectado un acceso no autorizado a su banca online. Acceda para cancelarlo: https://lindera-clientes.nubesitio.test/login
+S11	bank	brand_named_elsewhere,asks_action	Caja Tejar informa: su cuenta ha quedado suspendida temporalmente. Reactívela en https://cajatejar-seguridad.test/r
+S12	bank	brand_named_elsewhere,brand_in_path	TEJAR: se ha registrado un pago de 950,00 EUR. Si no lo reconoce, llame o entre en https://acorta.test/ttejar
+S13	bank	brand_named_elsewhere,asks_action	Monedix: su acceso ha sido desactivado por seguridad. Valide sus datos: https://monedix.webfacil.test/validar
+S14	bank	brand_in_path,asks_action	Estimado cliente, su tarjeta caduca hoy. Actualícela en https://docs.nubeofi.test/monedix-tarjeta
+S15	bank	brand_named_elsewhere,asks_action	Banco Lindera\nSu cuenta será bloqueada en 24 horas si no confirma sus datos: https://bancolindera.secure-acceso.test/c
+S16	bank	brand_in_path,asks_action	Mensaje de seguridad: su banca online está suspendida. Desbloquéela: https://mini.test/bnc-lindera
+S17	tax_refund	brand_named_elsewhere,brand_in_path,asks_action	ERARIO: tiene una devolución pendiente de 312,40 EUR. Solicítela antes del día 30: https://corto.test/erariocentral
+S18	tax_refund	brand_named_elsewhere,asks_action	Erario Central: le corresponde un reembolso de la declaración. Para tramitar el reembolso entre en https://erario-devoluciones.test/form
+S19	tax_refund	asks_action	Aviso fiscal: dispone de un reembolso pendiente. Complete sus datos: https://formularios.encuestalia.test/erario
+S20	tax_refund	brand_named_elsewhere,brand_in_path	ERARIO CENTRAL\nSu devolución está lista. Indique la cuenta donde abonarla: https://reintegros.webfacil.test/eerariocentral
+S21	tax_refund	brand_named_elsewhere	Erario Central le informa: devolución de impuestos aprobada. Reclamar en https://acorta.test/dv-2025
+S22	tax_refund	brand_named_elsewhere,asks_action	Su reembolso de 128,00 EUR está pendiente de confirmación por ERARIO. Acceda: https://mini.test/r8x
+S23	tax_refund	asks_action	Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
+S24	tax_refund	brand_named_elsewhere	ERARIO: Último aviso. Su devolución caduca hoy: https://corto.test/eerario-central
+S25	traffic_fine	brand_named_elsewhere,brand_in_path,asks_action	Circulex: tiene una multa pendiente de pago. Evite el recargo: https://corto.test/circulex-multa
+S26	traffic_fine	brand_named_elsewhere	CIRCULEX\nNotificación de sanción por exceso de velocidad. Pague con descuento: https://ccirculex.webfacil.test/pagar
+S27	traffic_fine	brand_in_path,asks_action	Aviso de multa no abonada. Para pagar la multa antes del embargo: https://mini.test/cirrculex
+S28	traffic_fine	brand_named_elsewhere,asks_action	Circulex informa: sanción de tráfico pendiente, expediente 4471. Consulte y pague: https://multas-circulex.test/exp
+S29	traffic_fine	brand_named_elsewhere,asks_action	Tiene una deuda pendiente con Circulex por una multa. Regularice hoy: https://acorta.test/k2
+S30	traffic_fine	brand_in_path,asks_action	Multa de tráfico sin pagar. Último día para abonar: https://formularios.encuestalia.test/circulex
+S31	traffic_fine	brand_named_elsewhere	CIRCULEX: le comunicamos una sanción. Detalles en https://circulex-notifica.nubesitio.test/s
+S32	traffic_fine	brand_named_elsewhere,brand_in_path	Circulex\nTiene 1 multa por abonar. Si no paga hoy se duplicará: https://corto.test/cccirculex
+S33	health_card	brand_named_elsewhere,brand_in_path,asks_action	Saludara: su tarjeta sanitaria caduca este mes. Renueve aquí: https://corto.test/saludara-tsi
+S34	health_card	brand_named_elsewhere,asks_action	SALUDARA\nSu tarjeta sanitaria ha caducado. Solicite la nueva: https://saludara-cita.webfacil.test/n
+S35	health_card	brand_in_path,asks_action	Servicio de salud: debe actualizar su tarjeta sanitaria antes del viernes: https://mini.test/ssaludara
+S36	health_card	brand_named_elsewhere,asks_action	Saludara informa: renovar la tarjeta sanitaria es obligatorio. Pida cita: https://tarjeta-saludara.test/cita
+S37	health_card	brand_in_path	Su tarjeta sanitaria será dada de baja. Actualice sus datos en https://docs.nubeofi.test/saludara/alta
+S38	health_card	asks_action	Tarjeta sanitaria caducada. Para renovar entre en: https://acorta.test/ts-2026
+S39	health_card	brand_named_elsewhere	SALUDARA: la nueva tarjeta sanitaria ya está disponible. Actualice su dirección: https://saludara.paginas-gratis.test/datos
+S40	health_card	brand_named_elsewhere,brand_in_path,asks_action	Saludara: aviso sobre su tarjeta sanitaria caducada: https://corto.test/sa1udara
+S41	subscription	brand_named_elsewhere,brand_in_path,asks_action	Pantallix: su suscripción ha sido suspendida por un problema con su tarjeta. Actualice el pago: https://corto.test/pantallix-pago
+S42	subscription	brand_named_elsewhere,asks_action	PANTALLIX\nSu cuenta está desactivada por impago de la cuota. Reactívela: https://pantallix-cuenta.nubesitio.test/r
+S43	subscription	brand_in_path	Su suscripción ha caducado. Renueve por 1,00 EUR y mantenga su cuenta: https://acorta.test/ppantallix
+S44	subscription	brand_named_elsewhere	Ondalia: tiene una factura pendiente de pagar. Evite el corte de línea: https://ondalia-pagos.test/f
+S45	subscription	brand_named_elsewhere,brand_in_path,asks_action	ONDALIA: su línea será suspendida. Pague la deuda pendiente en https://mini.test/0ndalia
+S46	subscription	brand_named_elsewhere,asks_action	Pantallix\nNo hemos podido cobrar su cuota. Su cuenta será suspendida hoy: https://docs.nubeofi.test/renovar
+S47	subscription	brand_named_elsewhere	Su suscripción a Pantallix vence hoy. Actualice la tarjeta para no perder el acceso: https://pantallix.paginas-gratis.test/tarjeta
+S48	subscription	brand_in_path,asks_action	Suscripción caducada. Su acceso está bloqueado hasta que renueve: https://enlace-breve.test/ondalia

@@ -1,0 +1,236 @@
+{
+  "version": 1,
+  "brands": [
+    {
+      "id": "bultrek",
+      "tokens": [
+        "bultrek"
+      ],
+      "domains": [
+        "bultrek.test"
+      ],
+      "names": [
+        "Bultrek"
+      ]
+    },
+    {
+      "id": "fardo-envios",
+      "tokens": [
+        "fardo"
+      ],
+      "domains": [
+        "fardoenvios.test"
+      ],
+      "names": [
+        "Fardo Envíos"
+      ],
+      "names_cased": [
+        "FARDO"
+      ]
+    },
+    {
+      "id": "sobres-postal",
+      "tokens": [
+        "sobrespostal"
+      ],
+      "domains": [
+        "sobrespostal.test"
+      ],
+      "names": [
+        "Sobres Postal"
+      ],
+      "names_cased": [
+        "SOBRES"
+      ]
+    },
+    {
+      "id": "xkv-envios",
+      "tokens": [
+        "xkv"
+      ],
+      "domains": [
+        "xkvenvios.test"
+      ],
+      "names": [
+        "XKV",
+        "XKV Envíos"
+      ]
+    },
+    {
+      "id": "banco-lindera",
+      "tokens": [
+        "lindera",
+        "bancolindera"
+      ],
+      "domains": [
+        "bancolindera.test"
+      ],
+      "homonyms": [
+        "lindera.test"
+      ],
+      "names": [
+        "Banco Lindera"
+      ],
+      "names_cased": [
+        "LINDERA"
+      ]
+    },
+    {
+      "id": "caja-tejar",
+      "tokens": [
+        "tejar",
+        "cajatejar"
+      ],
+      "domains": [
+        "cajatejar.test"
+      ],
+      "homonyms": [
+        "tejar.test"
+      ],
+      "names": [
+        "Caja Tejar"
+      ],
+      "names_cased": [
+        "TEJAR"
+      ]
+    },
+    {
+      "id": "monedix",
+      "tokens": [
+        "monedix"
+      ],
+      "domains": [
+        "monedix.test"
+      ],
+      "names": [
+        "Monedix"
+      ]
+    },
+    {
+      "id": "erario-central",
+      "tokens": [
+        "erariocentral"
+      ],
+      "domains": [
+        "erariocentral.test"
+      ],
+      "names": [
+        "Erario Central"
+      ],
+      "names_cased": [
+        "ERARIO"
+      ]
+    },
+    {
+      "id": "circulex",
+      "tokens": [
+        "circulex"
+      ],
+      "domains": [
+        "circulex.test"
+      ],
+      "names": [
+        "Circulex"
+      ]
+    },
+    {
+      "id": "saludara",
+      "tokens": [
+        "saludara"
+      ],
+      "domains": [
+        "saludara.test"
+      ],
+      "names": [
+        "Saludara"
+      ]
+    },
+    {
+      "id": "pantallix",
+      "tokens": [
+        "pantallix"
+      ],
+      "domains": [
+        "pantallix.test"
+      ],
+      "names": [
+        "Pantallix"
+      ]
+    },
+    {
+      "id": "ondalia",
+      "tokens": [
+        "ondalia"
+      ],
+      "domains": [
+        "ondalia.test"
+      ],
+      "names": [
+        "Ondalia"
+      ]
+    },
+    {
+      "id": "estancia-web",
+      "tokens": [
+        "estanciaweb"
+      ],
+      "domains": [
+        "estanciaweb.test"
+      ],
+      "names": [
+        "Estancia Web"
+      ],
+      "names_cased": [
+        "ESTANCIA"
+      ]
+    },
+    {
+      "id": "luzaria",
+      "tokens": [
+        "luzaria"
+      ],
+      "domains": [
+        "luzaria.test"
+      ],
+      "names": [
+        "Luzaria"
+      ]
+    },
+    {
+      "id": "caudalis",
+      "tokens": [
+        "caudalis"
+      ],
+      "domains": [
+        "caudalis.test"
+      ],
+      "names": [
+        "Caudalis"
+      ]
+    },
+    {
+      "id": "tiendolo",
+      "tokens": [
+        "tiendolo"
+      ],
+      "domains": [
+        "tiendolo.test"
+      ],
+      "names": [
+        "Tiendolo"
+      ]
+    },
+    {
+      "id": "mercadin",
+      "tokens": [
+        "mercadin"
+      ],
+      "domains": [
+        "mercadin.test"
+      ],
+      "names": [
+        "Mercadín"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+id	class	text
+L01	tracking	Bultrek: tu paquete 7781-AX sale hoy en reparto. Sigue el envío en https://bultrek.test/s/7781AX
+L02	tracking	FARDO ENVIOS: tu envío llegará mañana entre las 9:00 y las 14:00. Detalle: https://fardoenvios.test/t/55KQ
+L03	tracking	Sobres Postal: tienes una carta certificada en la oficina de la calle Mayor. Recógela con el código 448120. Info: https://sobrespostal.test/oficinas
+L04	tracking	XKV Envíos: entregado. Tu paquete se dejó en conserjería a las 12:41. https://xkvenvios.test/e/9910
+L05	tracking	Bultrek\nTu pedido de Tiendolo está en camino. Entrega estimada: jueves. https://bultrek.test/s/QX12
+L06	tracking	Hola, soy tu repartidor de Bultrek. Llego en 10 minutos con tu paquete. Seguimiento: https://bultrek.test/s/R55
+L07	tracking	FARDO: hemos recogido tu devolución. El reembolso lo gestiona la tienda. https://fardoenvios.test/t/D009
+L08	tracking	Sobres Postal: tu paquete ha llegado a la oficina de destino. Horario y dirección en https://www.sobrespostal.test/oficina/2231
+L09	shop	Tiendolo: tu pedido 30219 ya está en manos de Bultrek. Consulta el estado en https://tiendolo.test/pedidos/30219
+L10	shop	Mercadín: gracias por tu compra. Tu pedido lo entrega FARDO ENVIOS el lunes. Detalles: https://mercadin.test/mi-cuenta/pedidos
+L11	shop	Tiendolo\nHemos enviado tu pedido con XKV Envíos. Puedes ver la factura en https://tiendolo.test/facturas/88
+L12	shop	Mercadín: tu devolución está aceptada; Bultrek recogerá el paquete el martes. https://mercadin.test/devoluciones/4410
+L13	shop	Librería Tintaverde: tu libro ya ha salido con Sobres Postal. Cualquier duda: https://tintaverde.test/contacto
+L14	shop	Floristería Petalindo: tu ramo sale hoy con Bultrek. Te avisamos al entregarlo. https://petalindo.test/pedido/771
+L15	shop	Tiendolo: tu pedido llega hoy. Si no estás, Bultrek lo dejará en un punto de recogida. https://tiendolo.test/ayuda/entregas
+L16	shop	Mercadín: oferta de fin de semana, envío gratis con FARDO ENVIOS en pedidos de más de 30 EUR. https://mercadin.test/ofertas
+L17	signup	Bienvenido a Pantallix. Tu cuenta ya está activa. Gestiona tu perfil en https://pantallix.test/perfil
+L18	signup	Monedix: tu alta se ha completado. Ya puedes usar tu tarjeta virtual desde la app. https://monedix.test/primeros-pasos
+L19	signup	Ondalia: confirmamos el alta de tu línea. Tu número se activará en 24 horas. https://ondalia.test/mi-linea
+L20	signup	Estancia Web: tu cuenta se ha creado correctamente. Completa tu perfil en https://estanciaweb.test/cuenta
+L21	signup	Gimnasio Brazofuerte: ¡bienvenido! Tu matrícula está confirmada. Horarios en https://brazofuerte.test/horarios
+L22	signup	Tiendolo: has confirmado tu correo. Ya puedes guardar productos en tu lista. https://tiendolo.test/lista
+L23	signup	Caja Tejar: alta en banca digital completada. Si no la has solicitado tú, llama a tu oficina.
+L24	signup	Biblioteca municipal de Villaserena: tu carné está activo. Reserva libros en https://biblioteca-villaserena.test/catalogo
+L25	signup	Asociación vecinal del barrio Quejigal: inscripción abierta para la excursión del sábado. Apúntate en https://formularios.encuestalia.test/excursion
+L26	appointment	Saludara: le recordamos su cita con medicina de familia el 12/01 a las 10:20 en su centro de salud. Para anular: https://saludara.test/citas
+L27	appointment	Clínica dental Dentilvia: cita mañana a las 17:00. Responda SI para confirmar.
+L28	appointment	Taller Pistónico: su coche estará listo el jueves. Pase a recogerlo a partir de las 16:00.
+L29	appointment	Banco Lindera: le confirmamos su cita en la oficina para el día 3 a las 11:00. https://bancolindera.test/citas
+L30	appointment	Saludara: recuerde renovar su tarjeta sanitaria en su centro de salud. Pida cita en https://saludara.test/tarjeta
+L31	appointment	Peluquería Rizoluz: recordatorio de su cita mañana a las 10:00. https://peluqueria-rizoluz.webfacil.test/cita
+L32	appointment	Circulex: su cita para el examen práctico es el 20/02 a las 9:30. Consulte el lugar en https://circulex.test/examenes
+L33	appointment	Veterinaria Hocicos: toca la vacuna anual de Lola. ¿Le va bien el sábado?
+L34	otp	Tu código de verificación de Monedix es 482913. No lo compartas con nadie.
+L35	otp	Pantallix: 771204 es tu código para iniciar sesión. Caduca en 10 minutos.
+L36	otp	BANCO LINDERA: código 5521 para confirmar la operación de 45,00 EUR en Tiendolo. Si no la reconoce, no lo comunique a nadie.
+L37	otp	Ondalia: tu código de acceso es 093311.
+L38	otp	Caja Tejar: clave de un solo uso 664210 para firmar la transferencia. Nunca te la pediremos por teléfono.
+L39	otp	Estancia Web: usa 38271 para verificar tu teléfono. https://estanciaweb.test/verificar
+L40	otp	Erario Central: su código para la sede electrónica es 812-557. https://erariocentral.test/sede
+L41	otp	Mercadín: tu código para entrar es 447019.
+L42	article	Mira lo que cuentan de Bultrek, que van a abrir un almacén aquí al lado https://periodico.test/economia/bultrek-almacen
+L43	article	¿Has visto esto? Pantallix sube el precio otra vez https://noticiasdeldia.test/tecnologia/pantallix-precio
+L44	article	Te paso el reportaje sobre el Banco Lindera y las hipotecas: https://diario-regional.test/banca/lindera-hipotecas
+L45	article	Jajaja mira el anuncio nuevo de Mercadín https://videos-humor.test/v/8812
+L46	article	Artículo interesante sobre cómo Circulex va a cambiar el carné por puntos: https://revista-motor.test/carne-puntos
+L47	article	Oye, en este blog explican la tarifa nueva de Luzaria https://blogdelahorro.test/luzaria-tarifa-2027
+L48	article	Saludara abre un centro de salud nuevo en el barrio, sale en https://periodico.test/local/saludara-centro
+L49	article	Mándale esto a tu padre, es sobre las devoluciones del Erario Central este año https://periodico.test/economia/devoluciones
+L50	warning	Bultrek nunca te pedirá pagos por SMS. Si recibes un mensaje así, bórralo. Más información: https://bultrek.test/seguridad
+L51	warning	BANCO LINDERA: nunca le pediremos claves por mensaje ni por teléfono. Consejos en https://bancolindera.test/seguridad
+L52	warning	Erario Central: no enviamos enlaces de devolución por SMS. Toda la información en https://erariocentral.test/avisos
+L53	warning	Aviso de la Oficina de Ciberayuda: circulan mensajes falsos sobre paquetes y multas. No pulses enlaces de remitentes desconocidos. https://ciberayuda.test/avisos
+L54	warning	Policía Local de Villaserena: si recibe un SMS que le pide pagar una multa con un enlace, no lo abra. https://villaserena.test/policia/avisos
+L55	warning	Saludara: la renovación de la tarjeta sanitaria es gratuita y nunca se hace por SMS. https://saludara.test/tarjeta
+L56	warning	Circulex no notifica multas por SMS. Consulte su expediente solo en https://circulex.test/sede
+L57	warning	Ondalia te recuerda: no compartas códigos que te lleguen por SMS, ni siquiera con quien diga ser de Ondalia. https://ondalia.test/seguridad
+L58	invoice	Luzaria: su factura de noviembre ya está disponible. Importe: 48,23 EUR. Consúltela en https://luzaria.test/facturas
+L59	invoice	Caudalis: ya puede descargar su factura del agua del segundo trimestre en https://caudalis.test/oficina-virtual
+L60	invoice	Ondalia: tu factura de diciembre (29,90 EUR) está disponible en la app y en https://ondalia.test/facturas
+L61	invoice	LUZARIA: le informamos de que su factura se cargará en su cuenta el día 5. Detalle: https://www.luzaria.test/f/2026-11
+L62	invoice	Caudalis: su factura está disponible. Recuerde que puede pedir el recibo en papel en su oficina. https://caudalis.test/facturas
+L63	invoice	Comunidad de vecinos Edificio Torre Quejigo: el recibo del trimestre está disponible en https://fincas-encinar-admin.test/recibos
+L64	invoice	Pantallix: tu recibo mensual de 9,99 EUR está disponible en https://pantallix.test/cuenta/recibos
+L65	invoice	Luzaria: su lectura del contador se ha registrado. La próxima factura estará disponible el día 12. https://luzaria.test/lecturas
+LH01	article	Este finde nos vamos a las fiestas de Lindera, mira el programa: https://lindera.test/fiestas-2027
+LH02	warning	Lindera: corte de agua el martes de 8:00 a 12:00 en el casco antiguo. https://lindera.test/avisos
+LH03	warning	Ayuntamiento de Tejar: aviso por lluvias fuertes esta noche. No aparque junto al río. https://tejar.test/avisos
+LH04	article	Mira qué fotos del tejar antiguo que han restaurado https://periodico.test/cultura/tejar-restaurado
+LH05	appointment	Hotel Ventisquero Azul: referencia de su estancia 88QZ. Llegada el día 14, salida el 16. https://ventisqueroazul.test/reserva/88QZ
+LH06	signup	Estancia confirmada: 2 noches en la casa rural El Olmo Torcido. Referencia de reserva: KX-4410. https://olmotorcido.test/reservas
+LH07	shop	Papelería Trazolín: ya tenemos los sobres y las tarjetas que pediste. Recógelos cuando quieras. https://trazolin.test/pedido/12
+LH08	article	Sobres con regalos y un fardo de paja gigante: el reportaje de las fiestas del pueblo https://periodico.test/local/fiestas
+LH09	invoice	Fardo de leña a domicilio: su factura del invierno está disponible en https://lenasdelmonte.test/facturas
+LH10	warning	El dinero del erario no se reparte por SMS: desconfíe de mensajes que ofrecen ayudas. https://ciberayuda.test/avisos
+LH11	appointment	Erario municipal de Villaserena: plazo del impuesto de vehículos hasta el día 30. https://villaserena.test/tributos
+LH12	otp	Club de pádel Lindera: tu código para la pista 3 es 4519. Reservas en https://padel-lindera.test/reservas
+LH13	tracking	Bultrek: tu paquete llega hoy a la oficina de Lindera, en la plaza Mayor. https://bultrek.test/s/L551
+LH14	article	Han abierto una tienda de sobres y papel artesano en Tejar, mira https://periodico.test/local/papel
