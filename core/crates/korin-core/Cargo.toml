@@ -20,6 +20,10 @@ serde_json = "1.0.157"
 # end-record selection line by line. Before bumping, re-check that logic
 # against the new release's source.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# IDNA / UTS-46 (URL flavour) for the link checker's host parser (`check::url`); approved in spec 5c
+# §8, version pinned by the Plan 5c pre-flight audit (Task 0). Default features: `idna_adapter` 1.x
+# with ICU4X data (Unicode-3.0). The `url` crate is not approved: the URL parser is our own.
+idna = "=1.1.0"
 
 # Safe syscall wrappers for the DNS filter loop (`tunnel`): poll(2), eventfd(2), FIONBIO; and
 # `fs` for the app scanner (`scan::app`): open(2) with O_NONBLOCK so a FIFO cannot block it.

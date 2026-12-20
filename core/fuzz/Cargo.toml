@@ -169,3 +169,10 @@ path = "fuzz_targets/build_sources.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_url"
+path = "fuzz_targets/check_url.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+#![no_main]
+//! `check::parse_url` and `check::parse_host` over arbitrary text (bytes read
+//! as lossy UTF-8): never a panic; a parsed host is a domain that
+//! `domain::normalize` keeps as is, or an IP address.
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+use korin_core::check::{CheckLimits, Host, HostKind, UrlError, parse_host, parse_url};
+use korin_core::domain::normalize;
+use libfuzzer_sys::fuzz_target;
+
+fn check_host(host: &Host) {
+    match host.kind {
+        HostKind::Domain => {
+            assert_eq!(normalize(&host.ascii).as_deref(), Some(host.ascii.as_str()));
+            assert!(!host.unicode.is_empty());
+        }
+        HostKind::Ipv4(addr) => {
+            assert_eq!(host.ascii.parse::<Ipv4Addr>().ok(), Some(addr));
+            assert_eq!(host.unicode, host.ascii);
+            assert!(!host.typed_xn);
+        }
+        HostKind::Ipv6(addr) => {
+            let inner = host
+                .ascii
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'));
+            assert_eq!(inner.and_then(|s| s.parse::<Ipv6Addr>().ok()), Some(addr));
+            assert_eq!(host.unicode, host.ascii);
+            assert!(!host.typed_xn);
+        }
+    }
+    // A parsed host parses again to itself.
+    let again = parse_host(&host.ascii).expect("a parsed host parses again");
+    assert_eq!(again.ascii, host.ascii);
+    assert_eq!(again.kind, host.kind);
+}
+
+fuzz_target!(|data: &[u8]| {
+    let text = String::from_utf8_lossy(data);
+    let limits = CheckLimits::default();
+    match parse_url(&text, &limits) {
+        Ok(url) => {
+            assert!(url.input.len() <= text.len());
+            if let Some(range) = &url.query {
+                assert!(url.input.get(range.clone()).is_some());
+            }
+            if let Some(host) = &url.host {
+                check_host(host);
+            }
+        }
+        Err(UrlError::TooLong) => assert!(text.len() > limits.link_bytes),
+        Err(_) => {}
+    }
+    match parse_host(&text) {
+        Ok(host) => check_host(&host),
+        Err(UrlError::TooLong) => assert!(text.len() > 4096),
+        Err(_) => {}
+    }
+});

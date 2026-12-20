@@ -3,6 +3,7 @@
 //! EgtKorin core library.
 #![forbid(unsafe_code)]
 
+pub mod check;
 pub mod dns;
 pub mod domain;
 pub mod filter;

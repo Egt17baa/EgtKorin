@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! Bounds of the checker (plan 5c, global constraints, «Límites»). The app applies them first and
+//! the engine applies them again: nothing here trusts that the caller did.
+
+/// Bytes of a DNS label, after IDNA.
+pub const MAX_LABEL_BYTES: usize = 63;
+/// Bytes of a domain name, after IDNA and without its trailing dot.
+pub const MAX_NAME_BYTES: usize = 253;
+/// Bytes of a URL scheme. A longer scheme is not a scheme the checker knows of: the link is
+/// unparsable.
+pub const MAX_SCHEME_BYTES: usize = 32;
+/// Bytes of the text given to [`crate::check::parse_host`]. Any name that fits
+/// [`MAX_NAME_BYTES`] after IDNA fits here even fully percent-encoded (253 code points of at most
+/// 4 bytes, each byte written as `%XX`, is 3036 bytes).
+pub const MAX_HOST_INPUT_BYTES: usize = 4096;
+
+/// Per-check bounds (spec 5c §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckLimits {
+    /// Bytes of UTF-8 text in one check. More is an explained `limit` error, never a cut.
+    pub text_bytes: usize,
+    /// Distinct links or domains checked; the rest are counted and the result is incomplete.
+    pub items: usize,
+    /// Bytes of one link, as given (before trimming).
+    pub link_bytes: usize,
+    /// Bytes of a QR code's content.
+    pub qr_bytes: usize,
+    /// Bytes of the `part` of a signal.
+    pub part_bytes: usize,
+    /// Signals per link or domain.
+    pub signals_per_item: usize,
+}
+
+impl Default for CheckLimits {
+    fn default() -> Self {
+        Self {
+            text_bytes: 65_536,
+            items: 20,
+            link_bytes: 4096,
+            qr_bytes: 4096,
+            part_bytes: 256,
+            signals_per_item: 32,
+        }
+    }
+}
