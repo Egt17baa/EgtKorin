@@ -163,10 +163,20 @@ class FileListsStoreTest {
     fun list_file_names_follow_the_publisher_rule() {
         assertEquals("ads", ListFileNames.kindOf("ads-0123456789abcdef.kfl"))
         assertEquals("hashes", ListFileNames.kindOf("hashes-0123456789abcdef.khs"))
+        // The «Precaución» kinds (Plan 5c Task 11): KFL2 for shorteners and hosting, KPS1 (`.kps`) for psl.
+        assertEquals("shorteners", ListFileNames.kindOf("shorteners-0123456789abcdef.kfl"))
+        assertEquals("hosting", ListFileNames.kindOf("hosting-0123456789abcdef.kfl"))
+        assertEquals("psl", ListFileNames.kindOf("psl-0123456789abcdef.kps"))
+        assertEquals(setOf("shorteners", "hosting", "psl"), CAUTION_KINDS)
         val bad =
             listOf(
                 "ads-0123456789abcdef.khs",
                 "hashes-0123456789abcdef.kfl",
+                "psl-0123456789abcdef.kfl",
+                "ads-0123456789abcdef.kps",
+                "shorteners-0123456789abcdef.khs",
+                "hosting-0123456789abcdef.kps",
+                "later-0123456789abcdef.kfl",
                 "ads-0123456789ABCDEF.kfl",
                 "ads-0123.kfl",
                 "exclude-0123456789abcdef.kfl",
@@ -176,6 +186,8 @@ class FileListsStoreTest {
         for (name in bad) assertNull(name, ListFileNames.kindOf(name))
         val sha = "0123456789abcdef" + "0".repeat(48)
         assertEquals("malware-0123456789abcdef.kfl", ListFileNames.expected("malware", sha))
+        assertEquals("psl-0123456789abcdef.kps", ListFileNames.expected("psl", sha))
+        assertEquals("hosting-0123456789abcdef.kfl", ListFileNames.expected("hosting", sha))
     }
 
     @Test

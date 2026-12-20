@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.CAUTION_KINDS
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -82,6 +83,23 @@ class EngineConfigTest {
             assertTrue(array.toByteArray().size <= EngineConfig.MAX_ALLOW_BYTES)
             assertTrue(config.toByteArray().size <= 1024 * 1024)
         }
+    }
+
+    @Test
+    fun engine_config_never_contains_caution_kinds() {
+        // Plan 5c Task 11: the «Precaución» lists block nothing. With them installed, the configuration is the one
+        // without them: no kind, no path, the same categories, the same missing set and the same allow array (they
+        // never go through never-block).
+        val filterKinds = arrayOf("ads", "trackers", "phishing", "malware", "hashes")
+        val without = inputs(lists = testLists(*filterKinds))
+        val with = inputs(lists = testLists(*filterKinds, "shorteners", "hosting", "psl"))
+
+        val json = EngineConfig.json(with, now)
+        assertEquals(EngineConfig.json(without, now), json)
+        for (kind in CAUTION_KINDS) assertFalse(kind, json.contains(kind))
+        assertEquals(EngineConfig.missing(without), EngineConfig.missing(with))
+        assertEquals(EngineConfig.allow(without), EngineConfig.allow(with))
+        assertEquals(EngineConfig.upstreams(without), EngineConfig.upstreams(with))
     }
 
     @Test

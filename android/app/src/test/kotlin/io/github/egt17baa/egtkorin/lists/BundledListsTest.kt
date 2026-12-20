@@ -119,6 +119,36 @@ class BundledListsTest {
     }
 
     @Test
+    fun snapshot_without_caution_kinds_still_installs() {
+        // A snapshot made before the «Precaución» kinds (Plan 5c Task 11) is still a whole snapshot: it installs.
+        val old = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a"), testList("phishing", "p")), signer)
+        val store = FileListsStore(tmp.newFolder("lists"))
+
+        assertEquals(BundledInstall.Installed(old.generatedAtUnix), snapshot(old).installInto(store))
+        assertEquals(setOf("ads", "phishing"), checkNotNull(store.active()).files.keys)
+
+        // One with them installs too, each list under its own name (`.kps` for the public suffixes), and one that
+        // also names a kind this version does not know installs the rest and never that one (§99).
+        val caution =
+            listOf("ads", "phishing", "shorteners", "hosting", "psl").map { testList(it, "$it list") }
+        val later = """{"id":"later","kind":"later","file":"later-0123456789abcdef.kfl","weight":3}"""
+        val newer = TestRelease("2026-12-06T00:00:00Z", caution, signer, extraEntries = listOf(later))
+        val laterFile = "later-0123456789abcdef.kfl" to "KFL2 x".toByteArray()
+        val assets = FakeAssets((newer.files() + laterFile).toMutableMap())
+        val engine = FakeEngine(signer, expectedKeys = listOf(KEY))
+
+        val installed = BundledLists(assets, engine, listOf(KEY)).installInto(store)
+        assertEquals(BundledInstall.Installed(newer.generatedAtUnix), installed)
+        val active = checkNotNull(store.active())
+        assertEquals(setOf("ads", "phishing", "shorteners", "hosting", "psl"), active.files.keys)
+        assertTrue(active.files.getValue("psl").name.endsWith(".kps"))
+        assertEquals(listOf("ads", "phishing", "shorteners", "hosting", "psl"), engine.loads.map { it.first })
+        assertTrue(active.files.values.none { it.name.startsWith("later-") })
+        val dir = checkNotNull(active.files.getValue("ads").parentFile)
+        assertTrue("the unknown kind's file is never copied", dir.list().orEmpty().none { it.startsWith("later-") })
+    }
+
+    @Test
     fun bundled_install_records_the_key_set_that_verified_it() {
         val release = TestRelease("2026-12-05T00:00:00Z", listOf(testList("ads", "a")), signer)
         val store = FileListsStore(tmp.newFolder("lists"))

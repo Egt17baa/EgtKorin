@@ -188,7 +188,11 @@ private object ManifestInfoJson {
     fun parse(json: String): SnapshotState.Verified {
         val root = MiniJson.parse(json).asObject("manifest info")
         val unix = root["generated_at_unix"] as? Long ?: throw JsonException("generated_at_unix")
-        val lists = (root["lists"] as? List<*> ?: throw JsonException("lists")).map(::parseList)
+        // An entry of a kind this version does not know is left out whole (director §99): the engine already does.
+        val lists =
+            (root["lists"] as? List<*> ?: throw JsonException("lists"))
+                .filter { it.asObject("list").string("kind") in ListFileNames.KINDS }
+                .map(::parseList)
         return SnapshotState.Verified(Instant.ofEpochSecond(unix), lists)
     }
 

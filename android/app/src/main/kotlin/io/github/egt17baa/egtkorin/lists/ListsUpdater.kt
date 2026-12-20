@@ -95,7 +95,8 @@ private class StorageException(
  * [clock]; every list size- and SHA-256-checked (native) and loaded once by the engine, all in a fresh
  * staging directory; only then [ListsStore.commit] switches the pointer and [onListsChanged] is told.
  * A list already active with the same name and hash is reused instead of downloaded. Any failure
- * leaves the previous generation active.
+ * leaves the previous generation active. The «Precaución» kinds ([CAUTION_KINDS]) go through every step like the
+ * others; an entry of a kind this version does not know is skipped whole ([SignedManifest.ignored]).
  *
  * [clock] is in milliseconds since the epoch. Runs are serialised and do their blocking work on
  * [Dispatchers.IO]; [bundled], if given, is installed first whenever it is newer than what is on disk
@@ -296,12 +297,7 @@ class ListsUpdater(
                 // Fixed engine message (docs/formats.md): the signature verified but the signed JSON did not parse.
                 abort(if (e.message == INVALID_JSON) UpdateFailure.BAD_FILE else UpdateFailure.BAD_SIGNATURE)
             }
-        val manifest =
-            try {
-                SignedManifest.parse(info)
-            } catch (_: JsonException) {
-                abort(UpdateFailure.BAD_FILE)
-            }
+        val manifest = signedManifest(info)
         val installed = floor()
         val now = clock() / MILLIS
         // The same generation is downloaded again only if its files were lost (the floor stays in the pointer).
@@ -313,6 +309,21 @@ class ListsUpdater(
             manifest.lists.any { it.size > MAX_LIST_BYTES } -> abort(UpdateFailure.TOO_LARGE)
             else -> install(manifest, manifestBytes, sig)
         }
+    }
+
+    /**
+     * The verified manifest's [info] as the app reads it; malformed or unacceptable is a bad file. A kind this
+     * version does not know (director §99) is never downloaded, loaded or installed: only its count is logged.
+     */
+    private fun signedManifest(info: String): SignedManifest {
+        val manifest =
+            try {
+                SignedManifest.parse(info)
+            } catch (_: JsonException) {
+                abort(UpdateFailure.BAD_FILE)
+            }
+        if (manifest.ignored > 0) safeLog("lists manifest: ${manifest.ignored} list(s) of an unknown kind ignored")
+        return manifest
     }
 
     private fun install(

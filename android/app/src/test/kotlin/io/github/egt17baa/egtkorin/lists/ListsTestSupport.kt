@@ -36,7 +36,18 @@ internal class TestList(
 internal fun testList(
     kind: String,
     text: String,
-): TestList = TestList(kind, (if (kind == "hashes") "KHS1 " else "KFL2 ").toByteArray() + text.toByteArray())
+): TestList = TestList(kind, "${magicOf(kind)} ".toByteArray() + text.toByteArray())
+
+/** The magic a list of [kind] starts with: `KHS1` for hashes, `KPS1` for the public suffixes, else `KFL2`. */
+internal fun magicOf(kind: String): String =
+    when (kind) {
+        "hashes" -> "KHS1"
+        "psl" -> "KPS1"
+        else -> "KFL2"
+    }
+
+/** The list kinds the engine knows (docs/formats.md, «Manifiesto firmado»); any other is ignored whole (§99). */
+internal val ENGINE_KINDS = setOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
 
 /** Signs manifests with a throwaway Ed25519 key (JDK), in the exact format the engine verifies. */
 internal class TestSigner {
@@ -57,6 +68,8 @@ internal class TestRelease(
     val lists: List<TestList>,
     signer: TestSigner,
     sizeOverride: Map<String, Long> = emptyMap(),
+    /** Raw JSON objects appended to `lists` as they are (entries of a kind this version does not know). */
+    extraEntries: List<String> = emptyList(),
 ) {
     val manifest: ByteArray =
         buildString {
@@ -67,6 +80,7 @@ internal class TestRelease(
                 append(""""size":${sizeOverride[l.file] ?: l.bytes.size},""")
                 append(""""sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}""")
             }
+            extraEntries.forEach { append(',').append(it) }
             append("]}")
         }.toByteArray()
     var sig: ByteArray = signer.sign(manifest)
@@ -89,6 +103,9 @@ internal class FakeEngine(
     private val expectedKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
 ) : NoFilterNative() {
     val validated: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    /** Every load, as (kind, path), in order: what [validated] records, with the kind it was loaded as. */
+    val loads: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
     val checkedHashes: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     /** How many manifests the engine was asked to verify. */
@@ -169,9 +186,10 @@ internal class FakeEngine(
             } catch (_: IOException) {
                 refuse("cannot read list", KorinErrorKind.IO)
             }
-        val magic = if (kind == "hashes") "KHS1" else "KFL2"
-        if (!bytes.decodeToString().startsWith(magic)) refuse("invalid list")
+        if (kind !in ENGINE_KINDS) refuse("unknown list kind", KorinErrorKind.ARGUMENT)
+        if (!bytes.decodeToString().startsWith(magicOf(kind))) refuse("invalid list")
         validated += path
+        loads += kind to path
     }
 
     /** As the engine: the message and its kind (docs/formats.md, «Errores»). */
@@ -199,13 +217,15 @@ internal class FakeEngine(
     private fun info(json: String): String {
         val root = MiniJson.parse(json) as Map<*, *>
         val unix = Instant.parse(root["generated_at"] as String).epochSecond
+        // As the engine (§99): an entry of a kind it does not know is left out of `lists` and only counted.
+        val entries = (root["lists"] as List<*>).map { it as Map<*, *> }
+        val (known, unknown) = entries.partition { it["kind"] in ENGINE_KINDS }
         val lists =
-            (root["lists"] as List<*>).joinToString(",") {
-                val l = it as Map<*, *>
+            known.joinToString(",") { l ->
                 """{"id":"${l["id"]}","kind":"${l["kind"]}","file":"${l["file"]}","sha256":"${l["sha256"]}",""" +
                     """"size":${l["size"]},"sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}"""
             }
-        return """{"generated_at_unix":$unix,"lists":[$lists]}"""
+        return """{"generated_at_unix":$unix,"lists":[$lists],"ignored":${unknown.size}}"""
     }
 }
 

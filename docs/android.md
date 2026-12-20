@@ -356,7 +356,12 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
 - Verificación (`ListsUpdater`): firma con `nativeVerifyManifest` y `ListsKeys`; `generated_at` estrictamente posterior
   al instalado (igual: al día si sus ficheros siguen intactos; menor: `ROLLBACK`) y como mucho 48 h por delante del
   reloj del móvil (`CLOCK_SKEW`). Firma que no verifica: `BAD_SIGNATURE`; firma válida sobre un JSON que no se puede
-  leer (`invalid manifest JSON`): `BAD_FILE`. Cada lista con nombre `<kind>-<16 hex del sha256>.<kfl|khs>`, tamaño y
+  leer (`invalid manifest JSON`): `BAD_FILE`. Tipos: `ads`, `trackers`, `phishing`, `malware`, `hashes` (`.khs`) y,
+  desde el Plan 5c (tarea 11), los de «Precaución» `shorteners`, `hosting` y `psl` (`.kps`; `CAUTION_KINDS`), que se
+  instalan y comprueban igual pero nunca entran en el `configJson` del filtro ni pasan por nunca bloquear. Una entrada
+  de un tipo que esta versión no conoce se ignora entera (dictamen §99): el motor la cuenta en `ignored`, y la app no
+  la descarga, ni la carga, ni la instala, ni la cuenta como lista instalada. Cada lista con nombre
+  `<kind>-<16 hex del sha256>.<kfl|khs|kps>`, tamaño y
   SHA-256 comprobados por ruta (`nativeCheckListFileAt`: el motor lee el fichero a trozos y nunca pasa por el montón de
   Java; un fichero que no puede abrir, `cannot read list …`, o cuya lectura falla a medias, `read error: …`, es
   `STORAGE` y no `BAD_FILE`) y carga de prueba en el motor (`nativeValidateListFile`) en el directorio de preparación.

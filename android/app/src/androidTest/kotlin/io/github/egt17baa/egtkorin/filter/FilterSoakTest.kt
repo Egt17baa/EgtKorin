@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledInstall
 import io.github.egt17baa.egtkorin.lists.BundledLists
+import io.github.egt17baa.egtkorin.lists.CAUTION_KINDS
 import io.github.egt17baa.egtkorin.lists.FileListsStore
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.junit.Assert.assertEquals
@@ -56,7 +57,14 @@ class FilterSoakTest {
             val status = FilterStatus()
             val runner = FilterRunner(native, host, status, System::currentTimeMillis)
             val before = MemorySamples.settledNative()
-            val listBytes = generations.maxOf { lists -> lists.files.values.sumOf(File::length) }
+            // The «Precaución» lists (Plan 5c Task 11) never reach the filter: they would only widen the bound.
+            val listBytes =
+                generations.maxOf { lists ->
+                    lists.files
+                        .filterKeys { it !in CAUTION_KINDS }
+                        .values
+                        .sumOf(File::length)
+                }
             val engineBase = KorinNative.nativeHeapLiveBytes()
             assertTrue(
                 "libkorin_jni.so has no heap counter: the debug build must use cargo feature heap-stats",

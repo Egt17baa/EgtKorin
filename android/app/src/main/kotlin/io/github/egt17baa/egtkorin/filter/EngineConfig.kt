@@ -154,6 +154,11 @@ object EngineConfig {
 
     private fun size(entry: AllowEntry): Int = entry.json().toByteArray().size + 1 // the comma
 
+    /**
+     * The `configJson`. Its `lists` are those of the filter categories only ([kindOf]): the `hashes` list and the
+     * «Precaución» kinds ([io.github.egt17baa.egtkorin.lists.CAUTION_KINDS], Plan 5c Task 11), which block nothing,
+     * never enter it, and never-block applies to the filter's lists alone.
+     */
     fun json(
         inputs: FilterInputs,
         nowMs: Long,

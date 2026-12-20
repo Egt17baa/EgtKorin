@@ -11,10 +11,21 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 
+/**
+ * The «Precaución» list kinds (Plan 5c Task 11; spec §6): signals for the link checker, never a block. They are
+ * installed, checked and loaded like the others, but never enter the filter's configuration ([io.github.egt17baa
+ * .egtkorin.filter.EngineConfig] maps only its categories) and never go through never-block.
+ */
+val CAUTION_KINDS: Set<String> = setOf("shorteners", "hosting", "psl")
+
 /** The installed generation of lists: its manifest's `generated_at` and one file per kind. */
 data class ActiveLists(
     val generatedAtUnix: Long,
-    /** Kind (`ads`, `trackers`, `phishing`, `malware`, `hashes`) to its verified file. */
+    /**
+     * Kind to its verified file: `ads`, `trackers`, `phishing`, `malware`, `hashes` and the [CAUTION_KINDS]
+     * `shorteners`, `hosting` and `psl`; only the kinds the signed manifest names (never one this version does not
+     * know: [ListFileNames.KINDS]).
+     */
     val files: Map<String, File>,
 )
 
@@ -43,8 +54,8 @@ interface ListsStore {
 
     /**
      * Makes the fully verified [stage] the active generation. [stage] holds `manifest.json`,
-     * `manifest.sig` and one list per kind named `<kind>-<16 hex>.kfl` (`.khs` for `hashes`), nothing
-     * else. Everything is flushed to disk before the pointer is replaced (atomic rename + fsync), so a
+     * `manifest.sig` and one list per kind named `<kind>-<16 hex>.kfl` (`.khs` for `hashes`, `.kps` for
+     * `psl`), nothing else. Everything is flushed to disk before the pointer is replaced (atomic rename + fsync), so a
      * crash at any point leaves either the old or the new generation active. The previous generation
      * is kept on disk until the next [stageDir] (the next update run), so whoever still reads the old
      * [ActiveLists] files (Task 9's filter, until it reloads) never sees them vanish mid-switch. Throws
@@ -107,24 +118,39 @@ interface ListsStore {
 
 /** The list file names the store accepts, as `korin manifest check` enforces before signing. */
 internal object ListFileNames {
-    private val LIST = Regex("^(ads|trackers|phishing|malware|hashes)-[0-9a-f]{16}\\.(kfl|khs)$")
+    /** Every list kind this version installs, each with its file extension (docs/formats.md). */
+    private val EXTENSIONS: Map<String, String> =
+        mapOf(
+            "ads" to "kfl",
+            "trackers" to "kfl",
+            "phishing" to "kfl",
+            "malware" to "kfl",
+            "hashes" to "khs",
+            "shorteners" to "kfl",
+            "hosting" to "kfl",
+            "psl" to "kps",
+        )
+
+    /** The kinds this version knows; a signed entry of any other kind is ignored whole (director §99). */
+    val KINDS: Set<String> = EXTENSIONS.keys
+
+    private val LIST = Regex("^([a-z]+)-[0-9a-f]{16}\\.(kfl|khs|kps)$")
     const val MANIFEST = "manifest.json"
     const val SIGNATURE = "manifest.sig"
     private const val PREFIX_HEX = 16
 
-    /** The kind of list file [name], or null if [name] is not a list file name. */
+    /** The kind of list file [name], or null if [name] is not a list file name of a known kind. */
     fun kindOf(name: String): String? {
         val m = LIST.matchEntire(name) ?: return null
         val kind = m.groupValues[1]
-        val ext = m.groupValues[2]
-        return kind.takeIf { (it == "hashes") == (ext == "khs") }
+        return kind.takeIf { EXTENSIONS[it] == m.groupValues[2] }
     }
 
-    /** The only name a list of [kind] with content hash [sha256Hex] may have. */
+    /** The only name a list of [kind] (one of [KINDS]) with content hash [sha256Hex] may have. */
     fun expected(
         kind: String,
         sha256Hex: String,
-    ): String = "$kind-${sha256Hex.take(PREFIX_HEX)}.${if (kind == "hashes") "khs" else "kfl"}"
+    ): String = "$kind-${sha256Hex.take(PREFIX_HEX)}.${EXTENSIONS[kind] ?: "kfl"}"
 }
 
 /**

@@ -10,25 +10,37 @@ internal data class SignedList(
     val size: Long,
 )
 
-/** The parts of a verified manifest the updater needs. */
+/**
+ * The parts of a verified manifest the updater needs. [ignored] counts the entries of a kind this version does not
+ * know (director §99): the engine's `ignored`, plus any such entry it still listed. They are never downloaded,
+ * loaded or installed.
+ */
 internal data class SignedManifest(
     val generatedAtUnix: Long,
     val lists: List<SignedList>,
+    val ignored: Int = 0,
 ) {
     companion object {
         /**
          * Parses the JSON of `nativeVerifyManifest`. Throws [JsonException] if it is malformed or not
-         * acceptable to the app: no lists, two lists of one kind, a negative size, or a file name that
-         * is not `<kind>-<16 first hex of sha256>.<kfl|khs>` (what `korin manifest check` enforces before
-         * signing; refusing anything else here means no signed name reaches the file system unchecked).
+         * acceptable to the app: no lists of a known kind, two lists of one kind, a negative size, or a file
+         * name that is not `<kind>-<16 first hex of sha256>.<kfl|khs|kps>` (what `korin manifest check`
+         * enforces before signing; refusing anything else here means no signed name reaches the file system
+         * unchecked). The engine leaves out an entry of a kind it does not know and counts it in `ignored`
+         * (absent in an older engine: 0); one it still lists anyway is skipped here too, whole, without reading
+         * any other field of it (director §99), and counted with them. A known kind stays strict.
          */
         fun parse(json: String): SignedManifest {
             val root = MiniJson.parse(json).asObject("manifest info")
             val generatedAt = root.long("generated_at_unix")
-            val lists = (root["lists"] as? List<*> ?: invalid("lists")).map(::parseList)
+            val engineIgnored = root["ignored"]?.let { it as? Long ?: invalid("ignored") } ?: 0L
+            if (engineIgnored !in 0..Int.MAX_VALUE) invalid("ignored")
+            val raw = root["lists"] as? List<*> ?: invalid("lists")
+            val (known, unknown) = raw.partition { it.asObject("list").string("kind") in ListFileNames.KINDS }
+            val lists = known.map(::parseList)
             if (lists.isEmpty()) invalid("no lists")
             if (lists.map { it.kind }.toSet().size != lists.size) invalid("two lists of one kind")
-            return SignedManifest(generatedAt, lists)
+            return SignedManifest(generatedAt, lists, Math.addExact(engineIgnored.toInt(), unknown.size))
         }
 
         private fun parseList(raw: Any?): SignedList {

@@ -122,6 +122,70 @@ class ListsUpdaterTest {
     }
 
     @Test
+    fun unknown_kind_is_skipped_not_installed() {
+        // §99: an entry of a kind this version does not know is ignored whole, whatever its fields; never downloaded,
+        // loaded or installed, and never one of the installed lists.
+        val later =
+            """{"id":"later","kind":"later","file":"later-0123456789abcdef.kfl","mirrors":[1],"meta":{"x":null}}"""
+        val release = TestRelease("2026-12-05T00:00:00Z", listOf(ads1, malware1), signer, extraEntries = listOf(later))
+        server.files = release.files() + ("later-0123456789abcdef.kfl" to "KFL2 later".toByteArray())
+
+        assertEquals(UpdateResult.Updated(release.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        assertEquals(setOf("ads", "malware"), checkNotNull(store.active()).files.keys)
+        assertFalse("never downloaded", server.requested("later-0123456789abcdef.kfl"))
+        assertEquals(listOf("ads", "malware"), engine.loads.map { it.first })
+        val dir = checkNotNull(checkNotNull(store.active()).files.getValue("ads").parentFile)
+        val expected = setOf(ads1.file, malware1.file, ListFileNames.MANIFEST, ListFileNames.SIGNATURE)
+        assertEquals("the unknown kind's file never reaches the generation", expected, dir.list()!!.toSet())
+
+        // The app skips such an entry too if a verifier ever hands it over (defence in depth), reading none of its
+        // fields, and counts it with the ones the engine left out.
+        val info =
+            """{"generated_at_unix":7,"ignored":2,"lists":[""" +
+                """{"kind":"ads","file":"${ads1.file}","sha256":"${ads1.sha256}","size":3},""" +
+                """{"kind":"later","file":7,"size":"x"},{"kind":"later2"}]}"""
+        val parsed = SignedManifest.parse(info)
+        assertEquals(listOf("ads"), parsed.lists.map { it.kind })
+        assertEquals(4, parsed.ignored)
+        // Only unknown kinds: nothing to install, a bad file (never an empty generation).
+        assertThrows(JsonException::class.java) {
+            SignedManifest.parse("""{"generated_at_unix":7,"ignored":1,"lists":[{"kind":"later"}]}""")
+        }
+        // A known kind stays strict.
+        assertThrows(JsonException::class.java) {
+            val misnamed = """{"kind":"psl","file":"psl-x.kfl","sha256":"0","size":1}"""
+            SignedManifest.parse("""{"generated_at_unix":7,"lists":[$misnamed]}""")
+        }
+    }
+
+    @Test
+    fun caution_kinds_are_validated_by_engine() {
+        // The «Precaución» kinds (Plan 5c Task 11) go through the same steps as the others: size and hash, then a
+        // full load by the engine with their own kind, before the switch; a bad one keeps the previous generation.
+        installFirst()
+        val caution = listOf(testList("shorteners", "s"), testList("hosting", "h"), testList("psl", "p"))
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads1, malware1) + caution, signer)
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        assertActiveIs(release2)
+        val staged = engine.loads.filter { "/stage-" in it.second }
+        for (list in caution) {
+            assertTrue(list.kind, staged.any { (kind, path) -> path.endsWith(list.file) && kind == list.kind })
+        }
+        assertTrue(checkNotNull(store.active()).files.getValue("psl").name.matches(Regex("psl-[0-9a-f]{16}\\.kps")))
+
+        // A psl file that is not a KPS1 list is refused by the load step: a bad file, nothing switched.
+        val badPsl = TestList("psl", "KFL2 not a suffix list".toByteArray())
+        val release3 = TestRelease("2026-12-07T00:00:00Z", listOf(ads1, malware1, badPsl), signer)
+        publish(release3)
+        assertEquals(UpdateResult.Failed(UpdateFailure.BAD_FILE), runBlocking { updater().runOnce() })
+        assertActiveIs(release2)
+    }
+
+    @Test
     fun last_result_records_time_and_outcome() {
         publish(release1)
         val u = updater()
