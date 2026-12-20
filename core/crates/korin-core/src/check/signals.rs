@@ -524,8 +524,8 @@ impl Analyzer for LettersAnalyzer {
 
 /// The brands of `marcas.json` (§63.5.6). For each brand whose official domains neither are the
 /// host nor have it under them:
-/// - [`SignalCode::BrandInDomain`] if a token is a whole label of the ASCII host, or a part of one
-///   between hyphens;
+/// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
+///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens;
 /// - otherwise [`SignalCode::ConfusableBrand`] if the token's [`skeleton`] is, with the same
 ///   boundary, the skeleton of a label as shown.
 ///
@@ -596,7 +596,10 @@ impl Analyzer for BrandAnalyzer {
             return;
         };
         let psl = lists.psl();
-        let plain = boundary_parts(host.ascii.split('.').map(|l| (l, l)));
+        // The labels as shown, never the ASCII form: punycode puts a label's ASCII letters before
+        // its last `-`, so `xn--ejemplo-4za` (`eñjemplo`) has a part `ejemplo` that is not in the
+        // name (review N1). An ASCII label is the same in both forms.
+        let plain = boundary_parts(host.unicode.split('.').map(|l| (l, l)));
         // The skeletons of the labels as shown; computed only if a brand needs them.
         let mut look_alikes: Option<HashMap<String, &str>> = None;
         for brand in brands {

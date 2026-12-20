@@ -449,8 +449,11 @@ en este orden:
   uno peligroso, también `ftp`, `ws` y `wss` (cuyo host sí se comprueba).
 - **Marca** (§63.5.6). Para cada marca cuyo dominio oficial no es el host ni lo tiene debajo
   (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
-  host ASCII o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
-  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no); si no, `confusable_brand` si
+  host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
+  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no). Nunca se mira la forma
+  `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
+  (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
+  igual en las dos formas. Si no, `confusable_brand` si
   el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
   (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
   el de `m` es `rn`). Como mucho una señal por marca. Un dominio oficial que la PSL da por sufijo
@@ -460,7 +463,7 @@ en este orden:
 - **`part`** es el fragmento al que se refiere la señal, a lo sumo **256** bytes
   (`CheckLimits::part_bytes`), cortado en un límite de carácter: el esquema (`scheme_*`, `http`), el
   puerto (`port`), el host ASCII (`ip_host`, `punycode`, `long_host`), la etiqueta tal como se muestra
-  (`mixed_script`, `confusable_brand`), la etiqueta ASCII (`brand_in_domain`) o el host tal como se
+  (`mixed_script`, `confusable_brand`, `brand_in_domain`) o el host tal como se
   muestra (las demás; en `userinfo`, el host de verdad, el que va tras la última `@`, nunca lo que va
   antes, que puede llevar una contraseña).
 

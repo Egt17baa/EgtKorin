@@ -669,6 +669,28 @@ fn brand_token_needs_label_or_hyphen_boundary() {
     ));
 }
 
+/// Review N1 of Task 7: punycode puts a label's ASCII letters before its last `-`, so the ASCII
+/// form of `eñjemplo` (`xn--ejemplo-…`) has a part `ejemplo` that is not in the name. The token is
+/// matched on the labels as shown.
+#[test]
+fn brand_token_ignores_the_parts_of_a_punycode_label() {
+    for link in ["https://eñjemplo.test/", "https://xn--ejemplo-4za.test/"] {
+        let f = findings(link, &FULL);
+        let host = parse(link).host.expect("host");
+        assert!(host.ascii.starts_with("xn--ejemplo-"), "{}", host.ascii);
+        assert!(!has(&f, SignalCode::BrandInDomain), "{link}: {f:?}");
+        // `ñ` folds to `n`: `enjemplo` is not a look-alike of `ejemplo` either.
+        assert!(!has(&f, SignalCode::ConfusableBrand), "{link}: {f:?}");
+    }
+    assert!(has(
+        &findings("https://ejemplo-login.test/", &FULL),
+        SignalCode::BrandInDomain
+    ));
+    // A Unicode label with the token as a whole part between hyphens still matches.
+    let f = findings("https://ejemplo-año.test/", &FULL);
+    assert_eq!(part(&f, SignalCode::BrandInDomain), "ejemplo-año");
+}
+
 #[test]
 fn confusable_brand_uses_the_same_boundary() {
     for (link, signal) in [
