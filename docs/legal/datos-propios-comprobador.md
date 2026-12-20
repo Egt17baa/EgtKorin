@@ -57,7 +57,7 @@
 | `mrw` | `mrw.es` | <https://www.mrw.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html (comprobado de nuevo en la ronda de revisión) |
-| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España»); por http, según la revisión, a www.dhl.com/es-es/home/nuestras-divisiones/parcel.html |
+| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España») |
 | `fedex` | `fedex.com` | <https://www.fedex.com/global/choose-location.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `amazon` | `amazon.es` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
 | `amazon` | `amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | página «Global Selling \| Sell on Amazon» servida por sell.amazon.com, con «© 2026, Amazon.com Services LLC» |
@@ -123,7 +123,6 @@
 | `x` | `twitter.com` | <https://twitter.com/> | 2026-12-20 | redirige a x.com |
 | `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `telegram` | `telegram.me` | <https://telegram.me/> | 2026-12-20 | redirige a telegram.org («Telegram Messenger») |
 | `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: mailto:appsecurity@booking.com» |
 | `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-20 | redirige a es.airbnb.com |

@@ -36,7 +36,7 @@
     {"id": "tiktok", "tokens": ["tiktok"], "domains": ["tiktok.com"], "names": ["TikTok"]},
     {"id": "x", "tokens": ["twitter"], "domains": ["x.com", "twitter.com"], "names": ["Twitter"]},
     {"id": "linkedin", "tokens": ["linkedin"], "domains": ["linkedin.com"], "names": ["LinkedIn"]},
-    {"id": "telegram", "tokens": ["telegram"], "domains": ["telegram.org", "telegram.me"], "names_cased": ["Telegram"]},
+    {"id": "telegram", "tokens": ["telegram"], "domains": ["telegram.org"], "names_cased": ["Telegram"]},
     {"id": "booking", "tokens": ["bookingcom"], "domains": ["booking.com"], "names": ["Booking.com"], "names_cased": ["Booking"]},
     {"id": "airbnb", "tokens": ["airbnb"], "domains": ["airbnb.es", "airbnb.com"], "names": ["Airbnb"]},
     {"id": "dropbox", "tokens": ["dropbox"], "domains": ["dropbox.com"], "names": ["Dropbox"]},
