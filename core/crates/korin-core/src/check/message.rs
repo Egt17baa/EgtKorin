@@ -323,9 +323,18 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
     out
 });
 
-/// What ends a sentence for the asks: `.`, `!`, `?`, `¿`, `¡` and a line break; a `.` between two
-/// ASCII digits does not (the thousands separator of «1.500 EUR»: review I-2(a) of Task 10b
-/// commit 3). `i` is the byte index of `c` in `s`.
+/// Blank inside a line, for [`ends_sentence`]: a space, a tab, `\r` or a character that does not
+/// show ([`is_invisible_in_text`]).
+fn is_line_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r') || is_invisible_in_text(c)
+}
+
+/// What ends a sentence for the asks (director §113.1): `.`, `!`, `?`, `¿` and `¡`, except a `.`
+/// between two ASCII digits (the thousands separator of «1.500 EUR»: (a)); and a line break,
+/// except one between a line that ends in no `.`, `!`, `?` or `:` and a line that starts with a
+/// lowercase letter («Su envío\nestá retenido»: (c), narrowed; a blank line always ends). `i` is
+/// the byte index of `c` in `s`. The look around a line break stops at the next one, so the whole
+/// text is read a bounded number of times.
 fn ends_sentence(s: &str, i: usize, c: char) -> bool {
     match c {
         '.' => {
@@ -335,7 +344,20 @@ fn ends_sentence(s: &str, i: usize, c: char) -> bool {
             };
             !(digit(i.checked_sub(1)) && digit(i.checked_add(1)))
         }
-        '!' | '?' | '\u{BF}' | '\u{A1}' | '\n' => true,
+        '\n' => {
+            let before = s
+                .get(..i)
+                .unwrap_or_default()
+                .trim_end_matches(is_line_blank);
+            let after = s
+                .get(i + 1..)
+                .unwrap_or_default()
+                .trim_start_matches(is_line_blank);
+            before.is_empty()
+                || before.ends_with(['\n', '.', '!', '?', ':'])
+                || !after.starts_with(char::is_lowercase)
+        }
+        '!' | '?' | '\u{BF}' | '\u{A1}' => true,
         _ => false,
     }
 }

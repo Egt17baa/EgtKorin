@@ -1648,3 +1648,55 @@ fn holder_users_pages_rule_needs_the_homonym_itself() {
     assert!(has(i, SignalCode::UserContentHost), "{i:?}");
     assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Pagix");
 }
+
+/// Director §113.1 (c), narrowed: a single line break joins two lines when the line before ends
+/// in no `.`, `!`, `?` or `:` and the line after starts with a lowercase letter.
+#[test]
+fn a_line_break_before_a_lowercase_line_does_not_end_the_sentence() {
+    for text in [
+        "Su envío\nestá retenido en aduanas https://otra.test/x",
+        "Su paquete \u{200B}\r\n  \u{200B}retenido https://otra.test/x",
+        "Tiene una multa\nde 1.500 EUR\npendiente https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(ask(&report, "otra.test").is_some(), "{text:?}");
+    }
+    for text in [
+        "Su pedido llega mañana\nIncidencias: escríbanos https://otra.test/x",
+        "Su pedido llega mañana\n\nhubo una incidencia https://otra.test/x",
+        "Su pedido llega mañana:\nhubo una incidencia https://otra.test/x",
+        "Su pedido llega mañana.\nhubo una incidencia https://otra.test/x",
+        "Su pedido llega mañana\n¿alguna incidencia? https://otra.test/x",
+        "Su pedido llega mañana\n1 incidencia https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text:?}");
+    }
+}
+
+/// §113.1 (b) not adopted: `¿` and `¡` still end a sentence (a legitimate «… llega mañana
+/// ¿Alguna incidencia? …» would otherwise ask).
+#[test]
+fn inverted_marks_still_end_the_sentence() {
+    let report =
+        check_default("Su pedido llega mañana ¿Alguna incidencia? Responda en https://otra.test/x");
+    assert_eq!(ask(&report, "otra.test"), None);
+}
+
+/// A run of line breaks and blanks stays linear (the look around each break stops at the next
+/// one).
+#[test]
+fn many_line_breaks_stay_fast() {
+    let text = format!(
+        "Su paquete{}retenido https://otra.test/x",
+        " \n".repeat(30_000)
+    );
+    let start = Instant::now();
+    let report = check_default(&text);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(ask(&report, "otra.test"), None);
+}
