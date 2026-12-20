@@ -97,6 +97,11 @@ el tipo fuera (FP-3); un conjunto revisado que cambia arriba **ya no retiene** l
 revisada (FP-2, Tarea 16; revoca la decisión (e)); el merge de `main` se comprueba antes de guardarse y se revisa por
 su `--stat` (Tarea 0c).
 
+**Enmienda 68 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §73.3 (enmienda 67 aprobada con tres
+correcciones de una línea): la marca cubre la entrada y su línea (FP-2); las seis webs de desinformación de uBlock no
+llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo de la revisión una a una no se sube
+(Tarea 16); y una frase en el manual (FP-5d).
+
 ## Restricciones globales (Global Constraints)
 
 - **Invariante 1 (titular, 2026-12-17), literal:** «Ningún resultado desconocido, antiguo, incompleto o no
@@ -429,8 +434,8 @@ antes).
   (`category_without_a_list_is_not_shown_as_protecting`, con lo que hace hoy la app, `fichero:línea`); regla 1b →
   FP-1 (`ip_literal_entry_is_dropped_and_counted`); fichero de multiinquilino solo de compilación → FP-1
   (`tenant_of_listed_platform_is_its_own_registrable`, `tenancy_file_is_never_an_app_asset`); revisión una a una =
-  confirmación → FP-2 (`one_by_one_reviewed_entry_enters_alone`), Tarea 16; las 6 webs de desinformación de uBlock por
-  líneas de la regla 7 → Tarea 16 Paso 2b; regla 5 nunca en `ads`/`trackers` → FP-2
+  confirmación → FP-2 (`one_by_one_reviewed_entry_enters_alone`), Tarea 16; las 6 webs de desinformación de uBlock: sin
+  marca y sin líneas de la regla 7 (enmienda 68, sustituye al §66.2) → Tarea 16 Paso 2b; regla 5 nunca en `ads`/`trackers` → FP-2
   (`popularity_rule_never_applies_to_ads_or_trackers`); FP-0b → el analista, no es tarea; sus cifras van a FP-6.
 - **§66.3** prevención: (1) → FP-6 Paso 5 (puerta de salida); (2) `recovery_publish_still_runs_the_fp_gate` → FP-4;
   (3) vectores (los 90 de FP-0) y canarios → FP-4; (4) `cross_check_sources.py --measure` → FP-4,
@@ -486,6 +491,10 @@ Tarea 16, FP-3 (quitado el motivo y su prueba), FP-6 Paso 3, decisión (e) revoc
 otras dos solo pierden texto), así que la salida de reserva (uBlock fuera de la V1) **no** se elige; si al implementar
 hiciera falta más, va al director (Tarea 16). (4) Tarea 0c Pasos 2–5. Pequeño: la frase de `phishing` de
 `MALWARE_WITHDRAWAL_NOTE` → FP-R Paso 3b.
+
+**Dictamen §73.3 (enmienda 68)** y su sitio: marca de `<entrada>\t<línea>` y
+`mark_does_not_match_if_the_parsed_entry_changes` → FP-2; seis webs de desinformación sin marca ni regla 7 → Tarea 16
+Paso 2b, Notas §66.2; anexo de la revisión fuera del repositorio → Tarea 16 Paso 2b; uBlock bajo el suelo → FP-5d.
 
 **Qué espera a quién (enmienda 66; FP-2, FP-3, Tarea 16 y 0c ya no esperan a los cambios del §72):**
 
@@ -1619,7 +1628,9 @@ definición); segundo dictamen §2.4 y §3.2. Skills: Doctor Rust, `desarrollo-m
   `count` y `marks` solo y siempre con `via: "one-by-one"`, y `count` (= líneas del fichero de marcas) ≤ 2 000.
   **Marcas por entrada (enmienda 67, §72.3; sustituye a `reviewed_sha256` y a la decisión (e)):**
   `data/revisadas/<id>.sha256` (propio, Apache-2.0, cabecera SPDX y en `EXCEPTIONS`) guarda **una marca por regla
-  revisada**: el SHA-256 en hex de la línea de la regla tal como viene de arriba (UTF-8, sin `\r` ni espacios finales),
+  revisada**: el SHA-256 en hex de `<entrada>\t<línea>` (la entrada normalizada que nuestro lector saca de la línea, y
+  la línea de la regla tal como viene de arriba, UTF-8, sin `\r` ni espacios finales; enmienda 68, §73.3.1: si el
+  lector llegara a leer la misma línea como otro dominio, la marca deja de casar y la entrada espera revisión),
   ordenadas y sin repetir; **nunca** la entrada misma. La compilación publica de esa fuente **solo las entradas de
   arriba que llevan marca**; las demás no se publican y se cuentan (`review_pending <id> <n>` en el informe, en el
   resumen de la ejecución y en las notas de la release). Una entrada que desaparece arriba sale **en esa misma
@@ -1679,7 +1690,8 @@ informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca**
   `held_source_corroborates_nothing`, `one_by_one_reviewed_entry_enters_alone`; enmienda 67 (§72.3):
   `unreviewed_upstream_entry_is_not_published_and_is_counted` (`review_pending ublock-badware 1`),
   `entry_removed_upstream_leaves_without_a_new_review`, `changed_upstream_set_does_not_hold_the_source` (ningún
-  `held`, ningún `withheld`), `marks_file_holds_only_hashes` (Python: cada línea no comentario son 64 hex, ordenadas,
+  `held`, ningún `withheld`), `mark_does_not_match_if_the_parsed_entry_changes` (enmienda 68: misma línea, entrada
+  leída distinta ⇒ sin publicar y en `review_pending`), `marks_file_holds_only_hashes` (Python: cada línea no comentario son 64 hex, ordenadas,
   sin repetir);
   `failed_date_lookup_uses_previous_release_date`, `failed_date_lookup_without_previous_date_fails_the_build`,
   `source_without_any_date_is_held` (estas tres sustituyen a `unknown_upstream_date_holds_source`), Python
@@ -2033,7 +2045,9 @@ la vía formal es el buzón `FORMAL_ROUTE` (seguridad.egt17baa@gmail.com): lo ú
 sesión cuando llega algo; ante una reclamación seria, lo primero es **retirar** el nombre (regla 7), no discutir,
 y lo decide una sesión con el abogado (§69.1; «si tienes que echar atrás hazlo»); la revisión semestral la lleva una
 sesión del proyecto con la relación de avisos con la etiqueta `sigue-listado` (C5) y deja constancia de que se hizo;
-las apps marcadas por error no pasan por el canal (§4.7).
+las apps marcadas por error no pasan por el canal (§4.7). **Enmienda 68 (§73.3):** si las entradas con marca de
+uBlock caen alguna vez por debajo del suelo de su tipo (arriba reescriben la mayoría de las líneas), la comprobación
+ordinaria de merma hace fallar la compilación, sin publicar nada, hasta que una sesión revise.
 
 - [ ] **Paso 1: Prueba que falla:** `fp_runbook_names_no_removal_power_and_legal_demand_path` (enmienda 66: nombra
   `FORMAL_ROUTE`, la retirada ante una reclamación formal y la etiqueta `sigue-listado`).
@@ -2219,14 +2233,16 @@ manual).
   añade y va al director.
 - [ ] **Paso 2: Prueba que falla:** `threat_sources_present_with_fichas`, `ublock_badware_is_one_by_one_with_hash`,
   `no_out_of_v1_source_in_sources_json` sigue verde.
-- [ ] **Paso 2b: Revisión una a una** de las reglas puras de uBlock: cada dominio con su motivo en un anexo del
-  dictamen de la ficha (no en `data/`); un dominio legítimo conocido va al director y la fuente no se añade sin su
-  palabra; se anotan número y fecha, y cada regla aprobada deja su marca en `data/revisadas/ublock-badware.sha256`
-  (enmienda 67). **Enmienda 65 (§66.2):** la revisión una a una **cuenta
-  como confirmación** (`c02b_basis.via = "one-by-one"`, entra sola por la regla 6, FP-2); las **6 webs de
-  desinformación** que FP-0 señaló (no son estafa, anuncio malicioso ni phishing; `fp0-medicion.md` §2.5) salen por
-  **líneas de la regla 7** en `data/falsos-positivos.txt` (referencia `decisions-7 §66.2`, cuarto campo
-  `ublock-badware`); la entrada con forma de IP sale por la regla 1b. Puerta añadida: espera a FP-2 Paso 6 (Q1 «Sí»)
+- [ ] **Paso 2b: Revisión una a una** de las reglas puras de uBlock: cada dominio con su motivo en un anexo que
+  **no se sube** (enmienda 68, §73.3.3: es una afirmación propia sobre sitios nombrados); se queda en
+  `.superpowers/director/` (ignorado por git); la ficha pública da **solo número, fecha y método**. Un dominio
+  legítimo conocido va al director y la fuente no se añade sin su palabra; cada regla aprobada deja su marca en
+  `data/revisadas/ublock-badware.sha256` (enmienda 67). **Enmienda 65 (§66.2):** la revisión una a una **cuenta
+  como confirmación** (`c02b_basis.via = "one-by-one"`, entra sola por la regla 6, FP-2). **Enmienda 68 (§73.3.2,
+  sustituye al §66.2):** las **6 webs de desinformación** que FP-0 señaló **no reciben marca** (así no se publican) y
+  **no** llevan líneas de la regla 7 ni aparecen en ningún fichero público; la entrada con forma de IP sale por la
+  regla 1b. Prueba `review_annex_is_not_in_the_repository` (ningún fichero bajo control de versiones contiene el
+  anexo ni un motivo por dominio de uBlock). Puerta añadida: espera a FP-2 Paso 6 (Q1 «Sí»)
   y a `cross_check_sources.py --measure ublock-badware`; **no** espera la línea del abogado sobre Tranco (§70.4: la
   revisión una a una es su confirmación).
 - [ ] **Paso 3: Medir** (`korin build` local): `entries`/`skipped` y `scripts/cross_check_sources.py` (nunca bloquear,
@@ -2857,7 +2873,7 @@ esperar, ese commit se queda fuera de ella.
 - **Tipos:** `registrable`/`chain`/`danger_rule`/`group_c_rule` (FP-1) en FP-2, FP-3; `holds()` (FP-2) en FP-3, T18;
   `--hold`/suelo (FP-3) en T18; `cross`/`output_gate`/`APP_AND_SYSTEM_HOSTS` (FP-4) en FP-6, T15–T17; `fp_report_where`
   (FP-5a) en T19, T22; `shield_detail_no_list`/`ModuleStatus.NoList` (FP-7) en T19; `kfl_contains` (FP-5b) con los
-  vectores de `korin-cli`; formato de cuatro campos de la regla 7 (FP-1) en FP-5c, T16; `DomainSet::matches_exact_entry`
+  vectores de `korin-cli`; formato de cuatro campos de la regla 7 (FP-1) en FP-5c; `DomainSet::matches_exact_entry`
   (T6) en T7; `SignalCode::UserContentHost` (T7) en T19, T20;
   `cross` (T15) en T16, T17; `CheckHeading`/`isCompleteFor` (T20) en T22; `QrRead.Busy`/`QR_QUEUE_WAIT_MS` (T21) en
   T19, T22, T24; `CheckTexts.COPY_CLEAN_ON_CAUTION` (T22, valor del dictamen de T19);
