@@ -355,13 +355,29 @@ abstract class FetchListsSnapshot : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val strictJson: RegularFileProperty
 
+    /** Imported by the script (the output licence of each list, and what it imports): a change re-runs the task. */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val publishLists: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val planPublish: RegularFileProperty
+
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val korin: RegularFileProperty
 
-    /** Assets root; the verified snapshot lands in its `lists/` folder. */
+    /** Assets root; the verified snapshot lands in its `lists/` folder, and `list-licences.json` next to it. */
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
+
+    /**
+     * Plan 5c Task 13: list-licences.json and the source assets of the snapshot's copyleft lists, checked by
+     * fetch_snapshot.py --legal-out, next to the snapshot and outside the APK (the APK release attaches them).
+     */
+    @get:OutputDirectory
+    abstract val legalDir: DirectoryProperty
 
     @get:Inject
     abstract val exec: ExecOperations
@@ -370,11 +386,20 @@ abstract class FetchListsSnapshot : DefaultTask() {
     fun fetch() {
         val root = outputDir.get().asFile
 
-        // The assets root must only ever hold lists/: drop anything a crashed earlier run left beside it.
-        fun removeStrays() = root.listFiles()?.filter { it.name != "lists" }?.forEach { it.deleteRecursively() }
+        val licences = "list-licences.json"
+
+        // The assets root must only ever hold lists/ and list-licences.json: drop anything a crashed earlier run left.
+        fun removeStrays() {
+            val strays = root.listFiles()?.filter { it.name != "lists" && it.name != licences }.orEmpty()
+            strays.forEach { it.deleteRecursively() }
+        }
+        root.resolve(licences).delete()
         removeStrays()
         try {
             run()
+            // Copied to the assets for the "Licencias" screen; without it the screen points to the release.
+            val kept = legalDir.get().asFile.resolve(licences)
+            if (kept.isFile) kept.copyTo(root.resolve(licences))
         } finally {
             removeStrays()
         }
@@ -400,6 +425,10 @@ abstract class FetchListsSnapshot : DefaultTask() {
                                 .path,
                         ),
                     )
+                    addAll(listOf("--legal-out", legalDir.get().asFile.path))
+                    // Until the APK release attaches the source assets (R-145, Plan 5c Task 25 Step 4), a copyleft list
+                    // fails the build: «su fuente se adjunta» on the Licencias screen is never false.
+                    add("--refuse-copyleft")
                     if (localDir.isPresent) addAll(listOf("--from", localDir.get().asFile.path))
                 },
             )
@@ -429,9 +458,12 @@ val fetchListsSnapshot =
         publicKey.set(listsPublicKey)
         script.set(fetchSnapshotScript)
         strictJson.set(strictJsonScript)
+        publishLists.set(fetchSnapshotScript.resolveSibling("publish_lists.py"))
+        planPublish.set(fetchSnapshotScript.resolveSibling("plan_publish.py"))
         korin.set(layout.file(buildKorinCli.map { korinCli }))
         dependsOn(buildKorinCli)
         outputDir.set(layout.buildDirectory.dir("generated/assets/lists"))
+        legalDir.set(layout.buildDirectory.dir("lists-legal"))
         if (localSnapshotDir != null) {
             // A relative path is relative to the root project directory (android/), not the daemon's cwd.
             localDir.set(rootProject.file(localSnapshotDir))
@@ -508,6 +540,11 @@ abstract class CopyNotice : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val apacheLicense: RegularFileProperty
 
+    /** Plan 5c Task 13 Step 3b: the licence texts of bundled data (PSL, CC BY-SA lists, Unicode confusables). */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val dataLicenses: ConfigurableFileCollection
+
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val rustThirdParty: RegularFileProperty
@@ -526,6 +563,7 @@ abstract class CopyNotice : DefaultTask() {
         source.get().asFile.copyTo(out.resolve("NOTICE"))
         license.get().asFile.copyTo(out.resolve("LICENSE"))
         apacheLicense.get().asFile.copyTo(out.resolve("LICENSES/Apache-2.0.txt"))
+        dataLicenses.forEach { it.copyTo(out.resolve("LICENSES/${it.name}")) }
         rustThirdParty.get().asFile.copyTo(out.resolve("LICENSES/third-party-rust.txt"))
         androidThirdParty.get().asFile.copyTo(out.resolve("LICENSES/third-party-android.txt"))
     }
@@ -539,6 +577,8 @@ val copyNotice =
         source.set(repo.resolve("NOTICE"))
         license.set(repo.resolve("LICENSE"))
         apacheLicense.set(repo.resolve("LICENSES/Apache-2.0.txt"))
+        val dataTexts = listOf("MPL-2.0.txt", "CC-BY-SA-4.0.txt", "Unicode-3.0.txt")
+        dataLicenses.from(dataTexts.map { repo.resolve("LICENSES/$it") })
         rustThirdParty.set(repo.resolve("LICENSES/third-party-rust.txt"))
         androidThirdParty.set(repo.resolve("LICENSES/third-party-android.txt"))
         outputDir.set(layout.buildDirectory.dir("generated/assets/notice"))

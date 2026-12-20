@@ -980,7 +980,8 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 ```json
 {"version":1,"sources":[
   {"id":"cert-polska","kind":"phishing","format":"domains",
-   "url":"https://hole.cert.pl/domains/v2/domains.txt","archive":null,"auth":null,
+   "url":"https://hole.cert.pl/domains/v2/domains.txt",
+   "attribution_url":"https://cert.pl/en/warning-list/","archive":null,"auth":null,
    "max_bytes":16777216,"name":"CERT Polska Warning List (NASK-PIB)",
    "license":"LicenseRef-CERT-Polska-Warning-List",
    "legal":"docs/legal/fuentes-de-datos.md#cert-polska"}]}
@@ -988,7 +989,7 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
 válido con `archive: "zip"`, `exclude`, opcional, y `column`, obligatorio con `format: "hashes-csv"` y
-prohibido con cualquier otro. `max_skipped_ratio` y `min_entries` son opcionales.
+prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_url` son opcionales.
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
@@ -997,7 +998,8 @@ prohibido con cualquier otro. `max_skipped_ratio` y `min_entries` son opcionales
 | `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
 | `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna») |
 | `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
-| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control |
+| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` rechaza cualquier otra) |
+| `attribution_url` | opcional: la página que `NOTICE` cita para la fuente, con la misma forma que `url`. **Obligatorio** si el host de `url` no es `github.com` ni `raw.githubusercontent.com` (lo comprueba `scripts/test_data_files.py`): `scripts/check_notice_covers.py` deriva el repositorio solo de una URL de GitHub y, si la fuente tiene `attribution_url`, busca esa en `NOTICE` y no la derivada. `korin lists build` solo comprueba su forma. **No** pasa al manifiesto |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
 | `exclude`   | opcional: lista no vacía de `id` distintos de otras fuentes de dominios del fichero (no la propia ni una de `hashes` o `hashes-csv`). Los dominios de esas fuentes se **restan de esta** antes de unirla a su `kind` (las demás fuentes del mismo `kind` no se tocan). No vale en fuentes de `hashes` (ningún formato) ni `exclude` |
@@ -1184,20 +1186,74 @@ manifiesto debe casar exactamente con `<kind>-<16 hex>.kfl|.khs` (`kind` uno de 
 repositorio) y no estar vacío. `build.out` (la salida de `korin lists build` con una primera línea
 `manifest-sha256 <hex>` del `manifest.json` de `--dir`, escrita por `scripts/plan_publish.py stamp`) es
 obligatorio y debe tener esa línea correcta y al menos una línea `source <id> entries=<n> skipped=<m>`
-bien formada. Solo se publican esos ficheros más `manifest.json`, `manifest.sig` y `build.out`; los bytes
-subidos son los ya validados.
+bien formada. Solo se publican esos ficheros más `manifest.json`, `manifest.sig`, `build.out`, las fuentes
+adjuntas y `list-licences.json` (abajo); los bytes subidos son los ya validados. Un `entries-<kind>.txt` suelto
+en `--dir` nunca se sube.
+
+**Licencia de cada lista** (Plan 5c, tarea 13; dictamen `2026-12-11-ampliacion-de-fuentes`, §5; `fuentes-de-datos.md`
+§10.8). `output_licence` la calcula con las licencias de las fuentes de la lista en el manifiesto: solo permisivas
+(MIT, Apache-2.0, BSD-2/3-Clause, ISC, CC0-1.0, Unlicense, CC-BY-4.0, la política de CERT Polska) o ninguna →
+`Apache-2.0`; algún `GPL-3.0-only` o `GPL-3.0-or-later` → `GPL-3.0-only`; `CC-BY-SA-4.0` sin GPL → `CC-BY-SA-4.0`;
+`MPL-2.0` solo como la lista `psl`, sola. Cualquier otra licencia (CC BY-SA 3.0 o anterior, NC, ND, una
+desconocida) o `MPL-2.0` en otro tipo: error 1, no se publica nada. La licencia va en las notas de la release
+(«Licence of each list:», una línea por lista; las copyleft con el nombre de su fuente adjunta, y después la frase de
+modificación de cada licencia copyleft presente, con la fecha de `generated_at`) y en `list-licences.json`, **no** en
+el manifiesto firmado, cuyo formato no cambia.
+
+**Fuente adjunta de una lista copyleft.** Cada lista cuya licencia de salida es copyleft (`CC-BY-SA-4.0`,
+`GPL-3.0-only`, `MPL-2.0`) debe tener en `--dir` exactamente su `source-<kind>-<16 hex>.tar.gz` (los 16 hex de su
+fichero de lista); falta, ilegible o sin `entries-<kind>.txt` y `BUILD.json`: error 1, no se publica nada (tampoco en
+`--dry-run`). Una fuente adjunta de una lista permisiva también es error: el texto de un tipo de peligro (`phishing`,
+`malware`, `hashes`) nunca es un asset mientras su licencia de salida sea permisiva. La escribe, en el *job* de
+compilación de `lists.yml` (también en la prueba en seco), `python3 scripts/publish_lists.py sources --dir <out>
+--downloads <descargas> --sources data/sources.json --own data/lists --korin-version "<korin --version>" --commit
+<sha>`: un tar.gz determinista (miembros ordenados por nombre, `mtime` 0, dueño 0 sin nombre, modo 0644, gzip sin
+fecha ni nombre) con
+
+- `entries-<kind>.txt`: la lista final en texto, una entrada por línea, ordenada; en una lista KFL2, `nombre` para una
+  entrada exacta y `||nombre^` para una de sufijo. Se obtiene de las palabras de las descargas de las fuentes de ese
+  tipo y de `data/lists/<kind>.txt`, y se comprueba contra **cada** valor del fichero compilado (su clave SipHash):
+  si una sola entrada del fichero no aparece, falla y no escribe nada. En una lista KHS1, los hashes en hexadecimal;
+  en una KPS1, sus reglas;
+- los ficheros descargados de sus fuentes copyleft, cada uno con el `id` de la fuente como nombre;
+- `BUILD.json`: tipo, fichero de la lista, licencia, frase de modificación con la fecha, `generated_at`, versión de
+  `korin`, *commit* de los *scripts* y de los datos propios, y por cada fuente del tipo `id`, `url`, `license`,
+  `sha256`, `size`, `fetched_at` (hora de la descarga) e `included` (si su fichero va en el paquete).
+
+Rechaza una `--korin-version` vacía o no imprimible y un `--commit` que no sea un *commit* completo (40 o 64
+hexadecimales en minúscula), sin escribir nada. Solo imprime el nombre de cada fuente adjunta con su número de
+entradas y de ficheros, nunca una entrada.
+
+**`list-licences.json`** (información legal, no firmada; no es un resultado de seguridad): `{"format": 1, "lists":
+{"<kind>": {"file": "<fichero de lista>", "license": "<SPDX de salida>", "source": null | {"name":
+"source-<kind>-<16 hex>.tar.gz", "sha256": "<hex>"}}}}`, JSON con claves ordenadas. `scripts/fetch_snapshot.py
+--legal-out <dir>` lo descarga y lo contrasta con el manifiesto firmado: nombra todas las listas de la instantánea y
+ninguna otra, cada una con su fichero y con la licencia de salida que implican las licencias de sus fuentes
+(`output_licence`); cada lista copyleft nombra la fuente adjunta de su fichero, y esta casa con su SHA-256. Si la
+release no lo tiene, solo se acepta cuando ninguna lista de la instantánea es copyleft. Con `--refuse-copyleft`,
+que pasa la compilación del APK, una lista copyleft en la instantánea es un error mientras la release del APK no
+adjunte las fuentes (R-145, Tarea 25 Paso 4). Deja ambos en `<dir>`, junto a la instantánea y fuera de ella, para
+que la release del APK adjunte las fuentes. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
+fuente se adjunta a la publicación de esa versión, con su enlace. La app solo acepta las licencias que el proyecto
+puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta
+si y solo si es copyleft. Sin el fichero, o con uno que no cumple esto, dice que no puede verificar la licencia de las
+listas y remite a la publicación de esa versión.
 
 Orden obligatorio:
 
 1. Crear la release si no existe. Sus notas dicen que las listas derivan de fuentes de terceros, cada
    una con su licencia, y enlazan `NOTICE` y `docs/legal/fuentes-de-datos.md` en la rama `main` del
-   repositorio; si la release ya existe con otras notas, se actualizan.
+   repositorio; si la release ya existe con otras notas, se actualizan al final del paso 3, porque nombran
+   las listas nuevas.
 2. Subir cada fichero de lista que no exista ya con ese nombre (el nombre lleva su hash: nunca se
    sobrescribe un fichero). Un fichero ya presente solo se conserva si su `state` es `uploaded`, su
    tamaño coincide y, descargado, su SHA-256 es el del fichero local (auditoría general M2); si no, o si no
    se puede descargar, se borra y se vuelve a subir. Después se adjunta `NOTICE` como asset
    `NOTICE.txt` (atribución para quien descargue solo la release); se sustituye solo si su contenido
-   cambia. Si algo falla aquí, el manifiesto publicado no se toca.
+   cambia. Las fuentes adjuntas de las listas copyleft se suben justo tras los ficheros de lista y antes de
+   `NOTICE.txt`, con la misma regla. También se conserva una ya publicada con el mismo contenido salvo
+   `BUILD.json`, para que un mismo nombre no cambie de bytes mientras su lista no cambie; otra con el mismo
+   nombre se sustituye. Si algo falla aquí, el manifiesto publicado no se toca.
 3. Borrar `build.out` antiguo y subir el nuevo; después borrar `manifest.sig` antiguo y subir el nuevo;
    después borrar `manifest.json` antiguo y subir el nuevo (firma antes que manifiesto). `build.out` va
    atado por SHA-256 al manifiesto nuevo: si la publicación se interrumpe tras subirlo, no casa con el
@@ -1208,12 +1264,16 @@ Orden obligatorio:
    este paso, la siguiente ejecución de `lists.yml` lo detecta (falta uno de los dos, o solo quedan
    ficheros de lista) y no publica nada (falla) salvo en una ejecución manual con `bootstrap`, que
    construye sin `--previous`; si están los dos pero no verifican, falla y remite a
-   `docs/claves.md` §1.11 («Recuperación»).
+   `docs/claves.md` §1.11 («Recuperación»). Justo después del manifiesto se sustituye `list-licences.json` si su
+   contenido cambia, y después las notas si cambian: los dos describen las listas nuevas, así que una
+   interrupción anterior los deja describiendo el manifiesto que sigue publicado. `fetch_snapshot.py` rechaza un
+   `list-licences.json` que no case con el manifiesto firmado.
 4. Borrar solo los ficheros que no referencia ni el manifiesto nuevo ni el anterior (el
    `manifest.json` que había en la release antes de publicar). Si no había manifiesto anterior, el
    conjunto previo es vacío; si no se puede leer, no se borra nada. Solo se borran ficheros con nombre
-   `<kind>-<16 hex>.kfl|.khs`; cualquier otro asset de la release (incluidos `NOTICE.txt` y `build.out`) se deja
-   intacto. Los nombres
+   `<kind>-<16 hex>.kfl|.khs` y las fuentes adjuntas `source-<kind>-<16 hex>.tar.gz` cuyo fichero de lista se
+   borra (la fuente adjunta sigue mientras su lista siga en la release); cualquier otro asset de la release
+   (incluidos `NOTICE.txt`, `list-licences.json` y `build.out`) se deja intacto. Los nombres
    duplicados de `manifest.json`/`manifest.sig` se borran todos en el paso 3.
 
 Si una subida reintentada responde 422 (`already_exists`), se vuelve a listar y se da por buena si
