@@ -377,7 +377,8 @@ class CheckReportTest {
 
     @Test
     fun qr_signals_raise_the_level() {
-        val qr = """{"kind":"tel","fields":{"tel":["803"]},"signals":[${signal("qr_premium_number", part = "803")}],"redacted":false}"""
+        val premium = signal("qr_premium_number", part = "803")
+        val qr = """{"kind":"tel","fields":{"tel":["803"]},"signals":[$premium],"redacted":false}"""
         val outcome = parse(report(level = "caution", qr = qr, items = emptyList()))
         assertEquals(CheckLevel.CAUTION, outcome.level)
         assertEquals(listOf(CheckSignal("qr_premium_number", Severity.CAUTION, "803")), outcome.qr?.signals)

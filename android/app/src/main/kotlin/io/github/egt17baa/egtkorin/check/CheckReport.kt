@@ -387,7 +387,8 @@ private object ReportReader {
         val fields = obj(o["fields"]).mapValues { strings(it.value) }
         val signals = list(o["signals"]).map(::signal)
         val redacted = o["redacted"] as? Boolean ?: bad("redacted")
-        return QrInfo(kind, fields, signals.filterNotNull(), redacted) to (kind !in CheckReportParser.QR_KINDS || null in signals)
+        val understood = kind in CheckReportParser.QR_KINDS && null !in signals
+        return QrInfo(kind, fields, signals.filterNotNull(), redacted) to !understood
     }
 
     /** A signal, or null if its severity is unknown (its link or QR is then not understood: never lower). */

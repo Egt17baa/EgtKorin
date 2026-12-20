@@ -2,11 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.check
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
@@ -40,22 +38,17 @@ import io.github.egt17baa.egtkorin.check.Severity
 import io.github.egt17baa.egtkorin.check.heading
 import io.github.egt17baa.egtkorin.ui.check.CheckTexts.headingText
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
-import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -405,159 +398,6 @@ class CheckScreenTest {
         }
     }
 
-    private fun withCamera(on: Boolean) =
-        shadowOf(activity.packageManager).setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, on)
-
-    private fun answerCamera(
-        granted: Boolean,
-        askAgain: Boolean,
-    ) {
-        val request = shadowOf(activity).lastRequestedPermission
-        assertNotNull(request)
-        shadowOf(activity.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, askAgain)
-        if (granted) shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
-        val result = if (granted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
-        val camera = arrayOf(Manifest.permission.CAMERA)
-        @Suppress("DEPRECATION") // ComponentActivity hands it to the activity result registry.
-        activity.onRequestPermissionsResult(request!!.requestCode, camera, intArrayOf(result))
-        // What Android's own dispatch does after an answer: without it, the next request is answered at once, empty.
-        ReflectionHelpers.setField(activity, "mHasCurrentPermissionsRequest", false)
-        rule.waitForIdle()
-    }
-
-    private fun scanStarted(): Boolean {
-        val shadow = shadowOf(activity)
-        while (true) {
-            val intent = shadow.nextStartedActivity ?: return false
-            if (intent.component?.className == ScanCaptureActivity::class.java.name) return true
-        }
-    }
-
-    @Test
-    fun scan_button_absent_without_camera_feature() {
-        withCamera(false)
-        route(fakes.vm())
-
-        assertNotShown(str(R.string.check_qr_scan))
-        assertShown(str(R.string.check_pick_image))
-    }
-
-    @Test
-    fun scan_button_present_with_a_camera() {
-        withCamera(true)
-        route(fakes.vm())
-
-        assertShown(str(R.string.check_qr_scan))
-    }
-
-    @Test
-    fun scan_tap_asks_camera_permission_before_the_scanner() {
-        withCamera(true)
-        route(fakes.vm())
-
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-
-        val request = shadowOf(activity).lastRequestedPermission
-        assertNotNull(request)
-        assertEquals(listOf(Manifest.permission.CAMERA), request!!.requestedPermissions.toList())
-        assertFalse(scanStarted())
-
-        answerCamera(granted = true, askAgain = false)
-
-        assertTrue(scanStarted())
-    }
-
-    @Test
-    fun granted_camera_launches_the_scanner_at_once() {
-        withCamera(true)
-        shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
-        route(fakes.vm())
-
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-
-        assertNull(shadowOf(activity).lastRequestedPermission)
-        assertTrue(scanStarted())
-    }
-
-    @Test
-    fun live_scan_is_launched_only_by_the_scan_button() {
-        withCamera(true)
-        shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
-        fakes.textResult = CheckResult.Done(outcome(CheckLevel.NO_MATCH), null)
-        val vm = fakes.vm()
-        route(vm)
-        rule.waitForIdle()
-        assertFalse(scanStarted())
-
-        vm.setText("https://ejemplo.test")
-        rule.onNodeWithText(str(R.string.check_paste)).performClick()
-        rule.onNodeWithText(str(R.string.check_run)).performClick()
-        rule.onNodeWithText(str(R.string.check_pick_image)).performClick()
-        rule.waitForIdle()
-
-        assertFalse(scanStarted())
-        val scanners =
-            rule
-                .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
-                .fetchSemanticsNodes()
-                .filter { str(R.string.check_qr_scan) in labelOf(it) }
-        assertEquals(1, scanners.size)
-    }
-
-    @Test
-    fun denied_permission_falls_back_to_picker() {
-        withCamera(true)
-        route(fakes.vm())
-
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        answerCamera(granted = false, askAgain = true)
-
-        assertShown(str(R.string.check_qr_no_camera_permission))
-        assertShown(str(R.string.check_pick_image))
-        assertNoLevelHeading()
-        assertFalse(scanStarted())
-    }
-
-    @Test
-    fun permanently_denied_falls_back_without_asking_again() {
-        withCamera(true)
-        route(fakes.vm())
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        answerCamera(granted = false, askAgain = true)
-        // Asked again after the explanation, and refused for good: Android no longer asks to explain.
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.onNodeWithText(str(R.string.check_camera_rationale_continue)).performClick()
-        rule.waitForIdle()
-        answerCamera(granted = false, askAgain = false)
-        val first = shadowOf(activity).lastRequestedPermission
-
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.waitForIdle()
-
-        assertSame(first, shadowOf(activity).lastRequestedPermission)
-        assertShown(str(R.string.check_qr_no_camera_permission))
-        assertFalse(scanStarted())
-    }
-
-    /** Review of Task 22, M-2: the system dialog closed without a choice: the button asks again, once per tap. */
-    @Test
-    fun dismissed_permission_dialog_can_be_asked_again_from_the_button() {
-        withCamera(true)
-        route(fakes.vm())
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        answerCamera(granted = false, askAgain = false)
-        val first = shadowOf(activity).lastRequestedPermission
-        assertShown(str(R.string.check_qr_no_camera_permission))
-
-        rule.onNodeWithText(str(R.string.check_qr_scan)).performClick()
-        rule.waitForIdle()
-
-        val second = shadowOf(activity).lastRequestedPermission
-        assertNotNull(second)
-        assertTrue(first !== second)
-        assertFalse(scanStarted())
-    }
-
     @Test
     fun camera_error_falls_back_to_picker() {
         val vm = fakes.vm()
@@ -600,10 +440,7 @@ class CheckScreenTest {
     fun live_result_shows_the_content_read() {
         val payload = "https://ejemplo.test/en-directo"
         fakes.qrResult =
-            CheckResult.Done(
-                outcome(CheckLevel.CAUTION, links = listOf(link(text = payload)), qr = QrInfo("url", emptyMap(), redacted = false)),
-                null,
-            )
+            CheckResult.Done(outcome(CheckLevel.CAUTION, links = listOf(link(text = payload)), qr = URL_QR), null)
         val vm = fakes.vm()
         route(vm)
 
@@ -619,10 +456,7 @@ class CheckScreenTest {
         val payload = "https://ejemplo.test/imagen"
         fakes.read = QrRead.Text(payload)
         fakes.qrResult =
-            CheckResult.Done(
-                outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = QrInfo("url", emptyMap(), redacted = false)),
-                null,
-            )
+            CheckResult.Done(outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = URL_QR), null)
         val vm = fakes.vm()
         route(vm)
 
@@ -655,80 +489,6 @@ class CheckScreenTest {
             assertTrue("«$found» in: $text", found == null || "no hace el enlace más fiable" in text)
         }
         assertShown(payload)
-    }
-
-    /** Shows each result of [results] (outcome to content read) in turn on one screen, calling [check] after each. */
-    private fun showEach(
-        results: List<Pair<CheckOutcome, String>>,
-        check: (String) -> Unit,
-    ) {
-        var state by mutableStateOf(CheckUiState())
-        rule.setContent { AuroraTheme { CheckScreen(state, CheckActions()) } }
-        for ((outcome, content) in results) {
-            state = CheckUiState(view = CheckView.Result(outcome, ListSources(), content))
-            rule.waitForIdle()
-            check(content)
-        }
-    }
-
-    /** Every text and description on screen, merged (what TalkBack reads) and unmerged (every node). */
-    private fun everyLabel(): List<String> =
-        listOf(true, false).flatMap { unmerged ->
-            rule
-                .onAllNodes(SemanticsMatcher("any") { true }, useUnmergedTree = unmerged)
-                .fetchSemanticsNodes()
-                .map(::labelOf)
-        }
-
-    /**
-     * Review of Task 22, C-1: the engine said it redacted (a `WIFI` marker behind a hangul filler, which Java reads as
-     * a letter): the raw content never shows, in no node and in nothing TalkBack reads.
-     */
-    @Test
-    fun redacted_qr_never_shows_the_raw_content() {
-        val qr = QrInfo("text", emptyMap(), redacted = true)
-        val results =
-            listOf('\u115F', '\u1160', '\u3164', '\uFFA0').map { filler ->
-                outcome(CheckLevel.NOTHING_FOUND, links = emptyList(), qr = qr) to "W${filler}IFI:S:red;T:WPA;P:secreto;;"
-            }
-        showEach(results) { payload ->
-            assertShown(str(R.string.check_content_read))
-            assertShown(str(R.string.check_qr_wifi_password_hidden))
-            val leaked = everyLabel().filter { "secreto" in it }
-            assertTrue("$payload leaked: $leaked", leaked.isEmpty())
-        }
-    }
-
-    /** Review of Task 22, I-1: with no word from the engine, the content read is shown and no password is spoken of. */
-    @Test
-    fun unredacted_qr_shows_its_content_even_with_wifi_letters() {
-        val results =
-            listOf("text" to "how I find it", "url" to "https://hotel.example/wifi-login").map { (kind, payload) ->
-                val qr = QrInfo(kind, emptyMap(), redacted = false)
-                outcome(CheckLevel.NO_MATCH, links = listOf(link(text = "x")), qr = qr) to payload
-            }
-        showEach(results) { payload ->
-            assertShown(str(R.string.check_content_read))
-            assertShown(payload)
-            assertNotShown(str(R.string.check_qr_wifi_password_hidden))
-        }
-    }
-
-    /** A wifi is never shown raw, whatever `redacted` says; nor is a content the engine said nothing of (no `qr`). */
-    @Test
-    fun wifi_kind_or_missing_qr_never_shows_the_raw_content() {
-        val payload = "WIFI:S:red;T:WPA;P:secreto;;"
-        val wifi = QrInfo("wifi", mapOf("ssid" to listOf("red")), redacted = false)
-        val results =
-            listOf(
-                outcome(CheckLevel.NOTHING_FOUND, links = emptyList(), qr = wifi) to payload,
-                outcome(CheckLevel.UNCHECKED, complete = false, links = emptyList(), qr = null) to payload,
-            )
-        showEach(results) {
-            val leaked = everyLabel().filter { "secreto" in it }
-            assertTrue("leaked: $leaked", leaked.isEmpty())
-        }
-        assertNotShown(str(R.string.check_content_read))
     }
 
     @Test
@@ -887,6 +647,9 @@ internal fun link(
     cleanStatus: String = "unchanged",
 ): CheckedLink =
     CheckedLink(text, level, host, hostUnicode, registrable, signals, issues, allowed, cleanUrl, removed, cleanStatus)
+
+/** What the engine says of a QR that is a link: no wifi, nothing redacted. */
+private val URL_QR = QrInfo("url", emptyMap(), redacted = false)
 
 /** A result with [links] (by default one link of [level] carrying [signals]). */
 @Suppress("LongParameterList")

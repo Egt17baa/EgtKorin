@@ -439,13 +439,16 @@ fun CheckRoute(
             vm.onCameraPermission(granted, askAgainAllowed = askAgain() || !afterRationale)
             if (granted) startScan()
         }
+    val request = { followsRationale: Boolean ->
+        afterRationale = followsRationale
+        permission.launch(Manifest.permission.CAMERA)
+    }
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
         CameraRationale(
             onContinue = {
                 explaining = false
-                afterRationale = true
-                permission.launch(Manifest.permission.CAMERA)
+                request(true)
             },
             onNotNow = {
                 explaining = false
@@ -461,10 +464,7 @@ fun CheckRoute(
             granted -> startScan()
             !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
             askAgain() -> explaining = true
-            else -> {
-                afterRationale = false
-                permission.launch(Manifest.permission.CAMERA)
-            }
+            else -> request(false)
         }
     }
     val actions =

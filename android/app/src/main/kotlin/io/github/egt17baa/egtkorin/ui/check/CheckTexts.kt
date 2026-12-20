@@ -9,8 +9,8 @@ import io.github.egt17baa.egtkorin.check.CheckOutcome
 import io.github.egt17baa.egtkorin.check.CheckReportParser
 import io.github.egt17baa.egtkorin.check.CheckSignal
 import io.github.egt17baa.egtkorin.check.CheckedLink
-import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.QrInfo
+import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.check.Severity
 import io.github.egt17baa.egtkorin.check.headingOf
