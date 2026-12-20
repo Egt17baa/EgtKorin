@@ -2271,23 +2271,31 @@ fn apply_fp(
             .collect();
         for (h, matched) in hidden {
             hosting.remove(&h);
-            let source = inputs
+            // Review of FP-3 round 1, m-r1: every foreign source that lists the name loses it,
+            // not only the first one, or the next one would publish it again.
+            let mut sources: Vec<String> = inputs
                 .get(&ListKind::Hosting)
-                .and_then(|i| {
+                .map(|i| {
                     i.foreign
                         .iter()
                         .filter(|(id, _)| !held.contains_key(id))
-                        .find(|(_, e)| e.iter().any(|(n, _)| *n == h))
+                        .filter(|(_, e)| e.iter().any(|(n, _)| *n == h))
                         .map(|(id, _)| id.clone())
+                        .collect()
                 })
-                .unwrap_or_else(|| "own".to_owned());
-            guard.entry(source.clone()).or_default().push(RemovedRow {
-                source,
-                name: h,
-                rule: "h3",
-                rank: None,
-                matched,
-            });
+                .unwrap_or_default();
+            if sources.is_empty() {
+                sources.push("own".to_owned());
+            }
+            for source in sources {
+                guard.entry(source.clone()).or_default().push(RemovedRow {
+                    source,
+                    name: h.clone(),
+                    rule: "h3",
+                    rank: None,
+                    matched: matched.clone(),
+                });
+            }
         }
         let data = fp::FpData {
             hosting,

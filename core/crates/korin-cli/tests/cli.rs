@@ -3754,6 +3754,53 @@ fn hosting_source_listing_a_protected_name_keeps_rule_3() {
     assert!(hosting.matches_proper_parent("a.libre.example").is_some());
 }
 
+/// Review of FP-3 round 1, m-r1: when two `hosting` sources list the same protected name, the
+/// guard counts it for each of them and takes it out of both, so the second one never publishes it.
+#[test]
+fn protected_name_in_two_hosting_sources_leaves_both() {
+    let mut f = BuildFixture::new("fp-hosting-guard-two");
+    f.source(
+        "ho1",
+        "hosting",
+        "domains",
+        "protegida.example\nlibre.example\n",
+    )
+    .source(
+        "ho2",
+        "hosting",
+        "domains",
+        "protegida.example\notra-libre.example\n",
+    )
+    .source(
+        "p",
+        "phishing",
+        "domains",
+        "evil.protegida.example\nmalo.example\n",
+    );
+    f.never_block("protegida.example\n");
+    let out = assert_ok(&f.run(&[]));
+    assert!(
+        out.contains("\nfp-guard ho1 rule=h3 not_a_platform=1\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nfp-guard ho2 rule=h3 not_a_platform=1\n"),
+        "{out}"
+    );
+    let hosting = f.domain_set("hosting");
+    assert!(
+        hosting
+            .matches_proper_parent("a.protegida.example")
+            .is_none()
+    );
+    assert!(hosting.matches_proper_parent("a.libre.example").is_some());
+    assert!(
+        hosting
+            .matches_proper_parent("a.otra-libre.example")
+            .is_some()
+    );
+}
+
 /// Review of FP-3, I-2: a `hosting` source held for growth is no platform for the control: what
 /// it lists is not taken out of `phishing` by rule 1.
 #[test]
