@@ -1409,7 +1409,8 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 | 2026-12-06 | Reverificación: Phishing.Database como fuente de EgtKorin · retirado del árbol el 2026-12-20 (§76; publicado antes de la regla) | `4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c` |
 | 2026-12-20 | Revisión del "Dictamen sobre las fuentes de datos de EgtKorin" | `e471e0baed189de53251e7437971def6d366f844b2364dce7847376ec1c6cade` |
 
-### 10.8 Licencias de salida, frases de modificación y textos de «Licencias»
+### 10.8 Licencias de salida, frases de modificación y pantalla «Licencias»
+
 
 Licencia de cada lista compilada, según sus fuentes (dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §5):
 solo datos permisivos → la selección y compilación del proyecto se publican bajo Apache-2.0, sin perjuicio de los
@@ -1423,22 +1424,25 @@ la versión de `korin` y el *commit* de los *scripts* y de los datos propios usa
 parte de la fuente: solo quita entradas, y la lista final ya refleja su efecto (GPLv3 §6(d); CC BY-SA 4.0 §3(b);
 MPL-2.0 §3.2).
 
-**Frases de modificación** (las escribe `publish_lists.py` en las notas del *release* y en la cabecera de la fuente
-adjunta, Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):
+
+**Frases de modificación** (las escribe `publish_lists.py` en las notas del *release* y en el campo `modification` de
+`BUILD.json`, dentro de la fuente adjunta; Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):
 
 - **CC-BY-SA-4.0:** «Lists are modified versions of the listed sources (normalised, deduplicated, filtered and
   merged) by EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include CC BY-SA 4.0 data are licensed under
   CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); their source (the list as text, the downloaded
   files of its copyleft sources, and BUILD.json, which gives the commit of https://github.com/Egt17baa/EgtKorin that
-  holds the build scripts and the project's own data) is attached to this release.» (§3(a)(1)(B) y §3(b) CC BY-SA 4.0: indicar la modificación y aplicar la
-  misma licencia; no se añaden medidas tecnológicas, §2(a)(5)(C).)
+  holds the build scripts and the project's own data) is attached to this release.» (§3(a)(1)(B) y §3(b) CC BY-SA
+  4.0: indicar la modificación y aplicar la misma licencia; no se añaden medidas tecnológicas, §2(a)(5)(C). La
+  licencia no exige fuente; se adjunta igualmente.)
 - **GPL-3.0-only:** «Lists are modified versions of the listed sources (normalised, deduplicated, filtered and
   merged) by EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include GPL data are licensed under the GNU
   General Public License, version 3 only (https://www.gnu.org/licenses/gpl-3.0.html); their Corresponding Source
   (the list as text, the downloaded files of its copyleft sources, and BUILD.json, which gives the commit of
   https://github.com/Egt17baa/EgtKorin that holds the build scripts and the project's own data) is attached to this
-  release.» (GPLv3 §5(a): aviso de modificación
-  con fecha; §6(d): fuente en el mismo lugar.)
+  release.» (GPLv3 §5(a): aviso de modificación con fecha; §1: la lista en texto es la forma preferida para
+  modificarla; §6(d): la fuente en el mismo lugar, y los *scripts* en el repositorio público con instrucciones claras
+  de dónde están, que son esta frase y el *commit* de `BUILD.json`.)
 - **MPL-2.0:** «This file is the Public Suffix List (https://publicsuffix.org/), Mozilla Foundation and
   contributors, licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Modified by EgtKorin
   on AAAA-MM-DD: the comment lines of the list body (section notes and contributors' names and e-mail addresses)
@@ -1450,30 +1454,54 @@ adjunta, Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):
 - Si una lista solo tiene datos permisivos, sigue la frase de hoy (`CC_BY_SENTENCE` cuando hay una fuente
   CC-BY-4.0).
 
-**Textos de la pantalla «Licencias»** (uno por lista compilada que incluya fuentes del Plan 5c; la pantalla los
-muestra junto a `NOTICE`; la licencia exacta de cada lista la calcula `publish_lists.py` con la tabla de arriba):
+**Pantalla «Licencias».** Ninguna frase se escribe a mano para cada lista: una frase fija que nombra fuentes deja de
+ser verdad en cuanto una fuente entra o sale. La tarjeta «Licencias de las listas incluidas» (`LicensesScreen.kt`)
+muestra:
 
-- **Anuncios (`ads`):** «Lista de anuncios: incluye datos de EasyList y de AdGuard Filters (GPL), y se publica bajo
-  la GNU GPL versión 3. Es una versión modificada de sus fuentes; la fuente está en la publicación de las listas.
-  Atribuciones: ver NOTICE.»
-- **Rastreadores (`trackers`):** «Lista de rastreadores: incluye datos de EasyPrivacy, AdGuard Filters y NoTrack
-  (GPL), y se publica bajo la GNU GPL versión 3. Es una versión modificada de sus fuentes; la fuente está en la
-  publicación de las listas. Atribuciones: ver NOTICE.»
-- **Phishing (`phishing`):** «Lista de phishing: datos de la Lista de advertencias de CERT Polska (política de uso
-  de datos de NASK-PIB) y, si entra, de Emerging Threats Open (BSD-3-Clause), con sus avisos en NOTICE. Es una
-  versión modificada de sus fuentes.» Mientras Emerging Threats Open no entre, solo la parte de CERT Polska (sin «y,
-  si entra, de Emerging Threats Open (BSD-3-Clause)»).
-- **Acortadores (`shorteners`):** «Lista de acortadores de enlaces: incluye datos de URL Shorteners de Peter Dave
-  Hello (CC BY-SA 4.0) y de ShadowWhisperer, y se publica bajo CC BY-SA 4.0. Es una versión modificada de sus
-  fuentes; la fuente está en la publicación de las listas. Atribuciones: ver NOTICE.»
-- **Alojamientos (`hosting`):** «Lista de alojamientos y DNS dinámico: datos de ShadowWhisperer (dominio público,
-  Unlicense) y del proyecto. Atribuciones: ver NOTICE.»
-- **Sufijos públicos (`psl`):** «Public Suffix List, Mozilla Foundation y colaboradores, bajo la Mozilla Public
-  License 2.0, en un fichero aparte. Versión modificada (sin comentarios); la forma fuente está en la publicación de
-  las listas.»
-- **Hashes (`hashes`):** si entra Zscaler, «Lista de hashes de malware conocido: datos de ESET, Cisco Talos, Echap y
-  Zscaler ThreatLabz, con sus avisos en NOTICE.» (cambia la frase «fuentes de la lista: ESET, Cisco Talos y Echap»
-  y su prueba en la misma tarea).
+1. **Una línea por cada lista incluida en la app**, calculada a partir de `list-licences.json`:
+   - lista no copyleft: «Lista de <tipo>: <licencia>» (`licenses_list`);
+   - lista copyleft: «Lista de <tipo>: <licencia> (su fuente se adjunta a la publicación de esta versión de
+     EgtKorin)» (`licenses_list_with_source`).
+
+   La licencia es el identificador SPDX que sale de la tabla del primer párrafo. La compilación (`fetch_snapshot`) la
+   recalcula a partir del manifiesto firmado y falla si no coincide. La app solo acepta Apache-2.0, GPL-3.0-only,
+   CC-BY-SA-4.0 y MPL-2.0; la última, solo para `psl`. Además, la app exige que una lista lleve fuente si y solo si es
+   copyleft.
+
+   Los tipos son: anuncios, rastreadores, phishing, webs de malware, hashes de malware conocido, acortadores de
+   enlaces, alojamientos y DNS dinámico, y sufijos públicos (`licenses_kind_*`). Un tipo desconocido se muestra con su
+   código.
+2. **Debajo, una sola vez, la nota `licenses_lists_note`:** «La licencia indicada es la de cada lista compilada. Los
+   datos de cada fuente mantienen sus propias condiciones y avisos, que están en NOTICE.»
+3. **El enlace a la publicación de esta versión:** «Publicación de esta versión: <URL>» (`licenses_lists_release`).
+   Sale solo en las versiones publicadas, y cuando hay alguna lista copyleft o la licencia no se pudo verificar.
+4. **Si falta `list-licences.json` o no pasa la comprobación:** «No se puede verificar la licencia de las listas
+   incluidas. Consulta la publicación de esta versión de EgtKorin.» (`licenses_lists_unverified`). Nunca se muestra
+   una licencia supuesta.
+
+**Dónde está ahora lo que decían los textos anteriores por lista:**
+
+| Lo que decía el texto anterior | Dónde está ahora |
+|---|---|
+| Nombre, autor, licencia y URL de cada fuente | En `NOTICE`, que la pantalla muestra entero en la misma pantalla (`licenses_intro`) y que va adjunto al *release* de listas como `NOTICE.txt`. `test_notice_attributions` exige una línea en `NOTICE` por cada fuente de `data/sources.json`. |
+| «Es una versión modificada de sus fuentes» | En la línea de cada fuente de `NOTICE` que lo exige («modified by EgtKorin» y qué se cambió) y en la frase de modificación de su licencia en el *release*. |
+| Licencia de la lista | La línea calculada del punto 1. |
+| «la fuente está en la publicación de las listas» | `licenses_list_with_source` y el enlace `licenses_lists_release`. En el propio *release*, la frase de modificación y la línea «source attached as source-<tipo>-<16 hex>.tar.gz» de sus notas. |
+| Condiciones de NASK-PIB y que no hay colaboración | La línea de CERT Polska en `NOTICE` y la ficha `cert-polska`. |
+| Public Suffix List bajo MPL-2.0, en fichero aparte | `licenses_mpl_title`, la línea de la PSL en `NOTICE` y la frase MPL-2.0. |
+| Fuentes de la lista de hashes si entra Zscaler | La ficha `zscaler-iocs`: la frase de coincidencia de la app cambia en la misma tarea en que entre. |
+
+La revisión de la Tarea 19 confirma que cada fuente de cada lista incluida en la app tiene su línea en `NOTICE`.
+
+**Puertas.** Sin ellas no se publica.
+
+- **C1.** El *commit* que da `BUILD.json` es el que se usó para compilar. Tiene que poder obtenerse en
+  https://github.com/Egt17baa/EgtKorin mientras siga publicado cualquier *release*, de listas o de la app, que lleve
+  esa lista. La historia ya subida nunca se reescribe ni se borra. Si ese *commit* dejara de poder obtenerse, los
+  *scripts* tendrían que ir dentro de la fuente adjunta (GPLv3 §6(d)).
+- **C2.** Ninguna versión de la app incluye una lista copyleft hasta que `release.yml` adjunte la fuente de esa lista
+  al *release* de la app (Plan 5c, tarea 25, paso 4; Plan 6). Sin eso, `licenses_list_with_source` diría algo falso y
+  faltaría la fuente que exigen GPLv3 §6(d) y MPL-2.0 §3.2(a). El *release* de listas ya adjunta la suya.
 
 ## 11. Fuentes del Plan 5c
 
