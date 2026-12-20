@@ -92,16 +92,19 @@ class QrReaderTest {
             val analyzer = FakeAnalyzer(QrCall.Done(AnalyzerOutcome.Unavailable))
 
             assertSame(QrRead.Unavailable, reader(analyzer).read(imageUri))
-            // And nothing of ZXing in the app's side: only `analyzer/` (the isolated process) imports it.
+            // And nothing of ZXing in the app's own code: it is named (imported or fully qualified) only in
+            // `analyzer/QrImageDecoder.kt` (the isolated process) and in `scan/zxing/` (the camera capture, in its own
+            // `:scan` process, Plan 5c Task 21b condition 9).
             val main = File("src/main/kotlin/io/github/egt17baa/egtkorin")
-            val importers =
+            val naming =
                 main
                     .walkTopDown()
                     .filter { it.isFile && it.extension == "kt" }
-                    .filter { f -> f.readLines().any { it.startsWith("import com.google.zxing") } }
-                    .map { it.relativeTo(main).path }
+                    .filter { it.readText().contains("com.google.zxing.") }
+                    .map { it.relativeTo(main).invariantSeparatorsPath }
                     .toList()
-            assertEquals(listOf("analyzer/QrImageDecoder.kt"), importers)
+            assertTrue(naming.toString(), "analyzer/QrImageDecoder.kt" in naming)
+            assertEquals(listOf("analyzer/QrImageDecoder.kt"), naming.filterNot { it.startsWith("scan/zxing/") })
         }
 
     @Test
