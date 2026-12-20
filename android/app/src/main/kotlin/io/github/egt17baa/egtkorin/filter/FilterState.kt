@@ -25,9 +25,17 @@ sealed interface FilterState {
 
     data object Starting : FilterState
 
-    /** Filtering. [missing]: categories that are switched off or have no list installed yet. */
+    /**
+     * Filtering. [missing]: categories that are switched off, have no list installed yet, whose named list did not
+     * load, or whose kind the channel withheld (a fault). [noList] (FP-7, Q4 «Decirlo y seguir»): categories outside
+     * what the installed generation checks, because its signed manifest does not name them and the channel did not
+     * withhold them; only [FilterCategory.MALWARE] ([EngineConfig.noList]). A category in [noList] is never in
+     * [missing] unless the user switched it off; it never blocks «Protección activa», and the screen always says it
+     * has no list.
+     */
     data class Active(
         val missing: Set<FilterCategory>,
+        val noList: Set<FilterCategory> = emptySet(),
     ) : FilterState
 
     /** Pass-through inside the tunnel until [untilMs] (`Settings.PAUSED_UNTIL_REENABLED`: until resumed). */

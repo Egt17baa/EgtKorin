@@ -383,6 +383,14 @@ fichero válido sin entradas solo existe en KFL2 (`count = 0`); KPS1, `marcas.js
 parámetros sin entradas no validan. Quien llama debe informar de cada hueco de `missing`: una lista
 que no cargó nunca pasa por una lista en la que nada coincide.
 
+**Ausente por el manifiesto no es un hueco** (plan 5c, Tarea FP-7; decisiones 7 §70.3): quien llama
+puede dar además `AbsentByManifest` («el manifiesto firmado instalado no nombra este tipo y el canal no
+lo retuvo»). Solo vale para `malware`: queda en `missing` como `(malware, AbsentByManifest)`, no da
+ningún problema y `CheckLists::notes` da `["no_list:malware"]`, la nota de todo informe del contexto.
+Para cualquier otro hueco `AbsentByManifest` es `NotGiven`: `phishing`, las listas de «Precaución» y los
+datos ausentes siguen siendo un hueco. Una lista nombrada que no carga, o retenida por el canal, nunca
+llega como ausente.
+
 ### Peligro y permisos del usuario
 
 - **`danger`**: un `DnsEngine` con **solo** las listas `phishing` y `malware` y, como lista de
@@ -1022,7 +1030,8 @@ bytes UTF-8.
  "allow":[{"domain":"ejemplo.es","categories":["phishing"]}],"never_block":["dns.quad9.net"]}
 ```
 
-- **Todas las claves son obligatorias**, también las que admiten `null`, y una clave desconocida es un
+- **Todas las claves son obligatorias**, también las que admiten `null`, salvo `absent_by_manifest`
+  (abajo), y una clave desconocida es un
   error (`deny_unknown_fields`): una errata de la app no puede apagar una lista en silencio. Solo
   objetos y cadenas (`korin_core::strict_json`): un objeto escrito como array no vale.
 - **`lists`**: la ruta absoluta (a lo sumo 4 096 bytes) de cada lista, o `null` si la app no la tiene.
@@ -1044,6 +1053,17 @@ bytes UTF-8.
   (`domain::normalize(n) == n`); una línea cruda del fichero, un comentario o mayúsculas son un error.
   A lo sumo **10 000**. `CheckLists::load` elige de ellos los que recibe el filtro (§ Peligro y permisos
   del usuario, «Tope de nunca bloquear»).
+- **`absent_by_manifest`** (opcional; plan 5c, Tarea FP-7, enmienda 66, decisiones 7 §70.3, Q4 del
+  titular «Decirlo y seguir»): un array de a lo sumo **16** cadenas con los tipos que el **manifiesto
+  firmado instalado no nombra** y que el canal **no retuvo** (`withheld`). Solo `"malware"` con
+  `"malware": null` en `lists` significa algo: `ListInput::AbsentByManifest`, que queda fuera de lo que
+  comprueba esa generación. No es un problema: ningún `list_missing:malware`, «Sin coincidencias» puede
+  salir y **todo** informe del contexto lleva la nota `no_list:malware` (§ Informe, `notes`). Cualquier
+  otro valor deja su tipo como estaba (`null` es `NotGiven`, `list_missing:<hueco>`): `phishing`, las
+  listas de «Precaución» y los datos ausentes siguen siendo un hueco. Una ruta dada para `malware`, se
+  lea o no, nunca es ausencia (ilegible es `list_unreadable:malware`). La app escribe la clave solo
+  cuando el puntero de la generación instalada dice que su manifiesto no nombra `malware` y no lo
+  retuvo (`CheckConfig.absentByManifest`); un tipo retenido es un fallo (`list_missing:<hueco>`).
 
 ### Plazo y apertura
 
@@ -1062,7 +1082,7 @@ cubre apertura, comprobación y cierre; la apertura con listas de tamaño real t
    "host":"login.phish.test","host_unicode":"login.phish.test","registrable":"phish.test",
    "signals":[{"code":"list_phishing","severity":"danger","part":"login.phish.test"}],
    "issues":["list_missing:malware"],"allowed_by_user":false,
-   "clean":{"status":"unchanged","url":null,"removed":[]}}]}
+   "clean":{"status":"unchanged","url":null,"removed":[]}}],"notes":[]}
 ```
 
 Siempre estas claves, en este orden, y ninguna más:
@@ -1076,6 +1096,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto |
+| `notes` | las notas del contexto, cada una una vez: `no_list:malware` cuando `malware` es `AbsentByManifest` (Tarea FP-7); `[]` si no hay ninguna |
 
 - **`qr`**: `kind` (§ Contenido de un QR); `fields`, un objeto cuyas claves son las de `QrSummary.fields`
   y cuyos valores son **siempre listas** de cadenas, en su orden (una clave puede repetirse hasta 5
@@ -1112,6 +1133,11 @@ Siempre estas claves, en este orden, y ninguna más:
 - **Invariante:** nada desconocido, antiguo, incompleto o no verificable sale `nomatch`: una lista
   ausente, un elemento sin comprobar o un informe cortado dejan `complete` falso y el nivel, como poco,
   `unchecked`.
+- **`notes`** (Tarea FP-7): dicen lo que esa generación no mira por alcance, no un fallo. Las lleva todo
+  informe del contexto, sea cual sea su nivel (también `danger`, `caution`, `empty`, el de un QR, el de un
+  texto demasiado largo y el cortado por `report_too_large`); nunca cambian `level` ni `complete`. La app
+  muestra bajo **todo** resultado con `no_list:malware` la línea `shield_detail_no_list` («Sin lista
+  disponible: Webs de malware», Tarea 22) y trata una nota que no conoce como un informe dudoso.
 
 #### Códigos del informe
 
@@ -1190,6 +1216,7 @@ exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_
 | `source` | `link` |
 | `source` | `domain` |
 | `source` | `email` |
+| `notes[]` | `no_list:malware` |
 
 ### Errores del comprobador
 
@@ -1197,7 +1224,7 @@ Con los códigos de § Errores (el tipo de error del 5b). Kotlin decide por el c
 
 | Código | Mensajes |
 |---|---|
-| `limit` | `configJson larger than 1 MiB`; `too many check contexts`; `check ids exhausted`; `invalid check config: allow has more than 10000 entries`; `invalid check config: never_block has more than 10000 entries`; `text longer than 64 KiB` (más de 65 536 bytes UTF-8, o la medida previa); `QR content longer than 4 KiB` (más de 4 096); `budget out of range` (fuera de 1..=600 000) |
+| `limit` | `configJson larger than 1 MiB`; `too many check contexts`; `check ids exhausted`; `invalid check config: allow has more than 10000 entries`; `invalid check config: never_block has more than 10000 entries`; `invalid check config: absent_by_manifest has more than 16 entries`; `text longer than 64 KiB` (más de 65 536 bytes UTF-8, o la medida previa); `QR content longer than 4 KiB` (más de 4 096); `budget out of range` (fuera de 1..=600 000) |
 | `content` | `invalid check config: …` (el texto de serde, cortado a 200 caracteres: clave desconocida o que falta, tipo equivocado, JSON inválido); `invalid check config: list path must be absolute`; `invalid check config: list path too long`; `invalid check config: never_block entry is not a normalised name`; `text is not valid UTF-16`; `QR content is not valid UTF-16` |
 | `argument` | `null argument: configJson` / `text` / `payload`; `unknown check handle` (un número que nunca se dio) |
 | `internal` | `internal error (panic in native code)`, `JNI error: …` |
@@ -1252,7 +1279,13 @@ el JSON.
   está vacía. Un `kind` repetido, o a la vez en `lists` y en `withheld`, invalida el manifiesto (`korin
   manifest check` lo rechaza antes de firmar); un `kind` desconocido en `withheld` se ignora (no cuenta en
   `ignored`). Todo lector del manifiesto la acepta (`korin`, `fetch_snapshot.py`, `publish_lists.py`,
-  `check_notice_covers.py`); `publish_lists.py` nunca borra un fichero de un tipo retenido.
+  `check_notice_covers.py` y la app: `nativeVerifyManifest` la devuelve y `SignedManifest.kt` la lee,
+  Tarea FP-7). **En la app** (Tarea FP-7): un tipo retenido es un fallo, nunca alcance (el escudo queda
+  parcial y la tarjeta nunca dice «Activo»; el comprobador lo cuenta como `list_missing:<tipo>`), y si
+  la generación activa tenía una lista de ese tipo, la nueva generación **conserva esa copia** (el mismo
+  fichero, ya verificado contra el manifiesto firmado con el que se instaló) y el filtro la sigue usando:
+  «a device that already has one keeps the copy it downloaded» (T-WITHHELD-1). La copia conservada
+  solo se pierde si el puntero se reconstruye desde el disco (su manifiesto firmado no la nombra); `publish_lists.py` nunca borra un fichero de un tipo retenido.
 
 ### Claves
 
@@ -2595,11 +2628,13 @@ Sin `@JvmStatic` son métodos de instancia del singleton: el segundo argumento J
 resultado refleja los campos por lista del manifiesto (`sources` incluido, para mostrar fuente y
 licencia), con `generated_at` convertido a segundos Unix y sin `format`. `lists` lleva **solo** los
 tipos que esta versión conoce (los tres de «Precaución» incluidos); `ignored` cuenta las listas de un
-tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»):
+tipo desconocido, que la app no descarga ni instala («Manifiesto firmado», «Tipo desconocido»);
+`withheld` (Tarea FP-7), siempre escrito (`[]` si no hay ninguno), los tipos conocidos que el canal
+retuvo en esa publicación:
 
 ```json
 {"generated_at_unix":1796342400,"lists":[{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"<64 hex>","size":1234,
- "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0}
+ "sources":[{"name":"…","url":"https://…","license":"…"}]}],"ignored":0,"withheld":[]}
 ```
 
 La firma vale si la verifica **cualquiera** de las claves de `publicKeysHex` (de 1 a 8, para la

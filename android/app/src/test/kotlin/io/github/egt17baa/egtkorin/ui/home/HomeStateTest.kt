@@ -6,8 +6,12 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.files.QuarantineUsage
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.filter.DefaultNetwork
 import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
+import io.github.egt17baa.egtkorin.filter.EngineConfig
+import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.FilterCategory.ADS
 import io.github.egt17baa.egtkorin.settings.FilterCategory.MALWARE
@@ -28,6 +32,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class HomeStateTest {
     private val all = FilterCategory.entries.toSet()
@@ -64,9 +69,9 @@ class HomeStateTest {
 
     @Test
     fun `shield_protected_only_when_dangerous_categories_on - ads and trackers do not matter`() {
-        assertEquals(Shield.Protected, state(FilterState.Active(emptySet())).shield)
+        assertEquals(Shield.Protected(), state(FilterState.Active(emptySet())).shield)
         val noAds = state(FilterState.Active(setOf(ADS, TRACKERS)), categories = setOf(PHISHING, MALWARE))
-        assertEquals(Shield.Protected, noAds.shield)
+        assertEquals(Shield.Protected(), noAds.shield)
 
         val notProtected =
             listOf(
@@ -80,7 +85,7 @@ class HomeStateTest {
                 state(FilterState.Active(emptySet())).copy(checking = true),
                 state(FilterState.Active(emptySet()), bypass = true),
             )
-        notProtected.forEach { assertNotEquals(it.toString(), Shield.Protected, it.shield) }
+        notProtected.forEach { assertFalse(it.toString(), it.shield is Shield.Protected) }
     }
 
     @Test
@@ -139,7 +144,7 @@ class HomeStateTest {
                 state(FilterState.Error("filter failed")) to Shield.Error(engineUnavailable = false),
                 state(FilterState.Off) to Shield.Off,
                 state(FilterState.Retrying) to Shield.Retrying,
-                state(filtering) to Shield.Protected,
+                state(filtering) to Shield.Protected(),
             )
         for ((known, shield) in cases) {
             val s = known.copy(settingsFailed = true)
@@ -206,7 +211,7 @@ class HomeStateTest {
         assertEquals(Shield.Partial(emptySet(), setOf(PHISHING, MALWARE)), none.shield)
 
         // Control: six days old is still current.
-        assertEquals(Shield.Protected, state(filtering).copy(listsInstalledAtUnix = (NOW - 6 * DAY_MS) / 1000).shield)
+        assertEquals(Shield.Protected(), state(filtering).copy(listsInstalledAtUnix = (NOW - 6 * DAY_MS) / 1000).shield)
     }
 
     /**
@@ -220,7 +225,7 @@ class HomeStateTest {
         assertTrue(ListsAge.isStale(ahead.listsInstalledAtUnix, NOW))
         // Within 48 h ahead (clocks differ a little): still current.
         val near = state(filtering).copy(listsInstalledAtUnix = NOW / 1000 + 3_600)
-        assertEquals(Shield.Protected, near.shield)
+        assertEquals(Shield.Protected(), near.shield)
     }
 
     /**
@@ -238,7 +243,7 @@ class HomeStateTest {
         for (home in pending) assertEquals(home.toString(), Shield.Checking, home.shield)
         // A module switched off waits for nothing.
         val off = state(filtering, files = FilesModuleState(hashListRead = false))
-        assertEquals(Shield.Protected, off.shield)
+        assertEquals(Shield.Protected(), off.shield)
     }
 
     /**
@@ -269,13 +274,13 @@ class HomeStateTest {
         val home = state(FilterState.Retrying)
 
         assertEquals(Shield.Retrying, home.shield)
-        assertNotEquals(Shield.Protected, home.shield)
+        assertFalse(home.shield is Shield.Protected)
         assertTrue(home.modules.filter { it.kind.category != null }.none { it.status == ModuleStatus.Active })
     }
 
     @Test
     fun shield_protected_requires_app_scanner() {
-        assertEquals(Shield.Protected, state(filtering).shield)
+        assertEquals(Shield.Protected(), state(filtering).shield)
 
         val gaps =
             mapOf(
@@ -469,7 +474,7 @@ class HomeStateTest {
         assertEquals(ModuleStatus.NotReady, s.modules.single { it.kind == ModuleKind.Files }.status)
 
         val declared = state(filtering, files = FILES_PROTECTING.copy(partial = 1))
-        assertEquals(Shield.Protected, declared.shield)
+        assertEquals(Shield.Protected(), declared.shield)
         assertEquals(
             state(filtering, files = FILES_PROTECTING).modules.single { it.kind == ModuleKind.Files }.status,
             declared.modules.single { it.kind == ModuleKind.Files }.status,
@@ -500,9 +505,9 @@ class HomeStateTest {
 
     @Test
     fun periodic_counts_as_protection() {
-        assertEquals(Shield.Protected, state(filtering, files = FILES_PROTECTING).shield)
+        assertEquals(Shield.Protected(), state(filtering, files = FILES_PROTECTING).shield)
         val periodic = FILES_PROTECTING.copy(watch = WatchMode.PERIODIC)
-        assertEquals(Shield.Protected, state(filtering, files = periodic).shield)
+        assertEquals(Shield.Protected(), state(filtering, files = periodic).shield)
     }
 
     @Test
@@ -511,7 +516,7 @@ class HomeStateTest {
             FILES_PROTECTING.copy(watch = WatchMode.STOPPED, watchStoppedReason = WatchCoordinator.START_REFUSED)
         val s = state(filtering, files = stopped)
 
-        assertEquals(Shield.Protected, s.shield)
+        assertEquals(Shield.Protected(), s.shield)
         val card = s.modules.single { it.kind == ModuleKind.Files }
         assertTrue(card.enabled)
         assertEquals(ModuleStatus.Active, card.status)
@@ -533,13 +538,13 @@ class HomeStateTest {
         assertEquals(Shield.Threat(2, 2), both.shield)
         assertEquals(4, Shield.Threat(2, 2).count)
         // Off, its rows count for nothing.
-        assertEquals(Shield.Protected, state(filtering, files = found.copy(enabled = false)).shield)
+        assertEquals(Shield.Protected(), state(filtering, files = found.copy(enabled = false)).shield)
     }
 
     @Test
     fun quarantined_is_not_threat() {
         val held = FILES_PROTECTING.copy(threats = 0, quarantine = QuarantineUsage(3, 1000))
-        assertEquals(Shield.Protected, state(filtering, files = held).shield)
+        assertEquals(Shield.Protected(), state(filtering, files = held).shield)
     }
 
     /** Item 15: the files card says «Activo» only once the module backs the claim. */
@@ -578,7 +583,7 @@ class HomeStateTest {
     fun unread_setting_with_a_failed_read_is_unknown_never_protected() {
         for (base in plan5aStates()) {
             val s = base.copy(files = FilesModuleState(settingRead = false, unreadable = true))
-            assertNotEquals("$base", Shield.Protected, s.shield)
+            assertFalse("$base", s.shield is Shield.Protected)
         }
         val s = state(filtering, files = FilesModuleState(settingRead = false, unreadable = true))
         assertEquals(Shield.Unknown, s.shield)
@@ -597,5 +602,130 @@ class HomeStateTest {
         assertEquals(null, ModuleKind.Files.category)
         val noAccess = state(filtering, files = FILES_PROTECTING.copy(access = false))
         assertTrue(noAccess.modules.single { it.kind == ModuleKind.Files }.enabled)
+    }
+
+    // --- FP-7: a category without a list is said, never shown as protected (Q4 «Decirlo y seguir») -----------------
+
+    /** The filter's state for [lists] as [io.github.egt17baa.egtkorin.filter.FilterRunner] publishes it. */
+    private fun filterFor(
+        lists: ActiveLists?,
+        categories: Set<FilterCategory> = all,
+    ): FilterState.Active {
+        val inputs = FilterInputs(Settings(categories = categories), emptyList(), lists, DefaultNetwork(), emptyList())
+        return FilterState.Active(EngineConfig.missing(inputs), EngineConfig.noList(inputs))
+    }
+
+    /** A generation with a file for each of [files], whose manifest names [named] and withholds [withheld]. */
+    private fun generation(
+        files: Set<String>,
+        named: Set<String> = files,
+        withheld: Set<String> = emptySet(),
+    ) = ActiveLists(1, files.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }, named, withheld)
+
+    private val withoutMalware = setOf("ads", "trackers", "phishing", "hashes")
+
+    private fun HomeState.card(kind: ModuleKind) = modules.single { it.kind == kind }
+
+    /**
+     * The installed manifest does not name `malware`, the filter is on, the lists are current: the malware sites card
+     * is «Sin lista disponible», never «Activo»; the shield is «Protección activa» and carries the category (the line
+     * itself is in HomeScreenTest).
+     */
+    @Test
+    fun category_without_a_list_is_not_shown_as_protecting() {
+        val s = state(filterFor(generation(withoutMalware)))
+        assertEquals(ModuleStatus.NoList, s.card(ModuleKind.MalwareSites).status)
+        assertNotEquals(ModuleStatus.Active, s.card(ModuleKind.MalwareSites).status)
+        assertEquals(ModuleStatus.Active, s.card(ModuleKind.Antiphishing).status)
+        assertEquals(Shield.Protected(setOf(MALWARE)), s.shield)
+        // With the list named and loaded there is nothing to say.
+        val full = state(filterFor(generation(withoutMalware + "malware")))
+        assertEquals(ModuleStatus.Active, full.card(ModuleKind.MalwareSites).status)
+        assertEquals(Shield.Protected(), full.shield)
+    }
+
+    /** With everything else complete the shield is Protected and always carries the category: never without it. */
+    @Test
+    fun protected_with_absent_malware_always_carries_the_line() {
+        val absent = filterFor(generation(withoutMalware))
+        assertEquals(setOf(MALWARE), absent.noList)
+        assertEquals(emptySet<FilterCategory>(), absent.missing)
+        val shield = state(absent).shield
+        assertTrue(shield is Shield.Protected)
+        assertEquals(setOf(MALWARE), (shield as Shield.Protected).noList)
+        // Partial for another reason (an app scanner gap) still carries it.
+        val partial = state(absent, apps = AppsModuleState()).shield
+        assertTrue("$partial", partial is Shield.Partial && partial.noList == setOf(MALWARE))
+        // Switched off by the user: a partial shield for that, and still no list to speak of.
+        val off = state(filterFor(generation(withoutMalware), all - MALWARE), categories = all - MALWARE)
+        assertEquals(ModuleStatus.NotActive, off.card(ModuleKind.MalwareSites).status)
+        val offShield = off.shield
+        assertTrue("$offShield", offShield is Shield.Partial && offShield.disabled == setOf(MALWARE))
+    }
+
+    /**
+     * The manifest names `malware` but the engine refused the file ([io.github.egt17baa.egtkorin.filter.FilterRunner]
+     * leaves it out of `files`, never out of `named`): a fault, «Protección parcial», never scope.
+     */
+    @Test
+    fun kind_named_but_unreadable_is_a_fault_not_scope() {
+        val refused = generation(withoutMalware, named = withoutMalware + "malware")
+        val filter = filterFor(refused)
+        assertEquals(setOf(MALWARE), filter.missing)
+        assertEquals(emptySet<FilterCategory>(), filter.noList)
+        val s = state(filter)
+        assertEquals(Shield.Partial(emptySet(), setOf(MALWARE)), s.shield)
+        assertEquals(ModuleStatus.NotReady, s.card(ModuleKind.MalwareSites).status)
+    }
+
+    /**
+     * The channel withheld `malware` in this publication: a fault, with or without the copy the phone kept (which the
+     * filter goes on using), never scope and never «Activo».
+     */
+    @Test
+    fun withheld_kind_is_a_fault_not_scope() {
+        val noCopy = generation(withoutMalware, named = withoutMalware, withheld = setOf("malware"))
+        val kept = generation(withoutMalware + "malware", named = withoutMalware, withheld = setOf("malware"))
+        for (lists in listOf(noCopy, kept)) {
+            val filter = filterFor(lists)
+            assertEquals("$lists", setOf(MALWARE), filter.missing)
+            assertEquals("$lists", emptySet<FilterCategory>(), filter.noList)
+            val s = state(filter)
+            assertEquals("$lists", Shield.Partial(emptySet(), setOf(MALWARE)), s.shield)
+            assertEquals("$lists", ModuleStatus.NotReady, s.card(ModuleKind.MalwareSites).status)
+        }
+        // The kept copy still reaches the filter.
+        val inputs = FilterInputs(Settings(categories = all), emptyList(), kept, DefaultNetwork(), emptyList())
+        assertTrue(EngineConfig.json(inputs, NOW).contains("\"kind\":\"malware\""))
+    }
+
+    /** Only `malware` may be outside a generation's scope: a manifest without `phishing` is a gap, as before. */
+    @Test
+    fun phishing_is_never_in_scope() {
+        val noPhishing = setOf("ads", "trackers", "malware", "hashes")
+        val filter = filterFor(generation(noPhishing))
+        assertEquals(setOf(PHISHING), filter.missing)
+        assertEquals(emptySet<FilterCategory>(), filter.noList)
+        assertEquals(Shield.Partial(emptySet(), setOf(PHISHING)), state(filter).shield)
+        // Nor ads or trackers; and neither phishing nor malware absent at once makes malware scope alone.
+        val neither = filterFor(generation(setOf("ads", "trackers", "hashes")))
+        assertEquals(setOf(PHISHING), neither.missing)
+        assertEquals(setOf(MALWARE), neither.noList)
+        assertTrue(state(neither).shield is Shield.Partial)
+    }
+
+    /** No generation installed: both categories are being prepared, as before; nothing is scope. */
+    @Test
+    fun no_lists_yet_still_says_preparing() {
+        val filter = filterFor(null)
+        assertEquals(all, filter.missing)
+        assertEquals(emptySet<FilterCategory>(), filter.noList)
+        val s = state(filter)
+        assertEquals(Shield.Partial(emptySet(), setOf(PHISHING, MALWARE)), s.shield)
+        assertEquals(ModuleStatus.NotReady, s.card(ModuleKind.MalwareSites).status)
+        // An [ActiveLists] whose scope is not known (null) is never scope either.
+        val unknown = ActiveLists(1, generation(withoutMalware).files)
+        assertEquals(emptySet<FilterCategory>(), filterFor(unknown).noList)
+        assertEquals(setOf(MALWARE), filterFor(unknown).missing)
     }
 }

@@ -186,7 +186,8 @@ class LinkChecker(
 
 /**
  * The `configJson` of `nativeCheckOpen` (docs/formats.md, «Comprobador: configuración») and the issues the app knows
- * from it: each list or asset it sends as null is `list_missing:<slot>` whatever the engine says (Review point 3).
+ * from it: each list or asset it sends as null is `list_missing:<slot>` whatever the engine says (Review point 3), and
+ * so is each kind the channel withheld (FP-7), whose kept copy is still sent.
  */
 internal class CheckConfig private constructor(
     val json: String,
@@ -232,8 +233,13 @@ internal class CheckConfig private constructor(
         ): CheckConfig {
             val files = active?.files.orEmpty()
             val absent = absentByManifest(active)
+            // FP-7: a kind the channel withheld is a fault even while the copy the phone kept is sent (its «Peligro»
+            // still shows): never complete, never «Sin coincidencias».
+            val withheld = active?.withheld.orEmpty()
             val missing =
-                KINDS.filter { files[it] == null && !(it == MALWARE && absent) }.map { "list_missing:$it" } +
+                KINDS
+                    .filter { (files[it] == null && !(it == MALWARE && absent)) || it in withheld }
+                    .map { "list_missing:$it" } +
                     listOfNotNull("list_missing:brands".takeIf { brands == null })
             val json =
                 buildString {

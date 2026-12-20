@@ -159,6 +159,80 @@ class ListsUpdaterTest {
         }
     }
 
+    /** Amendment 67, §72.1, FP-7: a manifest with `withheld` is read, never a [JsonException]. */
+    @Test
+    fun signed_manifest_accepts_withheld() {
+        val ads = """{"kind":"ads","file":"${ads1.file}","sha256":"${ads1.sha256}","size":3}"""
+        val withheld = """"withheld":["malware","phishing"]"""
+        val parsed = SignedManifest.parse("""{"generated_at_unix":7,"lists":[$ads],"ignored":0,$withheld}""")
+        assertEquals(setOf("malware", "phishing"), parsed.withheld)
+        assertEquals(setOf("ads"), parsed.named)
+        // Absent (an older engine) or empty: none. A kind this version does not know is dropped, as the engine does.
+        assertEquals(emptySet<String>(), SignedManifest.parse("""{"generated_at_unix":7,"lists":[$ads]}""").withheld)
+        val later = SignedManifest.parse("""{"generated_at_unix":7,"lists":[$ads],"withheld":["later","malware"]}""")
+        assertEquals(setOf("malware"), later.withheld)
+        // Never a kind both listed and withheld, nor twice, nor anything but names.
+        for (bad in listOf("""["ads"]""", """["malware","malware"]""", """[7]""", """"malware"""")) {
+            assertThrows(bad, JsonException::class.java) {
+                SignedManifest.parse("""{"generated_at_unix":7,"lists":[$ads],"withheld":$bad}""")
+            }
+        }
+    }
+
+    /**
+     * FP-7 and T-WITHHELD-1 («a device that already has one keeps the copy it downloaded»): a publication that
+     * withholds `malware` installs, the new generation keeps the active generation's malware file (same bytes, nothing
+     * downloaded for it), and the store records that the manifest names `ads` and withholds `malware`.
+     */
+    @Test
+    fun withheld_kind_keeps_the_copy_it_downloaded() {
+        installFirst()
+        val ads2 = testList("ads", "ads two")
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads2), signer, withheld = listOf("malware"))
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        val active = checkNotNull(store.active())
+        assertEquals(release2.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(setOf("ads", "malware"), active.files.keys)
+        assertArrayEquals(malware1.bytes, active.files.getValue("malware").readBytes())
+        assertEquals(malware1.file, active.files.getValue("malware").name)
+        assertEquals(setOf("ads"), active.named)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse(server.requests.any { it.endsWith(malware1.file) })
+        // Kept again by the next publication that still withholds it; dropped by one that names a new list.
+        val release3 = TestRelease("2026-12-06T06:00:00Z", listOf(ads2), signer, withheld = listOf("malware"))
+        publish(release3)
+        assertEquals(UpdateResult.Updated(release3.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertArrayEquals(malware1.bytes, checkNotNull(store.active()).files.getValue("malware").readBytes())
+        val malware2 = testList("malware", "malware two")
+        val release4 = TestRelease("2026-12-06T07:00:00Z", listOf(ads2, malware2), signer)
+        publish(release4)
+        assertEquals(UpdateResult.Updated(release4.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertActiveIs(release4)
+        assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
+    }
+
+    /** FP-7: with nothing to keep, a withheld kind has no file; one the manifest simply does not name is not kept. */
+    @Test
+    fun withheld_kind_without_a_copy_and_unnamed_kind_have_no_file() {
+        publish(TestRelease("2026-12-04T00:00:00Z", listOf(ads1), signer, withheld = listOf("malware")))
+        runBlocking { updater().runOnce() }
+        val first = checkNotNull(store.active())
+        assertEquals(setOf("ads"), first.files.keys)
+        assertEquals(setOf("malware"), first.withheld)
+
+        installFirst()
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(testList("ads", "ads two")), signer)
+        publish(release2)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        val active = checkNotNull(store.active())
+        assertEquals(setOf("ads"), active.files.keys)
+        assertEquals(setOf("ads"), active.named)
+        assertEquals(emptySet<String>(), active.withheld)
+    }
+
     @Test
     fun caution_kinds_are_validated_by_engine() {
         // The «Precaución» kinds (Plan 5c Task 11) go through the same steps as the others: size and hash, then a
@@ -714,6 +788,8 @@ class ListsUpdaterTest {
                     stage: File,
                     generatedAtUnix: Long,
                     verifiedWithKeys: String,
+                    named: Set<String>?,
+                    withheld: Set<String>,
                 ) {
                     // Everything is in place and verified before the switch is asked for.
                     val names = stage.list().orEmpty().toSet()
@@ -721,7 +797,8 @@ class ListsUpdaterTest {
                     assertEquals(release2.lists.size, engine.validated.count { it.startsWith(stage.path) })
                     assertActiveIs(release1)
                     events += "commit"
-                    store.commit(stage, generatedAtUnix, verifiedWithKeys)
+                    assertEquals(release2.lists.map { it.kind }.toSet(), named)
+                    store.commit(stage, generatedAtUnix, verifiedWithKeys, named, withheld)
                 }
             }
 
@@ -795,7 +872,7 @@ class ListsUpdaterTest {
     private fun toPointerV1() {
         val pointer = File(root, "active")
         pointer.writeText(
-            pointer.readText().replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\\n"), ""),
+            toPointerV1(pointer.readText()),
         )
     }
 

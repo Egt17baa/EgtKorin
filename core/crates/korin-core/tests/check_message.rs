@@ -78,6 +78,7 @@ impl Data {
         match self.absent.iter().find(|(s, _)| *s == slot) {
             Some((_, MissingWhy::NotGiven)) => ListInput::NotGiven,
             Some((_, MissingWhy::Unreadable)) => ListInput::Unreadable,
+            Some((_, MissingWhy::AbsentByManifest)) => ListInput::AbsentByManifest,
             None => ListInput::Bytes(bytes),
         }
     }
@@ -600,7 +601,7 @@ fn missing_brands_is_an_issue_never_silence() {
         let i = item(&report, "corto.test");
         assert!(
             i.issues
-                .contains(&IssueCode::missing(ListSlot::Brands, why))
+                .contains(&IssueCode::missing(ListSlot::Brands, why).expect("an issue"))
         );
         assert_ne!(report.level, Level::NoMatch);
     }

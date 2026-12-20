@@ -294,7 +294,7 @@ class FilesModuleStateTest {
                 R.string.files_verdict_read_empty,
                 FileTexts.verdictTitle(empty.verdict, empty.status, FileLimits.readEmpty(empty)),
             )
-            assertEquals(Shield.Protected, homeShield(seen.last()))
+            assertEquals(Shield.Protected(), homeShield(seen.last()))
 
             for (issue in listOf("time_limit", "unreadable", "a_code_this_app_does_not_know")) {
                 rows.value = listOf(empty.copy(issues = listOf("read_empty", issue)))
@@ -327,7 +327,7 @@ class FilesModuleStateTest {
             assertFalse("a format only hashed is not a file read empty", FileLimits.readEmpty(hashOnly))
             val title = FileTexts.verdictTitle(hashOnly.verdict, hashOnly.status, readEmpty = false)
             assertEquals(R.string.files_verdict_partial, title)
-            assertEquals(Shield.Protected, homeShield(seen.last()))
+            assertEquals(Shield.Protected(), homeShield(seen.last()))
 
             val failures =
                 listOf(
@@ -691,7 +691,7 @@ class FilesModuleStateTest {
             runCurrent()
             assertFalse(seen.last().unreadable)
             assertTrue(seen.last().protects)
-            assertEquals(Shield.Protected, homeShield(seen.last()))
+            assertEquals(Shield.Protected(), homeShield(seen.last()))
         }
 
     // Review I1: an enabled module whose first read fails is Unknown, never «Estás protegido».
@@ -729,7 +729,7 @@ class FilesModuleStateTest {
             runCurrent()
             assertTrue(seen.last().settingRead)
             assertFalse(seen.last().stateUnknown)
-            assertEquals("[B4]: read as off, the Plan 5a shield", Shield.Protected, homeShield(seen.last()))
+            assertEquals("[B4]: read as off, the Plan 5a shield", Shield.Protected(), homeShield(seen.last()))
         }
 
     @Test

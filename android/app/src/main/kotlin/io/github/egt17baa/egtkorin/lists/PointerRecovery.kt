@@ -75,7 +75,10 @@ internal fun ListsStore.recoverPointer(
         best != null && best.manifest.generatedAtUnix >= floor -> {
             val manifest = best.manifest
             val keys = ListsKeys.fingerprint(publicKeys)
-            repoint(best.dir, manifest.generatedAtUnix, manifest.lists.map { it.file }, keys)
+            // FP-7: the signed manifest says what it names and withholds. A copy kept for a withheld kind is not
+            // named by it and cannot be verified here: it is left out (that kind stays a fault).
+            val files = manifest.lists.map { it.file }
+            repoint(best.dir, manifest.generatedAtUnix, files, keys, manifest.named, manifest.withheld)
             PointerRecovery.Repointed(manifest.generatedAtUnix)
         }
 

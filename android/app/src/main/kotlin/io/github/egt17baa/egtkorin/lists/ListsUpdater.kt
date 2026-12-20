@@ -331,11 +331,14 @@ class ListsUpdater(
         manifestBytes: ByteArray,
         sig: ByteArray,
     ): UpdateResult {
+        // FP-7: the active generation is read before stageDir(), which deletes every other generation.
+        val active = store.active()
         val stage = local { store.stageDir() }
         var committed = false
         try {
-            fill(stage, manifest, manifestBytes, sig)
-            local { store.commit(stage, manifest.generatedAtUnix, ListsKeys.fingerprint(publicKeys)) }
+            fill(stage, active, manifest, manifestBytes, sig)
+            val keys = ListsKeys.fingerprint(publicKeys)
+            local { store.commit(stage, manifest.generatedAtUnix, keys, manifest.named, manifest.withheld) }
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()
@@ -343,20 +346,28 @@ class ListsUpdater(
         return UpdateResult.Updated(manifest.generatedAtUnix)
     }
 
-    /** Puts the manifest, its signature and every verified list in [stage]. */
+    /**
+     * Puts the manifest, its signature and every verified list in [stage], and the [active] generation's copy of each
+     * kind the manifest withheld ([keepWithheldCopies], FP-7).
+     */
     private fun fill(
         stage: File,
+        active: ActiveLists?,
         manifest: SignedManifest,
         manifestBytes: ByteArray,
         sig: ByteArray,
     ) {
-        val activeFiles = store.active()?.files.orEmpty()
-        val active = activeFiles.values.associateBy { it.name }
+        val byName =
+            active
+                ?.files
+                .orEmpty()
+                .values
+                .associateBy { it.name }
         local { File(stage, ListFileNames.MANIFEST).writeBytes(manifestBytes) }
         local { File(stage, ListFileNames.SIGNATURE).writeBytes(sig) }
         for (list in manifest.lists) {
             val dest = File(stage, list.file)
-            val source = active[list.file]
+            val source = byName[list.file]
             if (source == null || !reuse(source, dest, list)) http.downloadTo(list, dest)
             // Size and SHA-256 of what is now in the stage, however it got there, read by the engine from its path.
             local { engine { native.checkListAt(list, dest) } }
@@ -365,6 +376,7 @@ class ListsUpdater(
         for (list in manifest.lists) {
             engine { native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath) }
         }
+        local { keepWithheldCopies(active, manifest.withheld, stage, native) }
     }
 
     /** Links (or copies) an active file into the stage if it still has the signed size and hash. */
@@ -408,6 +420,50 @@ class ListsUpdater(
 }
 
 private fun abort(reason: UpdateFailure): Nothing = throw UpdateAbort(reason)
+
+/**
+ * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for each kind in [withheld] that
+ * the [active] generation has a file for, that same file (hard-linked, or copied) goes into [stage] under its own name,
+ * so the new generation keeps it and the filter goes on using it. It was verified against the signed manifest it was
+ * installed with; the engine loads it once more here, and a copy that no longer loads is left out (the kind then has
+ * no file, a fault as before). The kind stays withheld: a fault on every screen, never scope and never «Activo».
+ * Throws [IOException] if the stage cannot be written, and the engine's [KorinException] if it failed for a reason that
+ * is not a verdict on the list (Task 26's rule): the caller then installs nothing.
+ */
+internal fun keepWithheldCopies(
+    active: ActiveLists?,
+    withheld: Set<String>,
+    stage: File,
+    native: KorinNativeApi,
+) {
+    val kept =
+        withheld.mapNotNull { kind ->
+            active
+                ?.files
+                ?.get(kind)
+                ?.takeIf { it.isFile && ListFileNames.kindOf(it.name) == kind }
+                ?.let { kind to it }
+        }
+    for ((kind, source) in kept) {
+        val dest = File(stage, source.name)
+        try {
+            Files.createLink(dest.toPath(), source.toPath())
+        } catch (_: UnsupportedOperationException) {
+            source.copyTo(dest)
+        } catch (_: IOException) {
+            source.copyTo(dest)
+        }
+        val loads =
+            try {
+                native.nativeValidateListFile(kind, dest.absolutePath)
+                true
+            } catch (e: KorinException) {
+                if (!e.kind.judgesInput) throw e // not a verdict on the list: the run fails, nothing changes
+                false
+            }
+        if (!loads && !dest.delete()) throw IOException("cannot drop a kept list that does not load")
+    }
+}
 
 private inline fun <T> network(block: () -> T): T =
     try {

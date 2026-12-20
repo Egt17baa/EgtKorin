@@ -25,6 +25,8 @@ sealed interface SnapshotState {
     data class Verified(
         val generatedAt: Instant,
         val lists: List<ListInfo>,
+        /** The known kinds the channel withheld in that publication (FP-3, FP-7). */
+        val withheld: Set<String> = emptySet(),
     ) : SnapshotState
 
     /** The snapshot is missing, malformed or fails verification. */

@@ -70,6 +70,8 @@ internal class TestRelease(
     sizeOverride: Map<String, Long> = emptyMap(),
     /** Raw JSON objects appended to `lists` as they are (entries of a kind this version does not know). */
     extraEntries: List<String> = emptyList(),
+    /** The kinds the channel withheld (FP-3, FP-7): written as `withheld` only when not empty, as `korin` does. */
+    withheld: List<String> = emptyList(),
 ) {
     val manifest: ByteArray =
         buildString {
@@ -81,7 +83,11 @@ internal class TestRelease(
                 append(""""sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}""")
             }
             extraEntries.forEach { append(',').append(it) }
-            append("]}")
+            append("]")
+            if (withheld.isNotEmpty()) {
+                append(",\"withheld\":").append(withheld.joinToString(",", "[", "]") { "\"$it\"" })
+            }
+            append("}")
         }.toByteArray()
     var sig: ByteArray = signer.sign(manifest)
 
@@ -225,7 +231,13 @@ internal class FakeEngine(
                 """{"id":"${l["id"]}","kind":"${l["kind"]}","file":"${l["file"]}","sha256":"${l["sha256"]}",""" +
                     """"size":${l["size"]},"sources":[{"name":"Test","url":"https://example.org/x","license":"MIT"}]}"""
             }
-        return """{"generated_at_unix":$unix,"lists":[$lists],"ignored":${unknown.size}}"""
+        // As the engine (FP-7): the known withheld kinds, always written.
+        val withheld =
+            (root["withheld"] as? List<*>)
+                .orEmpty()
+                .filter { it in ENGINE_KINDS }
+                .joinToString(",", "[", "]") { "\"$it\"" }
+        return """{"generated_at_unix":$unix,"lists":[$lists],"ignored":${unknown.size},"withheld":$withheld}"""
     }
 }
 

@@ -235,7 +235,7 @@ private fun ShieldGlyph(shield: Shield) {
             GLOW_PEAK
         }
     // Decorative: the card carries the semantics, so the glyph itself is not announced.
-    val tone = if (shield == Shield.Protected) colors.accent else colors.accent.copy(alpha = 0.7f)
+    val tone = if (shield is Shield.Protected) colors.accent else colors.accent.copy(alpha = 0.7f)
     Canvas(Modifier.size(96.dp)) {
         val w = size.width
         val h = size.height
@@ -264,7 +264,7 @@ private fun ShieldGlyph(shield: Shield) {
             drawLine(tone, Offset(w * 0.5f, h * 0.30f), Offset(w * 0.5f, h * 0.60f), strokeWidth = 5.dp.toPx())
             drawCircle(tone, radius = 3.dp.toPx(), center = Offset(w * 0.5f, h * 0.72f))
         }
-        if (shield == Shield.Protected) {
+        if (shield is Shield.Protected) {
             val tick =
                 Path().apply {
                     moveTo(w * 0.34f, h * 0.52f)

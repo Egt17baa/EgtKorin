@@ -28,6 +28,9 @@
 //!   items'). [`CheckReport::complete`] is «no issue anywhere»: more items than the limit
 //!   ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the deadline… So
 //!   nothing unknown, old, incomplete or unverifiable is ever [`Level::NoMatch`].
+//! - **Notes** ([`CheckReport::notes`], plan 5c Task FP-7): what the context did not look at by
+//!   design, [`CheckLists::notes`]. Every report of the context has them, whatever its level; they
+//!   are not issues and never change the level or `complete`.
 
 use std::time::Instant;
 
@@ -67,6 +70,9 @@ pub struct CheckReport {
     pub qr: Option<QrReport>,
     /// The items, in text order.
     pub items: Vec<ItemReport>,
+    /// The context's notes ([`CheckLists::notes`]): `no_list:malware` when the installed manifest
+    /// does not name `malware` (plan 5c Task FP-7). Never an issue.
+    pub notes: Vec<&'static str>,
 }
 
 /// What a QR code holds ([`classify_qr`]), as the report gives it.
@@ -121,7 +127,8 @@ pub fn check_text(
     limits: &CheckLimits,
 ) -> CheckReport {
     if text.len() > limits.text_bytes {
-        return assemble(Vec::new(), &[], 0, None, vec![IssueCode::TextTooLong]);
+        let issues = vec![IssueCode::TextTooLong];
+        return assemble(Vec::new(), &[], 0, None, issues, lists.notes());
     }
     let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
     let msg = context_of(text, &extracted, &spans, lists, limits);
@@ -210,7 +217,7 @@ fn run(
             issues.push(issue);
         }
     }
-    assemble(items, &signals, extracted.more, qr, issues)
+    assemble(items, &signals, extracted.more, qr, issues, lists.notes())
 }
 
 /// The report of these items, whose signals before any cut are `signals`.
@@ -220,6 +227,7 @@ fn assemble(
     more: usize,
     qr: Option<QrReport>,
     issues: Vec<IssueCode>,
+    notes: Vec<&'static str>,
 ) -> CheckReport {
     let mut all_signals = signals.to_vec();
     if let Some(qr) = &qr {
@@ -234,6 +242,7 @@ fn assemble(
         more,
         qr,
         items,
+        notes,
     }
 }
 
@@ -361,6 +370,7 @@ struct ReportJson<'a> {
     more: usize,
     qr: Option<QrJson<'a>>,
     items: &'a [&'a ItemJson<'a>],
+    notes: &'a [&'static str],
 }
 
 #[derive(Serialize)]
@@ -463,6 +473,7 @@ struct Parts<'a> {
     more: usize,
     qr: Option<&'a QrReport>,
     items: &'a [&'a ItemJson<'a>],
+    notes: &'a [&'static str],
 }
 
 impl Parts<'_> {
@@ -480,12 +491,15 @@ impl Parts<'_> {
                 redacted: q.redacted,
             }),
             items: self.items,
+            notes: self.notes,
         };
         // Only strings, numbers, booleans and string-keyed maps: serialising cannot fail. Were it
-        // ever to, the fixed text keeps the result valid and never «complete».
+        // ever to, the fixed text keeps the result valid and never «complete»; the notes are fixed
+        // codes and go with it.
         serde_json::to_string(&report).unwrap_or_else(|_| {
+            let notes = serde_json::to_string(self.notes).unwrap_or_else(|_| "[]".to_string());
             format!(
-                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"items":[]}}"#,
+                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"items":[],"notes":{notes}}}"#,
                 self.more.saturating_add(self.items.len())
             )
         })
@@ -513,6 +527,7 @@ impl CheckReport {
             more: self.more,
             qr: self.qr.as_ref(),
             items: &all,
+            notes: &self.notes,
         }
         .json();
         if whole.len() <= MAX_REPORT_BYTES {
@@ -538,6 +553,7 @@ impl CheckReport {
                 more: self.more.saturating_add(items.len() - subset.len()),
                 qr: self.qr.as_ref(),
                 items: &subset,
+                notes: &self.notes,
             }
             .json()
         };

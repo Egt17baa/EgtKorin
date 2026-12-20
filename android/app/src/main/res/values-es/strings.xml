@@ -86,6 +86,8 @@
     <string name="state_failed">No se pudo leer el estado de la protección.</string>
     <string name="module_status_not_ready">Aún no disponible</string>
     <string name="module_status_lists_not_current">Listas no al día</string>
+    <!-- Plan 5c Task FP-7 (ModuleStatus.NoList): the card's status instead of «Activo» when the installed manifest names no list for it; counsel's text (lane L, L.2). -->
+    <string name="module_status_no_list">Sin lista disponible</string>
     <string name="module_malware_sites">Webs de malware</string>
     <string name="open_settings">Ajustes</string>
     <string name="open_log">Registro de bloqueos</string>
@@ -703,6 +705,6 @@
     <string name="check_qr_unavailable">Ahora no se puede leer el QR. Inténtalo en un momento.</string>
     <string name="check_qr_busy">No se ha podido leer el QR ahora porque EgtKorin está analizando un archivo. Inténtalo en un momento.</string>
     <string name="check_qr_photo_tips">Para que se lea mejor: usa una captura de pantalla si puedes; si es una foto, que el código salga entero, recto, enfocado y con buena luz, sin reflejos.</string>
-    <!-- Plan 5c Task 22 (amendment 66, §94.1): the line under every result heading with the note no_list:malware, as counsel read it (Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
+    <!-- Plan 5c Tasks FP-7 and 22 (amendment 66, §94.1; one key for both, never a second copy): the shield's line on Home whenever the installed manifest names no list for a category, and the line under every checker result heading with the note no_list:malware; %1$s is the card's name (module_malware_sites). As counsel read it (lane L, L.2; Annex A.11 of docs/legal/dictamenes/2026-12-20-textos-del-comprobador.md). -->
     <string name="shield_detail_no_list">Sin lista disponible: %1$s</string>
 </resources>

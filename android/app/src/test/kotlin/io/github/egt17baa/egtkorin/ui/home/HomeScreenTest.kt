@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.home
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,9 +26,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.filter.DefaultNetwork
+import io.github.egt17baa.egtkorin.filter.EngineConfig
+import io.github.egt17baa.egtkorin.filter.FilterInputs
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.Route
@@ -43,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es")
@@ -89,6 +97,98 @@ class HomeScreenTest {
     fun `shield_protected_only_when_dangerous_categories_on - Estas protegido`() {
         show(state())
         rule.onNodeWithText("Protección activa").assertExists()
+    }
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    private fun str(
+        id: Int,
+        vararg args: Any,
+    ): String = context.getString(id, *args)
+
+    /** The filter's state for a generation with [kinds], as the runner publishes it (EngineConfig, FP-7). */
+    private fun filterFor(
+        kinds: Set<String>?,
+        named: Set<String>? = kinds,
+        withheld: Set<String> = emptySet(),
+    ): FilterState.Active {
+        val lists =
+            kinds?.let { k ->
+                ActiveLists(1, k.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }, named, withheld)
+            }
+        val inputs = FilterInputs(Settings(categories = all), emptyList(), lists, DefaultNetwork(), emptyList())
+        return FilterState.Active(EngineConfig.missing(inputs), EngineConfig.noList(inputs))
+    }
+
+    private val withoutMalware = setOf("ads", "trackers", "phishing", "hashes")
+
+    /** The line, formatted from the resources (§94.1: the test never repeats the literal). */
+    private fun noListLine(): String = str(R.string.shield_detail_no_list, str(R.string.module_malware_sites))
+
+    /**
+     * FP-7 (Q4 «Decirlo y seguir»): the installed manifest does not name `malware`, the filter is on, the lists are
+     * current. Home says «Protección activa» and the line «Sin lista disponible: Webs de malware»; the malware sites
+     * card says «Sin lista disponible», never «Activo».
+     */
+    @Test
+    fun category_without_a_list_is_not_shown_as_protecting() {
+        show(state(filterFor(withoutMalware)))
+        rule.onNodeWithText(str(R.string.shield_protected)).assertExists()
+        rule.onNodeWithText(noListLine()).assertExists()
+        val malwareCard = str(R.string.module_malware_sites)
+        val noList = str(R.string.module_description, malwareCard, str(R.string.module_status_no_list))
+        rule.onNode(hasContentDescription(noList)).assertExists()
+        val active = str(R.string.module_description, malwareCard, str(R.string.module_status_active))
+        rule.onNode(hasContentDescription(active)).assertDoesNotExist()
+    }
+
+    /** FP-7: with every list and the app scanner complete, «Protección activa» never comes without the line. */
+    @Test
+    fun protected_with_absent_malware_always_carries_the_line() {
+        show(state(filterFor(withoutMalware)))
+        rule.onNodeWithText(str(R.string.shield_detail_protected)).assertExists()
+        rule.onAllNodesWithText(noListLine()).assertCountEquals(1)
+    }
+
+    private fun assertPartialWithoutTheLine(filter: FilterState.Active) {
+        show(state(filter))
+        rule.onNodeWithText(str(R.string.shield_partial)).assertExists()
+        rule.onNodeWithText(noListLine()).assertDoesNotExist()
+        rule.onNodeWithText(str(R.string.shield_protected)).assertDoesNotExist()
+    }
+
+    /** FP-7: a named list the engine refused uses the fault texts, never the line. */
+    @Test
+    fun kind_named_but_unreadable_is_a_fault_not_scope() {
+        assertPartialWithoutTheLine(filterFor(withoutMalware, named = withoutMalware + "malware"))
+    }
+
+    /** FP-7: a kind the channel withheld (here with the copy the phone kept) uses the fault texts, never the line. */
+    @Test
+    fun withheld_kind_is_a_fault_not_scope() {
+        assertPartialWithoutTheLine(filterFor(withoutMalware + "malware", withoutMalware, setOf("malware")))
+    }
+
+    /** FP-7: with no generation installed, «se están preparando» as before, never the line. */
+    @Test
+    fun no_lists_yet_still_says_preparing() {
+        show(state(filterFor(null)))
+        val names = listOf(R.string.category_phishing, R.string.category_malware).joinToString(", ") { str(it) }
+        rule.onNodeWithText(str(R.string.shield_detail_not_ready, names)).assertExists()
+        rule.onNodeWithText(noListLine()).assertDoesNotExist()
+    }
+
+    /** §94.4: the shield's detail shows the phishing list's scope, on a protected and on a partial shield. */
+    @Test
+    fun shield_detail_shows_phishing_scope() {
+        show(state(FilterState.Active(setOf(FilterCategory.PHISHING)), categories = all - FilterCategory.PHISHING))
+        rule.onNodeWithText(str(R.string.lists_phishing_scope)).assertExists()
+    }
+
+    @Test
+    fun shield_detail_shows_phishing_scope_when_protected() {
+        show(state())
+        rule.onNodeWithText(str(R.string.lists_phishing_scope)).assertExists()
     }
 
     @Test
@@ -501,7 +601,8 @@ class HomeScreenTest {
             .onNode(
                 hasContentDescription(
                     "Estado de la protección: Protección activa. El filtro bloquea las webs que figuran en las " +
-                        "listas de phishing y malware de EgtKorin. Ninguna protección lo detecta todo. Motor 0.1.0",
+                        "listas de phishing y malware de EgtKorin. Ninguna protección lo detecta todo. " +
+                        str(R.string.lists_phishing_scope) + " Motor 0.1.0",
                 ),
             ).assertExists()
     }

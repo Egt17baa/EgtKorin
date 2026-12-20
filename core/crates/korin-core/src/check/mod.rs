@@ -53,7 +53,8 @@ pub use extract::{Extracted, ItemSource, RawItem, extract, item_spans};
 pub use fold::fold_for_match;
 pub use limits::CheckLimits;
 pub use lists::{
-    CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,
+    CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, NOTE_NO_LIST_MALWARE, NOTES,
+    reserved_never_block,
 };
 pub use message::{AskClass, MessageAnalyzer, MessageContext, message_analyzers, message_context};
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};

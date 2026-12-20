@@ -154,6 +154,7 @@ private fun moduleStatus(status: ModuleStatus): Int =
         ModuleStatus.NotActive -> R.string.module_status_not_active
         ModuleStatus.NotReady -> R.string.module_status_not_ready
         ModuleStatus.ListsNotCurrent -> R.string.module_status_lists_not_current
+        ModuleStatus.NoList -> R.string.module_status_no_list
     }
 
 private fun moduleName(kind: ModuleKind): Int =

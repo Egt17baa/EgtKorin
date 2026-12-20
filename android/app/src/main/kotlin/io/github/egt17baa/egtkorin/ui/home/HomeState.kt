@@ -56,6 +56,13 @@ enum class ModuleStatus {
      * clock (reviews S-I5 and S-m7): never «Activo», and not «Aún no disponible» either.
      */
     ListsNotCurrent,
+
+    /**
+     * FP-7 (Q4 «Decirlo y seguir»): switched on, but the installed signed manifest names no list for it
+     * ([FilterState.Active.noList], only malware sites): «Sin lista disponible», never «Activo», and never «Aún no
+     * disponible» either (nothing is being prepared).
+     */
+    NoList,
 }
 
 data class ModuleCard(
@@ -114,9 +121,13 @@ sealed interface Shield {
 
     /**
      * Filtering with phishing and malware on and no private DNS bypass (spec Plan 4 §4, §6.5), and the app scanner on
-     * with its first scan done ([AppsModuleState.protects]).
+     * with its first scan done ([AppsModuleState.protects]). [noList] (FP-7, Q4 «Decirlo y seguir»): the categories the
+     * installed manifest names no list for ([FilterState.Active.noList]); they do not block «Protección activa», and
+     * the shield then always carries the line «Sin lista disponible: …» for each.
      */
-    data object Protected : Shield
+    data class Protected(
+        val noList: Set<FilterCategory> = emptySet(),
+    ) : Shield
 
     /**
      * Something on the phone matches the known-malware list: [apps] installed apps (counted only with the app scanner
@@ -133,7 +144,8 @@ sealed interface Shield {
     /**
      * Filtering, but phishing or malware is switched off ([disabled]) or has no list yet ([notReady]), or the app
      * scanner does not back the claim yet ([apps]), or the file module, switched on, does not yet ([filesGap]), or the
-     * lists are old or of an unknown date ([lists]).
+     * lists are old or of an unknown date ([lists]). [noList] as in [Protected]: said on the shield, never a reason
+     * for the partial shield.
      */
     data class Partial(
         val disabled: Set<FilterCategory>,
@@ -141,6 +153,7 @@ sealed interface Shield {
         val apps: AppsGap? = null,
         val filesGap: FilesGap? = null,
         val lists: ListsGap? = null,
+        val noList: Set<FilterCategory> = emptySet(),
     ) : Shield
 
     /** Strict private DNS: Android sends DNS elsewhere and the filter sees nothing. */
@@ -258,10 +271,13 @@ data class HomeState(
             is FilterState.Paused -> Shield.Paused(f.untilMs)
             FilterState.Fallback -> Shield.Fallback
             is FilterState.Error -> Shield.Error(f.reason == ENGINE_UNAVAILABLE_REASON)
-            is FilterState.Active -> activeShield(f.missing)
+            is FilterState.Active -> activeShield(f.missing, f.noList)
         }
 
-    private fun activeShield(missing: Set<FilterCategory>): Shield {
+    private fun activeShield(
+        missing: Set<FilterCategory>,
+        noList: Set<FilterCategory>,
+    ): Shield {
         val dangerous = missing intersect DANGEROUS
         val gap = appsGap()
         val filesGap = files.gap
@@ -272,12 +288,12 @@ data class HomeState(
             }
 
             dangerous.isEmpty() && gap == null && filesGap == null && lists == null -> {
-                Shield.Protected
+                Shield.Protected(noList)
             }
 
             else -> {
                 val off = dangerous - settings.categories
-                Shield.Partial(off, dangerous intersect settings.categories, gap, filesGap, lists)
+                Shield.Partial(off, dangerous intersect settings.categories, gap, filesGap, lists, noList)
             }
         }
     }
@@ -330,6 +346,7 @@ data class HomeState(
                     when {
                         failed || active == null || !enabled || privateDnsBypass -> ModuleStatus.NotActive
                         category in active.missing -> ModuleStatus.NotReady
+                        category in active.noList -> ModuleStatus.NoList
                         category in DANGEROUS && !listsCurrent -> ModuleStatus.ListsNotCurrent
                         else -> ModuleStatus.Active
                     }

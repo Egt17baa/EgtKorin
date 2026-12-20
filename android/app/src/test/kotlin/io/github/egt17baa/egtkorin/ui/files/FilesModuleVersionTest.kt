@@ -89,7 +89,7 @@ class FilesModuleVersionTest {
             assertEquals(setOf(1), seen.last().positiveVersions)
             assertNull(seen.last().gap)
             assertTrue(seen.last().protects)
-            assertEquals(Shield.Protected, homeShield(seen.last()))
+            assertEquals(Shield.Protected(), homeShield(seen.last()))
         }
 
     @Test
@@ -102,7 +102,7 @@ class FilesModuleVersionTest {
                 runCurrent()
                 assertFalse(old.toString(), seen.last().protects)
                 assertEquals(old.toString(), FilesGap.ANALYZER_UPDATED, seen.last().gap)
-                assertTrue(homeShield(seen.last()) != Shield.Protected)
+                assertFalse(homeShield(seen.last()) is Shield.Protected)
             }
             assertEquals(R.string.files_gap_analyzer_updated, filesGapText(FilesGap.ANALYZER_UPDATED))
         }

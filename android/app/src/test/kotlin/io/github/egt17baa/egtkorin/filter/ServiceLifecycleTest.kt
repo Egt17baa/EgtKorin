@@ -160,6 +160,8 @@ class ServiceLifecycleTest {
                     stage: File,
                     generatedAtUnix: Long,
                     verifiedWithKeys: String,
+                    named: Set<String>?,
+                    withheld: Set<String>,
                 ): Unit = error("not used")
 
                 override fun installedGeneratedAtUnix(): Long? = null
@@ -179,6 +181,8 @@ class ServiceLifecycleTest {
                     generatedAtUnix: Long,
                     lists: List<String>,
                     verifiedWithKeys: String,
+                    named: Set<String>?,
+                    withheld: Set<String>,
                 ): Unit = error("not used")
             }
 

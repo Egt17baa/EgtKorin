@@ -104,7 +104,7 @@ class HomeViewModelTest {
             settings.value = Settings(filterEnabled = true)
             controls.state.value = FilterState.Active(emptySet())
             testScheduler.advanceUntilIdle()
-            assertEquals(Shield.Protected, vm.state.value.shield)
+            assertEquals(Shield.Protected(), vm.state.value.shield)
             assertTrue(vm.state.value.settings.filterEnabled)
 
             controls.privateDnsBypass.value = true
@@ -243,7 +243,7 @@ class HomeViewModelTest {
 
             // Spec 5b §6 M11: the filter state is known, so the shield shows it, with the note; the claim rests on
             // the filter's own `missing`, never on the default settings, and the module cards claim nothing.
-            assertEquals(Shield.Protected, vm.state.value.shield)
+            assertEquals(Shield.Protected(), vm.state.value.shield)
             assertTrue(vm.state.value.settingsUnreadable)
             assertTrue(
                 vm.state.value.modules
@@ -260,7 +260,7 @@ class HomeViewModelTest {
 
             assertFalse(vm.state.value.failed)
             assertFalse(vm.state.value.settingsUnreadable)
-            assertEquals(Shield.Protected, vm.state.value.shield)
+            assertEquals(Shield.Protected(), vm.state.value.shield)
             vm.close()
         }
 

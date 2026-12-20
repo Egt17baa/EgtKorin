@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // One small lookup per text the shield shows.
+
 package io.github.egt17baa.egtkorin.ui.home
 
 import androidx.compose.runtime.Composable
@@ -23,7 +25,7 @@ internal fun shieldTitle(shield: Shield): Int =
         Shield.Unknown -> R.string.shield_unknown
         Shield.Off -> R.string.shield_off
         Shield.Starting -> R.string.shield_starting
-        Shield.Protected -> R.string.shield_protected
+        is Shield.Protected -> R.string.shield_protected
         is Shield.Threat -> threatTitle(shield)
         is Shield.Partial -> R.string.shield_partial
         Shield.PrivateDns -> R.string.shield_private_dns
@@ -33,13 +35,21 @@ internal fun shieldTitle(shield: Shield): Int =
         is Shield.Error -> R.string.filter_error
     }
 
-/** The reasons under the title: why the phone is (not) protected and what to do. */
+/**
+ * The reasons under the title: why the phone is (not) protected and what to do. On a filtering shield ([Shield.Protected]
+ * or [Shield.Partial]) it always adds, after them, the line «Sin lista disponible: …» for each category the installed
+ * manifest names no list for (FP-7, Q4) and the scope of the phishing list ([R.string.lists_phishing_scope], §94.4).
+ */
 @Composable
 internal fun shieldDetails(state: HomeState): List<String> {
     val main =
         when (val shield = state.shield) {
+            is Shield.Protected -> {
+                listOf(stringResource(R.string.shield_detail_protected)) + scopeDetails(shield.noList)
+            }
+
             is Shield.Partial -> {
-                partialDetails(shield, state.files)
+                partialDetails(shield, state.files) + scopeDetails(shield.noList)
             }
 
             is Shield.Threat -> {
@@ -75,11 +85,24 @@ private fun simpleDetail(shield: Shield): Int =
         Shield.Unknown -> R.string.state_failed
         Shield.Off -> R.string.shield_detail_off
         Shield.Starting -> R.string.shield_detail_starting
-        Shield.Protected -> R.string.shield_detail_protected
         Shield.PrivateDns -> R.string.shield_detail_private_dns
         Shield.Retrying -> R.string.shield_detail_retrying
         else -> R.string.shield_detail_retry // Fallback; the other shields have their own details
     }
+
+/**
+ * What the installed lists cover, said on every filtering shield: «Sin lista disponible: Webs de malware» for each
+ * category in [noList] (FP-7; the card's own name as the argument, §94.1), then the phishing list's scope (§94.4).
+ */
+@Composable
+private fun scopeDetails(noList: Set<FilterCategory>): List<String> =
+    FilterCategory.entries
+        .filter { it in noList }
+        .map {
+            // The card's name of the category: only malware sites can be one (FP-7).
+            val name = if (it == FilterCategory.MALWARE) R.string.module_malware_sites else categoryText(it)
+            stringResource(R.string.shield_detail_no_list, stringResource(name))
+        } + stringResource(R.string.lists_phishing_scope)
 
 /** What matches: apps, files or both (each counted only with its module on). */
 private fun threatTitle(shield: Shield.Threat): Int =

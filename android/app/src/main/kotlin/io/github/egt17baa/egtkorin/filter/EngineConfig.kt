@@ -69,6 +69,7 @@ data class AllowEntry(
 }
 
 /** Builds the `configJson` of `nativeFilterStart`/`nativeFilterUpdate` (docs/formats.md, "Filtro DNS"). */
+@Suppress("TooManyFunctions") // One function per part of the configuration and of what the shield says about it.
 object EngineConfig {
     /** The engine's limit for `allow`. */
     const val MAX_ALLOW = 10_000
@@ -108,11 +109,40 @@ object EngineConfig {
         return servers.ifEmpty { QUAD9 }
     }
 
-    /** Categories without effect: switched off, or with no list installed. */
-    fun missing(inputs: FilterInputs): Set<FilterCategory> =
-        inputs.lists?.files.orEmpty().let { files ->
-            FilterCategory.entries.filter { it !in inputs.settings.categories || files[kindOf(it)] == null }.toSet()
-        }
+    /**
+     * Categories without effect, or whose effect is not backed by this publication: switched off, with no list
+     * installed (or loaded: [FilterRunner] leaves a list the engine refused out of [ActiveLists.files]), or withheld by
+     * the channel (FP-7: a fault, even while the copy the phone had goes on filtering). A category in [noList] is not
+     * missing for lack of a list: the installed manifest does not name it, which is said on screen, never a fault.
+     */
+    fun missing(inputs: FilterInputs): Set<FilterCategory> {
+        val lists = inputs.lists
+        val files = lists?.files.orEmpty()
+        val withheld = lists?.withheld.orEmpty()
+        val scope = noList(inputs)
+        return FilterCategory.entries
+            .filter {
+                val kind = kindOf(it)
+                it !in inputs.settings.categories || kind in withheld || (files[kind] == null && it !in scope)
+            }.toSet()
+    }
+
+    /**
+     * FP-7 (amendment 66, decisions-7 §70.3, the owner's Q4 «Decirlo y seguir»): the categories outside what the
+     * installed generation checks. Only [FilterCategory.MALWARE], and only when a generation is installed, its signed
+     * manifest is known not to name `malware` ([ActiveLists.named], never [ActiveLists.files]: a named list the engine
+     * refused must stay a fault) and the channel is known not to have withheld it. Anything not known is not scope. A
+     * missing `phishing` is always a gap.
+     */
+    fun noList(inputs: FilterInputs): Set<FilterCategory> {
+        val lists = inputs.lists
+        val kind = kindOf(FilterCategory.MALWARE)
+        val named = lists?.named
+        val withheld = lists?.withheld
+        val absent =
+            named != null && withheld != null && kind !in named && kind !in withheld && lists.files[kind] == null
+        return if (absent) setOf(FilterCategory.MALWARE) else emptySet()
+    }
 
     /**
      * The `allow` array: never-block first ([AllowEntry.neverBlock]), then the user's exceptions ([AllowEntry.user],

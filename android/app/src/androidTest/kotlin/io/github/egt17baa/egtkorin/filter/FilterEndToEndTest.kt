@@ -246,16 +246,17 @@ class FilterEndToEndTest {
     }
 
     /**
-     * Control of [expectedMissing], with no filter start: the five kinds leave nothing missing, no `malware` leaves
-     * MALWARE missing, no `phishing`, `ads` or `trackers` fails the guard (each kind it protects).
+     * Control of [expectedNoList] (Task 0d-bis, kept by FP-7), with no filter start: the five kinds leave no category
+     * without a list, no `malware` leaves MALWARE without one, no `phishing`, `ads` or `trackers` fails the guard (each
+     * kind it protects).
      */
     @Test
     fun expected_missing_follows_the_kinds_the_manifest_names() {
         val five = setOf("ads", "trackers", "phishing", "malware", "hashes")
-        assertEquals(emptySet<FilterCategory>(), expectedMissing(five))
-        assertEquals(setOf(FilterCategory.MALWARE), expectedMissing(five - "malware"))
+        assertEquals(emptySet<FilterCategory>(), expectedNoList(five))
+        assertEquals(setOf(FilterCategory.MALWARE), expectedNoList(five - "malware"))
         for (kind in listOf("phishing", "ads", "trackers")) {
-            assertThrows("no $kind list", AssertionError::class.java) { expectedMissing(five - kind) }
+            assertThrows("no $kind list", AssertionError::class.java) { expectedNoList(five - kind) }
         }
     }
 
@@ -303,28 +304,29 @@ class FilterEndToEndTest {
      * the previous default network (seen on API 37: a real address while the VPN network was listed), so a warm-up
      * name is resolved until ping gets the sinkhole and the filter has stored the name's event.
      *
-     * The wait is for `missing` to equal what the manifest leaves out ([expectedMissing]), read from the installed
-     * signed manifest on every poll (the periodic update may install a newer generation during the run), never from
-     * the filter's own state. FP-7 rewrites this wait on its own state; this replaces none of FP-7's seven tests.
+     * The wait is on FP-7's state: nothing `missing`, and `noList` equal to what the manifest leaves out
+     * ([expectedNoList]: since FP-7 a kind the manifest does not name is outside the generation's scope, not missing),
+     * read from the installed signed manifest on every poll (the periodic update may install a newer generation during
+     * the run), never from the filter's own state. It replaces none of FP-7's own tests.
      */
     private fun startFilter() {
         // Fail fast: the guard on the bundled manifest fails before any wait. Not a floor (anti-rollback is on
         // `generated_at`, a newer generation may name fewer kinds): the installed manifest is guarded on every poll.
-        val bundled = expectedMissing(bundledKinds())
+        val bundled = expectedNoList(bundledKinds())
         filterStartMs = System.currentTimeMillis()
         graph.filter.start()
         var expected: Set<FilterCategory>? = null
         E2e.waitUntil(
-            "filter active, missing exactly the categories the signed manifest names no list for",
+            "filter active, nothing missing, no list exactly for the categories the signed manifest names none for",
             START_TIMEOUT_MS,
             diagnose = {
-                val wanted = expected?.let { "expected missing=$it" } ?: NO_GENERATION
-                "$wanted (bundled manifest: expected missing=$bundled)\n${diagnostics()}"
+                val wanted = expected?.let { "expected missing=[] noList=$it" } ?: NO_GENERATION
+                "$wanted (bundled manifest: expected noList=$bundled)\n${diagnostics()}"
             },
         ) {
-            expected = installedKinds()?.let(::expectedMissing)
+            expected = installedKinds()?.let(::expectedNoList)
             val state = graph.filterStatus.state.value
-            state is FilterState.Active && state.missing == expected
+            state is FilterState.Active && state.missing.isEmpty() && state.noList == expected
         }
         var out = ""
         E2e.waitUntil("the shell's queries reach the filter", EVENTS_TIMEOUT_MS, pollMs = 500, diagnose = {
@@ -456,12 +458,12 @@ class FilterEndToEndTest {
         val TOLERATED_MISSING = setOf(FilterCategory.MALWARE)
 
         /**
-         * The categories the filter reports missing when the signed manifest names the kinds [named] and every
-         * category is switched on (the default): those whose kind ([EngineConfig.kindOf], the product's mapping) is
-         * not named. Fails unless that is within [TOLERATED_MISSING]: an unnamed `ads`, `trackers` or `phishing`
-         * list is never waited for.
+         * The categories the filter reports in `noList` (FP-7) when the signed manifest names the kinds [named],
+         * withholds none and every category is switched on (the default): those whose kind ([EngineConfig.kindOf], the
+         * product's mapping) is not named. Fails unless that is within [TOLERATED_MISSING]: an unnamed `ads`,
+         * `trackers` or `phishing` list is never waited for.
          */
-        fun expectedMissing(named: Set<String>): Set<FilterCategory> {
+        fun expectedNoList(named: Set<String>): Set<FilterCategory> {
             val missing = FilterCategory.entries.filter { EngineConfig.kindOf(it) !in named }.toSet()
             if (!TOLERATED_MISSING.containsAll(missing)) {
                 fail("the signed manifest names no list for ${missing - TOLERATED_MISSING} (kinds named: $named)")

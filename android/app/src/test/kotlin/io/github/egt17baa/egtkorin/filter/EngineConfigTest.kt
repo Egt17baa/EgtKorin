@@ -103,6 +103,74 @@ class EngineConfigTest {
     }
 
     @Test
+    fun caution_kinds_named_or_withheld_never_reach_the_engine_config() {
+        // R2-m3 (FP-7): a «Precaución» kind the signed manifest names, withholds or leaves out changes nothing the
+        // filter receives: not the JSON, not the missing set, not the categories without a list.
+        val filterKinds = setOf("ads", "trackers", "phishing", "malware", "hashes")
+        val files = filterKinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }
+        val base = inputs(lists = ActiveLists(1_796_000_000L, files, filterKinds, emptySet()))
+        val variants =
+            listOf(
+                ActiveLists(1_796_000_000L, files, filterKinds + CAUTION_KINDS, emptySet()),
+                ActiveLists(1_796_000_000L, files, filterKinds, CAUTION_KINDS.toSet()),
+                ActiveLists(
+                    1_796_000_000L,
+                    files + CAUTION_KINDS.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") },
+                    filterKinds + CAUTION_KINDS,
+                    emptySet(),
+                ),
+            )
+        for (lists in variants) {
+            val with = inputs(lists = lists)
+            val json = EngineConfig.json(with, now)
+            assertEquals(EngineConfig.json(base, now), json)
+            for (kind in CAUTION_KINDS) assertFalse(kind, json.contains(kind))
+            assertEquals(EngineConfig.missing(base), EngineConfig.missing(with))
+            assertEquals(EngineConfig.noList(base), EngineConfig.noList(with))
+        }
+    }
+
+    @Test
+    fun malware_the_manifest_does_not_name_is_no_list_never_missing() {
+        val kinds = setOf("ads", "trackers", "phishing", "hashes")
+        val files = kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }
+        val absent = inputs(lists = ActiveLists(1_796_000_000L, files, kinds, emptySet()))
+
+        assertEquals(setOf(FilterCategory.MALWARE), EngineConfig.noList(absent))
+        assertFalse(FilterCategory.MALWARE in EngineConfig.missing(absent))
+        // The engine gets no malware list: nothing is claimed for it.
+        assertFalse(EngineConfig.json(absent, now).contains("malware-"))
+    }
+
+    @Test
+    fun malware_named_unreadable_withheld_or_unknown_is_missing_never_no_list() {
+        val kinds = setOf("ads", "trackers", "phishing", "hashes")
+        val files = kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }
+        val named = ActiveLists(1_796_000_000L, files, kinds + "malware", emptySet())
+        val withheld = ActiveLists(1_796_000_000L, files, kinds, setOf("malware"))
+        val unknown = ActiveLists(1_796_000_000L, files, null, null)
+        for (lists in listOf(named, withheld, unknown)) {
+            val i = inputs(lists = lists)
+            assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(i))
+            assertTrue(FilterCategory.MALWARE in EngineConfig.missing(i))
+        }
+        // A withheld kind whose kept copy is installed is still missing (decisions-7 §70.3: a fault, never scope).
+        val kept = files + ("malware" to File("/data/lists/gen-0/malware-0123456789abcdef.kfl"))
+        val keptCopy = inputs(lists = ActiveLists(1_796_000_000L, kept, kinds, setOf("malware")))
+        assertTrue(FilterCategory.MALWARE in EngineConfig.missing(keptCopy))
+        assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(inputs(lists = null)))
+    }
+
+    @Test
+    fun phishing_the_manifest_does_not_name_is_always_missing() {
+        val kinds = setOf("ads", "trackers", "malware", "hashes")
+        val files = kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }
+        val i = inputs(lists = ActiveLists(1_796_000_000L, files, kinds, emptySet()))
+        assertTrue(FilterCategory.PHISHING in EngineConfig.missing(i))
+        assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(i))
+    }
+
+    @Test
     fun `missing_categories - switched off or without a list`() {
         val settings = Settings(filterEnabled = true, categories = setOf(FilterCategory.ADS, FilterCategory.MALWARE))
 

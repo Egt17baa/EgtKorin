@@ -195,6 +195,10 @@ pub struct ManifestInfo {
     /// Entries of a kind this version does not know: valid and signed, but never a list (the
     /// app neither downloads nor installs them).
     pub ignored: usize,
+    /// The kinds the channel withheld in this publication (plan 5c Tasks FP-3 and FP-7): a fault
+    /// for the app, never «this generation does not carry that kind». Never also in `lists`;
+    /// always written, empty when none.
+    pub withheld: Vec<ListKind>,
 }
 
 /// One list of the manifest, with exactly the per-list fields the manifest
@@ -381,6 +385,7 @@ pub fn verify_manifest(
         generated_at_unix,
         lists,
         ignored: m.ignored,
+        withheld: m.withheld,
     })
 }
 
@@ -2046,8 +2051,13 @@ mod checks {
         registry().live.get(&id).cloned().ok_or_else(unknown)
     }
 
+    /// Entries of `absent_by_manifest` at most: one per list kind is far more than enough.
+    pub(crate) const MAX_ABSENT_ENTRIES: usize = 16;
+
     /// `configJson` of `nativeCheckOpen` (`docs/formats.md`, «Comprobador»). Every field is
-    /// required, the nullable ones too; unknown fields are an error.
+    /// required, the nullable ones too, except `absent_by_manifest` (plan 5c Task FP-7), which the
+    /// app writes only when `malware` is outside the installed generation's scope; unknown fields
+    /// are an error.
     #[derive(Deserialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     struct CheckConfigJson {
@@ -2060,6 +2070,11 @@ mod checks {
         allow: Capped<GrantedJson>,
         #[serde(deserialize_with = "de_never_block")]
         never_block: Capped<String>,
+        /// The kinds the installed signed manifest does not name (plan 5c Task FP-7). Only
+        /// `"malware"` with a `null` path means anything: [`ListInput::AbsentByManifest`]. Any
+        /// other value leaves its kind as it is (`null` is `list_missing:<slot>`).
+        #[serde(default, deserialize_with = "de_absent")]
+        absent_by_manifest: Option<Capped<String>>,
     }
 
     /// The list paths: absolute, or `null` for a list the app does not have.
@@ -2095,6 +2110,10 @@ mod checks {
 
     fn de_never_block<'de, D: Deserializer<'de>>(d: D) -> Result<Capped<String>, D::Error> {
         capped_vec::<D, String, MAX_ALLOW_ENTRIES>(d)
+    }
+
+    fn de_absent<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Capped<String>>, D::Error> {
+        capped_vec::<D, String, MAX_ABSENT_ENTRIES>(d).map(Some)
     }
 
     fn content(detail: &str) -> ApiError {
@@ -2151,7 +2170,9 @@ mod checks {
     /// Opens a check context: parses `config_json` (`docs/formats.md`, «Comprobador») and loads
     /// its lists. Returns its id (> 0). A list that is `null` is not given; one that cannot be
     /// read or does not validate is unreadable. Neither fails the open: each check then reports
-    /// it (`list_missing:<slot>`, `list_unreadable:<slot>`) and is never complete.
+    /// it (`list_missing:<slot>`, `list_unreadable:<slot>`) and is never complete. `malware`
+    /// `null` with `"absent_by_manifest": ["malware"]` is outside the generation's scope: no
+    /// issue, and every report carries the note `no_list:malware` (plan 5c Task FP-7).
     ///
     /// # Errors
     ///
@@ -2159,8 +2180,9 @@ mod checks {
     /// (`limit`, checked again when the context is registered); `invalid check config: ...`
     /// (`content`: the serde text, cut at 200 characters, for JSON that does not match; `list
     /// path too long`; `list path must be absolute`; `never_block entry is not a normalised
-    /// name`); `invalid check config: allow has more than 10000 entries` and `... never_block
-    /// has more than 10000 entries` (`limit`); `check ids exhausted` (`limit`).
+    /// name`); `invalid check config: allow has more than 10000 entries`, `... never_block
+    /// has more than 10000 entries` and `... absent_by_manifest has more than 16 entries`
+    /// (`limit`); `check ids exhausted` (`limit`).
     pub fn check_open(config_json: &str) -> Result<i64, ApiError> {
         if config_json.len() > MAX_CONFIG_BYTES {
             return Err(ApiError::limit("configJson larger than 1 MiB"));
@@ -2180,6 +2202,15 @@ mod checks {
             return Err(ApiError::limit(format!(
                 "{CONTEXT}: never_block has more than {MAX_ALLOW_ENTRIES} entries"
             )));
+        };
+        let absent = match raw.absent_by_manifest {
+            None => Vec::new(),
+            Some(Capped::Within(kinds)) => kinds,
+            Some(Capped::Over) => {
+                return Err(ApiError::limit(format!(
+                    "{CONTEXT}: absent_by_manifest has more than {MAX_ABSENT_ENTRIES} entries"
+                )));
+            }
         };
         // N1: the names `EngineConfig.parseNeverBlock` gives, already normalised; anything else
         // (a raw line of the file, a comment, upper case) is a mistake of the app.
@@ -2207,9 +2238,15 @@ mod checks {
         let shorteners = read(&paths.shorteners, MAX_LIST_BYTES);
         let hosting = read(&paths.hosting, MAX_LIST_BYTES);
         let psl = read(&paths.psl, MAX_KPS1_BYTES as u64);
+        // FP-7: `malware` is outside the generation's scope only when its path is `null` and the
+        // app says so; a path given (readable or not) is never absent.
+        let malware_input = match malware.as_ref() {
+            None if absent.iter().any(|k| k == "malware") => ListInput::AbsentByManifest,
+            other => slot(other),
+        };
         let lists = CheckLists::load(CheckListsInput {
             phishing: slot(phishing.as_ref()),
-            malware: slot(malware.as_ref()),
+            malware: malware_input,
             shorteners: slot(shorteners.as_ref()),
             hosting: slot(hosting.as_ref()),
             psl: slot(psl.as_ref()),
@@ -2394,6 +2431,80 @@ mod check_tests {
                 .contains(&json!("list_missing:malware"))
         );
         check_close(id).expect("close");
+    }
+
+    /// Plan 5c Task FP-7: `malware` `null` with `"absent_by_manifest": ["malware"]` is outside the
+    /// generation's scope: no `list_missing:malware`, and every report carries the note. Without
+    /// the key, or with another kind in it, nothing changes.
+    #[test]
+    fn absent_malware_over_the_api_is_a_note_never_an_issue() {
+        let _g = serial();
+        let fx = Fixture::new("absent");
+        let mut cfg = fx.config();
+        cfg["absent_by_manifest"] = json!(["malware"]);
+        let id = open(&cfg);
+        let r = report(&check_text(id, "mira https://login.phish.test/x", 3000).expect("check"));
+        assert_eq!(r["level"], "danger");
+        assert_eq!(r["notes"], json!(["no_list:malware"]));
+        let issues = r["items"][0]["issues"].as_array().expect("issues");
+        assert!(!issues.contains(&json!("list_missing:malware")), "{r}");
+        check_close(id).expect("close");
+
+        // Another kind named absent leaves it missing; the note is only for malware.
+        cfg["absent_by_manifest"] = json!(["phishing", "malware", "future"]);
+        cfg["lists"]["phishing"] = Value::Null;
+        let id = open(&cfg);
+        let r = report(&check_text(id, "https://login.phish.test/x", 3000).expect("check"));
+        assert_eq!(r["notes"], json!(["no_list:malware"]));
+        let issues = r["items"][0]["issues"].as_array().expect("issues");
+        assert!(issues.contains(&json!("list_missing:phishing")), "{r}");
+        assert_ne!(r["level"], "nomatch");
+        check_close(id).expect("close");
+
+        // No key: as before.
+        let id = open(&fx.config());
+        let r = report(&check_text(id, "https://login.phish.test/x", 3000).expect("check"));
+        assert_eq!(r["notes"], json!([]));
+        check_close(id).expect("close");
+    }
+
+    /// Plan 5c Task FP-7: a malware path that is given but cannot be read is a fault even when the
+    /// app also says «absent»: `list_unreadable:malware`, never the note.
+    #[test]
+    fn named_but_unreadable_malware_is_never_the_note() {
+        let _g = serial();
+        let fx = Fixture::new("unreadable");
+        let mut cfg = fx.config();
+        cfg["lists"]["malware"] = json!(fx.path("missing-malware.kfl"));
+        cfg["absent_by_manifest"] = json!(["malware"]);
+        let id = open(&cfg);
+        let r = report(&check_text(id, "https://ok.test/", 3000).expect("check"));
+        assert_eq!(r["notes"], json!([]));
+        assert_eq!(r["complete"], false);
+        let issues = r["items"][0]["issues"].as_array().expect("issues");
+        assert!(issues.contains(&json!("list_unreadable:malware")), "{r}");
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn absent_by_manifest_over_16_is_limit() {
+        let _g = serial();
+        let fx = Fixture::new("absent-limit");
+        let mut cfg = fx.config();
+        cfg["absent_by_manifest"] = vec!["malware"; checks::MAX_ABSENT_ENTRIES].into();
+        check_close(open(&cfg)).expect("close");
+        cfg["absent_by_manifest"] = vec!["malware"; checks::MAX_ABSENT_ENTRIES + 1].into();
+        let e = check_open(&cfg.to_string()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert!(
+            e.message
+                .starts_with("invalid check config: absent_by_manifest has more than 16 entries")
+        );
+        cfg["absent_by_manifest"] = json!("malware");
+        assert_eq!(
+            check_open(&cfg.to_string()).unwrap_err().kind,
+            ErrorKind::Content
+        );
     }
 
     #[test]

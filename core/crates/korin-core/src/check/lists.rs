@@ -24,6 +24,16 @@
 //! (for `phishing` and `malware`, the danger context simply has no such list, and only `missing`
 //! says so). A caller must report every missing slot; it can never mistake a list that failed to
 //! load for a list in which nothing matched.
+//!
+//! **Absent by the manifest is not missing** (plan 5c Task FP-7, amendment 66, decisions-7 §70.3,
+//! the owner's Q4 «Decirlo y seguir»). Only `malware` may be [`ListInput::AbsentByManifest`]: the
+//! installed signed manifest does not name it and the channel did not withhold it, so it is outside
+//! what this generation checks. It is recorded as [`MissingWhy::AbsentByManifest`], gives no issue
+//! and makes every report carry the note `no_list:malware` ([`CheckLists::notes`]). Any other slot
+//! given as absent is [`MissingWhy::NotGiven`], a missing list as before: `phishing` absent is a
+//! gap, and so are the «Precaución» lists and the data. A malware list that was named but cannot be
+//! read, or that the channel withheld, never reaches here as absent: the app sends it as a path
+//! (unreadable) or as missing.
 
 use std::collections::HashSet;
 
@@ -43,6 +53,12 @@ const ALL_CATEGORIES: [Category; 4] = [
     Category::Trackers,
     Category::Ads,
 ];
+
+/// The note of a report whose `malware` list is absent by the manifest (plan 5c Task FP-7).
+pub const NOTE_NO_LIST_MALWARE: &str = "no_list:malware";
+
+/// Every note a report may carry (`docs/formats.md`, «Notas del informe»).
+pub const NOTES: [&str; 1] = [NOTE_NO_LIST_MALWARE];
 
 /// One list or data file of the checker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -90,6 +106,9 @@ pub enum MissingWhy {
     NotGiven,
     /// The caller gave it, but it could not be read or does not validate.
     Unreadable,
+    /// `malware` only: the installed signed manifest does not name it (plan 5c Task FP-7). Not an
+    /// issue: a note ([`CheckLists::notes`]).
+    AbsentByManifest,
 }
 
 /// What the caller has for one slot.
@@ -105,6 +124,10 @@ pub enum ListInput<'a> {
     /// `psl`; UTF-8 text for `brands` (`marcas.json`) and `params`. Bytes that do not validate are
     /// [`MissingWhy::Unreadable`].
     Bytes(&'a [u8]),
+    /// The installed signed manifest does not name this kind and the channel did not withhold it
+    /// (plan 5c Task FP-7): [`MissingWhy::AbsentByManifest`] for `malware`, and
+    /// [`MissingWhy::NotGiven`] for every other slot.
+    AbsentByManifest,
 }
 
 /// Everything [`CheckLists::load`] reads.
@@ -153,6 +176,11 @@ fn load_slot<T>(
         ListInput::NotGiven => Err(MissingWhy::NotGiven),
         ListInput::Unreadable => Err(MissingWhy::Unreadable),
         ListInput::Bytes(b) => parse(b).ok_or(MissingWhy::Unreadable),
+        // Only `malware` may be outside the generation's scope (§70.3.1).
+        ListInput::AbsentByManifest if slot == ListSlot::Malware => {
+            Err(MissingWhy::AbsentByManifest)
+        }
+        ListInput::AbsentByManifest => Err(MissingWhy::NotGiven),
     };
     loaded.map_err(|why| missing.push((slot, why))).ok()
 }
@@ -329,6 +357,19 @@ impl CheckLists {
     #[must_use]
     pub fn missing(&self) -> &[(ListSlot, MissingWhy)] {
         &self.missing
+    }
+
+    /// The notes every report of this context carries, in this order: `no_list:malware` when
+    /// `malware` is [`MissingWhy::AbsentByManifest`] (plan 5c Task FP-7). A note never lowers or
+    /// raises a level; it says what the check did not look at.
+    #[must_use]
+    pub fn notes(&self) -> Vec<&'static str> {
+        let absent = self.missing_why(ListSlot::Malware) == Some(MissingWhy::AbsentByManifest);
+        if absent {
+            vec![NOTE_NO_LIST_MALWARE]
+        } else {
+            Vec::new()
+        }
     }
 
     /// Why `slot` has no list; `None` if it has one.

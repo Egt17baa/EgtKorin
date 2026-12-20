@@ -297,12 +297,14 @@ impl IssueCode {
             .collect()
     }
 
-    /// The issue for a list that is missing for `why`.
+    /// The issue for a list that is missing for `why`; `None` for a list absent by the manifest
+    /// (plan 5c Task FP-7): that is a note of the report, never an issue.
     #[must_use]
-    pub fn missing(slot: ListSlot, why: MissingWhy) -> IssueCode {
+    pub fn missing(slot: ListSlot, why: MissingWhy) -> Option<IssueCode> {
         match why {
-            MissingWhy::NotGiven => IssueCode::ListMissing(slot),
-            MissingWhy::Unreadable => IssueCode::ListUnreadable(slot),
+            MissingWhy::NotGiven => Some(IssueCode::ListMissing(slot)),
+            MissingWhy::Unreadable => Some(IssueCode::ListUnreadable(slot)),
+            MissingWhy::AbsentByManifest => None,
         }
     }
 
@@ -364,11 +366,14 @@ impl Findings {
         }
     }
 
-    /// Appends the issue for `slot` if `lists` has no such list, and says whether it is missing.
+    /// Appends the issue for `slot` if `lists` has no such list, and says whether it has none. A
+    /// list absent by the manifest has none and appends nothing (its note is the report's).
     pub fn missing(&mut self, lists: &CheckLists, slot: ListSlot) -> bool {
         match lists.missing_why(slot) {
             Some(why) => {
-                self.issue(IssueCode::missing(slot, why));
+                if let Some(issue) = IssueCode::missing(slot, why) {
+                    self.issue(issue);
+                }
                 true
             }
             None => false,

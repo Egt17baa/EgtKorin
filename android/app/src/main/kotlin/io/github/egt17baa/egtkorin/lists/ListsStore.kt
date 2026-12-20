@@ -23,16 +23,22 @@ data class ActiveLists(
     val generatedAtUnix: Long,
     /**
      * Kind to its verified file: `ads`, `trackers`, `phishing`, `malware`, `hashes` and the [CAUTION_KINDS]
-     * `shorteners`, `hosting` and `psl`; only the kinds the signed manifest names (never one this version does not
-     * know: [ListFileNames.KINDS]).
+     * `shorteners`, `hosting` and `psl`; the kinds the signed manifest names (never one this version does not
+     * know: [ListFileNames.KINDS]), plus, for a kind the manifest [withheld], the copy the previous generation had
+     * (FP-7: «a device that already has one keeps the copy it downloaded»).
      */
     val files: Map<String, File>,
     /**
-     * The kinds the generation's signed manifest names (FP-7), or null while that is not recorded: unknown, and so
-     * never read as «absent by the manifest» (Invariant 1). Computed from the manifest, never from [files].
+     * The kinds the generation's signed manifest names (FP-7), or null while that is not known: unknown, and so
+     * never read as «absent by the manifest» (Invariant 1). Computed from the manifest, never from [files]: a list the
+     * engine refused leaves [files] for the filter, never [named]. [FileListsStore] always gives it: from the pointer,
+     * or [files]' kinds for a pointer written before FP-7.
      */
     val named: Set<String>? = null,
-    /** The kinds the channel withheld in that publication (FP-3, FP-7), or null while that is not recorded. */
+    /**
+     * The kinds the channel withheld in that publication (FP-3, FP-7): a fault, never scope; or null while that is not
+     * known. [FileListsStore] always gives it: from the pointer, or none for a pointer written before FP-7.
+     */
     val withheld: Set<String>? = null,
 )
 
@@ -70,11 +76,18 @@ interface ListsStore {
      *
      * [verifiedWithKeys] is [ListsKeys.fingerprint] of the key set that verified the manifest, kept in the
      * pointer so that a later key revocation can be noticed (CRY-007).
+     *
+     * [named] and [withheld] (FP-7) are the kinds the signed manifest names in its lists and in `withheld`, kept in
+     * the pointer for [ActiveLists]: [named] null means the kinds of the lists in [stage] (for callers that install
+     * a manifest without `withheld`). A list in [stage] must be of a kind in one of them: a kind in [withheld] only
+     * for the copy the previous generation had (FP-7). The two never share a kind.
      */
     fun commit(
         stage: File,
         generatedAtUnix: Long,
         verifiedWithKeys: String,
+        named: Set<String>? = null,
+        withheld: Set<String> = emptySet(),
     )
 
     /**
@@ -110,16 +123,20 @@ interface ListsStore {
 
     /**
      * Rewrites the pointer (temporary file, fsync, atomic rename) to name [generation], one of
-     * [generations], with its [generatedAtUnix], its list file names [lists] and [verifiedWithKeys].
+     * [generations], with its [generatedAtUnix], its list file names [lists], [verifiedWithKeys] and, as in [commit],
+     * the [named] and [withheld] kinds of its signed manifest.
      * Replaces whatever is in the pointer's place, an unreadable file or even a directory. Only for the
      * recovery of an unreadable pointer, after the generation verified ([recoverPointer]). Throws
      * [IOException].
      */
+    @Suppress("LongParameterList") // One argument per line of the pointer it writes.
     fun repoint(
         generation: File,
         generatedAtUnix: Long,
         lists: List<String>,
         verifiedWithKeys: String,
+        named: Set<String>? = null,
+        withheld: Set<String> = emptySet(),
     )
 }
 
@@ -176,7 +193,11 @@ class FileListsStore(
         val dir = File(root, pointer.generation)
         // decode() admits only list names with a kind, so orEmpty() never applies.
         val files = pointer.lists.associateBy({ ListFileNames.kindOf(it).orEmpty() }, { File(dir, it) })
-        return if (files.values.all { it.isFile }) ActiveLists(pointer.generatedAtUnix, files) else null
+        // A pointer written before FP-7 has no record: its manifest named exactly its lists and withheld none.
+        val named = pointer.named ?: files.keys
+        val withheld = pointer.withheld.orEmpty()
+        val present = files.values.all { it.isFile }
+        return if (present) ActiveLists(pointer.generatedAtUnix, files, named, withheld) else null
     }
 
     override fun installedGeneratedAtUnix(): Long? = pointerOrNull()?.generatedAtUnix
@@ -213,10 +234,13 @@ class FileListsStore(
         generatedAtUnix: Long,
         lists: List<String>,
         verifiedWithKeys: String,
+        named: Set<String>?,
+        withheld: Set<String>,
     ) {
         val ours = generation.parentFile?.canonicalFile == root.canonicalFile && Pointer.isGeneration(generation.name)
         if (!ours) fail("not a generation of this store")
-        val pointer = Pointer(generation.name, generatedAtUnix, lists.sorted(), verifiedWithKeys)
+        val scope = Scope.of(lists, named, withheld)
+        val pointer = Pointer(generation.name, generatedAtUnix, lists.sorted(), verifiedWithKeys, scope)
         val encoded = pointer.encode()
         if (Pointer.decode(encoded) != pointer || lists.any { !File(generation, it).isFile }) fail("invalid generation")
         val old = File(root, POINTER)
@@ -253,15 +277,46 @@ class FileListsStore(
         stage: File,
         generatedAtUnix: Long,
         verifiedWithKeys: String,
+        named: Set<String>?,
+        withheld: Set<String>,
     ) {
         val names = checkedStage(stage)
         val lists = names.filter { it != ListFileNames.MANIFEST && it != ListFileNames.SIGNATURE }
+        val scope = Scope.of(lists, named, withheld)
         names.forEach { syncFile(File(stage, it)) }
         val generation = File(root, GEN_PREFIX + token())
         move(stage, generation)
         syncDir(generation)
         syncDir(root)
-        writePointer(Pointer(generation.name, generatedAtUnix, lists, verifiedWithKeys))
+        writePointer(Pointer(generation.name, generatedAtUnix, lists, verifiedWithKeys, scope))
+    }
+
+    /**
+     * What the generation's signed manifest names and withholds (FP-7). Refused ([IOException]) unless every list is
+     * of a kind in one of them, they share no kind, and all are kinds this version knows.
+     */
+    private data class Scope(
+        val named: Set<String>,
+        val withheld: Set<String>,
+    ) {
+        companion object {
+            fun of(
+                lists: List<String>,
+                named: Set<String>?,
+                withheld: Set<String>,
+            ): Scope {
+                val kinds = lists.map { ListFileNames.kindOf(it) ?: fail("not a list file: $it") }.toSet()
+                val scope = Scope(named ?: (kinds - withheld), withheld)
+                if (!scope.valid(kinds)) fail("the lists do not match the manifest's kinds")
+                return scope
+            }
+        }
+
+        fun valid(kinds: Set<String>): Boolean =
+            named.all { it in ListFileNames.KINDS } &&
+                withheld.all { it in ListFileNames.KINDS } &&
+                (named intersect withheld).isEmpty() &&
+                kinds.all { it in named || it in withheld }
     }
 
     /** The names in [stage], which must be one of ours and hold exactly what [commit] documents. */
@@ -328,14 +383,29 @@ class FileListsStore(
         val lists: List<String>,
         /** [ListsKeys.fingerprint] of the key set that verified this generation; null in format 1. */
         val keys: String?,
+        /** What the signed manifest names and withholds (FP-7, format 3); null in formats 1 and 2. */
+        val scope: Scope? = null,
     ) {
+        val named: Set<String>? get() = scope?.named
+        val withheld: Set<String>? get() = scope?.withheld
+
         fun encode(): String =
             buildString {
-                append(if (keys == null) MAGIC_V1 else MAGIC).append('\n')
+                val magic =
+                    when {
+                        keys == null -> MAGIC_V1
+                        scope == null -> MAGIC_V2
+                        else -> MAGIC
+                    }
+                append(magic).append('\n')
                 append("generation=").append(generation).append('\n')
                 append("generated_at=").append(generatedAtUnix).append('\n')
                 lists.forEach { append("list=").append(it).append('\n') }
                 keys?.let { append("keys=").append(it).append('\n') }
+                scope?.let {
+                    append("named=").append(it.named.sorted().joinToString(",")).append('\n')
+                    append("withheld=").append(it.withheld.sorted().joinToString(",")).append('\n')
+                }
             }
 
         companion object {
@@ -345,7 +415,42 @@ class FileListsStore(
 
             private val KEY_SET = Regex("^[0-9a-f]{64}$")
 
-            private val NAMES = setOf("generation", "generated_at", "list", "keys")
+            private val NAMES = setOf("generation", "generated_at", "list", "keys", "named", "withheld")
+
+            /** A `named=` or `withheld=` value: known kinds, comma-separated, each once; empty is none. */
+            private fun kindSet(value: String?): Set<String>? {
+                val parts = value?.split(',')?.filter { it.isNotEmpty() } ?: return null
+                val ok = parts.all { it in ListFileNames.KINDS } && parts.toSet().size == parts.size
+                return if (ok && value == parts.joinToString(",")) parts.toSet() else null
+            }
+
+            /** The `named` and `withheld` lines, each exactly once and readable; null otherwise. */
+            private fun scopeOf(fields: List<Pair<String, String>>): Scope? {
+                val named = kindSet(fields.singleOrNull { it.first == "named" }?.second)
+                val withheld = kindSet(fields.singleOrNull { it.first == "withheld" }?.second)
+                return if (named != null && withheld != null) Scope(named, withheld) else null
+            }
+
+            /**
+             * Format 1 has no keys line, format 2 exactly one, format 3 (FP-7) also one `named` and one `withheld`
+             * line that agree with its [kinds] (an older reader sees a newer file as invalid).
+             */
+            private fun formatOk(
+                magic: String?,
+                fields: List<Pair<String, String>>,
+                kinds: Set<String>,
+            ): Boolean {
+                val keyLines = fields.filter { it.first == "keys" }
+                val keys = keyLines.singleOrNull()?.second
+                val keysOk = keys != null && KEY_SET.matches(keys)
+                val noScope = fields.none { it.first == "named" || it.first == "withheld" }
+                return when (magic) {
+                    MAGIC_V1 -> keyLines.isEmpty() && noScope
+                    MAGIC_V2 -> keysOk && noScope
+                    MAGIC -> keysOk && scopeOf(fields)?.valid(kinds) == true
+                    else -> false
+                }
+            }
 
             /** Strict: anything unexpected means "no valid pointer". */
             fun decode(text: String): Pointer? {
@@ -354,24 +459,17 @@ class FileListsStore(
                 val generation = fields.singleOrNull { it.first == "generation" }?.second
                 val generatedAt = fields.singleOrNull { it.first == "generated_at" }?.second?.toLongOrNull()
                 val lists = fields.filter { it.first == "list" }.map { it.second }
-                val keyLines = fields.filter { it.first == "keys" }
-                val keys = keyLines.singleOrNull()?.second
+                val keys = fields.singleOrNull { it.first == "keys" }?.second
                 val kinds = lists.map(ListFileNames::kindOf)
-                // Format 1 has no keys line, format 2 exactly one (a v1 reader sees a v2 file as invalid).
-                val keysOk =
-                    when (lines.firstOrNull()) {
-                        MAGIC_V1 -> keyLines.isEmpty()
-                        MAGIC -> keys != null && KEY_SET.matches(keys)
-                        else -> false
-                    }
+                val scope = scopeOf(fields)
                 val valid =
-                    keysOk &&
+                    formatOk(lines.firstOrNull(), fields, kinds.filterNotNull().toSet()) &&
                         fields.all { it.first in NAMES } &&
                         null !in kinds &&
                         kinds.toSet().size == kinds.size &&
                         GENERATION.matches(generation.orEmpty())
                 return if (valid && generation != null && generatedAt != null) {
-                    Pointer(generation, generatedAt, lists, keys)
+                    Pointer(generation, generatedAt, lists, keys, scope)
                 } else {
                     null
                 }
@@ -385,7 +483,8 @@ class FileListsStore(
         const val POINTER = "active"
         const val POINTER_TMP = "active.tmp"
         const val MAGIC_V1 = "egtkorin-lists 1"
-        const val MAGIC = "egtkorin-lists 2"
+        const val MAGIC_V2 = "egtkorin-lists 2"
+        const val MAGIC = "egtkorin-lists 3"
         const val TOKEN_BYTES = 8
         const val MAX_POINTER_BYTES = 4096
 

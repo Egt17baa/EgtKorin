@@ -70,6 +70,7 @@ impl Data {
         match self.absent.iter().find(|(s, _)| *s == slot) {
             Some((_, MissingWhy::NotGiven)) => ListInput::NotGiven,
             Some((_, MissingWhy::Unreadable)) => ListInput::Unreadable,
+            Some((_, MissingWhy::AbsentByManifest)) => ListInput::AbsentByManifest,
             None => ListInput::Bytes(bytes),
         }
     }
@@ -222,11 +223,16 @@ fn issue_codes_name_the_slot() {
     }
     assert_eq!(
         IssueCode::missing(ListSlot::Psl, MissingWhy::NotGiven),
-        IssueCode::ListMissing(ListSlot::Psl)
+        Some(IssueCode::ListMissing(ListSlot::Psl))
     );
     assert_eq!(
         IssueCode::missing(ListSlot::Psl, MissingWhy::Unreadable),
-        IssueCode::ListUnreadable(ListSlot::Psl)
+        Some(IssueCode::ListUnreadable(ListSlot::Psl))
+    );
+    // Plan 5c Task FP-7: absent by the manifest is a note of the report, never an issue.
+    assert_eq!(
+        IssueCode::missing(ListSlot::Malware, MissingWhy::AbsentByManifest),
+        None
     );
 }
 
@@ -1294,7 +1300,8 @@ fn each_missing_slot_prevents_no_match() {
                     .as_ref()
                     .is_some_and(|h| h.kind == HostKind::Domain);
                 if matches!(slot, ListSlot::Phishing | ListSlot::Malware) && domain {
-                    prop_assert!(f.issues.contains(&IssueCode::missing(*slot, *why)));
+                    let issue = IssueCode::missing(*slot, *why).expect("an issue");
+                    prop_assert!(f.issues.contains(&issue));
                 }
             }
             Ok(())

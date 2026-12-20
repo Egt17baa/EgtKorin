@@ -77,6 +77,7 @@ fn valid_manifest_is_summarised() {
                 }],
             }],
             ignored: 0,
+            withheld: Vec::new(),
         }
     );
 }
@@ -89,8 +90,27 @@ fn manifest_info_json_is_compact_and_mirrors_manifest() {
     assert_eq!(
         serde_json::to_string(&info).expect("json"),
         format!(
-            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0}}"#
+            r#"{{"generated_at_unix":1796342400,"lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[{{"name":"own","url":"https://example.invalid/","license":"Apache-2.0"}}]}}],"ignored":0,"withheld":[]}}"#
         )
+    );
+}
+
+/// Plan 5c Task FP-7 (amendment 66 change 1): a manifest with `withheld` verifies, and the summary
+/// names the withheld kinds apart from the lists, so the app can tell «withheld» (a fault) from
+/// «not named» (outside the generation's scope).
+#[test]
+fn manifest_info_names_withheld_kinds() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"ads","kind":"ads","file":"ads-0123456789abcdef.kfl","sha256":"{SHA_ABC}","size":3,"sources":[]}}],"withheld":["malware","phishing"]}}"#
+    )
+    .into_bytes();
+    let (public, sig) = signed(&m);
+    let info = verify_manifest(&[&public], &sig, &m).expect("valid");
+    assert_eq!(info.withheld, [ListKind::Malware, ListKind::Phishing]);
+    let json = serde_json::to_string(&info).expect("json");
+    assert!(
+        json.ends_with(r#","ignored":0,"withheld":["malware","phishing"]}"#),
+        "{json}"
     );
 }
 
@@ -121,7 +141,7 @@ fn manifest_info_has_known_kinds_and_counts_ignored() {
         [ListKind::Shorteners, ListKind::Hosting, ListKind::Psl]
     );
     let json = serde_json::to_string(&info).expect("json");
-    assert!(json.ends_with(r#","ignored":2}"#), "{json}");
+    assert!(json.ends_with(r#","ignored":2,"withheld":[]}"#), "{json}");
     assert!(
         json.contains(r#""kind":"psl","file":"psl-ba7816bf8f01cfea.kps""#),
         "{json}"

@@ -100,6 +100,8 @@ class BundledLists(
         signed: Signed,
         generatedAt: Long,
     ) {
+        // FP-7: read before stageDir(), which is where the generations but the active one are deleted.
+        val active = store.active()
         val stage = store.stageDir()
         var committed = false
         try {
@@ -115,7 +117,13 @@ class BundledLists(
             for (list in signed.info.lists) {
                 native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath)
             }
-            store.commit(stage, generatedAt, ListsKeys.fingerprint(publicKeys))
+            val withheld = signed.info.withheld
+            keepWithheldCopies(active, withheld, stage, native)
+            val named =
+                signed.info.lists
+                    .map { it.kind }
+                    .toSet()
+            store.commit(stage, generatedAt, ListsKeys.fingerprint(publicKeys), named, withheld)
             committed = true
         } finally {
             if (!committed) stage.deleteRecursively()
@@ -193,7 +201,22 @@ private object ManifestInfoJson {
             (root["lists"] as? List<*> ?: throw JsonException("lists"))
                 .filter { it.asObject("list").string("kind") in ListFileNames.KINDS }
                 .map(::parseList)
-        return SnapshotState.Verified(Instant.ofEpochSecond(unix), lists)
+        return SnapshotState.Verified(Instant.ofEpochSecond(unix), lists, parseWithheld(root["withheld"], lists))
+    }
+
+    /** FP-7: the known kinds the channel withheld; the engine already dropped any it does not know. */
+    private fun parseWithheld(
+        raw: Any?,
+        lists: List<ListInfo>,
+    ): Set<String> {
+        val withheld =
+            (raw as? List<*>)
+                .orEmpty()
+                .map { it as? String ?: throw JsonException("withheld") }
+                .filter { it in ListFileNames.KINDS }
+                .toSet()
+        if (lists.any { it.kind in withheld }) throw JsonException("a kind both listed and withheld")
+        return withheld
     }
 
     private fun parseList(raw: Any?): ListInfo {

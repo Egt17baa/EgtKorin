@@ -461,7 +461,12 @@ class FilterRunner(
         reloadBackoffMs = RELOAD_FIRST_RETRY_MS
         val until = inputs.settings.pausedUntilMs
         val paused = inputs.isPaused(clock())
-        val state = if (paused) FilterState.Paused(until) else FilterState.Active(EngineConfig.missing(inputs))
+        val state =
+            if (paused) {
+                FilterState.Paused(until)
+            } else {
+                FilterState.Active(EngineConfig.missing(inputs), EngineConfig.noList(inputs))
+            }
         publishWhenRouted(state, afterStart)
         val wantAlarm = if (paused && until != Settings.PAUSED_UNTIL_REENABLED) until else 0L
         if (wantAlarm != resumeAt) {

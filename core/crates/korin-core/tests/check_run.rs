@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use korin_core::check::{
     CheckLimits, CheckLists, CheckListsInput, CheckReport, CleanOutcome, IssueCode, ItemReport,
-    ItemSource, Level, ListInput, ListSlot, MAX_REPORT_BYTES, MissingWhy, QrKind, Severity, Signal,
-    SignalCode, check_qr, check_text,
+    ItemSource, Level, ListInput, ListSlot, MAX_REPORT_BYTES, MissingWhy, NOTES, QrKind, Severity,
+    Signal, SignalCode, check_qr, check_text,
 };
 use korin_core::dns::{AllowEntry, Category};
 use korin_core::filter::{DomainSet, MatchKind};
@@ -69,6 +69,7 @@ impl Data {
         match self.absent.iter().find(|(s, _)| *s == slot) {
             Some((_, MissingWhy::NotGiven)) => ListInput::NotGiven,
             Some((_, MissingWhy::Unreadable)) => ListInput::Unreadable,
+            Some((_, MissingWhy::AbsentByManifest)) => ListInput::AbsentByManifest,
             None => ListInput::Bytes(bytes),
         }
     }
@@ -191,7 +192,7 @@ fn missing_list_report_is_incomplete_never_nomatch() {
             let r = text(&lists, clean);
             assert!(!r.complete, "{slot:?} {why:?}: {r:#?}");
             assert_eq!(r.level, Level::Unchecked, "{slot:?} {why:?}");
-            let missing = IssueCode::missing(slot, why);
+            let missing = IssueCode::missing(slot, why).expect("an issue");
             assert!(
                 r.items.iter().any(|i| i.issues.contains(&missing)),
                 "{slot:?} {why:?}: {r:#?}"
@@ -213,6 +214,101 @@ fn missing_list_report_is_incomplete_never_nomatch() {
     );
     assert_eq!(r.level, Level::Unchecked);
     assert!(!r.complete);
+}
+
+/// Plan 5c Task FP-7 (amendment 66, §70.3.4): `malware` absent by the installed manifest is outside
+/// what the generation checks. A link with no signal, every other list loaded, is «Sin
+/// coincidencias», complete, with no issue and the note `no_list:malware`.
+#[test]
+fn malware_absent_by_manifest_allows_no_match_with_note() {
+    let lists = Data::default()
+        .without(ListSlot::Malware, MissingWhy::AbsentByManifest)
+        .load();
+    assert_eq!(
+        lists.missing_why(ListSlot::Malware),
+        Some(MissingWhy::AbsentByManifest)
+    );
+    let r = text(&lists, "Mira https://tienda.test/oferta");
+    assert_eq!(r.level, Level::NoMatch, "{r:#?}");
+    assert!(r.complete, "{r:#?}");
+    assert!(r.issues.is_empty() && r.items.iter().all(|i| i.issues.is_empty()));
+    assert_eq!(r.notes, ["no_list:malware"]);
+    let v = json(&r);
+    assert_eq!(v["notes"], serde_json::json!(["no_list:malware"]));
+    assert_eq!(v["level"], "nomatch");
+    assert_eq!(v["complete"], true);
+    // Every result carries it: «Peligro», «Precaución», nothing to check, a QR, a text too long.
+    let danger = text(&lists, "https://login.phish.test/");
+    assert_eq!(
+        (danger.level, danger.notes.as_slice()),
+        (Level::Danger, &["no_list:malware"][..])
+    );
+    let caution = text(&lists, "http://bit.ly/abc");
+    assert_eq!(caution.level, Level::Caution, "{caution:#?}");
+    assert_eq!(caution.notes, ["no_list:malware"]);
+    assert_eq!(text(&lists, "nada").notes, ["no_list:malware"]);
+    assert_eq!(
+        qr(&lists, "https://tienda.test/").notes,
+        ["no_list:malware"]
+    );
+    let long = text(&lists, &"a".repeat(CheckLimits::default().text_bytes + 1));
+    assert_eq!(long.notes, ["no_list:malware"]);
+    // A list that is there, or missing for any other reason, gives no note.
+    assert!(
+        text(&Data::default().load(), "https://tienda.test/")
+            .notes
+            .is_empty()
+    );
+    for why in [MissingWhy::NotGiven, MissingWhy::Unreadable] {
+        let lists = Data::default().without(ListSlot::Malware, why).load();
+        let r = text(&lists, "https://tienda.test/");
+        assert!(r.notes.is_empty(), "{why:?}");
+        assert_ne!(r.level, Level::NoMatch, "{why:?}");
+    }
+}
+
+/// Plan 5c Task FP-7 (§70.3.1): only `malware` may be absent by the manifest. `phishing` (and any
+/// «Precaución» list or data) given as absent is a missing list, as before: never «Sin
+/// coincidencias», and no note.
+#[test]
+fn phishing_absent_by_manifest_is_still_unchecked() {
+    for slot in [
+        ListSlot::Phishing,
+        ListSlot::Shorteners,
+        ListSlot::Hosting,
+        ListSlot::Psl,
+        ListSlot::Brands,
+    ] {
+        let lists = Data::default()
+            .without(slot, MissingWhy::AbsentByManifest)
+            .load();
+        assert_eq!(
+            lists.missing_why(slot),
+            Some(MissingWhy::NotGiven),
+            "{slot:?}"
+        );
+        let r = text(&lists, "Mira https://tienda.test/oferta");
+        assert_eq!(r.level, Level::Unchecked, "{slot:?}: {r:#?}");
+        assert!(!r.complete);
+        assert!(r.notes.is_empty(), "{slot:?}");
+        let missing = IssueCode::ListMissing(slot);
+        assert!(
+            r.items.iter().any(|i| i.issues.contains(&missing)),
+            "{slot:?}: {r:#?}"
+        );
+        let v = json(&r);
+        assert_ne!(v["level"], "nomatch");
+    }
+    let lists = Data::default()
+        .without(ListSlot::Phishing, MissingWhy::AbsentByManifest)
+        .load();
+    let r = text(&lists, "https://tienda.test/");
+    assert!(
+        r.items[0]
+            .issues
+            .contains(&IssueCode::ListMissing(ListSlot::Phishing))
+    );
+    assert_eq!(json(&r)["items"][0]["issues"][0], "list_missing:phishing");
 }
 
 #[test]
@@ -432,7 +528,7 @@ fn report_json_round_trips_schema() {
     assert_eq!(
         keys(&v),
         BTreeSet::from([
-            "version", "level", "complete", "issues", "more", "qr", "items"
+            "version", "level", "complete", "issues", "more", "qr", "items", "notes"
         ])
     );
     assert_eq!(v["version"], 1);
@@ -543,6 +639,7 @@ fn oversized_report_drops_last_items_and_says_so() {
         more: 0,
         qr: None,
         items: vec![it; 20],
+        notes: vec!["no_list:malware"],
     };
     let s = report.to_json();
     assert!(s.len() <= MAX_REPORT_BYTES, "{} bytes", s.len());
@@ -553,6 +650,8 @@ fn oversized_report_drops_last_items_and_says_so() {
     assert_eq!(v["complete"], false);
     assert_eq!(v["level"], "caution");
     assert_eq!(v["issues"], serde_json::json!(["report_too_large"]));
+    // A cut report keeps its notes (plan 5c Task FP-7).
+    assert_eq!(v["notes"], serde_json::json!(["no_list:malware"]));
     // A small report is written whole.
     let small = CheckReport {
         items: Vec::new(),
@@ -715,6 +814,9 @@ fn codes_match_formats_md() {
     }
     for source in ItemSource::ALL {
         add("source", source.code());
+    }
+    for note in NOTES {
+        add("notes[]", note);
     }
     let missing: Vec<_> = engine.difference(&table).collect();
     let extra: Vec<_> = table.difference(&engine).collect();

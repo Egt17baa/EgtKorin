@@ -128,8 +128,17 @@ class FileListsStoreTest {
         val bad =
             listOf(
                 "",
-                good.replace("egtkorin-lists 2", "egtkorin-lists 3"),
-                good.replace("egtkorin-lists 2", "egtkorin-lists 1"), // a v1 pointer has no keys line
+                good.replace("egtkorin-lists 3", "egtkorin-lists 4"),
+                good.replace("egtkorin-lists 3", "egtkorin-lists 1"), // a v1 pointer has no keys line
+                good.replace("egtkorin-lists 3", "egtkorin-lists 2"), // nor a v2 one a scope (FP-7)
+                good.replace(Regex("named=.*\n"), ""), // a v3 pointer has both scope lines
+                good.replace(Regex("withheld=.*\n"), ""),
+                good + "named=ads\n",
+                good.replace("named=ads", "named=ads,later"),
+                good.replace("named=ads", "named=ads,ads"),
+                good.replace("named=ads", "named=ads,"),
+                good.replace("named=ads", "named=").replace("withheld=", "withheld=malware"), // ads in neither
+                good.replace("withheld=", "withheld=ads"), // ads in both
                 good.replace(KEYS, "not-hex"),
                 good + "keys=$OTHER_KEYS\n",
                 good.replace("generated_at=100", "generated_at=x"),
@@ -148,6 +157,67 @@ class FileListsStoreTest {
         }
         pointer.writeText(good)
         assertEquals(100L, store.installedGeneratedAtUnix())
+    }
+
+    /** FP-7: a pointer written before FP-7 (format 2, or 1) says nothing of the scope: its lists are what it named. */
+    @Test
+    fun old_pointer_without_named_reads_files_keys() {
+        store.commit(staged(ads, hashes), 100, KEYS)
+        val pointer = File(root, "active")
+        val v3 = pointer.readText()
+        val v2 = toPointerV2(v3)
+        for (old in listOf(v2, toPointerV1(v3))) {
+            pointer.writeText(old)
+            val active = checkNotNull(store.active())
+            assertEquals(setOf("ads", "hashes"), active.files.keys)
+            assertEquals(active.files.keys, active.named)
+            assertEquals(emptySet<String>(), active.withheld)
+        }
+        // A mark of the key set keeps format 2 as it is: the scope is only written by a commit or a repoint.
+        pointer.writeText(v2)
+        store.markVerified(OTHER_KEYS)
+        assertTrue(pointer.readText().startsWith("egtkorin-lists 2\n"))
+    }
+
+    /**
+     * FP-7: the pointer keeps what the signed manifest names and withholds, apart from the files: a withheld kind may
+     * have the copy the previous generation had, an unnamed one has none, and [ActiveLists] gives both as recorded.
+     */
+    @Test
+    fun pointer_records_named_and_withheld() {
+        val malware = testList("malware", "kept")
+        store.commit(staged(ads, malware), 100, KEYS, named = setOf("ads", "phishing"), withheld = setOf("malware"))
+        val active = checkNotNull(store.active())
+        assertEquals(setOf("ads", "malware"), active.files.keys)
+        assertEquals(setOf("ads", "phishing"), active.named)
+        assertEquals(setOf("malware"), active.withheld)
+        assertEquals(active, FileListsStore(root).active())
+        val text = File(root, "active").readText()
+        assertTrue(text, text.contains("named=ads,phishing\n") && text.contains("withheld=malware\n"))
+        // Without a scope from the caller, the stage's kinds are what is named.
+        store.commit(staged(ads), 200, KEYS)
+        assertEquals(setOf("ads"), checkNotNull(store.active()).named)
+        assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
+    }
+
+    /** FP-7: a list of a kind the manifest neither names nor withholds, or a kind in both, is never committed. */
+    @Test
+    fun commit_refuses_a_scope_that_does_not_match_the_lists() {
+        store.commit(staged(ads), 100, KEYS)
+        val cases =
+            listOf(
+                setOf("hashes") to emptySet(),
+                setOf("ads") to setOf("ads"),
+                setOf("ads", "later") to emptySet<String>(),
+            )
+        for ((named, withheld) in cases) {
+            val stage = staged(ads)
+            assertThrows("$named $withheld", IOException::class.java) {
+                store.commit(stage, 200, KEYS, named, withheld)
+            }
+        }
+        assertEquals(100L, store.installedGeneratedAtUnix())
+        assertEquals(setOf("ads"), checkNotNull(store.active()).files.keys)
     }
 
     @Test
@@ -196,7 +266,7 @@ class FileListsStoreTest {
         store.commit(staged(ads), 100, KEYS)
         assertEquals(KEYS, store.verifiedWithKeys())
         assertEquals(KEYS, FileListsStore(root).verifiedWithKeys())
-        assertTrue(File(root, "active").readText().startsWith("egtkorin-lists 2\n"))
+        assertTrue(File(root, "active").readText().startsWith("egtkorin-lists 3\n"))
     }
 
     @Test
@@ -204,7 +274,7 @@ class FileListsStoreTest {
         store.commit(staged(ads), 100, KEYS)
         val pointer = File(root, "active")
         pointer.writeText(
-            pointer.readText().replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\n"), ""),
+            toPointerV1(pointer.readText()),
         )
         val before = checkNotNull(store.active())
         assertEquals(100L, store.installedGeneratedAtUnix())
@@ -267,3 +337,14 @@ class FileListsStoreTest {
         assertNull(store.active())
     }
 }
+
+/** The same pointer in format 2 (before FP-7): no scope lines. */
+private fun toPointerV2(v3: String): String =
+    v3
+        .replace("egtkorin-lists 3", "egtkorin-lists 2")
+        .replace(Regex("named=.*\n"), "")
+        .replace(Regex("withheld=.*\n"), "")
+
+/** The same pointer in format 1: no keys line either. */
+internal fun toPointerV1(v3: String): String =
+    toPointerV2(v3).replace("egtkorin-lists 2", "egtkorin-lists 1").replace(Regex("keys=.*\n"), "")
