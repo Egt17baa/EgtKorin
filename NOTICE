@@ -106,7 +106,7 @@ These are used only to build and test; they are not part of any shipped artifact
 
 Data (block lists distributed by the signed list channel)
 ---------------------------------------------------------
-- ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists
+- ShadowWhisperer BlockLists: Ads, Tracking, Scam (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists
 - Anudeep's Blacklist, adservers.txt (MIT) - Copyright (c) 2018 Anudeep ND - https://github.com/anudeepND/blacklist
 - Perflyst PiHoleBlocklist: android-tracking.txt, SessionReplay.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist
 - Scam Blocklist (durablenapkin), hosts.txt (MIT) - Copyright (c) 2019 durablenapkin - https://github.com/durablenapkin/scamblocklist

@@ -329,7 +329,7 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 17)
+        self.assertEqual(len(sources), 16)
         by_id = {s.id: s for s in sources}
         eset = by_id["eset-malware-ioc"]
         self.assertEqual((eset.archive, eset.members), ("zip", "*/samples.sha256"))

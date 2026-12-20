@@ -125,18 +125,6 @@
       "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-scam"
     },
     {
-      "id": "shadowwhisperer-malware",
-      "kind": "malware",
-      "format": "domains",
-      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "ShadowWhisperer BlockLists (Malware)",
-      "license": "Unlicense",
-      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-malware"
-    },
-    {
       "id": "nocoin",
       "kind": "malware",
       "format": "hosts",

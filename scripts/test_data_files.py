@@ -24,7 +24,6 @@ APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
-    "shadowwhisperer-malware",
     # Plan 4 (dictamen docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md)
     "durablenapkin-scam", "infinitytec-scams", "shadowwhisperer-scam", "talos-iocs", "nocoin",
     "adguard-cname-trackers",
@@ -315,7 +314,7 @@ class SourcesJson(unittest.TestCase):
             "https://github.com/hoshsadiq/adblock-nocoin-list", "Copyright (c) 2017 Hosh",
             "https://github.com/AdguardTeam/cname-trackers", "Copyright 2021 Adguard Software Ltd",
             "https://github.com/Cisco-Talos/IOCs", "CC0-1.0",
-            "ShadowWhisperer BlockLists: Ads, Tracking, Malware, Scam",
+            "ShadowWhisperer BlockLists: Ads, Tracking, Scam",
         ):
             self.assertIn(needle, notice)
         # Every NOTICE line quoted in a legal card is the real NOTICE line.
