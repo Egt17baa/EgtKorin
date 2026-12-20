@@ -255,9 +255,16 @@ impl PublicSuffixes {
     /// one more label, by the algorithm of publicsuffix.org (the prevailing rule is an exception
     /// if one matches, else the matching rule with the most labels, else the default rule `*`).
     ///
-    /// `None` if `host_ascii` is itself a public suffix, and also if it is not a name
-    /// [`parse_host`] produces for a domain (uppercase, a trailing dot, an empty or overlong
-    /// label, a character outside `[a-z0-9-_.]`, a last label that is a number, an address).
+    /// Callers pass [`Host::ascii`](crate::check::Host::ascii) of a host whose kind is
+    /// [`HostKind::Domain`]: an IP address must be told apart before, by its [`HostKind`].
+    ///
+    /// `None` if `host_ascii` is itself a public suffix, and also if it is outside the alphabet
+    /// or the shape of a domain as [`parse_host`] writes it: empty or over 253 bytes, an empty or
+    /// overlong label (so a leading or trailing dot), a byte outside `[a-z0-9-_.]` (so uppercase
+    /// and non-ASCII), or a last label that is a number (`127.0.0.1`, `a.0x1f`). It does not
+    /// check UTS-46: an `xn--` label that is not valid punycode is taken as it is. So `None` does
+    /// not say which of these it is: «is a suffix», «not a domain name» and «an address» look
+    /// the same.
     #[must_use]
     pub fn registrable<'a>(&self, host_ascii: &'a str) -> Option<&'a str> {
         let p = self.prevailing(host_ascii)?;
@@ -270,7 +277,8 @@ impl PublicSuffixes {
 
     /// `name` is a public suffix by a rule of the list (not only by the default rule `*`): `uk`
     /// and `co.uk` are; `example.co.uk` is not, nor is a name only a wildcard's exception covers.
-    /// `false` for a name [`parse_host`] would not produce for a domain.
+    /// `false` for a name outside the alphabet or the shape [`registrable`](Self::registrable)
+    /// accepts.
     #[must_use]
     pub fn is_known_suffix(&self, name: &str) -> bool {
         self.prevailing(name)
@@ -361,7 +369,8 @@ fn is_number(label: &[u8]) -> bool {
 /// Reads the rules of the ICANN and PRIVATE sections, both required, and drops every comment and
 /// empty line. As the PSL format says, a rule is read up to its first whitespace. Each rule goes
 /// through [`parse_host`] (Unicode becomes punycode, uppercase becomes lowercase); one that does not
-/// give a domain, or that carries `%` or a trailing dot, is [`PslError::BadRule`] with its line. A
+/// give a domain, or that carries `%` or ends in a dot (`.`, or the full stop U+3002, U+FF0E or
+/// U+FF61 that UTS-46 maps to `.`), is [`PslError::BadRule`] with its line. A
 /// rule outside both sections, or a section marker out of place, is also a bad line. Repeated rules
 /// (the same name in Unicode and in punycode) become one. The result is checked by loading it with
 /// [`PublicSuffixes::from_kps1`].
@@ -378,7 +387,8 @@ pub fn kps1_from_psl_dat(text: &str) -> Result<Vec<u8>, PslError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut section = Section::Outside;
     let (mut icann_done, mut private_done) = (false, false);
-    let mut rules: Vec<String> = Vec::new();
+    // Each rule with the line of the PSL text it came from.
+    let mut rules: Vec<(String, usize)> = Vec::new();
     for (index, raw) in text.split('\n').enumerate() {
         let line = index + 1;
         let bad = PslError::BadRule { line };
@@ -412,7 +422,7 @@ pub fn kps1_from_psl_dat(text: &str) -> Result<Vec<u8>, PslError> {
             return Err(bad);
         }
         let token = trimmed.split_whitespace().next().ok_or(bad)?;
-        rules.push(normalize_rule(token).ok_or(bad)?);
+        rules.push((normalize_rule(token).ok_or(bad)?, line));
         if rules.len() > MAX_PSL_RULES.saturating_mul(4) {
             // Far more than any list after merging repeats: stop before using more memory.
             return Err(PslError::TooManyRules);
@@ -421,29 +431,49 @@ pub fn kps1_from_psl_dat(text: &str) -> Result<Vec<u8>, PslError> {
     if !icann_done || !private_done || section != Section::Outside || rules.is_empty() {
         return Err(PslError::BadMagic);
     }
+    // Sorted by rule, then by line: of repeated rules the first in the text is kept.
     rules.sort_unstable();
-    rules.dedup();
+    rules.dedup_by(|later, first| later.0 == first.0);
     if rules.len() > MAX_PSL_RULES {
         return Err(PslError::TooManyRules);
     }
-    let size = MAGIC.len() + rules.iter().map(|r| r.len() + 1).sum::<usize>();
+    let size = MAGIC.len() + rules.iter().map(|(r, _)| r.len() + 1).sum::<usize>();
     if size > MAX_KPS1_BYTES {
         return Err(PslError::TooLarge);
     }
     let mut out = Vec::with_capacity(size);
     out.extend_from_slice(MAGIC);
-    for rule in &rules {
+    for (rule, _) in &rules {
         out.extend_from_slice(rule.as_bytes());
         out.push(b'\n');
     }
-    PublicSuffixes::from_kps1(&out)?;
+    let origins: Vec<usize> = rules.iter().map(|&(_, line)| line).collect();
+    PublicSuffixes::from_kps1(&out).map_err(|err| dat_error(err, &origins))?;
     Ok(out)
 }
+
+/// An error of the self-check (loading the KPS1 just built) as an error about the PSL text: a bad
+/// KPS1 line `n` is rule `n - 2` of `origins`, the PSL line each rule came from. A KPS1 line that
+/// names no rule cannot happen; it would mean the KPS1 is not one, so it is `BadMagic`.
+fn dat_error(err: PslError, origins: &[usize]) -> PslError {
+    match err {
+        PslError::BadRule { line } => line
+            .checked_sub(2)
+            .and_then(|rule| origins.get(rule))
+            .map_or(PslError::BadMagic, |&line| PslError::BadRule { line }),
+        other => other,
+    }
+}
+
+/// The characters UTS-46 reads as a label separator: `.` and the full stops it maps to `.`.
+const FULL_STOPS: [char; 4] = ['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'];
 
 /// One PSL rule in KPS1 form, or `None` if it does not normalize.
 fn normalize_rule(token: &str) -> Option<String> {
     let (kind, name) = split_rule(token);
-    if name.is_empty() || name.contains('%') || name.ends_with('.') {
+    // UTS-46 maps the full stops U+3002, U+FF0E and U+FF61 to `.`, as it does in any host: inside
+    // a rule they separate labels; at its end they are a final dot, which `parse_host` would drop.
+    if name.is_empty() || name.contains('%') || name.ends_with(FULL_STOPS) {
         return None;
     }
     let host = parse_host(name).ok()?;
@@ -456,4 +486,38 @@ fn normalize_rule(token: &str) -> Option<String> {
         Kind::Exception => "!",
     };
     Some(format!("{prefix}{}", host.ascii))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_check_reports_the_line_of_the_psl_text() {
+        // KPS1 line 2 is the first rule, whose rule came from line 9 of the PSL text.
+        let origins = [9, 4, 12];
+        assert_eq!(
+            dat_error(PslError::BadRule { line: 2 }, &origins),
+            PslError::BadRule { line: 9 }
+        );
+        assert_eq!(
+            dat_error(PslError::BadRule { line: 4 }, &origins),
+            PslError::BadRule { line: 12 }
+        );
+        // A KPS1 line that names no rule (the header, past the end) cannot come from a rule.
+        for line in [0, 1, 5] {
+            assert_eq!(
+                dat_error(PslError::BadRule { line }, &origins),
+                PslError::BadMagic
+            );
+        }
+        for err in [
+            PslError::BadMagic,
+            PslError::NotSorted,
+            PslError::TooLarge,
+            PslError::TooManyRules,
+        ] {
+            assert_eq!(dat_error(err, &origins), err);
+        }
+    }
 }

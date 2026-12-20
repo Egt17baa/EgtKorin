@@ -168,13 +168,22 @@ izquierda: una regla casa si sus etiquetas coinciden con las últimas del host (
 etiqueta cualquiera). Si casa una excepción, prevalece (la de más etiquetas) y su sufijo público es la
 excepción sin su etiqueta izquierda; si no, prevalece la regla que casa con más etiquetas; si no casa
 ninguna, la regla por defecto `*` (una etiqueta). El dominio registrable es el sufijo público más una
-etiqueta, devuelto como trozo del propio host. Es `None` si el host es él mismo un sufijo público, y
-también si no es un dominio tal como lo escribe `check::parse_host` (mayúsculas, punto final, etiqueta
-vacía, una dirección…). `is_known_suffix(nombre)` es cierto solo si `nombre` entero es un sufijo
-público por una regla de la lista, no solo por la regla por defecto.
+etiqueta, devuelto como trozo del propio host. Quien llama pasa `Host::ascii` de un host de tipo
+`HostKind::Domain`; una dirección IP se distingue antes, por su `HostKind`. Es `None` si el host es él
+mismo un sufijo público, y también si se sale del alfabeto o de la forma de un dominio tal como lo
+escribe `check::parse_host`: vacío o de más de 253 bytes, una etiqueta vacía o de más de 63 bytes (así
+que un punto al principio o al final), un byte fuera de `[a-z0-9-_.]` (así que mayúsculas y no ASCII), o
+una última etiqueta que es un número (`127.0.0.1`, `a.0x1f`). No comprueba UTS-46: una etiqueta `xn--`
+que no es punycode válido se toma tal cual. Por eso `None` no dice cuál de estos casos es: «es un
+sufijo», «no es un nombre de dominio» y «es una dirección» se ven igual. `is_known_suffix(nombre)` es
+cierto solo si `nombre` entero es un sufijo público por una regla de la lista, no solo por la regla por
+defecto.
 
 Con la lista real (unas 10 600 reglas, 150 KB en KPS1) cargar cuesta unos 1,6 ms en un portátil x86-64;
-cada búsqueda son a lo sumo 3 búsquedas binarias por etiqueta, sin reservar memoria.
+cada búsqueda son a lo sumo 3 búsquedas binarias por etiqueta, sin reservar memoria. Con un KPS1 hostil
+del peor caso (50 000 reglas con dos etiquetas `xn--` cada una, unos 1,45 MB, que pasan todas por
+UTS-46) cargar cuesta unos 58 ms en el mismo portátil, y quizá 5 veces más en un móvil lento. Se carga
+una vez y tras verificar su firma, pero no debe cargarse en un camino en el que la latencia importe.
 
 ### Conversión desde `public_suffix_list.dat`
 
@@ -187,8 +196,10 @@ cada búsqueda son a lo sumo 3 búsquedas binarias por etiqueta, sin reservar me
 - quita los comentarios (`//`) y las líneas vacías: llevan nombres y correos de personas y no entran en
   la app (C0.4);
 - lee cada regla hasta el primer espacio, como dice el formato de la PSL, y la pasa por
-  `check::parse_host` (Unicode a punycode, mayúsculas a minúsculas); una regla que no da un dominio, o
-  que lleva `%` o punto final, rechaza el texto entero con `BadRule { line }`;
+  `check::parse_host` (Unicode a punycode, mayúsculas a minúsculas); como en cualquier host, los
+  puntos U+3002, U+FF0E y U+FF61 separan etiquetas igual que `.`; una regla que no da un dominio, o
+  que lleva `%` o termina en punto (`.` o uno de esos tres), rechaza el texto entero con
+  `BadRule { line }`;
 - ordena por bytes, junta las repetidas (la misma regla en Unicode y en punycode), aplica los límites
   de KPS1 y comprueba que el resultado carga.
 

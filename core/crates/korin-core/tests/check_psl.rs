@@ -215,6 +215,33 @@ fn unicode_rule_becomes_punycode() {
 }
 
 #[test]
+fn unicode_full_stop_is_a_dot_in_a_rule() {
+    // UTS-46 maps U+3002, U+FF0E and U+FF61 to `.`, as for any host: inside a rule they separate
+    // labels like `.` does.
+    for stop in ['\u{3002}', '\u{FF0E}', '\u{FF61}'] {
+        let text = dat(&format!("a{stop}cn\n"), "");
+        assert_eq!(
+            kps1_from_psl_dat(&text).unwrap(),
+            b"KPS1\na.cn\n".to_vec(),
+            "{stop:?}"
+        );
+        // At the end they are a final dot, which rejects the file, like an ASCII `.`.
+        for rule in [
+            format!("a.cn{stop}"),
+            format!("*.a.cn{stop}"),
+            format!("!b.a.cn{stop}"),
+        ] {
+            let text = dat(&format!("cn\n{rule}\n"), "");
+            assert_eq!(
+                kps1_from_psl_dat(&text),
+                Err(PslError::BadRule { line: 6 }),
+                "{rule:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn psl_dat_needs_both_sections() {
     assert_eq!(kps1_from_psl_dat(""), Err(PslError::BadMagic));
     assert_eq!(
@@ -360,17 +387,116 @@ fn bad_line_rejects_the_whole_file() {
     );
 }
 
+/// Every error variant, provoked from input full of a marker, through both entry points. The
+/// guarantee comes from the type (`PslError` is `Copy` and holds at most a line number); this pins
+/// it: `Display` and `Debug` are fixed text, and neither carries a byte of the input.
 #[test]
 fn errors_never_carry_input_text() {
-    let messages = [
-        PslError::BadMagic.to_string(),
-        PslError::BadRule { line: 7 }.to_string(),
-        PslError::NotSorted.to_string(),
-        PslError::TooLarge.to_string(),
-        PslError::TooManyRules.to_string(),
+    const MARK: &str = "zqxjv";
+    let marked_kps1 = |body: &str| format!("KPS1\n{body}");
+    let mut too_many = String::from("KPS1\n");
+    for i in 0..=MAX_PSL_RULES {
+        too_many.push_str(&format!("{MARK}{i:05}\n"));
+    }
+    let mut too_large = String::from("KPS1\n");
+    while too_large.len() <= MAX_KPS1_BYTES {
+        too_large.push_str(MARK);
+        too_large.push('\n');
+    }
+    let mut dat_too_many = String::new();
+    for i in 0..=MAX_PSL_RULES {
+        dat_too_many.push_str(&format!("{MARK}{i:05}\n"));
+    }
+    let cases: Vec<(Result<(), PslError>, &str, &str)> = vec![
+        (
+            PublicSuffixes::from_kps1(format!("{MARK}\n{MARK}\n").as_bytes()).map(drop),
+            "not a public suffix list",
+            "BadMagic",
+        ),
+        (
+            PublicSuffixes::from_kps1(marked_kps1(&format!("{MARK}!{MARK}\n")).as_bytes())
+                .map(drop),
+            "bad public suffix rule on line 2",
+            "BadRule { line: 2 }",
+        ),
+        (
+            PublicSuffixes::from_kps1(marked_kps1(&format!("{MARK}b\n{MARK}a\n")).as_bytes())
+                .map(drop),
+            "public suffix rules not sorted or repeated",
+            "NotSorted",
+        ),
+        (
+            PublicSuffixes::from_kps1(too_large.as_bytes()).map(drop),
+            "public suffix list larger than the limit",
+            "TooLarge",
+        ),
+        (
+            PublicSuffixes::from_kps1(too_many.as_bytes()).map(drop),
+            "more public suffix rules than the limit",
+            "TooManyRules",
+        ),
+        (
+            kps1_from_psl_dat(&format!("// {MARK}\n{MARK}.cn\n")).map(drop),
+            "bad public suffix rule on line 2",
+            "BadRule { line: 2 }",
+        ),
+        (
+            kps1_from_psl_dat(&dat(&format!("{MARK}.cn\n{MARK}%.cn\n"), "")).map(drop),
+            "bad public suffix rule on line 6",
+            "BadRule { line: 6 }",
+        ),
+        (
+            kps1_from_psl_dat(&dat("", &format!("// {MARK}\n"))).map(drop),
+            "not a public suffix list",
+            "BadMagic",
+        ),
+        (
+            kps1_from_psl_dat(&dat(&dat_too_many, "")).map(drop),
+            "more public suffix rules than the limit",
+            "TooManyRules",
+        ),
     ];
-    assert!(messages.iter().all(|m| !m.is_empty()));
-    assert!(messages[1].contains('7'));
+    for (result, display, debug) in cases {
+        let err = result.expect_err(debug);
+        assert_eq!(err.to_string(), display);
+        assert_eq!(format!("{err:?}"), debug);
+        for text in [err.to_string(), format!("{err:?}"), format!("{err:#?}")] {
+            assert!(!text.contains(MARK), "{text}");
+            assert!(!text.contains('!') && !text.contains('%'), "{text}");
+        }
+    }
+}
+
+/// The committed fuzz seeds of `psl_load` (`core/fuzz/seeds/psl_load/`) stay what they are meant
+/// to be: a KPS1 that loads, and a `public_suffix_list.dat` with both sections that converts.
+#[test]
+fn psl_load_fuzz_seeds_are_valid() {
+    let seed = |name: &str| {
+        let path = format!(
+            "{}/../../fuzz/seeds/psl_load/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let kps1 = seed("kps1_all_rule_forms");
+    let psl = PublicSuffixes::from_kps1(&kps1).expect("the KPS1 seed loads");
+    assert_eq!(
+        psl.registrable("a.b.city.kawasaki.jp"),
+        Some("city.kawasaki.jp")
+    );
+    assert_eq!(
+        psl.registrable("a.b.xn--55qx5d.cn"),
+        Some("b.xn--55qx5d.cn")
+    );
+    let text = String::from_utf8(seed("dat_both_sections")).expect("the .dat seed is UTF-8");
+    assert!(text.contains("// ===BEGIN PRIVATE DOMAINS==="));
+    let converted = kps1_from_psl_dat(&text).expect("the .dat seed converts");
+    let psl = PublicSuffixes::from_kps1(&converted).expect("its KPS1 loads");
+    assert_eq!(psl.registrable("a.b.x.github.io"), Some("x.github.io"));
+    assert_eq!(
+        psl.registrable("www.example.xn--55qx5d.cn"),
+        Some("example.xn--55qx5d.cn")
+    );
 }
 
 proptest::proptest! {

@@ -1,0 +1,27 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0.
+
+// ===BEGIN ICANN DOMAINS===
+
+// uk
+uk
+co.uk
+
+// cn
+cn
+公司.cn
+xn--55qx5d.cn
+
+// jp
+jp
+*.kawasaki.jp
+!city.kawasaki.jp
+
+// ===END ICANN DOMAINS===
+
+// ===BEGIN PRIVATE DOMAINS===
+
+// GitHub
+github.io
+
+// ===END PRIVATE DOMAINS===
