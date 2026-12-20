@@ -623,8 +623,12 @@ FP_SECTION_NEEDLES = (
     "**41 000**", "El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de dominios de malware",
     # R-133, said as it is (§69.2), and the accepted cost of rule 5 on cert-polska.
     "Lo que ningún control quita", "**CrUX no ve 46, y a 39 no los quita ninguna regla**",
-    "**Lo que impide que se repita lo del 2026-12-20 es que las fuentes de voluntarios están fuera, la regla 6 y la "
-    "medición antes de admitir, no la regla 5.**",
+    "**Lo que protege de un error como el que llevó a retirar la lista `malware` el 2026-12-20 es medir cada fuente "
+    "antes de admitirla y la regla 6, no la regla 5.**",
+    # Counsel's lote 5c final, point 4: totals next to a source's name are no assessment of it.
+    "Que el control quite una entrada no significa que la fuente se haya equivocado ni es una valoración de la fuente o "
+    "de sus datos", "Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta.",
+    "en las fuentes `community` medidas en FP-0 dejaría",
     "unas 60 a 100 entradas de 131 162",
     # The C0.2.b basis of each danger source.
     "**Base de C0.2.b de cada fuente de peligro**", "`via: channel`",

@@ -313,6 +313,13 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   - Prohibición de usar nombres y logotipos de NASK-PIB/CERT Polska de forma que induzca a error.
   - Base legal: art. 20 de la ley polaca de 28 de julio de 2023 de lucha contra el abuso en las
     comunicaciones electrónicas; reclamación del titular del dominio ante la UKE (art. 21).
+  - **Exención de responsabilidad (leída el 2026-12-20; la cubre la huella del vigilante de licencias):** la «Data
+    usage policy» dice además: «User uses the List and decides whether to block a domain at their own risk. To the
+    fullest extent permitted by applicable law, NASK-PIB, including CERT Polska, shall not be liable for any
+    consequences arising from the use of the List, including, in particular, any consequences of blocking domains on
+    the basis thereof.» No limita el uso ni añade condiciones. La decisión de bloquear un dominio o de avisar de él es
+    de EgtKorin; ningún texto de EgtKorin presenta a NASK-PIB ni a CERT Polska como responsables de un bloqueo. Por eso
+    se mantienen los textos neutros, la opción «Permitir este dominio», el canal de avisos y la retirada del §4.2.
   - Fichero `https://hole.cert.pl/domains/v2/domains.txt`: 200 OK, `last-modified` de hoy,
     127 078 dominios válidos, uno por línea.
 - **Análisis:** permite cualquier uso, incluso comercial, sin atribución. Es funcionalmente tan
@@ -343,8 +350,12 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   (casi todas son subdominios de clientes de plataformas de alojamiento compartido, que el control de falsos
   positivos trata aparte). Las entradas llevan fecha y caducan a los seis meses aproximadamente. Decisión del
   director del 2026-12-20. La medición no valora ningún dominio concreto. El control de falsos positivos del §10 se
-  le aplica igual que a toda fuente de peligro. Coste de la regla de popularidad: la estimación anterior era de unas
-  60 a 100 entradas de más de 131 000; el ensayo del 2026-12-20 mide 374 (§10.9).
+  le aplica igual que a toda fuente de peligro.
+  Coste de la regla de popularidad (§10.9): la estimación previa era de unas 60 a 100 entradas de más de 131 000; el
+  ensayo del 2026-12-20, con el fichero de plataformas de la V1, mide 374 de 130 972, casi todas subdominios de
+  clientes de plataformas de alojamiento compartido. Que el control quite una entrada no significa que la fuente se
+  haya equivocado: la regla 5 quita también entradas de peligro alojadas bajo dominios populares (coste aceptado,
+  §10.2).
 
 ### urlhaus
 
@@ -1434,7 +1445,7 @@ medidos no se publican.
 | `publicsuffix-list`, `zscaler-iocs` | no aplica | No es lista de bloqueo; no contiene dominios. |
 | `cert-polska` | **`confirmed`; se mantiene** | FP-0: 503 coincidencias entre los 100 000 primeros, 0 legítimas; entradas fechadas, caducan a unos seis meses. |
 | `shadowwhisperer-malware` | **retirada** | Veredicto literal en su ficha (§3). |
-| `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Por el criterio de evitar falsos positivos; medición FP-0. |
+| `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Decisión del proyecto sobre su producto (§1.5); no valora la fuente ni sus datos. Medición FP-0. |
 | `echap-stalkerware-domains` | **fuera de toda lista** | §10.3. Coste: ningún servidor de Echap se bloquea en la V1 (929 nombres hoy). |
 | `et-open-phishing` | **espera su medición** | Grupo b; se mide con CrUX y, para nombres que no son webs, con la referencia del §10.6, antes de activarla. |
 
@@ -1597,7 +1608,7 @@ Tranco fuera de línea, §10.6) y, para la regla 5, con CrUX (§10.2):
 | 3 | Nombres de «nunca bloquear» y dominios oficiales de marcas (`data/marcas.json`), con sus subdominios | 0 en las fuentes activas (la parte de marcas no se midió en FP-0); 0 en el ensayo de hoy |
 | 4 | Sufijos restringidos de instituciones (`data/sufijos-restringidos.txt`) | 11 de 173 120; 6 en `cert-polska` |
 | 5 | Popularidad: un nombre de la cadena hasta el dominio registrable dentro del primer 1 000 000 de CrUX. Las plataformas de `data/plataformas-multiusuario.txt` se suman a la PSL, así que en el subdominio de un cliente la cadena se corta antes del ápice de la plataforma: la popularidad de la plataforma no lo quita | con Tranco, 3 034 de 173 120 (1,75 %), entre el 0,5 % y el 25 % según la fuente; en `cert-polska` con CrUX, ver abajo |
-| 6 | Naturaleza de la fuente (`confidence`): una entrada de una fuente `community` solo entra si otra fuente independiente, no retenida, la lista; `heuristic` nunca entra en una lista DNS | en las fuentes de voluntarios dejaría entre el 0,3 % y el 6,5 % de cada una (entre el 93,5 % y el 99,7 % de sus entradas sin corroborar); 0 en una fuente `confirmed` |
+| 6 | Naturaleza de la fuente (`confidence`): una entrada de una fuente `community` solo entra si otra fuente independiente, no retenida, la lista; `heuristic` nunca entra en una lista DNS | en las fuentes `community` medidas en FP-0 dejaría entre el 0,3 % y el 6,5 % de cada una (entre el 93,5 % y el 99,7 % de sus entradas sin corroborar); 0 en una fuente `confirmed` |
 | 7 | Las líneas de `data/falsos-positivos.txt` (retiradas propias, §10.4), con sus subdominios | 0 líneas hoy |
 
 En las fuentes de anuncios, rastreo y acortadores (grupo c de C0.2) no se aplica la regla 5 (sus entradas son
@@ -1635,10 +1646,13 @@ opciones de compilación que el flujo de las listas, sin `--popularity-pending` 
 - `cert-polska`: **130 972** entradas; quitadas **380** (regla 4: 6; regla 5: 374), es decir, el **0,29 %**;
   **1** de ellas entre los 10 000 primeros. Publica 130 592.
 - Puerta de salida sobre las listas compiladas, con el mismo fichero y el mismo corte: **0** problemas.
-- Coste de la regla 5 en `cert-polska`: el aceptado por el director era de unas 60 a 100 entradas de 131 162,
-  calculado con un fichero de plataformas multiusuario de unas 135 líneas sin revisar. El fichero de la V1 solo
-  tiene las líneas con prueba, y el ensayo mide **374**. Casi todas son subdominios de clientes de plataformas de
-  alojamiento compartido que ese fichero todavía no recoge.
+- Coste de la regla 5 en `cert-polska`: la estimación previa era de unas 60 a 100 entradas de 131 162, calculada con
+  un fichero de plataformas multiusuario de unas 135 líneas sin revisar. El fichero de la V1 solo tiene las líneas con
+  prueba, y el ensayo mide **374**. Casi todas son subdominios de clientes de plataformas de alojamiento compartido que
+  ese fichero todavía no recoge: la regla 5 los quita porque la plataforma es popular.
+
+Que el control quite una entrada no significa que la fuente se haya equivocado ni es una valoración de la fuente o de
+sus datos: las reglas quitan también entradas correctas para no arriesgar un falso positivo (§10.2, coste aceptado).
 
 **Base de C0.2.b de cada fuente de peligro** (campo `c02b_basis` de `data/sources.json`):
 - `cert-polska`: vía 2 de C0.2.b (el canal aplica la resta de populares: `via: channel`), 2026-12-20. Mediciones:
@@ -1646,9 +1660,10 @@ opciones de compilación que el flujo de las listas, sin `--popularity-pending` 
   ensayo de arriba. `definition_sha256` fija la definición medida; si cambian la URL, el formato, el tipo o las
   alarmas sin una medición nueva, una prueba falla.
 
-**Fuentes fuera de la V1 y lo que cuesta.** Quedan fuera de la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
-`infinitytec-scams`, `durablenapkin-scam` y `nocoin`, por el criterio del §1.5 (precisión antes que cobertura): unos
-**41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312). **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
+**Fuentes fuera de la V1 y lo que cuesta.** Por decisión del proyecto sobre su propio producto (§1.5: en la V1 prima
+no marcar webs por error sobre la cobertura), no entran en la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
+`infinitytec-scams`, `durablenapkin-scam` y `nocoin`: unos **41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312).
+Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
 dominios de malware**. El análisis de archivos y de apps no cambia.
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
@@ -1656,8 +1671,9 @@ confirmada, o dos listas que comparten el mismo error, o una entrada vieja de un
 y vuelto a registrar por alguien legítimo). Además, quien pueda inflar el puesto de su web en la lista de popularidad
 se libra del aviso. CrUX solo ve webs: de los 90 nombres legítimos que encontró FP-0, **CrUX no ve 46, y a 39 no los
 quita ninguna regla** (nombres de operadoras y de infraestructura, servidores de API, plataformas, webs pequeñas). La
-regla 5 protege webs conocidas y nada más. **Lo que impide que se repita lo del 2026-12-20 es que las fuentes de
-voluntarios están fuera, la regla 6 y la medición antes de admitir, no la regla 5.** Para lo que se escapa queda el
+regla 5 protege webs conocidas y nada más.
+**Lo que protege de un error como el que llevó a retirar la lista `malware` el 2026-12-20 es medir cada fuente antes
+de admitirla y la regla 6, no la regla 5.** Para lo que se escapa queda el
 canal de avisos y la retirada del §4.2 y del §10.4.
 
 ## 11. Fuentes del Plan 5c
