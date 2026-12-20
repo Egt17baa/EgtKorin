@@ -20,9 +20,11 @@ GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
 DEFAULT_MAX_SKIPPED = 0.5  # korin lists build --max-skipped-ratio default
-KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "psl"}
+# korin-cli build.rs: the list kinds a source may publish (Task 11 added the caution kinds and psl).
+KINDS = {"ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl"}
 HASH_FORMATS = {"hashes", "hashes-csv"}
-FORMATS = {"hosts", "domains", "adblock", "psl"} | HASH_FORMATS
+DOMAIN_FORMATS = {"hosts", "domains", "adblock"}
+FORMATS = DOMAIN_FORMATS | HASH_FORMATS | {"psl"}
 APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
@@ -113,6 +115,27 @@ def source_rule_error(s):
         publish_lists.output_licence({s.get("license")}, s.get("kind"))
     except ValueError as e:
         return str(e)
+    return None
+
+
+def sources_shape_error(sources):
+    """None if the kinds and formats of `sources` follow korin-cli build.rs, else the first rule broken: a known kind
+    (or "exclude") and format; kind "psl" <-> format "psl"; kind "hashes" <-> a hash format; `exclude` only on a
+    domain source; at most one psl source."""
+    for s in sources:
+        sid, kind, fmt = s.get("id"), s.get("kind"), s.get("format")
+        if kind not in KINDS | {"exclude"} or fmt not in FORMATS:
+            return "source %s: unknown kind or format" % sid
+        if (kind == "psl") != (fmt == "psl"):
+            return "source %s: kind \"psl\" requires format \"psl\" and vice versa" % sid
+        if (kind == "hashes") != (fmt in HASH_FORMATS):
+            return "source %s: kind \"hashes\" requires a hash format and vice versa" % sid
+        if kind == "exclude" and fmt not in DOMAIN_FORMATS:
+            return "source %s: kind \"exclude\" needs a domain format" % sid
+        if s.get("exclude") and fmt not in DOMAIN_FORMATS:
+            return "source %s: exclude only applies to domain sources" % sid
+    if sum(s.get("kind") == "psl" for s in sources) > 1:
+        return "only one source may have kind \"psl\""
     return None
 
 
@@ -305,6 +328,20 @@ class SourcesJson(unittest.TestCase):
         # MPL-2.0 only in psl, and psl only MPL-2.0 (§5: a separate file, never merged).
         self.assertIsNotNone(source_rule_error({"kind": "ads", "license": "MPL-2.0", "url": "https://github.com/o/r"}))
         self.assertIsNotNone(source_rule_error({"kind": "psl", "license": "MIT", "url": PSL_URL}))
+
+    def test_source_kind_and_format_follow_the_build(self):
+        # korin-cli build.rs: the caution kinds and psl are list kinds; kind "psl" <-> format "psl"; exclude only on
+        # a domain source; one psl source at most (review-11 M3).
+        def src(sid, kind, fmt, **extra):
+            return dict({"id": sid, "kind": kind, "format": fmt}, **extra)
+        ok = [src("a", "shorteners", "domains"), src("b", "hosting", "hosts"), src("c", "psl", "psl"),
+              src("d", "ads", "adblock", exclude=["b"]), src("e", "phishing", "domains")]
+        self.assertIsNone(sources_shape_error(ok))
+        self.assertIsNone(sources_shape_error(self.doc["sources"]))
+        for bad in ([src("a", "psl", "domains")], [src("a", "ads", "psl")], [src("a", "shorteners", "hashes")],
+                    [src("a", "psl", "psl", exclude=["b"]), src("b", "ads", "domains")],
+                    [src("a", "psl", "psl"), src("b", "psl", "psl")], [src("a", "short", "domains")]):
+            self.assertIsNotNone(sources_shape_error(bad), bad)
 
     def test_skip_bounds(self):
         # decisions-7 §14: a per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.
@@ -865,8 +902,8 @@ MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.
                         "tr.ee")
 # The limits of korin-core check::limits and check::data, copied.
 MAX_BRANDS_JSON_BYTES, MAX_BRANDS, MAX_BRAND_TOKENS, MAX_BRAND_DOMAINS, MAX_BRAND_ID_BYTES = 256 * 1024, 500, 32, 64, 64
-MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 4, 63
-MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS, SHORT_NAME_CHARS = 16, 64, 4, 3, 4
+MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 3, 63
+MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS = 16, 64, 4, 3
 MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64
 CAUTION_KINDS = ("shorteners", "hosting")
 # Words that name a service, not a brand (director §101): never a brand token on its own, or every
@@ -887,29 +924,74 @@ def brand_name_shape_ok(name):
             and sum(map(_name_alnum, name)) >= MIN_BRAND_NAME_CHARS)
 
 
-def _short_name(name):
-    return sum(map(_name_alnum, name)) <= SHORT_NAME_CHARS
+CONFUSABLES = ROOT / "core" / "crates" / "korin-core" / "data" / "confusables.txt"
+# check::confusables FOLD, copied: the base letter of each code point of U+00C0-U+017F, or `_`.
+_LATIN_FOLD = ("AAAAAA_CEEEEIIII_NOOOOO__UUUUY__aaaaaa_ceeeeiiii_nooooo__uuuuy_y"
+               "AaAaAaCcCcCcCcDd__EeEeEeEeEeGgGgGgGgHh__IiIiIiIiI___JjKk_LlLlLl_"
+               "___NnNnNn___OoOoOo__RrRrRrSsSsSsSsTtTt__UuUuUuUuUuUuWwYyYZzZzZz_")
+_ZERO_WIDTH = {0xAD, 0x34F, 0x2060, 0xFEFF} | set(range(0x180B, 0x1810)) | set(range(0x200B, 0x200E)) | set(
+    range(0xFE00, 0xFE10))
+_PROTOTYPES = None
+
+
+def _push_lower(c, prototype):
+    """check::confusables::push_lower: `c` ASCII-lower-cased, through the prototype of the lowered letter if any."""
+    if not ("A" <= c <= "Z"):
+        return c
+    p = prototype(c.lower())
+    return "".join(x.lower() if x.isascii() else x for x in p) if p is not None else c.lower()
+
+
+def _prototypes():
+    global _PROTOTYPES
+    if _PROTOTYPES is None:
+        raw = {}
+        for line in CONFUSABLES.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#") or not line.strip():
+                continue
+            fields = [f.strip() for f in line.split("#", 1)[0].split(";")]
+            source = chr(int(fields[0], 16))
+            if source not in raw:
+                raw[source] = "".join(chr(int(h, 16)) for h in fields[1].split())
+        _PROTOTYPES = {src: "".join(_push_lower(t, raw.get) for t in target) for src, target in raw.items()}
+    return _PROTOTYPES
+
+
+def skeleton(s):
+    """check::confusables::skeleton, copied."""
+    table, out = _prototypes(), []
+    for c in s:
+        i = ord(c) - 0xC0
+        if 0 <= i < len(_LATIN_FOLD) and _LATIN_FOLD[i] != "_":
+            c = _LATIN_FOLD[i]
+        p = table.get(c)
+        out.append(p if p is not None else _push_lower(c, table.get))
+    return "".join(out)
+
+
+def fold_for_match(s):
+    """check::fold::fold_for_match, copied: two names that fold the same are the same name for the matcher. Lowercase
+    comes from Python's own Unicode database, so a few letters newer than it (added in Unicode 16 to 18, none in a
+    brand name) may fold differently from the core; every other code point of confusables.txt folds the same
+    (checked against the core on 2026-12-20)."""
+    lower = "".join(c.lower() for c in s if ord(c) not in _ZERO_WIDTH)
+    return skeleton(lower).lower()
 
 
 def brand_names_error(names, names_cased):
-    """None if `names` and `names_cased` of one brand follow check::data::valid_names, else the reason."""
+    """None if `names` and `names_cased` of one brand follow check::data::folded_names, else the reason."""
     if len(names) > MAX_BRAND_NAMES or len(names_cased) > MAX_BRAND_NAMES:
         return "more than %d names in one list" % MAX_BRAND_NAMES
     seen = set()
     for n in list(names) + list(names_cased):
         if not isinstance(n, str) or not brand_name_shape_ok(n):
             return "bad name %r" % n
-        if n.lower() in seen:
+        if fold_for_match(n) in seen:
             return "repeated name %r" % n
-        seen.add(n.lower())
-    for n in names:
-        if _short_name(n):
-            return "%r: a name of %d letters or digits or fewer goes in names_cased" % (n, SHORT_NAME_CHARS)
+        seen.add(fold_for_match(n))
     for n in names_cased:
         if not n[0].isupper():
             return "%r: a names_cased name starts with an uppercase letter" % n
-        if _short_name(n) and not all(c.isupper() for c in n if c.isalpha()):
-            return "%r: a short names_cased name is all in capitals" % n
     return None
 
 
@@ -931,11 +1013,11 @@ def check_brands_doc(raw):
     brands = doc["brands"]
     if not isinstance(brands, list) or not 1 <= len(brands) <= MAX_BRANDS:
         raise ValueError("brands: an array of 1 to %d" % MAX_BRANDS)
-    ids = set()
+    ids, folded = set(), {}
     for i, b in enumerate(brands):
         if not isinstance(b, dict) or not {"id", "tokens", "domains"} <= set(b) <= {
-                "id", "tokens", "domains", "names", "names_cased"}:
-            raise ValueError("brand %d: id, tokens, domains and optional names, names_cased" % i)
+                "id", "tokens", "domains", "homonyms", "names", "names_cased"}:
+            raise ValueError("brand %d: id, tokens, domains and optional homonyms, names, names_cased" % i)
         bid = b["id"]
         if (not isinstance(bid, str) or not 1 <= len(bid) <= MAX_BRAND_ID_BYTES
                 or not re.fullmatch(r"[a-z0-9-]+", bid) or bid in ids):
@@ -949,12 +1031,22 @@ def check_brands_doc(raw):
             if (not isinstance(items, list) or not 1 <= len(items) <= cap or not all(map(ok, items))
                     or len(set(items)) != len(items)):
                 raise ValueError("brand %s: bad %s" % (bid, field))
+        homonyms = b.get("homonyms", [])
+        if (not isinstance(homonyms, list) or len(homonyms) > MAX_BRAND_DOMAINS
+                or not all(map(_normalised_domain, homonyms)) or len(set(homonyms)) != len(homonyms)
+                or set(homonyms) & set(b["domains"])):
+            raise ValueError("brand %s: bad homonyms" % bid)
         names, cased = b.get("names", []), b.get("names_cased", [])
         if not isinstance(names, list) or not isinstance(cased, list):
             raise ValueError("brand %s: names and names_cased are arrays" % bid)
         why = brand_names_error(names, cased)
         if why:
             raise ValueError("brand %s: %s" % (bid, why))
+        for n in names + cased:
+            other = folded.setdefault(fold_for_match(n), (bid, n))
+            if other[0] != bid:
+                raise ValueError("brand %s: name %r folds as name %r of brand %s (SharedName)" % (
+                    bid, n, other[1], other[0]))
     return doc
 
 
@@ -1017,25 +1109,86 @@ class CheckerOwnData(unittest.TestCase):
         # The checker itself: a file outside any rule is refused whole.
         good = b'{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}'
         check_brands_doc(good)
-        for bad in (good.replace(b'"ejemplo"]', b'"ejm"]', 1), good.replace(b"ejemplo.test", b"Ejemplo.test"),
+        # Director §100.2: a token of 3 characters is accepted (it matches only as an exact whole part).
+        check_brands_doc(good.replace(b'"ejemplo"]', b'"ejm"]', 1))
+        # Director §100.3: optional homonyms, domains of another holder with the same name.
+        with_homonyms = good.replace(b'"domains"', b'"homonyms":["ejemplo.example"],"domains"')
+        check_brands_doc(with_homonyms)
+        for bad in (good.replace(b'"ejemplo"]', b'"ej"]', 1), good.replace(b"ejemplo.test", b"Ejemplo.test"),
                     good.replace(b'"version":1', b'"version":2'), good.replace(b'"id"', b'"logo":"x","id"'),
                     good.replace(b'"brands":[{', b'"brands":[{"id":"ejemplo","tokens":["ejemplo"],'
-                                 b'"domains":["ejemplo.test"]},{')):
+                                 b'"domains":["ejemplo.test"]},{'),
+                    with_homonyms.replace(b"ejemplo.example", b"ejemplo.test"),
+                    with_homonyms.replace(b"ejemplo.example", b"Ejemplo.example"),
+                    with_homonyms.replace(b"ejemplo.example", b"example"),
+                    with_homonyms.replace(b'"ejemplo.example"', b'"ejemplo.example","ejemplo.example"'),
+                    with_homonyms.replace(b'["ejemplo.example"]', b'"ejemplo.example"')):
             with self.assertRaises(ValueError, msg=bad):
                 check_brands_doc(bad)
 
     def test_brands_names_follow_core_rules(self):
-        # The rules of names / names_cased (Task 10b, check::data::valid_names), copied.
+        # The rules of names / names_cased (check::data::folded_names), copied. Director §100.2 withdrew «a name of
+        # four letters or fewer goes in names_cased, in capitals»: a short name is welcome in names.
         for names, cased in ((["Ejemplo"], []), ([], ["EJM"]), (["Banco Ejemplo"], ["Ejemplo"]),
-                             (["eJemplo", "Paquetix Express"], ["Ejemplo & Co."]), ([], ["EJM."])):
+                             (["eJemplo", "Paquetix Express"], ["Ejemplo & Co."]), ([], ["EJM."]), (["EJM"], []),
+                             (["Ejem"], []), ([], ["Ejm"])):
             self.assertIsNone(brand_names_error(names, cased), (names, cased))
-        for names, cased in ((["EJM"], []), ([], ["Ejm"]), ([], ["ejemplo"]), (["Ejemplo", "ejemplo"], []),
-                             (["Ejemplo"], ["EJEMPLO"]), (["Ejemplo  Uno"], []), ([" Ejemplo"], []),
-                             (["Uno Dos Tres Cuatro Cinco"], []), (["Ejemplo!"], []), (["a" * 65], []),
+        for names, cased in (([], ["ejemplo"]), (["Ejemplo", "ejemplo"], []), (["Ejemplo"], ["EJEMPLO"]),
+                             (["Ejemplo", "Ejémplo"], []), (["Ejemplo", "\u0415jemplo"], []),
+                             (["Ejemplo  Uno"], []), ([" Ejemplo"], []), (["Uno Dos Tres Cuatro Cinco"], []),
+                             (["Ejemplo!"], []), (["a" * 65], []), (["Ej"], []),
                              (["Ejemplo%d" % i for i in range(17)], [])):
             self.assertIsNotNone(brand_names_error(names, cased), (names, cased))
         for b in self.brands():
             self.assertIsNone(brand_names_error(b.get("names", []), b.get("names_cased", [])), b["id"])
+
+    def test_shared_name_refuses_the_whole_file(self):
+        # check::data::parse_brands, SharedName: two brands whose names fold the same (fold_for_match) would both be
+        # named by one message; the file is refused, and the message shows the pair.
+        two = ('{"version":1,"brands":[{"id":"uno","tokens":["uno1"],"domains":["uno.test"],"names":["Paquetix"]},'
+               '{"id":"dos","tokens":["dos2"],"domains":["dos.test"],"names_cased":["%s"]}]}')
+        check_brands_doc((two % "Paquetix Norte").encode())
+        for clash in ("PAQUETIX", "Páquetix", "\u0420aquetix"):
+            with self.assertRaises(ValueError, msg=clash) as caught:
+                check_brands_doc((two % clash).encode())
+            message = str(caught.exception)
+            for words in ("uno", "dos", "Paquetix"):
+                self.assertIn(words, message)
+
+    def test_fold_for_match_follows_the_core(self):
+        # check::fold tests, copied: case, accents of U+00C0-U+017F, widths, zero-width, look-alikes of other scripts.
+        for s in ("paquetix", "PAQUETIX", "Páquetix", "PÁQUETIX",
+                  "\uFF30\uFF21\uFF31\uFF35\uFF25\uFF34\uFF29\uFF38", "Paque\u200Btix", "Paque\u00ADtix\uFE0F"):
+            self.assertEqual(fold_for_match(s), fold_for_match("paquetix"), s)
+        self.assertEqual(fold_for_match("Ñandú Envíos"), fold_for_match("nandu envios"))
+        self.assertNotEqual(fold_for_match("paquetix"), fold_for_match("paquetis"))
+        self.assertNotEqual(fold_for_match("Ejemplo Norte"), fold_for_match("Ejemplo"))
+        self.assertEqual(fold_for_match("\u0440\u0430\u0443\u0440\u0430l"), fold_for_match("paypal"))
+        for s in ("Páquetix", "\u0415J\u0415\u041cPLO", "Paque-tix S.A. & D'Ejemplo", "Ñandú"):
+            self.assertEqual(fold_for_match(fold_for_match(s)), fold_for_match(s), s)
+
+    def test_no_homonym_is_a_public_suffix_or_own_list_entry(self):
+        # A homonym silences one brand's host signals under it: never a public suffix (it would cover every site
+        # registered under it) and never a shortener, hosting or user-content entry (those keep their own signals).
+        listed = set(self.own("acortadores.txt")) | set(self.own("alojamientos.txt")) | set(
+            self.own("alojamientos-exactos.txt"))
+        homonyms = sorted((b["id"], h) for b in self.brands() for h in b.get("homonyms", []))
+        for bid, h in homonyms:
+            labels = h.split(".")
+            for i in range(len(labels) - 1):
+                self.assertNotIn(".".join(labels[i:]), listed, "%s: %s" % (bid, h))
+        psl = os.environ.get("KORIN_PSL_DAT")
+        if not psl:
+            self.skipTest("set KORIN_PSL_DAT to a downloaded public_suffix_list.dat to check the PSL too")
+        rules = set()
+        for line in Path(psl).read_text(encoding="utf-8").splitlines():
+            rule = line.split("//", 1)[0].strip()
+            if rule:
+                rules.add(".".join(lab.encode("idna").decode("ascii") if not lab.isascii() else lab
+                                   for lab in rule.lower().split(".")))
+        for bid, h in homonyms:
+            parent = h.split(".", 1)[1]
+            self.assertFalse(h in rules or "*." + parent in rules, "%s: %s is a public suffix" % (bid, h))
 
     def test_must_have_brands_have_names(self):
         by_id = {b["id"]: b for b in self.brands()}
