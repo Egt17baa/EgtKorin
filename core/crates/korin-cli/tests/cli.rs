@@ -3767,7 +3767,8 @@ fn crux(rows: &[(&str, u32)]) -> String {
     s
 }
 
-/// Writes `crux` into `dir` and returns the seven popularity flags (top 1 000 000, 60 days).
+/// Writes `crux` into `dir`, in a file named for `month` as CrUX names it (`2026-11` gives
+/// `202611.csv`), and returns the seven popularity flags (top 1 000 000, 60 days).
 fn popularity_args(
     dir: &std::path::Path,
     crux: &str,
@@ -3775,7 +3776,7 @@ fn popularity_args(
     expected: usize,
     canaries: &str,
 ) -> Vec<std::ffi::OsString> {
-    let file = dir.join("popularidad.csv");
+    let file = dir.join(format!("{}.csv", month.replace('-', "")));
     std::fs::write(&file, crux).unwrap();
     let mut args: Vec<std::ffi::OsString> = vec!["--popularity".into(), file.into_os_string()];
     for a in [
@@ -4018,6 +4019,58 @@ fn popularity_month_in_the_future_fails_closed() {
     );
 }
 
+/// Review of FP-2, m-2: a file name that carries a month must agree with `--popularity-month`.
+#[test]
+fn popularity_month_must_match_the_file_name() {
+    let mut f = BuildFixture::new("fp2-file-month");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let csv = crux(&[("canario.test", 1000)]);
+    let named = |name: &str, month: &str| {
+        let _ = std::fs::remove_dir_all(f.out());
+        std::fs::create_dir_all(f.out()).unwrap();
+        let mut args = popularity_args(&f.dir, &csv, month, 1, canaries.to_str().unwrap());
+        let file = f.dir.join(name);
+        std::fs::write(&file, &csv).unwrap();
+        args[1] = file.into_os_string();
+        args.extend(["--generated-at".into(), "2026-12-20T04:41:00Z".into()]);
+        let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        f.run_into(&f.out(), &args)
+    };
+    let res = named("202610.csv", "2026-11");
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable month"),
+        "{res:?}"
+    );
+    assert!(!f.out().join("manifest.json").exists());
+    assert_ok(&named("202611.csv", "2026-11"));
+    assert_ok(&named("crux.csv", "2026-11"));
+}
+
+/// Review of FP-2, m-4: a popularity file given is checked even when no list needs filtering.
+#[test]
+fn popularity_is_checked_without_controlled_sources() {
+    let mut f = BuildFixture::new("fp2-no-controlled");
+    // `hosting` is neither a danger kind nor group (c): no list of this build is filtered.
+    f.source("h", "hosting", "domains", "alojamiento.test\n")
+        .source("psl", "psl", "psl", FP_PSL_DAT);
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let missing = f.dir.join("canario-ausente.txt");
+    std::fs::write(&missing, "otro.test\n").unwrap();
+    let csv = crux(&[("canario.test", 1000)]);
+    let res = f.run_popular_with(&csv, "2026-11", 1, &missing, "2026-12-20T04:41:00Z");
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable canaries"),
+        "{res:?}"
+    );
+    let out = assert_ok(&f.run_popular_with(&csv, "2026-11", 1, &canaries, "2026-12-20T04:41:00Z"));
+    assert!(out.contains("popularity format=crux-csv"), "{out}");
+}
+
 /// Amendment 66: 89 of 100 canaries fail, 90 pass.
 #[test]
 fn popularity_with_under_90_percent_of_canaries_fails_closed() {
@@ -4053,7 +4106,7 @@ fn build_report_has_popularity_sha256_month_and_attribution() {
     std::fs::write(&canaries, "canario.test\n").unwrap();
     let file = "origin,rank\nhttps://canario.test,1000\nhttp://otra.test:8080,5000\nhttps://192.0.2.1,1000\n";
     let out = assert_ok(&f.run_popular_with(file, "2026-11", 2, &canaries, GEN_AT));
-    let bytes = std::fs::read(f.dir.join("popularidad.csv")).unwrap();
+    let bytes = std::fs::read(f.dir.join("202611.csv")).unwrap();
     let sha = hex::encode(korin_core::hashset::sha256_reader(&bytes[..]).unwrap());
     let lines: Vec<&str> = out.lines().collect();
     let n = lines.len();

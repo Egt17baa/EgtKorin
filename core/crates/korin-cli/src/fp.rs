@@ -718,6 +718,17 @@ pub fn parse_month(s: &str) -> Option<(i64, u32)> {
     (1..=12).contains(&m).then_some((y, m))
 }
 
+/// The data months a popularity file name carries, as `YYYY-MM`: every run of exactly six digits
+/// (`202611.csv.gz` gives `2026-11`; review of FP-2, m-2). The month must come from the downloaded
+/// file's name, never from the download date: a name that carries one must agree with
+/// `--popularity-month`.
+pub fn file_name_months(name: &str) -> Vec<String> {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter(|run| run.len() == 6)
+        .filter_map(|run| Some(format!("{}-{}", run.get(0..4)?, run.get(4..6)?)))
+        .collect()
+}
+
 /// Why a popularity list's data month cannot be used on `today` (`YYYY-MM-DD`), or `None`:
 /// `future` for a month after the current one (a file named for the future would pass freshness
 /// for ever, decisions-7 §69.5), `old` when more than `max_age_days` have passed since the last
@@ -1334,6 +1345,18 @@ mod tests {
         assert!(entry_too_old("2025-06-27", "2026-12-20", 540));
         assert!(entry_too_old("2025-13-01", "2026-12-20", 540));
         assert!(entry_too_old("", "2026-12-20", 540));
+    }
+
+    #[test]
+    fn popularity_month_from_the_file_name() {
+        assert_eq!(file_name_months("202611.csv.gz"), ["2026-11"]);
+        assert_eq!(file_name_months("crux-202611.csv"), ["2026-11"]);
+        assert!(file_name_months("current.csv").is_empty());
+        assert!(file_name_months("top1000000.csv").is_empty());
+        assert_eq!(
+            file_name_months("202611-202612.csv"),
+            ["2026-11", "2026-12"]
+        );
     }
 
     #[test]

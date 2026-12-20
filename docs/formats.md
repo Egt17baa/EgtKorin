@@ -1360,8 +1360,11 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     `--popularity-expected` filas populares (`short`) o menos del 90 % de los canarios entre los nombres
     populares (`canaries`). `--popularity-canaries`: un nombre por línea, `#` comenta (al menos uno; una línea
     que no es un dominio es error 1); el del repositorio es `scripts/testdata/popularidad-canarios.txt`, con su
-    porqué. El mes sale del nombre del fichero descargado (`AAAAMM.csv.gz`), nunca de la fecha de descarga. El
-    fichero de popularidad nunca está en el repositorio, en un artefacto ni en una publicación.
+    porqué. El mes sale del nombre del fichero descargado (`AAAAMM.csv.gz`), nunca de la fecha de descarga: si el
+    nombre del fichero que se pasa lleva un mes (un tramo de exactamente seis cifras, `202611.csv` da `2026-11`),
+    debe coincidir con `--popularity-month` o falla cerrada con `month` (revisión de FP-2, m-2). Un
+    `--popularity` dado se valida siempre, aunque la compilación no tenga ninguna lista que filtrar (y entonces
+    necesita también la PSL; revisión de FP-2, m-4). El fichero de popularidad nunca está en el repositorio, en un artefacto ni en una publicación.
     `--popularity-pending` (decisión (a) de las notas del plan): la compilación corre sin la regla 5, lo dice y
     acaba `publishable false`; `publish_lists.py` nunca la publica.
   - **Naturaleza de la fuente (regla 6; Tarea FP-2).** Una entrada de una fuente `confirmed` entra sola. Una de
@@ -1380,7 +1383,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     fijo de los tipos y de `sources.json`. La línea `source` de cada fuente sigue contando lo leído antes del
     control (la comparación por fuente de `--previous-sources` no cambia). Después, cómo corrió la regla 5:
     `popularity format=crux-csv month=<AAAA-MM> sha256=<hex del fichero> origins=<n> skipped=<m> top=<n>
-    canaries=<presentes>/<total>` y `popularity-attribution <atribución literal de la §10.2 de
+    canaries=<presentes>/<total>` (el SHA-256 es el del CSV que leyó la regla 5, tras descomprimir el `.csv.gz`
+    descargado: la descompresión es determinista, así que cualquiera lo comprueba desde el fichero de origen, y es
+    el único hash que la CLI ve; revisión de FP-2, m-3) y `popularity-attribution <atribución literal de la §10.2 de
     fuentes-de-datos.md, condición 6>`, o `popularity pending: rule 5 did not run; this build is never
     published`. La última línea de toda compilación correcta es `publishable true` o `publishable false` (esta
     con `--popularity-pending`): `publish_lists.py` solo publica un `build.out` con la línea `publishable true` y

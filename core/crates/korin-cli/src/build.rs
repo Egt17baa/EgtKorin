@@ -1680,10 +1680,13 @@ fn apply_fp(
     popularity: &PopularityArg,
     today: &str,
 ) -> Result<FpRun, BuildError> {
-    let controlled = KINDS
-        .into_iter()
-        .filter(|k| is_danger(*k) || is_group_c(*k))
-        .any(|k| inputs.get(&k).is_some_and(|i| !i.foreign.is_empty()));
+    // A popularity file given is always checked, with or without lists to filter (review of
+    // FP-2, m-4: the control is never skipped).
+    let controlled = matches!(popularity, PopularityArg::File(_))
+        || KINDS
+            .into_iter()
+            .filter(|k| is_danger(*k) || is_group_c(*k))
+            .any(|k| inputs.get(&k).is_some_and(|i| !i.foreign.is_empty()));
     let mut reports = Vec::new();
     let mut popularity_lines = Vec::new();
     let ctx = if controlled {
@@ -1816,7 +1819,7 @@ fn popularity_unusable(reason: &str, detail: impl std::fmt::Display) -> BuildErr
 
 /// Reads rule 5's popularity list into `ctx` and returns the report's popularity lines. Fails
 /// closed (`popularity_unusable <reason>`) when the file is missing (`missing`), its month is
-/// unreadable (`month`), later than this month (`future`) or more than `max_age_days` past
+/// unreadable or not the one its file name carries (`month`), later than this month (`future`) or more than `max_age_days` past
 /// (`old`), the file is not `crux-csv` (`format`), it has under 90 % of the expected rows
 /// (`short`), or under 90 % of the canaries are popular (`canaries`).
 fn load_popularity(
@@ -1836,6 +1839,23 @@ fn load_popularity(
         return Err(popularity_unusable(
             "missing",
             format!("{} is not a file", p.path.display()),
+        ));
+    }
+    let name = p
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(other) = fp::file_name_months(&name)
+        .into_iter()
+        .find(|m| *m != p.month)
+    {
+        return Err(popularity_unusable(
+            "month",
+            format!(
+                "the file name {name:?} says {other}, --popularity-month says {:?}",
+                p.month
+            ),
         ));
     }
     if let Some(reason) = fp::popularity_month_problem(&p.month, today, p.max_age_days) {
