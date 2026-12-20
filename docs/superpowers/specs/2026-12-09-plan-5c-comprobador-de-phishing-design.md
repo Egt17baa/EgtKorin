@@ -71,7 +71,7 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
          reembolso) o una tarjeta sanitaria que caduca (`asks_action`); nunca sin enlace, y las palabras de
          urgencia solas no son señal.
        **Ninguna heurística ni combinación de heurísticas da «Peligro»**: una tienda que escribe «tu pedido lo trae
-       SEUR» con un enlace acortado tiene la misma forma que la estafa. Lo que cambia es que el resultado dice el
+       <paquetería>» con un enlace acortado tiene la misma forma que la estafa. Lo que cambia es que el resultado dice el
        patrón en palabras, primero, y nunca «Sin coincidencias» para esta forma.
    - **QR que no es un enlace** (red wifi, contacto, pago, SMS, teléfono o texto): se dice qué es,
      se analizan los enlaces que contenga y se marcan las señales raras. Por ejemplo, un wifi
@@ -305,12 +305,12 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - «La última versión de zxing-android-embedded sin vulnerabilidades»: la 4.3.0, la última publicada, sin
   vulnerabilidades conocidas en OSV el 2026-12-20, con su `core` forzado a la versión fijada de ZXing.
 
-**Orden del titular del 2026-12-20 sobre las estafas por SMS** (enmienda; dictamen del director `decisions-7.md`
-§93), literal salvo la parte que nombra a terceros (fuera, §75.3): «Eso es phishing, una estafa, están llegando hoy
-más que nunca estafas a sms […], tenemos que estar preparados para el pishing y las estafas más que nunca, total
-prioridad en eso por favor». Su ejemplo, un SMS que empieza por «SEUR», pide actualizar los datos de una entrega y
-enlaza a un acortador, es la prueba de oro del plan (con una ruta inventada; la dirección real no se escribe en
-ningún fichero). Resultado: las tres señales del mensaje del §2.3, siempre «Precaución», y el §3 dice «solo estas
+**Orden del titular del 2026-12-20 sobre las estafas por SMS** (enmienda; dictámenes del director `decisions-7.md`
+§93 y §95), citada solo en esta parte: «tenemos que estar preparados para el phishing y las estafas más que nunca,
+total prioridad en eso por favor». La redacción de su ejemplo, un SMS que empieza por el nombre de una paquetería,
+pide actualizar los datos de una entrega y enlaza a un acortador, es la prueba de oro del plan, con marcas y
+acortadores inventados o tomados de los datos (ningún fichero escribe el nombre de una entidad real dentro de un
+mensaje de estafa fabricado; la dirección real no se escribe en ningún fichero). Resultado: las tres señales del mensaje del §2.3, siempre «Precaución», y el §3 dice «solo estas
 cuatro peticiones».
 
 ## 11. Decisiones mías (revisables)
