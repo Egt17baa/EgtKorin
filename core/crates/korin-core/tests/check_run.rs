@@ -763,3 +763,35 @@ fn oversized_report_keeps_the_item_that_decided_the_level() {
         );
     }
 }
+
+/// Review N1 of task 10: an «Unchecked» item ranks above the items with no match, so a cut
+/// report keeps the item that made it «Sin comprobar». Here the unreadable link comes last, after
+/// 19 links of 3 200 control characters each, which a cut by text order alone would keep instead.
+#[test]
+fn oversized_report_keeps_the_unchecked_item_that_decided_the_level() {
+    let lists = Data::default().load();
+    let mut t: String = (0..19)
+        .map(|n| format!("https://a{n}.test/{} ", "\u{1}".repeat(3200)))
+        .collect();
+    t.push_str("https://[::1/");
+    let r = text(&lists, &t);
+    assert_eq!(r.level, Level::Unchecked);
+    let v = json(&r);
+    assert_eq!(v["level"], "unchecked");
+    assert_eq!(v["complete"], false);
+    let items = v["items"].as_array().expect("items");
+    assert!(
+        items.len() < 20,
+        "{} items: the report was not cut",
+        items.len()
+    );
+    assert_eq!(v["more"], 20 - items.len());
+    let last = items.last().expect("an item");
+    let last_text = last["text"].as_str().expect("text");
+    assert!(
+        last_text == "https://[::1/",
+        "the unchecked item is kept, last in text order: {last_text:.40}"
+    );
+    assert_eq!(last["level"], "unchecked");
+    assert_eq!(last["issues"], serde_json::json!(["unparsable"]));
+}

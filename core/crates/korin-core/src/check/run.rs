@@ -508,13 +508,14 @@ impl CheckReport {
             }
             .json()
         };
-        // Which items to keep, in priority order (review M1): first those at the report's level,
-        // «Danger» then «Caution», so the item that decided the level is never the one dropped;
-        // then the rest; each group in text order.
+        // Which items to keep, in priority order (review M1, N1): «Danger», then «Caution», then
+        // «Unchecked», then the rest, so the item that decided the level is never the one
+        // dropped; each group in text order.
         let rank = |l: Level| match l {
             Level::Danger => 0,
             Level::Caution => 1,
-            Level::NoMatch | Level::Unchecked | Level::Empty => 2,
+            Level::Unchecked => 2,
+            Level::NoMatch | Level::Empty => 3,
         };
         let mut order: Vec<usize> = (0..self.items.len()).collect();
         order.sort_by_key(|&i| (rank(self.items[i].level), i));
