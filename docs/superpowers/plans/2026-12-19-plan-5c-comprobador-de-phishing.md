@@ -31,10 +31,11 @@ del 2026-12-11; condiciones C0 y §3.x). Reglas de datos: `docs/legal/fuentes-de
 adversarial: `.superpowers/director/arquitectura.md`. Deuda con casa en el 5c:
 `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md` (5C-01, 5C-02, CORE-P06, CORE-P08, CORE-P09, CORE-P28;
 CORE-P05 ya está cerrada). Riesgos: `.superpowers/director/registro-de-riesgos.md` (R-20 a R-24, R-127 a R-137). Nueva
-C0.2 y veredicto de ScamSniffer, NetAPI y AdGuard: dictamen del abogado del 2026-12-20
-(`docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md`, Tarea 1). Lista de popularidad (CrUX), reglas 1 a 7, canal
-de avisos y apps de monitorización: segundo dictamen del 2026-12-20 (`docs/legal/dictamenes/2026-12-20-c02-ronda2.md`,
-Tarea 1). Quien ejecute una tarea lee también la sección de la spec y del dictamen que cita.
+C0.2 y veredicto de ScamSniffer, NetAPI y AdGuard: dictamen del abogado del 2026-12-20. Lista de popularidad (CrUX),
+reglas 1 a 7, canal de avisos y apps de monitorización: segundo dictamen del 2026-12-20. **Enmienda 69 (§76): esos dos
+dictámenes y el de Tranco no se suben nunca**; su parte pública está en `docs/legal/fuentes-de-datos.md` §10 (Tarea 1)
+y el texto entero solo en `.superpowers/director/` (ignorado por git). Tercera ronda:
+`docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (Tarea 1). Quien ejecute una tarea lee también la sección de la spec y del dictamen que cita.
 
 **Enmienda del 2026-12-20 (vinculante):** dictamen del director `decisions-7.md` §63 sobre este plan (1f375ae) y la
 respuesta del titular **O2** «Sí, retenerla» (una fuente cuya licencia no se puede comprobar durante 14 días seguidos
@@ -101,6 +102,18 @@ su `--stat` (Tarea 0c).
 correcciones de una línea): la marca cubre la entrada y su línea (FP-2); las seis webs de desinformación de uBlock no
 llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo de la revisión una a una no se sube
 (Tarea 16); y una frase en el manual (FP-5d).
+
+**Enmienda 69 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §75.3 y §76.
+`dictamen-c02-tres-fuentes.md`, `dictamen-c02-ronda2.md` y `dictamen-residuo-tranco.md` **no se suben nunca, ni
+enteros ni tachados** (nombran a terceros con un juicio); solo `2026-12-20-c02-ronda3.md` va al repositorio. Lo que
+el público necesita va a `docs/legal/fuentes-de-datos.md`: **§10** (C0.2 literal, condiciones de CrUX, regla de las
+apps de monitorización sin nombrar vendedores, veredictos con totales, condiciones de Tranco y una nota con los
+dictámenes no publicados y su SHA-256), **§11** (fichas de las fuentes nuevas) y **§12** (método de los datos
+propios). **Correspondencia en todo el plan:** una cita «dictamen del abogado §x», «dictamen de C0.2 §x» o
+«segundo dictamen §x» se **lee** en `.superpowers/director/dictamen-c02-tres-fuentes.md` o
+`.superpowers/director/dictamen-c02-ronda2.md` (solo una sesión privada) y lo que se **escribe** en el repositorio
+remite a la sección de `fuentes-de-datos.md` que se nombra junto a la cita (§10 si no se nombra otra). Nuevas reglas
+fijas en las Restricciones globales.
 
 ## Restricciones globales (Global Constraints)
 
@@ -175,7 +188,8 @@ llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo d
   texto de `data/` llevan `SPDX-License-Identifier: Apache-2.0` (`data/marcas.json`, que no admite comentarios, declara
   su licencia en `NOTICE` y en su registro); el `confusables.txt` copiado de Unicode va sin modificar (`None`).
 - **Fuentes (§64.3; las órdenes del titular del 2026-12-20 sustituyen a O1):** ninguna fuente nueva entra en
-  `data/sources.json` antes de que el dictamen del abogado del 2026-12-20 esté en el repositorio (Tarea 1, Paso 0), y
+  `data/sources.json` antes de que la §10 de `fuentes-de-datos.md` (C0.2 literal del dictamen del 2026-12-20) esté en
+  el repositorio (Tarea 1; enmienda 69), y
   ninguna fuente nueva de peligro antes del ensayo con datos reales de FP-6. **ScamSniffer** (`scamsniffer-domains`):
   **fuera de la V1**, también con el control de falsos positivos (35 entradas entre los 100 000 sitios más visitados y
   423 retiradas de proyectos legítimos pequeños, dictamen §4.1); sin lector `json-array`. **AdGuard:** las **ocho**
@@ -240,6 +254,12 @@ llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo d
   lo último de la V1, tras el Plan 6. Las listas solo se publican desde `main`. **Regla del §70.1:** una subida que
   publica texto sobre terceros (una fuente, una web, una persona) **espera la lectura del abogado** de ese texto
   cuando hay una pendiente; la revisión de ese texto pregunta «¿nombra a alguien a quien no necesita nombrar?».
+  **Precisión del §75.3:** la regla cubre el texto en el que **el proyecto mismo dice algo de un tercero nombrado**
+  (un juicio, una clasificación, el resultado de una medición); una entrada de lista citada como tal con su fuente,
+  una marca usada como vector de prueba y una plataforma nombrada como ejemplo quedan fuera.
+- **Dictámenes (§76, regla fija):** antes de subir cualquier dictamen, su revisor contesta «¿nombra a un tercero con
+  un juicio?»; si sí, el dictamen **no se sube** y solo sus conclusiones van a los documentos públicos
+  (`fuentes-de-datos.md`). No hay versiones tachadas.
 - **Verificación Rust:** `cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings &&
   cargo test --all-features && cargo test`, `cargo deny check` (también `--manifest-path core/fuzz/Cargo.toml`) y, si se
   toca `korin-jni`, `cargo test -p korin-jni --features jvm-test`. Cada objetivo de fuzz nuevo entra en
@@ -374,7 +394,8 @@ Menores, coste de CI, primera matriz con `nonutf8-nd`, o-3, R-04) → Restriccio
   `pausedUntil`; **C2** `releaseIfIdle()` al acabar la lectura; **C3** dos pasadas de ZXing en el mismo plazo,
   `Several` contado entre las dos; **C4** ZXing **3.5.4** por defecto; **C5** una fuente que la CI no puede descargar
   no entra (Tareas 16 y 17).
-- **§64.3** dictamen del abogado: al repositorio **sin cambios** (Tarea 1 Paso 0, que queda cumplido por él); C0.2
+- **§64.3** dictamen del abogado: al repositorio **sin cambios** (Tarea 1 Paso 0; **sustituido por el §76, enmienda
+  69: no se sube, sus conclusiones van a la §10 de `fuentes-de-datos.md`**); C0.2
   nueva en `fuentes-de-datos.md` (Tarea 1); ScamSniffer fuera (Tareas 1, 12, 15); AdGuard dentro (Tareas 1, 17, FP-1,
   FP-3, FP-4); NetAPI: el §64.3 preveía una «Tarea 12b» condicional; **no se escribe**, porque el titular la dejó
   fuera definitivamente (2026-12-20); base de C0.2.b como campo con su prueba (FP-2, FP-6); uBlock badware
@@ -424,7 +445,7 @@ antes).
   **una fuente retenida no corrobora nada** → FP-2.
 - **§65.3** canal de avisos totalmente automático, sin poder de retirada y **sin IA** → **FP-5a** (formulario,
   `config.yml`, frase del §4.3 en la app), **FP-5b** (flujo, lector, mirada diaria, pruebas hostiles), **FP-5c**
-  (cuarto campo de la regla 7 y su caducidad), **FP-5d** (manual de operación); los dos dictámenes, sin cambios →
+  (cuarto campo de la regla 7 y su caducidad), **FP-5d** (manual de operación); los dos dictámenes, sin cambios (**sustituido por el §76, enmienda 69**) →
   Tarea 1 Paso 0; §4.4 del abogado → Tarea 1 Paso 4; primer ejercicio real tras el PR de la V1 → FP-6 Paso 5.
 - **§65.4** (d) cambiada → FP-2 y arriba; (e) con su coste → FP-6 Paso 3.
 - **§66.1** retirada en `main` (PR de un elemento, publicación manual de recuperación): **fuera de este plan**, la
@@ -495,6 +516,14 @@ hiciera falta más, va al director (Tarea 16). (4) Tarea 0c Pasos 2–5. Pequeñ
 **Dictamen §73.3 (enmienda 68)** y su sitio: marca de `<entrada>\t<línea>` y
 `mark_does_not_match_if_the_parsed_entry_changes` → FP-2; seis webs de desinformación sin marca ni regla 7 → Tarea 16
 Paso 2b, Notas §66.2; anexo de la revisión fuera del repositorio → Tarea 16 Paso 2b; uBlock bajo el suelo → FP-5d.
+
+**Dictámenes §75.3 y §76 (enmienda 69)** y su sitio: los tres dictámenes no publicados, la ronda 3 byte a byte y
+`fuentes-de-datos.md` §10–§12 → Tarea 1 Paso 0 y Ficheros, cabecera (Spec y Correspondencia); citas del «segundo
+dictamen» y del dictamen de C0.2 → remiten a la §10 (Tarea 1, FP-R, FP-1 a FP-5d, Tareas 15–17, orden y Plan de
+subidas); regla de los dictámenes y precisión del §70.1 → Restricciones globales; notas del implementador de la Tarea 1
+→ Tarea 15 (errata de ET), Tarea 13 Paso 3b (tres textos de `LICENSES/` en los activos), Tareas 16 y 17 (descargas de
+Zscaler y jcoscia en la CI), Tarea 4 (versión y SHA-256 de confusables), Tarea 16 (número y fecha de la revisión de
+uBlock).
 
 **Qué espera a quién (enmienda 66; FP-2, FP-3, Tarea 16 y 0c ya no esperan a los cambios del §72):**
 
@@ -651,14 +680,15 @@ atada a un número está atada a una publicación. Arreglo de la rama, tarea pro
 de revisión por licencia, fichas `shadowwhisperer-*`, `et-open-phishing`, `wikidata-p856`. Skills:
 `abogado-digital:despacho-digital`, `abogado-digital:propiedad-intelectual-ia` (implementa el abogado, opus).
 
-**Ficheros:** crear `docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md` y
-`docs/legal/dictamenes/2026-12-20-c02-ronda2.md` (copias sin cambios; Paso 0),
-`docs/legal/fuentes-de-datos.md` (§1.1, §2, §4.2, fichas nuevas, fichas de las fuentes fuera de la V1, ficha
-`unit42-timely-threat-intel`),
+**Ficheros:** crear `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (copia byte a byte; Paso 0),
+`docs/legal/fuentes-de-datos.md` (§1.1, §2, §4.2, **§10** conclusiones de los dictámenes no publicados, **§11** fichas
+nuevas, **§12** método de los datos propios, fichas de las fuentes fuera de la V1, ficha
+`unit42-timely-threat-intel`), `scripts/test_docs_lists.py`,
 `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md` (§1, §3.1, §4, §8.4, texto literal del dictamen §3.20),
 `NOTICE`, crear `LICENSES/MPL-2.0.txt`, `LICENSES/CC-BY-SA-4.0.txt`, `LICENSES/Unicode-3.0.txt`.
 
-**Interfaces (Produces):** el dictamen de C0.2 del 2026-12-20 (Paso 0) y su veredicto por fuente; una ficha por id, con el
+**Interfaces (Produces):** la §10 de `fuentes-de-datos.md` (C0.2 del 2026-12-20 literal y el veredicto por fuente,
+enmienda 69) y una ficha por id en la §11, con el
 `id` que usará `data/sources.json`: `shadowwhisperer-urlshortener`, `shadowwhisperer-dynamic`, `shadowwhisperer-free`,
 `peterdavehello-shorteners`, `publicsuffix-list`, `et-open-phishing`, `ublock-badware`, `echap-stalkerware-websites`
 (su entrada la añade el Plan (ii)), `zscaler-iocs`, `easylist`, `easyprivacy`, `adguard-base-adservers`,
@@ -672,28 +702,34 @@ que su Top 1M tampoco se usa como lista de popularidad; ninguna de las dos con U
 ficha da URL de descarga exacta, URL y fecha de la licencia, `kind`, atribución literal para `NOTICE`, frase de
 modificación, regla de retirada, `attribution_url` cuando el host no es GitHub, y el texto neutro del dictamen.
 
-- [ ] **Paso 0: El dictamen de C0.2 al repositorio, sin cambios (§64.3; cumple este paso, sin segunda ronda).**
-  Copiar `.superpowers/director/dictamen-c02-tres-fuentes.md` a `docs/legal/dictamenes/2026-12-20-c02-tres-fuentes.md`
-  **byte a byte**, con §8 («Qué está verificado y qué no») y §9 («Límites»); verificar con `cmp` (sin salida) y
-  anotar el SHA-256 en el informe. El texto nuevo de C0.2 (§6 del dictamen) sustituye al del dictamen del 11-12 en
-  `fuentes-de-datos.md`, citado literal y con la fecha; vale para **todas** las fuentes, antiguas y nuevas. La lectura
-  de los textos por tipo de la nota 3 del §63.1 (incluido `ublock-badware` en `malware`) se hace en la Tarea 19, que
-  saca de su tipo a la fuente que no cumpla. **Ninguna fuente nueva entra en `data/sources.json` antes de este
-  commit** (las Tareas 15–17 y FP-1 lo citan). **Enmienda 65 (§65.4):** en el mismo commit, también
-  `.superpowers/director/dictamen-c02-ronda2.md` a `docs/legal/dictamenes/2026-12-20-c02-ronda2.md`, byte a byte,
-  con su §6 («Qué está verificado y qué no») y su §8 («Límites»), `cmp` sin salida y SHA-256 en el informe; los dos
-  dictámenes **sin cambios** (también la cabecera del formulario de su §4.2, que el canal no usa tal cual: FP-5a).
-  **Enmienda 66 (§69.1):** también `.superpowers/director/dictamen-c02-ronda3.md` a
-  `docs/legal/dictamenes/2026-12-20-c02-ronda3.md`, byte a byte, `cmp` sin salida y SHA-256 en el informe (si este
-  commit ya está hecho, un commit propio con el mismo método).
-  Commit `docs(legal): counsel's C0.2 opinions of 2026-12-20 (three rounds), unchanged (director §64.3, §65.4, §69.1)`.
+- [ ] **Paso 0 (enmienda 69, §76; sustituye al Paso 0 de las enmiendas 64 a 66):** (a) copiar
+  `.superpowers/director/dictamen-c02-ronda3.md` a `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` **byte a byte**
+  (`cmp` sin salida; SHA-256 `5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710`). (b)
+  `dictamen-c02-tres-fuentes.md`, `dictamen-c02-ronda2.md` y `dictamen-residuo-tranco.md` **no se suben**. Su parte
+  pública va a `fuentes-de-datos.md` **§10**: el texto de C0.2 (§6 del primer dictamen) literal, que sustituye al del
+  dictamen del 11-12 y vale para **todas** las fuentes; el veredicto de cada fuente con totales, en la redacción del
+  abogado cuando la dio; la lista de popularidad (CrUX) y sus condiciones, con su atribución literal; la regla de que
+  una app de monitorización legal nunca va a un tipo de peligro, **sin nombrar vendedores**; las cinco condiciones de
+  Tranco para una medición de admisión fuera de línea; y una nota con los dictámenes no publicados por fecha, título y
+  SHA-256 (`386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74` C0.2 tres fuentes,
+  `24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc` ronda 2,
+  `260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0` residuo y Tranco) y la frase «análisis interno que
+  nombra a terceros; sus conclusiones y condiciones están en este documento» (el abogado la lee en la Tarea 19). Toda
+  ficha o campo `legal` que apuntaba a uno de ellos apunta a su sección de `fuentes-de-datos.md`. (c) El implementador
+  lista las citas del plan que aún esperan esos ficheros (las de la cabecera, este paso y las del «segundo
+  dictamen») y comprueba que cada una remite a la sección pública o al dictamen privado (Correspondencia de la
+  enmienda 69). La lectura de los textos por tipo de la nota 3 del §63.1 sigue en la Tarea 19. **Ninguna fuente nueva
+  entra en `data/sources.json` antes de este commit** (las Tareas 15–17 y FP-1 lo citan). Prueba
+  `unpublished_opinions_are_not_in_the_repository` (por patrón de nombre, en `scripts/test_docs_lists.py`): **hecha**
+  por el implementador de la Tarea 1. Commit `docs(legal): counsel's round 3 unchanged; conclusions of the unpublished
+  opinions in fuentes-de-datos (director §76)`.
 
 - [ ] **Paso 1: Fichas.** Pegar las del dictamen de revisión (cuatro) y redactar las del dictamen de ampliación con
   sus condiciones, más las filas del §2. Echap: la ficha de `echap-stalkerware-websites` cubre **solo** `websites`
   (los campos `packages` y `certificates` van al Plan (ii), y la entrada de `data/sources.json` también: nota 1).
   `shadowwhisperer-urlshortener`: el abogado escribe que la condición (b) («siempre con Permitir») trata del bloqueo y
   que los acortadores nunca llegan al filtro (`engine_config_never_contains_caution_kinds`, Tarea 11; nota 4). Las
-  ocho fichas de AdGuard llevan el §5.3 del dictamen entero (solo `ads`/`trackers`; texto «coincide con una lista de
+  ocho fichas de AdGuard llevan las condiciones del §5.3 del dictamen (en la §10; enmienda 69) (solo `ads`/`trackers`; texto «coincide con una lista de
   servidores de anuncios o de rastreo (AdGuard Filters)»; en las `*_firstparty`, fuera los dominios registrables según
   la PSL; tope; remisión a los *issues* de AdguardFilters). `ublock-badware`: solo reglas puras sin `$doc`, revisión
   una a una con fecha y número (la hace la Tarea 16), retenida por encima de 2 000. `echap-stalkerware-websites`: el
@@ -705,7 +741,8 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   legítimas, dudosas, corroboración, edad; **la enmienda 66 lo sustituye abajo**: sin «dudosas» y sin cifras en las
   cuatro que nunca se publicaron); **nunca** su apéndice A ni ningún nombre de él calificado de malicioso
   (es una estimación). `echap-stalkerware-domains`: «fuera de toda lista hasta el tipo neutro del Plan (ii)», con el
-  §5 del segundo dictamen. `echap-stalkerware-hashes`: la regla de *watchware*, Traccar y Bark (FP-3). `cert-polska`:
+  regla de las apps de monitorización de la §10 de `fuentes-de-datos.md` (segundo dictamen §5, privado).
+  `echap-stalkerware-hashes`: la regla de *watchware*, Traccar y Bark (FP-3). `cert-polska`:
   `confirmed`, con los totales de FP-0 (503 coincidencias, 0 legítimas). La ficha de CrUX la escribe FP-2 Paso 6.
   **Enmienda 66 (§69.3, ronda 3 §6.2):** el veredicto de la ficha `shadowwhisperer-malware` (§3) es, literal (los
   totales comprobados contra `fp0-medicion.md`: 372, 37 y 99,7 %; si la Tarea 0c ya trajo este texto de `main`, se
@@ -731,7 +768,7 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
 - [ ] **Paso 4: Enmiendas.** §1.1 de `fuentes-de-datos.md` (EasyList levantada el 2026-12-11; AdGuard con la salvedad
   literal) y los cuatro cambios literales del diseño v1 del dictamen §3.20, con fecha. Ficha de Unit 42: el motivo
   vigente es el del dictamen §3.10 (calidad, binarios legítimos, posibles datos personales), no «GPL» (spec §13.3).
-  **§4.4 del segundo dictamen:** el §4.2 de `fuentes-de-datos.md` deja de mandar una retirada a `data/never-block.txt`;
+  **§4.4 del segundo dictamen (privado; lo público es este §4.2):** el §4.2 de `fuentes-de-datos.md` deja de mandar una retirada a `data/never-block.txt`;
   la herramienta propia es `data/falsos-positivos.txt` (regla 7, FP-5c), que **no** responde a avisos (§65.3.5), y
   `never-block.txt` queda para hosts del sistema, de la app y de marcas; la plantilla P6-02 y el registro los escribe
   FP-5d.
@@ -882,6 +919,8 @@ scripts.rs}`, test `core/crates/korin-core/tests/check_confusables.rs`, fuzz `co
 ```rust
 pub const CONFUSABLES_VERSION: &str;           // the file's `# Version:` value
 pub const CONFUSABLES_SHA256: &str;            // of the vendored file, also in the ficha `unicode-confusables`
+// Amendment 69 (Task 1 implementer's note): this task writes the version and the SHA-256 into that ficha of
+// fuentes-de-datos.md §11; Task 1 leaves them pending.
 pub fn skeleton(s: &str) -> String;            // fold, then confusables prototype, then ASCII lowercase
 pub enum ScriptClass { Common, Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, Devanagari, Thai, Georgian,
                        Hangul, Han, Hiragana, Katakana, Bopomofo, Other }
@@ -1307,7 +1346,7 @@ descarta.
 
 **Ficheros:** `scripts/{check_notice_covers.py,publish_lists.py,fetch_sources.py,fetch_snapshot.py,
 test_data_files.py}`, `data/sources.json` (campo nuevo), `.github/workflows/lists.yml`, `android/app/build.gradle.kts`
-(copia de `list-licences.json`), `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/ui/settings/{LicensesScreen.kt,
+(copia de `list-licences.json` y, enmienda 69, de tres textos de `LICENSES/`), `android/app/src/main/kotlin/io/github/egt17baa/egtkorin/ui/settings/{LicensesScreen.kt,
 LegalTexts.kt}`, `docs/formats.md` («sources.json», «Publicación»); pruebas `scripts/test_check_notice_covers.py`,
 `scripts/test_publish_lists.py`, `scripts/test_fetch_sources.py`, `scripts/test_fetch_snapshot.py`,
 `scripts/test_data_files.py`, `android/app/src/test/kotlin/io/github/egt17baa/egtkorin/ui/settings/LicensesScreenTest.kt`.
@@ -1350,6 +1389,10 @@ abogado confirma en esta tarea que adjuntar el paquete a cada release del APK cu
   `licenses_screen_names_each_bundled_list_licence`, `licenses_screen_without_list_licences_points_to_release`.
 - [ ] **Paso 2: Verlas fallar:** `python3 -m unittest discover -s scripts` y JUnit local.
 - [ ] **Paso 3: Implementar.**
+- [ ] **Paso 3b (enmienda 69, nota del implementador de la Tarea 1):** `android/app/build.gradle.kts` (tarea que
+  copia `NOTICE` y `LICENSES/` a los activos, hoy solo Apache-2.0 y los dos ficheros de terceros) copia también
+  `LICENSES/MPL-2.0.txt`, `LICENSES/CC-BY-SA-4.0.txt` y `LICENSES/Unicode-3.0.txt`, y la pantalla «Licencias» los
+  muestra; prueba `licence_texts_of_bundled_data_are_app_assets` (los tres en los activos del APK de depuración, CI).
 - [ ] **Paso 4: Verificar** `python3 -m unittest discover -s scripts`, Kotlin local y, en CI, una ejecución de
   `lists.yml` en modo de prueba (`--dry-run`). El abogado deja escrita su confirmación del paquete de fuente por
   release del APK (en el dictamen de la Tarea 19 o en una nota fechada en `docs/legal/dictamenes/`).
@@ -1432,7 +1475,8 @@ distinguir «la lista no viene en el manifiesto» de «falta».
 
 ### Task FP-R: Fuentes fuera de la V1 y Echap fuera de `malware`
 
-**Spec:** decisions-7 §66.2 (tabla), §65.1 punto 1; segundo dictamen §5; R-132, R-135, R-137. **Primer commit de
+**Spec:** decisions-7 §66.2 (tabla), §65.1 punto 1; regla de las apps de monitorización (`fuentes-de-datos.md` §10; segundo
+dictamen §5, privado); R-132, R-135, R-137. **Primer commit de
 datos del carril B** (antes de la Tarea 1; no espera a Q2 ni a Q3; **después de la Tarea 0c**, §70.1).
 Skills: `desarrollo-movil-senior`.
 
@@ -1487,7 +1531,8 @@ es la misma.
 ### Task FP-1: Dominio registrable con la PSL real; reglas 1, 1b, 2 a 4 y 7; multiinquilino; grupo (c) estático
 
 **Spec:** decisions-7 §64.6 (reglas 1–4, 7; FP-1), §64.3 (AdGuard: PSL real), §66.2 (regla 1b, fichero de
-multiinquilino), §65.3.5 (formato de la regla 7); dictamen del abogado §5.3.2, §5.3.4, §6 C0.2.c. Skills: Doctor Rust
+multiinquilino), §65.3.5 (formato de la regla 7); dictamen del abogado §5.3.2, §5.3.4, §6 C0.2.c (públicos en `fuentes-de-datos.md`
+§10). Skills: Doctor Rust
 (`doctor-rust`).
 
 **Ficheros:** crear `core/crates/korin-cli/src/fp.rs`; `core/crates/korin-cli/src/{build.rs,main.rs}`; crear
@@ -1591,7 +1636,7 @@ hoy de nunca bloquear, **sin** subdominios y sin copiarlos a `never-block.txt`; 
 
 **Spec:** §64.6 (reglas 5, 6, umbrales; FP-2), §64.3 (base de C0.2.b como campo), §65.2 (CrUX), §65.4 (decisión (d)
 cambiada), §66.2 (revisión una a una = confirmación; regla 5 nunca en `ads`/`trackers`), §66.3.4 (medición ligada a la
-definición); segundo dictamen §2.4 y §3.2. Skills: Doctor Rust, `desarrollo-movil-senior` (scripts).
+definición); segundo dictamen §2.4 y §3.2 (condiciones de CrUX en `fuentes-de-datos.md` §10). Skills: Doctor Rust, `desarrollo-movil-senior` (scripts).
 
 **Ficheros:** `core/crates/korin-cli/src/{fp.rs,build.rs,main.rs}`, `scripts/fetch_sources.py`,
 `scripts/publish_lists.py`, `data/sources.json` (valores provisionales, abajo), `docs/formats.md`,
@@ -1601,7 +1646,7 @@ definición); segundo dictamen §2.4 y §3.2. Skills: Doctor Rust, `desarrollo-m
 **Interfaces (Produces):**
 - `korin build --popularity <fichero> --popularity-format crux-csv --popularity-top 1000000 --popularity-expected
   1000000 --popularity-month <AAAA-MM> --popularity-max-age-days 60 --popularity-canaries <fichero>` o, en su lugar,
-  `--popularity-pending`. **Lista propuesta (§65.2, segundo dictamen §2.4): CrUX, primer millón, del volcado mensual
+  `--popularity-pending`. **Lista propuesta (§65.2, segundo dictamen §2.4; `fuentes-de-datos.md` §10): CrUX, primer millón, del volcado mensual
   `zakird/crux-top-lists`; aprobada por el titular (Q1 «Sí», 2026-12-20)**; hasta FP-2 Paso 6 la regla 5 no tiene
   entrada y no se activa ninguna fuente de peligro nueva. Sin segunda lista ni reserva en la V1 (Majestic solo por fallo del director
   y palabra del titular); NetAPI Top 1M nunca («NetAPI fuera definitivamente»). **`crux-csv`:** cada fila
@@ -1615,7 +1660,7 @@ definición); segundo dictamen §2.4 y §3.2. Skills: Doctor Rust, `desarrollo-m
   elegido **entre los nombres que FP-0b encontró presentes** (los 11 de nunca bloquear y las 30 marcas), **nunca**
   servidores de API; con **menos del 90 %** de ellos presentes ⇒ falla cerrada. El fichero de popularidad **nunca**
   en el repositorio, en un artefacto ni en una release (como mucho, la caché de Actions); el informe anota su SHA-256 y
-  su mes y lleva la atribución literal del §2.4.6 del segundo dictamen.
+  su mes y lleva la atribución literal del §2.4.6 del segundo dictamen, copiada en la §10 de `fuentes-de-datos.md`.
 - Campos de `data/sources.json` para las fuentes de peligro:
 ```json
 "confidence": "confirmed" | "community" | "heuristic",
@@ -1681,7 +1726,7 @@ informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca**
   `danger_source_without_c02b_basis_is_refused`, `danger_source_without_confidence_is_refused`,
   `one_by_one_basis_over_2000_or_without_marks_is_refused`, `popularity_pending_build_is_never_published`; enmienda 65:
   `crux_www_origin_protects_registrable_domain` y `crux_platform_origin_does_not_protect_platform_apex` (las dos del
-  §3.2 del segundo dictamen: `evil.pages.dev` no queda protegido por `https://algo.pages.dev`),
+  §3.2 del segundo dictamen, recogidas en la §10: `evil.pages.dev` no queda protegido por `https://algo.pages.dev`),
   `popularity_age_counts_from_end_of_data_month` (mes 2026-11: vale el 2027-01-29, falla el 2027-01-31),
   `popularity_with_under_90_percent_of_canaries_fails_closed` (enmienda 66: 89 % falla, 90 % pasa; sustituye a
   `popularity_without_a_canary_fails_closed`), `popularity_month_in_the_future_fails_closed` (guarda de (i): con hoy
@@ -1703,9 +1748,10 @@ informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca**
 - [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI.
 - [ ] **Paso 5: Commit** `feat(cli): popularity, source confidence, stale-source hold and fail-closed checks`.
 - [ ] **Paso 6 (Q1 contestada: «Sí», 2026-12-20; ya no espera):** entrada `crux-top-1m` (`kind` propio que nunca se
-  publica, `crux-csv`, `CC-BY-4.0`), ficha en `fuentes-de-datos.md` con el §2.4 entero, atribución en `NOTICE`,
+  publica, `crux-csv`, `CC-BY-4.0`), ficha en la §11 de `fuentes-de-datos.md` que remite a las condiciones de la §10
+  (las escribió la Tarea 1; el §2.4 del dictamen no se copia entero), atribución en `NOTICE`,
   huella de la línea de licencia de la página de metodología de Google en el vigilante (Tarea 18) **que falla cerrada**:
-  sin poder comprobarla 14 días, la compilación falla (la regla 5 nunca se desactiva; segundo dictamen §2.4.7). La
+  sin poder comprobarla 14 días, la compilación falla (la regla 5 nunca se desactiva; segundo dictamen §2.4.7, en la §10). La
   descarga lista `data/global/` y baja el `AAAAMM.csv.gz` más reciente (decisión (i)); `lists.yml` deja
   `--popularity-pending`. Pruebas `popularity_source_is_never_a_published_kind`,
   `popularity_file_is_never_an_artifact_or_asset`, `crux_licence_unverifiable_fails_closed`. Commit
@@ -1717,7 +1763,7 @@ informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca**
 
 **Spec:** §64.6 (informe, alarma de fuente, FP-3), §64.3 (AdGuard: retención por crecimiento por la lógica del suelo;
 uBlock por encima de 2 000), §63.3 (suelo); §65.1 punto 2 (hashes de Echap), §65.3.1 (crecimiento de una fuente de
-peligro), §66.3.5 (reglas de sufijo); dictamen del abogado §5.3.5, §6 C0.2.c. **El `--hold` y el suelo por tipo
+peligro), §66.3.5 (reglas de sufijo); dictamen del abogado §5.3.5, §6 C0.2.c (públicos en la §10). **El `--hold` y el suelo por tipo
 pasan aquí desde la Tarea 18** (decisión (h) de las Notas); la Tarea 18 los consume. Skills: Doctor Rust,
 `desarrollo-movil-senior`.
 
@@ -1816,7 +1862,7 @@ FP-2).
 ### Task FP-4: Puerta de salida, prevención y ampliación de nunca bloquear
 
 **Spec:** §64.6 (umbrales, FP-4), §64.3 (adiciones a `never-block.txt`), §63.5.4 (cruce), **§66.3 puntos 2, 3, 4 y 6**,
-§65.2 (iii); dictamen del abogado §5.3.3, §6 C0.2.a. **`scripts/cross_check_sources.py` pasa aquí desde la Tarea 15**
+§65.2 (iii); dictamen del abogado §5.3.3, §6 C0.2.a (públicos en la §10). **`scripts/cross_check_sources.py` pasa aquí desde la Tarea 15**
 (decisión (g)). Skills:
 `desarrollo-movil-senior`.
 
@@ -2033,7 +2079,8 @@ ante una reclamación legal formal (la prepara una sesión, abogado primero), **
 
 ### Task FP-5d: Manual de operación del canal
 
-**Spec:** §65.3 puntos 3, 5, 6 y 7; segundo dictamen §4.4. Skills: `abogado-digital:despacho-digital`.
+**Spec:** §65.3 puntos 3, 5, 6 y 7; segundo dictamen §4.4 (privado; lo público es el §4.2 de `fuentes-de-datos.md`)
+y ronda 3. Skills: `abogado-digital:despacho-digital`.
 
 **Ficheros:** crear `docs/legal/falsos-positivos.md`; `scripts/test_docs_lists.py`.
 
@@ -2175,7 +2222,7 @@ ET.
 `scripts/test_cross_check_sources.py`.
 
 **Interfaces:**
-- Consumes: el dictamen de C0.2 en el repositorio (Tarea 1 Paso 0; sin él no se añade nada), tipos y formatos de
+- Consumes: la §10 de `fuentes-de-datos.md` en el repositorio (Tarea 1 Paso 0; sin ella no se añade nada), tipos y formatos de
   T11–T12, `attribution_url` y licencias de T13, datos propios de T14; `cross`, `PROTECTED_SETS`,
   `APP_AND_SYSTEM_HOSTS` y `output_gate` (FP-4, antes aquí); campos y reglas de FP-1 a FP-3; el ensayo de FP-6.
 - Produces: cinco entradas nuevas en `data/sources.json` (`publicsuffix-list` ya entró en FP-1): tres `domains` de
@@ -2192,7 +2239,10 @@ ET.
   `OUT_OF_V1_SOURCES` (§64.3).
 - [ ] **Paso 2: Ejecutar `korin build` en local** sobre las descargas reales (scratchpad) y anotar `entries`/`skipped`
   por fuente. Para ET: la lista de dominios con su `sid` va al abogado (condición (i)) y se mide el solapamiento con
-  las otras fuentes de phishing; la fuente no se añade hasta su visto bueno. `cross_check_sources.py` sobre
+  las otras fuentes de phishing; la fuente no se añade hasta su visto bueno. **Enmienda 69 (nota del implementador de
+  la Tarea 1):** la licencia de ET trae una errata y `check_notice_covers.py` busca la redacción correcta de la
+  BSD-3; al activar `et-open-phishing` esta tarea **adapta la comprobación** (una excepción nominativa para ese texto,
+  con su prueba `et_licence_typo_is_accepted_only_for_et`) **sin alterar el texto de ET** en `NOTICE`. `cross_check_sources.py` sobre
   `et-open-phishing`: un cruce no vacío va al director antes de seguir. **Enmienda 65:** `et-open-phishing` es una
   fuente de peligro nueva: espera a FP-2 Paso 6 (Q1 «Sí»), **a la línea del abogado sobre Tranco** (enmienda 66,
   §69.2, §70.4: no entra con una medición solo de CrUX) y a su medición
@@ -2207,7 +2257,7 @@ ET.
 
 ### Task 16: Fuentes de amenazas
 
-**Spec:** §13.1; fichas `ublock-badware`, `zscaler-iocs`; dictamen de C0.2 (Tarea 1 Paso 0; §6, tabla de uBlock);
+**Spec:** §13.1; fichas `ublock-badware`, `zscaler-iocs`; conclusiones del dictamen de C0.2 en la §10 de `fuentes-de-datos.md` (§6, tabla de uBlock);
 decisions-7 §64.2 C5, §64.3. Skills: `desarrollo-movil-senior`; abogado para la primera salida de Zscaler.
 
 **Ficheros:** `data/sources.json`, `scripts/test_data_files.py`.
@@ -2228,8 +2278,9 @@ a los ficheros de campaña que fija la ficha). **No entran:** `netapi-compromise
 Echap) no se toca. **C5 (§64.2):** una fuente cuya descarga no puede hacer la CI **no entra** (sin espejo ni copia
 manual).
 
-- [ ] **Paso 1: Puerta.** El dictamen de C0.2 está en el repositorio; el informe del ensayo de FP-6 está con el
-  director; **descarga real de Zscaler (el `zip`) desde la CI** en `lists.yml --dry-run`; si falla, Zscaler no se
+- [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; el informe del ensayo de FP-6 está con el
+  director; **descarga real de Zscaler (el `zip`) desde la CI** en `lists.yml --dry-run` (también nota del
+  implementador de la Tarea 1, enmienda 69); si falla, Zscaler no se
   añade y va al director.
 - [ ] **Paso 2: Prueba que falla:** `threat_sources_present_with_fichas`, `ublock_badware_is_one_by_one_with_hash`,
   `no_out_of_v1_source_in_sources_json` sigue verde.
@@ -2237,7 +2288,8 @@ manual).
   **no se sube** (enmienda 68, §73.3.3: es una afirmación propia sobre sitios nombrados); se queda en
   `.superpowers/director/` (ignorado por git); la ficha pública da **solo número, fecha y método**. Un dominio
   legítimo conocido va al director y la fuente no se añade sin su palabra; cada regla aprobada deja su marca en
-  `data/revisadas/ublock-badware.sha256` (enmienda 67). **Enmienda 65 (§66.2):** la revisión una a una **cuenta
+  `data/revisadas/ublock-badware.sha256` (enmienda 67); esta tarea escribe el número y la fecha de la revisión en la
+  ficha `ublock-badware` de la §11 (la Tarea 1 los deja pendientes; enmienda 69). **Enmienda 65 (§66.2):** la revisión una a una **cuenta
   como confirmación** (`c02b_basis.via = "one-by-one"`, entra sola por la regla 6, FP-2). **Enmienda 68 (§73.3.2,
   sustituye al §66.2):** las **6 webs de desinformación** que FP-0 señaló **no reciben marca** (así no se publican) y
   **no** llevan líneas de la regla 7 ni aparecen en ningún fichero público; la entrada con forma de IP sale por la
@@ -2257,7 +2309,7 @@ manual).
 ### Task 17: Fuentes de anuncios y rastreo
 
 **Spec:** §13.1; fichas `easylist`, `easyprivacy`, las **ocho** `adguard-*`, `notrack-trackers`,
-`jcoscia-evasive-ads`, `perflyst-smarttv`; dictamen de C0.2 (Tarea 1 Paso 0; §5.3, §6 C0.2.c); decisions-7 §64.2 C5,
+`jcoscia-evasive-ads`, `perflyst-smarttv`; conclusiones del dictamen de C0.2 en la §10 de `fuentes-de-datos.md` (§5.3, §6 C0.2.c); decisions-7 §64.2 C5,
 §64.3, §64.4 (grupo (c)). Skills: `desarrollo-movil-senior`.
 
 **Ficheros:** `data/sources.json`, `data/never-block.txt` (solo si la medición lo exige), `scripts/test_data_files.py`;
@@ -2276,8 +2328,9 @@ por la regla existente), `jcoscia-evasive-ads` (`ads`), `perflyst-smarttv` (`tra
 (se cita la prueba del 5b que lo fija; si no hay, `allow_action_visible_on_ads_and_trackers_block`). **C5 (§64.2):**
 jcoscia (Codeberg) entra solo si la CI la descarga; sin espejo ni copia manual.
 
-- [ ] **Paso 1: Puerta.** El dictamen de C0.2 está en el repositorio; FP-1 y FP-3 hechos (la PSL real está en el
-  canal antes de la primera `*_firstparty`); **descarga real de jcoscia desde Codeberg en la CI**
+- [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; FP-1 y FP-3 hechos (la PSL real está en el
+  canal antes de la primera `*_firstparty`); **descarga real de jcoscia desde Codeberg en la CI** (también nota del
+  implementador de la Tarea 1, enmienda 69)
   (`lists.yml --dry-run`); si falla, jcoscia no se añade y va al director.
 - [ ] **Paso 2: Prueba que falla:** `ads_tracker_sources_present_with_fichas`;
   `adguard_eight_sections_firstparty_subdomains_only` (las ocho, las tres `*_firstparty` con `subdomains_only` y las
@@ -2336,7 +2389,7 @@ se publica** (falta en el manifiesto nuevo; la app dice que falta esa lista, nun
 desaparecida o sin comprobar desde `AAAA-MM-DD`/nunca) y cada tipo no publicado.
 **CrUX (§65.2, enmienda 65):** la huella de su licencia (línea de la página de metodología de Google) es la única
 que **no retiene**: sin poder comprobarla durante 14 días, la compilación **falla** (la regla 5 nunca se desactiva;
-segundo dictamen §2.4.7); prueba `crux_licence_unverifiable_fails_closed` (de FP-2 Paso 6, que la entrada añade).
+segundo dictamen §2.4.7, en la §10); prueba `crux_licence_unverifiable_fails_closed` (de FP-2 Paso 6, que la entrada añade).
 **Días (§64.1):** `HOLD_AFTER_DAYS = 14`, fijo: es el número de la pregunta que contestó el titular y el que usa el
 dictamen (§2.6, §5.2.6); se escribe en la sección del vigilante de `fuentes-de-datos.md`.
 
@@ -2805,7 +2858,7 @@ sin ficheros comunes: carril A (motor) 2–10 y después 11–12; carril B FP-R,
 `scripts/`, `data/`, `NOTICE`, `docs/legal/`). Dependencias que el
 orden respeta: 0b antes de cualquier otro commit de documentos o del arnés del 5c; 0c antes de FP-R (§70.1); FP-3
 antes de FP-7 (campo `withheld`); FP-7 antes de 20 y 22 (`absent_by_manifest`, `notes`); 3 antes de 5 y 7; 6 antes de 7–10;
-10 antes de 11 (los dos tocan `korin-jni`); 11 antes de 12 y 18 (`build.rs`); 1 (con su Paso 0, el dictamen de C0.2 en el repositorio)
+10 antes de 11 (los dos tocan `korin-jni`); 11 antes de 12 y 18 (`build.rs`); 1 (con su Paso 0, la §10 de `fuentes-de-datos.md` en el repositorio)
 antes de 13–17, de FP-1 y de **toda** entrada nueva de `data/sources.json`; 3, 11, 13 y 14 antes de FP-1 (PSL, tipo
 `psl`, licencia `MPL-2.0` solo en `psl`, `marcas.json` y alojamientos); FP-1 a FP-4 antes de 15–17
 (`cross_check_sources.py`, grupo (c), PSL real antes de la primera `*_firstparty`); FP-3 antes de 18 (`--hold`, suelo);
@@ -2823,7 +2876,7 @@ subida que **no** toca `android/`, `core/` ni un activo que la app copia (`data/
 | Subida | Contenido | Matriz | Puerta |
 |---|---|---|---|
 | 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va al director; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
-| 2 | Tareas 0c (merge de `main` tras el PR #4), 0d (`EngineSmokeTest`), FP-R, 1, 6–14 (fuentes fuera de la V1, los tres dictámenes de C0.2, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
+| 2 | Tareas 0c (merge de `main` tras el PR #4), 0d (`EngineSmokeTest`), FP-R, 1, 6–14 (fuentes fuera de la V1, la ronda 3 y la §10 de `fuentes-de-datos.md`, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
 | 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists.yml --dry-run` verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
 | 4 | Tareas 19–24 (textos, app, QR, pantalla, entradas, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host y costes) |
 | 5 | Tarea 25 y la ola de correcciones | sí | CI final en las cinco versiones; lista F/R del director |
