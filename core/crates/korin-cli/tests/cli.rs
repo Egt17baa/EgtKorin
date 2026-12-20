@@ -5898,7 +5898,7 @@ fn build_reads_the_new_source_formats() {
         BuildFixture::source_lines(&out)[..3],
         [
             "source echap entries=2 skipped=0",
-            "source et entries=2 skipped=1",
+            "source et entries=2 skipped=0 filtered=1",
             "source zs entries=2 skipped=1",
         ]
     );
@@ -5908,4 +5908,33 @@ fn build_reads_the_new_source_formats() {
     let ads = f.domain_set("ads");
     assert!(ads.matches("uno.et.example") && ads.matches("dos.et.example"));
     assert!(!ads.matches("viejo.et.example"));
+}
+
+/// Director's decision §118, I-2: a `suricata-et` source's `max_entry_age_days` shortens its
+/// window in the build (here 30 days before 2026-12-04); the rules it leaves out are `filtered`.
+#[test]
+fn build_suricata_et_max_entry_age_shortens_the_window() {
+    let rule = |sid: u32, name: &str, updated: &str| {
+        format!(
+            "alert dns any any -> any any (msg:\"ET PHISHING\"; dns.query; content:\"{name}\"; \
+             bsize:{}; sid:{sid}; rev:1; metadata:updated_at {updated};)\n",
+            name.len()
+        )
+    };
+    let text = [
+        rule(2_050_001, "nuevo.et.example", "2026_11_04"),
+        rule(2_050_002, "otro.et.example", "2026_12_01"),
+        rule(2_050_003, "mes.et.example", "2026_11_03"),
+    ]
+    .concat();
+    let mut f = BuildFixture::new("et-max-age");
+    f.source("et", "ads", "suricata-et", &text);
+    f.sources[0]["max_entry_age_days"] = 30.into();
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        BuildFixture::source_lines(&out)[..1],
+        ["source et entries=2 skipped=0 filtered=1"]
+    );
+    let ads = f.domain_set("ads");
+    assert!(ads.matches("nuevo.et.example") && !ads.matches("mes.et.example"));
 }

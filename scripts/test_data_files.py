@@ -127,6 +127,7 @@ def sources_shape_error(sources):
     (or "exclude") and format; kind "psl" <-> format "psl"; kind "hashes" <-> a hash format; `exclude` only on a
     domain source, naming only hosts, domains or adblock sources; kind "exclude" only in those; at most one psl
     source."""
+    formats = {o.get("id"): o.get("format") for o in sources}
     for s in sources:
         sid, kind, fmt = s.get("id"), s.get("kind"), s.get("format")
         if kind not in KINDS | {"exclude"} or fmt not in FORMATS:
@@ -139,9 +140,11 @@ def sources_shape_error(sources):
             return "source %s: kind \"exclude\" needs format hosts, domains or adblock" % sid
         if s.get("exclude") and fmt not in DOMAIN_FORMATS:
             return "source %s: exclude only applies to domain sources" % sid
-        formats = {o.get("id"): o.get("format") for o in sources}
-        if any(formats.get(ex) not in SUBTRACTED_FORMATS for ex in s.get("exclude") or []):
-            return "source %s: exclude names a source that is not hosts, domains or adblock" % sid
+        for ex in s.get("exclude") or []:
+            if ex not in formats:
+                return "source %s: exclude names unknown source %s" % (sid, ex)
+            if formats[ex] not in SUBTRACTED_FORMATS:
+                return "source %s: exclude names a source that is not hosts, domains or adblock" % sid
     if sum(s.get("kind") == "psl" for s in sources) > 1:
         return "only one source may have kind \"psl\""
     return None
@@ -356,6 +359,10 @@ class SourcesJson(unittest.TestCase):
                     [src("a", "exclude", "echap-websites")], [src("a", "ads", "json-array")],
                     [src("a", "ads", "domains", exclude=["b"]), src("b", "phishing", "suricata-et")]):
             self.assertIsNotNone(sources_shape_error(bad), bad)
+        # Review of Task 12, m-6: an unknown id is named as such.
+        self.assertIn("unknown source z", sources_shape_error([src("a", "ads", "domains", exclude=["z"])]))
+        self.assertIn("not hosts, domains or adblock",
+                      sources_shape_error([src("a", "ads", "domains", exclude=["b"]), src("b", "ads", "suricata-et")]))
 
     def test_skip_bounds(self):
         # decisions-7 §14: a per-source max_skipped_ratio is at most 0.95 (never 1) and above 0.5 needs min_entries.

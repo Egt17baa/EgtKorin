@@ -1,0 +1,9 @@
+# Emerging Threats style rules, made up for the fuzz seed (example names only)
+alert dns $HOME_NET any -> any any (msg:"ET PHISHING DNS Query to Domain (uno.ejemplo.test)"; dns.query; content:"uno.ejemplo.test"; nocase; bsize:16; reference:url,www.proofpoint.com/x; classtype:social-engineering; sid:2050001; rev:1; metadata:created_at 2026_01_02, updated_at 2026_11_30;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"ET PHISHING Domain in TLS SNI"; flow:established,to_server; tls.sni; bsize:16; content:"dos.ejemplo.test"; fast_pattern; classtype:social-engineering; sid:2050002; rev:2; metadata:created_at 2026_01_02, updated_at 2026_10_01;)
+alert dns $HOME_NET any -> any any (msg:"ET PHISHING DNS Query to Domain"; dns.query; dotprefix; content:".tres.ejemplo.test"; nocase; endswith; sid:2050003; rev:1; metadata:updated_at 2026_09_15;)
+alert dns $HOME_NET any -> any any (msg:"ET PHISHING Old Domain"; dns.query; content:"viejo.ejemplo.test"; bsize:18; sid:2050004; rev:1; metadata:updated_at 2020_01_01;)
+alert dns $HOME_NET any -> any any (msg:"ET PHISHING Observed by someone"; dns.query; content:"tercero.ejemplo.test"; bsize:20; reference:url,x.example/y; sid:2050005; rev:1; metadata:updated_at 2026_11_30;)
+pass dns $HOME_NET any -> any any (msg:"ET PHISHING allow"; dns.query; content:"pase.ejemplo.test"; bsize:17; sid:2050006; rev:1; metadata:updated_at 2026_11_30;)
+alert http $HOME_NET any -> any any (msg:"ET PHISHING landing"; http.uri; content:"/login"; startswith; sid:2050007; rev:1; metadata:updated_at 2026_11_30;)
+alert dns any any -> any any (msg:"truncated"; sid:2050008

@@ -606,6 +606,15 @@ class FalsePositiveFields(unittest.TestCase):
 
     def test_max_entry_age_needs_a_dated_format(self):
         self.assertTrue(fs.validate_source(danger(max_entry_age_days=540)))
+        # Director's decision §118, I-2: only suricata-et, and only shortening its 18 months (at most 546 days).
+        for days in (1, 30, 546):
+            self.assertEqual(fs.validate_source(danger(format="suricata-et", max_entry_age_days=days)), [], days)
+        for days in (0, 547, 30.0, True, "30", None):
+            if days is None:
+                continue
+            self.assertTrue(fs.validate_source(danger(format="suricata-et", max_entry_age_days=days)), days)
+        for fmt in ("hosts", "adblock", "echap-websites", "hashes-text"):
+            self.assertTrue(fs.validate_source(danger(format=fmt, max_entry_age_days=30)), fmt)
 
     def test_copies_of_itself_or_repeated(self):
         self.assertTrue(fs.validate_source(danger(copies=["p"])))

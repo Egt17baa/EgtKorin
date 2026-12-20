@@ -44,22 +44,38 @@ const ET_NEUTRAL_OPTIONS: [&str; 12] = [
 /// `echap-websites`: the items `- <name>` of every `websites:` key of Echap's `ioc.yaml`, as exact
 /// entries. A line reader, not a YAML parser: every other key (`packages`, `certificates`, `c2`,
 /// names, free text) is ignored, and the block ends at the first line that is not one of its
-/// items. An item that is not a name (a URL, a mapping, text) is skipped.
+/// items. An item that is not a name (a URL, a mapping, text) is skipped. The text of a block
+/// scalar (`key: |`, `key: >-`...: every line more indented than its key) is free text, never
+/// read (review of Task 12, m-2).
 pub fn parse_echap_websites(text: &str) -> ParseReport {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut report = ParseReport::default();
     // Indentation of the `websites:` key whose block is open.
     let mut block: Option<usize> = None;
+    // Column of the key (or item) whose block scalar is open.
+    let mut scalar: Option<usize> = None;
     for line in text.lines() {
         let content = line.trim_end();
         let trimmed = content.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed.is_empty() {
             continue;
         }
         let indent = content.len() - trimmed.len();
+        if let Some(col) = scalar {
+            if indent > col {
+                continue;
+            }
+            scalar = None;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
         if let Some(key_indent) = block {
             if indent >= key_indent && (trimmed == "-" || trimmed.starts_with("- ")) {
                 let item = strip_yaml_comment(trimmed.get(1..).unwrap_or_default()).trim();
+                if block_scalar(item) {
+                    scalar = Some(indent);
+                }
                 match yaml_scalar(item).and_then(normalize) {
                     Some(d) => report.domains.push((d, MatchKind::Exact)),
                     None => report.skipped += 1,
@@ -70,9 +86,16 @@ pub fn parse_echap_websites(text: &str) -> ParseReport {
         }
         // The key may be the first of a list item (`- websites:`): its column is after the `- `.
         let key = trimmed.strip_prefix("- ").map_or(trimmed, str::trim_start);
+        let column = indent + trimmed.len() - key.len();
+        if key
+            .split_once(':')
+            .is_some_and(|(_, v)| block_scalar(strip_yaml_comment(v).trim()))
+        {
+            scalar = Some(column);
+        }
         if let Some(rest) = key.strip_prefix("websites:") {
             if strip_yaml_comment(rest).trim().is_empty() {
-                block = Some(indent + trimmed.len() - key.len());
+                block = Some(column);
             } else {
                 // `websites: [a, b]` or a value on the same line: not read, never silent.
                 report.skipped += 1;
@@ -80,6 +103,12 @@ pub fn parse_echap_websites(text: &str) -> ParseReport {
         }
     }
     report
+}
+
+/// A block scalar indicator: `|` or `>`, then only chomping and indentation indicators.
+fn block_scalar(v: &str) -> bool {
+    v.strip_prefix(['|', '>'])
+        .is_some_and(|rest| rest.bytes().all(|b| matches!(b, b'-' | b'+' | b'0'..=b'9')))
 }
 
 /// The text before a ` #` comment.
@@ -101,48 +130,85 @@ fn yaml_scalar(item: &str) -> Option<&str> {
     plain.then_some(unquoted)
 }
 
-/// `suricata-et`: the ET-authored, recent rules of `emerging-phishing.rules` that match one exact
-/// name (`dns.query`/`tls.sni`; `content:"<n>"`; `bsize:<len(n)>`) or one name and its
-/// subdomains (`dotprefix; content:".<n>"; endswith`). `today` is the build date (`YYYY-MM-DD`);
-/// with an invalid one no rule is recent. Blank lines and `#` lines (disabled rules) are not
-/// rules; every other line that gives no entry is counted in `skipped`.
-pub fn parse_suricata_et(text: &str, today: &str) -> ParseReport {
+/// What [`parse_suricata_et`] read: the entries and the lines that are not a well-formed rule
+/// (`skipped`, in the source's skipped ratio), and apart the well-formed rules the policy leaves
+/// out (`filtered`: `sid`, reference, `msg`, age, action or shape), which never enter the ratio
+/// (director's decision §118, I-1 (c)).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EtReport {
+    pub report: ParseReport,
+    pub filtered: usize,
+}
+
+/// One option of a rule: `key` or `key:value`.
+type RuleOption<'a> = (&'a str, Option<&'a str>);
+
+/// One rule line, judged.
+enum EtRule {
+    Entry(String, MatchKind),
+    /// Well formed, left out by the policy.
+    Filtered,
+    /// Not a well-formed rule.
+    Malformed,
+}
+
+/// Longest `max_entry_age_days` a `suricata-et` source may set: the shortest 18 months (546 days,
+/// from September to February of a common year), so the field can only shorten the window of
+/// condition (c), never lengthen it (director's decision §118, I-2).
+pub const ET_MAX_ENTRY_AGE_DAYS: u64 = 546;
+
+/// `suricata-et`: the ET-authored, recent `alert` rules of `emerging-phishing.rules` that match
+/// one exact name (`dns.query`/`tls.sni`; `content:"<n>"` and `bsize:<len(n)>`, in either order)
+/// or one name and its subdomains (`dotprefix; content:".<n>"; endswith`). `today` is the build
+/// date (`YYYY-MM-DD`); `max_age_days` (the source's `max_entry_age_days`) may shorten the window
+/// of [`ET_MAX_AGE_MONTHS`] months, never lengthen it. With an invalid `today` no rule is judged
+/// and every rule is skipped. Blank lines and `#` lines (disabled rules) are not rules.
+pub fn parse_suricata_et(text: &str, today: &str, max_age_days: Option<u64>) -> EtReport {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut report = ParseReport::default();
-    let window = recent_window(today);
+    let mut out = EtReport::default();
+    let window = recent_window(today, max_age_days);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        match window.and_then(|w| et_rule_entry(line, w)) {
-            Some(entry) => report.domains.push(entry),
-            None => report.skipped += 1,
+        match window.map_or(EtRule::Malformed, |w| et_rule(line, w)) {
+            EtRule::Entry(name, kind) => out.report.domains.push((name, kind)),
+            EtRule::Filtered => out.filtered += 1,
+            EtRule::Malformed => out.report.skipped += 1,
         }
     }
-    report
+    out
 }
 
 /// First and last day (days since the epoch) of the window of recent rules: from the same day
-/// [`ET_MAX_AGE_MONTHS`] months before `today` (the month's last day if it has fewer) to `today`.
-fn recent_window(today: &str) -> Option<(i64, i64)> {
+/// [`ET_MAX_AGE_MONTHS`] months before `today` (the month's last day if it has fewer), or from
+/// `max_age_days` days before it if that is later, to `today`.
+fn recent_window(today: &str, max_age_days: Option<u64>) -> Option<(i64, i64)> {
     let last = fp::date_days(today)?;
     let y: i64 = today.get(0..4)?.parse().ok()?;
     let m: i64 = today.get(5..7)?.parse().ok()?;
     let d: u32 = today.get(8..10)?.parse().ok()?;
     let months = y * 12 + (m - 1) - ET_MAX_AGE_MONTHS;
     let (fy, fm) = (months.div_euclid(12), months.rem_euclid(12) + 1);
-    let first = (1..=d)
+    let mut first = (1..=d)
         .rev()
         .find_map(|day| fp::date_days(&format!("{fy:04}-{fm:02}-{day:02}")))?;
+    if let Some(days) = max_age_days {
+        first = first.max(last - i64::try_from(days).ok()?);
+    }
     Some((first, last))
 }
 
-/// The entry of one rule line, or `None` if any condition fails.
-fn et_rule_entry(line: &str, (first, last): (i64, i64)) -> Option<(String, MatchKind)> {
-    let open = line.find('(')?;
-    let body = line.get(open + 1..)?.strip_suffix(')')?;
-    let options = split_options(body)?;
+/// One rule line: malformed (no `action header (options)`, an unterminated quote, `sid`, `msg`
+/// or `metadata` missing or repeated, a `sid` that is not a number, a `msg` not in quotes, a
+/// `reference` without a comma, `updated_at` missing, repeated or not a date), filtered by the
+/// policy (conditions (a) to (d) of the ficha `et-open-phishing`, and an action other than
+/// `alert`), or one entry.
+fn et_rule(line: &str, (first, last): (i64, i64)) -> EtRule {
+    let Some((head, options)) = rule_parts(line) else {
+        return EtRule::Malformed;
+    };
     let values = |key: &'static str| {
         options
             .iter()
@@ -156,44 +222,63 @@ fn et_rule_entry(line: &str, (first, last): (i64, i64)) -> Option<(String, Match
             _ => None,
         }
     };
-    // (a) the ET-authored BSD range.
-    let sid: u64 = one("sid")?.parse().ok()?;
-    if !(ET_SID_MIN..=ET_SID_MAX).contains(&sid) {
-        return None;
+    let sid = one("sid").and_then(|v| v.parse::<u64>().ok());
+    let msg = one("msg").and_then(quoted).map(str::to_ascii_lowercase);
+    let updated = one("metadata").map(updated_at);
+    let references: Option<Vec<(&str, &str)>> = values("reference")
+        .map(|r| r.and_then(|r| r.split_once(',')))
+        .collect();
+    let (Some(sid), Some(msg), Some(Some(updated)), Some(references)) =
+        (sid, msg, updated, references)
+    else {
+        return EtRule::Malformed;
+    };
+    let kept = head.split_whitespace().next() == Some("alert")
+        // (a) the ET-authored BSD range.
+        && (ET_SID_MIN..=ET_SID_MAX).contains(&sid)
+        // (b) only the project's own references, and a msg that names no third party.
+        && references
+            .iter()
+            .all(|(kind, target)| !kind.trim().eq_ignore_ascii_case("url") || own_reference(target.trim()))
+        && !ET_MSG_REFUSED.iter().any(|w| msg.contains(w))
+        // (c) updated in the window.
+        && (first..=last).contains(&updated);
+    if !kept {
+        return EtRule::Filtered;
     }
-    // (b) only the project's own references, and a msg that names no third party.
-    for r in values("reference") {
-        let (kind, target) = r?.split_once(',')?;
-        if kind.trim().eq_ignore_ascii_case("url") && !own_reference(target.trim()) {
-            return None;
-        }
-    }
-    let msg = quoted(one("msg")?)?.to_ascii_lowercase();
-    if ET_MSG_REFUSED.iter().any(|w| msg.contains(w)) {
-        return None;
-    }
-    // (c) updated in the window.
-    let updated = updated_at(one("metadata"))?;
-    if !(first..=last).contains(&updated) {
-        return None;
-    }
-    // (d) one of the two shapes.
+    // (d) one of the shapes.
     let shape: Vec<(&str, Option<&str>)> = options
         .iter()
         .filter(|(k, _)| !ET_NEUTRAL_OPTIONS.contains(k))
         .copied()
         .collect();
-    et_shape(&shape)
+    match et_shape(&shape) {
+        Some((name, kind)) => EtRule::Entry(name, kind),
+        None => EtRule::Filtered,
+    }
 }
 
-/// `[buffer, content:"<n>", bsize:<len(n)>]` gives `<n>` exact; `[buffer, dotprefix,
+/// `action header (options)`: the text before `(` (non-empty) and the options.
+fn rule_parts(line: &str) -> Option<(&str, Vec<RuleOption<'_>>)> {
+    let open = line.find('(')?;
+    let head = line.get(..open)?.trim();
+    let body = line.get(open + 1..)?.strip_suffix(')')?;
+    (!head.is_empty()).then_some(())?;
+    Some((head, split_options(body)?))
+}
+
+/// `[buffer, content:"<n>", bsize:<len(n)>]` or `[buffer, bsize:<len(n)>, content:"<n>"]` (the
+/// same match: `bsize` is on the whole buffer; director's decision §118, m-1) gives `<n>` exact; `[buffer, dotprefix,
 /// content:".<n>", endswith]` gives `<n>` as a suffix (never a single label); the buffer is
 /// `dns.query` or `tls.sni`. Any other sequence (no `bsize`, a different length, `startswith`, a
 /// second `content`, a negated or hex content, `pcre`...) is a partial match and gives nothing.
 fn et_shape(shape: &[(&str, Option<&str>)]) -> Option<(String, MatchKind)> {
     let buffer = |o: &(&str, Option<&str>)| matches!(o, ("dns.query" | "tls.sni", None));
     match shape {
-        [b, ("content", Some(c)), ("bsize", Some(len))] if buffer(b) => {
+        [b, ("content", Some(c)), ("bsize", Some(len))]
+        | [b, ("bsize", Some(len)), ("content", Some(c))]
+            if buffer(b) =>
+        {
             let n = content_name(c)?;
             (len.trim().parse::<usize>().ok()? == n.len()).then_some(())?;
             Some((normalize(n)?, MatchKind::Exact))
@@ -238,8 +323,8 @@ fn own_reference(target: &str) -> bool {
 }
 
 /// The one `updated_at YYYY_MM_DD` of a `metadata` option, in days since the epoch.
-fn updated_at(metadata: Option<&str>) -> Option<i64> {
-    let mut found = metadata?
+fn updated_at(metadata: &str) -> Option<i64> {
+    let mut found = metadata
         .split(',')
         .filter_map(|item| item.trim().strip_prefix("updated_at "));
     let (Some(date), None) = (found.next(), found.next()) else {
@@ -335,12 +420,60 @@ mod tests {
 
     const EXACT: &str = "dns.query; content:\"login-ejemplo.test\"; nocase; bsize:18;";
 
-    fn et(sid: u64, msg: &str, detect: &str, extra: &str, updated: &str) -> ParseReport {
-        parse_suricata_et(&rule(sid, msg, detect, extra, updated), TODAY)
+    fn et(sid: u64, msg: &str, detect: &str, extra: &str, updated: &str) -> EtReport {
+        parse_suricata_et(&rule(sid, msg, detect, extra, updated), TODAY, None)
     }
+
+    /// `(entries, skipped, filtered)`.
+    fn counts(r: &EtReport) -> (usize, usize, usize) {
+        (r.report.domains.len(), r.report.skipped, r.filtered)
+    }
+
+    /// A well-formed rule the policy leaves out: filtered, never skipped (§118, I-1 (c)).
+    const FILTERED: (usize, usize, usize) = (0, 0, 1);
+    /// A line that is not a well-formed rule.
+    const MALFORMED: (usize, usize, usize) = (0, 1, 0);
 
     fn exact(name: &str) -> Vec<(String, MatchKind)> {
         vec![(name.to_owned(), MatchKind::Exact)]
+    }
+
+    /// Review of Task 12, m-2: a `websites:` inside a block scalar is free text.
+    #[test]
+    fn echap_websites_ignores_block_scalars() {
+        let yaml = concat!(
+            "- name: Ejemplo\n",
+            "  description: |\n",
+            "    Sells through these\n",
+            "    websites:\n",
+            "    - texto.example\n",
+            "\n",
+            "    # not a comment either\n",
+            "  notes: >-\n",
+            "      websites:\n",
+            "      - plegado.example\n",
+            "  websites:\n",
+            "  - real.example\n",
+            "  - |\n",
+            "    bloque.example\n",
+            "  - tras-bloque.example\n",
+            "- description: |2\n",
+            "    websites:\n",
+            "    - lista.example\n",
+            "  websites:\n",
+            "  - segundo.example\n",
+        );
+        let r = parse_echap_websites(yaml);
+        assert_eq!(
+            r.domains,
+            vec![
+                ("real.example".to_owned(), MatchKind::Exact),
+                ("tras-bloque.example".to_owned(), MatchKind::Exact),
+                ("segundo.example".to_owned(), MatchKind::Exact),
+            ]
+        );
+        // The item that is a block scalar.
+        assert_eq!(r.skipped, 1);
     }
 
     #[test]
@@ -394,6 +527,9 @@ mod tests {
         assert_eq!(r.skipped, 3);
     }
 
+    // The names of the brief say «skipped» for «left out»: since §118 (I-1 (c)) a well-formed rule
+    // the policy leaves out is counted in `filtered`, and only a malformed line in `skipped`.
+
     #[test]
     fn et_rule_out_of_sid_range_is_skipped() {
         for sid in [1_999_999, 2_100_000, 2_100_500, 2_800_001, 100_000_001] {
@@ -404,8 +540,7 @@ mod tests {
                 "",
                 "2026_06_01",
             );
-            assert!(r.domains.is_empty(), "{sid}");
-            assert_eq!(r.skipped, 1);
+            assert_eq!(counts(&r), FILTERED, "{sid}");
         }
         for sid in [ET_SID_MIN, ET_SID_MAX] {
             let r = et(
@@ -415,9 +550,9 @@ mod tests {
                 "",
                 "2026_06_01",
             );
-            assert_eq!(r.domains, exact("login-ejemplo.test"), "{sid}");
+            assert_eq!(r.report.domains, exact("login-ejemplo.test"), "{sid}");
         }
-        // No sid, or two, is never a range.
+        // No sid, two, or one that is not a number: not a well-formed rule.
         let no_sid =
             rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01").replace("sid:2050000; ", "");
         let two = rule(
@@ -427,9 +562,14 @@ mod tests {
             "sid:2050001; ",
             "2026_06_01",
         );
-        for text in [no_sid, two] {
-            let r = parse_suricata_et(&text, TODAY);
-            assert_eq!((r.domains.len(), r.skipped), (0, 1), "{text}");
+        let word = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01")
+            .replace("sid:2050000", "sid:x2050000");
+        for text in [no_sid, two, word] {
+            assert_eq!(
+                counts(&parse_suricata_et(&text, TODAY, None)),
+                MALFORMED,
+                "{text}"
+            );
         }
     }
 
@@ -451,7 +591,7 @@ mod tests {
                 extra,
                 "2026_06_01",
             );
-            assert_eq!((r.domains.len(), r.skipped), (0, 1), "{extra}");
+            assert_eq!(counts(&r), FILTERED, "{extra}");
         }
         for msg in [
             "ET PHISHING Domain (Observed By Someone)",
@@ -460,7 +600,7 @@ mod tests {
             "ET PHISHING Legitimate Service Abused",
         ] {
             let r = et(2_050_000, msg, EXACT, "", "2026_06_01");
-            assert_eq!((r.domains.len(), r.skipped), (0, 1), "{msg}");
+            assert_eq!(counts(&r), FILTERED, "{msg}");
         }
         let own = [
             "",
@@ -476,62 +616,133 @@ mod tests {
                 extra,
                 "2026_06_01",
             );
-            assert_eq!(r.domains, exact("login-ejemplo.test"), "{extra}");
+            assert_eq!(r.report.domains, exact("login-ejemplo.test"), "{extra}");
         }
+        // A reference without a comma, or a msg not in quotes, is not a well-formed rule.
+        let r = et(2_050_000, "ET", EXACT, "reference:url; ", "2026_06_01");
+        assert_eq!(counts(&r), MALFORMED);
+        let bare = rule(2_050_000, "ET", EXACT, "", "2026_06_01").replace("msg:\"ET\"", "msg:ET");
+        assert_eq!(counts(&parse_suricata_et(&bare, TODAY, None)), MALFORMED);
     }
 
     #[test]
     fn et_rule_older_than_18_months_is_skipped() {
-        // 18 months before 2026-12-20 is 2025-06-20.
+        // 18 months before 2026-12-20 is 2025-06-20; a date after the build date is left out too.
         for (updated, kept) in [
             ("2025_06_20", true),
             ("2025_06_19", false),
             ("2023_01_01", false),
             ("2026_12_20", true),
             ("2026_12_21", false),
-            ("2026_02_30", false),
-            ("2026-06-01", false),
         ] {
             let r = et(2_050_000, "ET PHISHING", EXACT, "", updated);
-            assert_eq!(r.domains.len() == 1, kept, "{updated}");
-            assert_eq!(r.skipped, usize::from(!kept), "{updated}");
+            let want = if kept { (1, 0, 0) } else { FILTERED };
+            assert_eq!(counts(&r), want, "{updated}");
         }
-        // No updated_at, or no metadata: out.
-        let no_date = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01")
-            .replace(", updated_at 2026_06_01", "");
-        let r = parse_suricata_et(&no_date, TODAY);
-        assert_eq!((r.domains.len(), r.skipped), (0, 1));
+        // No updated_at, two, or one that is not a date: not a well-formed rule.
+        let base = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
+        let no_date = base.replace(", updated_at 2026_06_01", "");
+        let two = base.replace(
+            "updated_at 2026_06_01",
+            "updated_at 2026_06_01, updated_at 2026_06_02",
+        );
+        let no_metadata = base.replace(
+            "metadata:attack_target Client_Endpoint, created_at 2025_01_02, deployment Perimeter, \
+             signature_severity Major, updated_at 2026_06_01;",
+            "",
+        );
+        assert_ne!(no_metadata, base);
+        for text in [
+            no_date,
+            two,
+            no_metadata,
+            rule(2_050_000, "ET", EXACT, "", "2026_02_30"),
+            rule(2_050_000, "ET", EXACT, "", "2026-06-01"),
+        ] {
+            assert_eq!(
+                counts(&parse_suricata_et(&text, TODAY, None)),
+                MALFORMED,
+                "{text}"
+            );
+        }
         // A day that does not exist moves to the month's last one.
         let r = parse_suricata_et(
             &rule(2_050_000, "ET", EXACT, "", "2024_02_29"),
             "2025-08-31",
+            None,
         );
-        assert_eq!(r.domains.len(), 1);
+        assert_eq!(r.report.domains.len(), 1);
         let r = parse_suricata_et(
             &rule(2_050_000, "ET", EXACT, "", "2024_02_28"),
             "2025-08-31",
+            None,
         );
-        assert!(r.domains.is_empty());
-        // An invalid build date makes no rule recent.
+        assert_eq!(counts(&r), FILTERED);
+        // An invalid build date judges no rule: every one is skipped, and the build fails closed.
         let r = parse_suricata_et(
             &rule(2_050_000, "ET", EXACT, "", "2026_06_01"),
             "2026-13-01",
+            None,
         );
-        assert_eq!((r.domains.len(), r.skipped), (0, 1));
+        assert_eq!(counts(&r), MALFORMED);
+    }
+
+    /// `max_entry_age_days` (§118, I-2) shortens the window, never lengthens it.
+    #[test]
+    fn et_max_entry_age_only_shortens_the_window() {
+        let at = |updated: &str, days: Option<u64>| {
+            counts(&parse_suricata_et(
+                &rule(2_050_000, "ET", EXACT, "", updated),
+                TODAY,
+                days,
+            ))
+        };
+        // 30 days before 2026-12-20 is 2026-11-20.
+        assert_eq!(at("2026_11_20", Some(30)), (1, 0, 0));
+        assert_eq!(at("2026_11_19", Some(30)), FILTERED);
+        assert_eq!(at("2026_11_19", None), (1, 0, 0));
+        // The largest value (546 days: 2025-06-22 here) is within the 18 months (548 days here).
+        assert_eq!(at("2025_06_22", Some(ET_MAX_ENTRY_AGE_DAYS)), (1, 0, 0));
+        assert_eq!(at("2025_06_21", Some(ET_MAX_ENTRY_AGE_DAYS)), FILTERED);
+        // A longer value (refused in sources.json) still never passes the 18 months.
+        assert_eq!(at("2025_06_20", Some(10_000)), (1, 0, 0));
+        assert_eq!(at("2025_06_19", Some(10_000)), FILTERED);
     }
 
     #[test]
     fn et_bsize_rule_is_exact() {
         let r = et(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
-        assert_eq!(r.domains, exact("login-ejemplo.test"));
+        assert_eq!(r.report.domains, exact("login-ejemplo.test"));
         let tls = "alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:\"ET PHISHING TA461 Domain in TLS SNI\"; \
                    flow:established,to_server; tls.sni; content:\"Pago.Ejemplo.test\"; bsize:17; fast_pattern; \
                    reference:url,www.proofpoint.com/x; classtype:social-engineering; sid:2060001; rev:2; \
                    metadata:created_at 2025_09_01, updated_at 2026_11_30;)\n\
                    # alert dns any any -> any any (msg:\"disabled\"; dns.query; content:\"off.test\"; bsize:8; sid:2050002; metadata:updated_at 2026_11_30;)\n";
-        let r = parse_suricata_et(tls, TODAY);
-        assert_eq!(r.domains, exact("pago.ejemplo.test"));
-        assert_eq!(r.skipped, 0);
+        let r = parse_suricata_et(tls, TODAY, None);
+        assert_eq!(r.report.domains, exact("pago.ejemplo.test"));
+        assert_eq!((r.report.skipped, r.filtered), (0, 0));
+    }
+
+    /// §118, m-1: `bsize` before `content` is the same match (on the whole buffer): exact only,
+    /// with the name's length.
+    #[test]
+    fn et_bsize_before_content_is_exact() {
+        for buffer in ["dns.query", "tls.sni"] {
+            let d = format!("{buffer}; bsize:18; content:\"login-ejemplo.test\"; nocase;");
+            let r = et(2_050_000, "ET PHISHING", &d, "", "2026_06_01");
+            assert_eq!(r.report.domains, exact("login-ejemplo.test"), "{d}");
+        }
+        for d in [
+            "dns.query; bsize:17; content:\"login-ejemplo.test\";",
+            "dns.query; bsize:18; content:\"login-ejemplo.test\"; endswith;",
+            "dns.query; bsize:19; dotprefix; content:\".login-ejemplo.test\"; endswith;",
+            "dns.query; bsize:18; content:!\"login-ejemplo.test\";",
+            "dns.query; bsize:18; content:\"login|2d|ejemplo.test\";",
+            "dns.query; bsize:18; content:\"login\"; content:\"login-ejemplo.test\";",
+        ] {
+            let r = et(2_050_000, "ET PHISHING", d, "", "2026_06_01");
+            assert_eq!(counts(&r), FILTERED, "{d}");
+        }
     }
 
     #[test]
@@ -539,16 +750,18 @@ mod tests {
         let dot = "dns.query; dotprefix; content:\".cuenta-ejemplo.test\"; nocase; endswith;";
         let r = et(2_050_000, "ET PHISHING", dot, "", "2026_06_01");
         assert_eq!(
-            r.domains,
+            r.report.domains,
             vec![("cuenta-ejemplo.test".to_owned(), MatchKind::Suffix)]
         );
         let sni = dot.replace("dns.query", "tls.sni");
         let r = et(2_050_000, "ET PHISHING", &sni, "", "2026_06_01");
-        assert_eq!(r.domains.len(), 1);
+        assert_eq!(r.report.domains.len(), 1);
         // Never a one-label suffix (a whole TLD).
         let tld = "dns.query; dotprefix; content:\".test\"; endswith;";
-        let r = et(2_050_000, "ET PHISHING", tld, "", "2026_06_01");
-        assert_eq!((r.domains.len(), r.skipped), (0, 1));
+        assert_eq!(
+            counts(&et(2_050_000, "ET PHISHING", tld, "", "2026_06_01")),
+            FILTERED
+        );
     }
 
     #[test]
@@ -563,29 +776,59 @@ mod tests {
             "dns.query; content:\"ejemplo.test\"; endswith;",
             "dns.query; dotprefix; content:\"ejemplo.test\"; endswith;",
             "dns.query; content:\"login-\"; startswith; bsize:18;",
+            // A second content, a negated one and one with hex bytes never give an entry (§118, m-1).
             "dns.query; content:\"login\"; content:\"ejemplo.test\"; bsize:18;",
+            "dns.query; content:\"login-ejemplo.test\"; bsize:18; content:\"login-ejemplo.test\";",
             "dns.query; content:!\"login-ejemplo.test\"; bsize:18;",
+            "dns.query; dotprefix; content:!\".login-ejemplo.test\"; endswith;",
             "dns.query; content:\"login|2d|ejemplo.test\"; bsize:18;",
+            "dns.query; dotprefix; content:\".login|2d|ejemplo.test\"; endswith;",
             "dns.query; content:\"login-ejemplo.test\"; bsize:18; pcre:\"/x/\";",
             "http.host; content:\"login-ejemplo.test\"; bsize:18;",
             "http.uri; content:\"/login\"; bsize:6;",
             "content:\"login-ejemplo.test\"; bsize:18;",
-            "dns.query; bsize:18; content:\"login-ejemplo.test\";",
             "dns.query; content:\"login-ejemplo.test\"; bsize:18; isdataat:!1,relative;",
         ];
         for detect in partial {
             let r = et(2_050_000, "ET PHISHING", detect, "", "2026_06_01");
-            assert_eq!((r.domains.len(), r.skipped), (0, 1), "{detect}");
+            assert_eq!(counts(&r), FILTERED, "{detect}");
+        }
+        // §118, m-3: only `alert` (a `pass` rule is an allow rule, the opposite meaning).
+        let ok = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
+        for action in ["pass", "drop", "reject", "alertx"] {
+            let text = ok.replacen("alert", action, 1);
+            assert_eq!(
+                counts(&parse_suricata_et(&text, TODAY, None)),
+                FILTERED,
+                "{action}"
+            );
         }
         // Not a rule at all.
         for line in [
             "alert dns any any -> any any (msg:\"x\"; sid:2050000",
             "garbage",
             "alert (msg:\"unterminated; sid:2050000;)",
+            "(msg:\"x\"; sid:2050000; metadata:updated_at 2026_06_01;)",
         ] {
-            let r = parse_suricata_et(line, TODAY);
-            assert_eq!((r.domains.len(), r.skipped), (0, 1), "{line}");
+            assert_eq!(
+                counts(&parse_suricata_et(line, TODAY, None)),
+                MALFORMED,
+                "{line}"
+            );
         }
+    }
+
+    /// §118, I-1 (c): a ruleset of mostly filtered rules has a small skipped share.
+    #[test]
+    fn et_filtered_rules_stay_out_of_skipped() {
+        let mut text = rule(2_050_000, "ET PHISHING", EXACT, "", "2026_06_01");
+        text.push('\n');
+        for sid in 2_050_001..2_050_031 {
+            text.push_str(&rule(sid, "ET PHISHING", EXACT, "", "2020_01_01"));
+            text.push('\n');
+        }
+        text.push_str("not a rule\n");
+        assert_eq!(counts(&parse_suricata_et(&text, TODAY, None)), (1, 1, 30));
     }
 
     #[test]

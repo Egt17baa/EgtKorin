@@ -1,0 +1,19 @@
+# ioc.yaml style, made up for the fuzz seed (example names only)
+- name: Ejemplo
+  names:
+  - Ejemplo
+  description: |
+    websites:
+    - texto.example
+  packages:
+  - com.ejemplo.app
+  websites:
+  - uno.ejemplo.example
+  - "dos.ejemplo.example" # main
+  - https://tres.ejemplo.example/x
+  c2:
+    domains:
+    - c2.ejemplo.example
+- websites:
+  - cuatro.ejemplo.example
+  websites: [inline.example]

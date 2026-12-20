@@ -808,6 +808,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(rows["a2"], {"entries": 1})
         self.assertNotIn("a3", rows)  # held with no previous count: no baseline (only the cap the next day)
         self.assertEqual(rows["a4"], {"entries": 9})  # --hold: not read, its baseline still carried
+        # Plan 5c Task 12 (§118, I-1 (c)): a suricata-et source's filtered count is kept next to its entries, also
+        # when it is held.
+        rows = json.loads(pl.load_source_counts(
+            self.dir, doc, ("source et entries=2 skipped=1 filtered=30\nsource e2 entries=4 skipped=0 filtered=0\n"
+                            "held e2\nheld-baseline e2 entries=3\n" + RETIRADA).encode()))["sources"]
+        self.assertEqual(rows["et"], {"entries": 2, "filtered": 30})
+        self.assertEqual(rows["e2"], {"entries": 3, "filtered": 0})
         # A held-baseline of a source that is not held is ignored.
         rows = json.loads(pl.load_source_counts(
             self.dir, doc, ("source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n" + RETIRADA).encode()))["sources"]

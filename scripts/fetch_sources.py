@@ -75,6 +75,8 @@ DANGER_KINDS = {"phishing", "malware"}
 # The source formats `korin lists build` reads (docs/formats.md, «Reglas de las listas de origen»); echap-websites,
 # suricata-et and hashes-text since Plan 5c Task 12. json-array (ScamSniffer, out of the V1) has no reader, and a
 # source in any format the build cannot read is never downloaded. kind <-> format is checked by korin lists build.
+# The longest max_entry_age_days of a suricata-et source: the shortest 18 months (formats.rs ET_MAX_ENTRY_AGE_DAYS).
+ET_MAX_ENTRY_AGE_DAYS = 546
 FORMATS = {"hosts", "domains", "adblock", "echap-websites", "suricata-et", "hashes", "hashes-csv", "hashes-text",
            "psl"}
 GROUP_C_KINDS = {"ads", "trackers", "shorteners"}
@@ -152,13 +154,19 @@ def validate_source(entry):
     danger source (phishing, malware) needs confidence (confirmed or community; heuristic never enters a DNS
     kind), copies (distinct ids of other sources) and c02b_basis (via source-filter or channel, never one-by-one;
     date; ref; definition_sha256; measured; nothing more); any other kind has none of them. max_entry_age_days
-    needs a format with a date per entry, and none reads it (suricata-et keeps its own fixed 18-month window, Plan 5c
-    Task 12). Whether a copies id names a source
+    needs a format with a date per entry, which only suricata-et has, and only shortens its 18-month window: a whole
+    number from 1 to ET_MAX_ENTRY_AGE_DAYS (director's decision §118, I-2). Whether a copies id names a source
     of the file is checked by load_sources."""
     sid = entry.get("id", "?")
     problems = []
     if "max_entry_age_days" in entry:
-        problems.append("source %s: max_entry_age_days needs a format with a date per entry" % sid)
+        age = entry["max_entry_age_days"]
+        if entry.get("format") != "suricata-et":
+            problems.append("source %s: max_entry_age_days needs a format with a date per entry (only suricata-et)"
+                            % sid)
+        elif not (_uint(age, 1) and age <= ET_MAX_ENTRY_AGE_DAYS):
+            problems.append("source %s: max_entry_age_days must be a whole number from 1 to %d"
+                            % (sid, ET_MAX_ENTRY_AGE_DAYS))
     fields = [k for k in ("confidence", "copies", "c02b_basis") if k in entry]
     if entry.get("kind") not in DANGER_KINDS:
         problems.extend("source %s: %s is for the danger kinds (phishing, malware) only" % (sid, k) for k in fields)

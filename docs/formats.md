@@ -91,7 +91,8 @@ el error `TooLarge` en lugar de truncar o abortar.
 
 Los tres formatos siguientes (Plan 5c, Tarea 12; `core/crates/korin-cli/src/formats.rs`) son lectores
 por líneas fijos: ni un analizador YAML, ni un motor Suricata, ni expresiones regulares. Lo que no
-toman con certeza cuenta en `skipped`; las líneas vacías y las que empiezan por `#` no cuentan.
+toman con certeza cuenta en `skipped` (salvo las reglas bien formadas de `suricata-et` que deja fuera
+su política, que van a `filtered`); las líneas vacías y las que empiezan por `#` no cuentan.
 
 - **echap-websites** (`ioc.yaml` de Echap): solo los elementos `- <nombre>` de cada clave
   `websites:` (también `- websites:` al empezar un elemento de la lista), como entradas **exactas**.
@@ -100,31 +101,47 @@ toman con certeza cuenta en `skipped`; las líneas vacías y las que empiezan po
   (`names`, `packages`, `certificates`, `c2`, `distribution`…) y los campos de texto libre; un
   elemento de `websites` que no es un nombre (una URL, un `clave: valor`, texto con espacios) y
   un `websites:` con valor en la misma línea (`websites: [a, b]`) cuentan en `skipped`. Admite
-  comillas simples o dobles y un comentario ` #` al final. Ninguna entrada de `data/sources.json`
+  comillas simples o dobles y un comentario ` #` al final. El texto de un escalar de bloque
+  (`clave: |`, `clave: >-`…, también un elemento `- |`: toda línea más sangrada que su clave) es
+  texto libre: un `websites:` dentro de él no se lee. Ninguna entrada de `data/sources.json`
   lo usa en el 5c (la añade el Plan (ii)).
 - **suricata-et** (`emerging-phishing.rules` de Emerging Threats Open; ficha `et-open-phishing`,
   condiciones (a) a (d)). Cada línea es una regla `acción cabecera (opciones)`; las opciones se
-  separan por `;` fuera de comillas dobles (`\` escapa). Una regla da una entrada solo si cumple
-  **todo**:
-  - exactamente un `sid`, entre **2000000 y 2099999**;
-  - cada `reference:url,<destino>` apunta a `proofpoint.com` o `emergingthreats.net` (o a un
-    subdominio suyo); las referencias de otro tipo no cuentan;
-  - el `msg` (entre comillas) no contiene, sin distinguir mayúsculas, `Observed by`, `@`, `h/t`,
-    `compromised` ni `legitimate`;
-  - exactamente un `updated_at AAAA_MM_DD` en `metadata`, desde el mismo día **18 meses** antes de
-    la fecha de compilación (la de `--generated-at`; el último día del mes si no existe) hasta esa
-    fecha, ambos incluidos; sin fecha, con una fecha imposible o posterior, fuera. La regla que
-    envejece sale en la compilación siguiente;
-  - quitadas las opciones que no cambian el nombre que casa (`msg`, `reference`, `classtype`,
-    `sid`, `rev`, `gid`, `metadata`, `flow`, `fast_pattern`, `nocase`, `target`, `priority`), las
-    demás son exactamente una de estas dos secuencias, con `<buffer>` igual a `dns.query` o
-    `tls.sni` y `<n>` un nombre entre comillas sin `|`, `\`, `"` ni `;`:
-    `<buffer>; content:"<n>"; bsize:<longitud de n>;` ⇒ `<n>` como entrada **exacta**, o
-    `<buffer>; dotprefix; content:".<n>"; endswith;` ⇒ `<n>` como **sufijo** (nunca de una sola
-    etiqueta).
+  separan por `;` fuera de comillas dobles (`\` escapa). Cada línea cuenta en uno de tres sitios
+  (decisión del director §118, I-1 (c)):
+  - **`skipped`**, si no es una regla bien formada: sin `acción cabecera (` … `)`, con una comilla sin
+    cerrar o texto tras el último `;`, sin `sid`, `msg` o `metadata` o con alguno repetido, un `sid` que
+    no es un número, un `msg` sin comillas, un `reference` sin coma, o sin un único `updated_at
+    AAAA_MM_DD` que sea una fecha real. Con una fecha de compilación inválida, todas. Es lo único que
+    entra en el ratio de `skipped` (`max_skipped_ratio`): un cambio de formato sigue haciendo fallar
+    la compilación;
+  - **`filtered`**, si está bien formada pero la política la deja fuera; nunca entra en el ratio;
+  - una **entrada**, si cumple **todo**:
+    - la acción es `alert` (una regla `pass`, que es una excepción, o `drop`/`reject`, nunca);
+    - el `sid` está entre **2000000 y 2099999**;
+    - cada `reference:url,<destino>` apunta a `proofpoint.com` o `emergingthreats.net` (o a un
+      subdominio suyo); las referencias de otro tipo no cuentan;
+    - el `msg` no contiene, sin distinguir mayúsculas, `Observed by`, `@`, `h/t`, `compromised` ni
+      `legitimate`;
+    - el `updated_at` está desde el mismo día **18 meses** antes de la fecha de compilación (la de
+      `--generated-at`; el último día del mes si no existe) hasta esa fecha, ambos incluidos; una
+      fecha posterior, fuera. Con `max_entry_age_days` (abajo), desde esos días antes si es más
+      tarde: el campo solo **acorta** la ventana. La regla que envejece sale en la compilación
+      siguiente;
+    - quitadas las opciones que no cambian el nombre que casa (`msg`, `reference`, `classtype`,
+      `sid`, `rev`, `gid`, `metadata`, `flow`, `fast_pattern`, `nocase`, `target`, `priority`), las
+      demás son exactamente una de estas secuencias, con `<buffer>` igual a `dns.query` o `tls.sni`
+      y `<n>` un nombre entre comillas sin `|`, `\`, `"` ni `;`:
+      `<buffer>; content:"<n>"; bsize:<longitud de n>;` o `<buffer>; bsize:<longitud de n>;
+      content:"<n>";` (lo mismo: `bsize` mide todo el buffer; §118, m-1) ⇒ `<n>` como entrada
+      **exacta**, o `<buffer>; dotprefix; content:".<n>"; endswith;` ⇒ `<n>` como **sufijo** (nunca
+      de una sola etiqueta).
 
-  Cualquier otra regla (sin `bsize` o con otra longitud, `startswith`, `endswith` sin `dotprefix`,
-  dos `content`, contenido negado o en hexadecimal, `pcre`, otro buffer…) cuenta en `skipped`.
+  Cualquier otra forma (sin `bsize` o con otra longitud, `startswith`, `endswith` sin `dotprefix`,
+  dos `content`, contenido negado o en hexadecimal, `pcre`, otro buffer…) es `filtered`. La línea
+  `source` de una fuente `suricata-et` lleva ` filtered=<k>` («Informe», abajo). Su `min_entries` se
+  fija con la cuenta medida en la Tarea 15 (`cross_check_sources.py --measure`): con casi todas las
+  reglas filtradas, es el suelo que hace fallar cerrado una política que lo filtre todo.
 - **hashes-text** (`kind` `hashes`; p. ej. los `.txt` de un zip): una línea aporta un SHA-256 solo
   si, recortada, sin `- ` ni `* ` al principio y sin `,` al final, es exactamente un token de 64
   hexadecimales (mayúsculas o minúsculas). Una línea que contiene `legit` (sin distinguir
@@ -1312,7 +1329,7 @@ cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un err
 | `growth_alarm` | opcional, solo en el grupo (c) (`ads`, `trackers`, `shorteners`), `hosting`, `phishing` y `malware`: objeto con exactamente `group` (`[a-z0-9-]{1,32}`), `max_entries` (entero positivo) y `max_growth` (número mayor que 0 y como mucho 10). Las fuentes de un mismo `group` suman sus entradas válidas y comparten los dos límites (límites distintos en un grupo: error 1). Si la suma pasa de `max_entries`, o de `(1 + max_growth)` × la suma anterior (`--previous-counts`), todas las fuentes del grupo quedan retenidas (`growth`). `data/sources.json`: cada fuente del grupo (c) tiene la suya (`max_growth` 0,5; `max_entries` = 2 × sus entradas medidas el día del commit; las secciones de servidores de AdGuard comparten el grupo `adguard`; `adguard-cname-trackers`, otro repositorio, tiene el suyo) |
 | `fp_alarm` | opcional, solo en `phishing` y `malware`: objeto con exactamente `max_removed_top10k` (entero ≥ 0) y `max_removed_share` (número de 0 a 1). Si el control de falsos positivos quita a la fuente más entradas cuya cadena está entre los 10 000 primeros nombres de popularidad que `max_removed_top10k`, o una proporción de sus entradas mayor que `max_removed_share`, la fuente queda retenida (`alarm`); los valores, en FP-6 |
 | `exclude_apps` | opcional, solo con `format: "hashes-csv"`: objeto con exactamente `column` (columna del nombre de la app, válida como `column` y distinta de ella), `names_from` (URL `https` del fichero de nombres) y `names_also` (nombres más, distintos sin mayúsculas). `fetch_sources.py` baja `names_from` y escribe `<downloads>/<id>.apps` (un nombre por línea, sacados con un lector de líneas fijo de `watchware.yaml`: cada `- name: X` y cada `  - X` bajo `  names:`); la compilación quita toda fila cuya app (sin distinguir mayúsculas) esté en esos nombres o en `names_also`. Fichero ausente o sin nombres: error 2, salvo con `--hold <id>:exclude_unreadable` |
-| `max_entry_age_days` | entero positivo, solo en un formato con fecha por entrada (la entrada más antigua que esos días se quita); ningún formato la lee (`suricata-et` tiene fecha por regla, pero su ventana es fija, 18 meses, Tarea 12), así que el campo es siempre error 1 |
+| `max_entry_age_days` | solo con `format: "suricata-et"`, el único formato con fecha por entrada: entero de 1 a 546 (los 18 meses más cortos posibles), y la regla con `updated_at` de hace más días se filtra. Solo **acorta** la ventana fija de 18 meses de `suricata-et`, nunca la alarga (decisión del director §118, I-2). En otro formato, o fuera de ese rango, es error 1 (también para `scripts/fetch_sources.py`) |
 
 `hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
@@ -1380,7 +1397,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - `--previous-sources`: el `build.out` de la compilación publicada: primera línea exacta
     `manifest-sha256 <hex>` (SHA-256 en minúsculas de los bytes del `manifest.json` que escribió; la
     pone `scripts/plan_publish.py stamp`) y después su salida estándar (sus líneas
-    `source <id> entries=<n> skipped=<m>`; las demás se ignoran; una línea `source` mal formada o un
+    `source <id> entries=<n> skipped=<m>`, con ` filtered=<k>` al final en una fuente `suricata-et`, que
+    se comprueba y no se usa; las demás se ignoran; una línea `source` mal formada o un
     `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
     es un cambio revisado. **Obligatorio con `--previous`, y solo con él** (revisión del motor I4, N2;
@@ -1698,7 +1716,12 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   una línea por fuente publicada (no las listas propias ni las fuentes `exclude`):
   `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
   deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas, con
-  el SHA-256 del fichero vacío).
+  el SHA-256 del fichero vacío). Una fuente `suricata-et` añade ` filtered=<k>`: sus reglas bien
+  formadas que la política deja fuera (Plan 5c, Tarea 12; §118, I-1 (c)), que no entran en el ratio de
+  `skipped`. La leen `--previous-sources` (la comprueba y no la usa), `scripts/plan_publish.py` (la
+  copia al `build.out` sellado), `scripts/check_echap.py` (la admite) y `scripts/publish_lists.py`, que
+  la escribe en `source-counts.json` como `"filtered"`, junto a `"entries"`; ninguna ejecución la vuelve
+  a leer.
   `lists.yml` las lee para comprobar las fuentes de Echap.
 - **Determinismo.** Con las mismas entradas, `manifest.json` y los `.khs` son idénticos byte a byte,
   salvo `file` y `sha256` de los `.kfl` (la clave SipHash de KFL2 es aleatoria en cada compilación).

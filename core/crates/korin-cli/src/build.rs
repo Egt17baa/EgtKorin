@@ -131,7 +131,8 @@ impl std::fmt::Display for ListReport {
 }
 
 /// One line of the build report per published source of `sources.json`
-/// (after the list lines): `source <id> entries=<n> skipped=<m>`.
+/// (after the list lines): `source <id> entries=<n> skipped=<m>`, and ` filtered=<k>` for a
+/// format whose reader filters well-formed items by policy (today `suricata-et`).
 #[derive(Debug)]
 pub struct SourceReport {
     /// Source id.
@@ -141,6 +142,9 @@ pub struct SourceReport {
     pub entries: usize,
     /// Lines (or CSV rows) of this source that were rejected.
     pub skipped: usize,
+    /// Well-formed items the reader's policy left out (never in the skipped ratio); `None` for the
+    /// formats without such a policy (director's decision §118, I-1 (c)).
+    pub filtered: Option<usize>,
 }
 
 impl std::fmt::Display for SourceReport {
@@ -149,7 +153,11 @@ impl std::fmt::Display for SourceReport {
             f,
             "source {} entries={} skipped={}",
             self.id, self.entries, self.skipped
-        )
+        )?;
+        match self.filtered {
+            Some(n) => write!(f, " filtered={n}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -698,13 +706,23 @@ impl SourceFormat {
         }
     }
 
-    /// The source's domain entries, read by its format (`None` for a hash or psl format).
-    /// `today` is the build date, `YYYY-MM-DD` (the window of `suricata-et`).
-    fn read_domains(self, text: &str, today: &str) -> Option<korin_core::lists::ParseReport> {
+    /// The source's domain entries, read by its format (`None` for a hash or psl format), and
+    /// the well-formed items its policy filtered (`Some` only for `suricata-et`). `today` is the
+    /// build date, `YYYY-MM-DD`, and `max_age_days` the source's `max_entry_age_days` (the window
+    /// of `suricata-et`).
+    fn read_domains(
+        self,
+        text: &str,
+        today: &str,
+        max_age_days: Option<u64>,
+    ) -> Option<(korin_core::lists::ParseReport, Option<usize>)> {
         match self {
-            SourceFormat::Domains(f) => Some(parse_list(text, f)),
-            SourceFormat::EchapWebsites => Some(formats::parse_echap_websites(text)),
-            SourceFormat::SuricataEt => Some(formats::parse_suricata_et(text, today)),
+            SourceFormat::Domains(f) => Some((parse_list(text, f), None)),
+            SourceFormat::EchapWebsites => Some((formats::parse_echap_websites(text), None)),
+            SourceFormat::SuricataEt => {
+                let r = formats::parse_suricata_et(text, today, max_age_days);
+                Some((r.report, Some(r.filtered)))
+            }
             SourceFormat::Hashes
             | SourceFormat::HashesCsv
             | SourceFormat::HashesText
@@ -749,6 +767,9 @@ struct SourceSpec {
     fp_alarm: Option<FpAlarm>,
     /// `exclude_apps` (plan 5c Task FP-3; decisions-7 §65.1 point 2): a `hashes-csv` source.
     exclude_apps: Option<ExcludeApps>,
+    /// `max_entry_age_days` (director's decision §118, I-2): a `suricata-et` source only, at most
+    /// [`formats::ET_MAX_ENTRY_AGE_DAYS`]; it can only shorten the 18-month window.
+    max_entry_age_days: Option<u64>,
 }
 
 /// `growth_alarm`: the sources of one `group` together may have at most `max_entries` valid
@@ -1053,6 +1074,7 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     let trust = parse_trust(obj, role, id, &what)?;
     let (growth, fp_alarm) = parse_alarms(obj, role, &what)?;
     let exclude_apps = parse_exclude_apps(obj, format, column.as_deref(), &what)?;
+    let max_entry_age_days = parse_max_entry_age(obj, format, &what)?;
 
     Ok(SourceSpec {
         id: id.to_owned(),
@@ -1070,7 +1092,35 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         growth,
         fp_alarm,
         exclude_apps,
+        max_entry_age_days,
     })
+}
+
+/// `max_entry_age_days` (director's decision §118, I-2; decisions-7 §64.6 rule 6): only with
+/// `format: "suricata-et"`, the one format with a date per entry, and only to shorten its window
+/// of 18 months: a whole number from 1 to [`formats::ET_MAX_ENTRY_AGE_DAYS`] (the shortest 18
+/// months). In any other format, or longer, it is a configuration error.
+fn parse_max_entry_age(
+    obj: &Map<String, Value>,
+    format: SourceFormat,
+    what: &str,
+) -> Result<Option<u64>, String> {
+    let Some(v) = obj.get("max_entry_age_days") else {
+        return Ok(None);
+    };
+    if format != SourceFormat::SuricataEt {
+        return Err(format!(
+            "{what}: max_entry_age_days needs a format with a date per entry (only suricata-et has one)"
+        ));
+    }
+    match v.as_u64() {
+        Some(n) if (1..=formats::ET_MAX_ENTRY_AGE_DAYS).contains(&n) => Ok(Some(n)),
+        _ => Err(format!(
+            "{what}: max_entry_age_days must be a whole number from 1 to {} (it only shortens the \
+             18-month window of suricata-et)",
+            formats::ET_MAX_ENTRY_AGE_DAYS
+        )),
+    }
 }
 
 /// `growth_alarm` and `fp_alarm` (plan 5c Task FP-3; decisions-7 §64.6, §65.3.1, §81.3.8).
@@ -1217,24 +1267,17 @@ fn parse_exclude_apps(
     Ok(Some(ExcludeApps { column, names_also }))
 }
 
-/// `confidence`, `copies`, `c02b_basis` and `max_entry_age_days` (plan 5c Task FP-2; decisions-7
+/// `confidence`, `copies` and `c02b_basis` (plan 5c Task FP-2; decisions-7
 /// §64.3, §64.6, §66.3.4; amendment 70). The first three are required for a danger kind
 /// (`phishing`, `malware`) and refused for any other kind; `heuristic` never enters a DNS kind;
-/// a `one-by-one` basis is a configuration error (amendment 70). `max_entry_age_days` needs a
-/// format that ages its entries by that field, and none does: `suricata-et` has a date per rule,
-/// but its window is fixed (18 months, plan 5c Task 12).
+/// a `one-by-one` basis is a configuration error (amendment 70). `max_entry_age_days` is read by
+/// [`parse_max_entry_age`].
 fn parse_trust(
     obj: &Map<String, Value>,
     role: Role,
     id: &str,
     what: &str,
 ) -> Result<Option<Trust>, String> {
-    if obj.contains_key("max_entry_age_days") {
-        return Err(format!(
-            "{what}: max_entry_age_days needs a format with a date per entry (none reads it; suricata-et \
-             keeps its own fixed 18-month window)"
-        ));
-    }
     let danger = matches!(role, Role::Publish(k) if is_danger(k));
     if !danger {
         if let Some(k) = ["confidence", "copies", "c02b_basis"]
@@ -1707,9 +1750,16 @@ fn collect_inputs(
         let acc = by_kind.entry(kind).or_default();
         // A downloaded source with no valid entry is broken upstream (format
         // change, error page, truncation): never publish without it silently.
+        // Well-formed items a reader's policy left out: reported, never in the skipped ratio
+        // (`suricata-et`; director's decision §118, I-1 (c)).
+        let mut filtered = None;
         let (valid, skipped) = match s.format {
             SourceFormat::Domains(_) | SourceFormat::EchapWebsites | SourceFormat::SuricataEt => {
-                let r = s.format.read_domains(&text, today).unwrap_or_default();
+                let (r, f) = s
+                    .format
+                    .read_domains(&text, today, s.max_entry_age_days)
+                    .unwrap_or_default();
+                filtered = f;
                 acc.skipped += r.skipped;
                 let n = r.domains.len();
                 let mut domains = r.domains;
@@ -1828,6 +1878,7 @@ fn collect_inputs(
             id: s.id.clone(),
             entries: valid,
             skipped,
+            filtered,
         });
     }
     if !own.is_dir() {
@@ -2843,7 +2894,8 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
     for line in text.lines().filter(|l| l.starts_with("source ")) {
         let bad = || format!("invalid source line {line:?}");
         let mut parts = line.split(' ');
-        let (Some(_), Some(id), Some(entries), Some(skipped), None) = (
+        let (Some(_), Some(id), Some(entries), Some(skipped), filtered, None) = (
+            parts.next(),
             parts.next(),
             parts.next(),
             parts.next(),
@@ -2852,6 +2904,12 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
         ) else {
             return Err(bad());
         };
+        // ` filtered=<k>` (a `suricata-et` source, plan 5c Task 12): checked, not used.
+        if let Some(f) = filtered {
+            f.strip_prefix("filtered=")
+                .and_then(|n| n.parse::<usize>().ok())
+                .ok_or_else(bad)?;
+        }
         let entries = entries
             .strip_prefix("entries=")
             .and_then(|n| n.parse::<usize>().ok())
@@ -2921,10 +2979,17 @@ pub fn fuzz_parsers(data: &[u8]) {
     }
     // The readers of plan 5c Task 12: never a one-label suffix, never more entries than lines.
     let lines = text.lines().count();
-    for r in [
-        formats::parse_echap_websites(text),
-        formats::parse_suricata_et(text, "2026-12-20"),
-    ] {
+    let et = formats::parse_suricata_et(text, "2026-12-20", None);
+    assert!(et.report.domains.len() + et.report.skipped + et.filtered <= lines);
+    // A shorter max_entry_age_days never adds an entry, and every line is still counted once.
+    let short = formats::parse_suricata_et(text, "2026-12-20", Some(30));
+    assert!(short.report.domains.len() <= et.report.domains.len());
+    assert_eq!(short.report.skipped, et.report.skipped);
+    assert_eq!(
+        short.report.domains.len() + short.filtered,
+        et.report.domains.len() + et.filtered
+    );
+    for r in [formats::parse_echap_websites(text), et.report] {
         assert!(r.domains.len() + r.skipped <= lines);
         assert!(
             r.domains
@@ -3601,6 +3666,19 @@ mod tests {
         assert!(parse_sources(&bytes).is_ok());
         fuzz_parsers(&bytes);
         fuzz_parsers(b"source a entries=3 skipped=0\nads entries=3\n||ok.example^\n");
+        // ` filtered=<k>` (a suricata-et source, plan 5c Task 12) is read and checked.
+        let prev = parse_previous_sources(
+            "source a entries=1 skipped=0\nsource et entries=2 skipped=1 filtered=30\n",
+        )
+        .unwrap();
+        assert_eq!(prev.get("et"), Some(&2));
+        for bad in [
+            "source et entries=2 skipped=1 filtered=x\n",
+            "source et entries=2 skipped=1 kept=3\n",
+            "source et entries=2 skipped=1 filtered=3 extra\n",
+        ] {
+            assert!(parse_previous_sources(bad).is_err(), "{bad}");
+        }
         assert!(
             parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
                 .is_err()
@@ -3635,6 +3713,17 @@ mod tests {
             ]
         );
         fuzz_parsers(ok.as_bytes());
+        assert_eq!(parsed.sources[1].max_entry_age_days, None);
+        for days in [1, 546] {
+            let one = file(&[src(
+                "e",
+                "ads",
+                "suricata-et",
+                &format!(r#","max_entry_age_days":{days}"#),
+            )]);
+            let parsed = parse_sources(one.as_bytes()).unwrap();
+            assert_eq!(parsed.sources[0].max_entry_age_days, Some(days));
+        }
         for (bad, why) in [
             (file(&[src("h", "ads", "hashes-text", "")]), "hashes"),
             (file(&[src("w", "hashes", "echap-websites", "")]), "hashes"),
@@ -3658,6 +3747,42 @@ mod tests {
                 file(&[src("j", "phishing", "json-array", "")]),
                 "unknown format",
             ),
+            // §118, I-2: max_entry_age_days only in suricata-et, and only up to 546 days.
+            (
+                file(&[src("d", "ads", "domains", r#","max_entry_age_days":30"#)]),
+                "only suricata-et",
+            ),
+            (
+                file(&[src(
+                    "h",
+                    "hashes",
+                    "hashes-text",
+                    r#","max_entry_age_days":30"#,
+                )]),
+                "only suricata-et",
+            ),
+            (
+                file(&[src(
+                    "e",
+                    "ads",
+                    "suricata-et",
+                    r#","max_entry_age_days":547"#,
+                )]),
+                "from 1 to 546",
+            ),
+            (
+                file(&[src("e", "ads", "suricata-et", r#","max_entry_age_days":0"#)]),
+                "from 1 to 546",
+            ),
+            (
+                file(&[src(
+                    "e",
+                    "ads",
+                    "suricata-et",
+                    r#","max_entry_age_days":30.5"#,
+                )]),
+                "from 1 to 546",
+            ),
         ] {
             let err = parse_sources(bad.as_bytes()).unwrap_err();
             assert!(err.contains(why), "{bad}: {err}");
@@ -3674,14 +3799,35 @@ mod tests {
         );
         let mut kinds = HashSet::new();
         let mut formats = Vec::new();
+        let mut texts = Vec::new();
         for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{dir}: {e}")) {
             let path = entry.expect("entry").path();
             let bytes = std::fs::read(&path).expect("read");
-            let file = parse_sources(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             fuzz_parsers(&bytes);
+            // The text seeds of the readers (review of Task 12, m-4) are not sources.json.
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                texts.push(String::from_utf8(bytes).expect("UTF-8 seed"));
+                continue;
+            }
+            let file = parse_sources(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             kinds.extend(file.sources.iter().map(|s| s.role));
             formats.extend(file.sources.iter().map(|s| s.format));
         }
+        // Each reader has a seed that reaches its entries.
+        assert!(texts.iter().any(|t| {
+            let r = formats::parse_suricata_et(t, "2026-12-20", None);
+            r.report.domains.len() >= 2 && r.filtered > 0
+        }));
+        assert!(
+            texts
+                .iter()
+                .any(|t| formats::parse_echap_websites(t).domains.len() >= 2)
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| formats::parse_hashes_text(t).0.len() >= 2)
+        );
         // And the formats of plan 5c Task 12.
         for format in [
             SourceFormat::EchapWebsites,

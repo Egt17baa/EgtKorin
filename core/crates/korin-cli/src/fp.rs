@@ -966,8 +966,9 @@ pub fn popularity_month_problem(
 
 /// An entry dated `entry_date` (`YYYY-MM-DD`) is older than `max_age_days` on `today`; an
 /// unreadable date is too old (it can never make an entry stay). For the formats with a date per
-/// entry (`max_entry_age_days`, decisions-7 §64.6 rule 6); none of today's formats has one (the
-/// first is Task 12's `suricata-et`).
+/// entry (`max_entry_age_days`, decisions-7 §64.6 rule 6). The one such format, `suricata-et`,
+/// applies the field inside its reader's window (`formats::parse_suricata_et`, same rule: kept up
+/// to `max_age_days` days old).
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn entry_too_old(entry_date: &str, today: &str, max_age_days: u32) -> bool {
     match (date_days(entry_date), date_days(today)) {
