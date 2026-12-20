@@ -117,6 +117,52 @@
         "by": "counsel, lote 5c final (2026-12-20), punto 1"
       }
     ],
+    "shadowwhisperer-urlshortener": [
+      {
+        "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
+        "extract": "whole",
+        "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "peterdavehello-shorteners": [
+      {
+        "url": "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/LICENSE",
+        "extract": "whole",
+        "sha256": "2003829cf643d61b00a76088dd31bb11b8029546f24c56b39fd492adb9281483",
+        "approved": null,
+        "by": "pending: counsel"
+      },
+      {
+        "url": "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/README.md",
+        "extract": {
+          "start": "## License",
+          "end": "4.0/)."
+        },
+        "sha256": "0353f514624510e0d826b36eaa07484cb8d6f196a24035bb49ce91cad3b84104",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "shadowwhisperer-dynamic": [
+      {
+        "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
+        "extract": "whole",
+        "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "shadowwhisperer-free": [
+      {
+        "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE",
+        "extract": "whole",
+        "sha256": "6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
     "publicsuffix-list": [
       {
         "url": "https://publicsuffix.org/list/public_suffix_list.dat",

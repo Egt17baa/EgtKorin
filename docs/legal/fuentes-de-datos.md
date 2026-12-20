@@ -683,6 +683,10 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 | `echap-stalkerware-hashes` | hashes | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` |
 | `publicsuffix-list` | psl | psl | null | null | MPL-2.0 | `https://publicsuffix.org/list/public_suffix_list.dat` |
 | `crux-top-1m` | popularity | crux-csv | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/` |
+| `shadowwhisperer-urlshortener` | shorteners | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/UrlShortener` |
+| `peterdavehello-shorteners` | shorteners | domains | null | null | CC-BY-SA-4.0 | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` |
+| `shadowwhisperer-dynamic` | hosting | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic` |
+| `shadowwhisperer-free` | hosting | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free` |
 
 *[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
 y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). La tarea FP-R del Plan 5c quitó sus filas de esta tabla

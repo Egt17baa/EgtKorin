@@ -45,6 +45,23 @@ APPROVED = {
     "publicsuffix-list",
     # Plan 5c Task FP-2 Step 6 (second opinion of 2026-12-20 §2.4; owner's Q1 «Sí»): rule 5's popularity list.
     "crux-top-1m",
+    # Plan 5c Task 15: the caution sources of the link checker (fuentes-de-datos.md §11; §10.5, §10.9).
+    "shadowwhisperer-urlshortener", "shadowwhisperer-dynamic", "shadowwhisperer-free", "peterdavehello-shorteners",
+}
+# Plan 5c Task 15: the sources of the link checker's caution kinds and of its public suffix list, by kind. Nothing
+# else is in these kinds (a danger source is never a caution one, and the reverse).
+CHECKER_SOURCES = {
+    "shorteners": {"shadowwhisperer-urlshortener", "peterdavehello-shorteners"},
+    "hosting": {"shadowwhisperer-dynamic", "shadowwhisperer-free"},
+    "psl": {"publicsuffix-list"},
+}
+# Measured on 2026-12-20 with `korin lists build` over the real downloads (Task 15 Step 2; totals only): the
+# `source <id> entries=<n> skipped=0` lines. growth_alarm: own group, max_entries = 2 × measured, max_growth 0.5
+# (FP-3's rule for group (c), which director §120.4 calls «the rule used for the other sources»); min_entries =
+# half of the measured entries rounded down to a hundred (director §14's rule for talos-iocs).
+CHECKER_MEASURED = {
+    "shadowwhisperer-urlshortener": 5988, "peterdavehello-shorteners": 1455,
+    "shadowwhisperer-dynamic": 1463, "shadowwhisperer-free": 1875,
 }
 # Sources out of V1 (decisions-7 §66.2, §80.2.3; Plan 5c Task FP-R): no entry in data/sources.json, no attribution
 # in NOTICE or README.md. Task 15 adds the three adguard-*-firstparty ids.
@@ -52,6 +69,9 @@ OUT_OF_V1_SOURCES = {
     "netapi-compromised", "scamsniffer-domains",
     "shadowwhisperer-malware", "shadowwhisperer-scam", "infinitytec-scams", "durablenapkin-scam", "nocoin",
     "ublock-badware",
+    # Amendment 70, D2: the three AdGuard first-party sections (Plan 5c Task 15).
+    "adguard-base-adservers-firstparty", "adguard-spanish-adservers-firstparty",
+    "adguard-tracking-servers-firstparty",
 }
 # Sources that list servers or websites of monitoring apps: never in a danger kind (fuentes-de-datos.md §10.3).
 MONITORING_SOURCES = {"echap-stalkerware-domains", "echap-stalkerware-websites"}
@@ -584,6 +604,52 @@ class SourcesJson(unittest.TestCase):
                 elif s["id"].startswith("adguard-"):
                     self.assertEqual(s["growth_alarm"]["group"], "adguard", s["id"])
         fetch_sources.load_sources(ROOT / "data" / "sources.json")
+
+    def test_checker_sources_present_with_fichas(self):
+        # Plan 5c Task 15: every source of the checker is in sources.json with its card (anchor) and its `legal`,
+        # and the caution kinds and psl carry no source of another kind.
+        anchors = legal_anchors()
+        by_kind = {}
+        for s in self.doc["sources"]:
+            by_kind.setdefault(s["kind"], set()).add(s["id"])
+        for kind, ids in CHECKER_SOURCES.items():
+            self.assertEqual(by_kind.get(kind), ids, kind)
+            for sid in ids:
+                s = next(x for x in self.doc["sources"] if x["id"] == sid)
+                self.assertIn(sid, anchors, sid)
+                self.assertEqual(s["legal"], "docs/legal/fuentes-de-datos.md#%s" % sid, sid)
+                self.assertNotIn("confidence", s, sid)
+                self.assertNotIn("fp_alarm", s, sid)
+                self.assertNotIn("c02b_basis", s, sid)
+        self.assertEqual({s["license"] for s in self.doc["sources"] if s["id"] in CHECKER_SOURCES["shorteners"]},
+                         {"Unlicense", "CC-BY-SA-4.0"})
+
+    def test_checker_sources_measured_values(self):
+        # Task 15 Step 2: growth_alarm and min_entries from the measured entries; no per-source skipped ratio (each
+        # source had 0 skipped lines, so the build's default bound stays).
+        for s in self.doc["sources"]:
+            if s["id"] not in CHECKER_MEASURED:
+                continue
+            n = CHECKER_MEASURED[s["id"]]
+            self.assertEqual(s["growth_alarm"], {"group": s["id"], "max_entries": 2 * n, "max_growth": 0.5}, s["id"])
+            self.assertEqual(s["min_entries"], n // 2 // 100 * 100, s["id"])
+            self.assertNotIn("max_skipped_ratio", s, s["id"])
+
+    def test_every_hosting_source_has_growth_alarm(self):
+        # Director §81.2 (o) and §81.3.8: a hosting list that grows without limit puts «Precaución» on ordinary sites.
+        import fetch_sources
+        hosting = [s for s in self.doc["sources"] if s["kind"] == "hosting"]
+        self.assertTrue(hosting)
+        for s in hosting:
+            self.assertIn("growth_alarm", s, s["id"])
+            self.assertEqual(s["growth_alarm"]["max_growth"], 0.5, s["id"])
+            self.assertEqual(fetch_sources.validate_alarms(s), [], s["id"])
+
+    def test_et_open_phishing_is_not_in_v1(self):
+        # Director §120.5: et-open-phishing is not activated in V1; Task 15 goes on for the caution kinds only.
+        ids = {s["id"] for s in self.doc["sources"]}
+        self.assertNotIn("et-open-phishing", ids)
+        self.assertNotIn("et-open-phishing", APPROVED)
 
     def test_watchware_line_in_the_legal_register_is_counsels_literal(self):
         # Counsel's T-WATCHWARE (textos-FP-3 §3), literal, right after «Apps de monitorización (2026-12-20)».

@@ -1491,6 +1491,11 @@ fn real_data_files_are_accepted() {
                 .to_owned(),
             "adblock" => "||fake.example^\n".to_owned(),
             "psl" => FP_PSL_DAT.to_owned(),
+            // As many distinct names of its own as the source's min_entries floor (plan 5c Task 15:
+            // the shortener and hosting sources), so a hosting entry is never another list's name.
+            "domains" if s.get("min_entries").is_some() => (0..s["min_entries"].as_u64().unwrap())
+                .map(|i| format!("{}-{i}.example\n", s["id"].as_str().unwrap()))
+                .collect(),
             _ => "fake.example\n".to_owned(),
         };
         std::fs::write(

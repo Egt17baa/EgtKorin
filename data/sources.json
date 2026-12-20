@@ -184,6 +184,78 @@
       }
     },
     {
+      "id": "shadowwhisperer-urlshortener",
+      "kind": "shorteners",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/UrlShortener",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "min_entries": 2900,
+      "name": "ShadowWhisperer BlockLists (UrlShortener)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-urlshortener",
+      "growth_alarm": {
+        "group": "shadowwhisperer-urlshortener",
+        "max_entries": 11976,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "peterdavehello-shorteners",
+      "kind": "shorteners",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "min_entries": 700,
+      "name": "PeterDaveHello url-shorteners",
+      "license": "CC-BY-SA-4.0",
+      "legal": "docs/legal/fuentes-de-datos.md#peterdavehello-shorteners",
+      "growth_alarm": {
+        "group": "peterdavehello-shorteners",
+        "max_entries": 2910,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "shadowwhisperer-dynamic",
+      "kind": "hosting",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "min_entries": 700,
+      "name": "ShadowWhisperer BlockLists (Dynamic)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-dynamic",
+      "growth_alarm": {
+        "group": "shadowwhisperer-dynamic",
+        "max_entries": 2926,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "shadowwhisperer-free",
+      "kind": "hosting",
+      "format": "domains",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "min_entries": 900,
+      "name": "ShadowWhisperer BlockLists (Free)",
+      "license": "Unlicense",
+      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-free",
+      "growth_alarm": {
+        "group": "shadowwhisperer-free",
+        "max_entries": 3750,
+        "max_growth": 0.5
+      }
+    },
+    {
       "id": "publicsuffix-list",
       "kind": "psl",
       "format": "psl",
