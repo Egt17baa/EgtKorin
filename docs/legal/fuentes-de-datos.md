@@ -531,7 +531,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
    `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
    referencia, sin datos personales; ese fichero no responde a avisos: lo edita el proyecto en la revisión mensual
-   o ante una reclamación formal, nunca el proceso automático.]*
+   o ante una reclamación formal, nunca el proceso automático. Retirada previa ante una reclamación formal y revisión
+   mensual: revisión del abogado del 2026-12-20, §10.7.]*
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
    `data/sources.json` y la siguiente compilación la elimina. Los datos ya publicados bajo la
@@ -1319,11 +1320,11 @@ abiertamente, con usos lícitos (control parental, localización familiar, rastr
 propios, incluido el software libre de uso general), **nunca entra en un tipo de peligro** (`phishing`, `malware`,
 «Riesgo»). Motivo: `malware` es una afirmación de hecho sobre el software (dice que es código malicioso), y la
 categoría la elige el proyecto, no la fuente; para esas apps la afirmación no se puede probar, porque el mal uso es
-una cualidad del uso, no del código. El riesgo está en la etiqueta (intromisión en el honor de una persona
-jurídica, art. 7.7 LO 1/1982; daños, art. 1902 CC; si se apreciara finalidad concurrencial, también art. 9 de la
-Ley 3/1991 de Competencia Desleal (denigración)), no en el bloqueo reversible en el dispositivo del usuario. En
-EE. UU., la protección legal de los filtros de software no ampara una clasificación con motivo competitivo, y EgtKorin
-no compite con nadie.
+una cualidad del uso, no del código. El riesgo está en la etiqueta, no en el bloqueo reversible en el dispositivo
+del usuario. En el derecho español (en otras jurisdicciones, figuras análogas): intromisión en el honor de una
+persona jurídica, art. 7.7 LO 1/1982; daños, art. 1902 CC; si se apreciara finalidad concurrencial, también art. 9
+de la Ley 3/1991 de Competencia Desleal (denigración). En EE. UU., la protección legal de los filtros de software no
+ampara una clasificación con motivo competitivo, y EgtKorin no compite con nadie.
 
 Lo que se deduce:
 1. **Fuera siempre:** las webs de los vendedores de estas apps (campo `websites` de Echap) y su dominio principal,
@@ -1800,7 +1801,7 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   `- uBlock Origin uAssets, filters/badware.txt, by the uBlock Origin contributors (GPL-3.0; modified by EgtKorin: reviewed host rules only) - https://github.com/uBlockOrigin/uAssets`
   (atribución del dictamen: «uBlock Origin uAssets, colaboradores de uBlock Origin,
   https://github.com/uBlockOrigin/uAssets, GPL-3.0, modificada»).
-- **Veredicto:** **admitida con condiciones** (solo reglas revisadas una a una).
+- *[Historia]* **Veredicto:** **admitida con condiciones** (solo reglas revisadas una a una).
 
 **Veredicto (2026-12-20): fuera de la V1.** Por prudencia: su admisión dependía de una revisión propia del proyecto,
 entrada por entrada, y la categoría `malware` quedó retirada el 2026-12-20. Volver exigiría una fuente medida para
@@ -1922,9 +1923,9 @@ una de ellas. No es una fuente ni una entrada.
   4. **Plataformas y sufijos:** se descarta toda entrada que sea un sufijo público o el dominio genérico de una
      plataforma de alojamiento; los subdominios concretos se conservan.
   5. **Tope:** una alarma, no un corte. Si el total de las cinco secciones crece más de un 50 % entre dos
-     compilaciones, o pasa de 10 000 reglas puras (escala de las cinco: unas 4 240 reglas puras el 2026-12-11), la
-     compilación avisa y la fuente se retiene hasta una revisión (por la lógica de suelos de la tarea 18; las fuentes
-     retenidas se nombran).
+     compilaciones, o pasa del tope que fija el director en FP-6 a la escala de las cinco (unas 4 240 reglas puras el
+     2026-12-11), la compilación avisa y la fuente se retiene hasta una revisión (por la lógica de suelos de la
+     tarea 18; las fuentes retenidas se nombran).
   6. **Reversibilidad:** «Permitir este dominio» siempre visible en el aviso de bloqueo de `ads` y `trackers`.
   7. **Canal:** C0.3, con remisión a los *issues* de AdguardFilters cuando el error venga de la fuente.
 - **Retirada:** la general y, además, retirada inmediata de la sección ante cualquier reclamación de su titular.
@@ -1951,9 +1952,9 @@ una de ellas. No es una fuente ni una entrada.
   `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 315.
 - **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
 - **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
-  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20, hoy sin objeto).
 - **Manifiesto:** `name: "AdGuard Filters (Base, adservers first-party)"`, `license: "GPL-3.0-only"`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+- *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
 **Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
 legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
@@ -1984,9 +1985,9 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
   `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 9.
 - **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
 - **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
-  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20, hoy sin objeto).
 - **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers first-party)"`, `license: "GPL-3.0-only"`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+- *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
 **Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
 legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
@@ -2007,9 +2008,9 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
   `kind: "trackers"`. Reglas puras `||dominio^` el 2026-12-11: 6 112.
 - **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
 - **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
-  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20, hoy sin objeto).
 - **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers first-party)"`, `license: "GPL-3.0-only"`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+- *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
 **Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
 legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
