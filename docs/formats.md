@@ -759,8 +759,9 @@ bytes UTF-8.
 - **`brands`** y **`params`**: el **texto** de `marcas.json` y de la lista de parámetros, o `null`; no
   son rutas.
 - **Una lista que no carga no hace fallar la apertura** (arrastre 9): `null` es `NotGiven`
-  (`list_missing:<hueco>`); una ruta que no existe, que no es un fichero normal (un FIFO se rechaza
-  antes de abrirlo, para que no bloquee), que pasa de su tope o del total, un error de lectura o una
+  (`list_missing:<hueco>`); una ruta que no existe, que no es un fichero normal (se abre sin bloquear,
+  `O_NONBLOCK` con rustix como en el análisis de apps, y se mira en el descriptor: un FIFO no la
+  detiene), que pasa de su tope o del total, un error de lectura o una
   reserva de memoria fallida son `Unreadable` (`list_unreadable:<hueco>`), igual que unos bytes que no
   validan (§ Comprobador: contexto de listas). Cada comprobación lo dice y nunca es completa.
 - **`allow`**: las excepciones del usuario tal como las envía `EngineConfig.allow()` al filtro DNS, solo
@@ -814,7 +815,7 @@ Siempre estas claves, en este orden, y ninguna más:
   problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);
   `host_unicode`, el mismo en Unicode (para mostrarlo al lado del ASCII); `registrable`, el dominio
   registrable por la PSL o, si no lo hay (un host que es sufijo público, sin PSL), el host entero
-  (arrastre 5), y `null` para una IP o sin host; `signals`, a lo sumo 32, las de «Peligro» primero, con
+  (arrastre 5), la dirección para una IP, y `null` sin host; `signals`, a lo sumo 32, las de «Peligro» primero, con
   `part` cortado a 256 bytes en un límite de carácter (el nivel se decide antes de cortar);
   `allowed_by_user`, la nota de § Peligro y permisos del usuario (no cambia el nivel); `clean`, la
   limpieza del enlace (§ Limpieza del enlace): `status`, `url` (solo con `cleaned`) y `removed`.
@@ -904,6 +905,9 @@ exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_
 | `clean.status` | `unchanged` |
 | `clean.status` | `not_cleaned` |
 | `clean.status` | `not_applicable` |
+| `source` | `link` |
+| `source` | `domain` |
+| `source` | `email` |
 
 ### Errores del comprobador
 
@@ -2436,8 +2440,8 @@ de errores propia de `korin-jni` (`ThrowKorinAndDefault`): si no puede lanzar `K
 | Código | `KorinErrorKind` | Cuándo | Mensajes |
 |---|---|---|---|
 | `io` | `IO` | Un fichero no se puede abrir o leer (almacenamiento: vale reintentar) | `cannot read list …` (salvo memoria agotada, abajo), `read error: …` |
-| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`, `inconsistent reply`…) |
-| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `name too long`, `filter ids exhausted`, `scan ids exhausted` |
+| `content` | `CONTENT` | Tamaño, hash, formato, firma o JSON que no casan | `signature must be 64 bytes`, `bad signature`, `invalid manifest JSON`, `invalid manifest: …`, `file size does not match manifest`, `file hash does not match manifest`, `invalid list …` (salvo memoria agotada), `invalid filter config: …` (salvo la ruta y el tope de `allow`), `invalid filter configuration: …`, `more than one list for category …`, `invalid trackers: …` (salvo `too many trackers`), `invalid reply JSON: …` y el resto de errores de la respuesta del analizador (`wrong reply kind`, `unknown file format`, `unknown finding code`, `path too long` de una respuesta, `invalid entry hash`, `package too long`, `invalid permission`, `duplicate permission`, `inconsistent reply`…) |
+| `limit` | `LIMIT` | Por encima de un límite | `manifest larger than 1 MiB`, `list file larger than 64 MiB`, `list … is larger than 67108864 bytes`, `configJson`/`upstreamJson`/`trackersJson larger than 1 MiB`, `need 1 to 8 public keys`, `need 1 to 64 paths`, `need 1 to 64 fds`, `budget out of range`, `dex budget out of range`, `too many hashes`, `too many scan contexts`, `invalid trackers: too many trackers: …`, `reply too large`, `name too long`, `filter ids exhausted`, `scan ids exhausted`, `invalid filter config: allow has more than 10000 entries` (CORE-P09); los del comprobador, en § Comprobador: configuración, informe y errores, «Errores del comprobador» |
 | `memory` | `MEMORY` | Una reserva de memoria falló (el proceso no aborta) | `cannot read list …: out of memory`, `invalid list …: not enough memory for the hash list`, `invalid list …: not enough memory for the list` |
 | `argument` | `ARGUMENT` | Un argumento de la app que no vale | `null argument: …`, `wrong element type: …`, `list path must be absolute` (también dentro de `invalid filter config: …`), `list path too long`, `path must be absolute`, `path too long`, `sha256 must be 64 lowercase hex characters`, `hash must be 32 bytes`, `public key must be 64 lowercase hex characters`, `bad public key`, `negative size`, `unknown list kind`, `unknown reply kind`, `invalid fd`, `invalid tun fd`, `max must not be negative`, `unknown filter handle`, `filter is stopped`, `filter is a pass-through`, `unknown scan handle`, `scan has no hash list` |
 | `internal` | `INTERNAL` | Un pánico, un fallo de JNI o lo que no debería pasar | `internal error (panic in native code)`, `JNI error: …`, `filter setup failed: …`, `the filter is not running`, `system random number generator failed` dentro de `invalid list …` |

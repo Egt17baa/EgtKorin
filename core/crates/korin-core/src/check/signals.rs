@@ -248,36 +248,32 @@ impl IssueCode {
     /// Every issue, each slot's two list issues in [`ListSlot::ALL`] order first.
     #[must_use]
     pub fn all() -> Vec<IssueCode> {
-        // Exhaustive on purpose: a new variant does not compile here until it is listed below.
-        let _listed = |issue: IssueCode| match issue {
-            IssueCode::ListMissing(_)
-            | IssueCode::ListUnreadable(_)
-            | IssueCode::TooManyItems
-            | IssueCode::LinkTooLong
-            | IssueCode::BadHost
-            | IssueCode::Unparsable
-            | IssueCode::TimeLimit
-            | IssueCode::BareDomainsNotSearched
-            | IssueCode::WifiPasswordHoldsAddress
-            | IssueCode::TextTooLong
-            | IssueCode::ReportTooLarge => (),
-        };
-        let mut all: Vec<IssueCode> = ListSlot::ALL
+        // One list makes both the exhaustive match and the array (review M3): a new variant does
+        // not compile until it is named here, and once named it is in `all()`.
+        macro_rules! every_fixed {
+            ($($v:ident),* $(,)?) => {{
+                let _exhaustive = |issue: IssueCode| match issue {
+                    IssueCode::ListMissing(_) | IssueCode::ListUnreadable(_) $(| IssueCode::$v)* => (),
+                };
+                [$(IssueCode::$v),*]
+            }};
+        }
+        let fixed = every_fixed![
+            TooManyItems,
+            LinkTooLong,
+            BadHost,
+            Unparsable,
+            TimeLimit,
+            BareDomainsNotSearched,
+            WifiPasswordHoldsAddress,
+            TextTooLong,
+            ReportTooLarge,
+        ];
+        ListSlot::ALL
             .iter()
             .flat_map(|&s| [IssueCode::ListMissing(s), IssueCode::ListUnreadable(s)])
-            .collect();
-        all.extend([
-            IssueCode::TooManyItems,
-            IssueCode::LinkTooLong,
-            IssueCode::BadHost,
-            IssueCode::Unparsable,
-            IssueCode::TimeLimit,
-            IssueCode::BareDomainsNotSearched,
-            IssueCode::WifiPasswordHoldsAddress,
-            IssueCode::TextTooLong,
-            IssueCode::ReportTooLarge,
-        ]);
-        all
+            .chain(fixed)
+            .collect()
     }
 
     /// The issue for a list that is missing for `why`.
@@ -732,7 +728,42 @@ impl Analyzer for HostingAnalyzer {
 
 #[cfg(test)]
 mod tests {
-    use super::{skeleton, token_skeleton};
+    use super::{IssueCode, ListSlot, skeleton, token_skeleton};
+
+    /// Review M3: `IssueCode::all()` holds every variant, and each list variant for every slot.
+    /// `kind` is exhaustive, so a new variant needs an arm here; `KINDS` is the number of arms.
+    #[test]
+    fn issue_code_all_misses_no_variant() {
+        fn kind(issue: IssueCode) -> usize {
+            match issue {
+                IssueCode::ListMissing(_) => 0,
+                IssueCode::ListUnreadable(_) => 1,
+                IssueCode::TooManyItems => 2,
+                IssueCode::LinkTooLong => 3,
+                IssueCode::BadHost => 4,
+                IssueCode::Unparsable => 5,
+                IssueCode::TimeLimit => 6,
+                IssueCode::BareDomainsNotSearched => 7,
+                IssueCode::WifiPasswordHoldsAddress => 8,
+                IssueCode::TextTooLong => 9,
+                IssueCode::ReportTooLarge => 10,
+            }
+        }
+        const KINDS: usize = 11;
+        let all = IssueCode::all();
+        let mut seen = [0usize; KINDS];
+        for &issue in &all {
+            seen[kind(issue)] += 1;
+        }
+        let slots = ListSlot::ALL.len();
+        assert_eq!(seen[0], slots, "ListMissing for every slot");
+        assert_eq!(seen[1], slots, "ListUnreadable for every slot");
+        assert!(
+            seen[2..].iter().all(|&n| n == 1),
+            "every fixed issue once: {seen:?}"
+        );
+        assert_eq!(all.len(), 2 * slots + KINDS - 2);
+    }
 
     /// The table gives what the whole function gives, for every character a token may have and
     /// for the rest of ASCII.

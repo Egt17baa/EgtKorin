@@ -2054,16 +2054,13 @@ mod checks {
         }
     }
 
-    /// One list file's bytes, or `None` when it cannot be read: missing, not a regular file (a
-    /// FIFO is refused before it is opened, so it cannot block), larger than `cap` or than what
-    /// is left of `total`, an I/O error or a failed reservation. Never an error: a list that
-    /// does not load is a missing list (`list_unreadable:<slot>`), not a failed open.
+    /// One list file's bytes, or `None` when it cannot be read: missing, not a regular file (it
+    /// is opened without blocking, [`korin_core::fs::open_read_no_block`], so a FIFO cannot
+    /// block, and checked on the handle), larger than `cap` or than what is left of `total`, an
+    /// I/O error or a failed reservation. Never an error: a list that does not load is a missing
+    /// list (`list_unreadable:<slot>`), not a failed open.
     fn read_list(path: &str, cap: u64, total: &mut u64) -> Option<Vec<u8>> {
-        let path = Path::new(path);
-        if !std::fs::metadata(path).ok()?.is_file() {
-            return None;
-        }
-        let file = std::fs::File::open(path).ok()?;
+        let file = korin_core::fs::open_read_no_block(Path::new(path)).ok()?;
         let meta = file.metadata().ok()?;
         let hint = meta.len();
         if !meta.is_file() || hint > cap || hint > *total {

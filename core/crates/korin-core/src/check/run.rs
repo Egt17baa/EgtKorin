@@ -321,14 +321,6 @@ fn group(fields: Vec<(&'static str, String)>) -> Vec<(&'static str, Vec<String>)
     out
 }
 
-fn source_code(source: ItemSource) -> &'static str {
-    match source {
-        ItemSource::Link => "link",
-        ItemSource::Domain => "domain",
-        ItemSource::Email => "email",
-    }
-}
-
 #[derive(Serialize)]
 struct ReportJson<'a> {
     version: u32,
@@ -337,7 +329,7 @@ struct ReportJson<'a> {
     issues: Vec<&'static str>,
     more: usize,
     qr: Option<QrJson<'a>>,
-    items: &'a [ItemJson<'a>],
+    items: &'a [&'a ItemJson<'a>],
 }
 
 #[derive(Serialize)]
@@ -413,7 +405,7 @@ impl<'a> From<&'a ItemReport> for ItemJson<'a> {
         };
         ItemJson {
             text: &i.text,
-            source: source_code(i.source),
+            source: i.source.code(),
             level: i.level.code(),
             host: i.host.as_deref(),
             host_unicode: i.host_unicode.as_deref(),
@@ -438,7 +430,7 @@ struct Parts<'a> {
     issues: &'a [IssueCode],
     more: usize,
     qr: Option<&'a QrReport>,
-    items: &'a [ItemJson<'a>],
+    items: &'a [&'a ItemJson<'a>],
 }
 
 impl Parts<'_> {
@@ -472,20 +464,22 @@ impl CheckReport {
     /// errores»), at most [`MAX_REPORT_BYTES`] bytes. Every string is escaped by `serde_json`, so
     /// the JSON stays valid whatever the untrusted text holds.
     ///
-    /// When the whole report would be longer, as many items as fit are kept from the start; the
-    /// rest are added to `more`, the report gets [`IssueCode::ReportTooLarge`], `complete` is
+    /// When the whole report would be longer, as many items as fit are kept, «Danger» items first,
+    /// then «Caution» ones, then the rest, each group from the start of the text, and written in
+    /// text order (so the item that decided the level is kept); the rest are added to `more`, the report gets [`IssueCode::ReportTooLarge`], `complete` is
     /// `false`, and a [`Level::NoMatch`] becomes [`Level::Unchecked`]. Any other level stays: it
     /// was decided with every item.
     #[must_use]
     pub fn to_json(&self) -> String {
         let items: Vec<ItemJson<'_>> = self.items.iter().map(ItemJson::from).collect();
+        let all: Vec<&ItemJson<'_>> = items.iter().collect();
         let whole = Parts {
             level: self.level,
             complete: self.complete,
             issues: &self.issues,
             more: self.more,
             qr: self.qr.as_ref(),
-            items: &items,
+            items: &all,
         }
         .json();
         if whole.len() <= MAX_REPORT_BYTES {
@@ -499,35 +493,48 @@ impl CheckReport {
             Level::NoMatch | Level::Empty => Level::Unchecked,
             other => other,
         };
-        let cut_to = |keep: usize| {
+        // The kept items, written in text order: `kept` holds indices into `items`.
+        let cut_to = |kept: &[usize]| {
+            let mut sorted = kept.to_vec();
+            sorted.sort_unstable();
+            let subset: Vec<&ItemJson<'_>> = sorted.iter().filter_map(|&i| items.get(i)).collect();
             Parts {
                 level,
                 complete: false,
                 issues: &issues,
-                more: self.more.saturating_add(items.len() - keep),
+                more: self.more.saturating_add(items.len() - subset.len()),
                 qr: self.qr.as_ref(),
-                items: items.get(..keep).unwrap_or_default(),
+                items: &subset,
             }
             .json()
         };
+        // Which items to keep, in priority order (review M1): first those at the report's level,
+        // «Danger» then «Caution», so the item that decided the level is never the one dropped;
+        // then the rest; each group in text order.
+        let rank = |l: Level| match l {
+            Level::Danger => 0,
+            Level::Caution => 1,
+            Level::NoMatch | Level::Unchecked | Level::Empty => 2,
+        };
+        let mut order: Vec<usize> = (0..self.items.len()).collect();
+        order.sort_by_key(|&i| (rank(self.items[i].level), i));
         // The report with no item, counted with every item in `more` (the most digits it can
         // have), plus each item and its comma while they fit.
-        let mut total = cut_to(0).len();
-        let mut keep = 0;
-        for item in &items {
-            let len = serde_json::to_string(item).map_or(usize::MAX, |s| s.len());
+        let mut total = cut_to(&[]).len();
+        let mut kept = Vec::new();
+        for i in order {
+            let len = serde_json::to_string(&items[i]).map_or(usize::MAX, |s| s.len());
             total = total.saturating_add(len).saturating_add(1);
             if total > MAX_REPORT_BYTES {
                 break;
             }
-            keep += 1;
+            kept.push(i);
         }
         loop {
-            let json = cut_to(keep);
-            if json.len() <= MAX_REPORT_BYTES || keep == 0 {
+            let json = cut_to(&kept);
+            if json.len() <= MAX_REPORT_BYTES || kept.pop().is_none() {
                 return json;
             }
-            keep -= 1;
         }
     }
 }

@@ -110,6 +110,34 @@ pub enum ItemSource {
     Email,
 }
 
+impl ItemSource {
+    /// Every source. The array and an exhaustive match come from one list, so a new variant does
+    /// not compile until it is in it.
+    pub const ALL: [ItemSource; 3] = {
+        macro_rules! every {
+            ($($v:ident),* $(,)?) => {{
+                const fn _exhaustive(s: ItemSource) {
+                    match s {
+                        $(ItemSource::$v)|* => (),
+                    }
+                }
+                [$(ItemSource::$v),*]
+            }};
+        }
+        every![Link, Domain, Email]
+    };
+
+    /// The source's code in the report (`source`): `link`, `domain` or `email`.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            ItemSource::Link => "link",
+            ItemSource::Domain => "domain",
+            ItemSource::Email => "email",
+        }
+    }
+}
+
 /// One link or domain found in the text, as written (see the module documentation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawItem {

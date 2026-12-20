@@ -704,6 +704,9 @@ fn codes_match_formats_md() {
     ] {
         add("clean.status", clean.code());
     }
+    for source in ItemSource::ALL {
+        add("source", source.code());
+    }
     let missing: Vec<_> = engine.difference(&table).collect();
     let extra: Vec<_> = table.difference(&engine).collect();
     assert!(missing.is_empty(), "not in the table: {missing:?}");
@@ -718,4 +721,45 @@ fn issue_codes_are_unique() {
     let all = IssueCode::all();
     let codes: BTreeSet<&str> = all.iter().map(|i| i.code()).collect();
     assert_eq!(codes.len(), all.len());
+}
+
+/// Review M1: when the report is cut, the item that decided its level is kept. Here 19 links
+/// with 3 200 control characters each (6 JSON bytes apiece) come before the phishing link, which
+/// a cut by text order alone would drop.
+#[test]
+fn oversized_report_keeps_the_item_that_decided_the_level() {
+    let lists = Data::default().load();
+    let mut t: String = (0..19)
+        .map(|n| format!("https://a{n}.test/{} ", "\u{1}".repeat(3200)))
+        .collect();
+    t.push_str("https://login.phish.test/x");
+    let r = text(&lists, &t);
+    assert_eq!(r.level, Level::Danger);
+    let v = json(&r);
+    assert_eq!(v["level"], "danger");
+    assert_eq!(v["complete"], false);
+    assert_eq!(v["issues"], serde_json::json!(["report_too_large"]));
+    let items = v["items"].as_array().expect("items");
+    assert!(
+        items.len() < 20,
+        "{} items: the report was not cut",
+        items.len()
+    );
+    assert_eq!(v["more"], 20 - items.len());
+    let last = items.last().expect("an item");
+    let last_text = last["text"].as_str().expect("text");
+    assert!(
+        last_text == "https://login.phish.test/x",
+        "the danger item is kept, last in text order: {last_text:.40}"
+    );
+    assert_eq!(last["registrable"], "phish.test");
+    assert_eq!(last["signals"][0]["code"], "list_phishing");
+    // The other kept items are the first ones, still in text order.
+    for (n, it) in items[..items.len() - 1].iter().enumerate() {
+        let text = it["text"].as_str().expect("text");
+        assert!(
+            text.starts_with(&format!("https://a{n}.test/")),
+            "{n}: {text:.30}"
+        );
+    }
 }

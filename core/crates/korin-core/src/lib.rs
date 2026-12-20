@@ -7,6 +7,7 @@ pub mod check;
 pub mod dns;
 pub mod domain;
 pub mod filter;
+pub mod fs;
 pub mod hashset;
 pub mod lists;
 pub mod manifest;

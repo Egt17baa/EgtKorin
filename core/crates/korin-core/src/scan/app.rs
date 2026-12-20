@@ -423,26 +423,11 @@ fn open_positional(path: &Path) -> Result<PositionalFile, ScanIssue> {
     PositionalFile::new(open_regular(path)?).map_err(|_| ScanIssue::Unreadable)
 }
 
-/// Opens `path` for reading without blocking (a FIFO would block a plain
-/// open until a writer appears), then clears `O_NONBLOCK`. Whether it is a
-/// regular file is checked on the handle by [`PositionalFile::new`].
-#[cfg(any(target_os = "linux", target_os = "android"))]
+/// Opens `path` for reading without blocking ([`crate::fs::open_read_no_block`]: a FIFO would
+/// block a plain open until a writer appears). Whether it is a regular file is checked on the
+/// handle by [`PositionalFile::new`].
 fn open_regular(path: &Path) -> Result<std::fs::File, ScanIssue> {
-    use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-    let file =
-        std::fs::File::from(open(path, flags, Mode::empty()).map_err(|_| ScanIssue::Unreadable)?);
-    // Reads of a regular file ignore O_NONBLOCK; clear it all the same.
-    let fl = fcntl_getfl(&file).map_err(|_| ScanIssue::Unreadable)?;
-    fcntl_setfl(&file, fl - OFlags::NONBLOCK).map_err(|_| ScanIssue::Unreadable)?;
-    Ok(file)
-}
-
-/// Other hosts (the CLI and tests off Linux): a plain open, which a FIFO can
-/// block.
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn open_regular(path: &Path) -> Result<std::fs::File, ScanIssue> {
-    std::fs::File::open(path).map_err(|_| ScanIssue::Unreadable)
+    crate::fs::open_read_no_block(path).map_err(|_| ScanIssue::Unreadable)
 }
 
 /// SHA-256 and length of a file, read in chunks at its own cursor, up to
