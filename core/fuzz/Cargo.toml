@@ -176,3 +176,10 @@ path = "fuzz_targets/check_url.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "psl_load"
+path = "fuzz_targets/psl_load.rs"
+test = false
+doc = false
+bench = false

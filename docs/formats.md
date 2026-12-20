@@ -113,6 +113,85 @@ comilla sin cerrar (`NoHeader`); la cabecera no tiene la columna (`MissingColumn
 entrada por líneas, el SHA-256 del fichero vacío se devuelve y lo quita `HashSet256::build` (`korin lists
 build` no lo cuenta como entrada de su fuente).
 
+## KPS1: sufijos públicos
+
+La Public Suffix List (<https://publicsuffix.org/>) en la forma que carga el comprobador de enlaces
+(`check::psl`). Sirve para hallar el dominio registrable (eTLD+1) de un host y para reconocer un
+dominio suelto en un texto; **nunca** la carga el filtro DNS.
+
+**Licencia del contenido.** Las reglas son de la Public Suffix List, Mozilla Foundation and
+contributors, bajo **MPL-2.0** (texto en `LICENSES/MPL-2.0.txt`; aviso en NOTICE). El código que la lee y
+la escribe es GPL-3.0-only: la MPL-2.0 es de alcance por fichero. Un fichero KPS1 es una forma
+transformada de la lista («Modification», MPL §1.10), así que su forma fuente, el
+`public_suffix_list.dat` descargado de publicsuffix.org, se publica bajo MPL-2.0 junto a la lista
+compilada: `publish_lists.py` adjunta a la misma release el asset `source-psl-<16 hex>.tar.gz` con ese
+fichero y su `BUILD.json` (Tarea 13 del Plan 5c). La lista solo se descarga de
+`https://publicsuffix.org/list/public_suffix_list.dat`, nunca a través de un *crate*.
+
+### Formato
+
+Texto UTF-8 sin BOM, con `\n` como fin de línea (sin `\r`), y cada línea terminada por `\n`, la última
+incluida:
+
+1. La línea `KPS1`.
+2. Una regla por línea, al menos una, en ASCII, de una de tres formas:
+   - `nombre`: `nombre` es un sufijo público;
+   - `*.nombre`: cualquier etiqueta bajo `nombre` es un sufijo público (no `nombre` mismo);
+   - `!nombre`: excepción a un comodín; `nombre` no es un sufijo público, su padre sí. Tiene al
+     menos dos etiquetas.
+
+Cada `nombre` es exactamente lo que `check::parse_host` hace de él: minúsculas, punycode, sin punto
+final, etiquetas de 1 a 63 bytes en `[a-z0-9-_]`, ≤ 253 bytes, y una última etiqueta que no sea un
+número (que el estándar URL leería como IPv4). Las líneas van **ordenadas por bytes y sin repetir**.
+No hay comentarios ni líneas vacías.
+
+### Rechazos al cargar
+
+Una sola línea mala invalida el fichero entero (`PslError`; los mensajes no llevan texto de la entrada):
+
+- más de **2 MiB** (`TooLarge`, antes de leerlo) o más de **50 000** reglas (`TooManyRules`);
+- la primera línea no es exactamente `KPS1` (un BOM, `\r` o minúsculas incluidos) (`BadMagic`);
+- una línea que no es una regla válida, vacía, con espacios, con `\r`, sin `\n` final, con bytes no
+  ASCII o UTF-8 inválido, o un fichero sin reglas (`BadRule { line }`, con la línea contada desde 1;
+  la cabecera es la línea 1);
+- una regla que no va después de la anterior en orden de bytes, repetida incluida (`NotSorted`).
+
+**Falla cerrado.** No hay un valor vacío ni por defecto: si el fichero no carga no hay PSL, y quien la
+necesita lo trata como lista ausente (problema `ListMissing(Psl)`, resultado incompleto). Una PSL que
+no carga nunca se toma por una PSL en la que nada es sufijo público, que haría pasar por conocido un
+dominio registrable desconocido.
+
+### Búsqueda
+
+`registrable(host)` sigue el algoritmo de publicsuffix.org sobre las etiquetas del host, de derecha a
+izquierda: una regla casa si sus etiquetas coinciden con las últimas del host (`*` casa con una
+etiqueta cualquiera). Si casa una excepción, prevalece (la de más etiquetas) y su sufijo público es la
+excepción sin su etiqueta izquierda; si no, prevalece la regla que casa con más etiquetas; si no casa
+ninguna, la regla por defecto `*` (una etiqueta). El dominio registrable es el sufijo público más una
+etiqueta, devuelto como trozo del propio host. Es `None` si el host es él mismo un sufijo público, y
+también si no es un dominio tal como lo escribe `check::parse_host` (mayúsculas, punto final, etiqueta
+vacía, una dirección…). `is_known_suffix(nombre)` es cierto solo si `nombre` entero es un sufijo
+público por una regla de la lista, no solo por la regla por defecto.
+
+Con la lista real (unas 10 600 reglas, 150 KB en KPS1) cargar cuesta unos 1,6 ms en un portátil x86-64;
+cada búsqueda son a lo sumo 3 búsquedas binarias por etiqueta, sin reservar memoria.
+
+### Conversión desde `public_suffix_list.dat`
+
+`kps1_from_psl_dat` (la usa `korin build`) lee el texto (≤ 8 MiB, si no `TooLarge`; se tolera un BOM):
+
+- exige las secciones `// ===BEGIN ICANN DOMAINS===` … `// ===END ICANN DOMAINS===` y
+  `// ===BEGIN PRIVATE DOMAINS===` … `// ===END PRIVATE DOMAINS===`, cada una abierta y cerrada una vez;
+  si falta alguna, queda abierta o no hay ninguna regla, `BadMagic`; un marcador fuera de sitio o una
+  regla fuera de las dos secciones es `BadRule { line }`;
+- quita los comentarios (`//`) y las líneas vacías: llevan nombres y correos de personas y no entran en
+  la app (C0.4);
+- lee cada regla hasta el primer espacio, como dice el formato de la PSL, y la pasa por
+  `check::parse_host` (Unicode a punycode, mayúsculas a minúsculas); una regla que no da un dominio, o
+  que lleva `%` o punto final, rechaza el texto entero con `BadRule { line }`;
+- ordena por bytes, junta las repetidas (la misma regla en Unicode y en punycode), aplica los límites
+  de KPS1 y comprueba que el resultado carga.
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma

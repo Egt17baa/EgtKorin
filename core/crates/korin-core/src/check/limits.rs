@@ -44,3 +44,11 @@ impl Default for CheckLimits {
         }
     }
 }
+
+/// Bytes of a KPS1 file (plan 5c, «Límites»). More is rejected before it is read.
+pub const MAX_KPS1_BYTES: usize = 2 * 1024 * 1024;
+/// Rules in a KPS1 file (plan 5c, «Límites»). The real list has about ten thousand.
+pub const MAX_PSL_RULES: usize = 50_000;
+/// Bytes of the `public_suffix_list.dat` text given to [`crate::check::kps1_from_psl_dat`]. The
+/// real file, comments included, is about 350 KiB.
+pub const MAX_PSL_DAT_BYTES: usize = 8 * 1024 * 1024;
