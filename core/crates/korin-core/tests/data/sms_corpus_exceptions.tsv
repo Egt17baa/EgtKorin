@@ -1,2 +1,3 @@
 id	reason	ruling
 LR02	the real sender links to another domain (a survey): indistinguishable from the forged form; data can add a verified official domain	director §106.3: accepted as a limit for list R
+L54	a public warning («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra») has the money pair multa + pagar in one sentence and a link official of no named brand	coordinator ruling, director §113.3: accepted as a limit for list R: «Precaución» by asks_action with its reason, never «Peligro»; no negation rule (evadable: «No ignore este aviso: pague ya»)

@@ -62,12 +62,12 @@ const MESSAGE_CODES: [SignalCode; 3] = [
 /// Legitimate rows known to give a message signal, each with why, pending a director ruling
 /// (never fixed by changing the row or the rule in silence). The test fails when a listed row
 /// stops giving one, so the entry is removed then.
-const LEGIT_PENDING: [(&str, &str); 1] = [(
-    "L54",
-    "a public warning («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra») \
-     has the money pair multa + pagar in one sentence and a link that is official of no named \
-     brand: asks_action by the rule of the brief (pending a director ruling)",
-)];
+const LEGIT_PENDING: [(&str, &str); 0] = [];
+
+/// Legitimate rows of `sms_corpus_exceptions.tsv` that are written limits of a message signal:
+/// each still gives exactly that code, with that `part`, and the message is «Precaución», never
+/// «Peligro» (coordinator's ruling on L54, director §113.3: no negation rule).
+const LIMIT_ROWS: [(&str, SignalCode, &str); 1] = [("L54", SignalCode::AsksAction, "money")];
 
 fn kfl(entries: &[(String, MatchKind)]) -> Vec<u8> {
     DomainSet::build_with_key(KEY, entries.iter().cloned())
@@ -328,6 +328,32 @@ fn no_signal_rows_give_no_signal_at_all() {
         pending, listed,
         "a listed row no longer gives a signal: remove it from NO_SIGNAL_PENDING"
     );
+}
+
+/// The written limits of [`LIMIT_ROWS`]: their code and `part`, «Precaución», never «Peligro»,
+/// and each one an exception row.
+#[test]
+fn limit_rows_are_caution_never_danger() {
+    let lists = corpus_lists();
+    let exceptions = exceptions();
+    let rows = legit();
+    for (id, code, want) in LIMIT_ROWS {
+        assert!(exceptions.contains_key(id), "{id} is not an exception row");
+        let row = rows
+            .iter()
+            .find(|r| r[0] == id)
+            .unwrap_or_else(|| panic!("{id} is not in sms_corpus_legit.tsv"));
+        let report = check(&row[2], &lists);
+        assert_eq!(report.level, Level::Caution, "{id}: {report:#?}");
+        let parts: Vec<(SignalCode, &str)> = report
+            .items
+            .iter()
+            .flat_map(|i| i.signals.iter())
+            .filter(|s| MESSAGE_CODES.contains(&s.code))
+            .map(|s| (s.code, s.part.as_str()))
+            .collect();
+        assert_eq!(parts, [(code, want)], "{id}: {report:#?}");
+    }
 }
 
 #[test]

@@ -527,8 +527,9 @@ en este orden:
 
 Solo en `check_text`, nunca en `check_qr`: después de los analizadores de cada elemento, los
 analizadores del mensaje (`check::message_analyzers()`: `brand_named_elsewhere`, `brand_in_path`,
-`asks_action`, en ese orden) **añaden** a cada elemento enlace o dominio con host de tipo dominio (nunca a un correo),
-como mucho una señal de cada código. Ninguna es `danger` y ninguna combinación da «Peligro» (§93.1).
+`asks_action`, en ese orden) **añaden** a cada elemento enlace o dominio (nunca a un correo) como
+mucho una señal de cada código: `brand_named_elsewhere` y `brand_in_path` solo si su host es de tipo
+dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna es `danger` y ninguna combinación da «Peligro» (§93.1).
 
 - **El texto del mensaje.** `check::item_spans(text, psl, limits)` da los intervalos en bytes de
   **todos** los enlaces, dominios y correos escritos (también los que pasan de `items`), con el mismo
@@ -542,11 +543,14 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   través de los caracteres que no se ven y de los acentos combinantes `U+0300`–`U+036F`, y acaban en
   su última letra, dígito o acento. «Los que no se ven» (`is_invisible_in_text`, §106.1) son los que
   `extract` ignora dentro de un nombre (`U+00AD`, `U+034F`, `U+180B`–`U+180F`, `U+200B`–`U+200D`,
-  `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los que UTS-46 ignora) **y** los controles de dirección
-  `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069`. `extract` sigue cortando un host
-  en un control de dirección (UTS-46 los prohíbe: ningún navegador abre ese nombre). Se comparan con
-  `check::fold_for_match` (sin esos caracteres, minúsculas, sin acentos latinos, `skeleton`,
-  minúsculas). Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
+  `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los que UTS-46 ignora), los controles de dirección
+  `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069` **y** los demás que no se pintan
+  (revisión I-1 del commit 3): `U+2061`–`U+2064`, `U+206A`–`U+206F`, `U+E0000`–`U+E0FFF` (etiquetas y
+  selectores de variación suplementarios), `U+1BCA0`–`U+1BCA3`, `U+17B4`–`U+17B5`. `extract` sigue
+  cortando un host en todos ellos salvo los que UTS-46 ignora (ningún navegador abre ese nombre). Se
+  comparan con `check::fold_for_match` (sin esos caracteres ni los rellenos hangul `U+115F`, `U+1160`,
+  `U+3164`, `U+FFA0`, que son letras y por eso no cortan una palabra; minúsculas, sin acentos latinos,
+  `skeleton`, minúsculas). Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
   junto a él puede mostrar una dirección distinta de la comprobada; 5c no añade señal por ello. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus
@@ -586,7 +590,8 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   o `hosting` (subdominio o entrada exacta), o el mensaje tiene una petición de `asks_action`. `part`: el nombre tal como está escrito, el de la
   posición de remitente si lo hay, si no el primero del texto.
   **Páginas de usuarios del propio titular (§112):** en un elemento, la marca B no cuenta como
-  nombrada si el host está bajo un `homonyms` de B **y** ese mismo elemento recibe
+  nombrada si el host **es** uno de los `homonyms` de B (coincidencia exacta; un host por debajo de
+  él no cuenta: revisión m-1) **y** ese mismo elemento recibe
   `user_content_host` por una entrada exacta de `hosting` (la misma coincidencia que da esa señal,
   no una segunda consulta): «Pagix: … https://pagame.test/juan» da solo `user_content_host`. Por
   elemento y por marca: otro enlace del mensaje conserva su señal, el homónimo de otra marca no
@@ -608,7 +613,8 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   (`paque%E2%80%8Btix` o un `U+200B` escrito): límites aceptados para la lista R (§105.4, revisión
   m-2).
 - **`asks_action` (Tarea 10b commit 3, §93.1):** una **frase** del texto tapado (partido por `.`, `!`,
-  `?`, `¿`, `¡` y saltos de línea) tiene una palabra de la columna A y una de la columna B de la
+  `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
+  «1.500 EUR»: §113.1 (a)) tiene una palabra de la columna A y una de la columna B de la
   **misma** clase: palabras enteras comparadas con `fold_for_match`, las de varias palabras seguidas
   y sin un intervalo tapado en medio. Conjunto **cerrado, en español, compilado en el motor**
   (`check::AskClass::words`), sin canal de datos:
@@ -631,7 +637,12 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
   `list_missing:brands`/`list_unreadable:brands`; sin `shorteners` o `hosting`, su problema.
   Límites aceptados (§93.2): solo español; un aviso legítimo que no nombra su marca y habla de una
-  tarjeta bloqueada da «Precaución» también en su web oficial.
+  tarjeta bloqueada da «Precaución» también en su web oficial. Un aviso público que describe la
+  estafa («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra», fila L54) da
+  «Precaución» por `asks_action`, nunca «Peligro»: sin regla de negación, que el atacante esquiva
+  («No ignore este aviso: pague ya»; fallo del coordinador, §113.3). Límite para la lista R (revisión
+  m-4): una palabra partida con un signo **visible** («paq-uete», «p.a.q.u.e.t.e») no casa; lo mismo
+  pasa con los nombres de marca. Se ve en pantalla, y ninguna regla de palabras enteras lo cubre.
   **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
   cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
   un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
