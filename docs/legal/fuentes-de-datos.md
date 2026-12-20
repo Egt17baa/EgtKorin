@@ -54,7 +54,7 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 |---|---|---|---|---|---|---|---|
 | [`shadowwhisperer-ads`](#shadowwhisperer-ads) | ShadowWhisperer BlockLists (Ads) | ads | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Ads` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
 | [`shadowwhisperer-tracking`](#shadowwhisperer-tracking) | ShadowWhisperer BlockLists (Tracking) | trackers | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tracking` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
-| [`shadowwhisperer-malware`](#shadowwhisperer-malware) | ShadowWhisperer BlockLists (Malware) | malware | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** |
+| [`shadowwhisperer-malware`](#shadowwhisperer-malware) | ShadowWhisperer BlockLists (Malware) | malware | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` | domains | Unlicense | libre, sin registro | **retirada** (2026-12-20) |
 | [`eset-malware-ioc`](#eset-malware-ioc) | ESET malware-ioc | hashes | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` | hashes (zip, `members: "*/samples.sha256"`) | BSD-2-Clause (excepción nominativa del usuario) | libre, sin registro | **aprobada** |
 | [`anudeep-adservers`](#anudeep-adservers) | Anudeep's Blacklist (adservers) | ads | `https://raw.githubusercontent.com/anudeepND/blacklist/master/adservers.txt` | hosts | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-android-tracking`](#perflyst-android-tracking) | Perflyst PiHoleBlocklist (Android Tracking) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
@@ -73,8 +73,10 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 | [`virusshare`](#virusshare) | VirusShare | — | — | — | no consta | solo por invitación | **rechazada** |
 | [`feodotracker`](#feodotracker) | Feodo Tracker (abuse.ch) | — | — | — | CC0 | libre | **rechazada** (no pertinente: solo IP) |
 
-**Resultado por tipo de lista:** los cinco tipos (`ads`, `trackers`, `phishing`, `malware` y
-`hashes`) tienen fuentes aprobadas; la de `hashes` es `eset-malware-ioc` (ver §6).
+**Resultado por tipo de lista:** cuatro tipos (`ads`, `trackers`, `phishing` y `hashes`) tienen
+fuentes aprobadas; la de `hashes` es `eset-malware-ioc` (ver §6). El tipo `malware` (dominios) no
+tiene fuente desde el 2026-12-20, cuando se retiró `shadowwhisperer-malware` (ver su ficha), y no
+se publica ninguna lista `malware`.
 
 ## 3. Fichas por fuente
 
@@ -132,7 +134,13 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
   navegador, soporte remoto, estafas y phishing). Rige la condición (d) de
   `shadowwhisperer-ads`: la notificación dice «web bloqueada por estar en la lista X», no que el
   sitio «es malware».
-- **Veredicto:** aprobada con condiciones.
+- **Veredicto (2026-12-20): retirada.** El 2026-12-20 una medición propia del proyecto (FP-0)
+  comparó los dominios de esta lista con listas públicas de las webs más visitadas. De los 372 que
+  aparecían entre las 100 000 primeras, el proyecto consideró 37 webs conocidas y legítimas; casi
+  todas sus entradas (99,7 %) no las confirma ninguna otra fuente, y la lista no fecha sus entradas.
+  Con el criterio del proyecto de evitar falsos positivos, la fuente sale de `data/sources.json` y
+  de la V1, y la lista publicada se retiró ese día. La medición no valora la lista para otros usos
+  ni ningún dominio concreto.
 
 ### anudeep-adservers
 
@@ -459,7 +467,6 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 | `perflyst-android-tracking` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` |
 | `perflyst-session-replay` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` |
 | `cert-polska` | phishing | domains | null | null | LicenseRef-CERT-Polska-Warning-List | `https://hole.cert.pl/domains/v2/domains.txt` |
-| `shadowwhisperer-malware` | malware | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Malware` |
 | `eset-malware-ioc` | hashes | hashes | zip (`members: "*/samples.sha256"`) | null | BSD-2-Clause | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` |
 
 Cada entrada enlaza a `docs/legal/fuentes-de-datos.md#<id>`.

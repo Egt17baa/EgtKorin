@@ -1297,11 +1297,7 @@ fn real_data_files_are_accepted() {
         .unwrap();
     let out = assert_ok(&res);
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
-    assert_eq!(
-        ids,
-        ["ads", "trackers", "phishing", "malware", "hashes"],
-        "{out}"
-    );
+    assert_eq!(ids, ["ads", "trackers", "phishing", "hashes"], "{out}");
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));

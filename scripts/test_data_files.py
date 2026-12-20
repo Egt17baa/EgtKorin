@@ -16,7 +16,6 @@ APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
-    "shadowwhisperer-malware",
 }
 DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
 
