@@ -915,7 +915,7 @@ CAUTION_KINDS = ("shorteners", "hosting")
 # `<word>-<anything>` host of any business would raise brand_in_domain. Compound tokens (`bookingcom`) are fine.
 # Director §100.2: the only tokens of 3 characters (each matches only as an exact whole part); `ups` and `ing` are
 # parts of ordinary names and stay out. A new one is the director's call.
-THREE_LETTER_TOKENS = ("dhl", "mrw", "gls")
+THREE_LETTER_TOKENS = ("dhl", "mrw", "gls", "dgt")
 # Forcing lists of Task 14 (director §96.2 (c), §100.2): common words and places, lowercase without accents. A name
 # that folds to one of them goes in names_cased, as people write it (with a second word it is free, in names); in
 # capitals only the acronyms that are also words (director §105.2).
@@ -934,6 +934,13 @@ NOTICE_BRAND_DISCLAIMER = ("The names and domains in data/marcas.json are used o
                            "assessment of the entity, and no relationship between it and EgtKorin.")
 BRAND_KINDS = ("empresa", "organismo")
 # Words that would give a reason for one entity (§76, counsel §9.4): never in the register.
+# The two kinds of homonym (director §108), each named in its register row, and the field's sentence in the method.
+HOMONYM_OTHER_HOLDER = "otro titular con el mismo nombre"
+HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuarios"
+HOMONYMS_SENTENCE = "de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios"
+# §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
+# are also exact user-content hosts.
+OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True)}
 REASON_WORDS = ("hackead", "fuga", "filtraci", "suplantad", "brecha")
 SERVICE_LABELS = ("booking", "outlook", "mail", "drive", "pay", "login", "account", "cloud", "office", "store", "shop",
                   "maps")
@@ -1194,16 +1201,33 @@ class CheckerOwnData(unittest.TestCase):
         for s in ("Páquetix", "\u0415J\u0415\u041cPLO", "Paque-tix S.A. & D'Ejemplo", "Ñandú"):
             self.assertEqual(fold_for_match(fold_for_match(s)), fold_for_match(s), s)
 
-    def test_no_homonym_is_a_public_suffix_or_own_list_entry(self):
+    def homonym_kinds(self):
+        kinds = {}
+        for cells in register_rows("Homónimos"):
+            self.assertEqual(len(cells), 5, cells)
+            found = [k for k in (HOMONYM_OTHER_HOLDER, HOMONYM_OWN_USER_PAGES) if k in cells[4]]
+            self.assertEqual(len(found), 1, "%s: one kind of homonym" % cells[1])
+            kinds[(cells[0], cells[1])] = found[0]
+        return kinds
+
+    def test_no_homonym_is_a_public_suffix_or_listed_except_own_user_pages(self):
         # A homonym silences one brand's host signals under it: never a public suffix (it would cover every site
-        # registered under it) and never a shortener, hosting or user-content entry (those keep their own signals).
-        listed = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
-            self.own("alojamientos.txt")) | set(self.own("alojamientos-exactos.txt"))
+        # registered under it) and never a shortener or hosting entry (those keep their own signals). Director §110.2:
+        # the one exception is an exact user-content host that is the holder's own domain for its users' pages.
+        forbidden = set(self.own("acortadores.txt")) | set(self.own("acortadores-exactos.txt")) | set(
+            self.own("alojamientos.txt"))
+        exact = set(self.own("alojamientos-exactos.txt"))
+        kinds = self.homonym_kinds()
         homonyms = sorted((b["id"], h) for b in self.brands() for h in b.get("homonyms", []))
         for bid, h in homonyms:
             labels = h.split(".")
             for i in range(len(labels) - 1):
-                self.assertNotIn(".".join(labels[i:]), listed, "%s: %s" % (bid, h))
+                s = ".".join(labels[i:])
+                self.assertNotIn(s, forbidden, "%s: %s" % (bid, h))
+                if s in exact:
+                    self.assertEqual(s, h, "%s: %s is under an exact user-content host" % (bid, h))
+                    self.assertEqual(kinds.get((bid, h)), HOMONYM_OWN_USER_PAGES,
+                                     "%s: %s, an exact user-content host, is the holder's own" % (bid, h))
         psl = os.environ.get("KORIN_PSL_DAT")
         if not psl:
             self.skipTest("set KORIN_PSL_DAT to a downloaded public_suffix_list.dat to check the PSL too")
@@ -1380,12 +1404,13 @@ class CheckerOwnData(unittest.TestCase):
         # Director §105.2: a common word or a place is written as people write it («Correos: su envío…»), never
         # all in capitals; the engine, not the data, keeps «Correos electrónicos: …» from counting as a sender.
         cased = {n for b in self.brands() for n in b.get("names_cased", [])}
-        for n in ("Correos", "Santander", "Sabadell", "Booking", "Apple", "ING"):
+        for n in ("Correos", "Santander", "Sabadell", "Booking", "Apple", "ING", "Telefónica", "Metro de Madrid",
+                  "Metro Bilbao", "Metro de Sevilla", "Metro de Málaga"):
             self.assertIn(n, cased)
         for n in ("CORREOS", "SANTANDER", "SABADELL", "BOOKING", "APPLE"):
             self.assertNotIn(n, cased)
 
-    def test_every_homonym_has_a_checked_page_as_another_holder(self):
+    def test_every_homonym_has_a_checked_page_and_its_kind(self):
         rows = {}
         for cells in register_rows("Homónimos"):
             self.assertEqual(len(cells), 5, cells)
@@ -1393,11 +1418,17 @@ class CheckerOwnData(unittest.TestCase):
             self.assertNotIn((bid, domain), rows, "listed twice")
             rows[(bid, domain)] = url
             assert_checked(self, url, date, domain)
-            self.assertIn("otro titular con el mismo nombre", what, domain)
+        kinds = self.homonym_kinds()
         self.assertEqual(set(rows), {(b["id"], h) for b in self.brands() for h in b.get("homonyms", [])})
-        # The reader's sentence for the field, once, in the method.
-        self.assertIn("otro titular con el mismo nombre", flat(CHECKER_REGISTER.read_text(encoding="utf-8")).split(
-            "## Marcas")[0])
+        # The reader's sentence for the field, in the method and in the section.
+        text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
+        self.assertIn(HOMONYMS_SENTENCE, text.split("## Marcas")[0])
+        self.assertIn(HOMONYMS_SENTENCE, text.split("## Homónimos")[1].split("|")[0])
+        # §108: the holders' own hosts for their users' pages.
+        exact = set(self.own("alojamientos-exactos.txt"))
+        for h, (bid, shown_as_user_pages) in OWN_USER_PAGE_HOMONYMS.items():
+            self.assertEqual(kinds.get((bid, h)), HOMONYM_OWN_USER_PAGES, h)
+            self.assertEqual(h in exact, shown_as_user_pages, h)
 
     def test_every_brand_domain_has_a_checked_page_and_date(self):
         import datetime
@@ -1427,6 +1458,16 @@ class CheckerOwnData(unittest.TestCase):
         lower = text.lower()
         for word in REASON_WORDS:
             self.assertNotIn(word, lower)
+
+    def test_sources_opinion_has_the_brand_criterion(self):
+        # Director §108: the register header's point «Criterio de entrada y descargo», literal, also in §12 of the
+        # sources opinion.
+        header = CHECKER_REGISTER.read_text(encoding="utf-8").split("## Método")[0]
+        point = flat(header.split("- **Criterio de entrada y descargo")[1].split("\n- **")[0])
+        self.assertIn(BRAND_CRITERION, point)
+        opinion = flat((ROOT / "docs" / "legal" / "fuentes-de-datos.md").read_text(encoding="utf-8"))
+        section = opinion.split("## 12. Datos propios del Plan 5c")[1]
+        self.assertEqual(section.count("**Criterio de entrada y descargo" + point), 1)
 
     def test_notice_has_the_brand_disclaimer(self):
         notice = flat((ROOT / "NOTICE").read_text(encoding="utf-8"))

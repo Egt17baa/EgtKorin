@@ -2184,6 +2184,12 @@ ninguna lista ajena):
 | `data/falsos-positivos.txt` | retiradas que decide el proyecto (regla 7): nombre, fecha, referencia neutra `retirada:<AAAA-MM-DD>-<n>` y fuentes que lo listaban; una línea no es una valoración del dominio; solo de compilación |
 | `data/plataformas-multiusuario.txt` | plataformas cuyos subdominios son de clientes distintos, con la página propia de la plataforma y la fecha; se suman a la PSL al calcular el dominio registrable; **solo de compilación**, nunca un activo de la app |
 
+**Criterio de entrada y descargo (`data/marcas.json`):** figuran entidades, públicas o privadas, a las que suelen
+nombrar los mensajes sobre los que avisan las autoridades de ciberseguridad o las propias entidades; no se escribe
+ninguna razón por entidad. Los nombres y dominios de `data/marcas.json` se usan solo para reconocer cuándo un mensaje
+nombra a una entidad con un enlace que no es suyo. Figurar en él no implica aval ni valoración de la entidad, ni
+ninguna relación entre ella y EgtKorin.
+
 **Método (vale para todos):**
 
 1. **Cada entrada se comprueba en la web del propio titular o fabricante** (la marca, el servicio o el proveedor):

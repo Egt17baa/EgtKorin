@@ -14,3 +14,6 @@ raw.githubusercontent.com
 gist.github.com
 gist.githubusercontent.com
 1drv.ms
+paypal.me
+t.me
+telegram.me

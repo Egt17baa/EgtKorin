@@ -68,7 +68,7 @@ fn no_official_brand_domain_raises_a_brand_signal() {
 }
 
 #[test]
-fn no_homonym_raises_a_signal_of_its_brand() {
+fn no_homonym_raises_a_brand_signal() {
     let lists = CheckLists::load(CheckListsInput {
         phishing: ListInput::NotGiven,
         malware: ListInput::NotGiven,

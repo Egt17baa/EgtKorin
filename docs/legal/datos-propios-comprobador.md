@@ -44,7 +44,7 @@
    en un mensaje; sin logotipos, colores ni descripciones. Las marcas se nombran solo para decir qué marca puede
    suplantarse (uso referencial, art. 37.1.c) y 37.2 de la Ley 17/2001); ninguna marca ha participado en esta lista
    ni la respalda.
-5. **Tokens y nombres.** Un token de 3 letras (`dhl`, `mrw`, `gls`) solo casa como una parte entera y exacta del
+5. **Tokens y nombres.** Un token de 3 letras (`dhl`, `mrw`, `gls`, `dgt`) solo casa como una parte entera y exacta del
    nombre del servidor, nunca por parecido. Un nombre que, plegado, es una palabra corriente o un lugar
    (`scripts/testdata/palabras_corrientes.txt`, `scripts/testdata/lugares.txt`) va solo en `names_cased`, escrito
    como se escribe normalmente (`Correos`, `Santander`), y casa solo escrito así; en mayúsculas solo las siglas que
@@ -52,19 +52,22 @@
    todo el texto antes de los dos puntos o toda la primera línea («Correos:» sí; «Correos electrónicos:» no). Con su
    segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
    escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
-6. **Homónimos (`homonyms`):** un dominio de **otro titular con el mismo nombre** que una marca (un ayuntamiento, un
-   periódico o el servicio postal de otro país). Se comprueba en la web de ese otro titular como un dominio oficial, y
-   su fila dice solo qué se vio. Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
+6. **Homónimos (`homonyms`):** un dominio **de otro titular con el mismo nombre, o del propio titular para páginas
+   de sus usuarios** (un ayuntamiento, un periódico o el servicio postal de otro país; `paypal.me`, `t.me`). Se
+   comprueba en la web de ese titular como un dominio oficial, y su fila dice de cuál de los dos se trata y solo qué
+   se vio. Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
    oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de
    nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
    versión siguiente.
 8. **Entidades (`data/marcas.json`):** el criterio de entrada es el de la cabecera, el mismo para todas. Solo
    entidades (`empresa` u `organismo`, tabla «Entidades»), nunca personas físicas. Solo sus nombres y sus dominios
-   oficiales, en texto; ningún logotipo, emblema, escudo, color ni icono, ni aquí ni en la app, que nunca habla en nombre de una entidad. Cuando un titular
-   publica su propia lista de webs, sus dominios entran con esa página como fuente: para Google, los de su lista de
-   dominios de búsqueda de los países de la Unión Europea y del Espacio Económico Europeo, Suiza, el Reino Unido,
-   Andorra, Gibraltar, Marruecos y los de habla hispana (el lector admite 64 dominios por marca).
+   oficiales, en texto; ningún logotipo, emblema, escudo, color ni icono, ni aquí ni en la app, que nunca habla en
+   nombre de una entidad. Cuando un titular publica su propia lista de webs, sus dominios entran con esa página como
+   fuente: para Google, los de su lista de dominios de búsqueda de los países de la Unión Europea y del Espacio
+   Económico Europeo, Suiza, el Reino Unido, Andorra, Gibraltar, Marruecos y los de habla hispana (el lector admite
+   64 dominios por marca). Un servicio que forma parte de una administración figura con el dominio registrable de
+   esa administración (`gencat.cat`, `comunidad.madrid`), salvo que ese dominio aloje páginas de terceros.
 9. **Petición de una entidad para salir de la lista:** por la vía formal del punto 7; se estudia, sin retirada
    previa, porque esta lista no es una lista de peligro: protege a la entidad y a quien recibe sus mensajes.
 
@@ -119,7 +122,7 @@
 | `openbank` | `openbank.es` | <https://www.openbank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `openbank` | `openbank.com` | <https://openbank.com/> | 2026-12-20 | redirige a www.openbank.us |
 | `openbank` | `openbank.us` | <https://www.openbank.us/> | 2026-12-20 | página de inicio, título «Online Banking \| Openbank by Santander» |
-| `ing` | `ing.es` | <https://www.ing.es/> | 2026-12-20 | página de inicio servida por el dominio, título «ING ▷ Banco Online sin Comisiones \| do your thing» |
+| `ing` | `ing.es` | <https://www.ing.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («ING ▷ …») |
 | `ing` | `ingdirect.es` | <https://www.ingdirect.es/> | 2026-12-20 | redirige a www.ing.es |
 | `ing` | `ing.com` | <https://www.ing.com/> | 2026-12-20 | redirige a ing.com, título «ING global company website \| ING» |
 | `cajamar` | `cajamar.es` | <https://www.cajamar.es/es/comun/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -215,21 +218,23 @@
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
 | `ctt-express` | `cttexpress.com` | <https://www.cttexpress.com/> | 2026-12-20 | página de inicio servida por el dominio, título «CTT Express \| Empresa de Paquetería y Mensajería» |
-| `zeleris` | `zeleris.com` | <https://www.zeleris.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Zeleris \| Empresa de Transporte y Logística Líder en España» |
+| `zeleris` | `zeleris.com` | <https://www.zeleris.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Zeleris \| …») |
 | `tipsa` | `tip-sa.com` | <https://www.tip-sa.com/> | 2026-12-20 | redirige a www.tip-sa.com/es, título «Transporte mensajería y paquetería urgente TIPSA» |
 | `paack` | `paack.co` | <https://www.paack.co/> | 2026-12-20 | página de inicio servida por el dominio, título «Business Courier & Parcel Delivery Service \| Paack» |
 | `packlink` | `packlink.es` | <https://www.packlink.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Comparador de envío de paquetes por mensajería - Packlink» |
 | `caja-rural` | `grupocajarural.es` | <https://www.grupocajarural.es/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
 | `caja-rural` | `ruralvia.com` | <https://www.ruralvia.com/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
+| `caja-rural` | `cajarural.com` | <https://www.cajarural.com/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
 | `laboral-kutxa` | `laboralkutxa.com` | <https://www.laboralkutxa.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Laboral Kutxa» |
-| `banca-march` | `bancamarch.es` | <https://www.bancamarch.es/> | 2026-12-20 | redirige a www.bancamarch.es/es/, título «El banco más solvente de la banca española - Banca March» |
+| `banca-march` | `bancamarch.es` | <https://www.bancamarch.es/> | 2026-12-20 | redirige a www.bancamarch.es/es/, con la marca en el título («… - Banca March») |
 | `cetelem` | `cetelem.es` | <https://www.cetelem.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Préstamos, tarjetas y seguros con Banco Cetelem S.A.U» |
-| `cofidis` | `cofidis.es` | <https://www.cofidis.es/> | 2026-12-20 | redirige a /es/index.html, título «Créditos y Préstamos: Solicita el tuyo ahora \| Cofidis» |
-| `myinvestor` | `myinvestor.es` | <https://myinvestor.es/> | 2026-12-20 | página de inicio servida por el dominio, título «El neobanco experto en inversión», palabras clave «myinvestor, neobanco, …» |
-| `pibank` | `pibank.es` | <https://www.pibank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Pibank España, tu banco online sin comisiones \| Pibank te conviene» |
+| `cofidis` | `cofidis.es` | <https://www.cofidis.es/> | 2026-12-20 | redirige a /es/index.html, con la marca en el título («… \| Cofidis») |
+| `myinvestor` | `myinvestor.es` | <https://myinvestor.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en las palabras clave («myinvestor, …») |
+| `pibank` | `pibank.es` | <https://www.pibank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Pibank España, …») |
 | `mediolanum` | `bancomediolanum.es` | <https://www.bancomediolanum.es/> | 2026-12-20 | redirige a /es/, título «Home - Banco Mediolanum» |
+| `mediolanum` | `mediolanum.es` | <https://www.mediolanum.es/> | 2026-12-20 | redirige a www.bancomediolanum.es y de ahí a /es/, título «Home - Banco Mediolanum» |
 | `deutsche-bank` | `deutsche-bank.es` | <https://www.deutsche-bank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Servicios financieros para particulares y empresas – Deutsche Bank» |
-| `self-bank` | `selfbank.es` | <https://www.selfbank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Self Bank \| Ahorro, inversión y asesoramiento» |
+| `self-bank` | `selfbank.es` | <https://www.selfbank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Self Bank \| …») |
 | `agencia-tributaria` | `agenciatributaria.gob.es` | <https://www.agenciatributaria.gob.es/> | 2026-12-20 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
 | `agencia-tributaria` | `agenciatributaria.es` | <https://www.agenciatributaria.es/> | 2026-12-20 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
 | `seguridad-social` | `seg-social.gob.es` | <https://sede.seg-social.gob.es/> | 2026-12-20 | redirige a /wps/portal/sede/sede/Inicio, servido por sede.seg-social.gob.es, con «Sede electrónica de la Seguridad Social» en la página |
@@ -241,32 +246,35 @@
 | `incibe` | `incibe.es` | <https://www.incibe.es/ciudadania> | 2026-12-20 | página servida por el dominio, título «Ciudadanía \| INCIBE» |
 | `policia-nacional` | `policia.es` | <https://www.policia.es/> | 2026-12-20 | redirige a /_es/index.php, título «Portal web de la Policía Nacional - España» |
 | `guardia-civil` | `guardiacivil.es` | <https://www.guardiacivil.es/> | 2026-12-20 | redirige a web.guardiacivil.es/es, con el encabezado «Portal Web de la Guardia Civil» |
-| `mossos` | `mossos.gencat.cat` | <https://mossos.gencat.cat/> | 2026-12-20 | redirige a /ca/inici, título «Inici. Mossos d'Esquadra» |
-| `endesa` | `endesa.com` | <https://www.endesa.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Endesa: Tu compañía de luz, gas, movilidad eléctrica y solar» |
-| `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-20 | redirige a www.naturgy.es/hogar, título «Tu compañía de Luz, Gas Natural y Energía Solar \| Naturgy» |
+| `mossos` | `gencat.cat` | <https://mossos.gencat.cat/> | 2026-12-20 | servido bajo gencat.cat, dominio de la Generalitat de Catalunya (en <https://gencat.cat/>, título «Inici. Generalitat de Catalunya»); redirige a /ca/inici, título «Inici. Mossos d'Esquadra» |
+| `endesa` | `endesa.com` | <https://www.endesa.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Endesa: …») |
+| `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-20 | redirige a www.naturgy.es/hogar, con la marca en el título («… \| Naturgy») |
 | `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
 | `repsol` | `repsol.es` | <https://www.repsol.es/> | 2026-12-20 | redirige a www.repsol.es/particulares/, título «Repsol: soluciones de energía, luz, gas, movilidad y solar» |
-| `repsol` | `repsol.com` | <https://www.repsol.com/> | 2026-12-20 | redirige a /es/index.cshtml, título «Repsol, con toda la energía» |
-| `totalenergies` | `totalenergies.es` | <https://www.totalenergies.es/> | 2026-12-20 | redirige a /es/hogares, título «TotalEnergies - Tu Compañía Multienergías» |
-| `holaluz` | `holaluz.com` | <https://www.holaluz.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Somos tu compañía de luz, gas y placas solares - Holaluz» |
-| `octopus-energy` | `octopusenergy.es` | <https://octopusenergy.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Octopus Energy: La compañía de luz con la mejor energía \| Octopus Energy» |
+| `repsol` | `repsol.com` | <https://www.repsol.com/> | 2026-12-20 | redirige a /es/index.cshtml, con la marca en el título («Repsol, …») |
+| `totalenergies` | `totalenergies.es` | <https://www.totalenergies.es/> | 2026-12-20 | redirige a /es/hogares, con la marca en el título («TotalEnergies - …») |
+| `holaluz` | `holaluz.com` | <https://www.holaluz.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («… - Holaluz») |
+| `octopus-energy` | `octopusenergy.es` | <https://octopusenergy.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Octopus Energy: … \| Octopus Energy») |
 | `energia-xxi` | `energiaxxi.com` | <https://www.energiaxxi.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Energía XXI» |
-| `movistar` | `movistar.es` | <https://www.movistar.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Movistar: Fibra, Móvil, TV y \| Ofertas» |
-| `movistar` | `telefonica.es` | <https://www.telefonica.es/> | 2026-12-20 | redirige a /es/, título «Telefónica: compañía líder en telecomunicaciones» |
-| `movistar` | `telefonica.com` | <https://www.telefonica.com/> | 2026-12-20 | redirige a /es/, título «Telefónica: compañía líder en telecomunicaciones» |
+| `movistar` | `movistar.es` | <https://www.movistar.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Movistar: …») |
+| `movistar` | `telefonica.es` | <https://www.telefonica.es/> | 2026-12-20 | redirige a /es/, con la marca en el título («Telefónica: …») |
+| `movistar` | `telefonica.com` | <https://www.telefonica.com/> | 2026-12-20 | redirige a /es/, con la marca en el título («Telefónica: …») |
+| `movistar` | `movistar.com` | <https://www.movistar.com/> | 2026-12-20 | redirige a www.telefonica.com/es/nosotros/marcas/movistar/, título «Movistar - Telefónica» |
 | `vodafone` | `vodafone.es` | <https://www.vodafone.es/> | 2026-12-20 | redirige a /c/particulares/es/, título «Vodafone España \| Fibra, 5G, telefonía móvil y TV» |
-| `orange` | `orange.es` | <https://www.orange.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Orange: Internet, Móvil y TV con Fútbol y Contenidos Exclusivos» |
-| `yoigo` | `yoigo.com` | <https://www.yoigo.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Yoigo® Operador de telefonía móvil y fibra óptica» |
-| `masmovil` | `masmovil.es` | <https://www.masmovil.es/> | 2026-12-20 | página de inicio servida por el dominio, título «MASMOVIL: Telefonía móvil e Internet \| WEB OFICIAL®️» |
-| `digi` | `digimobil.es` | <https://www.digimobil.es/> | 2026-12-20 | página de inicio servida por el dominio, título «DIGI \| Compañía de telefonía móvil, internet y TV \| WEB OFICIAL®» |
-| `pepephone` | `pepephone.com` | <https://www.pepephone.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Pepephone: compañía de telefonía con principios en fibra, móvil y TV» |
-| `jazztel` | `jazztel.com` | <https://www.jazztel.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Jazztel: Ofertas de Fibra Óptica, Móvil y TV \| WEB OFICIAL®» |
-| `lowi` | `lowi.es` | <https://www.lowi.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Lowi \| Compañía de Fibra, Móvil y TV \| WEB OFICIAL®» |
-| `simyo` | `simyo.es` | <https://www.simyo.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Fibra y móvil \| Más opciones, menos líos \| simyo» |
-| `euskaltel` | `euskaltel.com` | <https://www.euskaltel.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Euskaltel: Fibra, Móvil, TV y mucho más \| WEB OFICIAL®️» |
-| `renfe` | `renfe.com` | <https://www.renfe.com/es/es> | 2026-12-20 | página servida por el dominio, título «Renfe \| Billetes de tren Ave, Avlo al mejor precio sin comisiones», «© Renfe - Todos los derechos reservados» |
+| `vodafone` | `vodafone.com` | <https://www.vodafone.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Vodafone» |
+| `orange` | `orange.es` | <https://www.orange.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Orange: …») |
+| `orange` | `orange.com` | <https://www.orange.com/> | 2026-12-20 | redirige a /en, título «Homepage \| Corporate Website of Orange» |
+| `yoigo` | `yoigo.com` | <https://www.yoigo.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Yoigo® …») |
+| `masmovil` | `masmovil.es` | <https://www.masmovil.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («MASMOVIL: …») |
+| `digi` | `digimobil.es` | <https://www.digimobil.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («DIGI \| …») |
+| `pepephone` | `pepephone.com` | <https://www.pepephone.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Pepephone: …») |
+| `jazztel` | `jazztel.com` | <https://www.jazztel.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Jazztel: …») |
+| `lowi` | `lowi.es` | <https://www.lowi.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Lowi \| …») |
+| `simyo` | `simyo.es` | <https://www.simyo.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («… \| simyo») |
+| `euskaltel` | `euskaltel.com` | <https://www.euskaltel.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Euskaltel: …») |
+| `renfe` | `renfe.com` | <https://www.renfe.com/es/es> | 2026-12-20 | página servida por el dominio, con la marca en el título («Renfe \| …»), «© Renfe - Todos los derechos reservados» |
 | `adif` | `adif.es` | <https://www.adif.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Administrador de Infraestructuras Ferroviarias - Adif» |
-| `ouigo` | `ouigo.com` | <https://www.ouigo.com/es> | 2026-12-20 | redirige a /es/, título «Billetes de tren baratos y alta velocidad \| Ouigo» |
+| `ouigo` | `ouigo.com` | <https://www.ouigo.com/es> | 2026-12-20 | redirige a /es/, con la marca en el título («… \| Ouigo») |
 | `euskotren` | `euskotren.eus` | <https://www.euskotren.eus/> | 2026-12-20 | redirige a euskotren.euskadi.eus/hasiera/, título «Hasiera \| Euskotren» |
 | `euskotren` | `euskotren.euskadi.eus` | <https://euskotren.euskadi.eus/> | 2026-12-20 | redirige a /hasiera/, título «Hasiera \| Euskotren» |
 | `aena` | `aena.es` | <https://www.aena.es/> | 2026-12-20 | redirige a /es/pasajeros/pasajeros.html, título «Información para nuestros pasajeros \| Aena» |
@@ -278,15 +286,15 @@
 | `metro-de-sevilla` | `metro-sevilla.es` | <https://www.metro-sevilla.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Metro de Sevilla» |
 | `metro-de-malaga` | `metromalaga.es` | <https://www.metromalaga.es/> | 2026-12-20 | redirige a metromalaga.es, título «Metro de Málaga - Metro de Málaga» |
 | `sermas` | `comunidad.madrid` | <https://www.comunidad.madrid/salud> | 2026-12-20 | página «Salud \| Comunidad de Madrid» servida por el dominio, con los servicios «ofrecidos por el Servicio Madrileño de Salud» |
-| `sas` | `sspa.juntadeandalucia.es` | <https://www.sspa.juntadeandalucia.es/servicioandaluzdesalud/> | 2026-12-20 | página servida por el dominio, título «Página inicial \| Servicio Andaluz de Salud - Junta de Andalucia» |
-| `catsalut` | `catsalut.gencat.cat` | <https://catsalut.gencat.cat/> | 2026-12-20 | redirige a /ca/inici/, título «Inici. CatSalut. Servei Català de la Salut» |
-| `gva-sanitat` | `san.gva.es` | <https://www.san.gva.es/> | 2026-12-20 | redirige a www.san.gva.es/va/web/sanidad, título «Inici - Sanitat - Conselleria de Sanitat» |
+| `sas` | `juntadeandalucia.es` | <https://sspa.juntadeandalucia.es/> | 2026-12-20 | servido bajo juntadeandalucia.es, dominio de la Junta de Andalucía (en <https://www.juntadeandalucia.es/>, título «Junta de Andalucía - Portal oficial»); título «Página inicial \| Servicio Andaluz de Salud - Junta de Andalucia» |
+| `catsalut` | `gencat.cat` | <https://catsalut.gencat.cat/> | 2026-12-20 | servido bajo gencat.cat, dominio de la Generalitat de Catalunya (en <https://gencat.cat/>, título «Inici. Generalitat de Catalunya»); redirige a /ca/inici/, título «Inici. CatSalut. Servei Català de la Salut» |
+| `gva-sanitat` | `gva.es` | <https://www.san.gva.es/> | 2026-12-20 | servido bajo gva.es, dominio de la Generalitat Valenciana (en <https://www.gva.es/>, redirige a /va/, título «Inici - Portal web de la Generalitat Valenciana - Generalitat Valenciana»); redirige a www.san.gva.es/va/web/sanidad, título «Inici - Sanitat - Conselleria de Sanitat» |
 | `sergas` | `sergas.es` | <https://www.sergas.es/> | 2026-12-20 | redirige a www.sergas.gal, título «Inicio - Consellería de Sanidade - Servizo Galego de Saúde» |
 | `sergas` | `sergas.gal` | <https://www.sergas.gal/> | 2026-12-20 | página de inicio servida por el dominio, título «Inicio - Consellería de Sanidade - Servizo Galego de Saúde» |
-| `osakidetza` | `osakidetza.euskadi.eus` | <https://www.osakidetza.euskadi.eus/> | 2026-12-20 | redirige a /ataria/, título «Osakidetza - Hasiera» |
-| `sacyl` | `saludcastillayleon.es` | <https://www.saludcastillayleon.es/> | 2026-12-20 | redirige a /es, descripción «Página principal - Portal de Salud de la Junta de Castilla y León», palabras clave «…, Sacyl» |
-| `sescam` | `sanidad.castillalamancha.es` | <https://sescam.jccm.es/> | 2026-12-20 | redirige a sanidad.castillalamancha.es, título «Servicio de Salud de Castilla-La Mancha» |
-| `sescam` | `sescam.jccm.es` | <https://sescam.jccm.es/> | 2026-12-20 | redirige a sanidad.castillalamancha.es, título «Servicio de Salud de Castilla-La Mancha» |
+| `osakidetza` | `euskadi.eus` | <https://osakidetza.euskadi.eus/> | 2026-12-20 | servido bajo euskadi.eus, dominio del Gobierno Vasco (en <https://www.euskadi.eus/>, redirige a /hasiera/, título «Euskadi.eus - Eusko Jaurlaritzaren informazioa, tramiteak eta zerbitzuak»); redirige a /ataria/, título «Osakidetza - Hasiera» |
+| `sacyl` | `saludcastillayleon.es` | <https://www.saludcastillayleon.es/> | 2026-12-20 | redirige a /es; en la página, el enlace de la cabecera «SACYL - Sanidad» y el texto «SACYL pone a disposición de los usuarios este servicio…»; descripción «Página principal - Portal de Salud de la Junta de Castilla y León» |
+| `sescam` | `castillalamancha.es` | <https://sanidad.castillalamancha.es/> | 2026-12-20 | servido bajo castillalamancha.es, dominio del Gobierno de Castilla-La Mancha (en <https://www.castillalamancha.es/>, título «Homepage \| Gobierno de Castilla-La Mancha»); título «Servicio de Salud de Castilla-La Mancha» |
+| `sescam` | `jccm.es` | <https://sescam.jccm.es/> | 2026-12-20 | servido bajo jccm.es, dominio de la Junta de Comunidades de Castilla-La Mancha (en <https://www.jccm.es/>, título «Página de inicio \| Sede Electrónica de la Junta de Comunidades de Castilla-La Mancha»); redirige a sanidad.castillalamancha.es, título «Servicio de Salud de Castilla-La Mancha» |
 | `murciasalud` | `murciasalud.es` | <https://www.murciasalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Home - murciasalud», con «Servicio Murciano de Salud» en la cabecera |
 | `ib-salut` | `ibsalut.es` | <https://www.ibsalut.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Inici - IB-SALUT \| Servei de Salut de les Illes Balears» |
 | `scsalud` | `scsalud.es` | <https://www.scsalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Salud Cantabria», logotipo con el texto «Servicio Cántabro de Salud» |
@@ -362,7 +370,7 @@ o un organismo suyo). Nunca una persona física.
 | `seguridad-social` | organismo |
 | `dgt` | organismo |
 | `sepe` | organismo |
-| `incibe` | organismo |
+| `incibe` | empresa |
 | `policia-nacional` | organismo |
 | `guardia-civil` | organismo |
 | `mossos` | organismo |
@@ -411,7 +419,8 @@ o un organismo suyo). Nunca una persona física.
 
 ## Homónimos (`homonyms` de `data/marcas.json`)
 
-Dominios de otro titular con el mismo nombre que una marca (punto 6 del método). La fila dice solo qué se vio.
+Dominios de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios (punto 6 del
+método). La fila dice solo qué se vio.
 
 | Marca (`id`) | Homónimo | Página consultada | Fecha | Qué muestra |
 |---|---|---|---|---|
@@ -422,6 +431,9 @@ Dominios de otro titular con el mismo nombre que una marca (punto 6 del método)
 | `sabadell` | `sabadell.cat` | <https://www.sabadell.cat/> | 2026-12-20 | otro titular con el mismo nombre: redirige a web.sabadell.cat, título «Ajuntament de Sabadell \| Inici» |
 | `telegram` | `telegram.hr` | <https://www.telegram.hr/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Telegram - najnovije vijesti, komentari, eseji i analize» |
 | `telegram` | `telegram.com` | <https://www.telegram.com/.well-known/security.txt> | 2026-12-20 | otro titular con el mismo nombre, verificación indirecta: el inicio da «Access Restricted» desde aquí; el `security.txt` del dominio dice «Contact: https://www.gannett.com/responsible-disclosure-program/» |
+| `paypal` | `paypal.me` | <https://www.paypal.com/paypalme/> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: paypal.me redirige a www.paypal.me y de ahí a www.paypal.com/paypalme/, título «PayPal.Me», con «Get your very own PayPal.Me link» y enlaces de ejemplo «paypal.me/…» |
+| `telegram` | `t.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: t.me redirige a telegram.org («Telegram Messenger»); las preguntas frecuentes del titular dicen «puedes darle a las personas un enlace como t.me/username o username.t.me» |
+| `telegram` | `telegram.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: telegram.me redirige a telegram.org («Telegram Messenger»); en las preguntas frecuentes del titular, el enlace del texto «t.me/username» apunta a https://telegram.me/username; https://telegram.me/telegram sirve «Telegram: View @telegram» |
 
 ## Acortadores (`data/acortadores.txt`)
 
@@ -482,6 +494,9 @@ Acortadores cuyos subdominios llevan enlaces propios del proveedor: cuentan como
 | `gist.github.com` | <https://docs.github.com/en/get-started/writing-on-github/editing-and-sharing-content-with-gists/creating-gists> | 2026-12-20 | GitHub Gist: gists en gist.github.com |
 | `gist.githubusercontent.com` | <https://docs.github.com/en/rest/gists/gists> | 2026-12-20 | GitHub: raw_url https://gist.githubusercontent.com/<usuario>/… |
 | `1drv.ms` | <https://support.microsoft.com/en-us/office/share-onedrive-files-and-folders-9fcc2f7d-de0c-4cec-93b0-a82024800c07> | 2026-12-20 | OneDrive: «https://1drv.ms is the shortened URL for OneDrive» |
+| `paypal.me` | <https://www.paypal.com/paypalme/> | 2026-12-20 | PayPal.Me: «Get your very own PayPal.Me link», enlaces de ejemplo «paypal.me/…» |
+| `t.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | Telegram: «puedes darle a las personas un enlace como t.me/username» |
+| `telegram.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | Telegram: el enlace del texto «t.me/username» apunta a https://telegram.me/username |
 
 ## Exclusiones de «Precaución» (`data/no-precaucion.txt`)
 
