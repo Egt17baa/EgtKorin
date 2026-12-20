@@ -1748,7 +1748,7 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
     alterar el texto de ET.
 - **Veredicto:** **admitida con condiciones, solo el subconjunto (a)–(d)**. El fichero completo y
   la extracción de tweedge: *[no se usan: el fichero completo no cumple las condiciones (a)–(d) y la extracción de
-  tweedge no aplica (b) ni (c); antes, «dudosas — no usar»]*. Valor práctico bajo (unos 80 dominios).
+  tweedge no aplica (b) ni (c)]*. Valor práctico bajo (unos 80 dominios).
 
 ### ublock-badware
 
