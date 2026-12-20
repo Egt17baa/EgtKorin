@@ -35,6 +35,8 @@ const OWN_DATA_URL_PREFIX: &str = "https://github.com/Egt17baa/EgtKorin/blob/mai
 /// Name of the project's own caution lists in the manifest (plan 5c Task 11).
 const OWN_CAUTION_NAME: &str = "EgtKorin (lista propia)";
 const LEGAL_PREFIX: &str = "docs/legal/fuentes-de-datos.md#";
+/// The one url of a `psl` source (the same constant as `PSL_URL` in `scripts/fetch_sources.py`).
+const PSL_URL: &str = "https://publicsuffix.org/list/public_suffix_list.dat";
 const DEFAULT_MIN_RATIO: f64 = 0.5;
 /// Default of `--source-min-ratio`: a source may not drop below half of its
 /// valid entries in the previous build (`--previous-sources`).
@@ -683,6 +685,13 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
     if !valid_https_url(url) {
         return Err(format!(
             "{what}: url must be https://<host>[...] without userinfo, spaces or control characters"
+        ));
+    }
+    // Plan 5c Task 11 review, M4: the PSL decides the registrable domain of the checker and of the
+    // false-positive control, so its one origin is checked here too, as `scripts/fetch_sources.py` does.
+    if role == Role::Publish(ListKind::Psl) && url != PSL_URL {
+        return Err(format!(
+            "{what}: a psl source is downloaded only from {PSL_URL}"
         ));
     }
 

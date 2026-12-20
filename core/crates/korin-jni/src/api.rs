@@ -915,20 +915,39 @@ enum CautionFormat {
 }
 
 /// Reads the caution list at `path` (at most [`MAX_LIST_BYTES`]) and loads it
-/// in `format`, as `CheckLists::load` would; any parse error is
-/// [`ErrorKind::Content`].
+/// in `format`, as `CheckLists::load` would; a parse error is
+/// [`ErrorKind::Content`], except a failed reservation
+/// ([`ErrorKind::Memory`]) and a failed random number generator
+/// ([`ErrorKind::Internal`]).
 fn load_caution_list(path: &str, format: CautionFormat) -> Result<(), ApiError> {
     let path = list_path(path)?;
     let bytes = read_bounded(&path)?;
-    let invalid =
-        |e: &dyn std::fmt::Display| ApiError::content(format!("invalid list {path:?}: {e}"));
+    let invalid = |kind: ErrorKind, e: &dyn std::fmt::Display| {
+        ApiError::new(kind, format!("invalid list {path:?}: {e}"))
+    };
     match format {
         CautionFormat::Kfl2 => korin_core::filter::DomainSet::from_bytes(&bytes)
             .map(drop)
-            .map_err(|e| invalid(&e)),
+            .map_err(|e| {
+                use korin_core::filter::FilterError;
+                // The engine's error decides the kind (spec 5b §6 [S19]), as in `tunnel_error`.
+                let kind = match e {
+                    FilterError::OutOfMemory => ErrorKind::Memory,
+                    FilterError::Rng => ErrorKind::Internal,
+                    FilterError::BadMagic
+                    | FilterError::UnsupportedVersion(_)
+                    | FilterError::Truncated
+                    | FilterError::NotSorted
+                    | FilterError::ReservedNonZero
+                    | FilterError::MaxLabelsZero
+                    | FilterError::TooLarge => ErrorKind::Content,
+                };
+                invalid(kind, &e)
+            }),
+        // `PslError` has no memory variant: every one of its errors is the file's content.
         CautionFormat::Kps1 => korin_core::check::PublicSuffixes::from_kps1(&bytes)
             .map(drop)
-            .map_err(|e| invalid(&e)),
+            .map_err(|e| invalid(ErrorKind::Content, &e)),
     }
 }
 

@@ -353,14 +353,17 @@ que no cargó nunca pasa por una lista en la que nada coincide.
 
 ### Qué cubre nunca bloquear
 
-Comprobado contra el árbol de este cambio:
+Las piezas se citan por nombre de función, que no se mueve al cambiar el fichero:
 
-- **En la compilación** (`core/crates/korin-cli/src/build.rs:1287-1303`, `apply_never_block`, llamada en
-  `:1361` para los tipos de dominios que bloquean): quita la entrada **igual** a un nombre protegido y la
-  entrada de **sufijo** que es padre propio de uno (`proper_parents`, `:1279-1282`). **No** quita un
-  subdominio de un nombre protegido: una entrada `x.google.com` de una fuente se queda. Los tipos de
-  «Precaución» (`shorteners`, `hosting`, `psl`) no pasan por ella (`caution_entries`, llamada en
-  `:1336`; «Compilación de listas», «Tipos de Precaución»).
+- **En la compilación** (`core/crates/korin-cli/src/build.rs`, `apply_never_block`, que `finish` llama
+  para los tipos de dominios que bloquean): quita la entrada **igual** a un nombre protegido y la
+  entrada de **sufijo** que es padre propio de uno (`proper_parents`). **No** quita un subdominio de un
+  nombre protegido: una entrada `x.google.com` de una fuente se queda en `ads`/`trackers`. En
+  `phishing`/`malware` la quita antes la regla 1 del control de falsos positivos
+  (`core/crates/korin-cli/src/fp.rs`, `danger_rule`), que mira la cadena de la entrada hasta su dominio
+  registrable («Control de falsos positivos»). Los tipos de «Precaución»
+  (`shorteners`, `hosting`, `psl`) no pasan por ella (`finish` los lleva a `caution_entries`;
+  «Compilación de listas», «Tipos de Precaución»).
 - **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:212-220`,
   `allow_depth`; `:237-252`, `blocking_entries`; `:262-264`, `blocking_entry`; `:267-276`, `decide`):
   cada nombre de nunca bloquear que cabe en el tope se envía como permiso de todas las categorías
@@ -1145,7 +1148,7 @@ prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_
 | `kind`      | `ads`, `trackers`, `phishing`, `malware`, `hashes` (con `format` `hashes` o `hashes-csv`, y solo con ellos), `shorteners`, `hosting`, `psl` (con `format` `psl`, y solo con él; una sola fuente `psl` por fichero), o `exclude`: fuente que se descarga solo para restarla de otra (ver `exclude`); nunca se publica, no genera lista ni figura en el manifiesto. Necesita un formato de dominios y que alguna fuente la nombre en `exclude` |
 | `format`    | `hosts`, `domains`, `adblock`, `hashes`, `hashes-csv` (una columna de un CSV con cabecera, ver `column` y KHS1, «Entrada por columna»), `psl` (el texto de `public_suffix_list.dat`, que se convierte a KPS1: KPS1, «Conversión desde `public_suffix_list.dat`») |
 | `column`    | solo con `format: "hashes-csv"`, y obligatorio con él: nombre exacto de la columna de SHA-256 en la cabecera del CSV; cadena no vacía de 64 bytes como mucho, sin caracteres de control. **No** pasa al manifiesto |
-| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` rechaza cualquier otra) |
+| `url`       | `https://` (en minúsculas) + host no vacío, sin `usuario@`, sin espacios ni caracteres de control. Una fuente de `kind` `psl` solo puede tener `https://publicsuffix.org/list/public_suffix_list.dat` (`scripts/fetch_sources.py` y `korin lists build` rechazan cualquier otra) |
 | `attribution_url` | opcional: la página que `NOTICE` cita para la fuente, con la misma forma que `url`. **Obligatorio** si el host de `url` no es `github.com` ni `raw.githubusercontent.com` (lo comprueba `scripts/test_data_files.py`): `scripts/check_notice_covers.py` deriva el repositorio solo de una URL de GitHub y, si la fuente tiene `attribution_url`, busca esa en `NOTICE` y no la derivada. `korin lists build` solo comprueba su forma. **No** pasa al manifiesto |
 | `archive`   | `null` (fichero sin comprimir) o `"zip"`                                                 |
 | `members`   | opcional, solo con `archive: "zip"`: patrón *glob* no vacío donde `*` atraviesa `/` (semántica `fnmatch`, p. ej. `*/samples.sha256`). Se extraen los miembros del zip que casan, se ordenan por nombre y se unen con un salto de línea entre ellos |
@@ -1399,7 +1402,7 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl` o una con otra `url`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
 | 2 | Comprobación de seguridad: sin PSL legible con alguna fuente de peligro o del grupo (c) (`fp_psl_missing`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación

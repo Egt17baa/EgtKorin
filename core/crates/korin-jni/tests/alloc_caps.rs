@@ -451,6 +451,35 @@ fn unreservable_hash_list_is_an_error() {
     assert_eq!(err.kind, ErrorKind::Memory);
 }
 
+/// Plan 5c Task 11 review, M1: a `shorteners` or `hosting` list whose parsed
+/// copy cannot be reserved (after its bytes were read) is kind `Memory`, as
+/// for every other list (spec 5b §6 [S19]), not a bad list (`Content`).
+#[test]
+fn unreservable_caution_list_is_a_memory_error() {
+    let _m = measuring();
+    let dir = std::env::temp_dir().join(format!("korin-jni-alloc-kfl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let set = korin_core::filter::DomainSet::build_with_key(
+        [7; 16],
+        (0..200_000u32).map(|i| (format!("n{i}.test"), korin_core::filter::MatchKind::Suffix)),
+    );
+    let kfl = set.to_bytes().expect("kfl");
+    assert!(kfl.len() > LARGE + 32, "{}", kfl.len());
+    let path = dir.join("s.kfl");
+    std::fs::write(&path, &kfl).expect("write");
+    drop(kfl);
+    let p = path.to_str().expect("utf-8 temp path").to_owned();
+    validate_list_file("shorteners", &p).expect("valid list");
+    let shorteners = failing_large(LARGE, 1, || validate_list_file("shorteners", &p));
+    let hosting = failing_large(LARGE, 1, || validate_list_file("hosting", &p));
+    let _ = std::fs::remove_dir_all(&dir);
+    for r in [shorteners, hosting] {
+        let err = r.expect_err("no memory for the list");
+        assert_eq!(err.kind, ErrorKind::Memory, "{err}");
+        assert!(err.message.starts_with("invalid list"), "{err}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // One file (Plan 5b Task 11, S17, N18)
 // ---------------------------------------------------------------------------

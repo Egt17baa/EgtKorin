@@ -819,9 +819,15 @@ impl BuildFixture {
     }
 
     fn source_json(id: &str, kind: &str, format: &str) -> serde_json::Value {
+        // A psl source has one url (Task 11 review, M4).
+        let url = if kind == "psl" {
+            "https://publicsuffix.org/list/public_suffix_list.dat".to_owned()
+        } else {
+            format!("https://lists.example/{id}.txt")
+        };
         serde_json::json!({
             "id": id, "kind": kind, "format": format,
-            "url": format!("https://lists.example/{id}.txt"),
+            "url": url,
             "archive": null, "auth": null, "max_bytes": 1_048_576,
             "name": format!("Source {id}"), "license": "MIT",
             "legal": format!("docs/legal/fuentes-de-datos.md#{id}")
