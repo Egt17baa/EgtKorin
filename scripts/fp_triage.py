@@ -83,6 +83,10 @@ TICK = ("Entiendo que este aviso es público, que la respuesta es automática y 
 # The lists a report is looked up in, in this order, and `<lista>` for each (rule 4.1.1's fixed table).
 LIST_NAMES = {"phishing": ("phishing", "phishing"), "malware": ("malware", "malware"),
               "ads": ("anuncios", "ads"), "trackers": ("rastreadores", "trackers")}
+# The published «Precaución» lists of the link checker (docs/formats.md): a name in them is in a published list, so
+# it is never «no figura»; there is no text yet to say it is in one, so the answer is T9 (review FP-5b, I1).
+CAUTION_KINDS = ("shorteners", "hosting")
+READ_KINDS = tuple(LIST_NAMES) + CAUTION_KINDS
 MANIFEST_KEYS = {"format", "generated_at", "lists"}
 MANIFEST_OPTIONAL = {"withheld"}
 LIST_KEYS = {"id", "kind", "file", "sha256", "size", "sources"}
@@ -384,7 +388,7 @@ def read_release(release_dir):
         if not isinstance(item, dict) or not isinstance(item.get("kind"), str):
             return Unreadable("list entry")
         kind = item["kind"]
-        if kind not in LIST_NAMES:
+        if kind not in READ_KINDS:
             continue
         if set(item) != LIST_KEYS or kind in lists:
             return Unreadable("list fields")
@@ -429,9 +433,10 @@ def vias_from_sources(doc):
 
 
 def lookup(release, name, vias):
-    """[(kind, listed name, source name, via)] for every list and source of the publication that lists `name`; []
-    only if the publication can tell that no list holds it; UNKNOWN otherwise (a withheld kind, amendment 67: the
-    source may still list it; a listing kind with more than one source, whose name is not known to list it)."""
+    """[(kind, listed name, source name, via)] for every blocking list of the publication that lists `name`; [] only
+    if the publication can tell that no list holds it; UNKNOWN otherwise: a withheld kind (amendment 67: the source
+    may still list it), a name only in a «Precaución» list, or a listing kind with more than one source (which of
+    them lists the name is not known)."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -443,7 +448,8 @@ def lookup(release, name, vias):
                 return UNKNOWN
             (s, u), = sources
             found.append((kind, listed, s, vias.get(s) or via_for(u)))
-    if not found and release.withheld:
+    if not found and (release.withheld or any(kfl_listed_name(release.lists[k][0], name)
+                                              for k in CAUTION_KINDS if k in release.lists)):
         return UNKNOWN
     return found
 
@@ -747,7 +753,7 @@ def download_release(repo, directory):
     get("source-counts.json", MAX_SMALL)
     try:
         manifest = strict_json.load_manifest((Path(directory) / "manifest.json").read_bytes())
-        names = [i["file"] for i in manifest["lists"] if isinstance(i, dict) and i.get("kind") in LIST_NAMES]
+        names = [i["file"] for i in manifest["lists"] if isinstance(i, dict) and i.get("kind") in READ_KINDS]
     except (OSError, ValueError, KeyError, TypeError):
         return
     for name in names:

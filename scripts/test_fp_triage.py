@@ -354,6 +354,24 @@ class Unreadable(unittest.TestCase):
         r = fp.monthly_relation([{"number": 12, "name": "anuncio.test"}], self.multi(), NOW)
         self.assertEqual((r.still, r.actions), ([12], []))
 
+    def caution(self, phishing=(("listado.test", False),)):
+        return release(lists={"phishing": list(phishing), "shorteners": [("corto.test", False)],
+                              "hosting": [("aloja.test", True), ("exacto.aloja2.test", False)]})
+
+    def test_name_only_in_a_caution_list_is_never_not_listed(self):
+        for name in ("corto.test", "x.aloja.test", "aloja.test", "exacto.aloja2.test"):
+            a = fp.triage(report(name), self.caution(), VIAS, [], NOW)
+            self.assertEqual(a.text_id, "lists_unreadable", name)
+        self.assertEqual(fp.triage(report("otro.test"), self.caution(), VIAS, [], NOW).text_id, "not_listed")
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
+        moved = release(lists={"phishing": [("otro.test", False)], "hosting": [("listado.test", False)]})
+        self.assertIsNone(fp.daily_look(issue, comments, moved, VIAS, NOW + datetime.timedelta(days=3)))
+
+    def test_caution_list_that_does_not_match_its_manifest_is_unreadable(self):
+        bad = release(lists={"phishing": [("listado.test", False)], "hosting": b"KFL3" + bytes(40)})
+        self.assertIsInstance(bad, fp.Unreadable)
+
     def test_kind_both_published_and_withheld_is_unreadable(self):
         self.assertIsInstance(release(manifest_extra={"withheld": ["phishing"]}), fp.Unreadable)
 
