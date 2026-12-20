@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 #
-# Weekly licence watch of the data sources (Plan 5c Task 18; spec §13.2 with the owner's decision O2 of 2026-12-20;
+# Twice-weekly licence watch of the data sources (Plan 5c Task 18; spec §13.2 with the owner's decision O2 of 2026-12-20;
 # director §63.3, §64.1, §119). scripts/licence_watch.py checks the licence document of every source of
 # data/sources.json against its fingerprint in docs/legal/huellas-de-licencias.json, with the state of the last good
 # checks (never published: the Actions cache, shared with lists.yml's daily build). A changed or gone document, or one
@@ -15,7 +15,7 @@
 name: licence-watch
 on:
   schedule:
-    - cron: '23 3 * * 1'
+    - cron: '23 3 * * 1,4'  # twice a week: GitHub evicts a cache entry unused for 7 days
   workflow_dispatch:
 concurrency:
   group: licence-watch

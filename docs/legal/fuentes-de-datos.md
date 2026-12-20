@@ -565,7 +565,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
      es un resultado de seguridad).
    - **Estado de las comprobaciones (director §119 (b)).** La fecha de la última comprobación buena de cada fuente
      (`licence-check.json`) **no se publica**: va en la caché de GitHub Actions, que no es un fichero de la release
-     (tampoco es secreta: la pueden leer los flujos de este repositorio). La compilación diaria y el vigilante semanal
+     (tampoco es secreta: la puede leer cualquier flujo de este repositorio, también el de una propuesta de cambio cuya
+     ejecución se aprueba). La compilación diaria y el vigilante, dos veces por semana,
      la restauran (la clave más reciente con el prefijo `licence-state-`), comprueban y guardan una clave nueva; solo
      los flujos de la rama por defecto la guardan, y ningún flujo de `pull_request` la toca. Un estado ausente,
      ilegible, con JSON que no valida o con una fecha posterior a hoy hace que cada fuente cuente como nunca
@@ -576,7 +577,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    - **Qué es público.** Las notas de la versión, el registro y el resumen de Actions de la compilación nombran cada
      fuente retenida y cada tipo no publicado con los textos neutros del abogado (`textos-FP-3.md`, T-HOLD-* y
      T-WITHHELD-1), iguales para todo motivo; la descarga de las fuentes no nombra ninguna retención. El vigilante
-     semanal imprime solo totales y su incidencia no nombra ninguna fuente. El motivo de cada retención solo está en
+     imprime solo totales y su incidencia no nombra ninguna fuente. El motivo de cada retención solo está en
      ficheros de la ejecución que no se imprimen ni se suben, y en una ejecución local con `--details`; el estado de
      la caché guarda solo una fecha por fuente.
 
