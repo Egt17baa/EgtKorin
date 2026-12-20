@@ -490,15 +490,21 @@ class SourcesJson(unittest.TestCase):
 
     def test_every_group_c_source_has_growth_alarm(self):
         # Plan 5c Task FP-3 (decisions-7 §64.3, §65.3.1; amendment 70): every foreign source of group (c) has a
-        # growth alarm with max_growth 0.5; the AdGuard sources share the group "adguard"; every alarm passes the
-        # checks `korin lists build` makes (validate_alarms; one group, one limit: load_sources).
+        # growth alarm with max_growth 0.5; the AdGuard DNS server sections share the group "adguard" (the CNAME
+        # list has its own); every alarm passes the checks `korin lists build` makes (validate_alarms; one group,
+        # one limit: load_sources).
         import fetch_sources
         for s in self.doc["sources"]:
             self.assertEqual(fetch_sources.validate_alarms(s), [], s["id"])
             if s["kind"] in ("ads", "trackers", "shorteners"):
                 self.assertIn("growth_alarm", s, s["id"])
                 self.assertEqual(s["growth_alarm"]["max_growth"], 0.5, s["id"])
-                if s["id"].startswith("adguard-"):
+                if s["id"] == "adguard-cname-trackers":
+                    # Coordinator's ruling on I-3 of the review of FP-3 (decisions-7 §115.4): another repository,
+                    # ~300 000 entries: its own group, capped at 2 × measured (298 203 on 2026-12-20).
+                    self.assertEqual(s["growth_alarm"]["group"], s["id"])
+                    self.assertEqual(s["growth_alarm"]["max_entries"], 2 * 298203)
+                elif s["id"].startswith("adguard-"):
                     self.assertEqual(s["growth_alarm"]["group"], "adguard", s["id"])
         fetch_sources.load_sources(ROOT / "data" / "sources.json")
 

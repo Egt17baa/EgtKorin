@@ -98,7 +98,7 @@
       "license": "MIT",
       "legal": "docs/legal/fuentes-de-datos.md#adguard-cname-trackers",
       "growth_alarm": {
-        "group": "adguard",
+        "group": "adguard-cname-trackers",
         "max_entries": 596406,
         "max_growth": 0.5
       }
