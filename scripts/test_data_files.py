@@ -833,6 +833,10 @@ MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 4, 63
 MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS, SHORT_NAME_CHARS = 16, 64, 4, 3, 4
 MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64
 CAUTION_KINDS = ("shorteners", "hosting")
+# Words that name a service, not a brand (director §101): never a brand token on its own, or every
+# `<word>-<anything>` host of any business would raise brand_in_domain. Compound tokens (`bookingcom`) are fine.
+SERVICE_LABELS = ("booking", "outlook", "mail", "drive", "pay", "login", "account", "cloud", "office", "store", "shop",
+                  "maps")
 
 
 def _name_alnum(c):
@@ -950,7 +954,8 @@ def register_rows(section):
     end = text.find("\n## ", start + 1)
     rows = []
     for line in text[start:end if end != -1 else len(text)].splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        # A cell may hold a literal page title with `|`, escaped as `\|` (Markdown).
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
         if line.startswith("|") and re.fullmatch(r"`[^`]+`", cells[0]):
             rows.append([c.strip("`") if re.fullmatch(r"`[^`]+`", c) else c for c in cells])
     return rows
@@ -1103,9 +1108,15 @@ class CheckerOwnData(unittest.TestCase):
                 for i in range(len(labels) - 1):
                     self.assertNotIn(".".join(labels[i:]), bundled, "%s: %s" % (b["id"], d))
 
+    def test_no_token_is_a_service_label(self):
+        for b in self.brands():
+            for t in b["tokens"]:
+                self.assertNotIn(t, SERVICE_LABELS, b["id"])
+
     def test_register_states_the_method(self):
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
-        for words in ("web del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata"):
+        for words in ("web del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata",
+                      "verificación indirecta"):
             self.assertIn(words, text)
 
 

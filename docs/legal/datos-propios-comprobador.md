@@ -20,8 +20,14 @@
 1. **Cada entrada se comprueba en la web del propio titular** (la marca, el servicio o el proveedor). Sin esa
    comprobación, la entrada no entra. El dato final es del proyecto.
    - **Dominio oficial de una marca:** el dominio sirve la web de la propia marca (página de inicio, acceso a la
-     cuenta o web corporativa, con la marca en el título), o redirige a esa web, o, cuando la página de inicio pide
-     una verificación anti-bots, sirve en `/.well-known/security.txt` o `/robots.txt` un fichero propio del titular.
+     cuenta o web corporativa, con la marca en el título), o redirige a esa web, o la publica el propio titular en
+     una página suya que lista sus sitios. Cuando la página de inicio pide una verificación anti-bots y no hay otra
+     página legible, se acepta una **verificación indirecta**: el dominio sirve en `/.well-known/security.txt` una
+     línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con la
+     pasada de cobertura (R-156).
+   - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
+     proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
+     mensual.
    - **Acortador, alojamiento o sitio exacto:** una página del propio proveedor que muestra el nombre como
      acortador, como dominio de subdominios gratuitos o como host donde cualquiera publica páginas o ficheros.
    - **Parámetro de rastreo:** la documentación del propio fabricante que lo describe como identificador de campaña
@@ -50,15 +56,15 @@
 | `seur` | `seur.com` | <https://www.seur.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «Copyright © SEUR» |
 | `mrw` | `mrw.es` | <https://www.mrw.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html |
-| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/ecommerce/home.html (DHL eCommerce España) |
+| `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html (comprobado de nuevo en la ronda de revisión) |
+| `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España»); por http, según la revisión, a www.dhl.com/es-es/home/nuestras-divisiones/parcel.html |
 | `fedex` | `fedex.com` | <https://www.fedex.com/global/choose-location.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `amazon` | `amazon.es` | <https://www.amazon.es/robots.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el robots.txt del dominio lleva las reglas propias de Amazon (AmazonMusicUnlimited, EtaoSpider), las mismas que amazon.com |
-| `amazon` | `amazon.com` | <https://www.amazon.com/.well-known/security.txt> | 2026-12-20 | security.txt del dominio: programa de seguridad de Amazon (amazonvrp) y empleo en amazon.jobs |
-| `amazon` | `amazon.de` | <https://www.amazon.de/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
-| `amazon` | `amazon.fr` | <https://www.amazon.fr/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
-| `amazon` | `amazon.it` | <https://www.amazon.it/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
-| `amazon` | `amazon.co.uk` | <https://www.amazon.co.uk/robots.txt> | 2026-12-20 | robots.txt con las reglas propias de Amazon, las mismas que amazon.com |
+| `amazon` | `amazon.es` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
+| `amazon` | `amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | página «Global Selling \| Sell on Amazon» servida por sell.amazon.com, con «© 2026, Amazon.com Services LLC» |
+| `amazon` | `amazon.de` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
+| `amazon` | `amazon.fr` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
+| `amazon` | `amazon.it` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
+| `amazon` | `amazon.co.uk` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
 | `shein` | `shein.com` | <https://www.shein.com/> | 2026-12-20 | redirige a us.shein.com, tienda con la marca en el título |
 | `temu` | `temu.com` | <https://www.temu.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `wallapop` | `wallapop.com` | <https://www.wallapop.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -70,21 +76,31 @@
 | `santander` | `santander.com` | <https://www.santander.com/es/home> | 2026-12-20 | web corporativa del grupo, con la marca en el título |
 | `caixabank` | `caixabank.es` | <https://www.caixabank.es/index_es.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; datos estructurados con el nombre legal CaixaBank, S.A. |
 | `caixabank` | `caixabank.com` | <https://www.caixabank.com/home_es.html> | 2026-12-20 | portal corporativo, con la marca en el título |
+| `caixabank` | `caixabank.cat` | <https://www.caixabank.cat/index_ca.html> | 2026-12-20 | página de inicio en catalán, título «CaixaBank - Particulars, Empreses \| CaixaBank» |
+| `caixabank` | `lacaixa.es` | <https://lacaixa.es/> | 2026-12-20 | redirige (301) a www.caixabank.cat/index_ca.html |
 | `sabadell` | `bancsabadell.com` | <https://www.bancsabadell.com/bsnacional/es/> | 2026-12-20 | página de inicio de la banca del titular |
+| `sabadell` | `bancosabadell.com` | <https://bancosabadell.com/> | 2026-12-20 | redirige a www.bancsabadell.com/bsnacional/es/ |
 | `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `unicaja` | `unicaja.es` | <https://www.unicaja.es/> | 2026-12-20 | redirige a www.unicajabanco.es/es/particulares |
+| `unicaja` | `unicajabanco.com` | <https://www.unicajabanco.com/es> | 2026-12-20 | web corporativa, título «Unicaja - Web Corporativa» |
 | `kutxabank` | `kutxabank.es` | <https://portal.kutxabank.es/> | 2026-12-20 | selector de idioma del portal, con la marca en el título |
 | `abanca` | `abanca.com` | <https://www.abanca.com/es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `abanca` | `abanca.es` | <https://www.abanca.es/> | 2026-12-20 | redirige a www.abanca.com (a su página «pagina-no-disponible» desde la red de la consulta) |
 | `ibercaja` | `ibercaja.es` | <https://www.ibercaja.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `ibercaja` | `ibercaja.com` | <https://www.ibercaja.com/> | 2026-12-20 | web corporativa, título «Inicio - Web Corporativa \| Ibercaja Banco» |
 | `openbank` | `openbank.es` | <https://www.openbank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `openbank` | `openbank.com` | <https://openbank.com/> | 2026-12-20 | redirige a www.openbank.us |
+| `openbank` | `openbank.us` | <https://www.openbank.us/> | 2026-12-20 | página de inicio, título «Online Banking \| Openbank by Santander» |
 | `cajamar` | `cajamar.es` | <https://www.cajamar.es/es/comun/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `cajamar` | `cajamar.com` | <https://cajamar.com/> | 2026-12-20 | redirige a www.cajamar.es/es/comun/ |
 | `bizum` | `bizum.com` | <https://bizum.com/es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-20 | redirige a bizum.com/es/ |
 | `paypal` | `paypal.com` | <https://www.paypal.com/es/home> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `paypal` | `paypal.es` | <https://paypal.es/> | 2026-12-20 | redirige a www.paypal.com/es/home |
-| `revolut` | `revolut.com` | <https://www.revolut.com/.well-known/security.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el security.txt del dominio remite al programa de divulgación de Revolut |
+| `revolut` | `revolut.com` | <https://www.revolut.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: security@revolut.com» |
 | `apple` | `apple.com` | <https://www.apple.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `apple` | `icloud.com` | <https://www.icloud.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `apple` | `apple.es` | <https://www.apple.es/> | 2026-12-20 | redirige a www.apple.com/es/, título «Apple (España)» |
 | `microsoft` | `microsoft.com` | <https://www.microsoft.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `microsoft` | `live.com` | <https://outlook.live.com/mail/> | 2026-12-20 | live.com redirige a outlook.live.com, acceso a Outlook |
 | `microsoft` | `outlook.com` | <https://outlook.com/> | 2026-12-20 | redirige a outlook.live.com/mail/ |
@@ -93,6 +109,7 @@
 | `microsoft` | `microsoft365.com` | <https://microsoft365.com/> | 2026-12-20 | redirige a m365.cloud.microsoft (Microsoft 365) |
 | `microsoft` | `cloud.microsoft` | <https://m365.cloud.microsoft/> | 2026-12-20 | destino de office.com y microsoft365.com, inicio de sesión de Microsoft 365 |
 | `microsoft` | `microsoftonline.com` | <https://login.microsoftonline.com/> | 2026-12-20 | inicio de sesión de cuentas de Microsoft, con retorno a office.com |
+| `microsoft` | `office365.com` | <https://outlook.office365.com/> | 2026-12-20 | outlook.office365.com redirige a outlook.cloud.microsoft/mail/ («Outlook») |
 | `google` | `google.com` | <https://www.google.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `google` | `google.es` | <https://google.es/> | 2026-12-20 | redirige a www.google.com |
 | `google` | `gmail.com` | <https://gmail.com/> | 2026-12-20 | redirige al inicio de sesión de Gmail en accounts.google.com |
@@ -106,7 +123,8 @@
 | `x` | `twitter.com` | <https://twitter.com/> | 2026-12-20 | redirige a x.com |
 | `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | la página de inicio pide verificación anti-bots; el security.txt del dominio remite al programa de seguridad de Booking.com |
+| `telegram` | `telegram.me` | <https://telegram.me/> | 2026-12-20 | redirige a telegram.org («Telegram Messenger») |
+| `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: mailto:appsecurity@booking.com» |
 | `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-20 | redirige a es.airbnb.com |
 | `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -118,15 +136,15 @@
 | Acortador | Página consultada | Fecha | Qué muestra |
 |---|---|---|---|
 | `bit.ly` | <https://dev.bitly.com/docs/tutorials/shorten-customize-links/> | 2026-12-20 | Bitly: «the resulting short link will default to bit.ly» |
-| `tinyurl.com` | <https://tinyurl.com/> | 2026-12-20 | página del servicio TinyURL (título «URL Shortener, Branded Short Links & Analytics», logotipo de TinyURL) |
-| `t.co` | <https://help.x.com/en/using-x/url-shortener> | 2026-12-20 | X, «About X's link service (http://t.co)»; acceso directo denegado (403), página localizada por buscador |
+| `tinyurl.com` | <https://tinyurl.com/> | 2026-12-20 | página del servicio, título «URL Shortener, Branded Short Links & Analytics \| TinyURL» |
+| `t.co` | <https://help.x.com/en/using-x/url-shortener> | 2026-12-20 | título de la página del proveedor visto en los resultados de un buscador el 2026-12-20: «About X's link service (http://t.co)»; la página no se pudo abrir en directo (403); se reintenta en directo en la primera revisión mensual |
 | `goo.gl` | <https://developers.googleblog.com/en/google-url-shortener-links-will-no-longer-be-available/> | 2026-12-20 | Google: los enlaces goo.gl con actividad se conservan y siguen funcionando |
 | `ow.ly` | <https://hootsuite.com/pages/owly> | 2026-12-20 | Hootsuite: «Ow.ly is Hootsuite's built-in URL shortener» |
 | `is.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: sección de desarrolladores de sus acortadores is.gd y v.gd |
 | `v.gd` | <https://is.gd/developers.php> | 2026-12-20 | is.gd: v.gd e is.gd comparten servicio y API |
 | `cutt.ly` | <https://cutt.ly/> | 2026-12-20 | página del servicio Cuttly («Cuttly - URL Shortener») |
 | `rebrand.ly` | <https://support.rebrandly.com/en/articles/758665-why-can-t-i-use-rebrand-ly-in-more-than-one-workspace> | 2026-12-20 | Rebrandly: «The rebrand.ly domain is the free, shared domain…» |
-| `t.ly` | <https://t.ly/help/tools/developer-tools> | 2026-12-20 | T.LY, herramientas del acortador; acceso directo bloqueado por verificación anti-bots, página localizada por buscador |
+| `t.ly` | <https://t.ly/blog/worlds-shortest-url-shortener-t-ly> | 2026-12-20 | título de la página del proveedor visto en los resultados de un buscador el 2026-12-20: «Why T.LY is the World's Shortest URL Shortener»; la página no se pudo abrir en directo (verificación anti-bots); se reintenta en directo en la primera revisión mensual |
 | `tr.ee` | <https://linktr.ee/help/en/articles/8133719-how-to-shorten-and-share-links-with-tr-ee-links> | 2026-12-20 | Linktree: «Create a tr.ee short link…» |
 
 ## Alojamientos (`data/alojamientos.txt`)
