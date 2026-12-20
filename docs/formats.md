@@ -520,6 +520,7 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `unparsable` | un enlace que un navegador no abriría |
 | `time_limit` | se acabó el plazo |
 | `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
+| `wifi_password_holds_address` | QR: la contraseña de un wifi, que nunca se muestra, lleva un enlace, un dominio o un correo (Tarea 9) |
 
 ### Niveles
 
@@ -572,9 +573,9 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 
 ### Contenido de un QR (`check::qr`)
 
-`check::classify_qr(contenido, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing en el
-proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales y el texto
-cuyos enlaces se comprueban (`text_for_links`). Un contenido de más de `qr_bytes` (4 096) bytes es el
+`check::classify_qr(contenido, psl, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing
+en el proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales, sus
+problemas (`issues`) y el texto cuyos enlaces se comprueban (`text_for_links`). Un contenido de más de `qr_bytes` (4 096) bytes es el
 error `QrError::TooLarge` («QR content longer than the limit»), antes de leer nada más.
 
 El tipo se decide por el comienzo del contenido, sin mirar los espacios ni la marca de orden de bytes
@@ -623,6 +624,16 @@ lo que sale pasa antes por la redacción del wifi (abajo).
   acaba en `p` (`URL;P:secreto`) y el valor de un parámetro de query cuyo nombre tiene una clave `P`
   (`P:=secreto`). Esto estrecha el «entero va a `text_for_links`» del plan para `text` (enmienda de la
   Tarea 9): se acepta quitar de más, como un SSID `AP:Office` que se muestra `A`; una contraseña, no.
+- **Un enlace escondido en la contraseña nunca da un resultado limpio** (enmienda 71, §89). Todo lo
+  que se quita por poder ser una contraseña (el `P` de un wifi, cada segmento redactado, los segmentos
+  descartados de un `WIFI:` mal formado y lo que va tras su `;;`, los valores separados de su clave
+  `P`) se pasa, sin devolverlo nunca, por `check::extract` con la misma PSL y los mismos límites. Si
+  encuentra algo (un enlace, un dominio o un correo), `issues` lleva el problema
+  `wifi_password_holds_address`, sin contenido: con él, `level_of` da `unchecked` (o `caution` si hay
+  una señal de precaución, o `danger` si hay una de peligro), nunca `nomatch`. Sin PSL, una palabra con
+  forma de dominio (etiquetas unidas por puntos, la última de dos o más letras) lo da también: una
+  contraseña como `casa.pepe` cuenta, del lado seguro. `classify_qr` recibe la PSL
+  (`classify_qr(contenido, psl, límites)`) y `QrSummary` lleva `issues` (como mucho ese problema).
 - **Contactos.** Solo nombre, teléfonos, correos y URL. MECARD: `N`, `TEL`, `EMAIL`, `URL`, con los
   escapes del wifi. vCard: líneas desplegadas (una línea que empieza por espacio o tabulador sigue a
   la anterior), sin grupo (`item1.`) ni parámetros; `FN` o, si no hay, los componentes no vacíos de

@@ -4,11 +4,14 @@
 //! signals of an open or weak wifi and of a Spanish premium-rate number, and the text whose links
 //! the checker analyzes. The wifi password is never returned; anything malformed is `Text`.
 
-use korin_core::check::{CheckLimits, QrError, QrKind, QrSummary, Signal, SignalCode, classify_qr};
+use korin_core::check::{
+    CheckLimits, IssueCode, Level, PublicSuffixes, QrError, QrKind, QrSummary, Signal, SignalCode,
+    classify_qr, level_of,
+};
 use proptest::prelude::*;
 
 fn qr(payload: &str) -> QrSummary {
-    classify_qr(payload, &CheckLimits::default()).expect("within the limit")
+    classify_qr(payload, None, &CheckLimits::default()).expect("within the limit")
 }
 
 fn field<'a>(s: &'a QrSummary, key: &str) -> Option<&'a str> {
@@ -158,12 +161,15 @@ fn over_4096_bytes_is_too_large() {
     let limits = CheckLimits::default();
     assert_eq!(limits.qr_bytes, 4096);
     let at = "a".repeat(4096);
-    assert_eq!(classify_qr(&at, &limits).map(|s| s.kind), Ok(QrKind::Text));
+    assert_eq!(
+        classify_qr(&at, None, &limits).map(|s| s.kind),
+        Ok(QrKind::Text)
+    );
     let over = "a".repeat(4097);
-    assert_eq!(classify_qr(&over, &limits), Err(QrError::TooLarge));
+    assert_eq!(classify_qr(&over, None, &limits), Err(QrError::TooLarge));
     // Even when the rest would be a wifi with a password, the error says nothing of it.
     let wifi = format!("WIFI:S:x;P:{};;", "s".repeat(4096));
-    let err = classify_qr(&wifi, &limits).unwrap_err();
+    let err = classify_qr(&wifi, None, &limits).unwrap_err();
     assert_eq!(err, QrError::TooLarge);
     assert!(!format!("{err} {err:?}").contains("sss"));
 }
@@ -553,10 +559,10 @@ fn fields_and_parts_are_cut_to_part_bytes() {
         part_bytes: 5,
         ..CheckLimits::default()
     };
-    let s = classify_qr("WIFI:S:ñññññ;T:nopass;;", &limits).expect("within the limit");
+    let s = classify_qr("WIFI:S:ñññññ;T:nopass;;", None, &limits).expect("within the limit");
     assert_eq!(field(&s, "ssid"), Some("ññ"));
     assert_eq!(s.signals[0].part, "ññ");
-    let s = classify_qr("tel:+34806123456", &limits).expect("within the limit");
+    let s = classify_qr("tel:+34806123456", None, &limits).expect("within the limit");
     assert_eq!(s.signals[0].part, "+3480");
 }
 
@@ -568,6 +574,7 @@ fn signals_are_unique_and_capped() {
     };
     let s = classify_qr(
         "MECARD:N:X;TEL:806000001;TEL:806000001;TEL:806000002;TEL:806000003;;",
+        None,
         &limits,
     )
     .expect("within the limit");
@@ -584,7 +591,7 @@ fn signals_are_unique_and_capped() {
 
 /// C1: a `WIFI:` text carried by another form never brings its password out.
 #[test]
-fn embedded_wifi_password_never_leaves() {
+fn wifi_password_redacted_in_every_form() {
     let secret = "secret.example";
     for payload in [
         // vCard URL.
@@ -632,6 +639,81 @@ fn password_split_off_by_a_parser_never_leaves() {
     // A line break is not skipped: `P` and `:` on two lines are no key, and no marker either.
     let s = qr("BEGIN:VCARD\nNOTE:x\nURL;TYPE=voip:https://shop.example\nEND:VCARD");
     assert_eq!(all(&s, "url"), vec!["https://shop.example"]);
+}
+
+/// The test PSL (the one of `check_extract.rs`).
+const TEST_KPS1: &str =
+    "KPS1\nco.uk\ncom\ncom.es\nes\nexample\ngoogle\nno\nstore\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
+
+fn psl() -> PublicSuffixes {
+    PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
+}
+
+/// The director's correction (§89.2): a link, domain or e-mail inside a removed wifi password is
+/// never returned, but it keeps the result from ever being the clean one.
+#[test]
+fn link_hidden_in_wifi_password_is_never_clean() {
+    let psl = psl();
+    for payload in [
+        // Text.
+        "Wifi del bar: WIFI:S:net;T:WPA;P:https://evil.example/login;;",
+        // vCard and MECARD.
+        "BEGIN:VCARD\nFN:x\nURL:WIFI:S:n;T:WPA;P:https://evil.example/login;;\nEND:VCARD",
+        r"MECARD:N:x;URL:WIFI\:S\:n\;P\:https\://evil.example/login\;\;;;",
+        // SMS, plain and percent-encoded.
+        "SMSTO:600111222:WIFI:S:n;P:https://evil.example/login;;",
+        "sms:600111222?body=WIFI%3AS%3An%3BP%3Ahttps%3A%2F%2Fevil.example%2Flogin",
+        // mailto and geo.
+        "mailto:a@b.example?body=WIFI:S:n;P:https://evil.example/login;;",
+        "geo:1,2?q=WIFI:S:n;P:https://evil.example/login;;",
+        // Top-level WIFI, valid and malformed.
+        "WIFI:S:net;T:WPA;P:https://evil.example/login;;",
+        "WIFI:P:https://evil.example/login;",
+        "WIFI:S:net;X:1;P:https://evil.example/login;;",
+        // A bare domain and an e-mail.
+        "WIFI:S:net;T:WPA;P:evil.example;;",
+        "WIFI:S:net;T:WPA;P:pay@evil.example;;",
+    ] {
+        for psl in [None, Some(&psl)] {
+            let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
+            assert_no_secret(&s, "evil.example");
+            assert_eq!(
+                s.issues,
+                vec![IssueCode::WifiPasswordHoldsAddress],
+                "{payload}"
+            );
+            assert_ne!(
+                level_of(&s.signals, &s.issues, 1),
+                Level::NoMatch,
+                "{payload}"
+            );
+            assert_ne!(
+                level_of(&s.signals, &s.issues, 0),
+                Level::Empty,
+                "{payload}"
+            );
+        }
+    }
+    assert_eq!(
+        IssueCode::WifiPasswordHoldsAddress.code(),
+        "wifi_password_holds_address"
+    );
+}
+
+/// A password with no link, domain or e-mail in it raises nothing. Without a PSL a word shaped
+/// like a domain is flagged anyway (the safe side); with one, only a real suffix counts.
+#[test]
+fn ordinary_wifi_password_raises_no_issue() {
+    let psl = psl();
+    let s = qr("WIFI:S:net;T:WPA;P:Hunter2-Zq9!x;;");
+    assert!(s.issues.is_empty());
+    assert_eq!(level_of(&s.signals, &s.issues, 1), Level::NoMatch);
+    let shaped = "WIFI:S:net;T:WPA;P:casa.pepe;;";
+    assert_eq!(qr(shaped).issues, vec![IssueCode::WifiPasswordHoldsAddress]);
+    let with_psl = classify_qr(shaped, Some(&psl), &CheckLimits::default()).expect("ok");
+    assert!(with_psl.issues.is_empty());
+    // No wifi at all: no issue, whatever the text holds.
+    assert!(qr("P:https://evil.example").issues.is_empty());
 }
 
 /// The redaction keeps what is not a password: the SSID, the host of a link, a link after the
@@ -776,7 +858,7 @@ proptest! {
     ) {
         let payload = format!("{prefix}{rest}");
         let limits = CheckLimits { part_bytes: part, ..CheckLimits::default() };
-        let s = classify_qr(&payload, &limits).expect("within the limit");
+        let s = classify_qr(&payload, None, &limits).expect("within the limit");
         for (_, v) in &s.fields {
             prop_assert!(v.len() <= part);
         }
@@ -807,7 +889,7 @@ proptest! {
         c in "[a-z;:&?=%@,./\\\n ]{0,30}",
     ) {
         let payload = format!("{prefix}{a}{marker}{b}{key}{SENTINEL};{c}");
-        let s = classify_qr(&payload, &CheckLimits::default()).expect("within the limit");
+        let s = classify_qr(&payload, None, &CheckLimits::default()).expect("within the limit");
         assert_no_secret(&s, SENTINEL);
     }
 
@@ -821,7 +903,7 @@ proptest! {
         let before = before.trim_end_matches('\\');
         let key = if lower { "p" } else { "P" };
         let payload = format!("WIFI:{before};{key}:{SENTINEL};{after}");
-        let s = classify_qr(&payload, &CheckLimits::default()).expect("within the limit");
+        let s = classify_qr(&payload, None, &CheckLimits::default()).expect("within the limit");
         assert_no_secret(&s, SENTINEL);
     }
 }

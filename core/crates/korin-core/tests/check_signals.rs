@@ -205,6 +205,10 @@ fn issue_codes_name_the_slot() {
             IssueCode::BareDomainsNotSearched,
             "bare_domains_not_searched",
         ),
+        (
+            IssueCode::WifiPasswordHoldsAddress,
+            "wifi_password_holds_address",
+        ),
     ];
     for (issue, text) in fixed {
         assert_eq!(issue.code(), text);
@@ -254,6 +258,7 @@ fn every_code_is_documented() {
         IssueCode::Unparsable,
         IssueCode::TimeLimit,
         IssueCode::BareDomainsNotSearched,
+        IssueCode::WifiPasswordHoldsAddress,
     ] {
         all.push(issue.code().to_string());
     }

@@ -8,17 +8,20 @@
 //! never longer than the content. And the same text around a wifi password segment (`P:` and
 //! its near misses), first, after the text, or after a `WIFI` marker (spaces and invisible
 //! characters included) embedded in any form: the password appears nowhere in the summary's
-//! `Debug` output.
-use korin_core::check::{CheckLimits, QrError, QrKind, SignalCode, classify_qr};
+//! `Debug` output; and a password holding a link (one that starts its own segment) raises
+//! `wifi_password_holds_address`, so the level is never `nomatch`.
+use korin_core::check::{
+    CheckLimits, IssueCode, Level, QrError, QrKind, SignalCode, classify_qr, level_of,
+};
 use libfuzzer_sys::fuzz_target;
 
 const SENTINEL: &str = "Qx7SENTINELpw";
 
 fn check(payload: &str, limits: &CheckLimits) {
-    let Ok(s) = classify_qr(payload, limits) else {
+    let Ok(s) = classify_qr(payload, None, limits) else {
         assert!(payload.len() > limits.qr_bytes);
         assert_eq!(
-            classify_qr(payload, limits),
+            classify_qr(payload, None, limits),
             Err(QrError::TooLarge),
             "the only error"
         );
@@ -47,12 +50,26 @@ fn check(payload: &str, limits: &CheckLimits) {
         assert!(!s.text_for_links.chars().any(char::is_whitespace));
     }
     assert!(s.text_for_links.len() <= payload.len());
+    assert!(s.issues.is_empty() || s.issues == [IssueCode::WifiPasswordHoldsAddress]);
 }
 
 fn no_password(payload: &str) {
-    let s = classify_qr(payload, &CheckLimits::default()).expect("within the limit");
+    let s = classify_qr(payload, None, &CheckLimits::default()).expect("within the limit");
     let debug = format!("{s:?}");
     assert!(!debug.contains(SENTINEL), "{payload:?} leaked: {debug}");
+}
+
+/// A password that is a link: never shown, and never a clean result.
+fn hidden_link(payload: &str) {
+    let s = classify_qr(payload, None, &CheckLimits::default()).expect("within the limit");
+    let debug = format!("{s:?}");
+    assert!(!debug.contains(SENTINEL), "{payload:?} leaked: {debug}");
+    assert_eq!(
+        s.issues,
+        [IssueCode::WifiPasswordHoldsAddress],
+        "{payload:?}: {debug}"
+    );
+    assert_ne!(level_of(&s.signals, &s.issues, 1), Level::NoMatch);
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -126,5 +143,8 @@ fuzz_target!(|data: &[u8]| {
     let (a, b) = text.split_at(at);
     let b = b.trim_end_matches('\\');
     no_password(&format!("{prefix}{a}{marker}{b};{key}{SENTINEL};{a}"));
+    hidden_link(&format!(
+        "{prefix}{a}{marker}{b};{key}https://{SENTINEL}.example/x;{a}"
+    ));
     no_password(&format!("{prefix}{marker}{b}{key}{SENTINEL}"));
 });

@@ -234,6 +234,8 @@ pub enum IssueCode {
     TimeLimit,
     /// Bare domains in the text were not searched (no PSL).
     BareDomainsNotSearched,
+    /// QR: a wifi password, never shown, holds a link, a domain or an e-mail address (Task 9).
+    WifiPasswordHoldsAddress,
 }
 
 impl IssueCode {
@@ -275,6 +277,7 @@ impl IssueCode {
             IssueCode::Unparsable => "unparsable",
             IssueCode::TimeLimit => "time_limit",
             IssueCode::BareDomainsNotSearched => "bare_domains_not_searched",
+            IssueCode::WifiPasswordHoldsAddress => "wifi_password_holds_address",
         }
     }
 }
