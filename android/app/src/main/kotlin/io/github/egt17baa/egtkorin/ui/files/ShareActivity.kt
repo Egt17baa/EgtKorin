@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.flow.Flow
@@ -141,7 +142,7 @@ class ShareActivity : ComponentActivity() {
         val scans: (Context) -> PickedScans,
         val readable: (Uri) -> Boolean,
         /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
-        val hashSources: () -> Flow<List<String>> = { flowOf(emptyList()) },
+        val hashSources: () -> Flow<HashSources> = { flowOf(HashSources()) },
     )
 
     internal companion object {

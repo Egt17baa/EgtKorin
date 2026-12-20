@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import io.github.egt17baa.egtkorin.lists.HashSources
 import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
@@ -323,6 +324,42 @@ class PickedResultScreenTest {
             vm.close()
         }
 
+    /**
+     * Review M-4: the picked batch names the installed hash list's sources only while the generation installed when
+     * it began is the installed one; another generation installed since, or an unknown one, names none.
+     */
+    @Test
+    fun picked_batch_names_sources_only_of_the_generation_it_began_with() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val scans =
+                PickedScans(
+                    engine = engine,
+                    gate = ProviderGate(NoCalls, File(System.getProperty("java.io.tmpdir"), "picked-unused")),
+                    hold = { _, _, _, _, _ -> MoveResult.Changed },
+                    discard = { false },
+                    markTold = {},
+                    isDocumentUri = { false },
+                    dispatcher = dispatcher,
+                )
+            val installed = MutableStateFlow(HashSources(PICKED_LIST_AT, listOf("ESET")))
+            val vm = PickedResultViewModel(scans, dispatcher, log, installed)
+
+            vm.scan(listOf(Uri.parse("content://docs/1"))) { false }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("ESET"), vm.state.value.hashSources)
+
+            installed.value = HashSources(PICKED_LIST_AT + 1, listOf("ESET"))
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), vm.state.value.hashSources)
+
+            installed.value = HashSources(null, listOf("ESET"))
+            vm.scan(listOf(Uri.parse("content://docs/2"))) { false }
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), vm.state.value.hashSources)
+            vm.close()
+        }
+
     private fun picked(rowId: String = id) =
         QuarantineEntity(
             id = rowId,
@@ -439,3 +476,5 @@ private object NoCalls : DocumentCalls {
 
     override fun regularFileSize(pfd: ParcelFileDescriptor): Long? = error("never called")
 }
+
+private const val PICKED_LIST_AT = 1_700_000_000L

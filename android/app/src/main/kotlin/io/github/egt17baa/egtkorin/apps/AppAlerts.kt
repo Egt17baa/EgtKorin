@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CoroutineScope
@@ -60,12 +61,12 @@ class AppAlerts internal constructor(
     private val port: AlertPort,
     private val confirmScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     /**
-     * `knownMatchSources(listsStore.active())`: the sources the installed hash list's signed manifest names, read when
-     * a known-match alert is built (Task 23b); empty: none known, the sentence without them.
+     * `hashSources(listsStore.active())`: the installed hash list's generation and the sources its signed manifest
+     * names, read when a known-match alert is built (Task 23b); named only for a match of that generation (M-4).
      */
-    private val knownMatchSources: () -> List<String> = { emptyList() },
+    private val knownMatchSources: () -> HashSources = { HashSources() },
 ) : AppAlertSink {
-    constructor(context: Context, knownMatchSources: () -> List<String>) :
+    constructor(context: Context, knownMatchSources: () -> HashSources) :
         this(context, managerPort(context), knownMatchSources = knownMatchSources)
 
     private val ctx = context.applicationContext
@@ -310,7 +311,7 @@ class AppAlerts internal constructor(
             AlertKind.KNOWN_MALWARE -> {
                 builder
                     .setContentTitle(ctx.getString(R.string.apps_alert_malware_title, label))
-                    .body(malwareBody(name))
+                    .body(malwareBody(row))
                 // No «Desinstalar» here (Task 29, legal opinion C1): only the details screen offers it, after «Antes
                 // de eliminar»; nothing is uninstalled from a notification.
             }
@@ -345,24 +346,25 @@ class AppAlerts internal constructor(
      * name as the system gives it (never through [AlertPolicy.label]): the label is the app author's text, the
      * package is what was analysed. A failed read of the sources is none known: the sentence without them.
      */
-    private fun malwareBody(packageName: String): String =
+    private fun malwareBody(row: AppScanResultEntity): String =
         listOf(
             knownMatchSentence(
                 ctx.resources,
                 R.string.apps_known_malware_match,
                 R.string.apps_known_malware_match_no_sources,
-                sourcesOrNone(),
+                // Review M-4: only the sources of the generation the match was made with.
+                sourcesOrNone().forMatchAt(row.hashesListAtUnix),
             ),
-            ctx.getString(R.string.apps_detail_package, packageName),
+            ctx.getString(R.string.apps_detail_package, row.packageName),
         ).joinToString("\n")
 
     @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the alert is posted without the sources.
-    private fun sourcesOrNone(): List<String> =
+    private fun sourcesOrNone(): HashSources =
         try {
             knownMatchSources()
         } catch (e: Exception) {
             safeLog("app alert: hash list sources unreadable", e)
-            emptyList()
+            HashSources()
         }
 
     /** The first two stored reasons, one per line; with none, «Riesgo alto». Never the word «malware». */

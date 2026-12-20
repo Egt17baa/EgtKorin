@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
+import io.github.egt17baa.egtkorin.lists.HashSources
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -801,7 +802,8 @@ class AppAlertsTest {
     /** Task 23b (R-144): the alert names only the sources the installed hash list's signed manifest gives. */
     @Test
     fun malware_body_names_the_installed_manifest_sources() {
-        val named = AppAlerts(context, port, knownMatchSources = { listOf("ESET") })
+        // The row matched with the list of 100 (hashesListAtUnix), the one installed now.
+        val named = AppAlerts(context, port, knownMatchSources = { HashSources(100, listOf("ESET")) })
         named.publish(malware("com.a"), false)
 
         val text = alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
@@ -810,6 +812,24 @@ class AppAlertsTest {
             text,
         )
         assertTrue(text, "Talos" !in text && "Echap" !in text)
+    }
+
+    /**
+     * Review M-4: a match made with another generation than the one installed now, or with an unknown one, names no
+     * source: the installed list's sources may not be the ones the match came from.
+     */
+    @Test
+    fun malware_body_names_no_source_for_a_match_of_another_or_unknown_generation() {
+        val named = AppAlerts(context, port, knownMatchSources = { HashSources(200, listOf("ESET")) })
+        named.publish(malware("com.a"), false)
+        named.publish(malware("com.b").copy(hashesListAtUnix = null), false)
+
+        for (name in listOf("com.a", "com.b")) {
+            assertEquals(
+                "One of its files matches a sample in the known-malware list\nPackage: $name",
+                alertOf(name)!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+            )
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import io.github.egt17baa.egtkorin.lists.HashSources
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -196,11 +197,15 @@ class ShareActivityTest {
         assertNothingForwarded(activity)
     }
 
-    /** Task 23b: a known match on the share screen names the installed hash list's sources, as in the app. */
+    /**
+     * Task 23b: a known match on the share screen names the installed hash list's sources, as in the app: the batch
+     * began with that generation installed (M-4).
+     */
     @Test
     fun share_screen_carries_the_installed_hash_sources() {
         val seams = checkNotNull(ShareActivity.overrides)
-        ShareActivity.overrides = ShareActivity.Overrides(seams.scans, seams.readable) { flowOf(listOf("ESET")) }
+        val known = HashSources(GENERATED_AT, listOf("ESET"))
+        ShareActivity.overrides = ShareActivity.Overrides(seams.scans, seams.readable) { flowOf(known) }
 
         val (_, state) = share(send(content(1)))
 
@@ -340,6 +345,7 @@ class ShareActivityTest {
     }
 
     private companion object {
+        const val GENERATED_AT = 1_797_984_000L
         const val WAIT_MS = 5_000L
         const val HUGE = 10_000
     }

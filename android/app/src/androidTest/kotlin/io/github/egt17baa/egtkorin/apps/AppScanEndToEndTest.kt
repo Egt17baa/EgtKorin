@@ -30,6 +30,7 @@ import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.flow.Flow
@@ -348,7 +349,7 @@ class AppScanEndToEndTest {
         requireNotificationsAllowed()
         val testApk = instrumentation.context.applicationInfo.sourceDir
         useHashList(targetSha256, sha256Of(File(testApk)))
-        val alerts = AppAlerts(context) { emptyList() }
+        val alerts = AppAlerts(context) { HashSources() }
         val scanner = scanner(alerts)
         val written = runBlocking { alerts.batch { scanner.scanPackages(listOf(TARGET, testPackage), force = false) } }
         assertEquals("rows written", 2, written)
@@ -390,7 +391,7 @@ class AppScanEndToEndTest {
         assertTrue("no unreadable file nor invalid reply on a device: $refused", refused.isEmpty())
     }
 
-    private fun scanner(alerts: AppAlerts = AppAlerts(context) { emptyList() }) =
+    private fun scanner(alerts: AppAlerts = AppAlerts(context) { HashSources() }) =
         AppScanner(
             apps = AndroidInstalledApps(context),
             engine = engine(),

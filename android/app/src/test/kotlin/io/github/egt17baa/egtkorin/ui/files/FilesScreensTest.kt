@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import io.github.egt17baa.egtkorin.lists.HashSources
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -585,21 +586,32 @@ class FilesScreensTest {
         assertEquals(0, count("Reintentar"))
     }
 
-    /** Task 23b (R-144): a known match names the installed hash list's sources, or none (no parenthesis). */
+    /**
+     * Task 23b (R-144) and review M-4: a known match names the installed hash list's sources only when it was made
+     * with that very generation; another generation, an unknown one or no source known: none (no parenthesis).
+     */
     @Test
     fun detail_known_match_names_only_the_installed_sources() {
         val match = storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
-        val state =
-            mutableStateOf(FileDetailState(path = match.path, loaded = true, row = match, hashSources = listOf("ESET")))
+        val at = checkNotNull(match.hashesListAtUnix)
+        val same = HashSources(at, listOf("ESET"))
+        val state = mutableStateOf(FileDetailState(path = match.path, loaded = true, row = match, hashSources = same))
         rule.setContent { AuroraTheme { FileDetailScreen(state.value) } }
 
         lazy("Este archivo coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET)")
         assertEquals(0, count("Talos", substring = true))
 
-        state.value = state.value.copy(hashSources = emptyList())
-        rule.waitForIdle()
-        lazy("Este archivo coincide con una muestra de la lista de malware conocido")
-        assertEquals(0, count("fuentes de la lista", substring = true))
+        val plain = "Este archivo coincide con una muestra de la lista de malware conocido"
+        for (shown in listOf(
+            state.value.copy(hashSources = HashSources(at)),
+            state.value.copy(hashSources = HashSources(at + 1, listOf("ESET"))),
+            state.value.copy(row = match.copy(hashesListAtUnix = null)),
+        )) {
+            state.value = shown
+            rule.waitForIdle()
+            lazy(plain)
+            assertEquals(0, count("fuentes de la lista", substring = true))
+        }
     }
 
     /**

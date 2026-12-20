@@ -12,6 +12,7 @@ import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.MoveResult
 import io.github.egt17baa.egtkorin.files.unknownWhileFailing
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.retryWithBackoff
 import kotlinx.coroutines.CancellationException
@@ -46,8 +47,11 @@ class FileDetailSources(
     val analyzerVersion: Flow<Int?> = flowOf(null),
     /** `generated_at` of the hash list installed now (GAP-2); none or a failure: unknown meanwhile, and read again. */
     val hashListAt: Flow<Long?> = flowOf(null),
-    /** The sources the installed hash list's signed manifest names (`knownMatchSources`, Task 23b); a failure: none. */
-    val hashSources: Flow<List<String>> = flowOf(emptyList()),
+    /**
+     * The installed hash list's generation and the sources its signed manifest names (`knownMatchSources`, Task 23b,
+     * M-4); a failure: none.
+     */
+    val hashSources: Flow<HashSources> = flowOf(HashSources()),
 )
 
 /** What «Mover a cuarentena» did. */
@@ -82,7 +86,7 @@ data class FileDetailState(
      */
     val hashListAt: Long? = null,
     /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
-    val hashSources: List<String> = emptyList(),
+    val hashSources: HashSources = HashSources(),
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
@@ -137,13 +141,13 @@ class FileDetailViewModel(
                 .unknownWhileFailing(log, "hash list")
                 .collect { at -> mutableState.update { it.copy(hashListAt = at) } }
         }
-        // Task 23b: a known match names the sources of the hash list installed now.
+        // Task 23b: a known match names the sources of the hash list installed now, if it was made with it (M-4).
         scope.launch {
             sources.hashSources
                 .catch { e ->
                     log("hash list sources unreadable", e)
-                    emit(emptyList())
-                }.collect { names -> mutableState.update { it.copy(hashSources = names) } }
+                    emit(HashSources())
+                }.collect { known -> mutableState.update { it.copy(hashSources = known) } }
         }
     }
 

@@ -95,6 +95,7 @@ import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.FileListsStore
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.lists.HttpsListsDownloader
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
@@ -134,7 +135,7 @@ import java.util.concurrent.atomic.AtomicReference
 import android.provider.Settings as AndroidSettings
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
 import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
-import io.github.egt17baa.egtkorin.lists.knownMatchSources as hashListSources
+import io.github.egt17baa.egtkorin.lists.hashSources as installedHashSources
 
 /**
  * Manual dependency injection (spec v1 §8.6, no Hilt). The app builds exactly one, in
@@ -244,7 +245,7 @@ class AppGraph(
      * The app alerts (Plan 5a task 12): told by [appScanner] after every write and before every delete, and by
      * [alertSweeper]; each background run of the scan is one [AppAlerts.batch].
      */
-    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) { hashListSources(listsStore.active()) } }
+    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) { installedHashSources(listsStore.active()) } }
 
     /**
      * The file alerts (Plan 5b Task 17): told by [fileQueue] after every write and move, and by [alertSweeper]; each
@@ -434,7 +435,7 @@ class AppGraph(
      * The sources the installed hash list's signed manifest names, read again at each install (Task 23b): what a
      * known match names. Collect it off the main thread (it reads a file).
      */
-    fun knownMatchSources(): Flow<List<String>> = listsUpdater.installs.map { hashListSources(listsStore.active()) }
+    fun knownMatchSources(): Flow<HashSources> = listsUpdater.installs.map { installedHashSources(listsStore.active()) }
 
     private fun hashesListAt(): Long? = listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix
 

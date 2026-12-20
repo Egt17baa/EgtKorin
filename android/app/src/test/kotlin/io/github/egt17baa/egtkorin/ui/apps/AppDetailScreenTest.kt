@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.apps
 
+import io.github.egt17baa.egtkorin.lists.HashSources
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
@@ -75,7 +76,7 @@ class AppDetailScreenTest {
         rescanning: Boolean = false,
         statePackage: String = pkg,
         unknown: List<AppCapability> = emptyList(),
-        sources: List<String> = emptyList(),
+        sources: HashSources = HashSources(),
     ) {
         val state =
             AppDetailState(
@@ -148,7 +149,8 @@ class AppDetailScreenTest {
                 ScannedFile("base.apk", "ab12cd34", known = true, issue = null),
                 ScannedFile("split_config.apk", "9999", known = false, issue = null),
             )
-        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files), sources = listOf("ESET"))
+        val known = HashSources(LIST_AT, listOf("ESET"))
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files), sources = known)
 
         text("Coincide con malware conocido")
         // Task 23b: only the sources the installed hash list's manifest names.
@@ -159,6 +161,28 @@ class AppDetailScreenTest {
         absent("split_config.apk")
         absent("Riesgo")
     }
+
+    /** Review M-4: a match of another generation than the installed one, or of an unknown one, names no source. */
+    @Test
+    fun known_malware_of_another_generation_names_no_source() {
+        show(knownRow(), sources = HashSources(LIST_AT + 1, listOf("ESET")))
+        text(PLAIN_MATCH)
+        absent("ESET", substring = true)
+    }
+
+    @Test
+    fun known_malware_of_an_unknown_generation_names_no_source() {
+        show(knownRow().copy(hashesListAtUnix = null), sources = HashSources(LIST_AT, listOf("ESET")))
+        text(PLAIN_MATCH)
+        absent("ESET", substring = true)
+    }
+
+    private fun knownRow() =
+        scanRow(
+            pkg,
+            verdict = AppVerdict.KNOWN_MALWARE,
+            files = listOf(ScannedFile("base.apk", "ab12cd34", known = true, issue = null)),
+        )
 
     private val riskNote = "El nivel de riesgo es una estimación de EgtKorin"
 
@@ -555,6 +579,7 @@ class AppDetailScreenTest {
 
     private companion object {
         val TRACKERS = mapOf("admob" to TrackerInfo("Google AdMob", "ads"))
+        const val PLAIN_MATCH = "Uno de sus archivos coincide con una muestra de la lista de malware conocido"
     }
 
     @Test

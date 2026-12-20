@@ -46,6 +46,29 @@ fun manifestSources(
 fun knownMatchSources(installed: ActiveLists?): List<String> = manifestSources(installed, HASHES_KIND)
 
 /**
+ * The installed hash list's generation ([listAt], its `generated_at`; null: no `hashes` list installed) and the
+ * sources its signed manifest names ([names]).
+ */
+data class HashSources(
+    val listAt: Long? = null,
+    val names: List<String> = emptyList(),
+) {
+    /**
+     * The sources a match may name (review M-4): [names] only when the match was made with this very generation
+     * ([matchedAt], the row's `hashesListAtUnix`); a match of another generation, or of an unknown one, names none,
+     * and its sentence takes the form without sources. Never the sources of a list the match did not come from.
+     */
+    fun forMatchAt(matchedAt: Long?): List<String> {
+        val same = matchedAt != null && matchedAt == listAt
+        return if (same) names else emptyList()
+    }
+}
+
+/** [HashSources] of the installed generation [installed]. Reads a file: off the main thread. */
+fun hashSources(installed: ActiveLists?): HashSources =
+    HashSources(installed?.takeIf { HASHES_KIND in it.files }?.generatedAtUnix, knownMatchSources(installed))
+
+/**
  * [names] as one phrase, the way lane L §4.11 joins them: «, » between them and, before the last one, «y» in Spanish
  * or «and» in English, with no comma before it: «ESET», «ESET y Echap», «ESET, Cisco Talos y Echap».
  */

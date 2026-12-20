@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedResult
 import io.github.egt17baa.egtkorin.files.PickedScans
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,9 +44,17 @@ data class PickedResultState(
     val outcome: FileMoveOutcome? = null,
     /** The files moved to the quarantine from this screen. */
     val moved: Set<Uri> = emptySet(),
-    /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
-    val hashSources: List<String> = emptyList(),
-)
+    /** The installed hash list's generation and the sources its signed manifest names (Task 23b). */
+    val hashKnown: HashSources = HashSources(),
+    /** The hash list generation installed when this batch began (`generated_at`); null: none, or not read. */
+    val batchListAt: Long? = null,
+) {
+    /**
+     * What a known match names as its list's sources: those of the installed generation only if the batch's matches
+     * were made with it (review M-4); empty: none known, the sentence without them (Task 23b).
+     */
+    val hashSources: List<String> get() = hashKnown.forMatchAt(batchListAt)
+}
 
 class PickedResultActions(
     val onMove: (Uri) -> Unit = {},
@@ -60,8 +70,8 @@ class PickedResultViewModel(
     private val scans: PickedScans,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
-    /** The sources the installed hash list's signed manifest names (`knownMatchSources`, Task 23b). */
-    hashSources: Flow<List<String>> = flowOf(emptyList()),
+    /** The installed hash list's generation and the sources its signed manifest names (Task 23b, M-4). */
+    private val hashSources: Flow<HashSources> = flowOf(HashSources()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
@@ -79,8 +89,8 @@ class PickedResultViewModel(
             hashSources
                 .catch { e ->
                     log("picked: hash list sources unreadable", e)
-                    emit(emptyList())
-                }.collect { names -> mutableState.update { it.copy(hashSources = names) } }
+                    emit(HashSources())
+                }.collect { known -> mutableState.update { it.copy(hashKnown = known) } }
         }
     }
 
@@ -101,6 +111,10 @@ class PickedResultViewModel(
         }
         batch =
             scope.launch {
+                // Like the scan queue's list date, read before any hash is compared (M-4): the generation the batch's
+                // matches are made with, unless a list is installed meanwhile (then it differs, and no source shows).
+                val at = batchListAt()
+                if (mine == generation) mutableState.update { it.copy(batchListAt = at) }
                 val analysed =
                     try {
                         scans.scan(uris.filter(accept))
@@ -138,6 +152,17 @@ class PickedResultViewModel(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Unread, the batch names no source.
+    private suspend fun batchListAt(): Long? =
+        try {
+            hashSources.first().listAt
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("picked: hash list generation unreadable", e)
+            null
+        }
+
     fun dismissMessage() = mutableState.update { it.copy(outcome = null) }
 
     fun close() = scope.cancel()
@@ -147,7 +172,7 @@ class PickedResultViewModel(
     companion object {
         fun factory(
             scans: () -> PickedScans,
-            hashSources: () -> Flow<List<String>>,
+            hashSources: () -> Flow<HashSources>,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer { PickedResultViewModel(scans(), hashSources = hashSources()) }

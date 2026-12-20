@@ -330,9 +330,11 @@ class FilterNotifications internal constructor(
         domain: String?,
     ) {
         val reason = ctx.getString(R.string.danger_not_allowable)
-        // The old alert's category is not known here: the sources line can only give the date (Task 23c).
+        // Review M-3: the line of sources and date (Task 23c) only if the generation that blocked is the one installed
+        // now. Only an alert posted before the upgrade has «Permitir», and none of those kept its generation (nor its
+        // category): unknown, so no line, and never today's date for an older block.
         val blocked = domain?.let { ctx.getString(R.string.danger_text, DisplayText.domain(it)) }
-        val text = blocked?.let { lines(it, sourcesLine(null), reason) } ?: reason
+        val text = blocked?.let { lines(it, reason) } ?: reason
         val builder =
             alertBuilder(text)
                 .setContentTitle(ctx.getString(R.string.app_name))
@@ -347,7 +349,7 @@ class FilterNotifications internal constructor(
      * lists are installed, or when they cannot be read: the alert is posted all the same.
      */
     @Suppress("TooGenericExceptionCaught") // An unreadable manifest must never cost the alert itself.
-    private fun sourcesLine(category: FilterCategory?): String? {
+    private fun sourcesLine(category: FilterCategory): String? {
         val kind =
             when (category) {
                 FilterCategory.PHISHING -> "phishing"

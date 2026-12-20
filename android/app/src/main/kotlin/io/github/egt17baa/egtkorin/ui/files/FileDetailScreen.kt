@@ -16,6 +16,7 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.TrackerInfo
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.LinkCard
@@ -81,8 +82,8 @@ private fun Details(
     pendingAgain: Boolean,
     /** `generated_at` of the hash list installed now; null: none, or unknown. */
     hashListAt: Long?,
-    /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
-    hashSources: List<String>,
+    /** The installed hash list's sources, named by a known match's sentence of that generation (Tasks 23b, M-4). */
+    hashSources: HashSources,
 ) {
     // [FileTexts.notRematched] (GAP-2, §48.2): not «Sin coincidencias» nor its note; the existing text that files have
     // not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
@@ -106,7 +107,8 @@ private fun Details(
             FileTexts
                 .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty(), readEmpty = readEmpty)
                 ?.let { note ->
-                    val shown = FileTexts.noteText(LocalContext.current.resources, note, hashSources)
+                    val names = hashSources.forMatchAt(row.hashesListAtUnix)
+                    val shown = FileTexts.noteText(LocalContext.current.resources, note, names)
                     Text(shown, color = text, style = body)
                 }
         }

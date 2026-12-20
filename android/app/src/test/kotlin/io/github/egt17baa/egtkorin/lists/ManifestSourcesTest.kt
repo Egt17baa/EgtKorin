@@ -143,6 +143,20 @@ class ManifestSourcesTest {
         assertEquals(null, listSourcesLine(res, null, "phishing"))
     }
 
+    /** Review M-4: the sources go only to a match of the installed generation; another or unknown: none. */
+    @Test
+    fun hash_sources_name_only_a_match_of_the_installed_generation() {
+        val installed = generation(manifest(entry(HASHES_KIND, hashesFile, "ESET")))
+        val known = hashSources(installed)
+
+        assertEquals(HashSources(GENERATED_AT, listOf("ESET")), known)
+        assertEquals(listOf("ESET"), known.forMatchAt(GENERATED_AT))
+        assertEquals(emptyList<String>(), known.forMatchAt(GENERATED_AT - 1))
+        assertEquals(emptyList<String>(), known.forMatchAt(null))
+        assertEquals(HashSources(), hashSources(null))
+        assertEquals(emptyList<String>(), HashSources(null, listOf("ESET")).forMatchAt(null))
+    }
+
     @Test
     fun english_joins_with_and_and_no_comma_before_it() {
         assertEquals("ESET", joinSourceNames(listOf("ESET"), spanish = false))

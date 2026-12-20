@@ -25,7 +25,7 @@ import io.github.egt17baa.egtkorin.files.FileRequestHandler
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
-import io.github.egt17baa.egtkorin.lists.knownMatchSources
+import io.github.egt17baa.egtkorin.lists.hashSources
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
 import io.github.egt17baa.egtkorin.ui.SystemIntents
@@ -348,7 +348,7 @@ private fun appDetailSources(graph: AppGraph) =
         cancelAlert = graph.appAlerts::cancel,
         scan = { names, force -> graph.appScanner.scanPackages(names, force) },
         clock = System::currentTimeMillis,
-        knownMatchSources = { knownMatchSources(graph.listsStore.active()) },
+        knownMatchSources = { hashSources(graph.listsStore.active()) },
     )
 
 /** The settings screen's view of the app's single list updater and store. */

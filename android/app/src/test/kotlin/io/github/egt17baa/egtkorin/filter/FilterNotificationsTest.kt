@@ -94,8 +94,8 @@ class FilterNotificationsTest {
     }
 
     /**
-     * Task 23c: with no readable source name for the list's kind (an entry without sources, a list of another kind,
-     * an old alert whose category is unknown), the line is the date only (`check_list_sources_date_only`).
+     * Task 23c: with no readable source name for the list's kind (an entry without sources, a list of another kind),
+     * the line is the date only (`check_list_sources_date_only`).
      */
     @Test
     fun block_notice_without_sources_gives_the_date_only() {
@@ -113,11 +113,28 @@ class FilterNotificationsTest {
         val malware = bigText(posted().single())
         assertEquals(dateOnly, malware.lines()[1])
         assertFalse(malware, malware.contains("CERT Polska"))
+    }
 
-        otherKind.notAllowable(0x1234, "old.example")
+    /**
+     * Review M-3: the reply to an old alert's «Permitir» never says sources or a date. Only alerts posted before the
+     * upgrade had that action, and none kept the generation that blocked: the line would date the block with the
+     * lists of now.
+     */
+    @Test
+    fun old_allow_reply_gives_no_sources_line_since_its_generation_is_unknown() {
+        val lists = installed("CERT Polska")
+        val withSources = FilterNotifications(context, DangerLedger(), activeDangerIds = null) { lists }
+
+        withSources.notAllowable(0x1234, "old.example")
+
         val old = bigText(checkNotNull(shadowOf(manager).getNotification(0x1234)))
-        val oldBlock = "Blocked because it is in one of EgtKorin's lists: old.example"
-        assertEquals(listOf(oldBlock, dateOnly), old.lines().take(2))
+        assertEquals(
+            listOf(
+                "Blocked because it is in one of EgtKorin's lists: old.example",
+                context.getString(R.string.danger_not_allowable),
+            ),
+            old.lines(),
+        )
     }
 
     @Test
@@ -153,7 +170,8 @@ class FilterNotificationsTest {
                 .getCharSequence(Notification.EXTRA_BIG_TEXT)
                 .toString()
         // Its own lines only (the block, then why it cannot be allowed): nothing the label or the domain brought.
-        assertTrue(text, text.lines().size <= 3)
+        // No lists installed for this instance: no line of sources, so exactly two (review M-5).
+        assertEquals(text, 2, text.lines().size)
         assertFalse(text, text.lines().any { line -> line.contains('\u202E') || line.any { it.isISOControl() } })
         assertTrue(text, text.lines().first().contains("x Falso positivo"))
         assertTrue(text, text.contains("x Falso positivo"))

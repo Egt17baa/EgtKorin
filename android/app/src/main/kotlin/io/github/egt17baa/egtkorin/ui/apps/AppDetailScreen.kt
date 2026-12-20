@@ -103,13 +103,14 @@ private fun VerdictCard(
         when {
             row.verdict == AppVerdict.KNOWN_MALWARE -> {
                 Heading(stringResource(R.string.apps_verdict_known_malware))
-                // Task 23b: the sources the installed hash list names, or the sentence without them.
+                // Task 23b: the sources the installed hash list names, or the sentence without them; named only when
+                // the match was made with that very generation (review M-4).
                 val sentence =
                     knownMatchSentence(
                         LocalContext.current.resources,
                         R.string.apps_known_malware_match,
                         R.string.apps_known_malware_match_no_sources,
-                        state.matchSources,
+                        state.matchSources.forMatchAt(row.hashesListAtUnix),
                     )
                 Body(sentence, GlassLevel.Medium)
                 row.files.filter { it.known }.forEach { file ->
