@@ -10,6 +10,7 @@ import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
 import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.ListsKeys
+import io.github.egt17baa.egtkorin.lists.SignedManifest
 import io.github.egt17baa.egtkorin.lists.SnapshotState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -39,8 +40,38 @@ class EngineSmokeTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         when (val state = BundledLists(AndroidAssetSource(context.assets), KorinNative).verify()) {
-            is SnapshotState.Verified -> assertEquals(EXPECTED_LISTS, state.lists.size)
+            is SnapshotState.Verified -> assertEveryBundledListLoads(state)
             else -> fail("bundled snapshot did not verify on the device: $state")
+        }
+    }
+
+    /**
+     * No count of lists (a count ties the test to one release): the kinds of [state] are exactly the ones the
+     * bundled signed manifest names, `phishing` is among them, and the engine loads every named list as the filter
+     * would, from a copy in `cacheDir`.
+     */
+    private fun assertEveryBundledListLoads(state: SnapshotState.Verified) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val assets = AndroidAssetSource(context.assets)
+        val manifest = checkNotNull(assets.readListAsset("manifest.json", MAX_MANIFEST)) { "no bundled manifest" }
+        val sig = checkNotNull(assets.readListAsset("manifest.sig", SIGNATURE_BYTES)) { "no bundled signature" }
+        val keys = ListsKeys.PUBLIC_KEYS_HEX.toTypedArray()
+        val signed = SignedManifest.parse(KorinNative.nativeVerifyManifest(keys, sig, manifest))
+
+        val named = signed.lists.map { it.kind }.sorted()
+        assertEquals("the verified lists are exactly the manifest's", named, state.lists.map { it.kind }.sorted())
+        assertTrue("the bundled manifest names no phishing list: $named", "phishing" in named)
+
+        val dir = File(context.cacheDir, "smoke-lists").apply { deleteRecursively() }
+        try {
+            assertTrue("cannot create $dir", dir.mkdirs())
+            for (list in signed.lists) {
+                val bytes = checkNotNull(assets.readListAsset(list.file, list.size.toInt())) { "no ${list.file}" }
+                val copy = File(dir, list.file).apply { writeBytes(bytes) }
+                KorinNative.nativeValidateListFile(list.kind, copy.absolutePath)
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 
@@ -96,8 +127,5 @@ class EngineSmokeTest {
         const val MAX_MANIFEST = 1 shl 20
         const val SIGNATURE_BYTES = 64
         const val LIST_LIMIT = 64L shl 20
-
-        /** ads, trackers, phishing, malware and hashes: the five lists of the `lists-current` release. */
-        const val EXPECTED_LISTS = 5
     }
 }
