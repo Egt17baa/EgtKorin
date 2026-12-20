@@ -263,6 +263,103 @@ fn spaceless_cut_inside_authority_keeps_the_uncut_link() {
     }
 }
 
+/// Some item of `got` is a link, e-mail or domain whose host is `host`.
+fn has_host(got: &Extracted, host: &str) -> bool {
+    got.items.iter().any(|it| match it.source {
+        ItemSource::Link => parse_url(&it.text, &CheckLimits::default())
+            .ok()
+            .and_then(|u| u.host)
+            .is_some_and(|h| h.ascii == host),
+        ItemSource::Domain | ItemSource::Email => it.text == host,
+    })
+}
+
+/// Some link item of `got` has the host `host` (the userinfo signal survives).
+fn has_link_host(got: &Extracted, host: &str) -> bool {
+    got.items.iter().any(|it| {
+        it.source == ItemSource::Link
+            && parse_url(&it.text, &CheckLimits::default())
+                .ok()
+                .and_then(|u| u.host)
+                .is_some_and(|h| h.ascii == host)
+    })
+}
+
+/// R3-1 and R3-2: whatever character cuts a link inside its authority, an `@` later in the same
+/// authority (before `/`, `?`, `#`, `\` or a space) means the browser opens the host after the
+/// last `@`; it is a link item, with or without a PSL.
+#[test]
+fn any_cut_before_at_in_the_authority_keeps_the_last_host() {
+    for text in [
+        "https://paypal.com」@evil.example/",
+        "https://paypal.com，@evil.example/",
+        "https://paypal.com、@evil.example/",
+        "https://paypal.com（@evil.example/",
+        "https://paypal.com【@evil.example/",
+        "https://paypal.com\"@b」@evil.example/",
+        "https://paypal.com」\"@evil.example/",
+        "https://paypal.com：443@evil.example/",
+        "https://user:pa\"ss@evil.example/",
+        "www.paypal.com」@evil.example/",
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert!(
+                has_link_host(&got, "evil.example"),
+                "{text}: {:?}",
+                got.items
+            );
+        }
+    }
+    // A space ends the link for any browser: what follows it is not this link's authority.
+    assert!(!has_link_host(
+        &run_without_psl("https://paypal.com x@evil.example/"),
+        "evil.example"
+    ));
+}
+
+/// The invariant behind R3-1, over every character that ends a link: for each character `C`
+/// that cuts `https://paypal.com` (found by probing the extractor, so a new terminator is covered
+/// by itself), `https://paypal.com<C>@evil.example/` keeps `evil.example`, with or without a PSL.
+/// White space other than tab, line feed and carriage return (which a browser strips from a URL)
+/// ends the URL itself, so an `@` after it is not in this link's authority (`https://x.example
+/// @usuario` is a mention): there the host is a bare domain, found with a PSL, and without one the
+/// result says bare domains were not searched, so it never reads as clean.
+#[test]
+fn every_terminator_before_at_keeps_the_host() {
+    let candidates = (0u32..0x0250)
+        .chain(0x2000..0x2070)
+        .chain(0x3000..0x3040)
+        .chain(0xFE30..0xFE70)
+        .chain(0xFF00..0xFF66)
+        .filter_map(char::from_u32);
+    let mut terminators = 0;
+    for c in candidates {
+        let probe = run_without_psl(&format!("https://paypal.com{c}x"));
+        if probe.items.first() != Some(&link("https://paypal.com")) {
+            continue;
+        }
+        terminators += 1;
+        let text = format!("https://paypal.com{c}@evil.example/");
+        let spaced = c.is_whitespace() && !matches!(c, '\t' | '\n' | '\r');
+        for got in [run(&text), run_without_psl(&text)] {
+            if spaced {
+                assert!(
+                    has_host(&got, "evil.example") || !got.bare_domains_searched,
+                    "{c:?}: {:?}",
+                    got.items
+                );
+            } else {
+                assert!(
+                    has_link_host(&got, "evil.example"),
+                    "{c:?}: {:?}",
+                    got.items
+                );
+            }
+        }
+    }
+    assert!(terminators > 60, "{terminators} terminators probed");
+}
+
 /// R2-M1: Chinese and Japanese punctuation ends a link (cut or uncut reading), so the next link
 /// after it is its own item; the CJK full stops still count as dots.
 #[test]
@@ -660,6 +757,9 @@ fn text_of_64_kib_runs_under_200_ms() {
         format!("https://a{}", "\"@b".repeat(limits.text_bytes / 4 - 4)),
         "中a".repeat(limits.text_bytes / 4),
         "a@b.c。d".repeat(limits.text_bytes / 9),
+        format!("{}@x", "https:a」".repeat(limits.text_bytes / 12)),
+        "https:a」@".repeat(limits.text_bytes / 12),
+        format!("https://a{}", "」@".repeat(limits.text_bytes / 7)),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);

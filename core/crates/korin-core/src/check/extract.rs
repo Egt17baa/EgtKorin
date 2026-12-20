@@ -16,11 +16,15 @@
 //!   with no partner inside the link, until neither applies. A link with nothing after its prefix
 //!   is not an item, except a dangerous scheme whose body starts with an end character: it runs to
 //!   the next white space instead.
-//! - When an end character other than white space cuts an `http`/`www.` link inside its authority
-//!   (no `/`, `?`, `#` or `\` yet) and the next character is `@`, what follows the `@` up to the
-//!   next end character is the host a browser may open. The chain is followed while each piece is
-//!   cut the same way and followed by `@` (`"@b"@`, `"@"@`), never past the authority; the last
-//!   piece is a link item too, written with the link's scheme, with or without a PSL.
+//! - When anything other than a script written without spaces ends an `http`/`www.` link inside its
+//!   authority (no `/`, `?`, `#` or `\` yet: an end character, CJK punctuation, `]` before a link),
+//!   a browser given the whole text reads on to the end of the authority: the first `/`, `?`, `#`,
+//!   `\` or white space other than tab, line feed and carriage return (which a browser strips). If
+//!   there is an `@` in that stretch, the host after the last one (up to the next end of a link) is
+//!   a link item too, written with the link's scheme, with or without a PSL:
+//!   `https://paypal.com"@b」@evil.example/x` and `https://paypal.com：443@evil.example/` give
+//!   `https://evil.example/…`. White space ends the URL itself, so `https://x.example @usuario`
+//!   gives no such item.
 //! - When a script written without spaces cuts an `http`/`www.` link inside its authority, the uncut
 //!   reading (up to the end characters) is a link item too, up to the end of its authority and at
 //!   most one byte over [`CheckLimits::link_bytes`]: `https://paypal.com中国.evil.example/` gives
@@ -211,6 +215,12 @@ struct Ahead {
     uncut_end: Option<usize>,
     separator_from: usize,
     separator_at: Option<usize>,
+    stop_from: usize,
+    stop_at: Option<usize>,
+    /// The last `@` in `[at_from, at_end)`, if any.
+    at_from: usize,
+    at_end: Option<usize>,
+    at_found: Option<usize>,
 }
 
 impl Ahead {
@@ -226,6 +236,43 @@ impl Ahead {
                 end
             }
         }
+    }
+
+    /// The end of an authority read on past an end character: the first `/`, `?`, `#`, `\` or
+    /// white space other than tab, line feed and carriage return (which a browser strips from a
+    /// URL) at or after `at`, or the end of the text.
+    fn authority_stop(&mut self, text: &str, at: usize) -> usize {
+        match self.stop_at {
+            Some(stop) if self.stop_from <= at && at <= stop => stop,
+            _ => {
+                let stop = at
+                    + text
+                        .get(at..)
+                        .and_then(|r| {
+                            r.find(|c: char| {
+                                matches!(c, '/' | '?' | '#' | '\\')
+                                    || (c.is_whitespace() && !matches!(c, '\t' | '\n' | '\r'))
+                            })
+                        })
+                        .unwrap_or_else(|| text.len().saturating_sub(at));
+                self.stop_from = at;
+                self.stop_at = Some(stop);
+                stop
+            }
+        }
+    }
+
+    /// The last `@` in `text[at..end]`. For one `end`, asked with growing `at`, the text is read
+    /// once: the last `@` from an earlier `at` is still the last one, if it is not before `at`.
+    fn last_at(&mut self, text: &str, at: usize, end: usize) -> Option<usize> {
+        if self.at_end == Some(end) && self.at_from <= at {
+            return self.at_found.filter(|&found| found >= at);
+        }
+        let found = text.get(at..end).and_then(|r| r.rfind('@')).map(|i| at + i);
+        self.at_from = at;
+        self.at_end = Some(end);
+        self.at_found = found;
+        found
     }
 
     /// The first `/`, `?`, `#` or `\` at or after `at`, or the end of the text.
@@ -332,30 +379,20 @@ fn take_link(
         }
     }
     if uncut_len <= authority_end {
-        // `https://paypal.com"@evil.example/`, also chained (`"@b"@`, `"@"@`): a browser given the
-        // whole text opens the host after the last `@` of the authority. Each step takes at least
-        // two bytes and the chain stops at the first piece that leaves the authority.
-        let mut pos = uncut_len;
-        let mut last_piece = None;
-        while let Some(cut) = cut_at(pos)
-            && rest
-                .get(pos + cut.len_utf8()..)
-                .is_some_and(|r| r.starts_with('@'))
-        {
-            let host_start = pos + cut.len_utf8() + 1;
-            let after = rest.get(host_start..).unwrap_or_default();
+        // `https://paypal.com"@evil.example/`, `」@`, `：443@`, chained (`"@b"@`, `"@"@`): whatever
+        // ended the uncut link inside its authority, a browser given the whole text reads on to the
+        // end of the authority (`/`, `?`, `#`, `\`, or a space, which ends the URL itself) and opens
+        // the host after its last `@`. Both searches are cached, so they stay linear.
+        let uncut_end = start + uncut_len;
+        let span_end = ahead.authority_stop(text, uncut_end);
+        if let Some(at) = ahead.last_at(text, uncut_end, span_end) {
+            let host_start = at + 1;
+            let after = text.get(host_start..).unwrap_or_default();
             let piece = after.get(..link_len(after, false)).unwrap_or_default();
-            pos = host_start + piece.len();
-            last_piece = Some(piece);
-            if piece.contains(['/', '?', '#', '\\']) {
-                break;
-            }
-        }
-        if let Some(piece) = last_piece {
             if let Some(body) = trim_link(piece, 0) {
                 out.push(Cow::Owned(format!("{scheme}{body}")), ItemSource::Link);
             }
-            end = start + pos;
+            end = host_start + piece.len();
         }
     }
     (end, text.get(..end).and_then(|t| t.chars().next_back()))
