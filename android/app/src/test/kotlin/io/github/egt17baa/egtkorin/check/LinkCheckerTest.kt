@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,7 @@ import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -440,6 +442,39 @@ class LinkCheckerTest {
         // Without that record, the same lists are a missing malware list.
         val unknown = outcome(runBlocking { checker(active = { lists(withoutMalware) }).checkText("x.test") })
         assertTrue("list_missing:malware" in unknown.issues)
+    }
+
+    // --- review M-b: the lists, the database and the assets are read on the I/O dispatcher ---------------------
+
+    @Test
+    fun lists_allowlist_and_assets_are_read_on_the_io_dispatcher() {
+        val pool = Executors.newSingleThreadExecutor { Thread(it, "test-io") }
+        val threads = Collections.synchronizedList(mutableListOf<String>())
+        fun here() = threads.add(Thread.currentThread().name)
+        val assets =
+            object : CheckerAssets {
+                override fun neverBlock(): String? = "dns.quad9.net\n".also { here() }
+
+                override fun brands(): String? = """{"brands":[]}""".also { here() }
+
+                override fun params(): String? = "utm_*\n".also { here() }
+            }
+        try {
+            val checker =
+                LinkChecker(
+                    native = FakeCheckNative(),
+                    lists = { lists().also { here() } },
+                    allowed = { emptyList<UserException>().also { here() } },
+                    assets = assets,
+                    clock = { nowMs },
+                    io = pool.asCoroutineDispatcher(),
+                )
+            assertTrue(runBlocking { checker.checkText("x.test") } is CheckResult.Done)
+            assertEquals(5, threads.size)
+            assertTrue(threads.toString(), threads.all { it.startsWith("test-io") })
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     // --- review I-2: the result says which generation it was checked with -----------------------------------------

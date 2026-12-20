@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.InputStream
@@ -93,14 +94,14 @@ class ApkCheckerAssets(
  * The link checker (Plan 5c Task 20; spec §5, §7). Each check opens a native checker context with the lists, the
  * user's exceptions and the assets **of that moment**, checks, and closes it in `finally`: nothing is kept between
  * checks, and nothing of the text is stored or logged. It does not look at the filter's settings: it works with the
- * filter off or a category switched off (§11 bis.3). Checks run one at a time on [dispatcher]; the caller waits at
- * most [waitMs] ([CHECK_WAIT_MS]) and then gets [Refusal.TIMED_OUT], while the check left behind still closes its
- * context when the engine returns.
+ * filter off or a category switched off (§11 bis.3). Checks run one at a time on [dispatcher] (the lists, the
+ * exceptions and the assets are read on [io]); the caller waits at most [waitMs] ([CHECK_WAIT_MS]) and then gets
+ * [Refusal.TIMED_OUT], while the check left behind still closes its context when the engine returns.
  */
 @Suppress("LongParameterList") // Each is one source of the check's moment, or a wait the tests shorten.
 class LinkChecker(
     private val native: KorinNativeApi,
-    /** The installed generation now (`ListsStore.active()`), or null. Read on [dispatcher] at every check. */
+    /** The installed generation now (`ListsStore.active()`), or null. Read on [io] at every check. */
     private val lists: () -> ActiveLists?,
     /** The user's exceptions now. */
     private val allowed: suspend () -> List<UserException>,
@@ -109,6 +110,8 @@ class LinkChecker(
     private val clock: () -> Long,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val waitMs: Long = CHECK_WAIT_MS,
+    /** Where [lists], [allowed] and [assets] are read: they touch files and the database (review M-b). */
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** Outlives a caller that gave up, so the context it opened is always closed. */
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -156,10 +159,13 @@ class LinkChecker(
         }
 
     private suspend fun runOnce(run: (Long) -> String): CheckResult.Done {
-        val active = lists()
-        val neverBlock = assets.neverBlock()?.let(EngineConfig::parseNeverBlock).orEmpty()
-        val users = CheckConfig.userAllow(allowed(), neverBlock)
-        val config = CheckConfig.of(active, users, neverBlock, assets.brands(), assets.params())
+        val (active, config) =
+            withContext(io) {
+                val active = lists()
+                val neverBlock = assets.neverBlock()?.let(EngineConfig::parseNeverBlock).orEmpty()
+                val users = CheckConfig.userAllow(allowed(), neverBlock)
+                active to CheckConfig.of(active, users, neverBlock, assets.brands(), assets.params())
+            }
         val handle = native.nativeCheckOpen(config.json)
         val report =
             try {
