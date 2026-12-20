@@ -876,7 +876,8 @@ def download_release(repo, directory):
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "egtkorin-fp-triage"}),
                                         timeout=30) as r:
                 data = r.read(cap + 1)
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as e:
+            _close(e)
             return
         if len(data) <= cap:
             (Path(directory) / name).write_bytes(data)
@@ -900,6 +901,13 @@ def _is_report(issue):
 def _record_name(api, number):
     records = _own_records(api.comments(number))
     return records[0]["name"] if records else None
+
+
+def _close(error):
+    """An error is a response too: an HTTPError left open makes Python warn on stderr (ResourceWarning, with the
+    status in the text). Every branch that may catch one closes it first."""
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
 
 
 def _warn(what, error):
@@ -933,6 +941,7 @@ def answer(api, report, release, vias, now):
                 try:  # unread, it is just not seen as a duplicate (two replies with the same facts)
                     others[i["number"]]["name"] = _record_name(api, i["number"])
                 except Exception as e:  # noqa: BLE001
+                    _close(e)
                     _warn("record of #%d not read" % i["number"], e)
     api.apply(triage(report, release, vias, list(others.values()), now))
 
@@ -954,6 +963,7 @@ def _post(api, number, text, what):
     try:
         api.call("POST", "/issues/%d/comments" % number, {"body": text})
     except Exception as e:  # noqa: BLE001
+        _close(e)
         _warn("%s not posted on #%d" % (what, number), e)
 
 
@@ -989,10 +999,12 @@ def _relation(api, release, now, record):
         try:  # amendment 73: a comment on a closed, locked report is not yet seen to work
             api.call("POST", "/issues/%d/comments" % action.number, {"body": action.comment})
         except Exception as e:  # noqa: BLE001 — logged, and the label still goes
+            _close(e)
             _warn("no T7 on #%d" % action.number, e)
         try:
             api.call("DELETE", "/issues/%d/labels/%s" % (action.number, LABEL_STILL))
         except Exception as e:  # noqa: BLE001
+            _close(e)
             _warn("label not removed from #%d" % action.number, e)
     tracking = _tracking_issue(api, create=True)
     _post(api, tracking, relation.text, "relation")
@@ -1019,12 +1031,14 @@ def on_schedule(api, release, vias, now):
     try:
         issues = [i for i in api.pages("/issues?state=open", 5) if _is_report(i)]
     except Exception as e:  # noqa: BLE001
+        _close(e)
         _warn("open reports not listed", e)
         issues = []
     for i in issues:
         try:
             _look(api, i, release, vias, now)
         except Exception as e:  # noqa: BLE001
+            _close(e)
             _warn("look at #%s failed" % i.get("number"), e)
     try:
         record = REVIEW_FILE.read_text(encoding="utf-8")
@@ -1034,10 +1048,12 @@ def on_schedule(api, release, vias, now):
         try:
             _relation(api, release, now, record)
         except Exception as e:  # noqa: BLE001
+            _close(e)
             _warn("monthly relation failed", e)
     try:
         _relisted(api, release, now, record)
     except Exception as e:  # noqa: BLE001
+        _close(e)
         _warn("relisted watchdog failed", e)
 
 

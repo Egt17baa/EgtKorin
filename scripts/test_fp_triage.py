@@ -13,6 +13,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -108,6 +109,13 @@ class FakeApi(fp.Api):
         self.fail = list(fail)
         self.refuse_locked = refuse_locked  # amendment 73's default: no comment on a locked issue
         self.log = []
+        self.errors = []  # each HTTPError raised, held so only an explicit close counts
+
+    def refuse(self, path, reason):
+        """A 403 with a body, as GitHub sends it: a response the caller must close."""
+        e = urllib.error.HTTPError(path, 403, reason, {}, io.BytesIO(b'{"message": "%s"}' % reason.encode()))
+        self.errors.append(e)
+        return e
 
     def issue(self, number, text, author="alguien", created=NOW - datetime.timedelta(hours=2), state="open",
               labels=(), title="x"):
@@ -128,7 +136,7 @@ class FakeApi(fp.Api):
         self.log.append((method, path, payload))
         for m, prefix in self.fail:
             if method == m and path.startswith(prefix):
-                raise urllib.error.HTTPError(path, 403, "refused", {}, None)
+                raise self.refuse(path, "refused")
         url = urllib.parse.urlsplit(path)
         q = dict(urllib.parse.parse_qsl(url.query))
         parts = [p for p in url.path.split("/") if p]
@@ -155,7 +163,7 @@ class FakeApi(fp.Api):
             return [] if q.get("page", "1") != "1" else list(self.notes[n])
         if rest == ["comments"] and method == "POST":
             if self.refuse_locked and self.issues[n]["locked"]:
-                raise urllib.error.HTTPError(path, 403, "locked", {}, None)
+                raise self.refuse(path, "locked")
             self.note(n, payload["body"], created=NOW)
             return {}
         if rest == [] and method == "PATCH":
@@ -999,6 +1007,52 @@ class Tracking(unittest.TestCase):
         self.assertEqual(len(posts), 3)  # the relation, R5 and R10, each tried
         self.assertEqual(log.count("::warning::"), 3)
         self.assertEqual(api.issues[3]["labels"], [{"name": fp.LABEL_STILL}])
+
+
+class ErrorsAreClosed(unittest.TestCase):
+    """An HTTPError is a response too: every branch that catches one closes it, or Python 3.14 warns on stderr
+    (ResourceWarning, with the status in the text). The fake API holds each error, so the collector cannot close
+    it first and only an explicit close counts."""
+
+    def assert_closed(self, errors):
+        self.assertTrue(errors)
+        for e in errors:
+            self.assertTrue(e.fp.closed, e)
+
+    def test_errors_caught_by_the_daily_run_are_closed(self):
+        tracking = fp.fill(fp.text("tracking_title", "es"), {}) + " / " + fp.fill(fp.text("tracking_title", "en"), {})
+        gone = FakeApi(refuse_locked=True, fail=[("DELETE", "/issues/3/")])
+        gone.issue(3, body("ido.test"), state="closed", labels=[fp.LABEL_STILL])
+        gone.note(3, fp.marker({"name": "ido.test", "state": "listed"}))
+        gone.issues[3]["locked"] = True
+        scenarios = [
+            (FakeApi(fail=[("GET", "/issues/5/comments")]).issue(5, body("otro.test")), NOW, "missing"),  # the look
+            (FakeApi(fail=[("GET", "/issues?state=open")]), DAY1, "missing"),  # listing, relation, relisted
+            (FakeApi(fail=[("GET", "/issues?state=closed")]), DAY1, "missing"),  # relation
+            (gone, DAY1, None),  # T7 and label of a report whose name is no longer listed
+            (FakeApi(fail=[("POST", "/issues/40/comments")]).issue(40, "x", author=fp.BOT, title=tracking),
+             DAY1, "missing"),  # posts on the tracking issue
+        ]
+        for api, now, counts in scenarios:
+            run_schedule(api, release(counts=counts), now)
+            self.assert_closed(api.errors)
+
+    def test_error_reading_another_record_at_opening_is_closed(self):
+        api = FakeApi(fail=[("GET", "/issues/5/comments")]).issue(5, body("otro.test")).issue(7, body("listado.test"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            fp.on_opened(api, event(body("listado.test")), release(), VIAS, NOW)
+        self.assert_closed(api.errors)
+
+    def test_error_downloading_the_release_is_closed(self):
+        errors = []
+
+        def refuse(req, timeout):
+            errors.append(urllib.error.HTTPError(req.full_url, 404, "nf", {}, io.BytesIO(b"Not Found")))
+            raise errors[-1]
+
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch("urllib.request.urlopen", refuse):
+            fp.download_release("o/r", d)
+        self.assert_closed(errors)
 
 
 class Workflow(unittest.TestCase):
