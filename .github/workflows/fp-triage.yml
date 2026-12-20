@@ -11,6 +11,8 @@
 # Triggers: a new issue, and once a day after lists.yml (04:41 UTC) for the looks of the open reports, the
 # monthly relation (day 1) and the watchdogs. Issue workflows run only from main: first real run after the V1
 # merge (FP-6 Step 5).
+# No concurrency group: a group keeps one pending run and cancels the others, so reports would go unanswered. The
+# worst case without it is two reports of one domain answered both with the same facts, which is harmless.
 name: fp-triage
 on:
   issues:

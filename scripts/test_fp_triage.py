@@ -232,6 +232,56 @@ class Parse(unittest.TestCase):
             self.assertIsNone(fp.normalise(bad), bad)
 
 
+class Minor(unittest.TestCase):
+    """Review FP-5ab, minor findings."""
+
+    def test_marker_survives_angle_brackets_in_a_source(self):
+        rel = release(sources={"phishing": [("Fuente <x> -->", "https://hole.cert.pl/x")]})
+        a = fp.triage(report(), rel, {}, [], NOW)
+        first = a.comment.splitlines()[0]
+        self.assertNotIn("<x>", first)
+        self.assertEqual(first.count("-->"), 1)
+        self.assertEqual(state_of(a)["pairs"][0][2], [["Fuente <x> -->", "https://hole.cert.pl/"]])
+
+    def test_exact_parent_entry_gets_the_parents_facts(self):
+        rel = release(lists={"phishing": [("exacto.test", False)]})
+        a = fp.triage(report("x.exacto.test"), rel, VIAS, [], NOW)
+        self.assertEqual(a.text_id, "listed_facts")
+        self.assertIn("`exacto.test` figura en la lista de phishing", a.comment)
+
+    def test_idna_deviation_characters_are_malformed(self):
+        for name in ("faß.de", "ας.gr", "a\u200db.com", "a\u200cb.com"):
+            self.assertIsNone(fp.normalise(name), name)
+
+    def test_manifest_from_the_far_future_is_unreadable(self):
+        rel = fp.read_release(release_dir(generated="2026-12-23T07:00:00Z"), now=NOW)
+        self.assertIsInstance(rel, fp.Unreadable)
+        self.assertIsInstance(fp.read_release(release_dir(generated="2026-12-21T07:00:00Z"), now=NOW), fp.Release)
+
+    def test_a_publication_older_than_the_record_never_gives_left_lists(self):
+        a = fp.triage(report(), release(), VIAS, [], NOW)
+        older = release(lists={"phishing": [("otro.test", False)]}, generated="2026-12-10T04:41:00Z")
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, older, VIAS, NOW + datetime.timedelta(days=3)))
+
+    def test_lists_are_parsed_once_when_read(self):
+        rel = release()
+        calls = []
+        real = fp._kfl
+        fp._kfl = lambda data: calls.append(1) or real(data)
+        try:
+            for _ in range(5):
+                fp.lookup(rel, "x.padre.test", VIAS)
+        finally:
+            fp._kfl = real
+        self.assertEqual(calls, [])
+
+    def test_workflow_says_why_there_is_no_concurrency(self):
+        t = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("concurrency:", t)
+        self.assertIn("No concurrency group", t)
+
+
 class Triage(unittest.TestCase):
     def test_add_request_is_closed_with_fixed_text(self):
         a = fp.triage(report(ask="add"), release(), VIAS, [], NOW)

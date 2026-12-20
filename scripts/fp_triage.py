@@ -57,9 +57,13 @@ CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply fr
 MAX_PER_ACCOUNT_24H = 3
 MAX_OPEN = 20
 LOOK_DAYS = 14
+MAX_FUTURE = datetime.timedelta(hours=48)
 RECOVER_AFTER = datetime.timedelta(hours=1)  # a report with no reply of the workflow's after this: answered late
 REVIEW_DAYS = 45
 RELISTED_DAYS = 7
+# Python's idna codec is IDNA 2003 (transitional: «faß.de» → «fass.de»); korin-core's UTS-46 is not. A name with
+# one of these characters would be checked as another name than the engine sees: malformed (T1).
+IDNA_DEVIATIONS = ("\u00df", "\u1e9e", "\u03c2", "\u200c", "\u200d")
 MAX_BODY = 8192  # bytes: the form's own text is far below; anything longer is not the form (§65.4)
 MAX_SMALL = 1 << 20  # manifest.json and source-counts.json
 MAX_LIST = 64 << 20
@@ -138,7 +142,7 @@ class Unreadable:
 @dataclasses.dataclass(frozen=True)
 class Release:
     date: str  # YYYY-MM-DD of the manifest's generated_at
-    lists: dict  # kind -> (KFL2 bytes, ((source name, source url), ...))
+    lists: dict  # kind -> ((key, max_labels, sorted values) of its KFL2, ((source name, source url), ...))
     counts: object  # {"retirada_relisted", "retirada_lines", "retirada_relisted_since"} or None (unreadable)
     withheld: tuple = ()  # kinds this publication does not bring (amendment 67): a fault, not a scope
 
@@ -246,7 +250,11 @@ def kfl_contains(kfl, name):
 def kfl_parent_any(kfl, name):
     """The most specific proper parent (2 to max_labels labels) that is an entry of either kind
     (DomainSet::matches_proper_parent), or None."""
-    key, max_labels, values = _kfl(kfl)
+    return _parent_in(_kfl(kfl), name)
+
+
+def _parent_in(parsed, name):
+    key, max_labels, values = parsed
     for p, n in _parents(name):
         if n <= max_labels:
             h = siphash24(key, p.encode()) & ~1 & MASK
@@ -264,11 +272,16 @@ def kfl_exact_entry(kfl, name):
 def kfl_listed_name(kfl, name):
     """The entry the list holds for `name`: itself if it is an entry, else its most specific listed parent (T5's «ni
     tampoco sus dominios superiores»: a parent listed even as an exact entry is answered with T6), else None."""
-    key, _, values = _kfl(kfl)
+    return _listed_in(_kfl(kfl), name)
+
+
+def _listed_in(parsed, name):
+    """kfl_listed_name on a list already parsed (read_release parses each list once)."""
+    key, _, values = parsed
     h = siphash24(key, name.encode())
     if _has(values, h | 1) or _has(values, h & ~1 & MASK):
         return name
-    return kfl_parent_any(kfl, name)
+    return _parent_in(parsed, name)
 
 
 # --- The report ------------------------------------------------------------------------------------------------------
@@ -277,6 +290,8 @@ def normalise(name):
     """The name as an A-label: IDNA (homoglyphs become their punycode form), lowercase, one trailing dot dropped;
     KFL2's rules on labels and length; at least two labels, the last not all digits. None ⇒ malformed (T1)."""
     if not isinstance(name, str) or not name or len(name) > 300:
+        return None
+    if any(c in name for c in IDNA_DEVIATIONS):
         return None
     if name.endswith("."):
         name = name[:-1]
@@ -368,10 +383,12 @@ def _read_counts(path):
     return {"retirada_relisted": relisted, "retirada_lines": lines, "retirada_relisted_since": since}
 
 
-def read_release(release_dir):
+def read_release(release_dir, now=None):
     """The current publication from a directory with its assets, or Unreadable (decision (j); C6): manifest.json
     strict, every domain list present with the manifest's size and SHA-256 and a valid KFL2. A manifest with
-    `withheld` is read (amendment 67). source-counts.json is read apart: unreadable counts leave `counts` None."""
+    `withheld` is read (amendment 67). With `now`, a manifest more than 48 hours in the future is unreadable
+    (CRY-004's guard of scripts/fetch_snapshot.py). source-counts.json is read apart: unreadable counts leave
+    `counts` None."""
     d = Path(release_dir)
     try:
         raw = (d / "manifest.json").read_bytes()
@@ -386,9 +403,11 @@ def read_release(release_dir):
     if manifest["format"] != 1 or not isinstance(at, str) or not isinstance(manifest["lists"], list):
         return Unreadable("manifest format")
     try:
-        _time(at)
+        generated = _time(at)
     except ValueError:
         return Unreadable("generated_at")
+    if now is not None and generated > now + MAX_FUTURE:
+        return Unreadable("generated_at in the future")
     withheld = manifest.get("withheld", [])
     if not isinstance(withheld, list) or not all(isinstance(k, str) for k in withheld):
         return Unreadable("withheld")
@@ -419,10 +438,10 @@ def read_release(release_dir):
         if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
             return Unreadable("list does not match the manifest")
         try:
-            _kfl(data)
+            parsed = _kfl(data)
         except ValueError:
             return Unreadable("list is not KFL2")
-        lists[kind] = (data, tuple(named))
+        lists[kind] = (parsed, tuple(named))
     return Release(date=at[:10], lists=lists, counts=_read_counts(d / "source-counts.json"),
                    withheld=tuple(withheld))
 
@@ -454,7 +473,7 @@ def lookup(release, name, vias):
         if kind not in release.lists:
             continue
         data, sources = release.lists[kind]
-        listed = kfl_listed_name(data, name)
+        listed = _listed_in(data, name)
         if listed:
             if not sources or (len(sources) > 1 and kind in DANGER_KINDS):
                 return UNKNOWN
@@ -463,7 +482,7 @@ def lookup(release, name, vias):
             else:
                 named = [None if u == OWN_URL % kind else [s, vias.get(s) or via_for(u)] for s, u in sources]
             found.append((kind, listed, named))
-    if not found and (release.withheld or any(kfl_listed_name(release.lists[k][0], name)
+    if not found and (release.withheld or any(_listed_in(release.lists[k][0], name)
                                               for k in CAUTION_KINDS if k in release.lists)):
         return UNKNOWN
     return found
@@ -510,8 +529,10 @@ def fill(template, values):
 
 
 def marker(state):
-    """The hidden first line of the workflow's comments: its own record of the report (no hyphen, so no `-->`)."""
-    return "<!-- egtkorin-fp %s -->" % json.dumps(state, sort_keys=True, ensure_ascii=True).replace("-", "\\u002d")
+    """The hidden first line of the workflow's comments: its own record of the report (no hyphen, so no `-->`; no
+    `<` or `>`, so MARK always reads it back)."""
+    raw = json.dumps(state, sort_keys=True, ensure_ascii=True)
+    return "<!-- egtkorin-fp %s -->" % raw.replace("-", "\\u002d").replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def read_marker(comment):
@@ -616,7 +637,9 @@ def daily_look(issue, comments, release, vias, now):
         return None
     expired = now - issue["created_at"] >= datetime.timedelta(days=LOOK_DAYS)
     done = {"name": name, "state": "closed"}
-    pairs = UNKNOWN if isinstance(release, Unreadable) else lookup(release, name, vias)
+    # A publication older than the one the record was made with (a release put back by hand) says nothing new.
+    older = not isinstance(release, Unreadable) and release.date < last.get("date", "")
+    pairs = UNKNOWN if isinstance(release, Unreadable) or older else lookup(release, name, vias)
     if pairs is UNKNOWN:
         if not expired:
             return None
@@ -946,7 +969,7 @@ def main():
     vias = vias_from_sources(strict_json.loads(SOURCES_FILE.read_bytes()))
     with tempfile.TemporaryDirectory() as d:
         download_release(env["GITHUB_REPOSITORY"], d)
-        release = read_release(d)
+        release = read_release(d, now)
     if isinstance(release, Unreadable):
         print("fp-triage: the publication cannot be read (%s)" % release.reason)
     if env.get("GITHUB_EVENT_NAME") == "issues":
