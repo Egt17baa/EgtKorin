@@ -17,3 +17,4 @@ gist.githubusercontent.com
 paypal.me
 t.me
 telegram.me
+telegram.dog

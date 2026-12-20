@@ -1322,7 +1322,8 @@ HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuari
 HOMONYMS_SENTENCE = "de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios"
 # §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
 # are also exact user-content hosts.
-OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True)}
+OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True),
+                          "telegram.dog": ("telegram", True)}
 REASON_WORDS = ("hackead", "fuga", "filtraci", "suplantad", "brecha")
 SERVICE_LABELS = ("booking", "outlook", "mail", "drive", "pay", "login", "account", "cloud", "office", "store", "shop",
                   "maps")

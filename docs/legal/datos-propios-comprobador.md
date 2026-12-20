@@ -64,9 +64,8 @@
    entidades (`empresa` u `organismo`, tabla «Entidades»), nunca personas físicas. Solo sus nombres y sus dominios
    oficiales, en texto; ningún logotipo, emblema, escudo, color ni icono, ni aquí ni en la app, que nunca habla en
    nombre de una entidad. Cuando un titular publica su propia lista de webs, sus dominios entran con esa página como
-   fuente: para Google, los de su lista de dominios de búsqueda de los países de la Unión Europea y del Espacio
-   Económico Europeo, Suiza, el Reino Unido, Andorra, Gibraltar, Marruecos y los de habla hispana (el lector admite
-   64 dominios por marca). Un servicio que forma parte de una administración figura con el dominio registrable de
+   fuente: para Google, todos los de su lista de dominios de búsqueda (`www.google.com/supported_domains`; el
+   lector admite 256 dominios por marca, director §128.2). Un servicio que forma parte de una administración figura con el dominio registrable de
    esa administración (`gencat.cat`, `comunidad.madrid`), salvo que ese dominio aloje páginas de terceros.
 9. **Petición de una entidad para salir de la lista:** por la vía formal del punto 7; se estudia, sin retirada
    previa, porque esta lista no es una lista de peligro: protege a la entidad y a quien recibe sus mensajes.
@@ -300,6 +299,291 @@
 | `scsalud` | `scsalud.es` | <https://www.scsalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Salud Cantabria», logotipo con el texto «Servicio Cántabro de Salud» |
 | `rioja-salud` | `riojasalud.es` | <https://www.riojasalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Portada riojasalud.es - Rioja Salud» |
 | `salud-aragon` | `saludinforma.es` | <https://www.saludinforma.es/> | 2026-12-20 | redirige a /portalsi/web/salud/inicio, título «SaludInforma - Inicio», pie «© Gobierno de Aragón. Departamento de Sanidad. 2026» |
+| `abanca` | `abanca.pt` | <https://www.abanca.com/es/> | 2026-12-20 | la página del titular en www.abanca.com contiene la dirección https://www.abanca.pt/ |
+| `airbnb` | `airbnb.ae` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.ae/ |
+| `airbnb` | `airbnb.at` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.at/ |
+| `airbnb` | `airbnb.be` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://fr.airbnb.be/ |
+| `airbnb` | `airbnb.ca` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://fr.airbnb.ca/ |
+| `airbnb` | `airbnb.cat` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.cat/ |
+| `airbnb` | `airbnb.ch` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://fr.airbnb.ch/ |
+| `airbnb` | `airbnb.cl` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.cl/ |
+| `airbnb` | `airbnb.co.cr` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.cr/ |
+| `airbnb` | `airbnb.co.id` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.id/ |
+| `airbnb` | `airbnb.co.in` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://hi.airbnb.co.in/ |
+| `airbnb` | `airbnb.co.kr` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.kr/ |
+| `airbnb` | `airbnb.co.nz` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.nz/ |
+| `airbnb` | `airbnb.co.uk` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.uk/ |
+| `airbnb` | `airbnb.co.ve` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.ve/ |
+| `airbnb` | `airbnb.co.za` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.co.za/ |
+| `airbnb` | `airbnb.com.ar` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.ar/ |
+| `airbnb` | `airbnb.com.au` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.au/ |
+| `airbnb` | `airbnb.com.bo` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.bo/ |
+| `airbnb` | `airbnb.com.br` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.br/ |
+| `airbnb` | `airbnb.com.co` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.co/ |
+| `airbnb` | `airbnb.com.ec` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.ec/ |
+| `airbnb` | `airbnb.com.gt` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.gt/ |
+| `airbnb` | `airbnb.com.hk` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.hk/ |
+| `airbnb` | `airbnb.com.hn` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.hn/ |
+| `airbnb` | `airbnb.com.mt` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://mt.airbnb.com.mt/ |
+| `airbnb` | `airbnb.com.my` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.my/ |
+| `airbnb` | `airbnb.com.pa` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.pa/ |
+| `airbnb` | `airbnb.com.pe` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.pe/ |
+| `airbnb` | `airbnb.com.py` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.py/ |
+| `airbnb` | `airbnb.com.ro` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.ro/ |
+| `airbnb` | `airbnb.com.sg` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.sg/ |
+| `airbnb` | `airbnb.com.sv` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.sv/ |
+| `airbnb` | `airbnb.com.tr` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.tr/ |
+| `airbnb` | `airbnb.com.tw` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.tw/ |
+| `airbnb` | `airbnb.com.ua` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.ua/ |
+| `airbnb` | `airbnb.com.vn` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.com.vn/ |
+| `airbnb` | `airbnb.cz` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.cz/ |
+| `airbnb` | `airbnb.de` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.de/ |
+| `airbnb` | `airbnb.dk` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.dk/ |
+| `airbnb` | `airbnb.fi` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.fi/ |
+| `airbnb` | `airbnb.fr` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.fr/ |
+| `airbnb` | `airbnb.gr` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.gr/ |
+| `airbnb` | `airbnb.gy` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.gy/ |
+| `airbnb` | `airbnb.hu` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.hu/ |
+| `airbnb` | `airbnb.ie` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://ga.airbnb.ie/ |
+| `airbnb` | `airbnb.it` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.it/ |
+| `airbnb` | `airbnb.jp` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.jp/ |
+| `airbnb` | `airbnb.mx` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.mx/ |
+| `airbnb` | `airbnb.nl` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.nl/ |
+| `airbnb` | `airbnb.no` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.no/ |
+| `airbnb` | `airbnb.pl` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.pl/ |
+| `airbnb` | `airbnb.pt` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.pt/ |
+| `airbnb` | `airbnb.rs` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.rs/ |
+| `airbnb` | `airbnb.ru` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.ru/ |
+| `airbnb` | `airbnb.se` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.se/ |
+| `airbnb` | `airbnb.si` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.si/ |
+| `amazon` | `amazon.ae` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ae/ |
+| `amazon` | `amazon.ca` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ca/ |
+| `amazon` | `amazon.co.jp` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.co.jp/ |
+| `amazon` | `amazon.co.za` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://sellercentral.amazon.co.za/ |
+| `amazon` | `amazon.com.au` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.com.au/ |
+| `amazon` | `amazon.com.br` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.com.br/ |
+| `amazon` | `amazon.com.mx` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.com.mx/ |
+| `amazon` | `amazon.com.tr` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.com.tr/ |
+| `amazon` | `amazon.eg` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.eg/ |
+| `amazon` | `amazon.ie` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://sellercentral.amazon.ie/ |
+| `amazon` | `amazon.in` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.in/ |
+| `amazon` | `amazon.nl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.nl/ |
+| `amazon` | `amazon.pl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://sell.amazon.pl/ |
+| `amazon` | `amazon.sa` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.sa/ |
+| `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/ |
+| `amazon` | `media-amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com carga recursos de m.media-amazon.com |
+| `amazon` | `amazon.com.be` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com enlaza a sell.amazon.com.be |
+| `apple` | `apple.com.cn` | <https://www.apple.com/> | 2026-12-20 | la página del titular en www.apple.com contiene la dirección https://www.apple.com.cn/ |
+| `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-20 | la página del titular en apple.com enlaza a apple.news |
+| `bbva` | `bbva.wd3.myworkdayjobs.com` | <https://www.bbva.com/es/empleo/> | 2026-12-20 | la página de empleo del titular en bbva.com enlaza a bbva.wd3.myworkdayjobs.com |
+| `correos-express` | `correosexpress.pt` | <https://www.correosexpress.es/> | 2026-12-20 | la página del titular en www.correosexpress.es contiene la dirección https://www.correosexpress.pt/ |
+| `deutsche-bank` | `deutschebank-dbdirect.com` | <https://www.deutsche-bank.es/> | 2026-12-20 | la página de inicio del titular enlaza a www.deutschebank-dbdirect.com |
+| `digi` | `digimobil.it` | <https://www.digimobil.es/> | 2026-12-20 | la página del titular en www.digimobil.es contiene la dirección https://www.digimobil.it/ |
+| `fedex` | `fedex.paradox.ai` | <https://careers.fedex.com/> | 2026-12-20 | la web de empleo del titular en careers.fedex.com enlaza a fedex.paradox.ai |
+| `gls` | `gls.dk` | <https://gls-group.com/DK/en/home/> | 2026-12-20 | la página del titular en gls-group.com contiene la dirección https://afhent.gls.dk/ |
+| `gls` | `gls-pakete.de` | <https://gls-group.com/> | 2026-12-20 | la página de inicio del titular en gls-group.com enlaza a www.gls-pakete.de |
+| `google` | `google.org` | <https://about.google/> | 2026-12-20 | la página del titular en about.google contiene la dirección https://www.google.org/ (a esa página enlaza la página de inicio en www.google.com) |
+| `google` | `google.ae` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ae» |
+| `google` | `google.com.af` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.af» |
+| `google` | `google.com.ag` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ag» |
+| `google` | `google.al` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.al» |
+| `google` | `google.am` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.am» |
+| `google` | `google.co.ao` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ao» |
+| `google` | `google.as` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.as» |
+| `google` | `google.com.au` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.au» |
+| `google` | `google.az` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.az» |
+| `google` | `google.ba` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ba» |
+| `google` | `google.com.bd` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.bd» |
+| `google` | `google.bf` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bf» |
+| `google` | `google.com.bh` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.bh» |
+| `google` | `google.bi` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bi» |
+| `google` | `google.bj` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bj» |
+| `google` | `google.com.bn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.bn» |
+| `google` | `google.com.br` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.br» |
+| `google` | `google.bs` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bs» |
+| `google` | `google.bt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bt» |
+| `google` | `google.co.bw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.bw» |
+| `google` | `google.by` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.by» |
+| `google` | `google.com.bz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.bz» |
+| `google` | `google.ca` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ca» |
+| `google` | `google.cd` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cd» |
+| `google` | `google.cf` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cf» |
+| `google` | `google.cg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cg» |
+| `google` | `google.ci` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ci» |
+| `google` | `google.co.ck` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ck» |
+| `google` | `google.cm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cm» |
+| `google` | `google.cn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cn» |
+| `google` | `google.cv` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cv» |
+| `google` | `google.dj` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.dj» |
+| `google` | `google.dm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.dm» |
+| `google` | `google.dz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.dz» |
+| `google` | `google.com.eg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.eg» |
+| `google` | `google.com.et` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.et» |
+| `google` | `google.com.fj` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.fj» |
+| `google` | `google.fm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.fm» |
+| `google` | `google.ga` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ga» |
+| `google` | `google.ge` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ge» |
+| `google` | `google.gg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.gg» |
+| `google` | `google.com.gh` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.gh» |
+| `google` | `google.gl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.gl» |
+| `google` | `google.gm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.gm» |
+| `google` | `google.gy` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.gy» |
+| `google` | `google.com.hk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.hk» |
+| `google` | `google.ht` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ht» |
+| `google` | `google.co.id` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.id» |
+| `google` | `google.co.il` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.il» |
+| `google` | `google.im` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.im» |
+| `google` | `google.co.in` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.in» |
+| `google` | `google.iq` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.iq» |
+| `google` | `google.je` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.je» |
+| `google` | `google.com.jm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.jm» |
+| `google` | `google.jo` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.jo» |
+| `google` | `google.co.jp` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.jp» |
+| `google` | `google.co.ke` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ke» |
+| `google` | `google.com.kh` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.kh» |
+| `google` | `google.ki` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ki» |
+| `google` | `google.kg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.kg» |
+| `google` | `google.co.kr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.kr» |
+| `google` | `google.com.kw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.kw» |
+| `google` | `google.kz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.kz» |
+| `google` | `google.la` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.la» |
+| `google` | `google.com.lb` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.lb» |
+| `google` | `google.lk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.lk» |
+| `google` | `google.co.ls` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ls» |
+| `google` | `google.com.ly` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ly» |
+| `google` | `google.md` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.md» |
+| `google` | `google.me` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.me» |
+| `google` | `google.mg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mg» |
+| `google` | `google.mk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mk» |
+| `google` | `google.ml` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ml» |
+| `google` | `google.com.mm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.mm» |
+| `google` | `google.mn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mn» |
+| `google` | `google.mu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mu» |
+| `google` | `google.mv` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mv» |
+| `google` | `google.mw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.mw» |
+| `google` | `google.com.my` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.my» |
+| `google` | `google.co.mz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.mz» |
+| `google` | `google.com.na` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.na» |
+| `google` | `google.com.ng` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ng» |
+| `google` | `google.ne` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ne» |
+| `google` | `google.com.np` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.np» |
+| `google` | `google.nr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.nr» |
+| `google` | `google.nu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.nu» |
+| `google` | `google.co.nz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.nz» |
+| `google` | `google.com.om` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.om» |
+| `google` | `google.com.pg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.pg» |
+| `google` | `google.com.ph` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ph» |
+| `google` | `google.com.pk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.pk» |
+| `google` | `google.pn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.pn» |
+| `google` | `google.ps` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ps» |
+| `google` | `google.com.qa` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.qa» |
+| `google` | `google.ru` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ru» |
+| `google` | `google.rw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.rw» |
+| `google` | `google.com.sa` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.sa» |
+| `google` | `google.com.sb` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.sb» |
+| `google` | `google.sc` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sc» |
+| `google` | `google.com.sg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.sg» |
+| `google` | `google.sh` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sh» |
+| `google` | `google.com.sl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.sl» |
+| `google` | `google.sn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sn» |
+| `google` | `google.so` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.so» |
+| `google` | `google.sm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sm» |
+| `google` | `google.sr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sr» |
+| `google` | `google.st` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.st» |
+| `google` | `google.td` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.td» |
+| `google` | `google.tg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.tg» |
+| `google` | `google.co.th` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.th» |
+| `google` | `google.com.tj` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.tj» |
+| `google` | `google.tl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.tl» |
+| `google` | `google.tm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.tm» |
+| `google` | `google.tn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.tn» |
+| `google` | `google.to` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.to» |
+| `google` | `google.com.tr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.tr» |
+| `google` | `google.tt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.tt» |
+| `google` | `google.com.tw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.tw» |
+| `google` | `google.co.tz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.tz» |
+| `google` | `google.com.ua` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ua» |
+| `google` | `google.co.ug` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ug» |
+| `google` | `google.co.uz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.uz» |
+| `google` | `google.com.vc` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.vc» |
+| `google` | `google.co.vi` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.vi» |
+| `google` | `google.com.vn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.vn» |
+| `google` | `google.vu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.vu» |
+| `google` | `google.ws` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ws» |
+| `google` | `google.rs` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.rs» |
+| `google` | `google.co.za` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.za» |
+| `google` | `google.co.zm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zm» |
+| `google` | `google.co.zw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zw» |
+| `guardia-civil` | `guardiacivil.sede.gob.es` | <https://web.guardiacivil.es/es/index.html> | 2026-12-20 | la página de inicio del titular enlaza a guardiacivil.sede.gob.es |
+| `masmovil` | `masmovil.com` | <https://www.masmovil.es/> | 2026-12-20 | la página del titular en www.masmovil.es contiene la dirección https://api-digital.prod.k8s.masmovil.com/ |
+| `metro-de-madrid` | `metromadrid.net` | <https://www.metromadrid.es/es> | 2026-12-20 | la página del titular en www.metromadrid.es contiene la dirección https://andencentral.metromadrid.net/ |
+| `microsoft` | `microsoft.us` | <https://learn.microsoft.com/en-us/microsoft-365/networking/microsoft-365-u-s-government-gcc-high-endpoints> | 2026-12-20 | la lista de nombres de Microsoft 365 GCC High que publica el titular en learn.microsoft.com incluye «gov.teams.microsoft.us» |
+| `microsoft` | `microsoftonline.us` | <https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud> | 2026-12-20 | la página del titular en learn.microsoft.com contiene la dirección https://login.microsoftonline.us/ |
+| `microsoft` | `office365.us` | <https://learn.microsoft.com/en-us/microsoft-365/networking/microsoft-365-u-s-government-gcc-high-endpoints> | 2026-12-20 | la lista de nombres de Microsoft 365 GCC High que publica el titular en learn.microsoft.com incluye «outlook.office365.us» |
+| `movistar` | `telefonica.com.br` | <https://www.telefonica.com/en/contact-us/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://ri.telefonica.com.br/ |
+| `movistar` | `telefonica.de` | <https://www.telefonica.com/en/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://www.telefonica.de/ |
+| `netflix` | `netflix.shop` | <https://www.netflix.com/> | 2026-12-20 | la página del titular en www.netflix.com contiene la dirección https://netflix.shop/ |
+| `octopus-energy` | `octopusenergy.co.jp` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.co.jp/ |
+| `octopus-energy` | `octopusenergy.com` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.com/ |
+| `octopus-energy` | `octopusenergy.de` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.de/ |
+| `octopus-energy` | `octopusenergy.fr` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.fr/ |
+| `octopus-energy` | `octopusenergy.it` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.it/ |
+| `openbank` | `openbank.de` | <https://www.openbank.es/> | 2026-12-20 | la página del titular en www.openbank.es contiene la dirección https://www.openbank.de/ |
+| `openbank` | `openbank.mx` | <https://www.openbank.es/> | 2026-12-20 | la página del titular en www.openbank.es contiene la dirección https://www.openbank.mx/ |
+| `orange` | `orange.be` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.be/ |
+| `orange` | `orange.co.bw` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.co.bw/ |
+| `orange` | `orange.eg` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.eg/ |
+| `orange` | `orange.fr` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.fr/ |
+| `orange` | `orange.jo` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.jo/ |
+| `orange` | `orange.jobs` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://orange.jobs/ |
+| `orange` | `orange.lu` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.lu/ |
+| `orange` | `orange.ma` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.ma/ |
+| `orange` | `orange.md` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://orange.md/ |
+| `orange` | `orange.mg` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.mg/ |
+| `orange` | `orange.pl` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.pl/ |
+| `orange` | `orange.ro` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.ro/ |
+| `orange` | `orange.tn` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.tn/ |
+| `orange` | `orange-bissau.com` | <https://www.orange.com/en> | 2026-12-20 | la página de inicio del titular en orange.com enlaza a www.orange-bissau.com |
+| `orange` | `orange-business.com` | <https://www.orange.com/en> | 2026-12-20 | la página de inicio del titular en orange.com enlaza a www.orange-business.com |
+| `osakidetza` | `osakidetza.eus` | <https://www.osakidetza.euskadi.eus/ataria/> | 2026-12-20 | la página del titular en www.osakidetza.euskadi.eus contiene la dirección https://osasuneskola.osakidetza.eus/ |
+| `paack` | `paack.app` | <https://paack.co/> | 2026-12-20 | la página del titular en paack.co contiene la dirección https://mydeliveries.paack.app/ |
+| `packlink` | `packlink.com` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://api.packlink.com/ |
+| `packlink` | `packlink.de` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://pro.packlink.de/ |
+| `packlink` | `packlink.fr` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://pro.packlink.fr/ |
+| `packlink` | `packlink.it` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://pro.packlink.it/ |
+| `renfe` | `renfe.es` | <https://www.renfe.com/es/es> | 2026-12-20 | la página del titular en www.renfe.com contiene la dirección https://wsrestcorp.renfe.es/ |
+| `repsol` | `repsol.wd3.myworkdayjobs.com` | <https://www.repsol.com/es/index.cshtml> | 2026-12-20 | la página del titular en repsol.com enlaza a repsol.wd3.myworkdayjobs.com |
+| `santander` | `santander.be` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.be/ |
+| `santander` | `santander.cl` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://banco.santander.cl/ |
+| `santander` | `santander.co.uk` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.co.uk/ |
+| `santander` | `santander.com.ar` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.ar/ |
+| `santander` | `santander.com.br` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.br/ |
+| `santander` | `santander.com.co` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.co/ |
+| `santander` | `santander.com.mx` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.mx/ |
+| `santander` | `santander.com.pe` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.pe/ |
+| `santander` | `santander.com.uy` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.uy/ |
+| `santander` | `santander.de` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.de/ |
+| `santander` | `santander.pt` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.pt/ |
+| `santander` | `santander.wd3.myworkdayjobs.com` | <https://www.santander.com/en/home> | 2026-12-20 | la página de inicio del titular enlaza a santander.wd3.myworkdayjobs.com |
+| `sepe` | `sepe.ibpms.redsara.es` | <https://www.sepe.es/HomeSepe/> | 2026-12-20 | la página de inicio del titular enlaza a sepe.ibpms.redsara.es |
+| `shein` | `shein.co.uk` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.co.uk/ |
+| `shein` | `shein.com.co` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.com.co/ |
+| `shein` | `shein.com.mx` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.com.mx/ |
+| `shein` | `shein.com.vn` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.com.vn/ |
+| `shein` | `shein.se` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.se/ |
+| `shein` | `shein.tw` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.tw/ |
+| `tipsa` | `tipsa-dinapaq.com` | <https://www.tip-sa.com/es> | 2026-12-20 | la página de inicio del titular enlaza a apps.tipsa-dinapaq.com |
+| `vodafone` | `vodafone.al` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.al/ |
+| `vodafone` | `vodafone.co.uk` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.co.uk/ |
+| `vodafone` | `vodafone.com.eg` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://web.vodafone.com.eg/ |
+| `vodafone` | `vodafone.com.tr` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.com.tr/ |
+| `vodafone` | `vodafone.cz` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.cz/ |
+| `vodafone` | `vodafone.de` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.de/ |
+| `vodafone` | `vodafone.gr` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.gr/ |
+| `vodafone` | `vodafone.ie` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.ie/ |
+| `vodafone` | `vodafone.nl` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.nl/ |
+| `vodafone` | `vodafone.pt` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.pt/ |
+| `vodafone` | `vodafone.ro` | <https://www.vodafone.com/> | 2026-12-20 | la página del titular en www.vodafone.com contiene la dirección https://www.vodafone.ro/ |
 
 ## Entidades (`kind` de cada marca de `data/marcas.json`)
 
@@ -434,6 +718,25 @@ método). La fila dice solo qué se vio.
 | `paypal` | `paypal.me` | <https://www.paypal.com/paypalme/> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: paypal.me redirige a www.paypal.me y de ahí a www.paypal.com/paypalme/, título «PayPal.Me», con «Get your very own PayPal.Me link» y enlaces de ejemplo «paypal.me/…» |
 | `telegram` | `t.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: t.me redirige a telegram.org («Telegram Messenger»); las preguntas frecuentes del titular dicen «puedes darle a las personas un enlace como t.me/username o username.t.me» |
 | `telegram` | `telegram.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: telegram.me redirige a telegram.org («Telegram Messenger»); en las preguntas frecuentes del titular, el enlace del texto «t.me/username» apunta a https://telegram.me/username; https://telegram.me/telegram sirve «Telegram: View @telegram» |
+| `agencia-tributaria` | `agenciatributaria.carm.es` | <https://agenciatributaria.carm.es/> | 2026-12-20 | otro titular con el mismo nombre: página servida por el host, título «Inicio - Agencia Tributaria Región de Murcia» |
+| `agencia-tributaria` | `agenciatributaria.madrid.es` | <https://agenciatributaria.madrid.es/> | 2026-12-20 | otro titular con el mismo nombre: página servida por el host, título «En portada - Portal del Contribuyente del Ayuntamiento de Madrid» |
+| `cajamar` | `cajamar.sp.gov.br` | <https://cajamar.sp.gov.br/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Prefeitura de Cajamar – Site oficial da Prefeitura de Cajamar» |
+| `correos` | `correos.gob.bo` | <https://correos.gob.bo/> | 2026-12-20 | otro titular con el mismo nombre: dominio bajo gob.bo; la página servida es una tienda filatélica con códigos de catálogo «BO.AGBC-…» |
+| `dgt` | `dgt.gov.in` | <https://dgt.gov.in/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… DIRECTORATE GENERAL OF TRAINING» |
+| `dgt` | `dgt.nhs.uk` | <https://www.dgt.nhs.uk/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Home :: Dartford and Gravesham NHS Trust» |
+| `dgt` | `dgt.mef.gov.it` | <https://www.dgt.mef.gov.it/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Home - Dipartimento della Giustizia Tributaria» |
+| `gls` | `gls.de` | <https://www.gls.de/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… GLS Bank: Bank der Zukunft seit 1974 – Startseite - GLS Bank» |
+| `orange` | `orange.edu.au` | <https://www.orange.edu.au/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… - Orange College» |
+| `orange` | `orange.k12.nj.us` | <https://orange.k12.nj.us/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Orange Public Schools - Home» |
+| `policia-nacional` | `policianacional.gob.hn` | <https://policianacional.gob.hn/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Inicio \| POLICIA NACIONAL DE HONDURAS» |
+| `policia-nacional` | `policianacional.gov.py` | <https://policianacional.gov.py/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Policía Nacional – Paraguay» |
+| `sabadell` | `ies-sabadell.cat` | <https://agora.xtec.cat/ies-sabadell/> | 2026-12-20 | otro titular con el mismo nombre: frontal.ies-sabadell.cat redirige a agora.xtec.cat/ies-sabadell/, título «Institut Sabadell – ESO, Batxillerat i Cicles Formatius» |
+| `santander` | `santander.edu.mx` | <https://santander.edu.mx/> | 2026-12-20 | otro titular con el mismo nombre: redirige a unisant.edu.mx, título «Universidad Santander - …» |
+| `santander` | `santander.gov.co` | <https://santander.gov.co/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Sede Electrónica de la Gobernación de Santander» |
+| `santander` | `ayto-santander.es` | <https://sede.ayto-santander.es/> | 2026-12-20 | otro titular con el mismo nombre: sede.ayto-santander.es sirve «Ayuntamiento de Santander»; www.ayto-santander.es redirige a santander.es |
+| `sepe` | `sepe.gov.ao` | <https://sepe.gov.ao/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «SEPE - Portal dos Serviços Públicos Electrónicos do Governo de Angola.» |
+| `simyo` | `simyo.nl` | <https://www.simyo.nl/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Sim Only, Prepaid & Telefoons op het beste KPN netwerk - Simyo» |
+| `telegram` | `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: la documentación del titular dice «Where t.me can also be telegram.me, telegram.dog…»; telegram.dog sirve «Telegram Messenger» |
 
 ## Acortadores (`data/acortadores.txt`)
 
@@ -497,6 +800,7 @@ Acortadores cuyos subdominios llevan enlaces propios del proveedor: cuentan como
 | `paypal.me` | <https://www.paypal.com/paypalme/> | 2026-12-20 | PayPal.Me: «Get your very own PayPal.Me link», enlaces de ejemplo «paypal.me/…» |
 | `t.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | Telegram: «puedes darle a las personas un enlace como t.me/username» |
 | `telegram.me` | <https://telegram.org/faq?setln=es> | 2026-12-20 | Telegram: el enlace del texto «t.me/username» apunta a https://telegram.me/username |
+| `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-20 | Telegram: «Where t.me can also be telegram.me, telegram.dog…» |
 
 ## Exclusiones de «Precaución» (`data/no-precaucion.txt`)
 
