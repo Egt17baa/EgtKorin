@@ -377,6 +377,13 @@ Comprobado contra el árbol de este cambio:
 {"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}
 ```
 
+Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son listas vacías):
+
+```json
+{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo","ejm"],"domains":["ejemplo.test"],
+  "homonyms":["ejemplo-ciudad.test"],"names":["Ejemplo Bank","Ejem"],"names_cased":["Ejemplo","EJM"]}]}
+```
+
 `check::parse_brands` acepta el fichero entero o nada (`CheckDataError`):
 
 - a lo sumo **256 KiB** (`MAX_BRANDS_JSON_BYTES`), medido antes de leerlo (`TooLarge`);
@@ -384,11 +391,39 @@ Comprobado contra el árbol de este cambio:
   desconocidos, ausentes ni repetidos (`Json`); `version` es **1** (`UnsupportedVersion`);
 - de **1** a **500** marcas (`MAX_BRANDS`; ninguna es `Empty`, más es `TooMany`);
 - `id`: de 1 a 64 bytes de `[a-z0-9-]` (`BadId`), sin repetir en el fichero (`DuplicateId`);
-- `tokens`: de 1 a **32** (`MAX_BRAND_TOKENS`), distintos, cada uno de **4** (`MIN_BRAND_TOKEN_CHARS`)
-  a 63 caracteres de `[a-z0-9]` (`BadToken`);
+- `tokens`: de 1 a **32** (`MAX_BRAND_TOKENS`), distintos, cada uno de **3** (`MIN_BRAND_TOKEN_CHARS`)
+  a 63 caracteres de `[a-z0-9]` (`BadToken`). Un token de **3** caracteres solo casa **exactamente**
+  como parte entera (etiqueta entera o parte entre guiones del host; en una ruta, pieza o parte
+  exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4, director §100.2:
+  `ejm-entrega.test` sí; `aejm.test`, `ejmx.test` y `ejrn.test` no);
 - `domains`: de 1 a **64** (`MAX_BRAND_DOMAINS`), distintos, cada uno ya normalizado
   (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
-  bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`).
+  bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`);
+- `homonyms` (opcional, director §100.3): dominios de **otro titular con el mismo nombre** (la web de
+  un ayuntamiento que se llama como un banco). Las reglas y el tope de `domains` (de 0 a **64**,
+  distintos, normalizados, al menos dos etiquetas), y ninguno puede estar también en `domains` de la
+  misma marca (`BadHomonym`). En un host que es uno de ellos o cuelga de él, **esa** marca no da
+  `brand_in_domain` ni `confusable_brand`. Un homónimo **nunca es oficial**: no calla las señales de
+  otra marca ni ninguna otra señal, y no cuenta como «el enlace va a la web oficial» de la marca
+  nombrada en un mensaje;
+- `names` (opcional): nombres de la marca tal como se escriben en un mensaje, que casan en cualquier
+  caja. Cada nombre, en `names` o en `names_cased`: de 1 a **4** palabras (`MAX_BRAND_NAME_WORDS`)
+  separadas por **un** espacio, sin espacio al principio ni al final; solo letras (Unicode
+  alfabéticas, en NFC), dígitos `0-9`, espacio, `-`, `'`, `.` y `&`; a lo sumo **64** bytes
+  (`MAX_BRAND_NAME_BYTES`) y al menos **3** letras o dígitos (`MIN_BRAND_NAME_CHARS`); a lo sumo **16**
+  por lista (`MAX_BRAND_NAMES`). Un nombre corto va aquí como cualquier otro (`Ejem` casa con «Ejem:
+  …»): la regla «un nombre de 4 letras o menos va en `names_cased`, en mayúsculas» del §96.1.6 está
+  **retirada** (director §100.2). Ningún nombre se repite en la marca, en las dos listas juntas, ni en
+  otra marca, comparando con `check::fold_for_match` (minúsculas, sin acentos latinos ni caracteres de
+  ancho cero, `skeleton`): dentro de la marca es `BadName`, entre marcas `SharedName` (el índice es el
+  de la marca posterior);
+- `names_cased` (opcional): nombres que también son palabras corrientes o lugares, que casan solo como
+  están escritos. Las reglas de `names`, y cada uno empieza por mayúscula (`BadName`). Una entrada
+  escrita **toda en mayúsculas** solo casa con una palabra toda en mayúsculas.
+
+Una marca sin `names` ni `names_cased` no se reconoce en el texto de un mensaje (sus `tokens` siguen
+sirviendo para el host). Un nombre de solo dígitos (`112`) o de letras sin mayúscula (CJK) solo cabe en
+`names`.
 
 Los errores dan el índice de la marca (desde 0), nunca su contenido. Los topes de 32 tokens y 64
 dominios por marca no son cifras del plan: acotan el trabajo del analizador de marcas por enlace.
@@ -450,8 +485,8 @@ en este orden:
   `long_host` con un host ASCII de **más de 80** bytes (`LONG_HOST_BYTES`). `port` es un puerto
   explícito que no es el del esquema. `scheme_unknown` es todo esquema que no es `http`, `https` ni
   uno peligroso, también `ftp`, `ws` y `wss` (cuyo host sí se comprueba).
-- **Marca** (§63.5.6). Para cada marca cuyo dominio oficial no es el host ni lo tiene debajo
-  (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
+- **Marca** (§63.5.6). Para cada marca cuyo dominio oficial o cuyo homónimo (`homonyms`) no es el
+  host ni lo tiene debajo (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
   host tal como se muestra o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
   `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no). Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
@@ -459,7 +494,8 @@ en este orden:
   igual en las dos formas. Si no, `confusable_brand` si
   el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
   (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
-  el de `m` es `rn`). Como mucho una señal por marca. Un dominio oficial que la PSL da por sufijo
+  el de `m` es `rn`); un token de 3 caracteres nunca casa así. Como mucho una señal por marca. Un
+  dominio oficial o un homónimo que la PSL da por sufijo
   público (`psl.is_known_suffix`: `co.uk`, `blogspot.com`) **no cuenta**, para que nunca calle la señal
   en todo lo que cuelga de él; sin PSL no se puede saber, y queda el problema de la PSL (la Tarea 14
   rechaza además esas entradas en `marcas.json`).

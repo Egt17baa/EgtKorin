@@ -10,6 +10,8 @@
 //! - [`confusables`]: confusable skeletons from Unicode's `confusables.txt` ([`skeleton`]).
 //! - [`extract`](mod@extract): links, bare domains and e-mail domains in a text ([`extract()`],
 //!   [`Extracted`]).
+//! - [`fold`]: the folding that compares brand names with the words of a message
+//!   ([`fold_for_match`]).
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`lists`]: the lists one check reads, with the DNS filter's own matching rules
 //!   ([`CheckLists`]).
@@ -30,6 +32,7 @@ pub mod clean;
 pub mod confusables;
 pub mod data;
 pub mod extract;
+pub mod fold;
 pub mod limits;
 pub mod lists;
 pub mod psl;
@@ -44,6 +47,7 @@ pub use clean::{CleanOutcome, clean_url};
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
 pub use extract::{Extracted, ItemSource, RawItem, extract};
+pub use fold::fold_for_match;
 pub use limits::CheckLimits;
 pub use lists::{
     CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,

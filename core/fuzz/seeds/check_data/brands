@@ -1,1 +1,1 @@
-{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo","ejemplobank"],"domains":["ejemplo.test","ejemplo.example"]},{"id":"otra-marca","tokens":["otramarca"],"domains":["otra-marca.test"]}]}
+{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo","ejemplobank"],"domains":["ejemplo.test","ejemplo.example"],"homonyms":["ejemplo-ciudad.test"],"names":["Ejemplo Bank","Ejem"],"names_cased":["Ejemplo","EJM"]},{"id":"otra-marca","tokens":["otramarca","otm"],"domains":["otra-marca.test"],"names":["Otra Marca"]}]}

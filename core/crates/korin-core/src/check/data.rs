@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use super::fold::fold_for_match;
 use super::limits::{
     MAX_BRAND_DOMAINS, MAX_BRAND_ID_BYTES, MAX_BRAND_TOKENS, MAX_BRANDS, MAX_BRANDS_JSON_BYTES,
     MAX_LABEL_BYTES, MAX_PARAM_BYTES, MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MIN_BRAND_TOKEN_CHARS,
@@ -66,11 +67,21 @@ pub enum CheckDataError {
     /// repeated one, or a domain that is not normalised or has a single label.
     #[error("bad domain in brand {brand}")]
     BadDomain { brand: usize },
+    /// The brand at this index (0-based) has more than [`MAX_BRAND_DOMAINS`] homonyms, a repeated
+    /// one, one that is not normalised or has a single label, or one that is also one of its
+    /// official domains (director §100.3).
+    #[error("bad homonym in brand {brand}")]
+    BadHomonym { brand: usize },
     /// The brand at this index (0-based) has a name in `names` or `names_cased` outside the rules
     /// of [`Brand::names`] and [`Brand::names_cased`], more than [`MAX_BRAND_NAMES`] in one of the
-    /// two lists, or the same name twice (in the two lists together, comparing in lowercase).
+    /// two lists, or the same name twice (in the two lists together, comparing with
+    /// [`fold_for_match`]).
     #[error("bad name in brand {brand}")]
     BadName { brand: usize },
+    /// The brand at this index (0-based) has a name that an earlier brand also has, comparing
+    /// with [`fold_for_match`]: one message naming it would name both (review M1 of Task 10b).
+    #[error("name of brand {brand} shared with an earlier brand")]
+    SharedName { brand: usize },
     /// Parameter list: over [`MAX_PARAMS_LINES`] lines.
     #[error("more lines than the limit")]
     TooManyLines,
@@ -93,19 +104,25 @@ pub struct Brand {
     /// 1 to [`MAX_BRAND_DOMAINS`] distinct official domains, each normalised
     /// ([`crate::domain::normalize`] leaves it unchanged) and of at least two labels.
     pub domains: Vec<String>,
+    /// Domains of another holder with the same name (a town's site with a bank's name; director
+    /// §100.3), empty when the file has none: at most [`MAX_BRAND_DOMAINS`], distinct, each as a
+    /// domain of [`Brand::domains`] and none of them one of those. On a host that is one of them
+    /// or under one, this brand gives no host signal; a homonym is **never** official (it
+    /// silences no other brand and no other signal).
+    pub homonyms: Vec<String>,
     /// Names as written in a message, matched in any case. Empty when the file has none; a brand
     /// without `names` or `names_cased` is not recognised in the text of a message (its `tokens`
     /// still serve the host). Each name, in either list: 1 to [`MAX_BRAND_NAME_WORDS`] words
     /// separated by one space, with no space at the start or the end; only letters (Unicode
     /// alphabetic), ASCII digits, space, `-`, `'`, `.` and `&`; at most [`MAX_BRAND_NAME_BYTES`]
     /// bytes and at least [`MIN_BRAND_NAME_CHARS`] letters or digits. At most [`MAX_BRAND_NAMES`]
-    /// per list, and no name twice in the brand, in the two lists together, comparing in
-    /// lowercase. A name of 4 letters or digits or fewer is never here (director §96.1.6).
+    /// per list, and no name twice in the brand, in the two lists together, comparing with
+    /// [`fold_for_match`]; no name of another brand either (the same comparison). A short name is
+    /// welcome here: `Ejem` matches «Ejem: …» (director §100.2 withdraws §96.1.6's rule).
     pub names: Vec<String>,
     /// Names that are also common words or places, matched only as written. Empty when the file
-    /// has none. The rules of [`Brand::names`], and each name starts with an uppercase letter; a
-    /// name of 4 letters or digits or fewer has all its letters in uppercase (an acronym that is
-    /// also a common word, or an abbreviation at the start of a sentence: director §96.1.6).
+    /// has none. The rules of [`Brand::names`], and each name starts with an uppercase letter. An
+    /// entry written all in capitals matches only a word all in capitals (director §100.2).
     pub names_cased: Vec<String>,
 }
 
@@ -122,6 +139,8 @@ struct RawBrand {
     id: String,
     tokens: Vec<String>,
     domains: Vec<String>,
+    #[serde(default)]
+    homonyms: Vec<String>,
     #[serde(default)]
     names: Vec<String>,
     #[serde(default)]
@@ -150,10 +169,6 @@ fn valid_domain(domain: &str) -> bool {
     domain.contains('.') && normalize(domain).as_deref() == Some(domain)
 }
 
-/// Letters and digits of a name, at most, that make it short (director §96.1.6): such a name
-/// goes in `names_cased`, all in capitals.
-const SHORT_NAME_CHARS: usize = 4;
-
 /// A character of a name that counts as a letter or a digit.
 fn is_name_alnum(c: char) -> bool {
     c.is_alphabetic() || c.is_ascii_digit()
@@ -170,37 +185,34 @@ fn valid_name_shape(name: &str) -> bool {
         && name.chars().filter(|&c| is_name_alnum(c)).count() >= MIN_BRAND_NAME_CHARS
 }
 
-fn is_short_name(name: &str) -> bool {
-    name.chars().filter(|&c| is_name_alnum(c)).count() <= SHORT_NAME_CHARS
-}
-
-fn valid_name(name: &str) -> bool {
-    valid_name_shape(name) && !is_short_name(name)
-}
-
 fn valid_name_cased(name: &str) -> bool {
-    valid_name_shape(name)
-        && name.chars().next().is_some_and(char::is_uppercase)
-        && (!is_short_name(name)
-            || name
-                .chars()
-                .filter(|c| c.is_alphabetic())
-                .all(char::is_uppercase))
+    valid_name_shape(name) && name.chars().next().is_some_and(char::is_uppercase)
 }
 
-/// `names` and `names_cased` of one brand: each list at most [`MAX_BRAND_NAMES`], each name
-/// valid for its list, and no name twice in the two lists together, comparing in lowercase.
-fn valid_names(names: &[String], names_cased: &[String]) -> bool {
+/// The folded names ([`fold_for_match`]) of one brand's `names` and `names_cased`, or `None` if
+/// a list has more than [`MAX_BRAND_NAMES`], a name is not valid for its list, or two names fold
+/// the same (review M2 of Task 10b).
+fn folded_names(names: &[String], names_cased: &[String]) -> Option<HashSet<String>> {
     if names.len() > MAX_BRAND_NAMES || names_cased.len() > MAX_BRAND_NAMES {
-        return false;
+        return None;
     }
-    let mut seen = HashSet::with_capacity(names.len() + names_cased.len());
-    names
+    let mut folded = HashSet::with_capacity(names.len() + names_cased.len());
+    let all_valid = names
         .iter()
-        .all(|n| valid_name(n) && seen.insert(n.to_lowercase()))
+        .all(|n| valid_name_shape(n) && folded.insert(fold_for_match(n)))
         && names_cased
             .iter()
-            .all(|n| valid_name_cased(n) && seen.insert(n.to_lowercase()))
+            .all(|n| valid_name_cased(n) && folded.insert(fold_for_match(n)));
+    all_valid.then_some(folded)
+}
+
+/// 0 to [`MAX_BRAND_DOMAINS`] distinct homonyms, each a valid domain and none of `domains`.
+fn valid_homonyms(homonyms: &[String], domains: &[String]) -> bool {
+    let mut seen = HashSet::with_capacity(homonyms.len());
+    homonyms.len() <= MAX_BRAND_DOMAINS
+        && homonyms
+            .iter()
+            .all(|h| valid_domain(h) && !domains.contains(h) && seen.insert(h.as_str()))
 }
 
 /// 1 to `max` distinct items, each `valid`.
@@ -211,9 +223,9 @@ fn valid_list(items: &[String], max: usize, valid: fn(&str) -> bool) -> bool {
 
 /// Parses and validates a `marcas.json`:
 /// `{"version":1,"brands":[{"id":"…","tokens":["…"],"domains":["…"]}]}`, with the optional
-/// `"names":["…"]` and `"names_cased":["…"]` in a brand (missing is empty), no other field, at
-/// most [`MAX_BRANDS_JSON_BYTES`] (checked before parsing) and 1 to [`MAX_BRANDS`] brands, each
-/// as [`Brand`] documents. Any deviation rejects the whole file (see [`CheckDataError`]).
+/// `"homonyms":["…"]`, `"names":["…"]` and `"names_cased":["…"]` in a brand (missing is empty),
+/// no other field, at most [`MAX_BRANDS_JSON_BYTES`] (checked before parsing) and 1 to
+/// [`MAX_BRANDS`] brands, each as [`Brand`] documents. Any deviation rejects the whole file (see [`CheckDataError`]).
 pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
     if json.len() > MAX_BRANDS_JSON_BYTES {
         return Err(CheckDataError::TooLarge);
@@ -230,6 +242,8 @@ pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
         return Err(CheckDataError::Empty);
     }
     let mut ids = HashSet::with_capacity(file.brands.len());
+    // The folded names of the brands read so far (each brand's own are distinct).
+    let mut names: HashSet<String> = HashSet::new();
     for (brand, b) in file.brands.iter().enumerate() {
         if !valid_id(&b.id) {
             return Err(CheckDataError::BadId { brand });
@@ -243,8 +257,16 @@ pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
         if !valid_list(&b.domains, MAX_BRAND_DOMAINS, valid_domain) {
             return Err(CheckDataError::BadDomain { brand });
         }
-        if !valid_names(&b.names, &b.names_cased) {
+        if !valid_homonyms(&b.homonyms, &b.domains) {
+            return Err(CheckDataError::BadHomonym { brand });
+        }
+        let Some(folded) = folded_names(&b.names, &b.names_cased) else {
             return Err(CheckDataError::BadName { brand });
+        };
+        for name in folded {
+            if !names.insert(name) {
+                return Err(CheckDataError::SharedName { brand });
+            }
         }
     }
     Ok(file
@@ -254,6 +276,7 @@ pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
             id: b.id,
             tokens: b.tokens,
             domains: b.domains,
+            homonyms: b.homonyms,
             names: b.names,
             names_cased: b.names_cased,
         })

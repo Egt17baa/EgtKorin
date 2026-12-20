@@ -779,6 +779,130 @@ fn official_domain_that_is_a_public_suffix_never_silences() {
     assert_ne!(level(&f), Level::NoMatch);
 }
 
+/// Lists whose `marcas.json` is `brands`.
+fn with_brands(brands: &str) -> CheckLists {
+    Data {
+        brands: brands.as_bytes().to_vec(),
+        ..Data::default()
+    }
+    .load()
+}
+
+/// A 3-character token (`ejm`) and a longer one (`paquetix`).
+const SHORT_BRANDS: &str = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm"],"domains":["ejm.test"]},{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"]}]}"#;
+
+/// Director §100.2: a 3-character token matches only as an exact whole label or part between
+/// hyphens of the host as shown.
+#[test]
+fn three_letter_token_matches_a_whole_part_only() {
+    let lists = with_brands(SHORT_BRANDS);
+    for (link, label) in [
+        ("https://ejm-entrega.test/", "ejm-entrega"),
+        ("https://ejm.cuenta.test/", "ejm"),
+        ("https://envio-ejm-es.test/", "envio-ejm-es"),
+    ] {
+        let f = findings(link, &lists);
+        assert_eq!(codes(&f), [SignalCode::BrandInDomain], "{link}: {f:?}");
+        assert_eq!(part(&f, SignalCode::BrandInDomain), label);
+    }
+    for link in [
+        "https://aejm.test/",
+        "https://ejmx.test/",
+        "https://ejmejm.test/",
+        "https://aejm-entrega.test/",
+        "https://ejm.test/",
+        "https://www.ejm.test/",
+    ] {
+        let f = findings(link, &lists);
+        assert!(f.signals.is_empty(), "{link}: {f:?}");
+    }
+}
+
+/// Director §100.2: a 3-character token is never matched by skeleton (`lng` is not `ing`); a
+/// longer token still is.
+#[test]
+fn three_letter_token_is_never_a_look_alike() {
+    let lists = with_brands(SHORT_BRANDS);
+    for link in [
+        "https://ej\u{43c}.test/",
+        "https://ejrn-entrega.test/",
+        "https://\u{435}jm.test/",
+        "https://\u{435}jm-entrega.test/",
+    ] {
+        let f = findings(link, &lists);
+        assert!(!has(&f, SignalCode::ConfusableBrand), "{link}: {f:?}");
+        assert!(!has(&f, SignalCode::BrandInDomain), "{link}: {f:?}");
+    }
+    // `1` and `l` share a skeleton: the 3-character `e1m` brand never meets `elm`.
+    let lists = with_brands(
+        r#"{"version":1,"brands":[{"id":"e1m","tokens":["e1m"],"domains":["e1m.test"]}]}"#,
+    );
+    let f = findings("https://elm-entrega.test/", &lists);
+    assert!(f.signals.is_empty(), "{f:?}");
+    // The 8-character token keeps its look-alike match.
+    let lists = with_brands(SHORT_BRANDS);
+    assert!(has(
+        &findings("https://paquet\u{ed}x-entrega.test/", &lists),
+        SignalCode::ConfusableBrand
+    ));
+}
+
+/// `ejemplo` (official `ejemplobanco.test`) with the homonyms `ejemplo.test` (a town of the same
+/// name) and `co.uk` (a public suffix), and `paquetix`.
+const HOMONYM_BRANDS: &str = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplobanco.test"],"homonyms":["ejemplo.test","co.uk"]},{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"]}]}"#;
+
+/// Director §100.3: under a homonym (the domain or a subdomain), that brand gives neither
+/// `brand_in_domain` nor `confusable_brand`.
+#[test]
+fn homonym_domain_gives_no_brand_signal_for_that_brand() {
+    let lists = with_brands(HOMONYM_BRANDS);
+    for link in [
+        "https://ejemplo.test/",
+        "https://www.ejemplo.test/",
+        "https://ejemplo.ejemplo.test/",
+        "https://ejemp1o.ejemplo.test/",
+        "https://sede-ejemplo.ejemplo.test/",
+    ] {
+        let f = findings(link, &lists);
+        assert!(f.signals.is_empty() && f.issues.is_empty(), "{link}: {f:?}");
+    }
+    // Hanging from the homonym means a whole label; elsewhere the brand still gives its signals.
+    for (link, code) in [
+        ("https://ejemplo.xejemplo.test/", SignalCode::BrandInDomain),
+        ("https://ejemplo-ciudad.test/", SignalCode::BrandInDomain),
+        ("https://ejemp1o.cuenta.test/", SignalCode::ConfusableBrand),
+    ] {
+        let f = findings(link, &lists);
+        assert_eq!(codes(&f), [code], "{link}: {f:?}");
+    }
+    // A homonym the PSL calls a public suffix silences nothing, like an official domain.
+    let f = findings("https://ejemplo.co.uk/", &lists);
+    assert_eq!(codes(&f), [SignalCode::BrandInDomain]);
+}
+
+/// Director §100.3: a homonym is never official: it silences no other brand and no other signal.
+#[test]
+fn homonym_is_never_official() {
+    let lists = with_brands(HOMONYM_BRANDS);
+    let f = findings("https://paquetix.ejemplo.test/", &lists);
+    assert_eq!(codes(&f), [SignalCode::BrandInDomain], "{f:?}");
+    assert_eq!(part(&f, SignalCode::BrandInDomain), "paquetix");
+    let f = findings("https://paquet\u{ed}x-ejemplo.ejemplo.test/", &lists);
+    assert_eq!(codes(&f), [SignalCode::ConfusableBrand], "{f:?}");
+    // Other analyzers are not silenced either.
+    let f = findings("http://www.ejemplo.test:8080/", &lists);
+    assert!(
+        has(&f, SignalCode::Http) && has(&f, SignalCode::Port),
+        "{f:?}"
+    );
+    // The brand's own official domain is still the only one that silences it.
+    assert!(
+        findings("https://ejemplo.ejemplobanco.test/", &lists)
+            .signals
+            .is_empty()
+    );
+}
+
 #[test]
 fn missing_brands_is_an_issue() {
     let lists = Data::default()

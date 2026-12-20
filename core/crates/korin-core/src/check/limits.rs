@@ -79,8 +79,14 @@ pub const MAX_BRAND_DOMAINS: usize = 64;
 /// Bytes of a brand id.
 pub const MAX_BRAND_ID_BYTES: usize = 64;
 /// Characters of a brand token, at least (plan 5c, «Límites»: a shorter token is too common a word
-/// to name a brand).
-pub const MIN_BRAND_TOKEN_CHARS: usize = 4;
+/// to name a brand). A token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] matches only exactly
+/// (director §100.2).
+pub const MIN_BRAND_TOKEN_CHARS: usize = 3;
+/// Characters of a brand token, at least, for it to be matched by anything but equality: by
+/// skeleton (`confusable_brand`) or, in a path, by skeleton or with repeated letters removed
+/// (`brand_in_path`). A shorter token (3 characters) matches only as an exact whole part (director
+/// §100.2: a trivial look-alike of three letters is an ordinary word, `lng` is not `ing`).
+pub const MIN_LOOKALIKE_TOKEN_CHARS: usize = 4;
 /// Bytes of a tracking parameter list given to [`crate::check::parse_tracking_params`] (plan 5c,
 /// «Límites»). More is rejected before it is read.
 pub const MAX_PARAMS_BYTES: usize = 64 * 1024;

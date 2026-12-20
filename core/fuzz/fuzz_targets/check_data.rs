@@ -3,7 +3,8 @@
 #![no_main]
 //! `check::parse_brands` and `check::parse_tracking_params` over arbitrary text (bytes read as
 //! lossy UTF-8): never a panic; a loaded file is within its limits, has at least one entry and
-//! every entry keeps the documented rules (re-checked here independently); every parameter of a
+//! every entry keeps the documented rules (re-checked here independently: ids, tokens, official
+//! domains, homonyms, and no name that folds the same twice in the file); every parameter of a
 //! loaded list matches itself in any ASCII case, and every prefix matches a longer name.
 //! `CheckLists::load` with the same bytes has the brands or the parameters exactly when the parser
 //! accepts them, and otherwise names the slot as unreadable, never as an empty list.
@@ -14,7 +15,7 @@ use korin_core::check::limits::{
     MAX_PARAMS_LINES, MIN_BRAND_TOKEN_CHARS,
 };
 use korin_core::check::{
-    CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, parse_brands,
+    CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, fold_for_match, parse_brands,
     parse_tracking_params,
 };
 use korin_core::domain::normalize;
@@ -27,6 +28,7 @@ fn check_brands(text: &str) -> bool {
     assert!(text.len() <= MAX_BRANDS_JSON_BYTES);
     assert!(!brands.is_empty() && brands.len() <= MAX_BRANDS);
     let mut ids = HashSet::new();
+    let mut names = HashSet::new();
     for b in &brands {
         assert!(!b.id.is_empty() && ids.insert(b.id.as_str()));
         assert!(
@@ -53,6 +55,20 @@ fn check_brands(text: &str) -> bool {
         for d in &b.domains {
             assert_eq!(normalize(d).as_deref(), Some(d.as_str()));
             assert!(d.contains('.'));
+        }
+        assert!(b.homonyms.len() <= MAX_BRAND_DOMAINS);
+        assert_eq!(
+            b.homonyms.iter().collect::<HashSet<_>>().len(),
+            b.homonyms.len()
+        );
+        for h in &b.homonyms {
+            assert_eq!(normalize(h).as_deref(), Some(h.as_str()));
+            assert!(h.contains('.'));
+            assert!(!b.domains.contains(h));
+        }
+        // No name twice, in a brand or across brands, as the matcher folds them.
+        for n in b.names.iter().chain(&b.names_cased) {
+            assert!(names.insert(fold_for_match(n)));
         }
     }
     true

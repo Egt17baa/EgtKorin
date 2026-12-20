@@ -26,8 +26,10 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use super::confusables::skeleton;
-use super::limits::CheckLimits;
+use super::data::Brand;
+use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot, MissingWhy};
+use super::psl::PublicSuffixes;
 use super::scripts::is_mixed_script;
 use super::url::{DangerousScheme, Host, HostKind, ParsedUrl, Scheme};
 use crate::dns::Category;
@@ -564,16 +566,18 @@ impl Analyzer for LettersAnalyzer {
     }
 }
 
-/// The brands of `marcas.json` (§63.5.6). For each brand whose official domains neither are the
-/// host nor have it under them:
+/// The brands of `marcas.json` (§63.5.6). For each brand whose official domains and homonyms
+/// (director §100.3) neither are the host nor have it under them:
 /// - [`SignalCode::BrandInDomain`] if a token is a whole label of the host as shown
 ///   ([`Host::unicode`], so never a part of an `xn--` form), or a part of one between hyphens;
-/// - otherwise [`SignalCode::ConfusableBrand`] if the token's [`skeleton`] is, with the same
-///   boundary, the skeleton of a label as shown.
+/// - otherwise [`SignalCode::ConfusableBrand`] if the [`skeleton`] of a token of at least
+///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
+///   as shown. A 3-character token is never a look-alike (director §100.2).
 ///
-/// At most one signal per brand; the part is the label. An official domain the PSL calls a public
-/// suffix (`co.uk`) is ignored, so it never silences a whole suffix (review M2 of Task 6); without
-/// the PSL that cannot be told, so the missing PSL is reported.
+/// At most one signal per brand; the part is the label. A homonym silences only its own brand's
+/// host signals: it is never official ([`is_official`]). An official domain or a homonym the PSL
+/// calls a public suffix (`co.uk`) is ignored, so it never silences a whole suffix (review M2 of
+/// Task 6); without the PSL that cannot be told, so the missing PSL is reported.
 struct BrandAnalyzer;
 
 /// Every part of a label that a token may be (§63.5.6): the label itself, or a part of it between
@@ -621,6 +625,26 @@ fn under(host: &str, domain: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
+/// `host` (ASCII) is one of `domains` or under one, ignoring a domain the PSL calls a public
+/// suffix.
+fn under_any(host: &str, domains: &[String], psl: Option<&PublicSuffixes>) -> bool {
+    domains
+        .iter()
+        .any(|d| !psl.is_some_and(|p| p.is_known_suffix(d)) && under(host, d))
+}
+
+/// `host` (ASCII) is official for `brand`: one of its [`Brand::domains`] or under one (never a
+/// public suffix). Its [`Brand::homonyms`] never count (director §100.3).
+pub(crate) fn is_official(brand: &Brand, host: &str, psl: Option<&PublicSuffixes>) -> bool {
+    under_any(host, &brand.domains, psl)
+}
+
+/// `host` (ASCII) is one of `brand`'s [`Brand::homonyms`] or under one (never a public suffix):
+/// that brand gives no host signal there, and nothing else follows from it.
+pub(crate) fn is_homonym(brand: &Brand, host: &str, psl: Option<&PublicSuffixes>) -> bool {
+    under_any(host, &brand.homonyms, psl)
+}
+
 impl Analyzer for BrandAnalyzer {
     fn id(&self) -> &'static str {
         "brand"
@@ -645,11 +669,7 @@ impl Analyzer for BrandAnalyzer {
         // The skeletons of the labels as shown; computed only if a brand needs them.
         let mut look_alikes: Option<HashMap<String, &str>> = None;
         for brand in brands {
-            let official = brand
-                .domains
-                .iter()
-                .any(|d| !psl.is_some_and(|p| p.is_known_suffix(d)) && under(&host.ascii, d));
-            if official {
+            if is_official(brand, &host.ascii, psl) || is_homonym(brand, &host.ascii, psl) {
                 continue;
             }
             if let Some(label) = brand.tokens.iter().find_map(|t| plain.get(t.as_str())) {
@@ -662,6 +682,7 @@ impl Analyzer for BrandAnalyzer {
             if let Some(label) = brand
                 .tokens
                 .iter()
+                .filter(|t| t.len() >= MIN_LOOKALIKE_TOKEN_CHARS)
                 .find_map(|t| shown.get(&token_skeleton(t)))
             {
                 out.signal(SignalCode::ConfusableBrand, label);

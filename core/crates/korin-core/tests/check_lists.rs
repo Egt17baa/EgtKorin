@@ -10,7 +10,7 @@ use korin_core::check::data::{
 };
 use korin_core::check::limits::{
     MAX_BRAND_DOMAINS, MAX_BRAND_TOKENS, MAX_BRANDS, MAX_BRANDS_JSON_BYTES, MAX_PARAMS_BYTES,
-    MAX_PARAMS_LINES, NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES,
+    MAX_PARAMS_LINES, MIN_BRAND_TOKEN_CHARS, NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES,
 };
 use korin_core::check::{
     Brand, CheckDataError, CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy,
@@ -647,15 +647,23 @@ fn brands_parse_the_documented_shape() {
     assert_eq!(brands[1].id, "otra-marca");
 }
 
+/// Director §100.2: a token of 3 characters is accepted (it matches only as an exact whole part,
+/// never as a look-alike: `check_signals.rs`); shorter is refused.
 #[test]
-fn brands_reject_short_token() {
-    let json = brands_json(&brand("ejemplo", &["abc"], &["ejemplo.test"]));
-    assert!(matches!(
-        parse_brands(&json),
-        Err(CheckDataError::BadToken { brand: 0 })
-    ));
-    let json = brands_json(&brand("ejemplo", &["abcd"], &["ejemplo.test"]));
-    assert!(parse_brands(&json).is_ok());
+fn tokens_shorter_than_3_are_refused() {
+    assert_eq!(MIN_BRAND_TOKEN_CHARS, 3);
+    for token in ["ab", "a", "e1"] {
+        let json = brands_json(&brand("ejemplo", &[token], &["ejemplo.test"]));
+        assert_eq!(
+            parse_brands(&json).err(),
+            Some(CheckDataError::BadToken { brand: 0 }),
+            "{token:?}"
+        );
+    }
+    for token in ["ejm", "e1m", "ejmp"] {
+        let json = brands_json(&brand("ejemplo", &[token], &["ejemplo.test"]));
+        assert!(parse_brands(&json).is_ok(), "{token:?}");
+    }
 }
 
 #[test]
@@ -952,7 +960,7 @@ fn brands_reject_names_cased_lowercase_start() {
         assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
     }
     // In `names` the case is free.
-    assert!(parse_named(Some(&["ejemplo", "1ejemplo"]), Some(&["Éjemplo"])).is_ok());
+    assert!(parse_named(Some(&["ejemplo", "1ejemplo"]), Some(&["Paquetix"])).is_ok());
 }
 
 #[test]
@@ -1003,25 +1011,82 @@ fn brands_reject_more_than_16_names() {
     assert_eq!(brands[0].names.len() + brands[0].names_cased.len(), 32);
 }
 
+/// Director §100.2 withdraws §96.1.6's «a name of 4 letters or fewer goes in `names_cased`, all
+/// in capitals»: a short name in `names` is matched in any case («Ejem: su paquete…» as well as
+/// «EJEM»), like every other name there.
 #[test]
-fn brands_reject_short_name_outside_names_cased() {
-    // §96.1.6: a name of at most 4 letters or digits goes in `names_cased`, in capitals.
-    for name in ["EJM", "EJMP", "ejm", "E-J-M-P", "EJ 2"] {
-        assert_eq!(parse_named(Some(&[name]), None).err(), BAD_NAME, "{name:?}");
+fn brands_accept_short_name_in_names() {
+    for name in ["Ejem", "EJM", "ejm", "E-J-M-P", "EJ 2", "Ejm"] {
+        let brands = parse_named(Some(&[name]), None).expect(name);
+        assert_eq!(brands[0].names, [name]);
+        assert!(brands[0].names_cased.is_empty());
     }
-    assert!(parse_named(Some(&["EJMPL", "abcde"]), None).is_ok());
 }
 
+/// Kept from §96.1.6 (director §100.2): `names_cased` only needs its capital at the start; an
+/// entry written all in capitals is matched only all in capitals (the message matcher, commit 2).
 #[test]
-fn brands_reject_short_name_not_all_capitals() {
-    for name in ["Ejm", "EJm", "Ejmp", "E-j-m", "EJ m"] {
-        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
-    }
-    for name in ["EJM", "EJMP", "E-J-M", "EJ2", "ÑJM"] {
+fn brands_accept_short_names_cased_in_any_capitalisation() {
+    for name in [
+        "Ejm", "EJm", "Ejmp", "E-j-m", "EJ m", "EJM", "EJMP", "E-J-M", "EJ2", "ÑJM",
+    ] {
         assert!(parse_named(None, Some(&[name])).is_ok(), "{name:?}");
     }
-    // Five letters or more: the capital at the start is enough.
-    assert!(parse_named(None, Some(&["Ejmpl"])).is_ok());
+    for name in ["ejm", "eJM", "2EJ"] {
+        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
+    }
+}
+
+/// Review M2 of Task 10b commit 1: repeated names are compared as the message matcher compares
+/// them (`fold_for_match`), not only in lowercase.
+#[test]
+fn brands_reject_names_that_fold_the_same() {
+    for (names, cased) in [
+        (&["Éjemplo"][..], &["Ejemplo"][..]),
+        (&["Paquetix"][..], &["ＰＡＱＵＥＴＩＸ"][..]),
+        (&["Paquetix Envíos"][..], &["Paquetix Envios"][..]),
+        (&["Ejemplo", "Ejémplo"][..], &[][..]),
+    ] {
+        assert_eq!(
+            parse_named(Some(names), Some(cased)).err(),
+            BAD_NAME,
+            "{names:?} {cased:?}"
+        );
+    }
+    assert!(parse_named(Some(&["Ejemplo"]), Some(&["Ejemplo Norte"])).is_ok());
+}
+
+/// Review M1 of Task 10b commit 1: two brands that share a name (or names that fold the same)
+/// would both be named by one message; the file is refused, naming the later brand.
+#[test]
+fn brands_reject_a_name_shared_by_two_brands() {
+    for (first, second) in [
+        (
+            brand_named("ejemplo", Some(&["Ejemplo"]), None),
+            brand_named("paquetix", Some(&["Paquetix", "Ejemplo"]), None),
+        ),
+        (
+            brand_named("ejemplo", None, Some(&["Ejemplo"])),
+            brand_named("paquetix", Some(&["ÉJEMPLO"]), None),
+        ),
+        (
+            brand_named("ejemplo", Some(&["Ejem Norte"]), None),
+            brand_named("paquetix", None, Some(&["Ejem Norte"])),
+        ),
+    ] {
+        let json = brands_json(&format!("{first},{second}"));
+        assert_eq!(
+            parse_brands(&json).err(),
+            Some(CheckDataError::SharedName { brand: 1 }),
+            "{json}"
+        );
+    }
+    let json = brands_json(&format!(
+        "{},{}",
+        brand_named("ejemplo", Some(&["Ejemplo"]), None),
+        brand_named("paquetix", Some(&["Paquetix"]), Some(&["Ejemplo Sur"]))
+    ));
+    assert!(parse_brands(&json).is_ok());
 }
 
 #[test]
@@ -1037,6 +1102,100 @@ fn brands_reject_names_that_are_not_a_list_of_strings() {
             "{json}"
         );
     }
+}
+
+// --- marcas.json: dominios de otro titular con el mismo nombre (`homonyms`, §100.3) -----------
+
+/// One brand `ejemplo` (official `ejemplo.test`) with this raw `homonyms` value.
+fn brand_homonyms(homonyms: &str) -> String {
+    brands_json(&format!(
+        r#"{{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":{homonyms}}}"#
+    ))
+}
+
+const BAD_HOMONYM: Option<CheckDataError> = Some(CheckDataError::BadHomonym { brand: 0 });
+
+#[test]
+fn marcas_without_homonyms_still_parse() {
+    let brands = parse_brands(BRANDS).expect("a file without homonyms is still valid");
+    assert!(brands[0].homonyms.is_empty());
+    let brands = parse_brands(&brand_homonyms("[]")).expect("an empty list is valid");
+    assert!(brands[0].homonyms.is_empty());
+    let brands = parse_brands(&brand_homonyms(
+        r#"["ejemplo-ciudad.test","ayto.ejemplo.example"]"#,
+    ))
+    .expect("valid");
+    assert_eq!(
+        brands[0].homonyms,
+        ["ejemplo-ciudad.test", "ayto.ejemplo.example"]
+    );
+    assert_eq!(brands[0].domains, ["ejemplo.test"]);
+}
+
+#[test]
+fn homonym_and_official_overlap_is_refused() {
+    assert_eq!(
+        parse_brands(&brand_homonyms(r#"["ejemplo.test"]"#)).err(),
+        BAD_HOMONYM
+    );
+    assert_eq!(
+        parse_brands(&brand_homonyms(r#"["ejemplo-ciudad.test","ejemplo.test"]"#)).err(),
+        BAD_HOMONYM
+    );
+    // The index is the brand's.
+    let json = brands_json(&format!(
+        "{},{}",
+        brand("paquetix", &["paquetix"], &["paquetix.test"]),
+        r#"{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":["ejemplo.test"]}"#
+    ));
+    assert_eq!(
+        parse_brands(&json).err(),
+        Some(CheckDataError::BadHomonym { brand: 1 })
+    );
+}
+
+/// The rules and limits of the official domains; a malformed `homonyms` rejects the whole file,
+/// never silences anything.
+#[test]
+fn brands_reject_bad_homonyms() {
+    for d in [
+        "Ejemplo-ciudad.test",
+        "ejemplo-ciudad.test.",
+        "test",
+        "ejemplo..test",
+        "ejémplo.test",
+        " ejemplo.test",
+        "",
+    ] {
+        let raw = serde_json::to_string(&[d]).expect("json");
+        assert_eq!(
+            parse_brands(&brand_homonyms(&raw)).err(),
+            BAD_HOMONYM,
+            "{d:?}"
+        );
+    }
+    assert_eq!(
+        parse_brands(&brand_homonyms(r#"["ciudad.test","ciudad.test"]"#)).err(),
+        BAD_HOMONYM
+    );
+    let over: Vec<String> = (0..=MAX_BRAND_DOMAINS)
+        .map(|i| format!("h{i}.test"))
+        .collect();
+    let raw = serde_json::to_string(&over).expect("json");
+    assert_eq!(parse_brands(&brand_homonyms(&raw)).err(), BAD_HOMONYM);
+    let raw = serde_json::to_string(&over[..MAX_BRAND_DOMAINS]).expect("json");
+    assert!(parse_brands(&brand_homonyms(&raw)).is_ok());
+    for raw in ["null", r#""ciudad.test""#, "[1]", "{}"] {
+        assert!(
+            matches!(
+                parse_brands(&brand_homonyms(raw)),
+                Err(CheckDataError::Json(_))
+            ),
+            "{raw}"
+        );
+    }
+    let twice = r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"homonyms":[],"homonyms":[]}]}"#;
+    assert!(matches!(parse_brands(twice), Err(CheckDataError::Json(_))));
 }
 
 // --- parámetros de rastreo -------------------------------------------------------------------
