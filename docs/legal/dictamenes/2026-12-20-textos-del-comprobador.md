@@ -226,8 +226,6 @@ lista fija de nombres.
 - `fp_report_where` es la frase de la ronda 3, §5.1, sin cambios. Va después de `check_rectify`. «Puedes permitir
   este dominio» sigue siendo cierto aunque la pantalla del comprobador no tenga botón «Permitir»: se hace en el
   filtro, en «Excepciones».
-  **Sustituida** por el texto del abogado de 2026-12-20 para los avisos de phishing y malware, que es el que se
-  muestra y el que lleva este Anexo: `docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md`.
 - `check_allowed_by_user` dice que el usuario permitió el dominio en el filtro sin bajar el nivel del resultado.
 
 ## 6. «Copiar enlace limpio» junto a «Precaución»

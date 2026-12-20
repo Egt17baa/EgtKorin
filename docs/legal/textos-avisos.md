@@ -2,17 +2,19 @@
 <!-- Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE. -->
 # Textos fijos del canal de avisos de falsos positivos
 
-Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la
-tercera ronda de C0.2, §4.3 (`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`), con la vía formal puesta. T6m y T8m:
-texto del abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`,
-director §114.1). T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y
-para un nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`,
-con sus condiciones de uso); T9 y su cierre quedan para cuando no se puede leer la publicación. R0 a R5, R9′ y R10:
-textos del abogado para la revisión mensual y los vigilantes (R2 sin la última frase de su segunda viñeta, enmienda
-73; su línea «sin comprobar»: `docs/legal/dictamenes/2026-12-20-r2-sin-comprobar.md`). El flujo solo sustituye los
-marcadores (`<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`, `<fuentes>`, `<fecha>`, `<numero>`, `<fecha-hoy>`,
-`<n>`, `<m>`, `<numeros>`, `<sin-comprobar>`, `<ultima>`) por datos propios y añade a T1 a T9 (T6m, T8m, T9b, su
-cierre y T5p incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.».
+Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la tercera
+ronda de C0.2, §4.3 (`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`), con la vía formal puesta. T6m y T8m: texto del
+abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`, director
+§114.1). T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y para un
+nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`, con sus
+condiciones de uso; la última frase de T5p, según la nota de corrección del abogado de
+`docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md`); T9 y su cierre quedan para cuando no se puede
+leer la publicación. R0 a R5, R9′ y R10: textos del abogado para la revisión mensual y los vigilantes (R2 sin la última
+frase de su segunda viñeta, enmienda 73; su línea «sin comprobar»:
+`docs/legal/dictamenes/2026-12-20-r2-sin-comprobar.md`). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`,
+`<fuente>`, `<via-fuente>`, `<fuentes>`, `<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`,
+`<sin-comprobar>`, `<ultima>`) por datos propios y añade a T1 a T9 (T6m, T8m, T9b, su cierre y T5p incluidos) la línea
+«Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.».
 
 ## T1 · `malformed`
 
@@ -273,14 +275,14 @@ cierre y T5p incluidos) la línea «Respuesta automática de EgtKorin.» / «Aut
 > Según las listas publicadas por EgtKorin el `<fecha>`, `<dominio>` no figura en ninguna lista de peligro, pero
 > figura en la lista de «Precaución» de `<lista>`. Esa lista reúne servicios de ese tipo, con los que se pueden
 > publicar enlaces o webs de terceros; **no es una valoración de la web** ni dice que sea peligrosa. En EgtKorin
-> produce un aviso de precaución, no un bloqueo. Quien use EgtKorin puede pulsar «Permitir este dominio».
+> produce un aviso de precaución, no un bloqueo. Como no se bloquea, no hay nada que permitir.
 
 **English:**
 
 > According to the lists published by EgtKorin on `<fecha>`, `<dominio>` is not in any danger list, but it is in the
 > "Caution" list of `<lista>`. That list gathers services of that type, which can be used to publish third parties'
 > links or websites; **it is not an assessment of the website** and does not say it is dangerous. In EgtKorin it
-> produces a caution warning, not a block. Anyone using EgtKorin can tap "Allow this domain".
+> produces a caution warning, not a block. Since it is not blocked, there is nothing to allow.
 
 ## R0 · `tracking_title`
 

@@ -503,7 +503,13 @@ class Unreadable(unittest.TestCase):
                       "lista de peligro, pero figura en la lista de «Precaución» de acortadores de enlaces.", flat)
         self.assertIn("`corto.test` is not in any danger list, but it is in the \"Caution\" list of link shorteners.",
                       flat)
-        self.assertIn("En EgtKorin produce un aviso de precaución, no un bloqueo.", flat)
+        self.assertIn("En EgtKorin produce un aviso de precaución, no un bloqueo. Como no se bloquea, no hay nada que "
+                      "permitir.", flat)
+        self.assertIn("produces a caution warning, not a block. Since it is not blocked, there is nothing to allow.",
+                      flat)
+        # Counsel's note of 2026-12-20: a caution list never blocks, so there is no «Permitir este dominio» to tap.
+        self.assertNotIn("Permitir este dominio", flat)
+        self.assertNotIn("Allow this domain", flat)
         self.assertTrue(a.comment.rstrip().endswith(fp.CLOSING["en"]))
         b = fp.triage(report("x.aloja.test"), self.full(), VIAS, [], NOW)
         self.assertEqual(b.text_id, "caution_only")
@@ -704,9 +710,25 @@ class Multi(unittest.TestCase):
         assert_counsels_text(self, MULTI, ("listed_facts_multi", "still_listed_closed_multi"))
 
 
+def counsels_substitutions(text):
+    """{(text id, lang): (old sentence, new sentence)} from the «## Nota del abogado» sections of an opinion: the
+    first `id` in the note, then per language «- **Sustituye ES:** «old»» and «- **ES:** «new»» (EN alike)."""
+    subs = {}
+    for note in text.split("\n## Nota del abogado")[1:]:
+        note = note.split("\n## ", 1)[0]
+        tid = re.search(r"`([a-z_]+)`", note).group(1)
+        for lang, head in (("es", "ES"), ("en", "EN")):
+            old = re.search(r"- \*\*Sustituye %s:\*\* «(.*)»$" % head, note, re.M).group(1)
+            new = re.search(r"- \*\*%s:\*\* «(.*)»$" % head, note, re.M).group(1)
+            subs[(tid, lang)] = (old, new)
+    return subs
+
+
 def assert_counsels_text(test, path, ids):
-    """Each text of `ids` in docs/legal/textos-avisos.md is, word for word, the quoted text of counsel's `path`."""
+    """Each text of `ids` in docs/legal/textos-avisos.md is, word for word, the quoted text of counsel's `path`, with
+    the substitutions of counsel's later notes in it applied."""
     text = path.read_text(encoding="utf-8")
+    subs = counsels_substitutions(text)
     texts = fp.load_texts()
     for tid in ids:
         section = text[text.index("`%s`" % tid):]
@@ -721,7 +743,12 @@ def assert_counsels_text(test, path, ids):
                 elif started and line.strip():
                     break
             test.assertTrue(quote, (tid, lang))
-            test.assertEqual(" ".join(texts[tid][lang].split()), " ".join(" ".join(quote).split()), (tid, lang))
+            want = " ".join(" ".join(quote).split())
+            if (tid, lang) in subs:
+                before, after = subs[(tid, lang)]
+                test.assertEqual(want.count(before), 1, (tid, lang))
+                want = want.replace(before, after)
+            test.assertEqual(" ".join(texts[tid][lang].split()), want, (tid, lang))
 
 
 class Texts(unittest.TestCase):
@@ -747,6 +774,7 @@ class Texts(unittest.TestCase):
     def test_inconclusive_and_caution_texts_match_counsels_text(self):
         self.assertIn("lists_inconclusive", fp.OTHER_TEXTS)
         assert_counsels_text(self, INCONCLUSIVE, ("lists_inconclusive", "lists_inconclusive_closed", "caution_only"))
+        self.assertIn(("caution_only", "es"), counsels_substitutions(INCONCLUSIVE.read_text(encoding="utf-8")))
 
     def test_r2_unchecked_line_matches_counsels_text(self):
         self.assertIn("relation_unchecked", fp.OTHER_TEXTS)

@@ -57,3 +57,12 @@ tap "Allow this domain".») de `lists_unreadable_closed` y `lists_inconclusive_c
 Justificación: la frase de la variante C es cierta sea cual sea la lista y no afirma nada sobre el dominio. En T6,
 T6m, T8 y T8m el flujo ya conoce `<lista>`, así que puede decir solo lo que es cierto para ese caso. En la variante B
 se quita «Mientras tanto», que dejaba esperar una salida inmediata.
+
+> **Nota de corrección (2026-12-20).** La premisa de este dictamen era inexacta: los dominios de listas de phishing o
+> malware sí se pueden permitir en la app, pero solo desde su bloqueo en el Registro y con una confirmación que nombra
+> el riesgo; desde la notificación, no. La frase «Puedes permitir este dominio» se quita de `fp_report_where` porque,
+> junto a «No se puede permitir desde aquí», resultaba confusa, no porque esos dominios nunca se puedan permitir. El
+> texto nuevo de `fp_report_where` se mantiene. Las variantes B y C propuestas después para las respuestas del canal
+> quedan anuladas: T6, T6m, T8, T8m y los cierres de T9 y T9b conservan su frase actual. En T5p la frase sobre
+> «Permitir este dominio» se sustituye por «Como no se bloquea, no hay nada que permitir.» / «Since it is not blocked,
+> there is nothing to allow.».
