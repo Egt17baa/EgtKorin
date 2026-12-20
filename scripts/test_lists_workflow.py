@@ -37,13 +37,17 @@ OVERRIDES = {
         "          INPUT_BOOTSTRAP: ${{ inputs.bootstrap }}": "          INPUT_BOOTSTRAP: 'false'",
     },
 }
-# What counts as reading or printing a file, for the R-143 allowlist (shell readers and filters, interpreters, `$(<f)`,
-# Python's open/read idioms and its print/write calls). `echo` and `printf` of shell variables are left to review:
-# no variable of today's dry run holds an entry (they hold names, counts, sha256 and plan lines).
+# What counts as reading or printing a file, for the R-143 allowlist: shell readers and filters, interpreters, `$(<f)`,
+# `read` (as in `while read … < file`), `mapfile`/`readarray`, any `curl` (it writes to stdout unless told
+# otherwise), `gh release download` to stdout (`-O -`, `--output -`), and Python's open/read idioms and its print and
+# write calls. The one residual, left to review: `echo`/`printf` of a shell variable. No variable of today's dry run
+# holds an entry (they hold names, counts, sha256 and plan lines), and every way a variable could be filled from a
+# file (`$(cat …)`, `$(<…)`, `read`, `mapfile`, python) is itself matched here.
 FILE_READER = re.compile(
     r"(^|[\s|;&(`$])(cat|tac|head|tail|tee|less|more|nl|xxd|od|hexdump|zcat|zless|gunzip|strings|sed|awk|grep|egrep"
     r"|fgrep|cut|tr|sort|uniq|column|paste|diff|cmp|wc|base64|jq|ls|find|stat|dd|xargs|python|python3|perl|ruby|node"
-    r"|sh|bash)\b|\$\(<|\bopen\(|read_text|read_bytes|\.read\(|readlines|readline|\bprint\(|sys\.std(out|err)\.write")
+    r"|sh|bash|read|mapfile|readarray|curl|wget)\b|\$\(<|\bopen\(|read_text|read_bytes|\.read\(|readlines|readline"
+    r"|\bprint\(|sys\.std(out|err)\.write|\bgh\s+release\s+download\b.*\s(-O|--output)(\s+|=)-(\s|$)")
 # Every command of lists-dry-run.yml that reads or prints a file, reviewed for R-143 (step, command). Change one only
 # after checking it prints no downloaded entry, built list or fp-report line.
 FILE_READERS = [
@@ -324,7 +328,8 @@ def run_commands(workflow, job="build"):
 
 
 def expressions(workflow):
-    """([(line, expr)] inside `run:` scripts, [(line, expr)] anywhere else), comment lines skipped."""
+    """([(line, expr)] inside `run:` scripts, [(line, expr)] anywhere else). Comment lines are included: GitHub
+    expands `${{ }}` in a `run:` script before the shell sees it, so a `#` comment there is no protection (review R1)."""
     in_run, other, run_block = [], [], False
     for l in lines(workflow):
         if run_block and (l.startswith("          ") or not l.strip()):
@@ -336,9 +341,10 @@ def expressions(workflow):
             if m:
                 run_block = m.group(1) == "|"
                 target = in_run
-        if l.strip().startswith("#"):
-            continue
-        target.extend((l, e) for e in re.findall(r"\$\{\{.*?\}\}", l))
+        found = re.findall(r"\$\{\{.*?\}\}", l)
+        if l.count("${{") != len(found):
+            raise AssertionError("a `${{` not closed on its line: %r" % l)
+        target.extend((l, e) for e in found)
     return in_run, other
 
 
