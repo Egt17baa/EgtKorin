@@ -469,7 +469,8 @@ def lookup(release, name, vias):
     every source the manifest names for the kind, in its order, each [name, via] or None for the project's own
     list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; UNKNOWN
     otherwise: a withheld kind (amendment 67: the source may still list it), a name only in a «Precaución» list, a
-    danger kind with several sources (which of them lists the name is not known: §114.1 (A)), or none."""
+    danger kind with several sources (which of them lists the name is not known: §114.1 (A)), a kind whose one
+    source is the project's own list (never named as a source), or none."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -479,6 +480,8 @@ def lookup(release, name, vias):
         if listed:
             if not sources or (len(sources) > 1 and kind in DANGER_KINDS):
                 return UNKNOWN
+            if len(sources) == 1 and sources[0][1] == OWN_URL % kind:
+                return UNKNOWN  # T6 would name the own list as «la fuente EgtKorin» (review FP-5b, R1-m1)
             if len(sources) == 1:
                 named = [[s, vias.get(s) or via_for(u)] for s, u in sources]
             else:

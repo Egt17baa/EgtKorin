@@ -622,6 +622,18 @@ class Multi(unittest.TestCase):
         self.assertNotIn("Fuente C", a.comment)
         self.assertNotIn("c.test", a.comment)
 
+    def test_a_kind_whose_one_source_is_the_own_list_is_t9b_never_a_named_source(self):
+        rel = self.ads([OWN])
+        a = fp.triage(report("propio.test"), rel, VIAS, [], NOW)
+        self.assertEqual(a.text_id, "lists_inconclusive")
+        for claim in ("**EgtKorin**", OWN[1], "Egt17baa/EgtKorin/issues", "figura en la lista"):
+            self.assertNotIn(claim, a.comment)
+        first = fp.triage(report("propio.test"), self.ads(), VIAS, [], NOW)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": first.comment}]
+        end = fp.daily_look(issue, comments, rel, VIAS, NOW + datetime.timedelta(days=14))
+        self.assertEqual(end.text_id, "still_listed_closed_multi")
+        self.assertNotIn("**EgtKorin**", end.comment)
+
     def test_a_danger_kind_never_uses_the_multi_source_texts(self):
         two = [(SOURCE, "https://hole.cert.pl/x"), ("Otra", "https://otra.test/x")]
         for kind in ("phishing", "malware"):
