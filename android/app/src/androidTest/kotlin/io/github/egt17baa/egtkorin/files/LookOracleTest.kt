@@ -1117,7 +1117,14 @@ class LookOracleTest {
         file.writeText("case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}\n")
         startWatch(config)
         if (eicar) log("rt8 look eicar_list hashes=${eicarList.install(EICAR_SHA)}")
-        mark("rt8 look case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}")
+        // o-3 (ORD-4405): the non-UTF-8 case runs twice into one trace, so each run's first line says which run it
+        // is (1: twin-first, 2: main); the script checks both. A case given no phase writes none.
+        val run = when (args.getString(PHASE_ARGUMENT)) {
+            null -> ""
+            PHASE_TWIN_FIRST -> " run=1"
+            else -> " run=2"
+        }
+        mark("rt8 look case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}$run")
         body(relative)
         // Director decisions-7 §35.1: closes whose look read bytes with no MODIFY and no gap, in this case's folder.
         val broken = LookGate.process.premiseBrokenUnder(File(storage, relative).path)

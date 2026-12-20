@@ -1235,12 +1235,15 @@ class NonUtf8PidTest(unittest.TestCase):
             calls = _stand_ins(Path(d))
             logcat = Path(d) / "logcat.txt"
             logcat.write_text(
-                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look case=nonutf8 config=both "
-                "dir=Download/egtkorin-look-nonutf8-7\n"
+                # o-3 (ORD-4405): each run's first line, with its run.
+                "12-18 14:21:00.000   300   330 I EgtKorinE2E: rt8 look case=nonutf8 config=both "
+                "dir=Download/egtkorin-look-nonutf8-7 pid=300 run=1\n"
                 "12-18 14:21:00.000   300   330 I EgtKorinE2E: rt8 look nonutf8 pid=300 debuggable=true "
                 "phase=twin_first\n"
                 "12-18 14:21:30.000   300   330 I EgtKorinE2E: rt8 look nonutf8 twin_first_done twin_first=none "
                 "pid_end=300\n"
+                "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look case=nonutf8 config=both "
+                "dir=Download/egtkorin-look-nonutf8-7 pid=411 run=2\n"
                 "12-18 14:22:00.000   411   430 I EgtKorinE2E: rt8 look nonutf8 pid=411 debuggable=true phase=main\n"
                 "12-18 14:22:03.000   411   431 I EgtKorinE2E: rt8 rs unread type=GONE "
                 "path=/storage/emulated/0/Download/egtkorin-look-nonutf8-7/x-\u00ff.txt\n"
@@ -1288,7 +1291,9 @@ class TwinFirstByTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             calls = _stand_ins(Path(d))
             logcat = Path(d) / "logcat.txt"
-            head = (self.P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={self.D}\n"
+            # o-3 (ORD-4405): each run's first line, with its run.
+            head = (self.P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={self.D} pid=300 run=1\n"
+                    + self.P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={self.D} pid=411 run=2\n"
                     + self.P.format(s=0) + "rt8 look nonutf8 pid=411 debuggable=false\n")
             tail = self.P.format(s=9) + "rt8 look nonutf8 shell=written alive=yes pid_end=411\n"
             if window:

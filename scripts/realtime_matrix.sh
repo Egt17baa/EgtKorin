@@ -1139,7 +1139,7 @@ nonutf8_pid() {
 # then the main run, handed the twin-first fields. The pids are compared per run (each run is its own process).
 nonutf8_probe() {
   local text trace dir pid_before pid_after jni left unread by first lost=no started gone
-  local t0 cleaned fields skip="" pb1 pa1 pb2 pa2
+  local t0 cleaned fields skip="" pb1 pa1 pb2 pa2 runs run missing heads
   t0="$(date +%s)"
   left="$(left_s "${case_s[nonutf8]}")"
   if [ "$left" -lt 120 ]; then
@@ -1198,11 +1198,21 @@ $(timeout "$left" adb shell am instrument -w -e e2eLook nonutf8 -e e2eLookTrigge
   fi
   jni="$(grep -c 'JNI DETECTED ERROR' "$trace" || true)"
   started="$(case_state nonutf8 both "$dir" "$text" "$trace")"
-  if ! grep -qF "rt8 look case=nonutf8 config=both dir=$dir" "$trace"; then
-    # Lost (the case started and the trace has no first line of it), or the case never started: nothing of the
+  # o-3 (ORD-4405; review-hfix m-1): both runs write into this one trace (the log is cleared before the first only),
+  # each its own first line with `run=1` (twin-first) or `run=2` (main). Each run that was started must have its
+  # line: one missing is a trace that lost that run's head, while the other's line would hide it.
+  runs=1
+  if [ -z "$skip" ]; then runs="1 2"; fi
+  missing=""
+  heads="$({ grep -F "rt8 look case=nonutf8 config=both dir=$dir pid=" "$trace" || true; } | tr -d '\r')"
+  for run in $runs; do
+    if ! grep -qE " run=$run( |\$)" <<<"$heads"; then missing="${missing:+$missing,}$run"; fi
+  done
+  if [ -n "$missing" ]; then
+    # Lost (the case started and the trace has no first line of a run), or the case never started: nothing of the
     # folder is read from the trace.
     if [[ "$started" == started=yes* ]]; then lost=yes; fi
-    echo "look nonutf8 build=$1 case_state $started log_lost=$lost" | tee -a "$log"
+    echo "look nonutf8 build=$1 case_state $started missing_runs=$missing log_lost=$lost" | tee -a "$log"
   fi
   unread=0
   if [ "$lost" = no ]; then unread="$({ grep -F "$dir/" "$trace" || true; } | grep -c 'rt8 rs unread' || true)"; fi

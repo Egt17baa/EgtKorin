@@ -18,7 +18,8 @@ PKG = "io.github.egt17baa.egtkorin"
 
 # The stand-in: every call logged; its state in $FAKE (a folder); what goes wrong chosen by environment variables
 # that hold case names (FAKE_LOST: the trace has lost the case's first line; FAKE_DEAD: the case never starts;
-# FAKE_NO_FILE: the app's own case file is not readable).
+# FAKE_NO_FILE: the app's own case file is not readable). FAKE_LOST_RUNS (o-3, ORD-4405): the non-UTF-8 case's runs
+# (1: twin-first, 2: main) whose first line the trace has lost while the other run's is there.
 ADB = r'''#!/usr/bin/env python3
 import os, re, sys, hashlib
 from pathlib import Path
@@ -67,6 +68,9 @@ def nonutf8_end(pid, phase):
                 f"shown_before_first=yes shown_twin_first=no pid_end={pid}")
     first = read("nonutf8-first").replace(",", " ")
     return f"rt8 look nonutf8 shell=- alive=yes {first} pid_end={pid}"
+def run_of(phase):
+    """o-3: the run number the device test writes on the non-UTF-8 case's first line (1: twin-first, 2: main)."""
+    return "1" if phase == "twin_first" else "2"
 def trace():
     case, config, d, pid = last()
     if not case or case in env("FAKE_DEAD"): return
@@ -74,9 +78,16 @@ def trace():
     if case in env("FAKE_LOST"):
         print(P.format(s=5) + "rt8 lookup lstat path=/storage/emulated/0/" + d + "/f-0.txt"); return
     phase = read("nonutf8-phase")
+    run = ""
     if case == "nonutf8":
+        # One dump holds both runs (the log is cleared before the first only): each run's first line, in order.
+        for n, p in (ln.split() for ln in read("nonutf8-runs").splitlines()[:-1]):
+            if n not in env("FAKE_LOST_RUNS"):
+                print(P.format(s=0) + f"rt8 look case={case} config={config} dir={d} pid={p} run={n}")
         print(P.format(s=0) + f"rt8 look nonutf8 pid={pid} debuggable=false phase={phase}")
-    print(P.format(s=1) + f"rt8 look case={case} config={config} dir={d} pid={pid}")
+        run = " run=" + run_of(phase)
+    if run[5:] not in env("FAKE_LOST_RUNS"):
+        print(P.format(s=1) + f"rt8 look case={case} config={config} dir={d} pid={pid}{run}")
     sys.stdout.write("".join(P.format(s=2) + ln + "\n" for ln in extra.splitlines()))
     if case == "nonutf8":
         print(P.format(s=8) + nonutf8_end(pid, phase))
@@ -117,9 +128,12 @@ elif "am instrument" in line:
             phase = (re.search(r"-e e2eLookPhase (\S+)", line) or [None, "main"])[1]
             (fake / "nonutf8-phase").write_text(phase)
             (fake / "nonutf8-first").write_text((re.search(r"-e e2eLookFirst (\S+)", line) or [None, ""])[1])
+            with open(fake / "nonutf8-runs", "a") as f:
+                f.write(f"{run_of(phase)} {pid}\n")
             print(f"\nrt8 look nonutf8 pid={pid} debuggable=false phase={phase}")
             print("\n" + nonutf8_end(pid, phase))
-        print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}")
+        run = f" run={run_of(read('nonutf8-phase'))}" if case == "nonutf8" else ""
+        print(f"\nrt8 look case={case} config={config} dir={d} pid={pid}{run}")
         if os.environ.get("FAKE_COUNT_ROWS"):
             # §57.3 H1: the rows the case dumped, as it logs them (FAKE_COUNT_WRONG: the cases whose count is off).
             n = sum(1 for ln in read("rows-" + case).splitlines() if ln.startswith("row "))
@@ -338,6 +352,18 @@ class WholeRunTest(unittest.TestCase):
                       self.look)
         self.assertIn("-e e2eLookDir Download/egtkorin-look-nonutf8-7 ", next(c for c in self.calls if "#nonutf8" in c))
 
+    def test_nonutf8_both_headers_present_is_judged(self):
+        """o-3 (ORD-4405), the control: both runs' first lines in the trace, so the twin case is judged."""
+        look, out = self.look, self.out
+        trace = out["trace-look-nonutf8-not-debuggable.txt"]
+        for n in ("1", "2"):
+            self.assertRegex(trace, r"rt8 look case=nonutf8 config=both dir=Download/egtkorin-look-nonutf8-7 "
+                             r"pid=\d+ run=" + n)
+        probe = next(ln for ln in look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
+        self.assertRegex(probe, r" log_lost=no ")
+        row = next(ln for ln in out["rows.txt"].splitlines() if "row=nonutf8-nd " in ln)
+        self.assertNotIn("log_lost", row)
+
     def test_row_9_logs_what_r116_needs(self):
         """§42.3: the pid at each poll, the services dump, the system and events buffers after the kill, how many
         stops came before, and whether the watch's notification was still shown."""
@@ -352,6 +378,35 @@ class WholeRunTest(unittest.TestCase):
             self.assertIn(name, self.out)
         self.assertIn("FileWatchService", self.out["row9-services-after-the-wait.txt"])
         self.assertIn("am_proc_died", self.out["row9-events-after-the-wait.txt"])
+
+
+class NonUtf8RunHeadersTest(unittest.TestCase):
+    """o-3 (ORD-4405; review-hfix m-1): the non-UTF-8 case runs twice on one trace, and each run's first line is
+    checked: the trace that lost the twin-first run's head but kept the main run's is `log_lost=yes`, its row is red
+    as not judged and its `jni=` is not cited; with both lines it is judged."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.look, cls.calls, cls.out = run(env={"FAKE_LOST_RUNS": "1"}, not_debuggable=True)
+
+    def test_each_run_writes_its_own_first_line(self):
+        case = (ROOT / "android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/files/LookOracleTest.kt") \
+            .read_text(encoding="utf-8")
+        self.assertIn('mark("rt8 look case=$name config=$config dir=$relative pid=${android.os.Process.myPid()}$run")',
+                      case)
+        self.assertIn("PHASE_TWIN_FIRST -> \" run=1\"", case)
+
+    def test_nonutf8_first_run_without_its_header_is_log_lost(self):
+        trace = self.out["trace-look-nonutf8-not-debuggable.txt"]
+        dir_ = "dir=Download/egtkorin-look-nonutf8-7 "
+        self.assertNotRegex(trace, "rt8 look case=nonutf8 config=both " + dir_ + r"pid=\d+ run=1")
+        self.assertRegex(trace, "rt8 look case=nonutf8 config=both " + dir_ + r"pid=\d+ run=2")
+        probe = next(ln for ln in self.look.splitlines() if ln.startswith("look nonutf8 build=not-debuggable "))
+        self.assertRegex(probe, r" twin_first_by=none log_lost=yes ")
+        row = next(ln for ln in self.out["rows.txt"].splitlines() if "row=nonutf8-nd " in ln)
+        self.assertRegex(row, r"result=fail .*not run: log_lost")
+        self.assertNotIn("jni", row)
+        self.assertIn("missing_runs=1", self.out["instrument.txt"])
 
 
 class LostStreamTest(unittest.TestCase):
