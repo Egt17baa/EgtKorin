@@ -142,7 +142,7 @@ class LinkChecker(
             if (!native.isEngineAvailable()) {
                 CheckResult.Refused(Refusal.ENGINE_UNAVAILABLE)
             } else {
-                CheckResult.Done(runOnce(run))
+                runOnce(run)
             }
         } catch (e: CancellationException) {
             throw e
@@ -155,7 +155,7 @@ class LinkChecker(
             CheckResult.Refused(Refusal.FAILED)
         }
 
-    private suspend fun runOnce(run: (Long) -> String): CheckOutcome {
+    private suspend fun runOnce(run: (Long) -> String): CheckResult.Done {
         val active = lists()
         val neverBlock = assets.neverBlock()?.let(EngineConfig::parseNeverBlock).orEmpty()
         val users = CheckConfig.userAllow(allowed(), neverBlock)
@@ -168,7 +168,7 @@ class LinkChecker(
                 native.nativeCheckClose(handle)
             }
         val age = ListsAge.state(active?.generatedAtUnix, clock())
-        return CheckReportParser.parse(report, age, config.missing)
+        return CheckResult.Done(CheckReportParser.parse(report, age, config.missing), active)
     }
 
     private fun utf8Bytes(s: String): Int = s.toByteArray(Charsets.UTF_8).size

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.check
 
+import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.JsonException
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
@@ -67,13 +68,33 @@ data class CheckOutcome(
 
 /** What a check gave: an [Outcome][Done], or why it could not run. */
 sealed interface CheckResult {
+    /**
+     * A check's [outcome] and the [lists] it was checked with (null: none installed then). A «Peligro» names the
+     * sources and date of [lists] only through [listsForSources] (review I-2), never of whatever is installed when it
+     * is shown.
+     */
     data class Done(
         val outcome: CheckOutcome,
+        val lists: ActiveLists?,
     ) : CheckResult
 
     data class Refused(
         val why: Refusal,
     ) : CheckResult
+}
+
+/**
+ * The generation whose manifest sources and date a sentence about this check may name (`listSourcesLine`,
+ * `manifestSources`): [CheckResult.Done.lists] only while [installed] is that very generation (the same
+ * `generated_at` and the same files), the rule of `HashSources.forMatchAt` (review M-4). Null when another generation
+ * has been installed since, none is, or the check had none: the sentence then takes its form without sources
+ * (`_no_sources`). Never the sources of a list the check did not use.
+ */
+fun CheckResult.Done.listsForSources(installed: ActiveLists?): ActiveLists? {
+    val checked = lists ?: return null
+    val same = installed != null && checked.generatedAtUnix == installed.generatedAtUnix &&
+        checked.files == installed.files
+    return checked.takeIf { same }
 }
 
 /** Why a check did not run: never a result, never «Sin coincidencias». */

@@ -442,6 +442,34 @@ class LinkCheckerTest {
         assertTrue("list_missing:malware" in unknown.issues)
     }
 
+    // --- review I-2: the result says which generation it was checked with -----------------------------------------
+
+    @Test
+    fun a_result_carries_the_lists_it_was_checked_with() {
+        var active: ActiveLists? = lists(dir = "/data/lists/gen-1")
+        val checker = checker(active = { active })
+        val first = runBlocking { checker.checkText("x.test") } as CheckResult.Done
+        assertEquals(lists(dir = "/data/lists/gen-1"), first.lists)
+        active = null
+        val none = runBlocking { checker.checkText("x.test") } as CheckResult.Done
+        assertNull(none.lists)
+    }
+
+    @Test
+    fun sources_lists_only_for_the_generation_checked() {
+        val gen1 = lists(dir = "/data/lists/gen-1")
+        val gen2 = lists(generatedAtUnix = genAt + 60, dir = "/data/lists/gen-2")
+        val done = runBlocking { checker(active = { gen1 }).checkText("x.test") } as CheckResult.Done
+        // The same generation still installed: its manifest and date may be named.
+        assertEquals(gen1, done.listsForSources(lists(dir = "/data/lists/gen-1")))
+        // Another generation installed since, none, or the same date from other files: the form without sources.
+        assertNull(done.listsForSources(gen2))
+        assertNull(done.listsForSources(null))
+        assertNull(done.listsForSources(lists(dir = "/data/lists/gen-3")))
+        val unknown = runBlocking { checker(active = { null }).checkText("x.test") } as CheckResult.Done
+        assertNull(unknown.listsForSources(gen1))
+    }
+
     companion object {
         val ALL_KINDS = listOf("ads", "trackers", "phishing", "malware", "hashes", "shorteners", "hosting", "psl")
 
