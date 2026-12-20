@@ -112,6 +112,22 @@ object KorinNative : KorinNativeApi {
 
     external override fun nativeScanClose(scan: Long)
 
+    external override fun nativeCheckOpen(configJson: String): Long
+
+    external override fun nativeCheckText(
+        check: Long,
+        text: String,
+        budgetMs: Long,
+    ): String
+
+    external override fun nativeCheckQr(
+        check: Long,
+        payload: String,
+        budgetMs: Long,
+    ): String
+
+    external override fun nativeCheckClose(check: Long)
+
     /**
      * Bytes allocated through the engine library's Rust heap right now (its counting allocator), or -1:
      * only the debug build's library has the counter (cargo feature `heap-stats`), never release or prueba.

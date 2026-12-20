@@ -108,4 +108,20 @@ abstract class NoFilterNative : KorinNativeApi {
     ): BooleanArray = unused()
 
     override fun nativeScanClose(scan: Long): Unit = unused()
+
+    override fun nativeCheckOpen(configJson: String): Long = unused()
+
+    override fun nativeCheckText(
+        check: Long,
+        text: String,
+        budgetMs: Long,
+    ): String = unused()
+
+    override fun nativeCheckQr(
+        check: Long,
+        payload: String,
+        budgetMs: Long,
+    ): String = unused()
+
+    override fun nativeCheckClose(check: Long): Unit = unused()
 }

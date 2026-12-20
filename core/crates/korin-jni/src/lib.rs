@@ -48,14 +48,19 @@
 //! array (`String[]`, `byte[][]`) is checked with `IsInstanceOf` before it is
 //! used (`wrong element type: <name>`). Strings are decoded leniently
 //! (malformed MUTF-8 turns into U+FFFD) and then fail the validation of
-//! [`api`].
+//! [`api`], except the text and QR content of the checker (`nativeCheckText`,
+//! `nativeCheckQr`), which are decoded strictly ([`api::decode_java_utf8`]): a
+//! lone surrogate is a `content` error, never a silent replacement.
 //!
 //! # Memory
 //!
 //! Every Java string is measured before it is copied (UTF-16 length, then
 //! MUTF-8 byte length) and refused if it is over its cap: 64 bytes for hex
 //! keys and hashes, 16 for a list kind, 4096 for a path, 1 MiB for
-//! `configJson`/`upstreamJson`/`trackersJson`. `sig` (64 bytes) and
+//! `configJson`/`upstreamJson`/`trackersJson`; the checker's text, 65 536
+//! UTF-16 units and 131 072 MUTF-8 bytes, and its QR content, 4 096 units and
+//! 8 192 bytes. The checker's list files are read by Rust from their paths
+//! (each at most 64 MiB, the PSL 2 MiB, 128 MiB in all). `sig` (64 bytes) and
 //! `manifest` (at most 1 MiB) are copied into Rust only after their array
 //! length passed the gate; at most 8 public keys, 64 scan paths, 64
 //! descriptors and 200 000 hashes of exactly 32 bytes (each length-checked
@@ -339,6 +344,38 @@ fn read_string_capped(
     max_bytes: usize,
     too_long: fn() -> ApiError,
 ) -> Result<String, Failure> {
+    measure_string(env, s, name, max_units, max_bytes, too_long)?;
+    Ok(s.try_to_string(env)?)
+}
+
+/// [`read_string_capped`] decoded **strictly** with [`api::decode_java_utf8`]: a Java string
+/// that is not valid UTF-16 (a lone surrogate) fails with `not_text()` instead of turning into
+/// U+FFFD. For the attacker text of the checker, where a silent replacement would change what
+/// is checked.
+fn read_text(
+    env: &Env<'_>,
+    s: &JString<'_>,
+    name: &str,
+    max_units: usize,
+    max_bytes: usize,
+    too_long: fn() -> ApiError,
+    not_text: fn() -> ApiError,
+) -> Result<String, Failure> {
+    measure_string(env, s, name, max_units, max_bytes, too_long)?;
+    let chars = s.mutf8_chars(env)?;
+    Ok(api::decode_java_utf8(chars.to_bytes()).ok_or_else(not_text)?)
+}
+
+/// Fails unless `s` is a non-null Java string of at most `max_units` UTF-16
+/// units and `max_bytes` MUTF-8 bytes; copies nothing.
+fn measure_string(
+    env: &Env<'_>,
+    s: &JString<'_>,
+    name: &str,
+    max_units: usize,
+    max_bytes: usize,
+    too_long: fn() -> ApiError,
+) -> Result<(), Failure> {
     non_null(s, name)?;
     if env.exception_check() {
         return Err(Failure::Jni(jni::errors::Error::JavaException));
@@ -364,7 +401,7 @@ fn read_string_capped(
     if usize::try_from(bytes).map_or(true, |b| b > max_bytes) {
         return Err(too_long().into());
     }
-    Ok(s.try_to_string(env)?)
+    Ok(())
 }
 
 /// The class of the elements an object array must hold (`java/lang/String`,
@@ -866,6 +903,108 @@ pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeM
         out.set_region(env, 0, &matched)?;
         Ok(out)
     })
+}
+
+/// `KorinNative.nativeCheckOpen(configJson: String): Long`: [`api::check_open`]. The config is
+/// measured (at most 1 MiB) before it is copied.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(Ljava/lang/String;)J` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckOpen<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    config_json: JString<'local>,
+) -> jlong {
+    entry(unowned, |env| {
+        let config = read_string(
+            env,
+            &config_json,
+            "configJson",
+            api::MAX_CONFIG_BYTES,
+            || ApiError::limit("configJson larger than 1 MiB"),
+        )?;
+        Ok(api::check_open(&config)?)
+    })
+}
+
+/// The text that makes `nativeCheckText` panic, only with the `jvm-test` feature: the JVM test
+/// checks that a panic inside a check becomes `KorinException` of kind `internal`.
+#[cfg(feature = "jvm-test")]
+const JVM_TEST_PANIC: &str = "\0korin-jvm-test-panic";
+
+/// `KorinNative.nativeCheckText(check: Long, text: String, budgetMs: Long): String`:
+/// [`api::check_text`]. The text is measured before it is copied (at most 65 536 UTF-16 units
+/// and 131 072 MUTF-8 bytes, which any text of at most 65 536 UTF-8 bytes fits) and decoded
+/// strictly: a lone surrogate is `text is not valid UTF-16` (`content`), never U+FFFD.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JLjava/lang/String;J)Ljava/lang/String;` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckText<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    check: jlong,
+    text: JString<'local>,
+    budget_ms: jlong,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let text = read_text(
+            env,
+            &text,
+            "text",
+            api::MAX_CHECK_TEXT_BYTES,
+            2 * api::MAX_CHECK_TEXT_BYTES,
+            || ApiError::limit("text longer than 64 KiB"),
+            || ApiError::content("text is not valid UTF-16"),
+        )?;
+        #[cfg(feature = "jvm-test")]
+        assert_ne!(text, JVM_TEST_PANIC, "forced panic for the jvm-test");
+        Ok(env.new_string(api::check_text(check, &text, budget_ms)?)?)
+    })
+}
+
+/// `KorinNative.nativeCheckQr(check: Long, payload: String, budgetMs: Long): String`:
+/// [`api::check_qr`]. The content is measured (at most 4 096 UTF-16 units and 8 192 MUTF-8
+/// bytes) and decoded strictly, like [`nativeCheckText`](Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckText):
+/// a lone surrogate is `QR content is not valid UTF-16` (`content`).
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(JLjava/lang/String;J)Ljava/lang/String;` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckQr<'local>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    check: jlong,
+    payload: JString<'local>,
+    budget_ms: jlong,
+) -> JString<'local> {
+    entry(unowned, |env| {
+        let payload = read_text(
+            env,
+            &payload,
+            "payload",
+            api::MAX_CHECK_QR_BYTES,
+            2 * api::MAX_CHECK_QR_BYTES,
+            || ApiError::limit("QR content longer than 4 KiB"),
+            || ApiError::content("QR content is not valid UTF-16"),
+        )?;
+        Ok(env.new_string(api::check_qr(check, &payload, budget_ms)?)?)
+    })
+}
+
+/// `KorinNative.nativeCheckClose(check: Long)`: idempotent for a known id.
+// SAFETY (`no_mangle`): unique project-owned JNI symbol; signature matches
+// `(J)V` (receiver first).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_egt17baa_egtkorin_core_KorinNative_nativeCheckClose<
+    'local,
+>(
+    unowned: EnvUnowned<'local>,
+    _this: JObject<'local>,
+    check: jlong,
+) {
+    entry(unowned, |_env| {
+        api::check_close(check)?;
+        Ok(())
+    });
 }
 
 /// `KorinNative.nativeScanClose(scan: Long)`: idempotent for a known id.

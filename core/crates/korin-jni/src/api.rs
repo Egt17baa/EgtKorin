@@ -11,6 +11,10 @@
 //! pointer. Ids start at 1, grow by one per start and are never reused, so an
 //! id below the next one to hand out is known (running, or stopped and
 //! forgotten) and any other id is unknown.
+//!
+//! The scan contexts ([`scan_open`]) and the phishing checker contexts
+//! ([`check_open`], `docs/formats.md`, «Comprobador: configuración, informe y
+//! errores») follow the same rule, each in a registry of its own.
 
 use std::io::Read;
 use std::net::SocketAddr;
@@ -123,21 +127,23 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-/// Compares the message only (tests pin the texts, which do not change).
+/// Compares the **message only**, not the [`ErrorKind`] (CORE-P08): tests pin the texts, which do
+/// not change, and check the kind apart. `ApiError == ApiError` (the derive) compares both. Code
+/// that decides what to do must look at [`ApiError::kind`], never at this comparison.
 impl PartialEq<str> for ApiError {
     fn eq(&self, other: &str) -> bool {
         self.message == other
     }
 }
 
-/// Compares the message only.
+/// Compares the message only, not the kind (see `PartialEq<str>`).
 impl PartialEq<&str> for ApiError {
     fn eq(&self, other: &&str) -> bool {
         self.message == *other
     }
 }
 
-/// Compares the message only.
+/// Compares the message only, not the kind (see `PartialEq<str>`).
 impl PartialEq<String> for ApiError {
     fn eq(&self, other: &String) -> bool {
         self.message == *other
@@ -163,10 +169,17 @@ fn tunnel_error(e: &TunnelError) -> ApiError {
         TunnelError::InvalidList { source, .. } => match source {
             FilterError::OutOfMemory => ErrorKind::Memory,
             FilterError::Rng => ErrorKind::Internal,
-            _ => ErrorKind::Content,
+            FilterError::BadMagic
+            | FilterError::UnsupportedVersion(_)
+            | FilterError::Truncated
+            | FilterError::NotSorted
+            | FilterError::ReservedNonZero
+            | FilterError::MaxLabelsZero
+            | FilterError::TooLarge => ErrorKind::Content,
         },
         TunnelError::InvalidConfig(_) | TunnelError::DuplicateList(_) => ErrorKind::Content,
         // The filter thread could not be set up, or its loop has ended: not the app's input.
+        // (`TunnelError` is `#[non_exhaustive]`: this arm also takes any variant added later.)
         _ => ErrorKind::Internal,
     };
     ApiError::new(kind, e.to_string())
@@ -283,7 +296,10 @@ fn manifest_error(e: &ManifestError) -> ApiError {
         ManifestError::Json(_) => ApiError::content("invalid manifest JSON"),
         ManifestError::BadKey => ApiError::argument(e.to_string()),
         ManifestError::Io(_) => ApiError::io(e.to_string()),
-        other => ApiError::content(other.to_string()),
+        ManifestError::BadSignature
+        | ManifestError::Invalid(_)
+        | ManifestError::SizeMismatch
+        | ManifestError::HashMismatch => ApiError::content(e.to_string()),
     }
 }
 
@@ -440,6 +456,44 @@ where
     })
 }
 
+/// A JSON array read up to `MAX` elements ([`capped_vec`]).
+enum Capped<T> {
+    /// At most `MAX` elements.
+    Within(Vec<T>),
+    /// More than `MAX`: reported by the caller as [`ErrorKind::Limit`] (CORE-P09).
+    Over,
+}
+
+/// `Vec<T>` deserialiser that collects at most `MAX` elements. A longer array is not a parse error:
+/// the elements past `MAX` are read as any JSON value and dropped, never collected, and the
+/// result is [`Capped::Over`], which the caller reports as [`ErrorKind::Limit`] (CORE-P09: over a
+/// limit is `limit`, not `content`). The rest of the document must still parse.
+fn capped_vec<'de, D, T, const MAX: usize>(d: D) -> Result<Capped<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct CappedVisitor<T, const MAX: usize>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for CappedVisitor<T, MAX> {
+        type Value = Capped<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Capped<T>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                if out.len() == MAX {
+                    while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                    return Ok(Capped::Over);
+                }
+                out.push(item);
+            }
+            Ok(Capped::Within(out))
+        }
+    }
+    d.deserialize_seq(CappedVisitor::<T, MAX>(std::marker::PhantomData))
+}
+
 /// Bound of `upstream` and `lists` before validation (the real rules are
 /// 1..=4 resolvers and one list per category; this only stops a huge array
 /// from being collected).
@@ -453,8 +507,15 @@ fn de_lists<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ListJson>, D::Error> 
     bounded_vec::<D, ListJson, MAX_SMALL_ARRAY>(d, "lists")
 }
 
-fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AllowJson>, D::Error> {
-    bounded_vec::<D, AllowJson, MAX_ALLOW_ENTRIES>(d, "allow")
+fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Capped<AllowJson>, D::Error> {
+    capped_vec::<D, AllowJson, MAX_ALLOW_ENTRIES>(d)
+}
+
+/// `allow has more than 10000 entries` after `context`, kind [`ErrorKind::Limit`] (CORE-P09).
+fn allow_over(context: &str) -> ApiError {
+    ApiError::limit(format!(
+        "{context}: allow has more than {MAX_ALLOW_ENTRIES} entries"
+    ))
 }
 
 fn de_grant<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DomainKind>, D::Error> {
@@ -484,10 +545,16 @@ impl From<AllowJson> for AllowEntry {
     fn from(a: AllowJson) -> AllowEntry {
         match a {
             AllowJson::Plain(domain) => AllowEntry::from(domain),
-            AllowJson::Granted(g) => AllowEntry {
-                domain: g.domain,
-                categories: g.categories.into_iter().map(Category::from).collect(),
-            },
+            AllowJson::Granted(g) => AllowEntry::from(g),
+        }
+    }
+}
+
+impl From<GrantedJson> for AllowEntry {
+    fn from(g: GrantedJson) -> AllowEntry {
+        AllowEntry {
+            domain: g.domain,
+            categories: g.categories.into_iter().map(Category::from).collect(),
         }
     }
 }
@@ -505,7 +572,7 @@ struct ConfigJson {
     #[serde(deserialize_with = "de_lists")]
     lists: Vec<ListJson>,
     #[serde(deserialize_with = "de_allow")]
-    allow: Vec<AllowJson>,
+    allow: Capped<AllowJson>,
 }
 
 #[derive(Deserialize)]
@@ -610,16 +677,20 @@ fn list_path(path: &str) -> Result<PathBuf, ApiError> {
 /// # Errors
 ///
 /// `configJson larger than 1 MiB`; `invalid filter config: ...` for JSON that
-/// does not match the format (unknown or missing field, wrong type, more
-/// than [`MAX_ALLOW_ENTRIES`] allowlist entries, an upstream that is not
-/// `ip:port`, a relative list path); `invalid filter configuration: ...` for
+/// does not match the format (unknown or missing field, wrong type, an
+/// upstream that is not `ip:port`, a relative list path); `invalid filter configuration: ...` for
 /// upstream rules (1..=4 resolvers, port 53); `more than one list for
-/// category ...`.
+/// category ...`. More than [`MAX_ALLOW_ENTRIES`] allowlist entries in JSON that
+/// otherwise parses is `invalid filter config: allow has more than 10000
+/// entries`, kind [`ErrorKind::Limit`] (CORE-P09).
 pub fn parse_filter_config(json: &str) -> Result<FilterSpec, ApiError> {
     if json.len() > MAX_CONFIG_BYTES {
         return Err(ApiError::limit("configJson larger than 1 MiB"));
     }
     let raw: ConfigJson = serde_json::from_str(json).map_err(|e| config_error(&e))?;
+    let Capped::Within(allow) = raw.allow else {
+        return Err(allow_over("invalid filter config"));
+    };
     let config = FilterConfig {
         upstream: parse_socket_addrs(&raw.upstream)?,
         block_mode: match raw.block_mode {
@@ -650,7 +721,7 @@ pub fn parse_filter_config(json: &str) -> Result<FilterSpec, ApiError> {
     Ok(FilterSpec {
         config,
         lists,
-        allow: raw.allow.into_iter().map(AllowEntry::from).collect(),
+        allow: allow.into_iter().map(AllowEntry::from).collect(),
     })
 }
 
@@ -723,7 +794,13 @@ fn load_hash_list(path: &str) -> Result<HashSet256, ApiError> {
     HashSet256::from_bytes(&bytes).map_err(|e| {
         let kind = match e {
             HashSetError::OutOfMemory => ErrorKind::Memory,
-            _ => ErrorKind::Content,
+            HashSetError::BadMagic
+            | HashSetError::UnsupportedVersion(_)
+            | HashSetError::Truncated
+            | HashSetError::NotSorted
+            | HashSetError::ReservedNonZero
+            | HashSetError::EmptyFileHash
+            | HashSetError::TooLarge => ErrorKind::Content,
         };
         ApiError::new(kind, format!("invalid list {path:?}: {e}"))
     })
@@ -1285,7 +1362,15 @@ mod scans {
                 TrackerDbError::TooManyTrackers(_) | TrackerDbError::TooLarge(_) => {
                     ErrorKind::Limit
                 }
-                _ => ErrorKind::Content,
+                TrackerDbError::Json(_)
+                | TrackerDbError::UnsupportedFormat(_)
+                | TrackerDbError::UnexpectedLicense(_)
+                | TrackerDbError::InvalidId(_)
+                | TrackerDbError::EmptyName(_)
+                | TrackerDbError::UnknownCategory { .. }
+                | TrackerDbError::NoPrefixes(_)
+                | TrackerDbError::InvalidPrefix { .. }
+                | TrackerDbError::DuplicateId(_) => ErrorKind::Content,
             };
             let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
             ApiError::new(kind, format!("invalid trackers: {detail}"))
@@ -1751,7 +1836,791 @@ fn reply_error(e: &korin_core::scan::reply::ReplyError) -> ApiError {
     use korin_core::scan::reply::ReplyError;
     let kind = match e {
         ReplyError::TooLarge => ErrorKind::Limit,
-        _ => ErrorKind::Content,
+        ReplyError::Json(_)
+        | ReplyError::Protocol
+        | ReplyError::Analyzer
+        | ReplyError::WrongKind
+        | ReplyError::TrackerId
+        | ReplyError::DuplicateTracker
+        | ReplyError::UnknownIssue
+        | ReplyError::DuplicateIssue
+        | ReplyError::DexBytes
+        | ReplyError::UnknownFormat
+        | ReplyError::UnknownFinding
+        | ReplyError::PathTooLong
+        | ReplyError::EntryHash
+        | ReplyError::PackageTooLong
+        | ReplyError::Permission
+        | ReplyError::DuplicatePermission
+        | ReplyError::Inconsistent => ErrorKind::Content,
     };
     ApiError::new(kind, e.to_string())
+}
+
+// --- Phishing checker bridge (plan 5c, Task 10) -------------------------------------------------
+
+#[cfg(test)]
+pub(crate) use checks::SLOW_OPEN;
+pub use checks::{check_close, check_open, check_qr, check_text};
+
+/// Check contexts open at once, at most (`nativeCheckOpen`).
+pub const MAX_CHECK_CONTEXTS: usize = 4;
+/// UTF-8 bytes of the text of `nativeCheckText`, at most ([`CheckLimits::text_bytes`]). The JNI
+/// layer also refuses, before copying it, a Java string of more UTF-16 units than this.
+///
+/// [`CheckLimits::text_bytes`]: korin_core::check::CheckLimits::text_bytes
+pub const MAX_CHECK_TEXT_BYTES: usize = 65_536;
+/// UTF-8 bytes of the QR content of `nativeCheckQr`, at most ([`CheckLimits::qr_bytes`]); the
+/// same pre-copy rule as [`MAX_CHECK_TEXT_BYTES`].
+///
+/// [`CheckLimits::qr_bytes`]: korin_core::check::CheckLimits::qr_bytes
+pub const MAX_CHECK_QR_BYTES: usize = 4096;
+
+/// Decodes the bytes of a Java string in the JVM's «modified UTF-8» (`GetStringUTFChars`) into a
+/// Rust string, **strictly**: `None` for anything that is not the encoding of a valid string, never
+/// a replacement character. Standard UTF-8 is taken as is; on top of it, `C0 80` is NUL and a high
+/// surrogate followed by a low one, each written as three bytes, is the supplementary character
+/// they encode. A lone surrogate (a Java string may hold one: it is not valid UTF-16), a truncated
+/// or overlong sequence, or any other malformed byte is `None`.
+#[must_use]
+pub fn decode_java_utf8(bytes: &[u8]) -> Option<String> {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return Some(s.to_owned());
+    }
+    let mut out = String::new();
+    out.try_reserve_exact(bytes.len()).ok()?;
+    let mut rest = bytes;
+    while let Some(&lead) = rest.first() {
+        let len = match lead {
+            0x00..=0x7F => 1,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => return None,
+        };
+        let seq = rest.get(..len)?;
+        if let Ok(s) = std::str::from_utf8(seq) {
+            out.push_str(s);
+            rest = &rest[len..];
+        } else if seq == [0xC0, 0x80] {
+            out.push('\0');
+            rest = &rest[2..];
+        } else {
+            let high = surrogate(seq, 0xD800)?;
+            let low = surrogate(rest.get(3..6)?, 0xDC00)?;
+            let c = 0x1_0000 + ((high - 0xD800) << 10) + (low - 0xDC00);
+            out.push(char::from_u32(c)?);
+            rest = &rest[6..];
+        }
+    }
+    Some(out)
+}
+
+/// The surrogate `ED xx yy` encodes, if it is one in `base..base + 0x400` (high or low).
+fn surrogate(seq: &[u8], base: u32) -> Option<u32> {
+    let &[0xED, b1, b2] = seq else {
+        return None;
+    };
+    if !(0x80..=0xBF).contains(&b1) || !(0x80..=0xBF).contains(&b2) {
+        return None;
+    }
+    let u = 0xD000 | (u32::from(b1 & 0x3F) << 6) | u32::from(b2 & 0x3F);
+    (base..base + 0x400).contains(&u).then_some(u)
+}
+
+mod checks {
+    //! The registry of check contexts: like the scan contexts, Kotlin holds a numeric id, never a
+    //! pointer. Ids start at 1, grow by one per open and are never reused.
+    use std::collections::BTreeMap;
+    use std::io::Read;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::{Duration, Instant};
+
+    use korin_core::check::limits::MAX_KPS1_BYTES;
+    use korin_core::check::{CheckLimits, CheckLists, CheckListsInput, ListInput};
+    use korin_core::dns::AllowEntry;
+    use korin_core::domain::normalize;
+    use korin_core::tunnel::MAX_TOTAL_LIST_BYTES;
+    use serde::{Deserialize, Deserializer};
+
+    use super::{
+        ApiError, Capped, GrantedJson, MAX_ALLOW_ENTRIES, MAX_BUDGET_MS, MAX_CHECK_CONTEXTS,
+        MAX_CONFIG_BYTES, MAX_DETAIL_CHARS, MAX_LIST_BYTES, MAX_PATH_BYTES, allow_over, capped_vec,
+    };
+
+    const UNKNOWN: &str = "unknown check handle";
+    const CONTEXT: &str = "invalid check config";
+
+    fn unknown() -> ApiError {
+        ApiError::argument(UNKNOWN)
+    }
+
+    fn too_many() -> ApiError {
+        ApiError::limit("too many check contexts")
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// Test-only delay inside [`check_open`], after the lists are loaded: a slow open, to
+        /// show that it does not use the budget of the check that follows.
+        pub(crate) static SLOW_OPEN: std::cell::Cell<Duration> =
+            const { std::cell::Cell::new(Duration::ZERO) };
+    }
+
+    struct Registry {
+        /// Next id to hand out; every id in `1..next` has been handed out.
+        next: i64,
+        /// Contexts not closed yet.
+        live: BTreeMap<i64, Arc<CheckLists>>,
+    }
+
+    static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
+        next: 1,
+        live: BTreeMap::new(),
+    });
+
+    /// The registry; every mutation is a single map or counter operation, so a panic while it
+    /// was locked cannot leave it inconsistent and poisoning is ignored.
+    fn registry() -> MutexGuard<'static, Registry> {
+        REGISTRY.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn context(id: i64) -> Result<Arc<CheckLists>, ApiError> {
+        registry().live.get(&id).cloned().ok_or_else(unknown)
+    }
+
+    /// `configJson` of `nativeCheckOpen` (`docs/formats.md`, «Comprobador»). Every field is
+    /// required, the nullable ones too; unknown fields are an error.
+    #[derive(Deserialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    struct CheckConfigJson {
+        lists: CheckListsJson,
+        #[serde(deserialize_with = "nullable")]
+        brands: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        params: Option<String>,
+        #[serde(deserialize_with = "de_allow")]
+        allow: Capped<GrantedJson>,
+        #[serde(deserialize_with = "de_never_block")]
+        never_block: Capped<String>,
+    }
+
+    /// The list paths: absolute, or `null` for a list the app does not have.
+    #[derive(Deserialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    struct CheckListsJson {
+        #[serde(deserialize_with = "nullable")]
+        phishing: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        malware: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        shorteners: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        hosting: Option<String>,
+        #[serde(deserialize_with = "nullable")]
+        psl: Option<String>,
+    }
+
+    korin_core::strict_json!(object CheckConfigJson);
+    korin_core::strict_json!(object CheckListsJson);
+
+    /// An `Option` field through `deserialize_with`, which makes a missing key an error (serde
+    /// takes a missing `Option` as `None` otherwise): `null` must be written.
+    fn nullable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        Option::<String>::deserialize(d)
+    }
+
+    /// Only the object form `{"domain", "categories"}`: the entries `EngineConfig.allow()` sends
+    /// for the user's exceptions all have it.
+    fn de_allow<'de, D: Deserializer<'de>>(d: D) -> Result<Capped<GrantedJson>, D::Error> {
+        capped_vec::<D, GrantedJson, MAX_ALLOW_ENTRIES>(d)
+    }
+
+    fn de_never_block<'de, D: Deserializer<'de>>(d: D) -> Result<Capped<String>, D::Error> {
+        capped_vec::<D, String, MAX_ALLOW_ENTRIES>(d)
+    }
+
+    fn content(detail: &str) -> ApiError {
+        ApiError::content(format!("{CONTEXT}: {detail}"))
+    }
+
+    /// A list path from the config: absolute and at most [`MAX_PATH_BYTES`], or `content`.
+    fn check_path(path: Option<&String>) -> Result<(), ApiError> {
+        match path {
+            Some(p) if p.len() > MAX_PATH_BYTES => Err(content("list path too long")),
+            Some(p) if !Path::new(p).is_absolute() => Err(content("list path must be absolute")),
+            _ => Ok(()),
+        }
+    }
+
+    /// One list file's bytes, or `None` when it cannot be read: missing, not a regular file (a
+    /// FIFO is refused before it is opened, so it cannot block), larger than `cap` or than what
+    /// is left of `total`, an I/O error or a failed reservation. Never an error: a list that
+    /// does not load is a missing list (`list_unreadable:<slot>`), not a failed open.
+    fn read_list(path: &str, cap: u64, total: &mut u64) -> Option<Vec<u8>> {
+        let path = Path::new(path);
+        if !std::fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let file = std::fs::File::open(path).ok()?;
+        let meta = file.metadata().ok()?;
+        let hint = meta.len();
+        if !meta.is_file() || hint > cap || hint > *total {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(usize::try_from(hint + 1).ok()?)
+            .ok()?;
+        file.take(hint + 1).read_to_end(&mut bytes).ok()?;
+        let read = bytes.len() as u64;
+        if read > hint {
+            return None;
+        }
+        *total -= read;
+        Some(bytes)
+    }
+
+    /// `brands` and `params`: text inside the config, not a path.
+    fn text(t: Option<&str>) -> ListInput<'_> {
+        t.map_or(ListInput::NotGiven, |t| ListInput::Bytes(t.as_bytes()))
+    }
+
+    fn slot(bytes: Option<&Option<Vec<u8>>>) -> ListInput<'_> {
+        match bytes {
+            None => ListInput::NotGiven,
+            Some(None) => ListInput::Unreadable,
+            Some(Some(b)) => ListInput::Bytes(b),
+        }
+    }
+
+    /// Opens a check context: parses `config_json` (`docs/formats.md`, «Comprobador») and loads
+    /// its lists. Returns its id (> 0). A list that is `null` is not given; one that cannot be
+    /// read or does not validate is unreadable. Neither fails the open: each check then reports
+    /// it (`list_missing:<slot>`, `list_unreadable:<slot>`) and is never complete.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `configJson larger than 1 MiB` (`limit`); `too many check contexts`
+    /// (`limit`, checked again when the context is registered); `invalid check config: ...`
+    /// (`content`: the serde text, cut at 200 characters, for JSON that does not match; `list
+    /// path too long`; `list path must be absolute`; `never_block entry is not a normalised
+    /// name`); `invalid check config: allow has more than 10000 entries` and `... never_block
+    /// has more than 10000 entries` (`limit`); `check ids exhausted` (`limit`).
+    pub fn check_open(config_json: &str) -> Result<i64, ApiError> {
+        if config_json.len() > MAX_CONFIG_BYTES {
+            return Err(ApiError::limit("configJson larger than 1 MiB"));
+        }
+        // Early refusal, before any parsing; the authoritative check is below.
+        if registry().live.len() >= MAX_CHECK_CONTEXTS {
+            return Err(too_many());
+        }
+        let raw: CheckConfigJson = serde_json::from_str(config_json).map_err(|e| {
+            let detail: String = e.to_string().chars().take(MAX_DETAIL_CHARS).collect();
+            content(&detail)
+        })?;
+        let Capped::Within(allow) = raw.allow else {
+            return Err(allow_over(CONTEXT));
+        };
+        let Capped::Within(never_block) = raw.never_block else {
+            return Err(ApiError::limit(format!(
+                "{CONTEXT}: never_block has more than {MAX_ALLOW_ENTRIES} entries"
+            )));
+        };
+        // N1: the names `EngineConfig.parseNeverBlock` gives, already normalised; anything else
+        // (a raw line of the file, a comment, upper case) is a mistake of the app.
+        if never_block
+            .iter()
+            .any(|n| normalize(n).as_deref() != Some(n.as_str()))
+        {
+            return Err(content("never_block entry is not a normalised name"));
+        }
+        let paths = &raw.lists;
+        for p in [
+            &paths.phishing,
+            &paths.malware,
+            &paths.shorteners,
+            &paths.hosting,
+            &paths.psl,
+        ] {
+            check_path(p.as_ref())?;
+        }
+        let mut total = MAX_TOTAL_LIST_BYTES;
+        let mut read =
+            |p: &Option<String>, cap: u64| p.as_deref().map(|p| read_list(p, cap, &mut total));
+        let phishing = read(&paths.phishing, MAX_LIST_BYTES);
+        let malware = read(&paths.malware, MAX_LIST_BYTES);
+        let shorteners = read(&paths.shorteners, MAX_LIST_BYTES);
+        let hosting = read(&paths.hosting, MAX_LIST_BYTES);
+        let psl = read(&paths.psl, MAX_KPS1_BYTES as u64);
+        let lists = CheckLists::load(CheckListsInput {
+            phishing: slot(phishing.as_ref()),
+            malware: slot(malware.as_ref()),
+            shorteners: slot(shorteners.as_ref()),
+            hosting: slot(hosting.as_ref()),
+            psl: slot(psl.as_ref()),
+            brands: text(raw.brands.as_deref()),
+            params: text(raw.params.as_deref()),
+            allow: allow.into_iter().map(AllowEntry::from).collect(),
+            never_block,
+        });
+        // The raw bytes go before the context is registered.
+        drop((phishing, malware, shorteners, hosting, psl));
+        #[cfg(test)]
+        std::thread::sleep(SLOW_OPEN.with(std::cell::Cell::get));
+        let ctx = Arc::new(lists);
+        let mut reg = registry();
+        if reg.live.len() >= MAX_CHECK_CONTEXTS {
+            return Err(too_many());
+        }
+        let id = reg.next;
+        reg.next = id
+            .checked_add(1)
+            .ok_or_else(|| ApiError::limit("check ids exhausted"))?;
+        reg.live.insert(id, ctx);
+        Ok(id)
+    }
+
+    /// The deadline of a check entered at `start` with `budget_ms`.
+    fn deadline(start: Instant, budget_ms: i64) -> Result<Instant, ApiError> {
+        if !(1..=MAX_BUDGET_MS).contains(&budget_ms) {
+            return Err(ApiError::limit("budget out of range"));
+        }
+        let budget = Duration::from_millis(budget_ms.unsigned_abs());
+        start
+            .checked_add(budget)
+            .ok_or_else(|| ApiError::limit("budget out of range"))
+    }
+
+    /// Checks `text` with the lists of context `id` and returns the report JSON
+    /// (`docs/formats.md`, «Comprobador»). The deadline, `budget_ms` milliseconds, starts when
+    /// this function is entered: opening the context is not part of it.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `text longer than 64 KiB` (`limit`, more than 65 536 UTF-8 bytes); `budget
+    /// out of range` (`limit`, outside 1..=600 000); `unknown check handle` (`argument`).
+    pub fn check_text(id: i64, text: &str, budget_ms: i64) -> Result<String, ApiError> {
+        let start = Instant::now();
+        let limits = CheckLimits::default();
+        if text.len() > limits.text_bytes {
+            return Err(ApiError::limit("text longer than 64 KiB"));
+        }
+        let deadline = deadline(start, budget_ms)?;
+        let lists = context(id)?;
+        Ok(korin_core::check::check_text(&lists, text, deadline, &limits).to_json())
+    }
+
+    /// Checks a QR code's content `payload` like [`check_text`]: its kind and fields, then its
+    /// links. A Wi-Fi password never reaches the report.
+    ///
+    /// # Errors
+    ///
+    /// In this order: `QR content longer than 4 KiB` (`limit`, more than 4 096 UTF-8 bytes);
+    /// `budget out of range` (`limit`); `unknown check handle` (`argument`).
+    pub fn check_qr(id: i64, payload: &str, budget_ms: i64) -> Result<String, ApiError> {
+        let start = Instant::now();
+        let limits = CheckLimits::default();
+        let too_large = || ApiError::limit("QR content longer than 4 KiB");
+        if payload.len() > limits.qr_bytes {
+            return Err(too_large());
+        }
+        let deadline = deadline(start, budget_ms)?;
+        let lists = context(id)?;
+        korin_core::check::check_qr(&lists, payload, deadline, &limits)
+            .map(|r| r.to_json())
+            .map_err(|korin_core::check::QrError::TooLarge| too_large())
+    }
+
+    /// Closes the context and forgets it. Closing a context that is already closed does nothing;
+    /// a check still running on it keeps it alive until it ends.
+    ///
+    /// # Errors
+    ///
+    /// `unknown check handle` (`argument`) for an id never handed out.
+    pub fn check_close(id: i64) -> Result<(), ApiError> {
+        let ctx = {
+            let mut reg = registry();
+            if !(id >= 1 && id < reg.next) {
+                return Err(unknown());
+            }
+            reg.live.remove(&id)
+        };
+        // Dropped outside the lock (it may hold large lists).
+        drop(ctx);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    //! The checker bridge ([`check_open`] and the rest). They share the global registry of check
+    //! contexts, so each test holds [`serial`] for its whole run.
+    use std::path::PathBuf;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
+
+    use korin_core::filter::{DomainSet, MatchKind};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A directory with a `phishing` KFL2 list and a KPS1 file, removed on drop.
+    struct Fixture(PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Fixture {
+            let dir =
+                std::env::temp_dir().join(format!("korin-jni-check-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            let set =
+                DomainSet::build_with_key([7; 16], [("phish.test".to_string(), MatchKind::Suffix)]);
+            std::fs::write(dir.join("phishing.kfl"), set.to_bytes().expect("kfl")).expect("write");
+            std::fs::write(dir.join("psl.kps"), "KPS1\ntest\n").expect("write");
+            Fixture(dir)
+        }
+
+        fn path(&self, file: &str) -> String {
+            self.0.join(file).to_str().expect("utf-8").to_string()
+        }
+
+        /// Phishing and the PSL given; the rest `null`.
+        fn config(&self) -> Value {
+            json!({
+                "lists": {
+                    "phishing": self.path("phishing.kfl"),
+                    "malware": null,
+                    "shorteners": null,
+                    "hosting": null,
+                    "psl": self.path("psl.kps"),
+                },
+                "brands": null,
+                "params": null,
+                "allow": [],
+                "never_block": [],
+            })
+        }
+    }
+
+    fn open(config: &Value) -> i64 {
+        check_open(&config.to_string()).expect("opens")
+    }
+
+    fn report(json: &str) -> Value {
+        serde_json::from_str(json).expect("report JSON")
+    }
+
+    #[test]
+    fn phishing_link_over_the_api_is_danger() {
+        let _g = serial();
+        let fx = Fixture::new("danger");
+        let id = open(&fx.config());
+        let r = report(&check_text(id, "mira https://login.phish.test/x", 3000).expect("check"));
+        assert_eq!(r["level"], "danger");
+        assert_eq!(r["items"][0]["registrable"], "phish.test");
+        // Missing malware list: the item is incomplete, still danger.
+        assert_eq!(r["complete"], false);
+        assert!(
+            r["items"][0]["issues"]
+                .as_array()
+                .expect("issues")
+                .contains(&json!("list_missing:malware"))
+        );
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn text_over_limit_is_limit_error() {
+        let _g = serial();
+        let fx = Fixture::new("text-limit");
+        let id = open(&fx.config());
+        let e = check_text(id, &"a".repeat(65_537), 3000).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert_eq!(e, "text longer than 64 KiB");
+        assert!(check_text(id, &"a".repeat(65_536), 3000).is_ok());
+        let e = check_qr(id, &"a".repeat(4097), 3000).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert_eq!(e, "QR content longer than 4 KiB");
+        assert!(check_qr(id, &"a".repeat(4096), 3000).is_ok());
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn budget_out_of_range_is_limit_and_unknown_handle_is_argument() {
+        let _g = serial();
+        let fx = Fixture::new("budget");
+        let id = open(&fx.config());
+        for budget in [0, -1, 600_001, i64::MIN] {
+            let e = check_text(id, "x", budget).unwrap_err();
+            assert_eq!(
+                (e.kind, e.message.as_str()),
+                (ErrorKind::Limit, "budget out of range")
+            );
+            let e = check_qr(id, "x", budget).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Limit);
+        }
+        assert!(check_text(id, "x", 600_000).is_ok());
+        check_close(id).expect("close");
+        for bad in [id, 0, -1, i64::MAX] {
+            let e = check_text(bad, "x", 3000).unwrap_err();
+            assert_eq!(
+                (e.kind, e.message.as_str()),
+                (ErrorKind::Argument, "unknown check handle")
+            );
+            let e = check_qr(bad, "x", 3000).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Argument);
+        }
+        let e = check_close(i64::MAX).unwrap_err();
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (ErrorKind::Argument, "unknown check handle")
+        );
+    }
+
+    #[test]
+    fn five_contexts_is_limit() {
+        let _g = serial();
+        let fx = Fixture::new("five");
+        let ids: Vec<i64> = (0..MAX_CHECK_CONTEXTS)
+            .map(|_| open(&fx.config()))
+            .collect();
+        let e = check_open(&fx.config().to_string()).unwrap_err();
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (ErrorKind::Limit, "too many check contexts")
+        );
+        check_close(ids[0]).expect("close");
+        let again = open(&fx.config());
+        assert!(ids.iter().all(|&i| i < again), "ids are never reused");
+        for id in ids.iter().skip(1).chain([&again]) {
+            check_close(*id).expect("close");
+        }
+    }
+
+    #[test]
+    fn close_twice_is_ok() {
+        let _g = serial();
+        let fx = Fixture::new("close");
+        let id = open(&fx.config());
+        check_close(id).expect("close");
+        check_close(id).expect("closing a closed context does nothing");
+        assert_eq!(
+            check_text(id, "x", 3000).unwrap_err(),
+            "unknown check handle"
+        );
+    }
+
+    #[test]
+    fn allow_over_10000_is_limit() {
+        let _g = serial();
+        let fx = Fixture::new("allow");
+        let entry =
+            |i: usize| json!({"domain": format!("d{i}.example"), "categories": ["phishing"]});
+        let mut cfg = fx.config();
+        cfg["allow"] = (0..MAX_ALLOW_ENTRIES).map(entry).collect::<Vec<_>>().into();
+        check_close(open(&cfg)).expect("close");
+        cfg["allow"] = (0..=MAX_ALLOW_ENTRIES)
+            .map(entry)
+            .collect::<Vec<_>>()
+            .into();
+        let e = check_open(&cfg.to_string()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert!(
+            e.message
+                .starts_with("invalid check config: allow has more than 10000 entries")
+        );
+        // CORE-P09: the DNS filter's own `allow` too.
+        let over: Vec<String> = (0..=MAX_ALLOW_ENTRIES)
+            .map(|i| format!("d{i}.example"))
+            .collect();
+        let filter = json!({
+            "upstream": ["192.0.2.53:53"],
+            "block_mode": "zero",
+            "categories": {"ads": true, "trackers": true, "phishing": true, "malware": true},
+            "paused": false,
+            "lists": [],
+            "allow": over,
+        });
+        let e = parse_filter_config(&filter.to_string()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Limit);
+        assert!(
+            e.message
+                .starts_with("invalid filter config: allow has more than 10000 entries")
+        );
+    }
+
+    /// The check's deadline starts when `check_text` is entered: a slow open (here a test delay
+    /// inside `check_open`, longer than the whole budget) does not use any of it (§63.5.3).
+    #[test]
+    fn deadline_starts_after_open() {
+        let _g = serial();
+        let fx = Fixture::new("deadline");
+        SLOW_OPEN.with(|d| d.set(Duration::from_millis(400)));
+        let id = open(&fx.config());
+        SLOW_OPEN.with(|d| d.set(Duration::ZERO));
+        let r = report(&check_text(id, "https://login.phish.test/", 200).expect("check"));
+        assert_eq!(r["level"], "danger", "{r}");
+        assert!(!r.to_string().contains("time_limit"), "{r}");
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn list_that_does_not_load_is_missing_not_an_error() {
+        let _g = serial();
+        let fx = Fixture::new("missing");
+        std::fs::write(fx.0.join("bad.kfl"), b"not a list").expect("write");
+        let mut cfg = fx.config();
+        cfg["lists"]["phishing"] = fx.path("absent.kfl").into();
+        cfg["lists"]["malware"] = fx.path("bad.kfl").into();
+        cfg["lists"]["hosting"] = fx.0.to_str().expect("utf-8").into(); // a directory
+        cfg["brands"] = "{not json".into();
+        let id = open(&cfg);
+        let r = report(&check_text(id, "https://tienda.test/", 3000).expect("check"));
+        assert_eq!(r["level"], "unchecked", "{r}");
+        assert_eq!(r["complete"], false);
+        let issues = r["items"][0]["issues"].as_array().expect("issues").clone();
+        for code in [
+            "list_unreadable:phishing",
+            "list_unreadable:malware",
+            "list_unreadable:hosting",
+            "list_missing:shorteners",
+            "list_unreadable:brands",
+        ] {
+            assert!(issues.contains(&json!(code)), "{code}: {r}");
+        }
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn bad_config_is_content() {
+        let _g = serial();
+        let fx = Fixture::new("bad-config");
+        let mut cases: Vec<(Value, &str)> = Vec::new();
+        let mut unknown = fx.config();
+        unknown["extra"] = json!(1);
+        cases.push((unknown, "invalid check config: "));
+        let mut missing = fx.config();
+        missing.as_object_mut().expect("object").remove("brands");
+        cases.push((missing, "invalid check config: "));
+        let mut missing_list = fx.config();
+        missing_list["lists"]
+            .as_object_mut()
+            .expect("object")
+            .remove("psl");
+        cases.push((missing_list, "invalid check config: "));
+        let mut typo = fx.config();
+        typo["lists"]["phising"] = Value::Null;
+        cases.push((typo, "invalid check config: "));
+        let mut relative = fx.config();
+        relative["lists"]["malware"] = "lists/malware.kfl".into();
+        cases.push((relative, "invalid check config: list path must be absolute"));
+        let mut long = fx.config();
+        long["lists"]["malware"] = format!("/{}", "a".repeat(MAX_PATH_BYTES)).into();
+        cases.push((long, "invalid check config: list path too long"));
+        let mut plain_allow = fx.config();
+        plain_allow["allow"] = json!(["ejemplo.test"]);
+        cases.push((plain_allow, "invalid check config: "));
+        let mut raw_never_block = fx.config();
+        raw_never_block["never_block"] = json!(["Bücher.example"]);
+        cases.push((
+            raw_never_block,
+            "invalid check config: never_block entry is not a normalised name",
+        ));
+        let mut commented = fx.config();
+        commented["never_block"] = json!(["dns.test  # resolver"]);
+        cases.push((
+            commented,
+            "invalid check config: never_block entry is not a normalised name",
+        ));
+        cases.push((json!([1, 2]), "invalid check config: "));
+        for (cfg, prefix) in cases {
+            let e = check_open(&cfg.to_string()).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Content, "{cfg}: {e:?}");
+            assert!(e.message.starts_with(prefix), "{cfg}: {e:?}");
+        }
+        let big = format!("{}{}", fx.config(), " ".repeat(MAX_CONFIG_BYTES));
+        let e = check_open(&big).unwrap_err();
+        assert_eq!(
+            (e.kind, e.message.as_str()),
+            (ErrorKind::Limit, "configJson larger than 1 MiB")
+        );
+    }
+
+    #[test]
+    fn never_block_and_allow_reach_the_lists() {
+        let _g = serial();
+        let fx = Fixture::new("allow-note");
+        let mut cfg = fx.config();
+        cfg["allow"] = json!([{"domain": "phish.test", "categories": ["phishing"]}]);
+        let id = open(&cfg);
+        let r = report(&check_text(id, "https://phish.test/", 3000).expect("check"));
+        assert_eq!(r["items"][0]["allowed_by_user"], true);
+        assert_eq!(r["level"], "danger");
+        check_close(id).expect("close");
+        let mut cfg = fx.config();
+        cfg["never_block"] = json!(["phish.test"]);
+        let id = open(&cfg);
+        let r = report(&check_text(id, "https://phish.test/", 3000).expect("check"));
+        assert_ne!(r["level"], "danger", "never-block lets it through: {r}");
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn qr_over_the_api_never_returns_the_password() {
+        let _g = serial();
+        let fx = Fixture::new("qr");
+        let id = open(&fx.config());
+        let out = check_qr(id, "WIFI:S:Casa;T:WPA;P:Secreto-123;;", 3000).expect("check");
+        assert!(!out.contains("Secreto-123"), "{out}");
+        assert_eq!(report(&out)["qr"]["kind"], "wifi");
+        check_close(id).expect("close");
+    }
+
+    #[test]
+    fn jni_caps_are_the_engine_limits() {
+        let l = korin_core::check::CheckLimits::default();
+        assert_eq!(
+            (MAX_CHECK_TEXT_BYTES, MAX_CHECK_QR_BYTES),
+            (l.text_bytes, l.qr_bytes)
+        );
+    }
+
+    #[test]
+    fn java_utf8_is_decoded_strictly() {
+        assert_eq!(decode_java_utf8(b"abc").as_deref(), Some("abc"));
+        assert_eq!(decode_java_utf8("ñ€".as_bytes()).as_deref(), Some("ñ€"));
+        // NUL as two bytes, a supplementary character as a surrogate pair of three bytes each.
+        assert_eq!(
+            decode_java_utf8(&[b'a', 0xC0, 0x80, b'b']).as_deref(),
+            Some("a\0b")
+        );
+        let pair = [0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]; // U+1F600
+        assert_eq!(decode_java_utf8(&pair).as_deref(), Some("\u{1F600}"));
+        // A lone surrogate, high or low, and any malformed byte: an error, never U+FFFD.
+        for bad in [
+            &[0xED, 0xA0, 0xBD][..],
+            &[0xED, 0xB8, 0x80][..],
+            &[b'a', 0xED, 0xA0, 0xBD, b'b'][..],
+            &[0xED, 0xB8, 0x80, 0xED, 0xA0, 0xBD][..],
+            &[0xFF][..],
+            &[0xC3][..],
+            &[0xC0, 0x81][..],
+        ] {
+            assert_eq!(decode_java_utf8(bad), None, "{bad:x?}");
+        }
+    }
 }

@@ -57,6 +57,14 @@ public final class KorinNative {
 
     public native void nativeScanClose(long scan);
 
+    public native long nativeCheckOpen(String configJson);
+
+    public native String nativeCheckText(long check, String text, long budgetMs);
+
+    public native String nativeCheckQr(long check, String payload, long budgetMs);
+
+    public native void nativeCheckClose(long check);
+
     public native long nativeFilterStart(int tunFd, String configJson);
 
     public native long nativePassthroughStart(int tunFd, String upstreamJson);

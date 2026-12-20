@@ -23,7 +23,11 @@ fn check_err(e: &ApiError) {
     assert!(ERRORS.iter().any(|p| m.starts_with(p)), "{e:?}");
     assert!(m.len() <= 1024, "unbounded error message");
     // The gates' messages exactly: a parse error may echo the input, "larger than 1 MiB" included.
-    let expected = if m == "configJson larger than 1 MiB" || m == "upstreamJson larger than 1 MiB" {
+    // CORE-P09: more allowlist entries than the cap is over a limit, not bad content.
+    let expected = if m == "configJson larger than 1 MiB"
+        || m == "upstreamJson larger than 1 MiB"
+        || m == "invalid filter config: allow has more than 10000 entries"
+    {
         ErrorKind::Limit
     } else if m.starts_with("invalid filter config: list path") {
         ErrorKind::Argument

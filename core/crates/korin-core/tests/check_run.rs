@@ -1,0 +1,721 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The whole check (`check::run`): text and QR content to a [`CheckReport`], its JSON
+//! (`docs/formats.md`, «Comprobador: configuración, informe y errores») and the invariant that
+//! nothing unknown, old, incomplete or unverifiable reads as «Sin coincidencias».
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, CleanOutcome, IssueCode, ItemReport,
+    ItemSource, Level, ListInput, ListSlot, MAX_REPORT_BYTES, MissingWhy, QrKind, Severity, Signal,
+    SignalCode, check_qr, check_text,
+};
+use korin_core::dns::{AllowEntry, Category};
+use korin_core::filter::{DomainSet, MatchKind};
+use serde_json::Value;
+
+use MatchKind::{Exact, Suffix};
+
+const KEY: [u8; 16] = [7; 16];
+const KPS1: &str = "KPS1\nco.uk\ncom\nexample\ntest\nuk\n";
+const BRANDS: &str =
+    r#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}"#;
+const PARAMS: &str = "utm_*\nfbclid\n";
+
+fn kfl(entries: &[(&str, MatchKind)]) -> Vec<u8> {
+    DomainSet::build_with_key(KEY, entries.iter().map(|(n, k)| (n.to_string(), *k)))
+        .to_bytes()
+        .expect("serialises")
+}
+
+/// The owned bytes of every slot, so that a test changes one thing and loads.
+struct Data {
+    phishing: Vec<u8>,
+    malware: Vec<u8>,
+    shorteners: Vec<u8>,
+    hosting: Vec<u8>,
+    psl: Vec<u8>,
+    brands: Vec<u8>,
+    params: Vec<u8>,
+    allow: Vec<AllowEntry>,
+    absent: Vec<(ListSlot, MissingWhy)>,
+}
+
+impl Default for Data {
+    fn default() -> Self {
+        Data {
+            phishing: kfl(&[("phish.test", Suffix)]),
+            malware: kfl(&[("malware.test", Suffix)]),
+            shorteners: kfl(&[("bit.ly", Exact)]),
+            hosting: kfl(&[("github.io", Suffix)]),
+            psl: KPS1.as_bytes().to_vec(),
+            brands: BRANDS.as_bytes().to_vec(),
+            params: PARAMS.as_bytes().to_vec(),
+            allow: Vec::new(),
+            absent: Vec::new(),
+        }
+    }
+}
+
+impl Data {
+    fn without(mut self, slot: ListSlot, why: MissingWhy) -> Self {
+        self.absent.push((slot, why));
+        self
+    }
+
+    fn input<'a>(&self, slot: ListSlot, bytes: &'a [u8]) -> ListInput<'a> {
+        match self.absent.iter().find(|(s, _)| *s == slot) {
+            Some((_, MissingWhy::NotGiven)) => ListInput::NotGiven,
+            Some((_, MissingWhy::Unreadable)) => ListInput::Unreadable,
+            None => ListInput::Bytes(bytes),
+        }
+    }
+
+    fn load(&self) -> CheckLists {
+        CheckLists::load(CheckListsInput {
+            phishing: self.input(ListSlot::Phishing, &self.phishing),
+            malware: self.input(ListSlot::Malware, &self.malware),
+            shorteners: self.input(ListSlot::Shorteners, &self.shorteners),
+            hosting: self.input(ListSlot::Hosting, &self.hosting),
+            psl: self.input(ListSlot::Psl, &self.psl),
+            brands: self.input(ListSlot::Brands, &self.brands),
+            params: self.input(ListSlot::Params, &self.params),
+            allow: self.allow.clone(),
+            never_block: Vec::new(),
+        })
+    }
+}
+
+fn later() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
+fn text(lists: &CheckLists, t: &str) -> CheckReport {
+    check_text(lists, t, later(), &CheckLimits::default())
+}
+
+fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
+    check_qr(lists, payload, later(), &CheckLimits::default()).expect("within the limit")
+}
+
+fn json(report: &CheckReport) -> Value {
+    let s = report.to_json();
+    assert!(s.len() <= MAX_REPORT_BYTES, "{} bytes", s.len());
+    serde_json::from_str(&s).expect("the report is JSON")
+}
+
+fn item<'a>(report: &'a CheckReport, text: &str) -> &'a ItemReport {
+    report
+        .items
+        .iter()
+        .find(|i| i.text == text)
+        .unwrap_or_else(|| panic!("no item {text:?} in {report:#?}"))
+}
+
+fn has(item: &ItemReport, code: SignalCode) -> bool {
+    item.signals.iter().any(|s| s.code == code)
+}
+
+fn keys(v: &Value) -> BTreeSet<&str> {
+    v.as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+// --- The level of a check ---------------------------------------------------------------------
+
+#[test]
+fn phishing_list_hit_is_danger_with_registrable() {
+    let lists = Data::default().load();
+    let r = text(
+        &lists,
+        "Entra en https://login.phish.test/cuenta para seguir",
+    );
+    let it = item(&r, "https://login.phish.test/cuenta");
+    assert_eq!(it.level, Level::Danger);
+    assert!(has(it, SignalCode::ListPhishing), "{it:?}");
+    assert_eq!(it.host.as_deref(), Some("login.phish.test"));
+    assert_eq!(it.registrable.as_deref(), Some("phish.test"));
+    assert!(!it.allowed_by_user);
+    assert_eq!(r.level, Level::Danger);
+    assert!(r.complete, "{r:#?}");
+    let v = json(&r);
+    assert_eq!(v["level"], "danger");
+    assert_eq!(v["items"][0]["registrable"], "phish.test");
+    assert_eq!(v["items"][0]["signals"][0]["code"], "list_phishing");
+    assert_eq!(v["items"][0]["signals"][0]["severity"], "danger");
+}
+
+#[test]
+fn allowed_by_user_keeps_danger() {
+    let data = Data {
+        allow: vec![AllowEntry::new("phish.test", &[Category::Phishing])],
+        ..Data::default()
+    };
+    let lists = data.load();
+    let r = text(&lists, "https://login.phish.test/");
+    let it = item(&r, "https://login.phish.test/");
+    assert!(it.allowed_by_user, "{it:?}");
+    assert_eq!(it.level, Level::Danger);
+    assert_eq!(r.level, Level::Danger);
+    assert_eq!(json(&r)["items"][0]["allowed_by_user"], true);
+    // Granted for another category only: no note.
+    let data = Data {
+        allow: vec![AllowEntry::new("phish.test", &[Category::Ads])],
+        ..Data::default()
+    };
+    let r = text(&data.load(), "https://login.phish.test/");
+    assert!(!r.items[0].allowed_by_user);
+}
+
+#[test]
+fn missing_list_report_is_incomplete_never_nomatch() {
+    let clean = "Mira https://tienda.test/oferta";
+    let full = text(&Data::default().load(), clean);
+    assert_eq!(full.level, Level::NoMatch, "{full:#?}");
+    assert!(full.complete);
+    for slot in [
+        ListSlot::Phishing,
+        ListSlot::Malware,
+        ListSlot::Shorteners,
+        ListSlot::Hosting,
+        ListSlot::Psl,
+        ListSlot::Brands,
+    ] {
+        for why in [MissingWhy::NotGiven, MissingWhy::Unreadable] {
+            let lists = Data::default().without(slot, why).load();
+            let r = text(&lists, clean);
+            assert!(!r.complete, "{slot:?} {why:?}: {r:#?}");
+            assert_eq!(r.level, Level::Unchecked, "{slot:?} {why:?}");
+            let missing = IssueCode::missing(slot, why);
+            assert!(
+                r.items.iter().any(|i| i.issues.contains(&missing)),
+                "{slot:?} {why:?}: {r:#?}"
+            );
+            let v = json(&r);
+            assert_eq!(v["complete"], false);
+            assert_ne!(v["level"], "nomatch");
+        }
+    }
+    // Without a PSL the bare domains of the text were not searched: even a text with no link is
+    // incomplete, never «nothing to check».
+    let lists = Data::default()
+        .without(ListSlot::Psl, MissingWhy::NotGiven)
+        .load();
+    let r = text(&lists, "escribe a tienda.test cuando puedas");
+    assert!(
+        r.issues.contains(&IssueCode::BareDomainsNotSearched),
+        "{r:#?}"
+    );
+    assert_eq!(r.level, Level::Unchecked);
+    assert!(!r.complete);
+}
+
+#[test]
+fn parameter_list_missing_only_stops_cleaning() {
+    let lists = Data::default()
+        .without(ListSlot::Params, MissingWhy::Unreadable)
+        .load();
+    let r = text(&lists, "https://tienda.test/?utm_source=x");
+    assert_eq!(r.level, Level::NoMatch, "{r:#?}");
+    assert!(r.complete);
+    assert_eq!(r.items[0].clean, CleanOutcome::NotCleaned);
+}
+
+#[test]
+fn unreadable_links_are_unchecked_never_nomatch() {
+    let lists = Data::default().load();
+    let long = format!("https://tienda.test/{}", "a".repeat(5000));
+    for (t, issue) in [
+        ("https://a!b.test/", IssueCode::BadHost),
+        ("https://[::1/", IssueCode::Unparsable),
+        (long.as_str(), IssueCode::LinkTooLong),
+    ] {
+        // `https://a!b.test/` also gives the bare domain `b.test`, read again after the name.
+        let r = text(&lists, t);
+        // The link as written (cut in the report when it is long).
+        let it = r
+            .items
+            .iter()
+            .find(|i| i.text.starts_with("https://") && t.starts_with(i.text.as_str()))
+            .expect("the link");
+        assert_eq!(it.issues, vec![issue], "{t}");
+        assert_eq!(it.level, Level::Unchecked, "{t}");
+        assert!(it.host.is_none());
+        assert_eq!(r.level, Level::Unchecked, "{t}");
+        assert!(!r.complete);
+    }
+    // The text of a long item is cut in the report, on a character boundary.
+    let r = text(&lists, &format!("https://tienda.test/{}", "ñ".repeat(3000)));
+    assert!(r.items[0].text.len() <= CheckLimits::default().link_bytes);
+    assert!(r.items[0].issues.contains(&IssueCode::LinkTooLong));
+}
+
+#[test]
+fn time_limit_marks_remaining_items() {
+    let lists = Data::default().load();
+    let t = "https://uno.test/ https://login.phish.test/ dos.test";
+    let r = check_text(&lists, t, Instant::now(), &CheckLimits::default());
+    assert_eq!(r.items.len(), 3, "every item is reported: {r:#?}");
+    for it in &r.items {
+        assert_eq!(it.issues, vec![IssueCode::TimeLimit], "{it:?}");
+        assert_eq!(it.level, Level::Unchecked);
+        assert!(it.signals.is_empty());
+        assert!(it.host.is_none());
+    }
+    assert!(r.issues.contains(&IssueCode::TimeLimit));
+    assert_eq!(r.level, Level::Unchecked);
+    assert!(!r.complete);
+    assert_eq!(json(&r)["items"][1]["issues"][0], "time_limit");
+}
+
+#[test]
+fn more_than_twenty_is_incomplete() {
+    let lists = Data::default().load();
+    let t: Vec<String> = (0..21)
+        .map(|i| format!("https://s{i}.tienda.test/"))
+        .collect();
+    let r = text(&lists, &t.join(" "));
+    assert_eq!(r.items.len(), 20);
+    assert_eq!(r.more, 1);
+    assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
+    assert!(!r.complete);
+    assert_eq!(r.level, Level::Unchecked);
+    let v = json(&r);
+    assert_eq!(v["more"], 1);
+    assert_eq!(v["complete"], false);
+}
+
+#[test]
+fn no_link_is_empty_and_complete() {
+    let r = text(&Data::default().load(), "hola, ¿quedamos mañana?");
+    assert_eq!(r.level, Level::Empty);
+    assert!(r.complete);
+    assert!(r.items.is_empty());
+}
+
+#[test]
+fn text_over_the_limit_is_never_read() {
+    let lists = Data::default().load();
+    let limits = CheckLimits::default();
+    let t = format!(
+        "https://login.phish.test/ {}",
+        "a".repeat(limits.text_bytes)
+    );
+    let r = check_text(&lists, &t, later(), &limits);
+    assert!(r.items.is_empty());
+    assert_eq!(r.issues, vec![IssueCode::TextTooLong]);
+    assert_eq!(r.level, Level::Unchecked);
+    assert!(!r.complete);
+}
+
+// --- Items ------------------------------------------------------------------------------------
+
+#[test]
+fn bare_domain_is_reported_as_written_without_http() {
+    let lists = Data::default().load();
+    let r = text(
+        &lists,
+        "escribe a soporte@ayuda.test o entra en tienda.test",
+    );
+    let domain = item(&r, "tienda.test");
+    assert_eq!(domain.source, ItemSource::Domain);
+    assert!(domain.signals.is_empty(), "{domain:?}");
+    assert_eq!(domain.clean, CleanOutcome::NotApplicable);
+    assert_eq!(domain.level, Level::NoMatch);
+    let email = item(&r, "ayuda.test");
+    assert_eq!(email.source, ItemSource::Email);
+    assert!(!has(email, SignalCode::Http));
+    let v = json(&r);
+    let sources: Vec<&str> = v["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["source"].as_str().expect("source"))
+        .collect();
+    assert_eq!(sources, ["email", "domain"]);
+}
+
+#[test]
+fn bare_domain_in_a_danger_list_is_danger() {
+    let r = text(&Data::default().load(), "visita cuenta.phish.test hoy");
+    let it = item(&r, "cuenta.phish.test");
+    assert_eq!(it.level, Level::Danger);
+    assert_eq!(it.registrable.as_deref(), Some("phish.test"));
+}
+
+#[test]
+fn public_suffix_host_highlights_the_whole_host() {
+    let r = text(&Data::default().load(), "https://co.uk/");
+    let it = &r.items[0];
+    assert_eq!(it.host.as_deref(), Some("co.uk"));
+    assert_eq!(it.registrable.as_deref(), Some("co.uk"));
+}
+
+#[test]
+fn unicode_host_is_shown_beside_ascii() {
+    let r = text(&Data::default().load(), "https://bücher.test/");
+    let it = &r.items[0];
+    assert_eq!(it.host.as_deref(), Some("xn--bcher-kva.test"));
+    assert_eq!(it.host_unicode.as_deref(), Some("bücher.test"));
+    assert_eq!(it.registrable.as_deref(), Some("xn--bcher-kva.test"));
+}
+
+#[test]
+fn link_without_host_has_no_host() {
+    let r = text(&Data::default().load(), "javascript:alert(1)");
+    let it = &r.items[0];
+    assert!(it.host.is_none() && it.host_unicode.is_none() && it.registrable.is_none());
+    assert!(has(it, SignalCode::SchemeDangerous));
+    assert_eq!(it.level, Level::Caution);
+    assert_eq!(it.clean, CleanOutcome::NotApplicable);
+}
+
+#[test]
+fn tracking_parameters_are_cleaned_apart_from_the_level() {
+    let r = text(
+        &Data::default().load(),
+        "https://tienda.test/p?id=7&utm_source=sms&fbclid=x",
+    );
+    let it = &r.items[0];
+    assert_eq!(it.level, Level::NoMatch);
+    assert_eq!(
+        it.clean,
+        CleanOutcome::Cleaned {
+            url: "https://tienda.test/p?id=7".into(),
+            removed: vec!["utm_source".into(), "fbclid".into()],
+        }
+    );
+    let v = json(&r);
+    assert_eq!(v["items"][0]["clean"]["status"], "cleaned");
+    assert_eq!(v["items"][0]["clean"]["url"], "https://tienda.test/p?id=7");
+    assert_eq!(v["items"][0]["clean"]["removed"][1], "fbclid");
+    let r = text(&Data::default().load(), "https://tienda.test/p?id=7");
+    let v = json(&r);
+    assert_eq!(v["items"][0]["clean"]["status"], "unchanged");
+    assert_eq!(v["items"][0]["clean"]["url"], Value::Null);
+    assert_eq!(v["items"][0]["clean"]["removed"], serde_json::json!([]));
+}
+
+#[test]
+fn signals_are_cut_with_danger_kept_first() {
+    let limits = CheckLimits {
+        part_bytes: 4,
+        signals_per_item: 1,
+        ..CheckLimits::default()
+    };
+    let lists = Data::default().load();
+    // `list_phishing`, `http`, `port`: one is kept, the danger one, and the level stays danger.
+    let r = check_text(&lists, "http://ñañañaña.phish.test:8080/", later(), &limits);
+    let it = &r.items[0];
+    assert_eq!(it.signals.len(), 1, "{it:?}");
+    assert_eq!(it.signals[0].code, SignalCode::ListPhishing);
+    assert!(it.signals[0].part.len() <= 4);
+    assert_eq!(it.signals[0].part, "ña");
+    assert_eq!(it.level, Level::Danger);
+}
+
+// --- The JSON ---------------------------------------------------------------------------------
+
+#[test]
+fn report_json_round_trips_schema() {
+    let lists = Data::default().load();
+    let r = text(
+        &lists,
+        "https://login.phish.test/?utm_source=x http://bit.ly/abc ayuda@tienda.test",
+    );
+    let v = json(&r);
+    assert_eq!(
+        keys(&v),
+        BTreeSet::from([
+            "version", "level", "complete", "issues", "more", "qr", "items"
+        ])
+    );
+    assert_eq!(v["version"], 1);
+    assert_eq!(v["level"], r.level.code());
+    assert_eq!(v["complete"], r.complete);
+    assert_eq!(v["more"], r.more);
+    assert_eq!(v["qr"], Value::Null);
+    let issues: Vec<&str> = r.issues.iter().map(|i| i.code()).collect();
+    assert_eq!(v["issues"], serde_json::json!(issues));
+    let items = v["items"].as_array().expect("items");
+    assert_eq!(items.len(), r.items.len());
+    for (j, it) in items.iter().zip(&r.items) {
+        assert_eq!(
+            keys(j),
+            BTreeSet::from([
+                "text",
+                "source",
+                "level",
+                "host",
+                "host_unicode",
+                "registrable",
+                "signals",
+                "issues",
+                "allowed_by_user",
+                "clean",
+            ])
+        );
+        assert_eq!(j["text"], it.text.as_str());
+        assert_eq!(j["level"], it.level.code());
+        assert_eq!(j["host"], serde_json::json!(it.host));
+        assert_eq!(j["host_unicode"], serde_json::json!(it.host_unicode));
+        assert_eq!(j["registrable"], serde_json::json!(it.registrable));
+        assert_eq!(j["allowed_by_user"], it.allowed_by_user);
+        let issues: Vec<&str> = it.issues.iter().map(|i| i.code()).collect();
+        assert_eq!(j["issues"], serde_json::json!(issues));
+        let signals = j["signals"].as_array().expect("signals");
+        assert_eq!(signals.len(), it.signals.len());
+        for (s, sig) in signals.iter().zip(&it.signals) {
+            assert_eq!(keys(s), BTreeSet::from(["code", "severity", "part"]));
+            assert_eq!(s["code"], sig.code.code());
+            assert_eq!(s["severity"], sig.code.severity().code());
+            assert_eq!(s["part"], sig.part.as_str());
+        }
+        assert_eq!(
+            keys(&j["clean"]),
+            BTreeSet::from(["status", "url", "removed"])
+        );
+        assert_eq!(j["clean"]["status"], it.clean.code());
+    }
+    // A QR report: `qr` is an object with exactly these keys.
+    let r = qr(&lists, "WIFI:T:nopass;S:Cafe;;");
+    let v = json(&r);
+    assert_eq!(
+        keys(&v["qr"]),
+        BTreeSet::from(["kind", "fields", "signals"])
+    );
+    assert_eq!(v["qr"]["kind"], "wifi");
+    assert_eq!(v["qr"]["fields"]["ssid"], serde_json::json!(["Cafe"]));
+    assert_eq!(v["qr"]["signals"][0]["code"], "qr_wifi_open");
+    assert_eq!(v["qr"]["signals"][0]["severity"], "caution");
+    assert_eq!(v["qr"]["signals"][0]["part"], "Cafe");
+}
+
+#[test]
+fn hostile_text_stays_valid_escaped_json() {
+    let lists = Data::default().load();
+    let t = "https://tienda.test/\u{1}\"\\\u{202e}x?\u{7}%22=1&utm_\u{202e}=2";
+    let r = text(&lists, t);
+    let s = r.to_json();
+    let v: Value = serde_json::from_str(&s).expect("valid JSON");
+    assert_eq!(v["items"][0]["text"], r.items[0].text.as_str());
+    assert!(!s.contains('\u{1}') && !s.contains('\u{7}'), "{s}");
+}
+
+#[test]
+fn oversized_report_drops_last_items_and_says_so() {
+    let it = ItemReport {
+        text: "\u{1}".repeat(4096),
+        source: ItemSource::Link,
+        level: Level::Caution,
+        host: Some("tienda.test".into()),
+        host_unicode: Some("tienda.test".into()),
+        registrable: Some("tienda.test".into()),
+        signals: vec![Signal {
+            code: SignalCode::Http,
+            part: "http".into(),
+        }],
+        issues: Vec::new(),
+        allowed_by_user: false,
+        clean: CleanOutcome::Cleaned {
+            url: "\u{2}".repeat(4096),
+            removed: vec!["\u{3}".repeat(4096)],
+        },
+    };
+    let report = CheckReport {
+        level: Level::Caution,
+        complete: true,
+        issues: Vec::new(),
+        more: 0,
+        qr: None,
+        items: vec![it; 20],
+    };
+    let s = report.to_json();
+    assert!(s.len() <= MAX_REPORT_BYTES, "{} bytes", s.len());
+    let v: Value = serde_json::from_str(&s).expect("JSON");
+    let kept = v["items"].as_array().expect("items").len();
+    assert!(kept < 20 && kept > 0, "{kept}");
+    assert_eq!(v["more"], 20 - kept);
+    assert_eq!(v["complete"], false);
+    assert_eq!(v["level"], "caution");
+    assert_eq!(v["issues"], serde_json::json!(["report_too_large"]));
+    // A small report is written whole.
+    let small = CheckReport {
+        items: Vec::new(),
+        ..report
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&small.to_json()).expect("JSON")["complete"],
+        true
+    );
+}
+
+// --- QR ---------------------------------------------------------------------------------------
+
+#[test]
+fn qr_wifi_report_has_no_password() {
+    let lists = Data::default().load();
+    let r = qr(&lists, "WIFI:T:WPA;S:Casa;P:SuperSecreto99;;");
+    let s = r.to_json();
+    assert!(!s.contains("SuperSecreto99"), "{s}");
+    let v = json(&r);
+    assert_eq!(v["qr"]["kind"], "wifi");
+    assert_eq!(v["qr"]["fields"]["ssid"], serde_json::json!(["Casa"]));
+    assert_eq!(v["qr"]["fields"]["security"], serde_json::json!(["WPA"]));
+    assert!(!format!("{r:?}").contains("SuperSecreto99"));
+}
+
+#[test]
+fn qr_wifi_open_is_caution() {
+    let r = qr(&Data::default().load(), "WIFI:T:nopass;S:Cafe;;");
+    assert_eq!(r.level, Level::Caution);
+    let q = r.qr.as_ref().expect("qr");
+    assert_eq!(q.kind, QrKind::Wifi);
+    assert_eq!(q.signals[0].code, SignalCode::QrWifiOpen);
+    assert_eq!(q.signals[0].code.severity(), Severity::Caution);
+}
+
+#[test]
+fn repeated_qr_fields_keep_every_value() {
+    let lists = Data::default().load();
+    let r = qr(
+        &lists,
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nTEL:600111222\nEMAIL:ana@uno.test\nTEL:600333444\n\
+         EMAIL:ana@dos.test\nEND:VCARD",
+    );
+    let v = json(&r);
+    assert_eq!(v["qr"]["kind"], "contact");
+    assert_eq!(
+        v["qr"]["fields"]["tel"],
+        serde_json::json!(["600111222", "600333444"])
+    );
+    assert_eq!(
+        v["qr"]["fields"]["email"],
+        serde_json::json!(["ana@uno.test", "ana@dos.test"])
+    );
+    assert_eq!(v["qr"]["fields"]["name"], serde_json::json!(["Ana"]));
+    // The e-mail domains are checked as items.
+    assert!(r.items.iter().any(|i| i.text == "uno.test"), "{r:#?}");
+}
+
+#[test]
+fn wifi_password_address_is_a_report_issue() {
+    let lists = Data::default().load();
+    let r = qr(&lists, "WIFI:S:net;T:WPA;P:https://evil.example/login;;");
+    let s = r.to_json();
+    let v = json(&r);
+    assert_eq!(
+        v["issues"],
+        serde_json::json!(["wifi_password_holds_address"])
+    );
+    assert_eq!(v["complete"], false);
+    assert_ne!(v["level"], "nomatch");
+    assert_eq!(r.level, Level::Unchecked);
+    assert!(!s.contains("evil.example"), "{s}");
+    assert!(!s.contains("https://evil.example/login"), "{s}");
+}
+
+#[test]
+fn qr_link_is_checked_like_a_text() {
+    let r = qr(&Data::default().load(), "https://login.phish.test/x");
+    assert_eq!(r.level, Level::Danger);
+    assert_eq!(r.qr.as_ref().expect("qr").kind, QrKind::Url);
+    assert_eq!(r.items[0].text, "https://login.phish.test/x");
+}
+
+#[test]
+fn qr_over_the_limit_is_an_error() {
+    let payload = "a".repeat(CheckLimits::default().qr_bytes + 1);
+    assert!(
+        check_qr(
+            &Data::default().load(),
+            &payload,
+            later(),
+            &CheckLimits::default()
+        )
+        .is_err()
+    );
+}
+
+// --- R-04 -------------------------------------------------------------------------------------
+
+/// Every code that crosses JNI in the report, by field, is in the table «Códigos del informe» of
+/// `docs/formats.md`, and the table has nothing else (R-04). The Kotlin test
+/// `every_engine_code_has_a_kotlin_mapping` (Task 20) reads the same table.
+#[test]
+fn codes_match_formats_md() {
+    let doc = include_str!("../../../../docs/formats.md");
+    let start = doc
+        .find("#### Códigos del informe")
+        .expect("the R-04 table in docs/formats.md");
+    let rest = &doc[start..];
+    let body = &rest[rest.find('\n').expect("heading line")..];
+    let end = body.find("\n#").unwrap_or(body.len());
+    let mut table = BTreeSet::new();
+    for line in body[..end].lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if let [_, field, code, ..] = cells.as_slice()
+            && field.starts_with('`')
+        {
+            table.insert((
+                field.trim_matches('`').to_string(),
+                code.trim_matches('`').to_string(),
+            ));
+        }
+    }
+    let mut engine = BTreeSet::new();
+    let mut add = |field: &str, code: &str| {
+        engine.insert((field.to_string(), code.to_string()));
+    };
+    for level in [
+        Level::Danger,
+        Level::Caution,
+        Level::NoMatch,
+        Level::Unchecked,
+        Level::Empty,
+    ] {
+        add("level", level.code());
+    }
+    for severity in [Severity::Danger, Severity::Caution] {
+        add("severity", severity.code());
+    }
+    for code in SignalCode::ALL {
+        add("signals[].code", code.code());
+    }
+    for issue in IssueCode::all() {
+        add("issues[]", issue.code());
+    }
+    for kind in QrKind::ALL {
+        add("qr.kind", kind.code());
+    }
+    for clean in [
+        CleanOutcome::Cleaned {
+            url: String::new(),
+            removed: Vec::new(),
+        },
+        CleanOutcome::Unchanged,
+        CleanOutcome::NotCleaned,
+        CleanOutcome::NotApplicable,
+    ] {
+        add("clean.status", clean.code());
+    }
+    let missing: Vec<_> = engine.difference(&table).collect();
+    let extra: Vec<_> = table.difference(&engine).collect();
+    assert!(missing.is_empty(), "not in the table: {missing:?}");
+    assert!(
+        extra.is_empty(),
+        "in the table, not in the engine: {extra:?}"
+    );
+}
+
+#[test]
+fn issue_codes_are_unique() {
+    let all = IssueCode::all();
+    let codes: BTreeSet<&str> = all.iter().map(|i| i.code()).collect();
+    assert_eq!(codes.len(), all.len());
+}

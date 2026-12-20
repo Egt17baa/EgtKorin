@@ -148,6 +148,44 @@ class KorinNativeHostTest {
     }
 
     @Test
+    fun `the checker entry points bind and report errors as KorinException`() {
+        fun thrown(block: () -> Unit): Pair<String?, KorinErrorKind>? =
+            try {
+                block()
+                null
+            } catch (e: KorinException) {
+                e.message to e.kind
+            }
+        val config =
+            """{"lists":{"phishing":null,"malware":null,"shorteners":null,"hosting":null,"psl":null},""" +
+                """"brands":null,"params":null,"allow":[],"never_block":[]}"""
+        val check = KorinNative.nativeCheckOpen(config)
+        assertTrue(check > 0)
+        try {
+            val report = KorinNative.nativeCheckText(check, "mira https://tienda.example/", 3000L)
+            assertTrue(report, report.startsWith("""{"version":1,"level":"unchecked","complete":false"""))
+            val qr = KorinNative.nativeCheckQr(check, "WIFI:S:Casa;T:WPA;P:Secreto-123;;", 3000L)
+            assertTrue(qr, qr.contains(""""kind":"wifi"""") && !qr.contains("Secreto-123"))
+            assertEquals(
+                "budget out of range" to KorinErrorKind.LIMIT,
+                thrown { KorinNative.nativeCheckText(check, "x", 0L) },
+            )
+            assertEquals(
+                "text is not valid UTF-16" to KorinErrorKind.CONTENT,
+                thrown { KorinNative.nativeCheckText(check, "a\uD800", 3000L) },
+            )
+        } finally {
+            KorinNative.nativeCheckClose(check)
+        }
+        KorinNative.nativeCheckClose(check) // idempotent
+        assertEquals(
+            "unknown check handle" to KorinErrorKind.ARGUMENT,
+            thrown { KorinNative.nativeCheckQr(check, "x", 3000L) },
+        )
+        assertEquals(KorinErrorKind.CONTENT, thrown { KorinNative.nativeCheckOpen("{}") }?.second)
+    }
+
+    @Test
     fun analyzer_protocol_is_the_engine_reply_version() {
         // No getter: the engine accepts a reply of ANALYZER_PROTOCOL and refuses the next one.
         val current = KorinNative.nativeAnalyzerVersion()

@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The whole check (spec 5c §5, §7): a text or a QR code's content to a [`CheckReport`], and the
+//! report to the JSON that crosses JNI ([`CheckReport::to_json`]; `docs/formats.md`,
+//! «Comprobador: configuración, informe y errores»).
+//!
+//! - **Text** ([`check_text`]): a text longer than [`CheckLimits::text_bytes`] is not read
+//!   ([`IssueCode::TextTooLong`]; the JNI layer refuses it first). Otherwise [`extract`] finds its
+//!   links, bare domains and e-mail domains, and each one is checked in text order.
+//! - **QR** ([`check_qr`]): [`classify_qr`] says what the content is; its fields, signals and
+//!   issues go to the report, and its [`QrSummary::text_for_links`](super::QrSummary) is checked as
+//!   a text.
+//! - **Each item.** A link goes through [`parse_url`]; a bare domain or an e-mail domain through
+//!   [`parse_host`] and is analyzed with no scheme of its own (never as an `http://` link, which
+//!   would always raise [`SignalCode::Http`](super::SignalCode::Http)). One that does not parse is
+//!   «unchecked», with [`IssueCode::LinkTooLong`], [`IssueCode::Unparsable`] or
+//!   [`IssueCode::BadHost`]. Then the [`analyzers`](super::analyzers), the user's note
+//!   ([`CheckLists::user_allows`]) and, for a link, [`clean_url`].
+//! - **Deadline.** It is looked at before each item. Once it has passed, that item and every one
+//!   after it are reported unchecked with [`IssueCode::TimeLimit`], and the report gets
+//!   [`IssueCode::TimeLimit`] too.
+//! - **Bounds.** An item's `text` is cut to [`CheckLimits::link_bytes`] (a longer one is
+//!   [`IssueCode::LinkTooLong`] anyway); each signal's `part` to [`CheckLimits::part_bytes`], on a
+//!   character boundary; at most [`CheckLimits::signals_per_item`] signals per item, the «Danger»
+//!   ones first. The level is decided before any cut.
+//! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
+//!   level of every item's signals, the QR's signals and every issue (the report's and the
+//!   items'). [`CheckReport::complete`] is «no issue anywhere»: more items than the limit
+//!   ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the deadline… So
+//!   nothing unknown, old, incomplete or unverifiable is ever [`Level::NoMatch`].
+
+use std::time::Instant;
+
+use serde::Serialize;
+use serde::ser::{SerializeMap, Serializer};
+
+use super::clean::{CleanOutcome, clean_url};
+use super::extract::{Extracted, ItemSource, RawItem, extract};
+use super::limits::CheckLimits;
+use super::lists::CheckLists;
+use super::qr::{QrError, QrKind, classify_qr};
+use super::signals::{CheckedItem, IssueCode, Severity, Signal, analyze, cut};
+use super::url::{HostKind, ParsedUrl, Scheme, UrlError, parse_host, parse_url};
+use super::verdict::{Level, level_of};
+
+/// Bytes of [`CheckReport::to_json`] at most.
+pub const MAX_REPORT_BYTES: usize = 256 * 1024;
+
+/// `version` of the report's JSON.
+pub const REPORT_VERSION: u32 = 1;
+
+/// What one check found (see the [module](self)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckReport {
+    /// The level of the whole check.
+    pub level: Level,
+    /// No issue in [`CheckReport::issues`] nor in any item's.
+    pub complete: bool,
+    /// Issues of the whole check, each once: [`IssueCode::TextTooLong`],
+    /// [`IssueCode::BareDomainsNotSearched`], [`IssueCode::TooManyItems`],
+    /// [`IssueCode::TimeLimit`], the QR's own issues, in this order.
+    pub issues: Vec<IssueCode>,
+    /// Distinct items found after the first [`CheckLimits::items`] and not checked.
+    pub more: usize,
+    /// The QR code's content, for [`check_qr`] only.
+    pub qr: Option<QrReport>,
+    /// The items, in text order.
+    pub items: Vec<ItemReport>,
+}
+
+/// What a QR code holds ([`classify_qr`]), as the report gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QrReport {
+    /// What it is.
+    pub kind: QrKind,
+    /// The fields worth showing, each key once, in the order it first appears, with every value
+    /// it has (a key repeats up to [`MAX_REPEATED_FIELD`](super::qr::MAX_REPEATED_FIELD) times),
+    /// in order. The values are untrusted text.
+    pub fields: Vec<(&'static str, Vec<String>)>,
+    /// The QR's own signals (an open wifi, a premium number).
+    pub signals: Vec<Signal>,
+}
+
+/// One link, bare domain or e-mail domain, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemReport {
+    /// The item as found in the text, at most [`CheckLimits::link_bytes`] bytes.
+    pub text: String,
+    /// Where it was found.
+    pub source: ItemSource,
+    /// Its own level.
+    pub level: Level,
+    /// The host looked up in the lists (ASCII, punycode), if it has one and it was read.
+    pub host: Option<String>,
+    /// The host as shown (Unicode).
+    pub host_unicode: Option<String>,
+    /// The part of [`ItemReport::host`] to highlight, in ASCII: the registrable domain, the whole
+    /// host when it has none (a public suffix) or no PSL was given, or the address.
+    pub registrable: Option<String>,
+    /// Its signals, «Danger» first, cut as the [module](self) says.
+    pub signals: Vec<Signal>,
+    /// Its problems.
+    pub issues: Vec<IssueCode>,
+    /// «Tú permitiste este dominio en el filtro» ([`CheckLists::user_allows`]). Never changes the
+    /// level.
+    pub allowed_by_user: bool,
+    /// The link without its tracking parameters. Never changes the level.
+    pub clean: CleanOutcome,
+}
+
+/// Checks `text` with `lists` until `deadline` (see the [module](self)).
+#[must_use]
+pub fn check_text(
+    lists: &CheckLists,
+    text: &str,
+    deadline: Instant,
+    limits: &CheckLimits,
+) -> CheckReport {
+    if text.len() > limits.text_bytes {
+        return assemble(Vec::new(), &[], 0, None, vec![IssueCode::TextTooLong]);
+    }
+    let extracted = extract(text, lists.psl(), limits);
+    run(lists, text, extracted, deadline, limits, None, Vec::new())
+}
+
+/// Checks a QR code's content `payload` with `lists` until `deadline` (see the
+/// [module](self)).
+///
+/// # Errors
+///
+/// [`QrError::TooLarge`] when `payload` is longer than [`CheckLimits::qr_bytes`].
+pub fn check_qr(
+    lists: &CheckLists,
+    payload: &str,
+    deadline: Instant,
+    limits: &CheckLimits,
+) -> Result<CheckReport, QrError> {
+    let summary = classify_qr(payload, lists.psl(), limits)?;
+    let extracted = extract(&summary.text_for_links, lists.psl(), limits);
+    let qr = QrReport {
+        kind: summary.kind,
+        fields: group(summary.fields),
+        signals: summary.signals,
+    };
+    Ok(run(
+        lists,
+        &summary.text_for_links,
+        extracted,
+        deadline,
+        limits,
+        Some(qr),
+        summary.issues,
+    ))
+}
+
+/// The items of `extracted` checked, then the report.
+fn run(
+    lists: &CheckLists,
+    text: &str,
+    extracted: Extracted,
+    deadline: Instant,
+    limits: &CheckLimits,
+    qr: Option<QrReport>,
+    qr_issues: Vec<IssueCode>,
+) -> CheckReport {
+    let mut issues = Vec::new();
+    // Nothing can be missed in a text with nothing in it.
+    if !extracted.bare_domains_searched && !text.trim().is_empty() {
+        issues.push(IssueCode::BareDomainsNotSearched);
+    }
+    if extracted.more > 0 {
+        issues.push(IssueCode::TooManyItems);
+    }
+    let mut timed_out = false;
+    let mut items = Vec::with_capacity(extracted.items.len());
+    let mut signals = Vec::new();
+    for raw in extracted.items {
+        timed_out = timed_out || Instant::now() >= deadline;
+        let (item, all) = if timed_out {
+            (unchecked(&raw, IssueCode::TimeLimit, limits), Vec::new())
+        } else {
+            check_item(&raw, lists, limits)
+        };
+        signals.extend(all);
+        items.push(item);
+    }
+    if timed_out {
+        issues.push(IssueCode::TimeLimit);
+    }
+    for issue in qr_issues {
+        if !issues.contains(&issue) {
+            issues.push(issue);
+        }
+    }
+    assemble(items, &signals, extracted.more, qr, issues)
+}
+
+/// The report of these items, whose signals before any cut are `signals`.
+fn assemble(
+    items: Vec<ItemReport>,
+    signals: &[Signal],
+    more: usize,
+    qr: Option<QrReport>,
+    issues: Vec<IssueCode>,
+) -> CheckReport {
+    let mut all_signals = signals.to_vec();
+    if let Some(qr) = &qr {
+        all_signals.extend(qr.signals.iter().cloned());
+    }
+    let mut all_issues = issues.clone();
+    all_issues.extend(items.iter().flat_map(|i| i.issues.iter().copied()));
+    CheckReport {
+        level: level_of(&all_signals, &all_issues, items.len()),
+        complete: all_issues.is_empty(),
+        issues,
+        more,
+        qr,
+        items,
+    }
+}
+
+/// Checks one item; returns its report and its signals before any cut.
+fn check_item(
+    raw: &RawItem,
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> (ItemReport, Vec<Signal>) {
+    let parsed = match raw.source {
+        ItemSource::Link => parse_url(&raw.text, limits),
+        // A domain is analyzed with no scheme of the user's: `https` raises no scheme signal.
+        ItemSource::Domain | ItemSource::Email => parse_host(&raw.text).map(|host| ParsedUrl {
+            scheme: Scheme::Https,
+            userinfo: false,
+            host: Some(host),
+            port: None,
+            query: None,
+            input: raw.text.clone(),
+        }),
+    };
+    let url = match parsed {
+        Ok(url) => url,
+        Err(e) => {
+            let issue = match e {
+                UrlError::TooLong => IssueCode::LinkTooLong,
+                UrlError::Unparsable => IssueCode::Unparsable,
+                UrlError::BadHost => IssueCode::BadHost,
+            };
+            return (unchecked(raw, issue, limits), Vec::new());
+        }
+    };
+    let item = CheckedItem::new(url, lists);
+    let findings = analyze(&item, lists);
+    let domain = item
+        .url
+        .host
+        .as_ref()
+        .filter(|h| matches!(h.kind, HostKind::Domain));
+    let registrable = item
+        .registrable
+        .clone()
+        .or_else(|| domain.map(|h| h.ascii.clone()));
+    let clean = match raw.source {
+        ItemSource::Link => clean_url(&item.url, lists.params(), limits),
+        ItemSource::Domain | ItemSource::Email => CleanOutcome::NotApplicable,
+    };
+    let report = ItemReport {
+        text: cut(&raw.text, limits.link_bytes).to_string(),
+        source: raw.source,
+        level: level_of(&findings.signals, &findings.issues, 1),
+        host: item.url.host.as_ref().map(|h| h.ascii.clone()),
+        host_unicode: item.url.host.as_ref().map(|h| h.unicode.clone()),
+        registrable,
+        signals: bounded(&findings.signals, limits),
+        issues: findings.issues,
+        allowed_by_user: domain.is_some_and(|h| lists.user_allows(&h.ascii)),
+        clean,
+    };
+    (report, findings.signals)
+}
+
+/// An item that was not analyzed, for `issue`.
+fn unchecked(raw: &RawItem, issue: IssueCode, limits: &CheckLimits) -> ItemReport {
+    ItemReport {
+        text: cut(&raw.text, limits.link_bytes).to_string(),
+        source: raw.source,
+        level: Level::Unchecked,
+        host: None,
+        host_unicode: None,
+        registrable: None,
+        signals: Vec::new(),
+        issues: vec![issue],
+        allowed_by_user: false,
+        clean: match raw.source {
+            ItemSource::Link => CleanOutcome::NotCleaned,
+            ItemSource::Domain | ItemSource::Email => CleanOutcome::NotApplicable,
+        },
+    }
+}
+
+/// At most `signals_per_item` signals, «Danger» first (otherwise in order), each `part` cut to
+/// `part_bytes` on a character boundary.
+fn bounded(signals: &[Signal], limits: &CheckLimits) -> Vec<Signal> {
+    let mut out = signals.to_vec();
+    out.sort_by_key(|s| s.code.severity() != Severity::Danger);
+    out.truncate(limits.signals_per_item);
+    for s in &mut out {
+        s.part = cut(&s.part, limits.part_bytes).to_string();
+    }
+    out
+}
+
+/// The QR's fields, each key once in the order it first appears, with all its values in order.
+fn group(fields: Vec<(&'static str, String)>) -> Vec<(&'static str, Vec<String>)> {
+    let mut out: Vec<(&'static str, Vec<String>)> = Vec::new();
+    for (key, value) in fields {
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, values)) => values.push(value),
+            None => out.push((key, vec![value])),
+        }
+    }
+    out
+}
+
+fn source_code(source: ItemSource) -> &'static str {
+    match source {
+        ItemSource::Link => "link",
+        ItemSource::Domain => "domain",
+        ItemSource::Email => "email",
+    }
+}
+
+#[derive(Serialize)]
+struct ReportJson<'a> {
+    version: u32,
+    level: &'static str,
+    complete: bool,
+    issues: Vec<&'static str>,
+    more: usize,
+    qr: Option<QrJson<'a>>,
+    items: &'a [ItemJson<'a>],
+}
+
+#[derive(Serialize)]
+struct QrJson<'a> {
+    kind: &'static str,
+    fields: FieldsJson<'a>,
+    signals: Vec<SignalJson<'a>>,
+}
+
+/// `{"<key>":["…",…]}`, keys in the order of [`QrReport::fields`].
+struct FieldsJson<'a>(&'a [(&'static str, Vec<String>)]);
+
+impl Serialize for FieldsJson<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(self.0.len()))?;
+        for (key, values) in self.0 {
+            map.serialize_entry(key, values)?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct ItemJson<'a> {
+    text: &'a str,
+    source: &'static str,
+    level: &'static str,
+    host: Option<&'a str>,
+    host_unicode: Option<&'a str>,
+    registrable: Option<&'a str>,
+    signals: Vec<SignalJson<'a>>,
+    issues: Vec<&'static str>,
+    allowed_by_user: bool,
+    clean: CleanJson<'a>,
+}
+
+#[derive(Serialize)]
+struct SignalJson<'a> {
+    code: &'static str,
+    severity: &'static str,
+    part: &'a str,
+}
+
+#[derive(Serialize)]
+struct CleanJson<'a> {
+    status: &'static str,
+    url: Option<&'a str>,
+    removed: &'a [String],
+}
+
+fn signals_json(signals: &[Signal]) -> Vec<SignalJson<'_>> {
+    signals
+        .iter()
+        .map(|s| SignalJson {
+            code: s.code.code(),
+            severity: s.code.severity().code(),
+            part: &s.part,
+        })
+        .collect()
+}
+
+fn issues_json(issues: &[IssueCode]) -> Vec<&'static str> {
+    issues.iter().map(|i| i.code()).collect()
+}
+
+impl<'a> From<&'a ItemReport> for ItemJson<'a> {
+    fn from(i: &'a ItemReport) -> Self {
+        let (url, removed): (Option<&str>, &[String]) = match &i.clean {
+            CleanOutcome::Cleaned { url, removed } => (Some(url), removed),
+            CleanOutcome::Unchanged | CleanOutcome::NotCleaned | CleanOutcome::NotApplicable => {
+                (None, &[])
+            }
+        };
+        ItemJson {
+            text: &i.text,
+            source: source_code(i.source),
+            level: i.level.code(),
+            host: i.host.as_deref(),
+            host_unicode: i.host_unicode.as_deref(),
+            registrable: i.registrable.as_deref(),
+            signals: signals_json(&i.signals),
+            issues: issues_json(&i.issues),
+            allowed_by_user: i.allowed_by_user,
+            clean: CleanJson {
+                status: i.clean.code(),
+                url,
+                removed,
+            },
+        }
+    }
+}
+
+/// The JSON of a report whose fields are not all of one [`CheckReport`] (see
+/// [`CheckReport::to_json`]).
+struct Parts<'a> {
+    level: Level,
+    complete: bool,
+    issues: &'a [IssueCode],
+    more: usize,
+    qr: Option<&'a QrReport>,
+    items: &'a [ItemJson<'a>],
+}
+
+impl Parts<'_> {
+    fn json(&self) -> String {
+        let report = ReportJson {
+            version: REPORT_VERSION,
+            level: self.level.code(),
+            complete: self.complete,
+            issues: issues_json(self.issues),
+            more: self.more,
+            qr: self.qr.map(|q| QrJson {
+                kind: q.kind.code(),
+                fields: FieldsJson(&q.fields),
+                signals: signals_json(&q.signals),
+            }),
+            items: self.items,
+        };
+        // Only strings, numbers, booleans and string-keyed maps: serialising cannot fail. Were it
+        // ever to, the fixed text keeps the result valid and never «complete».
+        serde_json::to_string(&report).unwrap_or_else(|_| {
+            format!(
+                r#"{{"version":{REPORT_VERSION},"level":"unchecked","complete":false,"issues":["report_too_large"],"more":{},"qr":null,"items":[]}}"#,
+                self.more.saturating_add(self.items.len())
+            )
+        })
+    }
+}
+
+impl CheckReport {
+    /// The report as compact JSON (`docs/formats.md`, «Comprobador: configuración, informe y
+    /// errores»), at most [`MAX_REPORT_BYTES`] bytes. Every string is escaped by `serde_json`, so
+    /// the JSON stays valid whatever the untrusted text holds.
+    ///
+    /// When the whole report would be longer, as many items as fit are kept from the start; the
+    /// rest are added to `more`, the report gets [`IssueCode::ReportTooLarge`], `complete` is
+    /// `false`, and a [`Level::NoMatch`] becomes [`Level::Unchecked`]. Any other level stays: it
+    /// was decided with every item.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let items: Vec<ItemJson<'_>> = self.items.iter().map(ItemJson::from).collect();
+        let whole = Parts {
+            level: self.level,
+            complete: self.complete,
+            issues: &self.issues,
+            more: self.more,
+            qr: self.qr.as_ref(),
+            items: &items,
+        }
+        .json();
+        if whole.len() <= MAX_REPORT_BYTES {
+            return whole;
+        }
+        let mut issues = self.issues.clone();
+        if !issues.contains(&IssueCode::ReportTooLarge) {
+            issues.push(IssueCode::ReportTooLarge);
+        }
+        let level = match self.level {
+            Level::NoMatch | Level::Empty => Level::Unchecked,
+            other => other,
+        };
+        let cut_to = |keep: usize| {
+            Parts {
+                level,
+                complete: false,
+                issues: &issues,
+                more: self.more.saturating_add(items.len() - keep),
+                qr: self.qr.as_ref(),
+                items: items.get(..keep).unwrap_or_default(),
+            }
+            .json()
+        };
+        // The report with no item, counted with every item in `more` (the most digits it can
+        // have), plus each item and its comma while they fit.
+        let mut total = cut_to(0).len();
+        let mut keep = 0;
+        for item in &items {
+            let len = serde_json::to_string(item).map_or(usize::MAX, |s| s.len());
+            total = total.saturating_add(len).saturating_add(1);
+            if total > MAX_REPORT_BYTES {
+                break;
+            }
+            keep += 1;
+        }
+        loop {
+            let json = cut_to(keep);
+            if json.len() <= MAX_REPORT_BYTES || keep == 0 {
+                return json;
+            }
+            keep -= 1;
+        }
+    }
+}

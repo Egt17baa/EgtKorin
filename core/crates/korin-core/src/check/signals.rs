@@ -236,9 +236,50 @@ pub enum IssueCode {
     BareDomainsNotSearched,
     /// QR: a wifi password, never shown, holds a link, a domain or an e-mail address (Task 9).
     WifiPasswordHoldsAddress,
+    /// The text is longer than [`CheckLimits::text_bytes`]: nothing in it was read (Task 10; the
+    /// JNI layer refuses such a text before it reaches the check).
+    TextTooLong,
+    /// The report would be longer than [`MAX_REPORT_BYTES`](super::run::MAX_REPORT_BYTES): its
+    /// last items were left out of it and counted in `more` (Task 10).
+    ReportTooLarge,
 }
 
 impl IssueCode {
+    /// Every issue, each slot's two list issues in [`ListSlot::ALL`] order first.
+    #[must_use]
+    pub fn all() -> Vec<IssueCode> {
+        // Exhaustive on purpose: a new variant does not compile here until it is listed below.
+        let _listed = |issue: IssueCode| match issue {
+            IssueCode::ListMissing(_)
+            | IssueCode::ListUnreadable(_)
+            | IssueCode::TooManyItems
+            | IssueCode::LinkTooLong
+            | IssueCode::BadHost
+            | IssueCode::Unparsable
+            | IssueCode::TimeLimit
+            | IssueCode::BareDomainsNotSearched
+            | IssueCode::WifiPasswordHoldsAddress
+            | IssueCode::TextTooLong
+            | IssueCode::ReportTooLarge => (),
+        };
+        let mut all: Vec<IssueCode> = ListSlot::ALL
+            .iter()
+            .flat_map(|&s| [IssueCode::ListMissing(s), IssueCode::ListUnreadable(s)])
+            .collect();
+        all.extend([
+            IssueCode::TooManyItems,
+            IssueCode::LinkTooLong,
+            IssueCode::BadHost,
+            IssueCode::Unparsable,
+            IssueCode::TimeLimit,
+            IssueCode::BareDomainsNotSearched,
+            IssueCode::WifiPasswordHoldsAddress,
+            IssueCode::TextTooLong,
+            IssueCode::ReportTooLarge,
+        ]);
+        all
+    }
+
     /// The issue for a list that is missing for `why`.
     #[must_use]
     pub fn missing(slot: ListSlot, why: MissingWhy) -> IssueCode {
@@ -278,6 +319,8 @@ impl IssueCode {
             IssueCode::TimeLimit => "time_limit",
             IssueCode::BareDomainsNotSearched => "bare_domains_not_searched",
             IssueCode::WifiPasswordHoldsAddress => "wifi_password_holds_address",
+            IssueCode::TextTooLong => "text_too_long",
+            IssueCode::ReportTooLarge => "report_too_large",
         }
     }
 }

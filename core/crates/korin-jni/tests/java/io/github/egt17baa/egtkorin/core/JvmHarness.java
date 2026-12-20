@@ -179,6 +179,58 @@ public final class JvmHarness {
         }
     }
 
+    public static String checkOpen(String configJson) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeCheckOpen(configJson);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String checkText(long check, String text, long budgetMs) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeCheckText(check, text, budgetMs);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    public static String checkQr(long check, String payload, long budgetMs) {
+        try {
+            return "OK " + KorinNative.INSTANCE.nativeCheckQr(check, payload, budgetMs);
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
+    /** `text` with a lone high surrogate after it, then `x`: not valid UTF-16 (Rust strings cannot hold it). */
+    public static String checkTextLoneSurrogate(long check, String text, long budgetMs) {
+        return checkText(check, text + '\uD83D' + "x", budgetMs);
+    }
+
+    /** The same for a QR code's content, with a lone low surrogate. */
+    public static String checkQrLoneSurrogate(long check, String payload, long budgetMs) {
+        return checkQr(check, payload + '\uDE00', budgetMs);
+    }
+
+    /** `count` copies of `unit` (a char, or a surrogate pair written as one string). */
+    public static String checkTextRepeated(long check, String unit, int count, long budgetMs) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            b.append(unit);
+        }
+        return checkText(check, b.toString(), budgetMs);
+    }
+
+    public static String checkClose(long check) {
+        try {
+            KorinNative.INSTANCE.nativeCheckClose(check);
+            return "OK";
+        } catch (Throwable t) {
+            return describe(t);
+        }
+    }
+
     public static String filterStart(int tunFd, String configJson) {
         try {
             return "OK " + KorinNative.INSTANCE.nativeFilterStart(tunFd, configJson);

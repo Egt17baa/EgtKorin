@@ -119,9 +119,10 @@ pub struct CheckListsInput<'a> {
     /// The user's exceptions of the DNS filter, each with the categories it was granted for.
     /// Invalid names are dropped, as in [`DnsEngine::set_allow_entries`].
     pub allow: Vec<AllowEntry>,
-    /// The never-block names (`data/never-block.txt`, or the names the app already selected from
-    /// it). The danger context keeps only [`reserved_never_block`] of them, the names the filter
-    /// receives, each granted for every category as the app sends it.
+    /// The never-block names: the output of the app's `EngineConfig.parseNeverBlock` (N1), already
+    /// normalised (the JNI bridge refuses any other name), or the names the app already selected
+    /// from it. The danger context keeps only [`reserved_never_block`] of them, the names the
+    /// filter receives, each granted for every category as the app sends it.
     pub never_block: Vec<String>,
 }
 

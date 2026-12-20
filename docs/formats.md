@@ -343,8 +343,11 @@ que no cargó nunca pasa por una lista en la que nada coincide.
   hace la misma elección con las mismas cifras (`check::limits::NEVER_BLOCK_ENTRIES` y
   `NEVER_BLOCK_BYTES`; una prueba las compara con `AllowListPolicy.kt` y la regla con `EngineConfig.kt`)
   y `CheckLists::load` solo pone esos nombres en `danger`: un nombre más allá del tope, que el filtro
-  sigue bloqueando, sigue siendo «Peligro». Es idempotente, así que da lo mismo pasarle el fichero entero
-  o lo que la app ya eligió.
+  sigue bloqueando, sigue siendo «Peligro». La entrada es la **salida** de `parseNeverBlock` (N1): por
+  JNI, `nativeCheckOpen` rechaza un nombre que no está ya normalizado (§ Comprobador: configuración,
+  informe y errores), porque una línea cruda con comentario daría un nombre que el filtro no recibe.
+  Sobre esa salida la elección es idempotente: da lo mismo pasarle todos los nombres o los que la app
+  ya eligió.
 
 ### Qué cubre nunca bloquear
 
@@ -521,6 +524,8 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `time_limit` | se acabó el plazo |
 | `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
 | `wifi_password_holds_address` | QR: la contraseña de un wifi, que nunca se muestra, lleva un enlace, un dominio o un correo (Tarea 9) |
+| `text_too_long` | un texto de más de 65 536 bytes: no se leyó (por JNI es antes un error `limit`; Tarea 10) |
+| `report_too_large` | el informe no cabía en 256 KiB: se quitaron elementos del final (Tarea 10) |
 
 ### Niveles
 
@@ -709,6 +714,212 @@ lo que sale pasa antes por la redacción del wifi (abajo).
   vacío y un IBAN de letras y cifras de como mucho 34.
 - **Correo y mapa.** `mailto:` necesita al menos una dirección, todas con `@` (también las de `to=`).
   `geo:` necesita dos o tres números `-?cifras[.cifras]`, con la latitud en ±90 y la longitud en ±180.
+
+## Comprobador: configuración, informe y errores
+
+La comprobación entera (plan 5c, Tarea 10): `check::check_text` y `check::check_qr` (`check/run.rs`)
+dan un `CheckReport`, y `CheckReport::to_json` el JSON que cruza JNI. `korin-jni` guarda los contextos
+de listas en un registro, como los de análisis: Kotlin solo tiene un número, nunca un puntero. Los
+números empiezan en 1, crecen de uno en uno y no se reutilizan nunca; a lo sumo **4** contextos
+abiertos a la vez (`MAX_CHECK_CONTEXTS`).
+
+### Métodos JNI
+
+Mismas reglas que § Interfaz JNI (receptor ignorado, firmas sin él, errores como `KorinException`):
+
+| Método | Firma JNI | Resultado |
+|---|---|---|
+| `nativeCheckOpen(configJson: String): Long` | `(Ljava/lang/String;)J` | Identificador del contexto (> 0). Lee las listas: fuera del hilo principal. |
+| `nativeCheckText(check: Long, text: String, budgetMs: Long): String` | `(JLjava/lang/String;J)Ljava/lang/String;` | El informe JSON de un texto. |
+| `nativeCheckQr(check: Long, payload: String, budgetMs: Long): String` | `(JLjava/lang/String;J)Ljava/lang/String;` | El informe JSON del contenido de un QR. |
+| `nativeCheckClose(check: Long)` | `(J)V` | Nada; cerrar un contexto ya cerrado no hace nada, y una comprobación en curso lo mantiene vivo hasta acabar. |
+
+`configJson` se mide antes de copiarlo (a lo sumo 1 MiB). `text` se mide antes de copiarlo: a lo sumo
+65 536 unidades UTF-16 y 131 072 bytes de UTF-8 modificado (cabe cualquier texto de hasta 65 536 bytes
+UTF-8: un carácter suplementario son 4 bytes UTF-8 y 6 modificados; NUL, 1 y 2); `payload`, 4 096
+unidades y 8 192 bytes. Los dos se decodifican **estrictamente** (`api::decode_java_utf8`): una cadena
+Java que no es UTF-16 válido (un sustituto suelto) es un error `content`, nunca un texto con U+FFFD
+que se comprobaría en lugar del que dio el usuario. Después el motor vuelve a aplicar sus límites en
+bytes UTF-8.
+
+### Configuración
+
+```json
+{"lists":{"phishing":"/…/phishing.kfl","malware":null,"shorteners":"/…","hosting":"/…","psl":"/…/psl.kps"},
+ "brands":"<texto de marcas.json>","params":"<texto de la lista de parámetros>",
+ "allow":[{"domain":"ejemplo.es","categories":["phishing"]}],"never_block":["dns.quad9.net"]}
+```
+
+- **Todas las claves son obligatorias**, también las que admiten `null`, y una clave desconocida es un
+  error (`deny_unknown_fields`): una errata de la app no puede apagar una lista en silencio. Solo
+  objetos y cadenas (`korin_core::strict_json`): un objeto escrito como array no vale.
+- **`lists`**: la ruta absoluta (a lo sumo 4 096 bytes) de cada lista, o `null` si la app no la tiene.
+  `phishing`, `malware`, `shorteners` y `hosting` son KFL2 (a lo sumo 64 MiB cada una); `psl`, KPS1 (a lo
+  sumo 2 MiB); todas juntas, a lo sumo 128 MiB (`tunnel::MAX_TOTAL_LIST_BYTES`).
+- **`brands`** y **`params`**: el **texto** de `marcas.json` y de la lista de parámetros, o `null`; no
+  son rutas.
+- **Una lista que no carga no hace fallar la apertura** (arrastre 9): `null` es `NotGiven`
+  (`list_missing:<hueco>`); una ruta que no existe, que no es un fichero normal (un FIFO se rechaza
+  antes de abrirlo, para que no bloquee), que pasa de su tope o del total, un error de lectura o una
+  reserva de memoria fallida son `Unreadable` (`list_unreadable:<hueco>`), igual que unos bytes que no
+  validan (§ Comprobador: contexto de listas). Cada comprobación lo dice y nunca es completa.
+- **`allow`**: las excepciones del usuario tal como las envía `EngineConfig.allow()` al filtro DNS, solo
+  en forma de objeto (`domain`, `categories`: `ads`, `trackers`, `phishing`, `malware`; a lo sumo 4), con
+  los mismos topes: a lo sumo **10 000** entradas. Una excepción que el filtro no recibe por pasar de su
+  tope no debe enviarse aquí: la nota «Tú permitiste este dominio» saldría sin que el filtro la aplique.
+- **`never_block`**: la **salida** de `EngineConfig.parseNeverBlock` (N1): nombres ya normalizados
+  (`domain::normalize(n) == n`); una línea cruda del fichero, un comentario o mayúsculas son un error.
+  A lo sumo **10 000**. `CheckLists::load` elige de ellos los que recibe el filtro (§ Peligro y permisos
+  del usuario, «Tope de nunca bloquear»).
+
+### Plazo y apertura
+
+El plazo de `budgetMs` (1..=600 000; la app da **3 000 ms**) empieza **al entrar** en
+`nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Se mira antes de cada
+elemento; cuando ha pasado, ese elemento y los siguientes salen sin comprobar con `time_limit`, y el
+informe también lleva `time_limit`: nunca se pierden. La espera de la app (3 000 + 2 000 ms, Tarea 20)
+cubre apertura, comprobación y cierre; la apertura con listas de tamaño real tiene su propia cota
+(≤ 2 000 ms, Tarea 24).
+
+### Informe
+
+```json
+{"version":1,"level":"danger","complete":false,"issues":[],"more":0,"qr":null,
+ "items":[{"text":"https://login.phish.test/x","source":"link","level":"danger",
+   "host":"login.phish.test","host_unicode":"login.phish.test","registrable":"phish.test",
+   "signals":[{"code":"list_phishing","severity":"danger","part":"login.phish.test"}],
+   "issues":["list_missing:malware"],"allowed_by_user":false,
+   "clean":{"status":"unchanged","url":null,"removed":[]}}]}
+```
+
+Siempre estas claves, en este orden, y ninguna más:
+
+| Clave | Valor |
+|---|---|
+| `version` | `1` |
+| `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
+| `complete` | `true` solo si no hay ningún problema, ni en `issues` ni en el de ningún elemento; `more > 0` siempre trae `too_many_items` |
+| `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`), `report_too_large` |
+| `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
+| `qr` | `null` en un texto; en un QR, `{"kind","fields","signals"}` |
+| `items` | los elementos, en el orden del texto |
+
+- **`qr`**: `kind` (§ Contenido de un QR); `fields`, un objeto cuyas claves son las de `QrSummary.fields`
+  y cuyos valores son **siempre listas** de cadenas, en su orden (una clave puede repetirse hasta 5
+  veces: `{"tel":["+34…","+34…"]}`); `signals`, las señales del propio QR (`qr_wifi_open`,
+  `qr_wifi_weak`, `qr_premium_number`) con la forma de las de un elemento. La contraseña de un wifi
+  nunca está en el informe.
+- **Cada elemento**: `text`, el enlace o dominio tal como se escribió (cortado a 4 096 bytes); `source`,
+  `link`, `domain` (dominio suelto) o `email` (dominio de un correo); `level`, el de sus señales y
+  problemas; `host`, el host ASCII, o `null` si no lo hay (no se pudo leer, o el esquema no tiene host);
+  `host_unicode`, el mismo en Unicode (para mostrarlo al lado del ASCII); `registrable`, el dominio
+  registrable por la PSL o, si no lo hay (un host que es sufijo público, sin PSL), el host entero
+  (arrastre 5), y `null` para una IP o sin host; `signals`, a lo sumo 32, las de «Peligro» primero, con
+  `part` cortado a 256 bytes en un límite de carácter (el nivel se decide antes de cortar);
+  `allowed_by_user`, la nota de § Peligro y permisos del usuario (no cambia el nivel); `clean`, la
+  limpieza del enlace (§ Limpieza del enlace): `status`, `url` (solo con `cleaned`) y `removed`.
+- **Un dominio suelto o de correo** se comprueba sin esquema propio, nunca como un enlace `http://`
+  (arrastre 4), y su `clean` es `not_applicable`.
+- **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
+  host, y `clean` `not_cleaned` (`not_applicable` en un dominio).
+- **Tamaño**: a lo sumo **256 KiB** (`MAX_REPORT_BYTES`). Si no cabe, se quitan elementos del final, se
+  suman a `more`, se añade `report_too_large` y `complete` es falso; un nivel `nomatch` o `empty` pasa
+  a `unchecked`.
+- **Texto del atacante** (arrastre 10): `text`, `part`, los valores de `fields`, `removed` y `url` son
+  texto no fiable. El JSON lo escapa siempre y sigue siendo válido con cualquier entrada (comillas,
+  barras, controles, `U+2028`, bidi). **La interfaz debe mostrarlo escapado y aislado en
+  bidireccionalidad** (`\u2068…\u2069`, Tarea 22), nunca como marcado ni como enlace pulsable.
+- **Invariante:** nada desconocido, antiguo, incompleto o no verificable sale `nomatch`: una lista
+  ausente, un elemento sin comprobar o un informe cortado dejan `complete` falso y el nivel, como poco,
+  `unchecked`.
+
+#### Códigos del informe
+
+Cada código que cruza JNI (R-04). La prueba Rust `codes_match_formats_md` exige que esta tabla tenga
+exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_kotlin_mapping` (Tarea
+20) que `CheckReportParser` los conozca todos.
+
+| Campo | Código |
+|---|---|
+| `level` | `danger` |
+| `level` | `caution` |
+| `level` | `nomatch` |
+| `level` | `unchecked` |
+| `level` | `empty` |
+| `severity` | `danger` |
+| `severity` | `caution` |
+| `signals[].code` | `list_phishing` |
+| `signals[].code` | `list_malware` |
+| `signals[].code` | `scheme_dangerous` |
+| `signals[].code` | `scheme_unknown` |
+| `signals[].code` | `http` |
+| `signals[].code` | `ip_host` |
+| `signals[].code` | `userinfo` |
+| `signals[].code` | `port` |
+| `signals[].code` | `punycode` |
+| `signals[].code` | `mixed_script` |
+| `signals[].code` | `confusable_brand` |
+| `signals[].code` | `brand_in_domain` |
+| `signals[].code` | `shortener` |
+| `signals[].code` | `hosting` |
+| `signals[].code` | `user_content_host` |
+| `signals[].code` | `many_subdomains` |
+| `signals[].code` | `long_host` |
+| `signals[].code` | `qr_wifi_open` |
+| `signals[].code` | `qr_wifi_weak` |
+| `signals[].code` | `qr_premium_number` |
+| `issues[]` | `list_missing:phishing` |
+| `issues[]` | `list_missing:malware` |
+| `issues[]` | `list_missing:shorteners` |
+| `issues[]` | `list_missing:hosting` |
+| `issues[]` | `list_missing:psl` |
+| `issues[]` | `list_missing:brands` |
+| `issues[]` | `list_missing:params` |
+| `issues[]` | `list_unreadable:phishing` |
+| `issues[]` | `list_unreadable:malware` |
+| `issues[]` | `list_unreadable:shorteners` |
+| `issues[]` | `list_unreadable:hosting` |
+| `issues[]` | `list_unreadable:psl` |
+| `issues[]` | `list_unreadable:brands` |
+| `issues[]` | `list_unreadable:params` |
+| `issues[]` | `too_many_items` |
+| `issues[]` | `link_too_long` |
+| `issues[]` | `bad_host` |
+| `issues[]` | `unparsable` |
+| `issues[]` | `time_limit` |
+| `issues[]` | `bare_domains_not_searched` |
+| `issues[]` | `wifi_password_holds_address` |
+| `issues[]` | `text_too_long` |
+| `issues[]` | `report_too_large` |
+| `qr.kind` | `url` |
+| `qr.kind` | `wifi` |
+| `qr.kind` | `contact` |
+| `qr.kind` | `sms` |
+| `qr.kind` | `tel` |
+| `qr.kind` | `email` |
+| `qr.kind` | `geo` |
+| `qr.kind` | `payment` |
+| `qr.kind` | `text` |
+| `clean.status` | `cleaned` |
+| `clean.status` | `unchanged` |
+| `clean.status` | `not_cleaned` |
+| `clean.status` | `not_applicable` |
+
+### Errores del comprobador
+
+Con los códigos de § Errores (el tipo de error del 5b). Kotlin decide por el código, nunca por el texto.
+
+| Código | Mensajes |
+|---|---|
+| `limit` | `configJson larger than 1 MiB`; `too many check contexts`; `check ids exhausted`; `invalid check config: allow has more than 10000 entries`; `invalid check config: never_block has more than 10000 entries`; `text longer than 64 KiB` (más de 65 536 bytes UTF-8, o la medida previa); `QR content longer than 4 KiB` (más de 4 096); `budget out of range` (fuera de 1..=600 000) |
+| `content` | `invalid check config: …` (el texto de serde, cortado a 200 caracteres: clave desconocida o que falta, tipo equivocado, JSON inválido); `invalid check config: list path must be absolute`; `invalid check config: list path too long`; `invalid check config: never_block entry is not a normalised name`; `text is not valid UTF-16`; `QR content is not valid UTF-16` |
+| `argument` | `null argument: configJson` / `text` / `payload`; `unknown check handle` (un número que nunca se dio) |
+| `internal` | `internal error (panic in native code)`, `JNI error: …` |
+
+En la configuración del comprobador una ruta mala es `content` (es parte del JSON), a diferencia de
+`list path must be absolute` del filtro DNS, que es `argument`. **CORE-P09:** desde esta tarea, también
+en el filtro DNS (`nativeFilterStart`, `nativeFilterUpdate`) más de 10 000 entradas de `allow` es
+`invalid filter config: allow has more than 10000 entries` con código **`limit`**, no `content`.
 
 ## Manifiesto firmado
 

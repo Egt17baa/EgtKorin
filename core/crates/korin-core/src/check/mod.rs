@@ -17,6 +17,8 @@
 //!   [`kps1_from_psl_dat`]).
 //! - [`qr`]: the content of a QR code once read, with the wifi password never returned
 //!   ([`classify_qr`], [`QrSummary`], [`QrKind`]).
+//! - [`run`]: the whole check of a text or a QR code's content and its JSON report
+//!   ([`check_text`], [`check_qr`], [`CheckReport`]).
 //! - [`scripts`]: a coarse script of each character and mixed-script labels ([`script_of`],
 //!   [`is_mixed_script`]).
 //! - [`signals`]: the analyzers, one per family of signals, and what they find ([`Analyzer`],
@@ -32,6 +34,7 @@ pub mod limits;
 pub mod lists;
 pub mod psl;
 pub mod qr;
+pub mod run;
 pub mod scripts;
 pub mod signals;
 pub mod url;
@@ -47,6 +50,9 @@ pub use lists::{
 };
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use qr::{QrError, QrKind, QrSummary, classify_qr};
+pub use run::{
+    CheckReport, ItemReport, MAX_REPORT_BYTES, QrReport, REPORT_VERSION, check_qr, check_text,
+};
 pub use scripts::{ScriptClass, is_mixed_script, script_of};
 pub use signals::{
     Analyzer, CheckedItem, Findings, IssueCode, LONG_HOST_BYTES, MANY_SUBDOMAINS_LABELS, Severity,

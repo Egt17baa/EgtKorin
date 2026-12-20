@@ -120,6 +120,22 @@ internal class FakeFilterNative : KorinNativeApi {
 
     override fun nativeScanClose(scan: Long): Unit = error("not used")
 
+    override fun nativeCheckOpen(configJson: String): Long = error("not used")
+
+    override fun nativeCheckText(
+        check: Long,
+        text: String,
+        budgetMs: Long,
+    ): String = error("not used")
+
+    override fun nativeCheckQr(
+        check: Long,
+        payload: String,
+        budgetMs: Long,
+    ): String = error("not used")
+
+    override fun nativeCheckClose(check: Long): Unit = error("not used")
+
     override fun nativeValidateListFile(
         kind: String,
         path: String,

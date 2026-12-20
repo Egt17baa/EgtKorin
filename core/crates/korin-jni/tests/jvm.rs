@@ -1510,3 +1510,192 @@ fn check_list_file_at_over_jni() {
         "KorinException: null argument: path"
     );
 }
+
+fn check_open(config: &str) -> String {
+    harness_call(
+        "checkOpen",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(Some(config))],
+    )
+    .expect("jvm")
+}
+
+fn check_call(name: &'static str, id: i64, text: &str) -> (String, String) {
+    harness_call_kind(
+        name,
+        "(JLjava/lang/String;J)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Str(Some(text)), Arg::Long(3000)],
+    )
+    .expect("jvm")
+}
+
+fn check_close(id: i64) -> String {
+    harness_call("checkClose", "(J)Ljava/lang/String;", &[Arg::Long(id)]).expect("jvm")
+}
+
+/// A check config with a `phishing` list naming `phish.test`; every other list `null`.
+fn check_config(dir: &TempDir) -> String {
+    let phishing = dir.write("phishing.kfl", &kfl(&["phish.test"]));
+    serde_json::json!({
+        "lists": {
+            "phishing": phishing,
+            "malware": null,
+            "shorteners": null,
+            "hosting": null,
+            "psl": null,
+        },
+        "brands": null,
+        "params": null,
+        "allow": [],
+        "never_block": [],
+    })
+    .to_string()
+}
+
+/// The checker over JNI: a report for a link, `KorinException` with its kind for each error.
+#[test]
+fn check_over_jni() {
+    if jvm().is_none() {
+        return;
+    }
+    let dir = TempDir::new("jvm-check");
+    let id = ok_id(&check_open(&check_config(&dir)));
+    let (out, kind) = check_call("checkText", id, "mira https://phish.test/x");
+    let report: serde_json::Value =
+        serde_json::from_str(out.strip_prefix("OK ").expect("report")).expect("JSON");
+    assert_eq!(
+        (report["level"].as_str(), kind.as_str()),
+        (Some("danger"), "none")
+    );
+    let (out, _) = check_call("checkQr", id, "WIFI:S:Casa;T:WPA;P:Secreto-123;;");
+    assert!(
+        out.starts_with("OK ") && !out.contains("Secreto-123"),
+        "{out}"
+    );
+    // NUL and a supplementary character cross JNI intact (modified UTF-8).
+    let (out, _) = check_call("checkText", id, "a\0\u{1F600} https://phish.test/");
+    assert!(out.contains("\"danger\""), "{out}");
+    let (out, kind) = check_call("checkText", id, &"a".repeat(65_537));
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: text longer than 64 KiB", "limit")
+    );
+    let (out, kind) = check_call("checkQr", id, &"a".repeat(4097));
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: QR content longer than 4 KiB", "limit")
+    );
+    let (out, kind) = check_call("checkText", 0, "x");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: unknown check handle", "argument")
+    );
+    let (out, kind) = harness_call_kind(
+        "checkText",
+        "(JLjava/lang/String;J)Ljava/lang/String;",
+        &[Arg::Long(id), Arg::Str(None), Arg::Long(3000)],
+    )
+    .expect("jvm");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: null argument: text", "argument")
+    );
+    assert_eq!(check_close(id), "OK");
+    assert_eq!(check_close(id), "OK");
+    let (out, kind) = harness_call_kind(
+        "checkOpen",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        &[Arg::Str(Some("{}"))],
+    )
+    .expect("jvm");
+    assert!(
+        out.starts_with("KorinException: invalid check config: "),
+        "{out}"
+    );
+    assert_eq!(kind, "content");
+}
+
+/// Over the cap, the text is refused with the same error whether the measure before the copy
+/// stops it (65 536 supplementary characters are 131 072 UTF-16 units; 65 536 `€` are 196 608
+/// MUTF-8 bytes) or the engine does after it (21 846 `€` are 65 538 UTF-8 bytes); 21 845 `€` are
+/// checked.
+#[test]
+fn check_text_is_measured_before_it_is_copied() {
+    if jvm().is_none() {
+        return;
+    }
+    let dir = TempDir::new("jvm-check-measure");
+    let id = ok_id(&check_open(&check_config(&dir)));
+    let repeated = |unit: &str, count: i32| {
+        harness_call_kind(
+            "checkTextRepeated",
+            "(JLjava/lang/String;IJ)Ljava/lang/String;",
+            &[
+                Arg::Long(id),
+                Arg::Str(Some(unit)),
+                Arg::Int(count),
+                Arg::Long(3000),
+            ],
+        )
+        .expect("jvm")
+    };
+    for (unit, count) in [("\u{1F600}", 65_536), ("€", 65_536), ("€", 21_846)] {
+        let (out, kind) = repeated(unit, count);
+        assert_eq!(
+            (out.as_str(), kind.as_str()),
+            ("KorinException: text longer than 64 KiB", "limit"),
+            "{unit} x {count}"
+        );
+    }
+    let (out, kind) = repeated("€", 21_845);
+    assert!(out.starts_with("OK "), "{out}");
+    assert_eq!(kind, "none");
+    assert_eq!(check_close(id), "OK");
+}
+
+/// A Java string may hold a lone surrogate (it is not valid UTF-16): the checker refuses it with
+/// `content` instead of checking a text with U+FFFD in it, and never panics.
+#[test]
+fn lone_surrogate_text_is_an_error_not_a_panic() {
+    if jvm().is_none() {
+        return;
+    }
+    let dir = TempDir::new("jvm-check-surrogate");
+    let id = ok_id(&check_open(&check_config(&dir)));
+    let (out, kind) = check_call("checkTextLoneSurrogate", id, "https://phish.test/");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: text is not valid UTF-16", "content")
+    );
+    let (out, kind) = check_call("checkQrLoneSurrogate", id, "hola");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        ("KorinException: QR content is not valid UTF-16", "content")
+    );
+    // The context is still usable.
+    let (out, _) = check_call("checkText", id, "https://phish.test/");
+    assert!(out.contains("\"danger\""), "{out}");
+    assert_eq!(check_close(id), "OK");
+}
+
+/// A panic inside a check becomes `KorinException` of kind `internal` (spec 5b §6), and the
+/// context is still usable afterwards.
+#[test]
+fn panic_in_check_becomes_internal_exception() {
+    if jvm().is_none() {
+        return;
+    }
+    let dir = TempDir::new("jvm-check-panic");
+    let id = ok_id(&check_open(&check_config(&dir)));
+    let (out, kind) = check_call("checkText", id, "\0korin-jvm-test-panic");
+    assert_eq!(
+        (out.as_str(), kind.as_str()),
+        (
+            "KorinException: internal error (panic in native code)",
+            "internal"
+        )
+    );
+    let (out, _) = check_call("checkText", id, "https://phish.test/");
+    assert!(out.contains("\"danger\""), "{out}");
+    assert_eq!(check_close(id), "OK");
+}

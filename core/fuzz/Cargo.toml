@@ -101,6 +101,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jni_check"
+path = "fuzz_targets/jni_check.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "jni_filter_config"
 path = "fuzz_targets/jni_filter_config.rs"
 test = false

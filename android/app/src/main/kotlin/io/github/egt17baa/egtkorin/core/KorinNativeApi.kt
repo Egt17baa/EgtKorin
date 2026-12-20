@@ -232,4 +232,43 @@ interface KorinNativeApi {
      * finishes first. An id never handed out throws `unknown scan handle`.
      */
     fun nativeScanClose(scan: Long)
+
+    /**
+     * Opens a phishing checker context and returns its handle (> 0): parses [configJson] (at most
+     * 1 MiB, «Comprobador» in docs/formats.md) and loads its lists. A list that is null, cannot be
+     * read or does not validate does not fail the open: every check then reports it and is never
+     * complete. `allow` must be the user entries `EngineConfig.allow()` sends and `never_block`
+     * the output of `EngineConfig.parseNeverBlock`. At most 4 contexts are open at once (`too many
+     * check contexts`). Reads the lists: call it off the main thread.
+     */
+    fun nativeCheckOpen(configJson: String): Long
+
+    /**
+     * Checks [text] (at most 65 536 UTF-8 bytes) with the context's lists and returns the report
+     * JSON (docs/formats.md, «Comprobador»). [budgetMs] (1..=600 000) starts when the call is
+     * entered, not at [nativeCheckOpen]; the links not reached in time are reported, never
+     * dropped. A text that is not valid UTF-16 (a lone surrogate) throws `content`. Call it off
+     * the main thread.
+     */
+    fun nativeCheckText(
+        check: Long,
+        text: String,
+        budgetMs: Long,
+    ): String
+
+    /**
+     * Checks a QR code's content [payload] (at most 4 096 UTF-8 bytes) like [nativeCheckText]:
+     * its kind and fields, then its links. A Wi-Fi password never reaches the report.
+     */
+    fun nativeCheckQr(
+        check: Long,
+        payload: String,
+        budgetMs: Long,
+    ): String
+
+    /**
+     * Closes the checker context. Closing a closed handle does nothing; a check still running on
+     * it finishes first. An id never handed out throws `unknown check handle`.
+     */
+    fun nativeCheckClose(check: Long)
 }
