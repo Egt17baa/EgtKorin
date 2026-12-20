@@ -38,16 +38,19 @@ OVERRIDES = {
     },
 }
 # What counts as reading or printing a file, for the R-143 allowlist: shell readers and filters, interpreters, `$(<f)`,
-# `read` (as in `while read … < file`), `mapfile`/`readarray`, any `curl` (it writes to stdout unless told
-# otherwise), `gh release download` to stdout (`-O -`, `--output -`), and Python's open/read idioms and its print and
-# write calls. The one residual, left to review: `echo`/`printf` of a shell variable. No variable of today's dry run
-# holds an entry (they hold names, counts, sha256 and plan lines), and every way a variable could be filled from a
-# file (`$(cat …)`, `$(<…)`, `read`, `mapfile`, python) is itself matched here.
+# `read` (as in `while read … < file`), `mapfile`/`readarray`, `curl`/`wget`, `gh api`, `gh release download` to
+# stdout (`-O -`, `--output -`), `gzip -dc`/`zcat`, `tar` extracting to stdout (`-O`, `-xO`, `--to-stdout`), any
+# write to `/dev/stdout`, `/dev/stderr` or `/dev/fd/`, and Python's open/read idioms and its print and write calls.
+# This guard is a PATTERN LIST, not a proof: a command that writes file content to the log in a form it does not
+# list (for example `echo`/`printf` of a variable, or a tool not named here) passes it. Checking that no command
+# prints a downloaded entry, a built list or an fp-report line stays a review item for every change to lists.yml
+# and lists-dry-run.yml.
 FILE_READER = re.compile(
     r"(^|[\s|;&(`$])(cat|tac|head|tail|tee|less|more|nl|xxd|od|hexdump|zcat|zless|gunzip|strings|sed|awk|grep|egrep"
     r"|fgrep|cut|tr|sort|uniq|column|paste|diff|cmp|wc|base64|jq|ls|find|stat|dd|xargs|python|python3|perl|ruby|node"
     r"|sh|bash|read|mapfile|readarray|curl|wget)\b|\$\(<|\bopen\(|read_text|read_bytes|\.read\(|readlines|readline"
-    r"|\bprint\(|sys\.std(out|err)\.write|\bgh\s+release\s+download\b.*\s(-O|--output)(\s+|=)-(\s|$)")
+    r"|\bprint\(|sys\.std(out|err)\.write|\bgh\s+release\s+download\b.*\s(-O|--output)(\s+|=)-(\s|$)"
+    r"|\bgh\s+api\b|\bgzip\b|\btar\b.*(\s-[A-Za-z]*O|--to-stdout)|/dev/(stdout|stderr|fd/)")
 # Every command of lists-dry-run.yml that reads or prints a file, reviewed for R-143 (step, command). Change one only
 # after checking it prints no downloaded entry, built list or fp-report line.
 FILE_READERS = [
@@ -67,6 +70,8 @@ FILE_READERS = [
      'cat "$RUNNER_TEMP/plan.env" >> "$GITHUB_ENV"'),
     ('plan',
      'sed -n \'s/^SIGN=/sign=/p; s/^PUBLISH=/publish=/p\' "$RUNNER_TEMP/plan.env" >> "$GITHUB_OUTPUT"'),
+    ('previous manifest',
+     'if gh api "repos/$REPO/releases/tags/lists-current" >"$RUNNER_TEMP/rel.json" 2>"$RUNNER_TEMP/rel.err"; then'),
     ('previous manifest',
      'state=$(python3 -I -c \'import json,sys; sys.path.insert(0, sys.argv[2]); from publish_lists import release_state; print(release_state(a["name"] for a in json.load(open(sys.argv[1])).get("assets", [])))\' "$RUNNER_TEMP/rel.json" "$PWD/scripts")'),
     ('previous manifest',
@@ -297,17 +302,26 @@ def job_settings(workflow, job="build"):
     return keyed_blocks(job_block(workflow, job)[1:], 4)
 
 
+# A YAML block scalar header after `run:` (review R3): literal or folded, with an optional chomping indicator and
+# indentation digit in either order, and an optional comment. Its content is every following line indented deeper
+# than the `run:` key (or blank).
+BLOCK_SCALAR = re.compile(r"^[|>]([1-9][-+]?|[-+][1-9]?)?\s*(#.*)?$")
+RUN_KEY = re.compile(r"^        run:(?:\s+(.*))?$")
+RUN_CONTENT = "         "  # deeper than the 8-space `run:` key
+
+
 def run_commands(workflow, job="build"):
     """[(step name, command)] for every command of every `run:` of a job: a `run: x` line, or each line of a
-    `run: |` block, with shell continuations (trailing backslash) joined. Comment lines are kept out."""
+    block scalar (`|`, `|-`, `>`, `>+2`, ...), with shell continuations (trailing backslash) joined. Comment lines
+    are kept out."""
     out = []
     for name, ls in steps(workflow, job):
         block = []
         for i, l in enumerate(ls):
-            m = re.match(r"^        run: (.*)$", l)
-            if m and m.group(1) == "|":
+            m = RUN_KEY.match(l)
+            if m and (m.group(1) is None or BLOCK_SCALAR.match(m.group(1))):
                 for x in ls[i + 1:]:
-                    if not x.startswith("          "):
+                    if not x.startswith(RUN_CONTENT):
                         break
                     block.append(x.strip())
             elif m:
@@ -332,14 +346,14 @@ def expressions(workflow):
     expands `${{ }}` in a `run:` script before the shell sees it, so a `#` comment there is no protection (review R1)."""
     in_run, other, run_block = [], [], False
     for l in lines(workflow):
-        if run_block and (l.startswith("          ") or not l.strip()):
+        if run_block and (l.startswith(RUN_CONTENT) or not l.strip()):
             target = in_run
         else:
             run_block = False
             target = other
-            m = re.match(r"^        run: (.*)$", l)
+            m = RUN_KEY.match(l)
             if m:
-                run_block = m.group(1) == "|"
+                run_block = m.group(1) is None or bool(BLOCK_SCALAR.match(m.group(1)))
                 target = in_run
         found = re.findall(r"\$\{\{.*?\}\}", l)
         if l.count("${{") != len(found):
