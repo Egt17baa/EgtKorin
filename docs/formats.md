@@ -192,6 +192,60 @@ cada búsqueda son a lo sumo 3 búsquedas binarias por etiqueta, sin reservar me
 - ordena por bytes, junta las repetidas (la misma regla en Unicode y en punycode), aplica los límites
   de KPS1 y comprueba que el resultado carga.
 
+## confusables.txt: letras que se confunden
+
+La tabla oficial de caracteres confundibles de Unicode (UTS #39), que usa el comprobador de enlaces
+(`check::confusables`) para el «esqueleto» de un nombre: dos nombres que se ven iguales tienen el mismo
+esqueleto (`раураl`, en cirílico salvo la `l`, y `paypal` dan `paypal`).
+
+**Licencia y versión.** Es `core/crates/korin-core/data/confusables.txt`, copia **sin modificar** de
+`https://www.unicode.org/Public/security/latest/confusables.txt`, bajo **Unicode-3.0** (excepción nominativa del
+titular; texto en `LICENSES/Unicode-3.0.txt`, aviso en NOTICE, ficha `unicode-confusables` de
+`docs/legal/fuentes-de-datos.md`). Versión fijada **18.0.0** (`CONFUSABLES_VERSION`, la línea `# Version:` del
+fichero), SHA-256 `6ed3ee967c9dfdf6677d563c9985182fbc50a2efb7d6059cd57b2e2ce18f5b92` (`CONFUSABLES_SHA256`); una
+prueba comprueba los dos valores contra el fichero y contra la ficha. No lleva cabecera SPDX
+(`scripts/check_spdx_headers.py`, `EXCEPTIONS`). Se actualiza solo a mano, con una versión nueva fijada y su
+SHA-256.
+
+**Empaquetado.** Entra en la biblioteca con `include_str!` (≤ 2 MiB, comprobado al compilar) y se analiza una
+sola vez, en el primer uso (`LazyLock`): unos 2 ms y unas 6 700 entradas. No se descarga nunca, no viaja en el
+canal de listas ni tiene entrada en `data/sources.json`; cambia solo con una versión nueva de la app.
+
+**Lectura.** Cada línea de datos es `origen ; prototipo ; MA # comentario`, con puntos de código en hexadecimal;
+las líneas que empiezan por `#` y las vacías se saltan. Una línea mal formada, repetida o con un prototipo de más
+de **18** puntos de código (`MAX_PROTOTYPE_CHARS`) no se carga; una prueba exige que el fichero fijado cargue
+entero (tantas entradas como su línea `# total:`).
+
+**Esqueleto** (`skeleton`), carácter a carácter:
+
+1. pliega las letras latinas con diacrítico de U+00C0–U+017F que tienen descomposición canónica a su letra
+   base (`á` → `a`, `Ş` → `S`), con una tabla propia; las que no la tienen (`Æ`, `Ø`, `ß`, `Ł`, `ı`, `Œ`…) quedan
+   para `confusables.txt`;
+2. cambia el carácter por su prototipo de `confusables.txt`, si lo tiene;
+3. pasa a minúsculas ASCII. Si la minúscula tiene a su vez prototipo (en 18.0.0, solo `m` → `rn`) se usa ese
+   prototipo, para que un carácter cuyo prototipo es `M` (la Μ griega) y la `m` latina den lo mismo.
+
+El resultado es su propio esqueleto, y cada carácter da a lo sumo 18. Sirve solo para comparar, nunca para
+mostrarlo. **Limitaciones:** no hay datos de normalización (no se añade *crate*), así que no se pliegan otros
+diacríticos (U+0180 en adelante) ni las secuencias descompuestas (letra + marca combinante); los hosts que da
+`check::parse_host` ya vienen en NFC y en minúsculas (UTS #46). `I` mayúscula es `l` en UTS #39: el esqueleto no
+es una conversión a minúsculas.
+
+### Mezcla de alfabetos (`check::scripts`)
+
+`script_of` da la clase de alfabeto de un carácter con una tabla **propia** de rangos de bloques Unicode (datos de
+hecho; no es `Scripts.txt`, que necesitaría otra excepción): `Common` (cifras, puntuación, símbolos, espacios y
+marcas combinantes), `Latin`, `Greek`, `Cyrillic`, `Armenian`, `Hebrew`, `Arabic`, `Devanagari`, `Thai`,
+`Georgian`, `Hangul`, `Han`, `Hiragana`, `Katakana`, `Bopomofo` y `Other` (cualquier otro alfabeto o un punto de
+código que la tabla no conoce). Es gruesa: un bloque entero toma el alfabeto de sus letras (la coma árabe o el
+danda devanagari cuentan como su alfabeto).
+
+`is_mixed_script(etiqueta)` es cierto si hay dos o más clases distintas de `Common`, salvo que todas quepan en
+una combinación que UTS #39 «Highly Restrictive» permite: `{Latin, Han, Hiragana, Katakana}`,
+`{Latin, Han, Bopomofo}` o `{Latin, Han, Hangul}` (o un subconjunto). `Other` junto a cualquier otra clase es
+mezcla. Dos alfabetos que caen los dos en `Other` (tamil y etíope, por ejemplo) parecen uno: un `false` solo dice
+que esta tabla no ve mezcla, **nunca** que la etiqueta sea segura (invariante 1).
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma

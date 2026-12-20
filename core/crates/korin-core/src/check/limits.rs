@@ -52,3 +52,11 @@ pub const MAX_PSL_RULES: usize = 50_000;
 /// Bytes of the `public_suffix_list.dat` text given to [`crate::check::kps1_from_psl_dat`]. The
 /// real file, comments included, is about 350 KiB.
 pub const MAX_PSL_DAT_BYTES: usize = 8 * 1024 * 1024;
+
+/// Bytes of the vendored `confusables.txt` (checked at compile time). Version 18.0.0 is about
+/// 745 KiB.
+pub const MAX_CONFUSABLES_BYTES: usize = 2 * 1024 * 1024;
+/// Code points of one prototype in `confusables.txt`, after the skeleton's ASCII lower-casing:
+/// one code point never becomes more than this many in [`crate::check::skeleton`]. Version 18.0.0
+/// needs 18 (U+FDFA ARABIC LIGATURE SALLALLAHOU ALAYHE WASALLAM); a longer entry is not loaded.
+pub const MAX_PROTOTYPE_CHARS: usize = 18;

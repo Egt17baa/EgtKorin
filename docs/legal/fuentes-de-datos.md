@@ -2093,8 +2093,9 @@ fuente ni una entrada.
 - **Uso:** dato del motor (`core/crates/korin-core/data/confusables.txt`), dentro del APK, copia sin modificar
   (cabecera SPDX `None` en `scripts/check_spdx_headers.py`); no es fuente del canal ni tiene entrada en
   `data/sources.json`. Solo esta tabla: `Scripts.txt` u otros ficheros de Unicode necesitarían otra excepción.
-- **Versión fijada:** la que fije el Plan 5c, tarea 4 (`CONFUSABLES_VERSION`), con su SHA-256
-  (`CONFUSABLES_SHA256`), que se anotan aquí en esa tarea. *Pendiente de la tarea 4.*
+- **Versión fijada:** `18.0.0` (`CONFUSABLES_VERSION`), con SHA-256
+  `6ed3ee967c9dfdf6677d563c9985182fbc50a2efb7d6059cd57b2e2ce18f5b92` (`CONFUSABLES_SHA256`), fijadas por el
+  Plan 5c, tarea 4.
 - **Condiciones:** el nombre del Consorcio Unicode no se usa para promocionar EgtKorin (última cláusula de la
   licencia); la tabla se actualiza solo con una nueva versión fijada y su SHA-256.
 - **Atribución.** `NOTICE`: el aviso de copyright y permiso de la licencia, entero, en la sección del Plan 5c.

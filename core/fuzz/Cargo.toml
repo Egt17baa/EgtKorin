@@ -183,3 +183,10 @@ path = "fuzz_targets/psl_load.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_confusables"
+path = "fuzz_targets/check_confusables.rs"
+test = false
+doc = false
+bench = false
