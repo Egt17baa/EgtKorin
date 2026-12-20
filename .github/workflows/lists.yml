@@ -288,59 +288,16 @@ jobs:
           python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" \
             --out "$out/build.out"
           ls -l "$out"
-      # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), found by its URL prefix, never by its name (its
-      # credit may be removed on request, docs/legal/fuentes-de-datos.md §4.3). Fails if the manifest does not have
-      # the hashes source in the hashes list and the domains source in the malware list, both CC-BY-4.0; if either
-      # source line says entries=0; if the downloaded domains file has a bare appspot.com or firebaseio.com line
-      # (data/never-block.txt is the users' runtime allow list and is not used for this); or if the release notes
-      # computed from the manifest lack CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a warning: stopping
-      # the build would stop the update of every list. Suspending Echap (removing it from data/sources.json) needs
-      # this step changed too.
-      - name: Echap in both lists
-        run: |
-          set -euo pipefail
-          python3 -I - "$RUNNER_TEMP/out/manifest.json" "$RUNNER_TEMP/build.out" "$RUNNER_TEMP/downloads" \
-            data/sources.json <<'PY'
-          import json, re, sys
-          from pathlib import Path
-          sys.path.insert(0, "scripts")
-          from publish_lists import bare_platform_domains
-          from strict_json import load_manifest, loads
-          PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-          manifest = load_manifest(Path(sys.argv[1]).read_bytes())
-          out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
-          downloads = Path(sys.argv[3])
-          echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]
-                   if s["url"].startswith(PREFIX)]
-          errors = []
-          kinds = sorted(s["kind"] for s in echap)
-          if kinds != ["hashes", "malware"]:
-              errors.append("data/sources.json: expected one Echap hashes source and one malware source, got %s" % kinds)
-          lists = {l["id"]: l for l in manifest["lists"]}
-          for s in echap:
-              found = [x for x in lists.get(s["kind"], {}).get("sources", []) if x["url"] == s["url"]]
-              if len(found) != 1 or found[0]["license"] != "CC-BY-4.0":
-                  errors.append("manifest: list %s lacks the Echap source %s under CC-BY-4.0" % (s["kind"], s["id"]))
-              m = [re.fullmatch(r"source (\S+) entries=(\d+) skipped=(\d+)", l) for l in out]
-              line = [x for x in m if x and x.group(1) == s["id"]]
-              if len(line) != 1 or int(line[0].group(2)) == 0:
-                  errors.append("korin lists build: no entries from %s" % s["id"])
-              else:
-                  print("source %s entries=%s skipped=%s" % line[0].groups())
-                  if s["kind"] == "hashes" and int(line[0].group(3)) > 0:
-                      print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
-              if s["kind"] == "malware":
-                  text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")
-                  bare = bare_platform_domains(text)  # each line as korin reads it (7c review m1)
-                  if bare:
-                      errors.append("%s lists the bare platform domain(s) %s" % (s["id"], ", ".join(bare)))
-          for e in errors:
-              print("::error::" + e)
-          sys.exit(1 if errors else 0)
-          PY
-          # Release notes: with a CC-BY-4.0 source in the manifest, the body publish_lists.py would write carries
-          # CC_BY_SENTENCE (computed here, not read from the dry-run output).
-          python3 -I -c 'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")' "$RUNNER_TEMP/out/manifest.json"
+      # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
+      # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed
+      # on request, docs/legal/fuentes-de-datos.md §4.3), and fails unless data/sources.json has exactly one Echap
+      # source, of kind hashes (one in any other kind, or none, fails: nothing of Echap is published); the manifest
+      # names it in the hashes list under CC-BY-4.0; its source line says entries > 0; and the release notes
+      # publish_lists.py would write for this manifest carry CC_BY_SENTENCE. Skipped rows of the Echap CSV are only a
+      # warning: stopping the build would stop the update of every list. It reads no downloaded file and prints
+      # counts only. Suspending Echap (removing it from data/sources.json) needs this step changed too.
+      - name: Echap hashes source
+        run: python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"
       # Audit M1: nothing is signed or published unless NOTICE (attached as NOTICE.txt) attributes every source of
       # the built manifest, with the licence text each licence requires (scripts/check_notice_covers.py).
       - name: NOTICE covers the built lists

@@ -137,8 +137,8 @@ class NoticeTest {
         // The same string as ECHAP_NOTICE in scripts/test_data_files.py (Task 7c, director S7).
         val echap =
             "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n" +
-                "  https://github.com/AssoEchap/stalkerware-indicators - files samples.csv (SHA256 column) and\n" +
-                "  generated/hosts - licensed under CC BY 4.0\n" +
+                "  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -\n" +
+                "  licensed under CC BY 4.0\n" +
                 "  (https://creativecommons.org/licenses/by/4.0/). Provided \"as is\", without warranties; see\n" +
                 "  the licence, section 5. The source states: \"there is no guarantee that it is accurate\".\n" +
                 "  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and\n" +

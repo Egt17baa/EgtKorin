@@ -25,19 +25,38 @@ APPROVED = {
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
     # Plan 4 (dictamen docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md)
-    "durablenapkin-scam", "infinitytec-scams", "shadowwhisperer-scam", "talos-iocs", "nocoin",
-    "adguard-cname-trackers",
+    "talos-iocs", "adguard-cname-trackers",
     # Plan 5b Task 7c (dictamen docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md, user 2026-12-10)
-    "echap-stalkerware-hashes", "echap-stalkerware-domains",
+    "echap-stalkerware-hashes",
 }
+# Sources out of V1 (decisions-7 §66.2, §80.2.3; Plan 5c Task FP-R): no entry in data/sources.json, no attribution
+# in NOTICE or README.md. Task 15 adds the three adguard-*-firstparty ids.
+OUT_OF_V1_SOURCES = {
+    "netapi-compromised", "scamsniffer-domains",
+    "shadowwhisperer-malware", "shadowwhisperer-scam", "infinitytec-scams", "durablenapkin-scam", "nocoin",
+    "ublock-badware",
+}
+# Sources that list servers or websites of monitoring apps: never in a danger kind (fuentes-de-datos.md §10.3).
+MONITORING_SOURCES = {"echap-stalkerware-domains", "echap-stalkerware-websites"}
+DANGER_KINDS = {"phishing", "malware"}
+# What NOTICE and README.md must no longer attribute (amendment 70, lawyer's literal, M-6/I-1/I-3): the out-of-V1
+# sources, with their copyrights in the list of the MIT notice.
+OUT_OF_V1_ATTRIBUTIONS = (
+    "ShadowWhisperer BlockLists: Ads, Tracking, Scam", "BlockLists (Malware)", "BlockLists (Scam)",
+    "durablenapkin", "Copyright (c) 2019 durablenapkin",
+    "infinitytec", "Copyright (c) 2025 infinitytec",
+    "Snota418", "Copyright (c) 2022 Snota418",
+    "NoCoin", "adblock-nocoin-list", "Copyright (c) 2017 Hosh",
+    "uBlock", "uAssets",
+)
 # Every CI check identifies Echap by this URL prefix, never by its name (credit removal, director S4).
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 ECHAP_REPO = "https://github.com/AssoEchap/stalkerware-indicators"
 # The NOTICE block of the Echap card (8 lines), one string: NoticeTest.kt holds the same one.
 ECHAP_NOTICE = (
     "- Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -\n"
-    "  https://github.com/AssoEchap/stalkerware-indicators - files samples.csv (SHA256 column) and\n"
-    "  generated/hosts - licensed under CC BY 4.0\n"
+    "  https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -\n"
+    "  licensed under CC BY 4.0\n"
     "  (https://creativecommons.org/licenses/by/4.0/). Provided \"as is\", without warranties; see\n"
     "  the licence, section 5. The source states: \"there is no guarantee that it is accurate\".\n"
     "  Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and\n"
@@ -45,8 +64,9 @@ ECHAP_NOTICE = (
     "  No cooperation, partnership or endorsement by Echap is implied.\n"
 )
 README_ECHAP = "Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`"
-# Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE.
-EXCLUDE_ONLY = {"norwegianlist"}
+# Downloaded only to be subtracted (kind "exclude"); never published nor in NOTICE. Empty since FP-R: norwegianlist
+# left with durablenapkin-scam, the one source it was subtracted from (amendment 70, M-6).
+EXCLUDE_ONLY = set()
 DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
 
 
@@ -271,8 +291,6 @@ class SourcesJson(unittest.TestCase):
                 self.assertNotEqual(e, s["id"])
                 used.add(e)
         self.assertEqual(used, EXCLUDE_ONLY)
-        # Condition (a) of the 2026-12-06 opinion: NorwegianList is subtracted from durablenapkin.
-        self.assertEqual(by_id["durablenapkin-scam"].get("exclude"), ["norwegianlist"])
         # AdGuard: only the combined disguised-trackers file, never the aggressive ones.
         url = by_id["adguard-cname-trackers"]["url"]
         self.assertTrue(url.endswith("/combined_disguised_trackers_justdomains.txt"), url)
@@ -280,18 +298,15 @@ class SourcesJson(unittest.TestCase):
             self.assertNotIn(bad, url)
 
     def test_echap_only_approved_files(self):
-        # Condition (c) of the Echap card: only samples.csv (column SHA256) and generated/hosts.
-        echap = {s["id"]: s for s in self.doc["sources"] if s["url"].startswith(ECHAP_PREFIX)}
-        self.assertEqual(len(echap), 2, sorted(echap))
-        hashes = [s for s in echap.values() if s["kind"] == "hashes"]
-        domains = [s for s in echap.values() if s["kind"] != "hashes"]
-        self.assertEqual(len(hashes), 1)
-        self.assertEqual(len(domains), 1)
-        self.assertTrue(hashes[0]["url"].endswith("/master/samples.csv"), hashes[0]["url"])
-        self.assertEqual((hashes[0]["format"], hashes[0].get("column")), ("hashes-csv", "SHA256"))
-        self.assertTrue(domains[0]["url"].endswith("/master/generated/hosts"), domains[0]["url"])
-        self.assertEqual((domains[0]["kind"], domains[0]["format"]), ("malware", "domains"))
+        # Condition (c) of the Echap card, narrowed by FP-R (amendment 70): only samples.csv (column SHA256);
+        # generated/hosts is out of every list (§10.3).
+        echap = [s for s in self.doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
+        self.assertEqual(len(echap), 1, [s["id"] for s in echap])
+        self.assertEqual(echap[0]["kind"], "hashes")
+        self.assertTrue(echap[0]["url"].endswith("/master/samples.csv"), echap[0]["url"])
+        self.assertEqual((echap[0]["format"], echap[0].get("column")), ("hashes-csv", "SHA256"))
         for s in self.doc["sources"]:
+            self.assertNotIn("generated/hosts", s["url"], s["id"])
             for bad in ("hosts_full", "watchware"):
                 self.assertNotIn(bad, s["url"], s["id"])
 
@@ -308,23 +323,82 @@ class SourcesJson(unittest.TestCase):
         indent = len(fence[0]) - len(fence[0].lstrip(" "))
         self.assertEqual("\n".join(line[indent:] for line in fence) + "\n", ECHAP_NOTICE)
         for needle in (
-            "https://github.com/durablenapkin/scamblocklist", "Copyright (c) 2019 durablenapkin",
-            "https://github.com/infinitytec/blocklists", "Copyright (c) 2025 infinitytec",
-            "https://github.com/Snota418/Youtube-spam-host-list", "Copyright (c) 2022 Snota418",
-            "https://github.com/hoshsadiq/adblock-nocoin-list", "Copyright (c) 2017 Hosh",
             "https://github.com/AdguardTeam/cname-trackers", "Copyright 2021 Adguard Software Ltd",
             "https://github.com/Cisco-Talos/IOCs", "CC0-1.0",
-            "ShadowWhisperer BlockLists: Ads, Tracking, Scam",
+            "ShadowWhisperer BlockLists: Ads, Tracking (Unlicense",
         ):
             self.assertIn(needle, notice)
-        # Every NOTICE line quoted in a legal card is the real NOTICE line.
+        # Every NOTICE line quoted in a legal card is the real NOTICE line, except in the cards of the sources out
+        # of V1, whose quoted line must be gone from NOTICE.
         quoted = re.findall(r"`(- [^`]* - https://[^`]*)`", LEGAL.read_text(encoding="utf-8"))
-        self.assertGreaterEqual(len(quoted), 7)
+        out = {q for sid in OUT_OF_V1_SOURCES if "\n### %s\n" % sid in LEGAL.read_text(encoding="utf-8")
+               for q in re.findall(r"`(- [^`]* - https://[^`]*)`", legal_section("### %s\n" % sid))}
+        self.assertGreaterEqual(len(out), 3)  # durablenapkin, nocoin, ublock-badware
+        self.assertGreaterEqual(len(set(quoted) - out), 7)
         for q in quoted:
-            self.assertIn(q, notice)
+            if q in out:
+                self.assertNotIn(q, notice)
+            else:
+                self.assertIn(q, notice)
         # Never redistributed, so never attributed as distributed data.
         self.assertNotIn("NorwegianList", notice)
         self.assertNotIn("DandelionSprout", notice)
+
+    def test_monitoring_source_is_not_in_a_danger_kind(self):
+        for s in self.doc["sources"]:
+            if s["id"] in MONITORING_SOURCES:
+                self.assertNotIn(s["kind"], DANGER_KINDS, s["id"])
+
+    def test_no_out_of_v1_source_in_sources_json(self):
+        ids = {s["id"] for s in self.doc["sources"]}
+        self.assertEqual(ids & (OUT_OF_V1_SOURCES | {"echap-stalkerware-websites"}), set())
+        self.assertEqual(APPROVED & OUT_OF_V1_SOURCES, set())
+
+    def test_v1_danger_kinds(self):
+        # FP-R: phishing is CERT Polska alone and malware has no source in V1 (korin then builds no malware list).
+        by_kind = {}
+        for s in self.doc["sources"]:
+            by_kind.setdefault(s["kind"], set()).add(s["id"])
+        self.assertEqual(by_kind.get("phishing"), {"cert-polska"})
+        self.assertNotIn("malware", by_kind)
+
+    def test_norwegianlist_is_gone(self):
+        self.assertNotIn("norwegianlist", {s["id"] for s in self.doc["sources"]})
+        self.assertFalse([s["id"] for s in self.doc["sources"] if "exclude" in s or s["kind"] == "exclude"])
+        card = flat(LEGAL.read_text(encoding="utf-8").split("\n#### norwegianlist\n", 1)[1].split("\n### ", 1)[0])
+        self.assertIn("**Veredicto (2026-12-20):** sale con `durablenapkin-scam` (FP-R); sin fuente de la que restar, "
+                      "no tiene uso.", card)
+
+    def test_notice_and_readme_have_no_out_of_v1_attribution(self):
+        for name in ("NOTICE", "README.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            for needle in OUT_OF_V1_ATTRIBUTIONS:
+                self.assertNotIn(needle, text, name)
+            for line in text.splitlines():
+                if "ShadowWhisperer" in line:
+                    self.assertNotIn("Malware", line, name)
+                    self.assertNotIn("Scam", line, name)
+        # The MIT notice lists only the copyrights of MIT lists still in NOTICE's data section.
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        head = notice.split("MIT permission notice, applicable to the MIT-licensed lists above", 1)[1].split("):", 1)[0]
+        self.assertEqual(flat(head).strip(), "(Copyright (c) 2018 Anudeep ND; Copyright (c) 2018 Perflyst; "
+                                             "Copyright 2021 Adguard Software Ltd")
+
+    def test_notice_has_no_shadowwhisperer_malware_attribution(self):
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        sw = [line for line in notice.splitlines() if "ShadowWhisperer" in line]
+        self.assertTrue(sw)
+        self.assertFalse([line for line in sw if re.search(r"\b(Malware|Scam)\b", line)], sw)
+        # Ads and Tracking stay while they are used.
+        self.assertIn("- ShadowWhisperer BlockLists: Ads, Tracking (Unlicense, public domain) - "
+                      "https://github.com/ShadowWhisperer/BlockLists", notice)
+
+    def test_echap_notice_line_names_samples_csv_only(self):
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("- file samples.csv (SHA256 column) -", ECHAP_NOTICE)
+        self.assertNotIn("generated/hosts", ECHAP_NOTICE)
+        self.assertIn(ECHAP_NOTICE, notice)
+        self.assertNotIn("generated/hosts", notice)
 
     def test_readme_credits_echap(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

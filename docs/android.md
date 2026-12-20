@@ -2677,12 +2677,17 @@ con la clase C), solo para el cierre del 5b (se arregla antes de la V1). Puerta:
 - **Pantalla:** Ajustes ⇒ «Licencias» (`Route.Licenses`, sin argumento) muestra `NOTICE` completo por secciones, con el
   texto seleccionable y sin resumir ni reescribir. Los textos `licenses_*` pasan por la lectura de la tarea 12 y de la
   tarea 29.
-- **Notas de la release de listas:** `scripts/publish_lists.py` pasa `manifest_licences(manifest)` a `release_body`; si
-  alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified versions of the
-  listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el cuerpo es byte a
-  byte el de siempre. Desde la tarea 7c lo es Echap (`echap-stalkerware-hashes` y `echap-stalkerware-domains`), y su
-  `license` en `data/sources.json` es exactamente `CC-BY-4.0` (`test_echap_licence_is_the_exact_cc_by_key`: otra
-  grafía quitaría la frase en silencio). `lists.yml` comprueba en cada compilación que la frase está en el cuerpo.
+- **Notas de la release de listas:** `scripts/publish_lists.py` (`release_notes`) pasa `manifest_licences(manifest)` a
+  `release_body`; si alguna fuente del manifiesto es `CC-BY-4.0` las notas añaden `CC_BY_SENTENCE` («Lists are modified
+  versions of the listed sources (normalised, deduplicated, filtered and merged); see NOTICE.»). Sin fuente CC-BY el
+  cuerpo es byte a byte el de siempre. Desde la tarea 7c lo es Echap (desde la tarea FP-R del Plan 5c, solo
+  `echap-stalkerware-hashes`), y su `license` en `data/sources.json` es exactamente `CC-BY-4.0`
+  (`test_echap_licence_is_the_exact_cc_by_key`: otra grafía quitaría la frase en silencio). `lists.yml` comprueba en
+  cada compilación que la frase está en el cuerpo (paso «Echap hashes source», `scripts/check_echap.py`). Desde la
+  tarea FP-R, toda publicación cuyo manifiesto no tiene lista `malware` lleva al final `MALWARE_WITHDRAWAL_NOTE`, el
+  texto literal del §6.4 del dictamen `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (ES y EN); su frase de
+  `phishing` nombra solo a CERT Polska, así que la publicación falla si la lista `phishing` tiene otra fuente, hasta que
+  el texto se ajuste y el abogado lo vuelva a leer.
 - **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
   licencia de `ATTRIBUTION_LICENCES` (`CC-BY-4.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Unlicense` y
   `Apache-2.0`, auditoría general M1) no tiene la URL de su repositorio (`https://github.com/<owner>/<repo>`, deducida

@@ -85,8 +85,9 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`, §6) y `talos-iocs`
 (zip del repositorio con `members: "*.txt"`, §7). Las filas de 2026-12-06 proceden del dictamen
 `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` y de la decisión del usuario de ese día
-(fichas en §7). `norwegianlist` no es una fuente publicada: se descarga **solo para restarla**
-de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas de 2026-12-10 proceden del dictamen
+(fichas en §7). `norwegianlist` nunca fue una fuente publicada: se descargaba **solo para restarla**
+de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuyó; salió de `data/sources.json` con
+`durablenapkin-scam` el 2026-12-20 (tarea FP-R del Plan 5c; ficha `norwegianlist`). Las filas de 2026-12-10 proceden del dictamen
 `docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` y de la decisión del usuario de ese día (ficha en
 §9); `echap-stalkerware-hashes` lee solo la columna `SHA256` de un CSV (formato `hashes-csv`, `docs/formats.md`).
 Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
@@ -113,7 +114,7 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 | [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators (hashes) | hashes | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` | hashes-csv (`column: "SHA256"`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10) |
 | [`echap-stalkerware-domains`](#echap-stalkerware-domains) | Echap stalkerware-indicators (C2 domains) | malware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` | domains | CC-BY-4.0 | libre, sin registro | **fuera de toda lista** (2026-12-20; §10.3) |
 | [`adguard-cname-trackers`](#adguard-cname-trackers) | AdGuard CNAME disguised trackers list | trackers | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` | domains | MIT (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-06) |
-| [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **solo para restar**; nunca se publica |
+| [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **sin uso** (2026-12-20; sale con `durablenapkin-scam`); nunca se publicó |
 | [`urlhaus`](#urlhaus) | URLhaus (abuse.ch) | malware | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`malwarebazaar`](#malwarebazaar) | MalwareBazaar (abuse.ch) | hashes | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`phishing-database`](#phishing-database) | Phishing.Database | phishing | — | — | MIT (repositorio); orígenes no declarados | libre | **rechazada** (no verificable) |
@@ -185,8 +186,9 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
   también los derechos *sui generis* (§4.6).
 - **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Ads)"`,
   `license: "Unlicense"`, `url` = la de descarga. `NOTICE`:
-  `- ShadowWhisperer BlockLists: Ads, Tracking, Scam (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`
-  (`Scam` se añadió el 2026-12-06, §7; `Malware` se quitó el 2026-12-20, ver
+  `- ShadowWhisperer BlockLists: Ads, Tracking (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`
+  (`Scam` se añadió el 2026-12-06, §7, y se quitó el 2026-12-20 al quedar fuera de la V1, ver
+  [`shadowwhisperer-scam`](#shadowwhisperer-scam); `Malware` se quitó el 2026-12-20, ver
   [`shadowwhisperer-malware`](#shadowwhisperer-malware))
 - **Veredicto:** aprobada con condiciones.
 
@@ -526,12 +528,12 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
    no prevé revocación), pero no se descargan más. La revisión semestral incluye el riesgo del
    §4.6.
 
-   **Echap** (`echap-stalkerware-hashes` y `echap-stalkerware-domains`, CC-BY-4.0) entra en esta revisión; la
+   **Echap** (`echap-stalkerware-hashes`, CC-BY-4.0) entra en esta revisión; la
    próxima, el **2027-06-10**. Se leen la línea de licencia de su `README.md` (§«License») y su párrafo de fuentes
-   («These indicators are largely based on…»). Si cambia la licencia o el README pasa a declarar fuentes ajenas, las
-   dos entradas salen de `data/sources.json` (suspensión; condición (g) de su ficha, §9). **La suspensión exige editar
-   también el paso «Echap in both lists» de `.github/workflows/lists.yml`**, que exige las dos entradas de Echap y
-   falla si faltan; hasta que se edite, la publicación de las listas se detiene (falla cerrada, sin publicar datos de
+   («These indicators are largely based on…»). Si cambia la licencia o el README pasa a declarar fuentes ajenas,
+   `echap-stalkerware-hashes` sale de `data/sources.json` (suspensión; condición (g) de su ficha, §9). La suspensión
+   exige editar también el paso «Echap hashes source» de `.github/workflows/lists.yml`, que exige esa entrada y falla
+   si falta; hasta que se edite, la publicación de las listas se detiene (falla cerrada, sin publicar datos de
    Echap). Con la suspensión se retiran sus nombres de `NOTICE` y del `README.md` en la siguiente publicación, como en
    la retirada del crédito (abajo).
 
@@ -542,7 +544,7 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 
    **Retirada del crédito a petición** (condición (g) de la ficha de Echap; §3(a)(3) CC BY 4.0). Si Echap pide que se
    retire su crédito, en la siguiente publicación se quita su nombre de `NOTICE`, del `README.md`, del `name` del
-   manifiesto (que pasa a «stalkerware-indicators (hashes)» / «stalkerware-indicators (C2 domains)») y de su fila del
+   manifiesto (que pasa a «stalkerware-indicators (hashes)») y de su fila del
    §2, del §4.2 y del §4.7; y de `apps_known_malware_match` (y `files_known_match_sentence`) en la siguiente versión
    de la app, en la medida razonablemente posible. Se conservan la licencia y la indicación de que se modificó la fuente
    (§3(a)(1)(B) y (C) CC BY 4.0, verificados el 2026-12-11); la URL de la fuente solo se conserva si Echap no pide
@@ -597,25 +599,14 @@ solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`,
 | `cert-polska` | phishing | domains | null | null | LicenseRef-CERT-Polska-Warning-List | `https://hole.cert.pl/domains/v2/domains.txt` |
 | `eset-malware-ioc` | hashes | hashes | zip (`members: "*/samples.sha256"`) | null | BSD-2-Clause | `https://github.com/eset/malware-ioc/archive/refs/heads/master.zip` |
 | `adguard-cname-trackers` | trackers | domains | null | null | MIT | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` |
-| `durablenapkin-scam` | phishing | hosts | null | null | MIT | `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt` |
-| `infinitytec-scams` | phishing | adblock | null | null | MIT | `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt` |
-| `shadowwhisperer-scam` | phishing | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` |
-| `nocoin` | malware | hosts | null | null | MIT | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` |
 | `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
 | `echap-stalkerware-hashes` | hashes | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` |
-| `echap-stalkerware-domains` | malware | domains | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` |
 
 *[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
-y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). Sus filas siguen en esta tabla mientras sigan en
-`data/sources.json`, que es lo que la tabla describe; las quita la tarea FP-R del Plan 5c junto con sus entradas.
+y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). La tarea FP-R del Plan 5c quitó sus filas de esta tabla
+junto con sus entradas de `data/sources.json`, que es lo que la tabla describe, y con ellas la de `norwegianlist`,
+la única fuente solo de exclusión (se descargaba para restarla de `durablenapkin-scam`; ficha `norwegianlist`).
 Las fuentes del Plan 5c (§11) entran en esta tabla con la tarea que añade cada entrada.]*
-
-**Fuente solo de exclusión** (se descarga para restarla de `durablenapkin-scam`; `kind: "exclude"`,
-nunca entra en el manifiesto ni en `NOTICE`):
-
-| `id` | `kind` | `format` | `archive` | `auth` | `license` | URL |
-|---|---|---|---|---|---|---|
-| `norwegianlist` | exclude | adblock | null | null | LicenseRef-Dandelicence | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` |
 
 Cada entrada enlaza a `docs/legal/fuentes-de-datos.md#<id>`.
 
@@ -871,6 +862,7 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   también los subdominios (`www.dominio`). Medido el 2026-12-06: 14 dominios base de
   durablenapkin coinciden, todos en reglas con `$doc`.
 - **Veredicto:** solo para restar; nunca se publica.
+- **Veredicto (2026-12-20):** sale con `durablenapkin-scam` (FP-R); sin fuente de la que restar, no tiene uso.
 
 ### infinitytec-scams
 
@@ -1118,14 +1110,17 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
 
   ```text
   - Stalkerware Indicators of Compromise, by Echap (maintained by Julien Voisin and Tek) -
-    https://github.com/AssoEchap/stalkerware-indicators - files samples.csv (SHA256 column) and
-    generated/hosts - licensed under CC BY 4.0
+    https://github.com/AssoEchap/stalkerware-indicators - file samples.csv (SHA256 column) -
+    licensed under CC BY 4.0
     (https://creativecommons.org/licenses/by/4.0/). Provided "as is", without warranties; see
     the licence, section 5. The source states: "there is no guarantee that it is accurate".
     Modified by EgtKorin: entries normalised, deduplicated, filtered (EgtKorin allow-lists and
     corrections) and merged with other lists, then compiled to the EgtKorin binary list format.
     No cooperation, partnership or endorsement by Echap is implied.
   ```
+
+  *[2026-12-20, tarea FP-R del Plan 5c: el bloque nombra solo `samples.csv (SHA256 column)`; `generated/hosts` está
+  fuera de toda lista (ficha `echap-stalkerware-domains`).]*
 
   README: «Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`».
 - **Entradas propuestas para `data/sources.json`** (cuando el usuario decida y exista la lectura

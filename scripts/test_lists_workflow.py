@@ -110,24 +110,8 @@ FILE_READERS = [
      'python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" --out "$out/build.out"'),
     ('build lists',
      'ls -l "$out"'),
-    ('Echap in both lists',
-     'python3 -I - "$RUNNER_TEMP/out/manifest.json" "$RUNNER_TEMP/build.out" "$RUNNER_TEMP/downloads" data/sources.json <<\'PY\''),
-    ('Echap in both lists',
-     'manifest = load_manifest(Path(sys.argv[1]).read_bytes())'),
-    ('Echap in both lists',
-     'out = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()'),
-    ('Echap in both lists',
-     'echap = [s for s in loads(Path(sys.argv[4]).read_bytes())["sources"]'),
-    ('Echap in both lists',
-     'print("source %s entries=%s skipped=%s" % line[0].groups())'),
-    ('Echap in both lists',
-     'print("::warning::%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))'),
-    ('Echap in both lists',
-     'text = (downloads / s["id"]).read_text(encoding="utf-8", errors="replace")'),
-    ('Echap in both lists',
-     'print("::error::" + e)'),
-    ('Echap in both lists',
-     'python3 -I -c \'import sys; sys.path.insert(0, "scripts"); from publish_lists import CC_BY_LICENCE, CC_BY_SENTENCE, manifest_licences, release_body; from strict_json import load_manifest; lic = manifest_licences(load_manifest(open(sys.argv[1], "rb").read())); sys.exit(0 if CC_BY_LICENCE not in lic or CC_BY_SENTENCE in release_body("o/r", lic) else "::error::the release notes lack CC_BY_SENTENCE although a CC-BY-4.0 source is in the manifest")\' "$RUNNER_TEMP/out/manifest.json"'),
+    ('Echap hashes source',
+     'python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" --build-out "$RUNNER_TEMP/build.out"'),
     ('NOTICE covers the built lists',
      'python3 -I scripts/check_notice_covers.py --manifest "$RUNNER_TEMP/out/manifest.json" --notice NOTICE'),
     ('publish (dry run)',
@@ -182,7 +166,7 @@ EXPRESSIONS_ELSEWHERE = {"${{ github.token }}", "${{ github.workspace }}", "${{ 
                          "${{ github.event_name }}", "${{ github.ref }}"}
 # Steps of today's dry run named by the director (§82) and the brief: present in lists.yml, so copied.
 REQUIRED_DRY_STEPS = ("check data files (approved sources only)", "build korin", "plan", "previous manifest",
-                      "fetch sources", "build lists", "Echap in both lists", "NOTICE covers the built lists",
+                      "fetch sources", "build lists", "Echap hashes source", "NOTICE covers the built lists",
                       "sign and verify (throwaway key)", "remove throwaway keys", "publish (dry run)", "summary")
 
 
@@ -416,8 +400,9 @@ class DryRunWorkflow(unittest.TestCase):
         # R-143: no fp-report or entry dump is uploaded or printed. An allowlist (review M3): every command that
         # reads or prints a file (a shell reader, a pipe filter, python3, or a Python open/read) must be one of
         # FILE_READERS, each reviewed: today's dry run prints the plan, per-source counts, `ls -l` of out/ and the
-        # publish dry-run log, and reads the downloads only to look for bare platform domains (Echap step). A new
-        # reading command, in this file and lists.yml alike, goes red here until it is reviewed and added.
+        # publish dry-run log; it reads no downloaded file (the Echap step, scripts/check_echap.py since FP-R, reads
+        # sources.json, the manifest and build.out, and prints counts only). A new reading command, in this file and
+        # lists.yml alike, goes red here until it is reviewed and added.
         t = text(DRY)
         for word in ("fp-report", "fp-local", "entries-"):
             self.assertAbsent(word, t)

@@ -1391,11 +1391,16 @@ fn real_data_files_are_accepted() {
         .unwrap();
     let out = assert_ok(&res);
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
-    assert_eq!(
-        ids,
-        ["ads", "trackers", "phishing", "malware", "hashes"],
-        "{out}"
+    // A kind with no source is not built. Since Plan 5c Task FP-R, `malware` has no source in V1.
+    assert!(
+        !sources["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["kind"] == "malware"),
+        "sources.json has a malware source again: expect the malware list here"
     );
+    assert_eq!(ids, ["ads", "trackers", "phishing", "hashes"], "{out}");
     let m = f.manifest();
     assert!(m.lists[0].sources.iter().any(|s| s.name == "EgtKorin"));
     assert!(m.lists[0].sources.iter().any(|s| s.license == "Unlicense"));
@@ -1413,8 +1418,16 @@ fn real_data_files_are_accepted() {
             "{name} in manifest"
         );
     }
+    // The exclusion fixture removes one entry from each phishing source with an `exclude` (none since FP-R took
+    // durablenapkin-scam and norwegianlist out).
+    let excluding = sources["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"] == "phishing" && s.get("exclude").is_some())
+        .count();
     assert!(
-        stdout_line(&out, "phishing").contains("removed_excluded=1"),
+        stdout_line(&out, "phishing").contains(&format!("removed_excluded={excluding} ")),
         "{out}"
     );
 }

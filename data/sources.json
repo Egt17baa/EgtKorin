@@ -86,69 +86,6 @@
       "legal": "docs/legal/fuentes-de-datos.md#cert-polska"
     },
     {
-      "id": "durablenapkin-scam",
-      "kind": "phishing",
-      "format": "hosts",
-      "url": "https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt",
-      "archive": null,
-      "exclude": [
-        "norwegianlist"
-      ],
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "Scam Blocklist (durablenapkin)",
-      "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#durablenapkin-scam"
-    },
-    {
-      "id": "infinitytec-scams",
-      "kind": "phishing",
-      "format": "adblock",
-      "url": "https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "infinitytec blocklists (scams-and-phishing)",
-      "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#infinitytec-scams"
-    },
-    {
-      "id": "shadowwhisperer-scam",
-      "kind": "phishing",
-      "format": "domains",
-      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "ShadowWhisperer BlockLists (Scam)",
-      "license": "Unlicense",
-      "legal": "docs/legal/fuentes-de-datos.md#shadowwhisperer-scam"
-    },
-    {
-      "id": "nocoin",
-      "kind": "malware",
-      "format": "hosts",
-      "url": "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "NoCoin Filter List (hoshsadiq)",
-      "license": "MIT",
-      "legal": "docs/legal/fuentes-de-datos.md#nocoin"
-    },
-    {
-      "id": "echap-stalkerware-domains",
-      "kind": "malware",
-      "format": "domains",
-      "url": "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 1048576,
-      "name": "Echap stalkerware-indicators (C2 domains)",
-      "license": "CC-BY-4.0",
-      "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-domains"
-    },
-    {
       "id": "eset-malware-ioc",
       "kind": "hashes",
       "format": "hashes",
@@ -188,18 +125,6 @@
       "name": "Echap stalkerware-indicators (hashes)",
       "license": "CC-BY-4.0",
       "legal": "docs/legal/fuentes-de-datos.md#echap-stalkerware-hashes"
-    },
-    {
-      "id": "norwegianlist",
-      "kind": "exclude",
-      "format": "adblock",
-      "url": "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt",
-      "archive": null,
-      "auth": null,
-      "max_bytes": 16777216,
-      "name": "Dandelion Sprout's Nordic filters (NorwegianList)",
-      "license": "LicenseRef-Dandelicence",
-      "legal": "docs/legal/fuentes-de-datos.md#norwegianlist"
     }
   ]
 }

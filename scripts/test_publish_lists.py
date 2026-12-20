@@ -30,6 +30,28 @@ def manifest_for(files):
 
 
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
+ROOT = Path(__file__).resolve().parent.parent
+DICTAMEN = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+CERT = {"name": "CERT Polska Warning List (NASK-PIB)", "url": "https://hole.cert.pl/domains/v2/domains.txt",
+        "license": "LicenseRef-CERT-Polska-Warning-List"}
+ET_OPEN = {"name": "Emerging Threats Open (phishing rules, ET-authored subset)",
+           "url": "https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules",
+           "license": "BSD-3-Clause"}
+
+
+def lawyer_withdrawal_note():
+    """The block quote of §6.4 of the lawyer's opinion of 2026-12-20 (the two paragraphs, ES and EN), each paragraph
+    on one line: the text MALWARE_WITHDRAWAL_NOTE must be, character for character."""
+    section = DICTAMEN.read_text(encoding="utf-8").split("\n### 6.4 ", 1)[1].split("\n### ", 1)[0]
+    paragraphs, cur = [], []
+    for line in section.splitlines():
+        if line == ">":
+            paragraphs.append(" ".join(cur))
+            cur = []
+        elif line.startswith("> "):
+            cur.append(line[2:])
+    paragraphs.append(" ".join(cur))
+    return "\n\n".join(paragraphs)
 
 
 def echap_sources():
@@ -593,7 +615,7 @@ class PublishTests(unittest.TestCase):
             self.assertEqual(pl.manifest_licences(bad), frozenset())
 
     def test_publish_passes_the_manifest_licences_to_the_release_body(self):
-        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"}
+        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "malware-bbbbbbbbbbbbbbbb.kfl": b"MMM"}
         d = make_dir(self.tmp.name, files)
         doc = json.loads((d / "manifest.json").read_bytes())
         doc["lists"][0]["sources"] = [{"id": "echap", "license": "CC-BY-4.0"}]
@@ -647,7 +669,7 @@ class PublishTests(unittest.TestCase):
     def test_echap_licence_is_the_exact_cc_by_key(self):
         # The CC-BY sentence keys on the exact string: another spelling would drop the attribution silently.
         echap = echap_sources()
-        self.assertEqual(len(echap), 2)
+        self.assertEqual(len(echap), 1)  # FP-R: the hashes source alone
         for s in echap:
             self.assertEqual(s["license"], pl.CC_BY_LICENCE, s["id"])
         manifest = {"lists": [{"sources": [{k: s[k] for k in ("name", "url", "license")}]} for s in echap]}
@@ -692,24 +714,105 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(code, 1)
 
 
-class BarePlatformDomainsTests(unittest.TestCase):
-    """7c review m1: lists.yml's bare-domain guard reads each line the way korin's domains parser does."""
+def notes_manifest(**lists):
+    """A parsed manifest with one list per keyword (its id), each naming the given sources."""
+    return {"format": 1, "lists": [
+        {"id": k, "kind": k, "file": "%s-%s.kfl" % (k, "a" * 16), "sha256": "0" * 64, "size": 1, "sources": list(v)}
+        for k, v in lists.items()]}
 
-    def test_korin_normalisation(self):
-        text = ("# header\n"
-                "firebaseio.com.\n"
-                "  AppSpot.COM   # comment\n"
-                "sub.firebaseio.com\n"
-                "example.org\n")
-        self.assertEqual(pl.bare_platform_domains(text), ["appspot.com", "firebaseio.com"])
 
-    def test_clean_file(self):
-        self.assertEqual(pl.bare_platform_domains("x.appspot.com\nfoo.firebaseio.com\n#appspot.com\n"), [])
+class MalwareWithdrawalNoteTests(unittest.TestCase):
+    """Plan 5c Task FP-R Step 3b (amendment 66; lawyer's opinion 2026-12-20, §6.4): the release notes of every
+    publication whose manifest has no malware list carry the lawyer's withdrawal note, literal, and no other does."""
 
-    def test_domain_line(self):
-        self.assertEqual(pl.korin_domain(" A.Example. # x"), "a.example")
-        self.assertEqual(pl.korin_domain("# only a comment"), "")
-        self.assertEqual(pl.korin_domain("a.example.."), "a.example.")
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.notice = Path(self.tmp.name) / "NOTICE"
+        self.notice.write_bytes(NOTICE)
+
+    def test_withdrawal_note_is_the_lawyers_literal(self):
+        # The opinion is the byte-for-byte copy of Plan 5c Task 1 Step 0 (its SHA-256), so the text compared with is
+        # the lawyer's own.
+        self.assertEqual(hashlib.sha256(DICTAMEN.read_bytes()).hexdigest(),
+                         "5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710")
+        self.assertEqual(pl.MALWARE_WITHDRAWAL_NOTE, lawyer_withdrawal_note())
+        es, en = pl.MALWARE_WITHDRAWAL_NOTE.split("\n\n")
+        self.assertTrue(es.startswith("**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no "
+                                      "incluye"))
+        self.assertTrue(es.endswith("la app indica que no tiene lista de dominios de malware."))
+        self.assertTrue(en.startswith("**Withdrawal of the `malware` list (2026-12-20).** This publication no longer"))
+        self.assertTrue(en.endswith("the app shows that it has no malware domain list."))
+        self.assertNotIn("\n", es + en)
+        self.assertNotIn("  ", es + en)
+
+    def test_withdrawal_phishing_sentence_names_cert_polska_only(self):
+        doc = json.loads((ROOT / "data" / "sources.json").read_text(encoding="utf-8"))
+        cert = [s["url"] for s in doc["sources"] if s["id"] == "cert-polska"]
+        self.assertEqual(pl.WITHDRAWAL_PHISHING_URLS, frozenset(cert))
+        self.assertEqual(cert, [CERT["url"]])
+        for note in pl.MALWARE_WITHDRAWAL_NOTE.split("\n\n"):
+            self.assertIn("(CERT Polska Warning List)", note)
+
+    def test_release_notes_carry_withdrawal_note_while_malware_is_absent(self):
+        m = notes_manifest(phishing=[CERT], hashes=[{"name": "e", "url": ECHAP_PREFIX + "samples.csv",
+                                                     "license": "CC-BY-4.0"}])
+        body = pl.release_notes("o/r", m)
+        self.assertEqual(body, pl.release_body("o/r", frozenset({"CC-BY-4.0", CERT["license"]})) + "\n\n"
+                         + pl.MALWARE_WITHDRAWAL_NOTE)
+        self.assertEqual(body.count(pl.MALWARE_WITHDRAWAL_NOTE), 1)
+        self.assertIn(pl.CC_BY_SENTENCE, body)
+        self.assertEqual(pl.release_body("o/r", withdrawal=True),
+                         pl.release_body("o/r") + "\n\n" + pl.MALWARE_WITHDRAWAL_NOTE)
+
+    def test_withdrawal_note_absent_when_malware_is_published(self):
+        for m in (notes_manifest(phishing=[CERT], malware=[]),
+                  notes_manifest(phishing=[CERT, ET_OPEN], malware=[{"name": "x", "url": "https://x/y",
+                                                                     "license": "MIT"}]),
+                  notes_manifest(malware=[])):
+            body = pl.release_notes("o/r", m)
+            self.assertNotIn(pl.MALWARE_WITHDRAWAL_NOTE, body)
+            self.assertNotIn("Retirada", body)
+            self.assertEqual(body, pl.release_body("o/r", pl.manifest_licences(m)))
+
+    def test_withdrawal_note_phishing_sentence_matches_active_sources(self):
+        # The sentence names CERT Polska alone: another active phishing source (et-open-phishing), or no phishing list
+        # from CERT Polska, with the text not adjusted, fails the publication (the lawyer re-reads an adjusted text).
+        for m in (notes_manifest(phishing=[CERT, ET_OPEN]), notes_manifest(phishing=[ET_OPEN]),
+                  notes_manifest(phishing=[]), notes_manifest(ads=[]),
+                  notes_manifest(phishing=[dict(CERT, url="https://hole.cert.pl/domains/v2/domains.json")])):
+            with self.assertRaises(pl.PublishError) as cm:
+                pl.release_notes("o/r", m)
+            self.assertIn("withdrawal note", str(cm.exception))
+        # End to end: nothing is written, and a dry run fails the same way.
+        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "phishing-bbbbbbbbbbbbbbbb.kfl": b"PPP"}
+        d = make_dir(self.tmp.name, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        doc["lists"][1]["sources"] = [CERT, ET_OPEN]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(d)
+        for extra in ([], ["--dry-run"]):
+            api = FakeApi(body="old")
+            code, _, err = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live",
+                                live_sha(api)] + extra, api=api, environ={})
+            self.assertEqual(code, 1, err)
+            self.assertIn("withdrawal note", err)
+            self.assertEqual(api.ops(), [])
+            self.assertEqual(api.body, "old")
+
+    def test_publish_writes_the_withdrawal_note(self):
+        files = {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA", "phishing-bbbbbbbbbbbbbbbb.kfl": b"PPP"}
+        d = make_dir(self.tmp.name, files)
+        doc = json.loads((d / "manifest.json").read_bytes())
+        doc["lists"][1]["sources"] = [CERT]
+        (d / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(d)
+        api = FakeApi(body=pl.release_body("o/r"))
+        code, out, err = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--expect-live",
+                              live_sha(api)], api=api, environ={})
+        self.assertEqual(code, 0, err)
+        self.assertIn("update release notes", out)
+        self.assertEqual(api.body, pl.release_body("o/r") + "\n\n" + pl.MALWARE_WITHDRAWAL_NOTE)
 
 
 class ReleaseStateTests(unittest.TestCase):
@@ -775,7 +878,13 @@ class HttpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.dir = make_dir(self.tmp.name, {"ads-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        # A phishing list from CERT Polska alone and no malware list, as published since FP-R: the notes carry the
+        # malware withdrawal note.
+        self.dir = make_dir(self.tmp.name, {"phishing-aaaaaaaaaaaaaaaa.kfl": b"AAA"})
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        doc["lists"][0]["sources"] = [CERT]
+        (self.dir / "manifest.json").write_bytes(json.dumps(doc).encode())
+        restamp(self.dir)
 
     def serve(self, mode):
         s = Server(mode)
@@ -794,7 +903,7 @@ class HttpTests(unittest.TestCase):
         self.assertNotIn(TOKEN, out + err)
         uploads = [e for e in s.log if e[1].startswith("/repos/o/r/releases/7/assets?name=")]
         self.assertEqual([e[1].split("=")[1] for e in uploads],
-                         ["ads-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig", "manifest.json"])
+                         ["phishing-aaaaaaaaaaaaaaaa.kfl", "NOTICE.txt", "build.out", "manifest.sig", "manifest.json"])
         self.assertTrue(all(e[2] == "application/octet-stream" for e in uploads))
         self.assertTrue(all(e[3] == "Bearer " + TOKEN for e in s.log))
 

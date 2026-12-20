@@ -66,11 +66,52 @@ def manifest_licences(manifest):
     return frozenset(found)
 
 
-def release_body(repo, licences=frozenset()):
+# The lawyer's note of 2026-12-20 (opinion docs/legal/dictamenes/2026-12-20-c02-ronda3.md, §6.4), literal: both
+# paragraphs, ES and EN, each on one line. Not one character may change; test_publish_lists.py compares it with the
+# opinion's text. It goes in the notes of every publication whose manifest has no malware list, and of no other.
+MALWARE_WITHDRAWAL_NOTE = (
+    "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la "
+    "categoría `malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del "
+    "proyecto encontró en ella dominios de webs conocidas que el proyecto considera legítimas, y "
+    "EgtKorin prioriza no marcar webs por error. La retirada no supone ninguna valoración de ningún "
+    "dominio concreto. Se mantiene la lista de `phishing` (CERT Polska Warning List), en la que la "
+    "misma medición no encontró webs legítimas. Mientras no haya una fuente medida para esa categoría, "
+    "la app indica que no tiene lista de dominios de malware."
+    "\n\n"
+    "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the "
+    "`malware` category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement "
+    "by the project found in it domains of well-known websites that the project considers legitimate, "
+    "and EgtKorin gives priority to not flagging websites by mistake. The withdrawal is not an "
+    "assessment of any particular domain. The `phishing` list (CERT Polska Warning List) remains; the "
+    "same measurement found no legitimate websites in it. Until there is a measured source for that "
+    "category, the app shows that it has no malware domain list."
+)
+# Its phishing sentence names CERT Polska alone: a manifest without malware whose phishing list is not exactly
+# these sources (for example with et-open-phishing active) fails the publication until the text is adjusted and the
+# lawyer has read it again (§6.4, the lawyer's note under it; decisions-7 §72).
+WITHDRAWAL_PHISHING_URLS = frozenset({"https://hole.cert.pl/domains/v2/domains.txt"})
+
+
+def manifest_list_sources(manifest):
+    """{list id: [source url, ...]} of a parsed manifest (anything malformed adds nothing)."""
+    found = {}
+    lists = manifest.get("lists") if isinstance(manifest, dict) else None
+    for item in lists if isinstance(lists, list) else ():
+        lid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(lid, str):
+            continue
+        sources = item.get("sources")
+        found.setdefault(lid, []).extend(
+            s.get("url") for s in (sources if isinstance(sources, list) else ()) if isinstance(s, dict))
+    return found
+
+
+def release_body(repo, licences=frozenset(), withdrawal=False):
     """Release notes: attribution pointers for people who download only the release assets.
 
     With a CC-BY-4.0 source among `licences` the notes also say that the lists are modified versions (CC-BY-4.0
-    asks to indicate changes); without one the text is exactly the one this release has always had.
+    asks to indicate changes); with `withdrawal` they end with MALWARE_WITHDRAWAL_NOTE. Without either, the text is
+    exactly the one this release has always had.
     """
     base = "https://github.com/%s/blob/main" % repo
     body = ("Signed EgtKorin lists (automatic). Not an app release.\n\n"
@@ -79,29 +120,27 @@ def release_body(repo, licences=frozenset()):
             "Source-by-source licence review: %s/docs/legal/fuentes-de-datos.md" % (base, NOTICE_ASSET, base))
     if CC_BY_LICENCE in licences:
         body += "\n\n" + CC_BY_SENTENCE
+    if withdrawal:
+        body += "\n\n" + MALWARE_WITHDRAWAL_NOTE
     return body
-
-
-# Base domains of shared hosting platforms: a bare one in a downloaded domains list would block everyone's site
-# on it (lists.yml «Echap in both lists»).
-BARE_PLATFORM_DOMAINS = frozenset({"appspot.com", "firebaseio.com"})
-
-
-def korin_domain(line):
-    """A `domains` list line as korin reads it (lists.rs, domain.rs): `#` comment and surrounding spaces removed,
-    ASCII lowercase, one trailing dot removed. Empty for a comment or blank line."""
-    d = line.split("#", 1)[0].strip().lower()
-    return d[:-1] if d.endswith(".") else d
-
-
-def bare_platform_domains(text):
-    """The bare platform domains a `domains` list would publish, sorted (7c review m1: compared after korin's
-    normalisation, so `firebaseio.com.` or `AppSpot.com # x` are caught too)."""
-    return sorted({korin_domain(line) for line in text.splitlines()} & BARE_PLATFORM_DOMAINS)
 
 
 class PublishError(Exception):
     """Publishing failed. The message never holds the token or request headers."""
+
+
+def release_notes(repo, manifest):
+    """The release notes for a parsed manifest: release_body with its licences, and with the withdrawal note when
+    the manifest has no malware list. PublishError if the note's phishing sentence would not match the manifest."""
+    lists = manifest_list_sources(manifest)
+    withdrawal = "malware" not in lists
+    phishing = lists.get("phishing", [])
+    exact = len(phishing) == len(WITHDRAWAL_PHISHING_URLS) and set(phishing) == WITHDRAWAL_PHISHING_URLS
+    if withdrawal and not exact:
+        raise PublishError("the malware withdrawal note names CERT Polska as the only phishing source, but the "
+                           "phishing list of %s does not match it: adjust the note and have the lawyer read it "
+                           "again; nothing published" % MANIFEST)
+    return release_body(repo, manifest_licences(manifest), withdrawal)
 
 
 class ApiError(PublishError):
@@ -357,7 +396,7 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
             expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
     notice = load_notice(notice_path)
-    body = release_body(repo, manifest_licences(read_manifest(manifest)))
+    body = release_notes(repo, read_manifest(manifest))
     new_names = set(files)
     verb = "would " if dry_run else ""
     if api is not None and (expect_live is None or not EXPECT_RE.match(expect_live)):

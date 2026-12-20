@@ -329,15 +329,16 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 16)
+        self.assertEqual(len(sources), 10)
         by_id = {s.id: s for s in sources}
         eset = by_id["eset-malware-ioc"]
         self.assertEqual((eset.archive, eset.members), ("zip", "*/samples.sha256"))
         talos = by_id["talos-iocs"]
         self.assertEqual((talos.archive, talos.members), ("zip", "*.txt"))
-        self.assertIn("norwegianlist", by_id)  # downloaded for the subtraction only
         self.assertIn("echap-stalkerware-hashes", by_id)  # Plan 5b Task 7c: hashes-csv with column SHA256
-        self.assertIn("echap-stalkerware-domains", by_id)
+        # Plan 5c FP-R: the Echap domains and norwegianlist (subtracted only from durablenapkin-scam) are gone.
+        self.assertNotIn("echap-stalkerware-domains", by_id)
+        self.assertNotIn("norwegianlist", by_id)
 
     def test_exclude_field(self):
         ok = self.load([src(self.base, exclude=["b"]), src(self.base, sid="b", path="/b", kind="exclude")],
