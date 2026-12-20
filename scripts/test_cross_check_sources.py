@@ -163,6 +163,7 @@ def write_inputs(d):
              "tenancy": "plataforma.test\thttps://plataforma.test/\t2026-12-20\n",
              "exact": "sitio-exacto.test\n", "restricted": "tld:gov\ncc2:gob\n",
              "fp": "retirado.test\t2026-12-20\tretirada:2026-12-20-1\tx\n",
+             "exceptions": "# Una línea no es una valoración del dominio.\nexcepcion.test\n",
              "canaries": "protegido.test\nmarca.test\n", "regression": "name\texpected_rule\tcrux_2026_11\n"
                                                                        "fabricada.test\t5\tnone\n"}
     for k, v in files.items():
@@ -202,7 +203,7 @@ def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, re
             str(inputs / "never-block"), "--brands", str(inputs / "brands"), "--tenancy", str(inputs / "tenancy"),
             "--exact-user-content", str(inputs / "exact"), "--restricted", str(inputs / "restricted"),
             "--false-positives", str(inputs / "fp"), "--canaries", str(inputs / "canaries"),
-            "--regression", str(inputs / "regression")]
+            "--regression", str(inputs / "regression"), "--ads-trackers-exceptions", str(inputs / "exceptions")]
     if pending:
         argv.append("--popularity-pending")
     else:
@@ -276,7 +277,8 @@ class GateCommand(unittest.TestCase):
         args += ["--exact-user-content", str(Path(self.dir, "in", "exact")), "--restricted",
                  str(Path(self.dir, "in", "restricted")), "--false-positives", str(Path(self.dir, "in", "fp")),
                  "--canaries", str(Path(self.dir, "in", "canaries")), "--regression",
-                 str(Path(self.dir, "in", "regression")), "--popularity-pending"]
+                 str(Path(self.dir, "in", "regression")), "--ads-trackers-exceptions",
+                 str(Path(self.dir, "in", "exceptions")), "--popularity-pending"]
         self.assertEqual(ccs.main(args, out=lines.append), 1)
         self.assertEqual(sum(l.startswith("gate-missing-shortener ") for l in lines), len(ccs.MUST_HAVE_SHORTENERS))
 
@@ -357,7 +359,7 @@ class GateCommand(unittest.TestCase):
                                              "--never-block", "x",
                                              "--brands", "x", "--tenancy", "x", "--exact-user-content", "x",
                                              "--restricted", "x", "--false-positives", "x",
-                                             "--popularity-pending"], out=lines.append), 0)
+                                             "--ads-trackers-exceptions", "x", "--popularity-pending"], out=lines.append), 0)
         self.assertTrue(lines and lines[-1].startswith("gate failed"), lines)
 
 
@@ -534,6 +536,27 @@ class AdsAndTrackersCross(unittest.TestCase):
         rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, extra_dumps={"ads": ok["ads"]})
         self.assertEqual(rc, 1, out)
         self.assertIn("gate-dump missing trackers", out)
+
+    def test_a_name_of_the_exceptions_file_published_in_ads_or_trackers_fails_the_gate(self):
+        # Director §126: no name of the exceptions file is an entry (name or suffix entry of that name) of the
+        # published ads or trackers; a more specific entry is no hit, and danger kinds are not read for it.
+        write_manifest(Path(self.dir, "manifest.json"), ("phishing", "shorteners", "hosting", "ads", "trackers"))
+        ok = {"ads": ["x.excepcion.test", "anuncio.test"], "trackers": ["||px.excepcion.test^"]}
+        rc, out = run_gate_cli(self.dir, ["excepcion.test"], pending=True, extra_dumps=ok)
+        self.assertEqual(rc, 0, out)
+        bad = {"ads": ["excepcion.test"], "trackers": ["||excepcion.test^"]}
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, extra_dumps=bad)
+        self.assertEqual(rc, 1, out)
+        for kind in ("ads", "trackers"):
+            self.assertIn("gate-hit %s rule=exception sha256=%s" % (kind, ccs.sha12("excepcion.test")), out)
+        self.assertNotIn("excepcion", out)
+        self.assertIn("gate failed problems=2", out)
+
+    def test_exceptions_file_is_read_whole(self):
+        for bad in ("excepcion.test\tmotivo\n", "excepcion.test motivo\n", "*.excepcion.test\n", "excepcion\n"):
+            with self.assertRaises(ccs.GateError, msg=bad):
+                ccs.read_exceptions(bad)
+        self.assertEqual(ccs.read_exceptions("# c\n\nexcepcion.test\n"), {"excepcion.test"})
 
 
 class Measure(unittest.TestCase):

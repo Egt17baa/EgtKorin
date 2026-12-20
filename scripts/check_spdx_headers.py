@@ -33,6 +33,7 @@ EXCEPTIONS = {
     "data/sufijos-restringidos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
     "data/falsos-positivos.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
     "data/plataformas-multiusuario.txt": "Apache-2.0",  # own data of the false-positive control (Plan 5c Task FP-1)
+    "data/excepciones-anuncios-rastreo.txt": "Apache-2.0",  # own data of group (c) (Plan 5c Task 17, director §126)
     "android/gradlew": None,  # Gradle's files, Apache-2.0, not relicensed
     "android/gradlew.bat": None,
     "android/gradle/wrapper/gradle-wrapper.properties": None,

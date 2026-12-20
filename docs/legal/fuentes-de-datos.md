@@ -2419,6 +2419,7 @@ ninguna lista ajena):
 | `data/sufijos-restringidos.txt` | sufijos de instituciones (`gov`, `edu`, `mil`, `int`; `gov.`, `gob.`, `edu.`, `ac.` bajo un código de país) cuyas entradas salen de las listas de peligro (regla 4 del control de falsos positivos); solo de compilación |
 | `data/falsos-positivos.txt` | retiradas que decide el proyecto (regla 7): nombre, fecha, referencia neutra `retirada:<AAAA-MM-DD>-<n>` y fuentes que lo listaban; una línea no es una valoración del dominio; solo de compilación |
 | `data/plataformas-multiusuario.txt` | plataformas cuyos subdominios son de clientes distintos, con la página propia de la plataforma y la fecha; se suman a la PSL al calcular el dominio registrable; **solo de compilación**, nunca un activo de la app |
+| `data/excepciones-anuncios-rastreo.txt` | nombres exactos que salen solo de `ads` y `trackers`: se quita la entrada de ese nombre exacto y no las más específicas; nunca toca las listas de peligro ni las de precaución; un nombre por línea, sin motivo; una línea no es una valoración del dominio; **solo de compilación**, nunca un activo de la app |
 
 **Criterio de entrada y descargo (`data/marcas.json`):** figuran entidades, públicas o privadas, a las que suelen
 nombrar los mensajes sobre los que avisan las autoridades de ciberseguridad o las propias entidades; no se escribe

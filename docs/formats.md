@@ -1457,7 +1457,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   [--own <shorteners|hosting>=<file>]... [--own-exact <shorteners|hosting>=<file>]... \
   [--caution-exclude <file>] \
   --never-block <file> --restricted <file> --false-positives <file> --exact-user-content <file> \
-  --brands <marcas.json> --tenancy <file> \
+  --brands <marcas.json> --tenancy <file> --ads-trackers-exceptions <file> \
   (--popularity <file> --popularity-format crux-csv --popularity-top <n> --popularity-expected <n> \
    --popularity-month <YYYY-MM> --popularity-max-age-days <n> --popularity-canaries <file> \
    | --popularity-pending) \
@@ -1564,7 +1564,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     compilación, nunca un activo de la app**: `<apex>\t<URL https de la página propia de la plataforma>\t<AAAA-MM-DD>`,
     sin comodines; cada línea, el nombre más estrecho cuyos hijos son clientes distintos; al menos una línea).
     Un fichero sin ninguna línea de datos (vacío o solo con comentarios) es error 1, como el de never-block:
-    apagaría su regla en silencio.
+    apagaría su regla en silencio. `--ads-trackers-exceptions` (`data/excepciones-anuncios-rastreo.txt`, director
+    §126, **solo de compilación**): un nombre exacto normalizado de dos etiquetas o más por línea y nada más (sin
+    motivo), cada uno una vez; es el único que puede no tener líneas de datos (sin líneas no quita nada).
   - **PSL:** la de la fuente `psl` de la misma compilación. Sin una PSL legible y con alguna fuente de peligro o
     del grupo (c), o con un `--popularity` que comprobar, la compilación falla con 2 (`fp_psl_missing`); una
     compilación sin fuentes que controlar y con `--popularity-pending` no la necesita.
@@ -1640,9 +1642,16 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
     la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de
     never-block: **sin** sus subdominios y sin copiarlos a `never-block.txt`; decisión (c) del plan, ampliada a
-    `shorteners` por el §100.8). Never-block sigue actuando después, en la unión, como antes.
+    `shorteners` por el §100.8). Solo en `ads` y `trackers` (director §126), sale además la entrada cuyo nombre es
+    exactamente uno de `--ads-trackers-exceptions`, sea entrada de nombre o de sufijo (`c4`); una entrada más
+    específica (un subdominio) de cualquier fuente se queda, y el fichero nunca toca los tipos de peligro ni los de
+    precaución. Si en un tipo quita más del 0,5 % de las entradas de sus fuentes (antes de deduplicar), la
+    compilación falla con 2 (`ads_trackers_exceptions`, solo totales) y no publica nada. La puerta de salida
+    (`cross_check_sources.py gate --ads-trackers-exceptions`) falla si un nombre del fichero es una entrada de
+    `ads` o `trackers` publicados (`gate-hit <tipo> rule=exception sha256=<12 hex>`). Never-block sigue actuando
+    después, en la unión, como antes.
   - **Salida:** tras las líneas `source`, una línea por fuente y regla que quitó algo,
-    `fp <id> rule=<1|1b|2|3|4|5|6|7|c1|c3> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
+    `fp <id> rule=<1|1b|2|3|4|5|6|7|c1|c3|c4> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
     fijo de los tipos y de `sources.json`. La línea `source` de cada fuente sigue contando lo leído antes del
     control (la comparación por fuente de `--previous-sources` no cambia). Después, cómo corrió la regla 5:
     `popularity format=crux-csv month=<AAAA-MM> sha256=<hex del fichero> origins=<n> skipped=<m> top=<n>

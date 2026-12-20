@@ -298,6 +298,8 @@ struct FpFiles {
     exact_user_content: PathBuf,
     brands: PathBuf,
     tenancy: PathBuf,
+    /// `--ads-trackers-exceptions` (director §126): exact names that leave `ads` and `trackers`.
+    ads_trackers_exceptions: PathBuf,
 }
 
 /// One own list of a caution domain kind (`shorteners`, `hosting`).
@@ -358,7 +360,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 31] = [
+    const NAMES: [&str; 32] = [
         "--sources",
         "--downloads",
         "--own",
@@ -390,8 +392,9 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--fp-report",
         "--previous-counts",
         "--dump-entries",
+        "--ads-trackers-exceptions",
     ];
-    let mut vals: [Option<&str>; 31] = [None; 31];
+    let mut vals: [Option<&str>; 32] = [None; 32];
     let mut holds: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut own_caution: Vec<OwnFile> = Vec::new();
     let mut pending = false;
@@ -542,6 +545,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             exact_user_content: req(18)?.into(),
             brands: req(19)?.into(),
             tenancy: req(20)?.into(),
+            ads_trackers_exceptions: req(31)?.into(),
         },
         popularity,
         holds,
@@ -2182,6 +2186,9 @@ struct SourceRun {
     suffix_rules: usize,
 }
 
+/// The largest share of a kind's entries (`ads`, `trackers`) the exceptions file may remove
+/// (director §126).
+const MAX_EXCEPTIONS_SHARE: f64 = 0.005;
 /// The source alarm's popularity cut (decisions-7 §64.6: «its count removed by the first 10 000»).
 const TOP_10K: u32 = 10_000;
 /// More suffix rules than this removed by rule 1 or 5 in one build raise the source's alarm
@@ -2327,6 +2334,11 @@ fn apply_fp(
             false_positives: read_fp_file("--false-positives", &files.false_positives, |t| {
                 fp::read_false_positives(t, &psl)
             })?,
+            ads_trackers_exceptions: read_fp_file(
+                "--ads-trackers-exceptions",
+                &files.ads_trackers_exceptions,
+                fp::read_ads_trackers_exceptions,
+            )?,
         };
         // Plan 5c Task FP-5c: a line of rule 7 on a platform or a protected name invalidates the file.
         fp::check_rule7_names(&data).map_err(|e| {
@@ -2350,7 +2362,11 @@ fn apply_fp(
     // Each pass evaluates every source not held; a pass that holds a new source runs again
     // without it (the held set only grows, so this ends).
     let mut kept: HashMap<String, Vec<(String, MatchKind)>>;
+    // Director §126: per kind (`ads`, `trackers`), the entries the exceptions file removed and the
+    // entries that entered the control, in the last pass.
+    let mut exceptions: BTreeMap<&'static str, (usize, usize)>;
     loop {
+        exceptions = BTreeMap::new();
         let is_held = |id: &str| held.contains_key(id) || holds.contains_key(id);
         // Rule 6: what each danger source lists, before any rule removes anything. A held source
         // corroborates nothing (decisions-7 §65.4).
@@ -2416,7 +2432,13 @@ fn apply_fp(
                             (r.rule.label(), r.rank, r.matched)
                         })
                     } else {
-                        fp::group_c_rule(ctx, e).map(|r| (r.label(), None, e.0.clone()))
+                        fp::group_c_rule(ctx, e)
+                            .or_else(|| {
+                                (matches!(kind, ListKind::Ads | ListKind::Trackers)
+                                    && fp::ads_trackers_exception(ctx, e))
+                                .then_some(fp::GroupCRule::Exception)
+                            })
+                            .map(|r| (r.label(), None, e.0.clone()))
                     };
                     match removed {
                         Some((rule, rank, matched)) => run.rows.push(RemovedRow {
@@ -2428,6 +2450,12 @@ fn apply_fp(
                         }),
                         None => keep.push(e.clone()),
                     }
+                }
+                if matches!(kind, ListKind::Ads | ListKind::Trackers) {
+                    let label = fp::GroupCRule::Exception.label();
+                    let slot = exceptions.entry(kind_name(kind)).or_default();
+                    slot.0 += run.rows.iter().filter(|r| r.rule == label).count();
+                    slot.1 += run.entries;
                 }
                 if is_danger(kind) {
                     if let Some(a) = spec(id).and_then(|s| s.fp_alarm.as_ref())
@@ -2447,6 +2475,17 @@ fn apply_fp(
             break;
         }
         holds.extend(new_holds);
+    }
+    // Director §126: the exceptions file never removes more than 0.5 % of a kind (fail closed;
+    // totals only, never a name).
+    for (kind, (removed, entries)) in &exceptions {
+        if over_share(*removed, *entries, MAX_EXCEPTIONS_SHARE) {
+            return Err(BuildError::Safety(format!(
+                "ads_trackers_exceptions: the exceptions file removes {removed} of {entries} entries \
+                 of {kind} (above {} %): refusing to publish",
+                MAX_EXCEPTIONS_SHARE * 100.0
+            )));
+        }
     }
     // Plan 5c Task FP-5c (amendment 73): the lines hold against every source; the danger sources
     // the control ran on today (not held) that list a line's name outside its fourth field are

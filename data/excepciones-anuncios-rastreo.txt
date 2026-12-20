@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Excepciones de las listas de anuncios y de rastreo (`ads` y `trackers`). Datos del proyecto.
+# Cada línea es un nombre exacto, sin motivo. La compilación quita de `ads` y `trackers` la entrada de ese nombre
+# exacto, de cualquier fuente; una entrada más específica (un subdominio) se queda. Nunca actúa sobre las listas de
+# peligro ni sobre las de precaución. Una línea no es una valoración del dominio. Sin datos personales.
+# Formato: un nombre por línea (ASCII, en minúsculas, sin punto final); '#' empieza un comentario.
+ac24horas.com
+adage.com
+addtoany.com
+adverts.ie
+aweber.com
+batchgeo.com
+bitmovin.com
+braze.com
+bugherd.com
+carrotquest.io
+centertrack.com
+clickfunnels.com
+confirmsubscription.com
+customer.io
+datadoghq.com
+datawrapper.de
+ekomi.de
+england365.gr
+esputnik.com
+getdrip.com
+hubspot.com
+intercom.com
+klaviyo.com
+lynxbroker.de
+mailchimp.com
+mailerlite.com
+metricool.com
+newrelic.com
+ometria.email
+onesignal.com
+onetrust.com
+rebrandly.com
+rebuyengine.com
+salesloft.com
+salesmanago.pl
+sendpulse.com
+stats.wikimedia.org
+survio.com
+taplink.cc
+trustedsite.com
+twisto.cz

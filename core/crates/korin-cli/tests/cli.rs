@@ -752,7 +752,7 @@ struct BuildFixture {
 
 /// The files of the false-positive control of a fixture (plan 5c Task FP-1): `(flag, file name, content)`. The
 /// restricted suffixes are the repository's own file; the others are empty or minimal.
-const FP_FILES: [(&str, &str, &str); 4] = [
+const FP_FILES: [(&str, &str, &str); 5] = [
     (
         "--false-positives",
         "falsos-positivos.txt",
@@ -770,6 +770,11 @@ const FP_FILES: [(&str, &str, &str); 4] = [
         "--tenancy",
         "multiusuario.txt",
         "plataforma.test\thttps://plataforma.test/docs\t2026-12-20\n",
+    ),
+    (
+        "--ads-trackers-exceptions",
+        "excepciones.txt",
+        "# Nombres exactos que salen de ads y trackers. Una línea no es una valoración del dominio.\n",
     ),
 ];
 
@@ -1537,6 +1542,10 @@ fn real_data_files_are_accepted() {
         ])
         .args(["--brands", &format!("{data}/marcas.json")])
         .args(["--tenancy", &format!("{data}/plataformas-multiusuario.txt")])
+        .args([
+            "--ads-trackers-exceptions",
+            &format!("{data}/excepciones-anuncios-rastreo.txt"),
+        ])
         // The real canaries over a fabricated popularity list that has them (plan 5c Task FP-2).
         .args(popularity_args(
             &f.dir,
@@ -3881,6 +3890,133 @@ fn real_brands_and_restricted_files_protect_in_danger_kinds() {
     );
     assert!(f.domain_set("ads").matches(&format!("ads.{official}")));
     assert!(!f.domain_set("ads").matches(&official));
+}
+
+/// `n` filler names of a `domains` source (`<prefix>-<i>.relleno.test`), one per line.
+fn filler(prefix: &str, n: usize) -> String {
+    (0..n)
+        .map(|i| format!("{prefix}-{i}.relleno.test\n"))
+        .collect()
+}
+
+#[test]
+fn ads_trackers_exceptions_remove_only_that_exact_entry() {
+    // Director §126: a name of the exceptions file leaves `ads` and `trackers` as that exact entry (a name entry or a
+    // suffix entry of that name), from every source; a more specific entry (a subdomain) of any source stays.
+    let mut f = BuildFixture::new("fp-exceptions");
+    f.file("excepciones.txt", "# cabecera\nweb.test\notra-web.test\n");
+    f.source(
+        "a",
+        "ads",
+        "domains",
+        &format!("web.test\nsub.web.test\n{}", filler("a", 400)),
+    )
+    .source(
+        "t",
+        "trackers",
+        "adblock",
+        &format!(
+            "||otra-web.test^\n||px.otra-web.test^\n||web.test^\n{}",
+            filler("t", 600)
+                .lines()
+                .map(|l| format!("||{l}^\n"))
+                .collect::<String>()
+        ),
+    );
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        fp_lines(&out),
+        ["fp a rule=c4 removed=1", "fp t rule=c4 removed=2"],
+        "{out}"
+    );
+    let ads = f.domain_set("ads");
+    assert!(!ads.matches("web.test"));
+    assert!(ads.matches("sub.web.test"));
+    let trackers = f.domain_set("trackers");
+    assert!(!trackers.matches("web.test") && !trackers.matches("otra-web.test"));
+    assert!(trackers.matches("px.otra-web.test"));
+    // The suffix entry of the name is gone: a subdomain no source lists by itself is no longer blocked.
+    assert!(!trackers.matches("x.web.test"));
+}
+
+#[test]
+fn ads_trackers_exceptions_never_touch_danger_or_caution_kinds() {
+    // Director §126: a name of the exceptions file that a danger source lists stays in the danger list, and the
+    // caution kinds do not read the file.
+    let mut f = BuildFixture::new("fp-exceptions-other-kinds");
+    f.file("excepciones.txt", "web.test\nacorta.test\naloja.test\n");
+    f.source("p", "phishing", "domains", "web.test\nacorta.test\n")
+        .source("sh", "shorteners", "domains", "acorta.test\nweb.test\n")
+        .source("ho", "hosting", "domains", "aloja.test\n")
+        .source("a", "ads", "domains", &filler("a", 10));
+    let out = assert_ok(&f.run(&[]));
+    assert!(fp_lines(&out).is_empty(), "{out}");
+    let phishing = f.domain_set("phishing");
+    assert!(phishing.matches("web.test") && phishing.matches("acorta.test"));
+    let shorteners = f.domain_set("shorteners");
+    assert!(shorteners.matches("acorta.test") && shorteners.matches("web.test"));
+    assert!(f.domain_set("hosting").matches("x.aloja.test"));
+}
+
+#[test]
+fn ads_trackers_exceptions_over_half_a_percent_of_a_kind_fail_closed() {
+    // Director §126: the file may remove at most 0.5 % of a kind's entries; above it the build fails (exit 2),
+    // publishes nothing and names no domain.
+    for (total, ok) in [(400, true), (399, false)] {
+        let mut f = BuildFixture::new(&format!("fp-exceptions-cap-{total}"));
+        f.file("excepciones.txt", "web.test\notra-web.test\n");
+        f.source(
+            "a",
+            "ads",
+            "domains",
+            &format!("web.test\notra-web.test\n{}", filler("a", total - 2)),
+        )
+        .source(
+            "t",
+            "trackers",
+            "domains",
+            &format!("web.test\n{}", filler("t", 300)),
+        );
+        let res = f.run(&[]);
+        if ok {
+            let out = assert_ok(&res);
+            assert!(out.contains("\nfp a rule=c4 removed=2\n"), "{out}");
+            continue;
+        }
+        assert_eq!(res.status.code(), Some(2), "{res:?}");
+        let err = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            err.contains("ads_trackers_exceptions") && err.contains("ads"),
+            "{err}"
+        );
+        assert!(!err.contains("web.test"), "{err}");
+        assert!(out_is_empty(&f), "{total}");
+    }
+}
+
+#[test]
+fn ads_trackers_exceptions_file_is_read_whole() {
+    // One exact name per line, no reason: any other line fails the build (exit 1) and publishes nothing.
+    for bad in [
+        "web.test\tmotivo\n",
+        "web.test motivo\n",
+        "*.web.test\n",
+        "||web.test^\n",
+        "Web.Test\n",
+        "web\n",
+        "web.test\nweb.test\n",
+    ] {
+        let mut f = BuildFixture::new("fp-exceptions-bad");
+        f.file("excepciones.txt", bad);
+        f.source("a", "ads", "domains", &filler("a", 10));
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{bad:?}: {res:?}");
+        assert!(
+            String::from_utf8_lossy(&res.stderr).contains("--ads-trackers-exceptions"),
+            "{bad:?}: {res:?}"
+        );
+        assert!(out_is_empty(&f), "{bad:?}");
+    }
 }
 
 #[test]

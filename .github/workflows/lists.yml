@@ -356,6 +356,7 @@ jobs:
             --exact-user-content data/alojamientos-exactos.txt \
             --brands data/marcas.json \
             --tenancy data/plataformas-multiusuario.txt \
+            --ads-trackers-exceptions data/excepciones-anuncios-rastreo.txt \
             --popularity "$POPULARITY" \
             --popularity-format crux-csv \
             --popularity-top 1000000 \
@@ -396,7 +397,7 @@ jobs:
       - name: false-positive exit gate
         run: |
           set -euo pipefail
-          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/cross_check_sources.py gate --dump "$RUNNER_TEMP/fp-dump" --manifest "$RUNNER_TEMP/out/manifest.json" --psl "$RUNNER_TEMP/downloads/publicsuffix-list" --never-block data/never-block.txt --brands data/marcas.json --tenancy data/plataformas-multiusuario.txt --exact-user-content data/alojamientos-exactos.txt --restricted data/sufijos-restringidos.txt --false-positives data/falsos-positivos.txt --ads-trackers-exceptions data/excepciones-anuncios-rastreo.txt --popularity "$POPULARITY" --popularity-top 1000000 | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -I scripts/check_live_release.py notes --hits "$RUNNER_TEMP/live-release.txt" --build-out "$RUNNER_TEMP/out/build.out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
       # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed

@@ -67,6 +67,10 @@ pub enum GroupCRule {
     /// «c3»: an official brand domain, or a suffix entry that is a parent of one (never its
     /// subdomains: the semantics of never-block in these kinds).
     BrandOfficial,
+    /// «c4»: a name of `data/excepciones-anuncios-rastreo.txt` (director §126), in `ads` and
+    /// `trackers` only: the entry of that exact name (a name entry or a suffix entry), never a more
+    /// specific one.
+    Exception,
 }
 
 impl GroupCRule {
@@ -75,6 +79,7 @@ impl GroupCRule {
         match self {
             GroupCRule::SuffixOrPlatform => "c1",
             GroupCRule::BrandOfficial => "c3",
+            GroupCRule::Exception => "c4",
         }
     }
 }
@@ -120,6 +125,9 @@ pub struct FpData {
     pub restricted: Restricted,
     /// `data/falsos-positivos.txt`: each line's name and the source ids of its fourth field.
     pub false_positives: Rule7,
+    /// `data/excepciones-anuncios-rastreo.txt` (director §126): exact names that leave `ads` and
+    /// `trackers` only.
+    pub ads_trackers_exceptions: HashSet<String>,
 }
 
 /// Rule 5's names: every host of the popularity list and its registrable domain `R(host)`, with
@@ -479,6 +487,13 @@ pub fn group_c_rule(ctx: &FpContext, entry: &Entry) -> Option<GroupCRule> {
     None
 }
 
+/// Director §126: `entry` of an `ads` or `trackers` source is a name of the exceptions file (the
+/// entry of that exact name, whatever its match kind; a subdomain entry stays). The caller applies
+/// it to those two kinds only, after [`group_c_rule`].
+pub fn ads_trackers_exception(ctx: &FpContext, entry: &Entry) -> bool {
+    ctx.data.ads_trackers_exceptions.contains(entry.0.as_str())
+}
+
 // ---------------------------------------------------------------------------
 // Readers of the control's files
 // ---------------------------------------------------------------------------
@@ -525,6 +540,24 @@ fn valid_label(l: &str) -> bool {
         && l.len() <= 63
         && l.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `data/excepciones-anuncios-rastreo.txt` (director §126): one exact, normalised name of two
+/// labels or more per line, nothing else on the line (no reason), each once. An empty file
+/// removes nothing, so it is allowed.
+pub fn read_ads_trackers_exceptions(text: &str) -> Result<HashSet<String>, String> {
+    let mut out = HashSet::new();
+    for (n, line) in data_lines(text) {
+        if normalize(line).as_deref() != Some(line) || !line.contains('.') {
+            return Err(format!(
+                "line {n}: expected one normalised name of two labels or more, and nothing else"
+            ));
+        }
+        if !out.insert(line.to_owned()) {
+            return Err(format!("line {n}: a name given twice"));
+        }
+    }
+    Ok(out)
 }
 
 /// `data/sufijos-restringidos.txt`. At least one rule: an empty file would turn rule 4 off.
@@ -1344,6 +1377,35 @@ mod tests {
     }
 
     #[test]
+    fn ads_trackers_exceptions_file_rules() {
+        let ok = read_ads_trackers_exceptions("# c\n\nweb.test\nsub.otra.test\n").unwrap();
+        assert_eq!(ok, set(&["web.test", "sub.otra.test"]));
+        assert!(
+            read_ads_trackers_exceptions("# only a header\n")
+                .unwrap()
+                .is_empty()
+        );
+        for bad in [
+            "web.test\tmotivo\n",
+            "web.test motivo\n",
+            " web.test\n",
+            "*.web.test\n",
+            "||web.test^\n",
+            "Web.test\n",
+            "web\n",
+            "web.test\nweb.test\n",
+        ] {
+            assert!(read_ads_trackers_exceptions(bad).is_err(), "{bad:?}");
+        }
+        let c = ctx(|d| d.ads_trackers_exceptions = set(&["web.test"]));
+        assert!(ads_trackers_exception(&c, &exact("web.test")));
+        assert!(ads_trackers_exception(&c, &suffix("web.test")));
+        assert!(!ads_trackers_exception(&c, &exact("sub.web.test")));
+        assert!(!ads_trackers_exception(&c, &suffix("test")));
+        assert_eq!(group_c_rule(&c, &exact("web.test")), None);
+    }
+
+    #[test]
     fn tenancy_file_rules() {
         let ok = "# c\nfirebaseio.com\thttps://firebase.example/docs\t2026-12-20\n";
         assert_eq!(read_tenancy(ok).unwrap(), set(&["firebaseio.com"]));
@@ -1475,6 +1537,10 @@ mod tests {
                 &read("data/falsos-positivos.txt"),
                 &PublicSuffixes::from_kps1(&kps1).unwrap(),
             )
+            .unwrap(),
+            ads_trackers_exceptions: read_ads_trackers_exceptions(&read(
+                "data/excepciones-anuncios-rastreo.txt",
+            ))
             .unwrap(),
         };
         let mut c = FpContext::new(PublicSuffixes::from_kps1(&kps1).unwrap(), data);

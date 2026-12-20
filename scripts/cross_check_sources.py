@@ -9,7 +9,8 @@ decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6,
   each danger kind that `korin lists build --dump-entries <dir>` writes. Any entry a rule still matches, any canary
   in a danger list, any shortener of MUST_HAVE_SHORTENERS missing from the compiled `shorteners` list, and any entry
   of the published `ads` or `trackers` list that is a protected name or a suffix over one (`protected_hits`,
-  director's decision §123, D3) make it exit 1: the job fails and nothing is published. What it prints is the kind,
+  director's decision §123, D3), and any entry of them whose name is in the exceptions file (`exception_hits`,
+  director §126) make it exit 1: the job fails and nothing is published. What it prints is the kind,
   the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (R-143: a
   truncated hash is not anonymity, but no reader or search engine finds a name in the project's output); a missing
   shortener is printed by name (a shortener is not a name of the control). With `--popularity-pending` rule 5 is
@@ -236,6 +237,17 @@ def read_names(text, what):
         if n is None:
             raise GateError("%s: a line is not a domain name" % what)
         out.add(n)
+    return out
+
+
+def read_exceptions(text):
+    """data/excepciones-anuncios-rastreo.txt (director §126): one exact, normalised name of two labels or more per
+    line and nothing else (no reason), as korin's read_ads_trackers_exceptions reads it."""
+    out = set()
+    for line in data_lines(text):
+        if normalise(line) != line or "." not in line:
+            raise GateError("ads/trackers exceptions: a line is not one exact name")
+        out.add(line)
     return out
 
 
@@ -489,6 +501,17 @@ def protected_hits(dump_dir, never_block, brand_official, app_and_system=APP_AND
     return out
 
 
+def exception_hits(dump_dir, exceptions):
+    """[(kind, name)]: every final entry of `ads` or `trackers` whose name is a name of the exceptions file (director
+    §126), a name entry or a suffix entry of that name. A more specific entry (a subdomain) is no hit."""
+    out = []
+    for kind in CROSSED_KINDS:
+        path = Path(dump_dir) / ("%s.txt" % kind)
+        if path.exists():
+            out.extend((kind, name) for name, _ in read_dump(path) if name in exceptions)
+    return out
+
+
 def canaries(day_popularity, canary_file=CANARIES_FILE, regression_file=REGRESSION_FILE, registrable=None):
     """fp_canaries.txt ∪ the names of fp0_regression.tsv present in that day's popularity file: a host of it, or,
     with `registrable` (Rules.registrable), the registrable domain of a host, as rule 5 reads it (review of FP-4,
@@ -690,6 +713,9 @@ def gate_main(a, out):
     for kind, name, label in protected_hits(dump, ctx["never_block"], ctx["brand_official"]):
         out("gate-hit %s rule=%s sha256=%s" % (kind, label, sha12(name)))
         failed += 1
+    for kind, name in exception_hits(dump, read_exceptions(_read(a.ads_trackers_exceptions))):
+        out("gate-hit %s rule=exception sha256=%s" % (kind, sha12(name)))
+        failed += 1
     compiled = {n for n, _ in read_dump(shorteners_path)} if shorteners_path.exists() else set()
     for name in must_have_shorteners_missing(compiled):
         out("gate-missing-shortener %s" % name)
@@ -720,6 +746,7 @@ def main(argv=None, out=print):
     g.add_argument("--dump", required=True)
     g.add_argument("--manifest", required=True)
     _context_args(g)
+    g.add_argument("--ads-trackers-exceptions", required=True)
     g.add_argument("--canaries", default=str(CANARIES_FILE))
     g.add_argument("--regression", default=str(REGRESSION_FILE))
     g.add_argument("--popularity")

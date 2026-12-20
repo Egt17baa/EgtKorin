@@ -1772,7 +1772,11 @@ FP_HEADER = (
     "# La referencia tiene siempre la forma retirada:<AAAA-MM-DD>-<n> y no dice el motivo. Una línea no es una\n"
     "# valoración del dominio. Sin datos personales.\n"
 )
-FP_FILES = ("sufijos-restringidos.txt", "falsos-positivos.txt", "plataformas-multiusuario.txt")
+FP_FILES = ("sufijos-restringidos.txt", "falsos-positivos.txt", "plataformas-multiusuario.txt",
+            "excepciones-anuncios-rastreo.txt")
+# Director §126: the exceptions file of ads and trackers (exact names, no reason).
+EXCEPTIONS_FILE = "excepciones-anuncios-rastreo.txt"
+EXCEPTIONS_ARG = "--ads-trackers-exceptions data/" + EXCEPTIONS_FILE
 DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
 SOURCE_ID = re.compile(r"^[a-z0-9-]{1,32}$")
 # NOTICE's sentence on the project's own data (amendment 70, M-11): the patterns it names.
@@ -1917,6 +1921,30 @@ class FalsePositiveControlData(unittest.TestCase):
     def test_tenancy_file_has_no_wildcard_line(self):
         for n, line in data_lines(ROOT / "data" / "plataformas-multiusuario.txt"):
             self.assertNotIn("*", line, "plataformas-multiusuario.txt:%d" % n)
+
+    def test_ads_trackers_exceptions_file(self):
+        # Director §126: one exact name per line, no reason; the header says a line is no judgement of the name; the
+        # project's own ads and trackers lists never hold one of its names (the exit gate would fail).
+        path = ROOT / "data" / EXCEPTIONS_FILE
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("Una línea no es una valoración del dominio", " ".join(
+            l.lstrip("# ") for l in text.splitlines() if l.startswith("#")))
+        names = []
+        for n, line in data_lines(path):
+            self.assertRegex(line, r"^[a-z0-9-]+(\.[a-z0-9-]+)+$", "%s:%d" % (EXCEPTIONS_FILE, n))
+            names.append(line)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(names)
+        for own in ("ads.txt", "trackers.txt"):
+            listed = {l.split()[0] for _, l in data_lines(ROOT / "data" / "lists" / own)}
+            self.assertFalse(listed & set(names), own)
+
+    def test_ads_trackers_exceptions_reach_the_build_and_the_gate(self):
+        for workflow in ("lists.yml", "lists-dry-run.yml"):
+            text = " ".join((ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8").split())
+            self.assertIn(EXCEPTIONS_ARG + " \\", text, workflow)
+            gate = next(l for l in text.split(" | ") if "cross_check_sources.py gate" in l)
+            self.assertIn(EXCEPTIONS_ARG, gate, workflow)
 
     def test_tenancy_file_is_never_an_app_asset(self):
         # §66.2: build only. Not copied by the app's build, not in its assets, named by no app code.
