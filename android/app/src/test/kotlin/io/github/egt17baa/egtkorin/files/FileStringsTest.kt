@@ -359,6 +359,7 @@ class FileStringsTest {
                 "files_card_first_full_pending",
                 "files_verdict_known_match",
                 "files_known_match_sentence",
+                "files_known_match_sentence_no_sources",
                 // The shield's red state (Task 22): only rows of a hash match count.
                 "files_shield_threat",
                 "files_shield_threat_detail",
@@ -402,14 +403,22 @@ class FileStringsTest {
         assertEquals("Coincide con malware conocido", spanish["files_verdict_known_match"])
         assertEquals("No matches", english["files_verdict_no_match"])
         assertEquals("Sin coincidencias", spanish["files_verdict_no_match"])
+        // Task 23b (R-144): the sources come from the installed manifest; without them, no parenthesis.
         assertEquals(
-            "This file matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)",
+            "This file matches a sample in the known-malware list (list sources: %1\$s)",
             english["files_known_match_sentence"],
         )
         assertEquals(
-            "Este archivo coincide con una muestra de la lista de malware conocido " +
-                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
+            "Este archivo coincide con una muestra de la lista de malware conocido (fuentes de la lista: %1\$s)",
             spanish["files_known_match_sentence"],
+        )
+        assertEquals(
+            "This file matches a sample in the known-malware list",
+            english["files_known_match_sentence_no_sources"],
+        )
+        assertEquals(
+            "Este archivo coincide con una muestra de la lista de malware conocido",
+            spanish["files_known_match_sentence_no_sources"],
         )
         assertEquals("Aviso de EgtKorin sobre un archivo", spanish["files_alert_public"])
         assertEquals("¿Restaurar este archivo?", spanish["quarantine_confirm_restore_title"])
@@ -447,6 +456,7 @@ class FileStringsTest {
             setOf(
                 "files_verdict_known_match",
                 "files_known_match_sentence",
+                "files_known_match_sentence_no_sources",
                 // The shield's red state (Task 22): only rows of a hash match count.
                 "files_shield_threat",
                 "files_shield_threat_detail",

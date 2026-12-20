@@ -50,8 +50,8 @@ fun FileDetailScreen(
                         row,
                         state.trackers,
                         FileTexts.pendingAgain(row, state.analyzerVersion),
-                        FileTexts.notRematched(row, state.hashListAt),
-                        noHashList = state.hashListAt == null,
+                        state.hashListAt,
+                        state.hashSources,
                     )
                 }
             }
@@ -79,14 +79,16 @@ private fun Details(
     trackers: Map<String, TrackerInfo>?,
     /** [FileTexts.pendingAgain]: no verdict of that analysis, no APK level; it waits for a read (decisions-7 §19.3). */
     pendingAgain: Boolean,
-    /**
-     * [FileTexts.notRematched] (GAP-2, §48.2): not «Sin coincidencias» nor its note; the existing text that files have
-     * not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
-     */
-    notRematched: Boolean,
-    /** No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2). */
-    noHashList: Boolean,
+    /** `generated_at` of the hash list installed now; null: none, or unknown. */
+    hashListAt: Long?,
+    /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
+    hashSources: List<String>,
 ) {
+    // [FileTexts.notRematched] (GAP-2, §48.2): not «Sin coincidencias» nor its note; the existing text that files have
+    // not been compared with the installed list stands as the title. An APK's level is kept: it is of this version.
+    val notRematched = FileTexts.notRematched(row, hashListAt)
+    // No list installed (or none readable): the list screen's own text says so, never «the installed list» (m2).
+    val noHashList = hashListAt == null
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
     // Decisions-7 §43.4 (D-4): a file read empty has its own title and says what was read under it, never under
@@ -103,7 +105,10 @@ private fun Details(
             VerdictTitle(stringResource(FileTexts.verdictTitle(row.verdict, row.status, readEmpty)), text)
             FileTexts
                 .verdictNote(row.verdict, row.status, apkReasons = row.apkReasons.isNotEmpty(), readEmpty = readEmpty)
-                ?.let { Text(stringResource(it), color = text, style = body) }
+                ?.let { note ->
+                    val shown = FileTexts.noteText(LocalContext.current.resources, note, hashSources)
+                    Text(shown, color = text, style = body)
+                }
         }
         row.moveFailure?.let { Text(stringResource(FileTexts.moveFailureText(it)), color = text, style = body) }
         detailLines(row).forEach { Text(it, color = text, style = body) }

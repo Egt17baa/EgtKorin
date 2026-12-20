@@ -60,7 +60,9 @@ fun PickedResultScreen(
         state.outcome?.let { outcome -> item { MessageCard(pickedOutcomeText(outcome), actions.onDismiss) } }
         items(state.results, key = { it.uri.toString() }) { result ->
             val moved = result.uri in state.moved
-            PickedCard(result, moving = state.moving != null, moved = moved, onMove = { actions.onMove(result.uri) })
+            PickedCard(result, state.hashSources, moving = state.moving != null, moved = moved) {
+                actions.onMove(result.uri)
+            }
         }
         item { NoticeCard(stringResource(R.string.files_honest_limit)) }
     }
@@ -82,6 +84,7 @@ private fun Scanning() {
 @Composable
 private fun PickedCard(
     result: PickedResult,
+    hashSources: List<String>,
     moving: Boolean,
     moved: Boolean,
     onMove: () -> Unit,
@@ -90,7 +93,7 @@ private fun PickedCard(
     val verdict = decision?.verdict ?: FileVerdict.UNSCANNED
     val status = decision?.status ?: FileStatus.FAILED
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Verdict(result, verdict, status)
+        Verdict(result, verdict, status, hashSources)
         Details(result, moved, moving, onMove)
     }
 }
@@ -100,6 +103,7 @@ private fun Verdict(
     result: PickedResult,
     verdict: FileVerdict,
     status: FileStatus,
+    hashSources: List<String>,
 ) {
     val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
     val body = MaterialTheme.typography.bodyMedium
@@ -114,7 +118,10 @@ private fun Verdict(
                 ?.isNotEmpty() == true
         FileTexts
             .verdictNote(verdict, status, apkReasons, readEmpty)
-            ?.let { Text(stringResource(it), color = text, style = body) }
+            ?.let { note ->
+                val shown = FileTexts.noteText(LocalContext.current.resources, note, hashSources)
+                Text(shown, color = text, style = body)
+            }
         result.scan?.hash?.let { hash ->
             hash.sha256?.let {
                 val size = Formatter.formatFileSize(LocalContext.current, hash.size)

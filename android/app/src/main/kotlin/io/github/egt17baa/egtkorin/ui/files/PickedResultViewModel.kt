@@ -19,9 +19,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -39,6 +42,8 @@ data class PickedResultState(
     val outcome: FileMoveOutcome? = null,
     /** The files moved to the quarantine from this screen. */
     val moved: Set<Uri> = emptySet(),
+    /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
+    val hashSources: List<String> = emptyList(),
 )
 
 class PickedResultActions(
@@ -55,6 +60,8 @@ class PickedResultViewModel(
     private val scans: PickedScans,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String, Throwable?) -> Unit = ::safeLog,
+    /** The sources the installed hash list's signed manifest names (`knownMatchSources`, Task 23b). */
+    hashSources: Flow<List<String>> = flowOf(emptyList()),
 ) : ViewModel() {
     private val scope =
         CoroutineScope(SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, e -> log("picked failed", e) })
@@ -68,6 +75,13 @@ class PickedResultViewModel(
 
     init {
         scope.launch { scans.results.collect { list -> mutableState.update { it.copy(results = list) } } }
+        scope.launch {
+            hashSources
+                .catch { e ->
+                    log("picked: hash list sources unreadable", e)
+                    emit(emptyList())
+                }.collect { names -> mutableState.update { it.copy(hashSources = names) } }
+        }
     }
 
     /**
@@ -131,7 +145,12 @@ class PickedResultViewModel(
     override fun onCleared() = close()
 
     companion object {
-        fun factory(scans: () -> PickedScans): ViewModelProvider.Factory =
-            viewModelFactory { initializer { PickedResultViewModel(scans()) } }
+        fun factory(
+            scans: () -> PickedScans,
+            hashSources: () -> Flow<List<String>>,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { PickedResultViewModel(scans(), hashSources = hashSources()) }
+            }
     }
 }

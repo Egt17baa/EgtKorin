@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -25,6 +26,7 @@ import io.github.egt17baa.egtkorin.apps.unknownFacts
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
 import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
+import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.text.DisplayText
 import io.github.egt17baa.egtkorin.ui.ConfirmedButton
 import io.github.egt17baa.egtkorin.ui.Formats
@@ -101,7 +103,15 @@ private fun VerdictCard(
         when {
             row.verdict == AppVerdict.KNOWN_MALWARE -> {
                 Heading(stringResource(R.string.apps_verdict_known_malware))
-                Body(stringResource(R.string.apps_known_malware_match), GlassLevel.Medium)
+                // Task 23b: the sources the installed hash list names, or the sentence without them.
+                val sentence =
+                    knownMatchSentence(
+                        LocalContext.current.resources,
+                        R.string.apps_known_malware_match,
+                        R.string.apps_known_malware_match_no_sources,
+                        state.matchSources,
+                    )
+                Body(sentence, GlassLevel.Medium)
                 row.files.filter { it.known }.forEach { file ->
                     // The file name comes from the app's author: cleaned like the label (one line, 40 code points).
                     val name = AlertPolicy.label(file.name, "apk")

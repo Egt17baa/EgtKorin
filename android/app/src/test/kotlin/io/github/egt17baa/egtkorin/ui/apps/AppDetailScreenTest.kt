@@ -75,6 +75,7 @@ class AppDetailScreenTest {
         rescanning: Boolean = false,
         statePackage: String = pkg,
         unknown: List<AppCapability> = emptyList(),
+        sources: List<String> = emptyList(),
     ) {
         val state =
             AppDetailState(
@@ -87,6 +88,7 @@ class AppDetailScreenTest {
                 trackers = trackers,
                 rescanning = rescanning,
                 unknownCapabilities = unknown,
+                matchSources = sources,
             )
         val actions =
             AppDetailActions(
@@ -140,19 +142,18 @@ class AppDetailScreenTest {
     }
 
     @Test
-    fun known_malware_shows_the_fixed_sentence_file_and_hash() {
+    fun known_malware_shows_the_sentence_with_the_installed_sources_file_and_hash() {
         val files =
             listOf(
                 ScannedFile("base.apk", "ab12cd34", known = true, issue = null),
                 ScannedFile("split_config.apk", "9999", known = false, issue = null),
             )
-        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files))
+        show(scanRow(pkg, verdict = AppVerdict.KNOWN_MALWARE, files = files), sources = listOf("ESET"))
 
         text("Coincide con malware conocido")
-        text(
-            "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
-        )
+        // Task 23b: only the sources the installed hash list's manifest names.
+        text("Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET)")
+        absent("Talos", substring = true)
         text("base.apk", substring = true)
         text("ab12cd34", substring = true)
         absent("split_config.apk")

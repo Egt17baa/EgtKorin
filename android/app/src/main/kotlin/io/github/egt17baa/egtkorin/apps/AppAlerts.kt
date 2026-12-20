@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.service.notification.StatusBarNotification
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.data.AppScanResultEntity
+import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,8 +59,14 @@ class AppAlerts internal constructor(
     context: Context,
     private val port: AlertPort,
     private val confirmScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /**
+     * `knownMatchSources(listsStore.active())`: the sources the installed hash list's signed manifest names, read when
+     * a known-match alert is built (Task 23b); empty: none known, the sentence without them.
+     */
+    private val knownMatchSources: () -> List<String> = { emptyList() },
 ) : AppAlertSink {
-    constructor(context: Context) : this(context, managerPort(context))
+    constructor(context: Context, knownMatchSources: () -> List<String>) :
+        this(context, managerPort(context), knownMatchSources = knownMatchSources)
 
     private val ctx = context.applicationContext
 
@@ -334,14 +341,29 @@ class AppAlerts internal constructor(
     }
 
     /**
-     * The fixed sentence and, on a second line, the package name as the system gives it (never through
-     * [AlertPolicy.label]): the label is the app author's text, the package is what was analysed.
+     * The known-match sentence (with the installed hash list's sources, Task 23b) and, on a second line, the package
+     * name as the system gives it (never through [AlertPolicy.label]): the label is the app author's text, the
+     * package is what was analysed. A failed read of the sources is none known: the sentence without them.
      */
     private fun malwareBody(packageName: String): String =
         listOf(
-            ctx.getString(R.string.apps_known_malware_match),
+            knownMatchSentence(
+                ctx.resources,
+                R.string.apps_known_malware_match,
+                R.string.apps_known_malware_match_no_sources,
+                sourcesOrNone(),
+            ),
             ctx.getString(R.string.apps_detail_package, packageName),
         ).joinToString("\n")
+
+    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the alert is posted without the sources.
+    private fun sourcesOrNone(): List<String> =
+        try {
+            knownMatchSources()
+        } catch (e: Exception) {
+            safeLog("app alert: hash list sources unreadable", e)
+            emptyList()
+        }
 
     /** The first two stored reasons, one per line; with none, «Riesgo alto». Never the word «malware». */
     private fun highBody(row: AppScanResultEntity): String =

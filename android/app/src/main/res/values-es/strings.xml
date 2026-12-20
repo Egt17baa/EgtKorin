@@ -179,7 +179,8 @@
     <!-- Avisos de apps (Plan 5a, tarea 12). Solo una coincidencia de hash dice «malware», con la frase fija; nunca una familia. -->
     <string name="apps_alert_channel">Avisos de apps</string>
     <string name="apps_alert_malware_title">Coincidencia con malware conocido: %1$s</string>
-    <string name="apps_known_malware_match">Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET, Cisco Talos y Echap)</string>
+    <string name="apps_known_malware_match">Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: %1$s)</string>
+    <string name="apps_known_malware_match_no_sources">Uno de sus archivos coincide con una muestra de la lista de malware conocido</string>
     <string name="apps_alert_high_title">Riesgo alto: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps con riesgo alto</string>
     <string name="apps_alert_public">Aviso de EgtKorin sobre una app</string>
@@ -321,7 +322,8 @@
     <string name="licenses_document_unreadable">No se pudo leer este texto.</string>
     <!-- Archivos (Plan 5b, tarea 12): veredictos. Solo un hash exacto dice «malware conocido»; lo demás es «riesgo»; sin hallazgos es «Sin coincidencias». -->
     <string name="files_verdict_known_match">Coincide con malware conocido</string>
-    <string name="files_known_match_sentence">Este archivo coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET, Cisco Talos y Echap)</string>
+    <string name="files_known_match_sentence">Este archivo coincide con una muestra de la lista de malware conocido (fuentes de la lista: %1$s)</string>
+    <string name="files_known_match_sentence_no_sources">Este archivo coincide con una muestra de la lista de malware conocido</string>
     <string name="files_verdict_risk">Riesgo</string>
     <string name="files_risk_note">Las reglas de EgtKorin han encontrado algo en este archivo que merece atención. Es una estimación: no indica que el archivo cause ningún daño.</string>
     <string name="files_verdict_no_match">Sin coincidencias</string>

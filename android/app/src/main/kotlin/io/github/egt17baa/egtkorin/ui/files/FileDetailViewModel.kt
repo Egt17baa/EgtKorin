@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -45,6 +46,8 @@ class FileDetailSources(
     val analyzerVersion: Flow<Int?> = flowOf(null),
     /** `generated_at` of the hash list installed now (GAP-2); none or a failure: unknown meanwhile, and read again. */
     val hashListAt: Flow<Long?> = flowOf(null),
+    /** The sources the installed hash list's signed manifest names (`knownMatchSources`, Task 23b); a failure: none. */
+    val hashSources: Flow<List<String>> = flowOf(emptyList()),
 )
 
 /** What «Mover a cuarentena» did. */
@@ -78,6 +81,8 @@ data class FileDetailState(
      * [FileTexts.notRematched], GAP-2).
      */
     val hashListAt: Long? = null,
+    /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
+    val hashSources: List<String> = emptyList(),
 ) {
     /** «Mover a cuarentena» only for a risk with a hash (spec §5.8; a match is moved by EgtKorin itself). */
     val canMove: Boolean get() = row?.verdict == FileVerdict.RISK && row.sha256 != null
@@ -132,6 +137,14 @@ class FileDetailViewModel(
                 .unknownWhileFailing(log, "hash list")
                 .collect { at -> mutableState.update { it.copy(hashListAt = at) } }
         }
+        // Task 23b: a known match names the sources of the hash list installed now.
+        scope.launch {
+            sources.hashSources
+                .catch { e ->
+                    log("hash list sources unreadable", e)
+                    emit(emptyList())
+                }.collect { names -> mutableState.update { it.copy(hashSources = names) } }
+        }
     }
 
     /** Follows [path]'s row; another path replaces the one shown (and its message). */
@@ -143,6 +156,7 @@ class FileDetailViewModel(
                 path = path,
                 analyzerVersion = state.value.analyzerVersion,
                 hashListAt = state.value.hashListAt,
+                hashSources = state.value.hashSources,
             )
         following =
             scope.launch {

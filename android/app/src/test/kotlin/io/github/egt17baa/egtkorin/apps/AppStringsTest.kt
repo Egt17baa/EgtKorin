@@ -88,15 +88,23 @@ class AppStringsTest {
     }
 
     @Test
-    fun known_malware_match_is_the_fixed_sentence() {
+    fun known_malware_match_has_its_two_forms() {
+        // Task 23b (R-144): the sources come from the installed manifest; without them, no parenthesis.
         assertEquals(
-            "One of its files matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)",
+            "One of its files matches a sample in the known-malware list (list sources: %1\$s)",
             appsStrings("values")["apps_known_malware_match"],
         )
         assertEquals(
-            "Uno de sus archivos coincide con una muestra de la lista de malware conocido " +
-                "(fuentes de la lista: ESET, Cisco Talos y Echap)",
+            "Uno de sus archivos coincide con una muestra de la lista de malware conocido (fuentes de la lista: %1\$s)",
             appsStrings("values-es")["apps_known_malware_match"],
+        )
+        assertEquals(
+            "One of its files matches a sample in the known-malware list",
+            appsStrings("values")["apps_known_malware_match_no_sources"],
+        )
+        assertEquals(
+            "Uno de sus archivos coincide con una muestra de la lista de malware conocido",
+            appsStrings("values-es")["apps_known_malware_match_no_sources"],
         )
     }
 
@@ -342,6 +350,7 @@ class AppStringsTest {
         val MAY_SAY_MALWARE =
             setOf(
                 "apps_known_malware_match",
+                "apps_known_malware_match_no_sources",
                 "apps_shield_threat",
                 "apps_shield_threat_detail",
                 "apps_count_known_malware",

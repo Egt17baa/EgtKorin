@@ -20,6 +20,8 @@ import io.github.egt17baa.egtkorin.files.MAX_SHARED
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /** What a share brought: the first [MAX_SHARED] streams that may be opened ([uris]) out of the [total] it named. */
 data class SharedFiles(
@@ -78,7 +80,10 @@ object ShareIntake {
  */
 class ShareActivity : ComponentActivity() {
     private val model by viewModels<PickedResultViewModel> {
-        PickedResultViewModel.factory { overrides?.scans?.invoke(this) ?: graphScans() }
+        PickedResultViewModel.factory(
+            { overrides?.scans?.invoke(this) ?: graphScans() },
+            { overrides?.hashSources?.invoke() ?: (application as EgtKorinApplication).graph.knownMatchSources() },
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,6 +140,8 @@ class ShareActivity : ComponentActivity() {
     internal class Overrides(
         val scans: (Context) -> PickedScans,
         val readable: (Uri) -> Boolean,
+        /** The installed hash list's sources, named by a known match's sentence (Task 23b). */
+        val hashSources: () -> Flow<List<String>> = { flowOf(emptyList()) },
     )
 
     internal companion object {

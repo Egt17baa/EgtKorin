@@ -585,6 +585,23 @@ class FilesScreensTest {
         assertEquals(0, count("Reintentar"))
     }
 
+    /** Task 23b (R-144): a known match names the installed hash list's sources, or none (no parenthesis). */
+    @Test
+    fun detail_known_match_names_only_the_installed_sources() {
+        val match = storedRow("/sdcard/Download/e.apk", FileVerdict.KNOWN_MALWARE, sha256 = sha)
+        val state =
+            mutableStateOf(FileDetailState(path = match.path, loaded = true, row = match, hashSources = listOf("ESET")))
+        rule.setContent { AuroraTheme { FileDetailScreen(state.value) } }
+
+        lazy("Este archivo coincide con una muestra de la lista de malware conocido (fuentes de la lista: ESET)")
+        assertEquals(0, count("Talos", substring = true))
+
+        state.value = state.value.copy(hashSources = emptyList())
+        rule.waitForIdle()
+        lazy("Este archivo coincide con una muestra de la lista de malware conocido")
+        assertEquals(0, count("fuentes de la lista", substring = true))
+    }
+
     /**
      * Audit verdict seam I2 (spec §5.3): an APK file's medium or low risk is seen on its sheet, with the reasons and
      * trackers, and its note never says the rules saw nothing (they did).

@@ -44,6 +44,7 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * «Compartir con EgtKorin» (Plan 5b Task 24, spec §5.8): the intent is hostile input; only the `content://` streams it
@@ -193,6 +194,17 @@ class ShareActivityTest {
                 ?.verdict,
         )
         assertNothingForwarded(activity)
+    }
+
+    /** Task 23b: a known match on the share screen names the installed hash list's sources, as in the app. */
+    @Test
+    fun share_screen_carries_the_installed_hash_sources() {
+        val seams = checkNotNull(ShareActivity.overrides)
+        ShareActivity.overrides = ShareActivity.Overrides(seams.scans, seams.readable) { flowOf(listOf("ESET")) }
+
+        val (_, state) = share(send(content(1)))
+
+        assertEquals(listOf("ESET"), state.hashSources)
     }
 
     @Test

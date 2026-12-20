@@ -60,6 +60,11 @@ class AppDetailSources(
     /** `appScanner.scanPackages(names, force)`. */
     val scan: suspend (Collection<String>, Boolean) -> Int,
     val clock: () -> Long,
+    /**
+     * `knownMatchSources(listsStore.active())`: the sources the installed hash list's signed manifest names (Task
+     * 23b); reads a file, never on the main thread; a failure is none known.
+     */
+    val knownMatchSources: () -> List<String> = { emptyList() },
 )
 
 /** The active capabilities of an app whose state the details may say could not be read (legal opinion C9). */
@@ -111,6 +116,8 @@ data class AppDetailState(
     val message: DetailMessage? = null,
     /** The row, the trust list or the settings could not be read (logged, retried). */
     val unreadable: Boolean = false,
+    /** What a known match names as its list's sources; empty: none known, the sentence without them (Task 23b). */
+    val matchSources: List<String> = emptyList(),
 ) {
     private val known: Boolean get() = row?.verdict == AppVerdict.KNOWN_MALWARE
 
@@ -299,6 +306,8 @@ class AppDetailViewModel(
             val entries = attempt("tracker document") { sources.trackers() }
             update(name) { it.copy(trackers = entries) }
         }
+        val names = attempt("hash list sources") { sources.knownMatchSources() }.orEmpty()
+        update(name) { it.copy(matchSources = names) }
     }
 
     /** The facts as read: null [facts] is a package that is not installed; the read itself did not fail. */

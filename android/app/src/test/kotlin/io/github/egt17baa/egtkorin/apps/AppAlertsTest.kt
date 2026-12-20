@@ -787,17 +787,40 @@ class AppAlertsTest {
     }
 
     @Test
-    fun malware_body_is_the_fixed_sentence() {
+    fun malware_body_is_the_sentence_without_sources_when_none_are_known() {
         postMalware("com.a")
 
         val n = alertOf("com.a")!!
         assertEquals("Known-malware match: Label com.a", n.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        // Line 1 is the fixed sentence; line 2 the package name, as the system gives it.
-        val body =
-            "One of its files matches a sample in the known-malware list " +
-                "(list sources: ESET, Cisco Talos and Echap)\nPackage: com.a"
+        // Line 1 is the sentence (no sources known: no parenthesis, Task 23b); line 2 the package name, as given.
+        val body = "One of its files matches a sample in the known-malware list\nPackage: com.a"
         assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(body, n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    /** Task 23b (R-144): the alert names only the sources the installed hash list's signed manifest gives. */
+    @Test
+    fun malware_body_names_the_installed_manifest_sources() {
+        val named = AppAlerts(context, port, knownMatchSources = { listOf("ESET") })
+        named.publish(malware("com.a"), false)
+
+        val text = alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertEquals(
+            "One of its files matches a sample in the known-malware list (list sources: ESET)\nPackage: com.a",
+            text,
+        )
+        assertTrue(text, "Talos" !in text && "Echap" !in text)
+    }
+
+    @Test
+    fun malware_body_without_sources_when_their_read_fails() {
+        val failing = AppAlerts(context, port, knownMatchSources = { throw java.io.IOException("unreadable") })
+        failing.publish(malware("com.a"), false)
+
+        assertEquals(
+            "One of its files matches a sample in the known-malware list\nPackage: com.a",
+            alertOf("com.a")!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
+        )
     }
 
     @Test

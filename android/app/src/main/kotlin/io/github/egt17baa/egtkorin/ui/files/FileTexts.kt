@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
+import android.content.res.Resources
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RiskReason
 import io.github.egt17baa.egtkorin.data.FileLimits
@@ -12,6 +13,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.ApkFileFacts
 import io.github.egt17baa.egtkorin.files.RestoreResult
+import io.github.egt17baa.egtkorin.lists.knownMatchSentence
 import io.github.egt17baa.egtkorin.text.DisplayText
 import java.io.File
 
@@ -124,6 +126,21 @@ object FileTexts {
             verdict == FileVerdict.NO_MATCH && status == FileStatus.COMPLETE -> R.string.files_no_match_note
             verdict == FileVerdict.NO_MATCH && readEmpty -> R.string.files_issue_read_empty
             else -> null
+        }
+
+    /**
+     * The text of a [verdictNote]. A known match names the sources of the installed hash list, [hashSources]
+     * (`knownMatchSources`, Plan 5c Task 23b), or says it without the parenthesis when none are known.
+     */
+    fun noteText(
+        res: Resources,
+        note: Int,
+        hashSources: List<String>,
+    ): String =
+        if (note == R.string.files_known_match_sentence) {
+            knownMatchSentence(res, note, R.string.files_known_match_sentence_no_sources, hashSources)
+        } else {
+            res.getString(note)
         }
 
     /** `files_finding_<code>`; null for a code without a text (shown as the code, never dropped). */

@@ -179,7 +179,8 @@
     <!-- App alerts (Plan 5a task 12). Only a hash match says «malware», with the fixed sentence; never a family. -->
     <string name="apps_alert_channel">App alerts</string>
     <string name="apps_alert_malware_title">Known-malware match: %1$s</string>
-    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>
+    <string name="apps_known_malware_match">One of its files matches a sample in the known-malware list (list sources: %1$s)</string>
+    <string name="apps_known_malware_match_no_sources">One of its files matches a sample in the known-malware list</string>
     <string name="apps_alert_high_title">High risk: %1$s</string>
     <string name="apps_alert_high_summary">%1$d apps with high risk</string>
     <string name="apps_alert_public">EgtKorin alert about an app</string>
@@ -321,7 +322,8 @@
     <string name="licenses_document_unreadable">This text could not be read.</string>
     <!-- Archivos (Plan 5b, tarea 12): veredictos. Solo un hash exacto dice «malware conocido»; lo demás es «riesgo»; sin hallazgos es «Sin coincidencias». -->
     <string name="files_verdict_known_match">Matches known malware</string>
-    <string name="files_known_match_sentence">This file matches a sample in the known-malware list (list sources: ESET, Cisco Talos and Echap)</string>
+    <string name="files_known_match_sentence">This file matches a sample in the known-malware list (list sources: %1$s)</string>
+    <string name="files_known_match_sentence_no_sources">This file matches a sample in the known-malware list</string>
     <string name="files_verdict_risk">Risk</string>
     <string name="files_risk_note">EgtKorin\'s rules found something in this file that deserves attention. It is an estimate: it does not mean that the file causes any harm.</string>
     <string name="files_verdict_no_match">No matches</string>

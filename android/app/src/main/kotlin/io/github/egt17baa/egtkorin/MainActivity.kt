@@ -25,6 +25,7 @@ import io.github.egt17baa.egtkorin.files.FileRequestHandler
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
+import io.github.egt17baa.egtkorin.lists.knownMatchSources
 import io.github.egt17baa.egtkorin.ui.AppContent
 import io.github.egt17baa.egtkorin.ui.ScreenModels
 import io.github.egt17baa.egtkorin.ui.SystemIntents
@@ -141,6 +142,7 @@ class MainActivity :
                 graph.trackerSignatures::entries,
                 graph.analyzerVersionNow(),
                 graph.hashListAt(),
+                graph.knownMatchSources(),
             )
         }
     }
@@ -158,11 +160,11 @@ class MainActivity :
 
     /** «Analizar archivo» (Plan 5b §5.8): one-off results, kept only by this view model. */
     private val picked by viewModels<PickedResultViewModel> {
-        PickedResultViewModel.factory {
+        PickedResultViewModel.factory({
             PickedScans(graph.fileScanEngine, graph.quarantine, graph.providerGate) { uri ->
                 DocumentsContract.isDocumentUri(this, uri)
             }
-        }
+        }, graph::knownMatchSources)
     }
     private val switchMemory by viewModels<SwitchMemory>()
 
@@ -346,6 +348,7 @@ private fun appDetailSources(graph: AppGraph) =
         cancelAlert = graph.appAlerts::cancel,
         scan = { names, force -> graph.appScanner.scanPackages(names, force) },
         clock = System::currentTimeMillis,
+        knownMatchSources = { knownMatchSources(graph.listsStore.active()) },
     )
 
 /** The settings screen's view of the app's single list updater and store. */

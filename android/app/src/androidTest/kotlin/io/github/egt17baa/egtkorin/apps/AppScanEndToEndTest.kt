@@ -348,7 +348,7 @@ class AppScanEndToEndTest {
         requireNotificationsAllowed()
         val testApk = instrumentation.context.applicationInfo.sourceDir
         useHashList(targetSha256, sha256Of(File(testApk)))
-        val alerts = AppAlerts(context)
+        val alerts = AppAlerts(context) { emptyList() }
         val scanner = scanner(alerts)
         val written = runBlocking { alerts.batch { scanner.scanPackages(listOf(TARGET, testPackage), force = false) } }
         assertEquals("rows written", 2, written)
@@ -390,7 +390,7 @@ class AppScanEndToEndTest {
         assertTrue("no unreadable file nor invalid reply on a device: $refused", refused.isEmpty())
     }
 
-    private fun scanner(alerts: AppAlerts = AppAlerts(context)) =
+    private fun scanner(alerts: AppAlerts = AppAlerts(context) { emptyList() }) =
         AppScanner(
             apps = AndroidInstalledApps(context),
             engine = engine(),

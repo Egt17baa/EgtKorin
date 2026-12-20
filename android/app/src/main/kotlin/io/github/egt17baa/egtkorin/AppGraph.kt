@@ -134,6 +134,7 @@ import java.util.concurrent.atomic.AtomicReference
 import android.provider.Settings as AndroidSettings
 import io.github.egt17baa.egtkorin.apps.pauseAppScan as persistPauseAndCancel
 import io.github.egt17baa.egtkorin.apps.resumeAppScan as clearPauseAndStart
+import io.github.egt17baa.egtkorin.lists.knownMatchSources as hashListSources
 
 /**
  * Manual dependency injection (spec v1 §8.6, no Hilt). The app builds exactly one, in
@@ -243,7 +244,7 @@ class AppGraph(
      * The app alerts (Plan 5a task 12): told by [appScanner] after every write and before every delete, and by
      * [alertSweeper]; each background run of the scan is one [AppAlerts.batch].
      */
-    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) }
+    val appAlerts: AppAlerts by lazy { AppAlerts(appContext) { hashListSources(listsStore.active()) } }
 
     /**
      * The file alerts (Plan 5b Task 17): told by [fileQueue] after every write and move, and by [alertSweeper]; each
@@ -428,6 +429,12 @@ class AppGraph(
 
     /** `generated_at` of the verified `hashes` list installed now, read again after every lists switch (S-I2). */
     fun hashListAt(): Flow<Long?> = listsUpdater.installs.map { hashesListAt() }
+
+    /**
+     * The sources the installed hash list's signed manifest names, read again at each install (Task 23b): what a
+     * known match names. Collect it off the main thread (it reads a file).
+     */
+    fun knownMatchSources(): Flow<List<String>> = listsUpdater.installs.map { hashListSources(listsStore.active()) }
 
     private fun hashesListAt(): Long? = listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix
 
