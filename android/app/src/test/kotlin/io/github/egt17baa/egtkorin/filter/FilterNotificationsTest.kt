@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.text.Spanned
 import android.text.style.URLSpan
-import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.foregroundServiceBehavior
