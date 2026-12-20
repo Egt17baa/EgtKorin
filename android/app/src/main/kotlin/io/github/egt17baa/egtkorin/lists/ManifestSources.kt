@@ -109,8 +109,19 @@ fun listSourcesLine(
     kind: String?,
 ): String? {
     if (installed == null) return null
-    val date = Formats.date(installed.generatedAtUnix)
-    val names = kind?.let { manifestSources(installed, it) }.orEmpty()
+    return sourcesLine(res, kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
+}
+
+/**
+ * [listSourcesLine] from source [names] already read and the date of the generation they belong to ([generatedAtUnix]):
+ * the check screen names the generation the check ran with, not the one installed now (review of Task 22, M-1).
+ */
+fun sourcesLine(
+    res: Resources,
+    names: List<String>,
+    generatedAtUnix: Long,
+): String {
+    val date = Formats.date(generatedAtUnix)
     val spanish = res.getString(R.string.check_list_sources).contains(SPANISH_MARK, ignoreCase = true)
     return if (names.isEmpty()) {
         res.getString(R.string.check_list_sources_date_only, date)

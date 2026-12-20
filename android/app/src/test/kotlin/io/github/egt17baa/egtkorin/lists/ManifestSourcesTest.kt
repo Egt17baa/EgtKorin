@@ -141,6 +141,12 @@ class ManifestSourcesTest {
         assertEquals("Listas del $date", listSourcesLine(res, installed, "malware"))
         assertEquals("Listas del $date", listSourcesLine(res, installed, null))
         assertEquals(null, listSourcesLine(res, null, "phishing"))
+        // Review of Task 22, M-1: the same line from names and a date of another generation (the check's own).
+        assertEquals(
+            "Fuentes de la lista: CERT Polska y Otra Fuente · listas del $date",
+            sourcesLine(res, listOf("CERT Polska", "Otra Fuente"), GENERATED_AT),
+        )
+        assertEquals("Listas del $date", sourcesLine(res, emptyList(), GENERATED_AT))
     }
 
     /** Review M-4: the sources go only to a match of the installed generation; another or unknown: none. */

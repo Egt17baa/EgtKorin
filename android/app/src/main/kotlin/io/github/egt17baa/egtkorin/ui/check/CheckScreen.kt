@@ -63,10 +63,9 @@ import io.github.egt17baa.egtkorin.check.QrInfo
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.heading
 import io.github.egt17baa.egtkorin.check.headingOf
-import io.github.egt17baa.egtkorin.lists.joinSourceNames
+import io.github.egt17baa.egtkorin.lists.sourcesLine
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.scan.LiveQrScan
-import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.GlassCard
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.theme.GlassLevel
@@ -353,17 +352,8 @@ private fun SourcesLine(
     sources: ListSources,
     kind: String,
 ) {
-    val date = sources.dateUnix?.let(Formats::date) ?: return
-    val names = sources.names[kind].orEmpty()
-    val line =
-        if (names.isEmpty()) {
-            stringResource(R.string.check_list_sources_date_only, date)
-        } else {
-            val template = stringResource(R.string.check_list_sources)
-            val spanish = template.contains(SPANISH_MARK, ignoreCase = true)
-            stringResource(R.string.check_list_sources, joinSourceNames(names, spanish), date)
-        }
-    Body(line, GlassLevel.Subtle)
+    val generatedAt = sources.dateUnix ?: return
+    Body(sourcesLine(LocalContext.current.resources, sources.names[kind].orEmpty(), generatedAt), GlassLevel.Subtle)
 }
 
 @Composable
@@ -419,9 +409,6 @@ private fun Label(text: String) {
 
 /** The lists whose absence together is «Faltan listas» (`check_lists_missing`). */
 private val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", "psl")
-
-/** Only the Spanish form of `check_list_sources` says it (the joining word follows the resolved language). */
-private const val SPANISH_MARK = "fuentes de la lista"
 
 /**
  * The screen with its view model and the system around it: the clipboard (read only on «Pegar»), the photo picker
