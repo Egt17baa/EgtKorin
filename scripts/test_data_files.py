@@ -922,6 +922,19 @@ THREE_LETTER_TOKENS = ("dhl", "mrw", "gls")
 COMMON_WORDS = ROOT / "scripts" / "testdata" / "palabras_corrientes.txt"
 PLACES = ROOT / "scripts" / "testdata" / "lugares.txt"
 ACRONYM_WORDS = ("ing", "ups", "once", "dia")
+# Counsel's conditions for public bodies, health, rail, airports and metros (lane L §9, director §95.3), as written in
+# the register's header and in NOTICE (e6ec990).
+BRAND_CRITERION = ("entidades, públicas o privadas, a las que suelen nombrar los mensajes sobre los que avisan las "
+                   "autoridades de ciberseguridad o las propias entidades")
+BRAND_DISCLAIMER = ("Los nombres y dominios de `data/marcas.json` se usan solo para reconocer cuándo un mensaje nombra a "
+                    "una entidad con un enlace que no es suyo. Figurar en él no implica aval ni valoración de la "
+                    "entidad, ni ninguna relación entre ella y EgtKorin.")
+NOTICE_BRAND_DISCLAIMER = ("The names and domains in data/marcas.json are used only to recognise when a message names an "
+                           "entity with a link that is not its own. Being listed there implies no endorsement or "
+                           "assessment of the entity, and no relationship between it and EgtKorin.")
+BRAND_KINDS = ("empresa", "organismo")
+# Words that would give a reason for one entity (§76, counsel §9.4): never in the register.
+REASON_WORDS = ("hackead", "fuga", "filtraci", "suplantad", "brecha")
 SERVICE_LABELS = ("booking", "outlook", "mail", "drive", "pay", "login", "account", "cloud", "office", "store", "shop",
                   "maps")
 
@@ -1385,6 +1398,40 @@ class CheckerOwnData(unittest.TestCase):
         # The reader's sentence for the field, once, in the method.
         self.assertIn("otro titular con el mismo nombre", flat(CHECKER_REGISTER.read_text(encoding="utf-8")).split(
             "## Marcas")[0])
+
+    def test_every_brand_domain_has_a_checked_page_and_date(self):
+        import datetime
+        today = datetime.date.today()
+        for bid, domain, url, date, what in register_rows("Marcas"):
+            day = datetime.date.fromisoformat(date)
+            self.assertTrue(datetime.date(2026, 1, 1) <= day <= today, (domain, date))
+            host = url.strip("<>").split("/")[2]
+            # The page is served by the domain, or it is the holder's own page that names the domain.
+            self.assertTrue(host == domain or host.endswith("." + domain) or domain in what.lower(),
+                            "%s %s: %s neither served by the domain nor naming it" % (bid, domain, url))
+
+    def test_no_brand_is_a_natural_person(self):
+        rows = register_rows("Entidades")
+        kinds = {}
+        for cells in rows:
+            self.assertEqual(len(cells), 2, cells)
+            self.assertNotIn(cells[0], kinds, "listed twice")
+            self.assertIn(cells[1], BRAND_KINDS, cells)
+            kinds[cells[0]] = cells[1]
+        self.assertEqual(set(kinds), {b["id"] for b in self.brands()})
+
+    def test_brand_register_has_the_general_criterion_and_disclaimer(self):
+        text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
+        self.assertEqual(text.count(BRAND_CRITERION), 1, "the criterion, written once")
+        self.assertIn(BRAND_DISCLAIMER, text.split("## Método")[0], "the disclaimer, in the register's header")
+        lower = text.lower()
+        for word in REASON_WORDS:
+            self.assertNotIn(word, lower)
+
+    def test_notice_has_the_brand_disclaimer(self):
+        notice = flat((ROOT / "NOTICE").read_text(encoding="utf-8"))
+        self.assertEqual(notice.count(NOTICE_BRAND_DISCLAIMER), 1)
+        self.assertLess(notice.index("data/marcas.json"), notice.index(NOTICE_BRAND_DISCLAIMER))
 
     def test_register_states_the_method(self):
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))

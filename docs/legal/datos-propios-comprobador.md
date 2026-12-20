@@ -4,8 +4,8 @@
 
 - **Qué es:** el registro por entrada de los datos que el proyecto escribe para el comprobador de enlaces, mensajes y
   QR: `data/marcas.json`, `data/acortadores.txt`, `data/acortadores-exactos.txt`, `data/alojamientos.txt`,
-  `data/alojamientos-exactos.txt`, `data/no-precaucion.txt` y `data/parametros-de-rastreo.txt`. Para cada entrada, la página consultada (URL) y la
-  fecha de consulta, como pide el método del §12 de `docs/legal/fuentes-de-datos.md`.
+  `data/alojamientos-exactos.txt`, `data/no-precaucion.txt` y `data/parametros-de-rastreo.txt`. Para cada entrada,
+  la página consultada (URL) y la fecha de consulta, como pide el método del §12 de `docs/legal/fuentes-de-datos.md`.
 - **Licencia:** los siete ficheros son datos propios del proyecto bajo la licencia Apache-2.0
   (`LICENSES/Apache-2.0.txt`), no bajo la GPL. Los seis de texto llevan la cabecera
   `SPDX-License-Identifier: Apache-2.0`; `data/marcas.json`, que no admite comentarios, declara su licencia aquí y en
@@ -28,8 +28,8 @@
      cuenta o web corporativa, con la marca en el título), o redirige a esa web, o la publica el propio titular en
      una página suya que lista sus sitios. Cuando la página de inicio pide una verificación anti-bots y no hay otra
      página legible, se acepta una **verificación indirecta**: el dominio sirve en `/.well-known/security.txt` una
-     línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con la
-     pasada de cobertura (R-156).
+     línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con una
+     pasada de cobertura sobre la lista de popularidad, antes de la versión 1.
    - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
      proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
      mensual.
@@ -44,12 +44,14 @@
    en un mensaje; sin logotipos, colores ni descripciones. Las marcas se nombran solo para decir qué marca puede
    suplantarse (uso referencial, art. 37.1.c) y 37.2 de la Ley 17/2001); ninguna marca ha participado en esta lista
    ni la respalda.
-5. **Nombres (`names`, `names_cased`):** un nombre que, plegado, es una palabra corriente o un lugar
+5. **Tokens y nombres.** Un token de 3 letras (`dhl`, `mrw`, `gls`) solo casa como una parte entera y exacta del
+   nombre del servidor, nunca por parecido. Un nombre que, plegado, es una palabra corriente o un lugar
    (`scripts/testdata/palabras_corrientes.txt`, `scripts/testdata/lugares.txt`) va solo en `names_cased`, escrito
    como se escribe normalmente (`Correos`, `Santander`), y casa solo escrito así; en mayúsculas solo las siglas que
-   también son palabras (`ING`). Con su segunda palabra es libre y va en `names` («Banco Santander»). Los demás nombres
-   van en `names`, se escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre
-   plegado.
+   también son palabras (`ING`, `UPS`, `ONCE`, `DIA`). Un nombre de `names_cased` solo cuenta como remitente cuando es
+   todo el texto antes de los dos puntos o toda la primera línea («Correos:» sí; «Correos electrónicos:» no). Con su
+   segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
+   escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
 6. **Homónimos (`homonyms`):** un dominio de **otro titular con el mismo nombre** que una marca (un ayuntamiento, un
    periódico o el servicio postal de otro país). Se comprueba en la web de ese otro titular como un dominio oficial, y
    su fila dice solo qué se vio. Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
@@ -57,6 +59,14 @@
    nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
    versión siguiente.
+8. **Entidades (`data/marcas.json`):** el criterio de entrada es el de la cabecera, el mismo para todas. Solo
+   entidades (`empresa` u `organismo`, tabla «Entidades»), nunca personas físicas. Solo sus nombres y sus dominios
+   oficiales, en texto; ningún logotipo, emblema, escudo, color ni icono, ni aquí ni en la app, que nunca habla en nombre de una entidad. Cuando un titular
+   publica su propia lista de webs, sus dominios entran con esa página como fuente: para Google, los de su lista de
+   dominios de búsqueda de los países de la Unión Europea y del Espacio Económico Europeo, Suiza, el Reino Unido,
+   Andorra, Gibraltar, Marruecos y los de habla hispana (el lector admite 64 dominios por marca).
+9. **Petición de una entidad para salir de la lista:** por la vía formal del punto 7; se estudia, sin retirada
+   previa, porque esta lista no es una lista de peligro: protege a la entidad y a quien recibe sus mensajes.
 
 ## Marcas (`data/marcas.json`)
 
@@ -134,6 +144,60 @@
 | `google` | `google.com` | <https://www.google.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `google` | `google.es` | <https://google.es/> | 2026-12-20 | redirige a www.google.com |
 | `google` | `gmail.com` | <https://gmail.com/> | 2026-12-20 | redirige al inicio de sesión de Gmail en accounts.google.com |
+| `google` | `google.at` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.at» |
+| `google` | `google.be` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.be» |
+| `google` | `google.bg` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.bg» |
+| `google` | `google.hr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.hr» |
+| `google` | `google.com.cy` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.cy» |
+| `google` | `google.cz` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cz» |
+| `google` | `google.dk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.dk» |
+| `google` | `google.ee` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ee» |
+| `google` | `google.fi` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.fi» |
+| `google` | `google.fr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.fr» |
+| `google` | `google.de` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.de» |
+| `google` | `google.gr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.gr» |
+| `google` | `google.hu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.hu» |
+| `google` | `google.ie` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ie» |
+| `google` | `google.it` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.it» |
+| `google` | `google.lv` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.lv» |
+| `google` | `google.lt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.lt» |
+| `google` | `google.lu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.lu» |
+| `google` | `google.com.mt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.mt» |
+| `google` | `google.nl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.nl» |
+| `google` | `google.pl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.pl» |
+| `google` | `google.pt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.pt» |
+| `google` | `google.ro` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ro» |
+| `google` | `google.sk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.sk» |
+| `google` | `google.si` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.si» |
+| `google` | `google.se` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.se» |
+| `google` | `google.is` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.is» |
+| `google` | `google.li` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.li» |
+| `google` | `google.no` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.no» |
+| `google` | `google.ch` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ch» |
+| `google` | `google.co.uk` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.uk» |
+| `google` | `google.cat` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cat» |
+| `google` | `google.ad` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ad» |
+| `google` | `google.com.gi` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.gi» |
+| `google` | `google.co.ma` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ma» |
+| `google` | `google.com.ar` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ar» |
+| `google` | `google.com.bo` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.bo» |
+| `google` | `google.cl` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.cl» |
+| `google` | `google.com.co` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.co» |
+| `google` | `google.co.cr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.cr» |
+| `google` | `google.com.cu` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.cu» |
+| `google` | `google.com.do` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.do» |
+| `google` | `google.com.ec` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ec» |
+| `google` | `google.com.sv` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.sv» |
+| `google` | `google.com.gt` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.gt» |
+| `google` | `google.hn` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.hn» |
+| `google` | `google.com.mx` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.mx» |
+| `google` | `google.com.ni` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.ni» |
+| `google` | `google.com.pa` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.pa» |
+| `google` | `google.com.py` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.py» |
+| `google` | `google.com.pe` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.pe» |
+| `google` | `google.com.pr` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.pr» |
+| `google` | `google.com.uy` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.uy» |
+| `google` | `google.co.ve` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.ve» |
 | `netflix` | `netflix.com` | <https://www.netflix.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `spotify` | `spotify.com` | <https://spotify.com/> | 2026-12-20 | redirige a open.spotify.com, reproductor web con la marca en el título |
 | `facebook` | `facebook.com` | <https://www.facebook.com/> | 2026-12-20 | página de acceso «Facebook - log in or sign up» |
@@ -150,6 +214,200 @@
 | `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
+| `ctt-express` | `cttexpress.com` | <https://www.cttexpress.com/> | 2026-12-20 | página de inicio servida por el dominio, título «CTT Express \| Empresa de Paquetería y Mensajería» |
+| `zeleris` | `zeleris.com` | <https://www.zeleris.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Zeleris \| Empresa de Transporte y Logística Líder en España» |
+| `tipsa` | `tip-sa.com` | <https://www.tip-sa.com/> | 2026-12-20 | redirige a www.tip-sa.com/es, título «Transporte mensajería y paquetería urgente TIPSA» |
+| `paack` | `paack.co` | <https://www.paack.co/> | 2026-12-20 | página de inicio servida por el dominio, título «Business Courier & Parcel Delivery Service \| Paack» |
+| `packlink` | `packlink.es` | <https://www.packlink.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Comparador de envío de paquetes por mensajería - Packlink» |
+| `caja-rural` | `grupocajarural.es` | <https://www.grupocajarural.es/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
+| `caja-rural` | `ruralvia.com` | <https://www.ruralvia.com/> | 2026-12-20 | redirige a www.grupocajarural.es/es, título «Grupo Caja Rural \| Grupo Caja Rural» |
+| `laboral-kutxa` | `laboralkutxa.com` | <https://www.laboralkutxa.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Laboral Kutxa» |
+| `banca-march` | `bancamarch.es` | <https://www.bancamarch.es/> | 2026-12-20 | redirige a www.bancamarch.es/es/, título «El banco más solvente de la banca española - Banca March» |
+| `cetelem` | `cetelem.es` | <https://www.cetelem.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Préstamos, tarjetas y seguros con Banco Cetelem S.A.U» |
+| `cofidis` | `cofidis.es` | <https://www.cofidis.es/> | 2026-12-20 | redirige a /es/index.html, título «Créditos y Préstamos: Solicita el tuyo ahora \| Cofidis» |
+| `myinvestor` | `myinvestor.es` | <https://myinvestor.es/> | 2026-12-20 | página de inicio servida por el dominio, título «El neobanco experto en inversión», palabras clave «myinvestor, neobanco, …» |
+| `pibank` | `pibank.es` | <https://www.pibank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Pibank España, tu banco online sin comisiones \| Pibank te conviene» |
+| `mediolanum` | `bancomediolanum.es` | <https://www.bancomediolanum.es/> | 2026-12-20 | redirige a /es/, título «Home - Banco Mediolanum» |
+| `deutsche-bank` | `deutsche-bank.es` | <https://www.deutsche-bank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Servicios financieros para particulares y empresas – Deutsche Bank» |
+| `self-bank` | `selfbank.es` | <https://www.selfbank.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Self Bank \| Ahorro, inversión y asesoramiento» |
+| `agencia-tributaria` | `agenciatributaria.gob.es` | <https://www.agenciatributaria.gob.es/> | 2026-12-20 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
+| `agencia-tributaria` | `agenciatributaria.es` | <https://www.agenciatributaria.es/> | 2026-12-20 | redirige a sede.agenciatributaria.gob.es, título «Agencia Tributaria: Inicio» |
+| `seguridad-social` | `seg-social.gob.es` | <https://sede.seg-social.gob.es/> | 2026-12-20 | redirige a /wps/portal/sede/sede/Inicio, servido por sede.seg-social.gob.es, con «Sede electrónica de la Seguridad Social» en la página |
+| `seguridad-social` | `seg-social.es` | <https://sede.seg-social.gob.es/wps/portal/sede/sede/Inicio> | 2026-12-20 | la sede electrónica del titular (sede.seg-social.gob.es) enlaza a «https://www.seg-social.es/» como su portal; el inicio de www.seg-social.es pide una verificación anti-bots desde aquí |
+| `dgt` | `dgt.es` | <https://www.dgt.es/> | 2026-12-20 | redirige a www.dgt.es/inicio/, título «DGT - Inicio» |
+| `dgt` | `dgt.gob.es` | <https://sede.dgt.gob.es/> | 2026-12-20 | servido por sede.dgt.gob.es, título «Sede Electrónica DGT - Sede Electrónica de la DGT.» |
+| `sepe` | `sepe.es` | <https://www.sepe.es/> | 2026-12-20 | redirige a /HomeSepe, título «Servicio Publico de Empleo Estatal SEPE» |
+| `sepe` | `sepe.gob.es` | <https://sede.sepe.gob.es/> | 2026-12-20 | servido por sede.sepe.gob.es, con «Sede Electrónica del SEPE - Servicio Público de Empleo Estatal» en la página |
+| `incibe` | `incibe.es` | <https://www.incibe.es/ciudadania> | 2026-12-20 | página servida por el dominio, título «Ciudadanía \| INCIBE» |
+| `policia-nacional` | `policia.es` | <https://www.policia.es/> | 2026-12-20 | redirige a /_es/index.php, título «Portal web de la Policía Nacional - España» |
+| `guardia-civil` | `guardiacivil.es` | <https://www.guardiacivil.es/> | 2026-12-20 | redirige a web.guardiacivil.es/es, con el encabezado «Portal Web de la Guardia Civil» |
+| `mossos` | `mossos.gencat.cat` | <https://mossos.gencat.cat/> | 2026-12-20 | redirige a /ca/inici, título «Inici. Mossos d'Esquadra» |
+| `endesa` | `endesa.com` | <https://www.endesa.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Endesa: Tu compañía de luz, gas, movilidad eléctrica y solar» |
+| `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-20 | redirige a www.naturgy.es/hogar, título «Tu compañía de Luz, Gas Natural y Energía Solar \| Naturgy» |
+| `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
+| `repsol` | `repsol.es` | <https://www.repsol.es/> | 2026-12-20 | redirige a www.repsol.es/particulares/, título «Repsol: soluciones de energía, luz, gas, movilidad y solar» |
+| `repsol` | `repsol.com` | <https://www.repsol.com/> | 2026-12-20 | redirige a /es/index.cshtml, título «Repsol, con toda la energía» |
+| `totalenergies` | `totalenergies.es` | <https://www.totalenergies.es/> | 2026-12-20 | redirige a /es/hogares, título «TotalEnergies - Tu Compañía Multienergías» |
+| `holaluz` | `holaluz.com` | <https://www.holaluz.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Somos tu compañía de luz, gas y placas solares - Holaluz» |
+| `octopus-energy` | `octopusenergy.es` | <https://octopusenergy.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Octopus Energy: La compañía de luz con la mejor energía \| Octopus Energy» |
+| `energia-xxi` | `energiaxxi.com` | <https://www.energiaxxi.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Energía XXI» |
+| `movistar` | `movistar.es` | <https://www.movistar.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Movistar: Fibra, Móvil, TV y \| Ofertas» |
+| `movistar` | `telefonica.es` | <https://www.telefonica.es/> | 2026-12-20 | redirige a /es/, título «Telefónica: compañía líder en telecomunicaciones» |
+| `movistar` | `telefonica.com` | <https://www.telefonica.com/> | 2026-12-20 | redirige a /es/, título «Telefónica: compañía líder en telecomunicaciones» |
+| `vodafone` | `vodafone.es` | <https://www.vodafone.es/> | 2026-12-20 | redirige a /c/particulares/es/, título «Vodafone España \| Fibra, 5G, telefonía móvil y TV» |
+| `orange` | `orange.es` | <https://www.orange.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Orange: Internet, Móvil y TV con Fútbol y Contenidos Exclusivos» |
+| `yoigo` | `yoigo.com` | <https://www.yoigo.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Yoigo® Operador de telefonía móvil y fibra óptica» |
+| `masmovil` | `masmovil.es` | <https://www.masmovil.es/> | 2026-12-20 | página de inicio servida por el dominio, título «MASMOVIL: Telefonía móvil e Internet \| WEB OFICIAL®️» |
+| `digi` | `digimobil.es` | <https://www.digimobil.es/> | 2026-12-20 | página de inicio servida por el dominio, título «DIGI \| Compañía de telefonía móvil, internet y TV \| WEB OFICIAL®» |
+| `pepephone` | `pepephone.com` | <https://www.pepephone.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Pepephone: compañía de telefonía con principios en fibra, móvil y TV» |
+| `jazztel` | `jazztel.com` | <https://www.jazztel.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Jazztel: Ofertas de Fibra Óptica, Móvil y TV \| WEB OFICIAL®» |
+| `lowi` | `lowi.es` | <https://www.lowi.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Lowi \| Compañía de Fibra, Móvil y TV \| WEB OFICIAL®» |
+| `simyo` | `simyo.es` | <https://www.simyo.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Fibra y móvil \| Más opciones, menos líos \| simyo» |
+| `euskaltel` | `euskaltel.com` | <https://www.euskaltel.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Euskaltel: Fibra, Móvil, TV y mucho más \| WEB OFICIAL®️» |
+| `renfe` | `renfe.com` | <https://www.renfe.com/es/es> | 2026-12-20 | página servida por el dominio, título «Renfe \| Billetes de tren Ave, Avlo al mejor precio sin comisiones», «© Renfe - Todos los derechos reservados» |
+| `adif` | `adif.es` | <https://www.adif.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Administrador de Infraestructuras Ferroviarias - Adif» |
+| `ouigo` | `ouigo.com` | <https://www.ouigo.com/es> | 2026-12-20 | redirige a /es/, título «Billetes de tren baratos y alta velocidad \| Ouigo» |
+| `euskotren` | `euskotren.eus` | <https://www.euskotren.eus/> | 2026-12-20 | redirige a euskotren.euskadi.eus/hasiera/, título «Hasiera \| Euskotren» |
+| `euskotren` | `euskotren.euskadi.eus` | <https://euskotren.euskadi.eus/> | 2026-12-20 | redirige a /hasiera/, título «Hasiera \| Euskotren» |
+| `aena` | `aena.es` | <https://www.aena.es/> | 2026-12-20 | redirige a /es/pasajeros/pasajeros.html, título «Información para nuestros pasajeros \| Aena» |
+| `metro-de-madrid` | `metromadrid.es` | <https://www.metromadrid.es/> | 2026-12-20 | redirige a /es, título «Página principal \| Metro de Madrid» |
+| `tmb` | `tmb.cat` | <https://www.tmb.cat/> | 2026-12-20 | página de inicio servida por el dominio, título «TMB – metro bus Barcelona \| Transports Metropolitans de Barcelona» |
+| `metro-bilbao` | `metrobilbao.eus` | <https://www.metrobilbao.eus/> | 2026-12-20 | redirige a /es, título «Metro Bilbao» |
+| `metrovalencia` | `metrovalencia.es` | <https://www.metrovalencia.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Home - Metrovalencia» |
+| `metrovalencia` | `fgv.es` | <https://www.fgv.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Home - FGV» |
+| `metro-de-sevilla` | `metro-sevilla.es` | <https://www.metro-sevilla.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Metro de Sevilla» |
+| `metro-de-malaga` | `metromalaga.es` | <https://www.metromalaga.es/> | 2026-12-20 | redirige a metromalaga.es, título «Metro de Málaga - Metro de Málaga» |
+| `sermas` | `comunidad.madrid` | <https://www.comunidad.madrid/salud> | 2026-12-20 | página «Salud \| Comunidad de Madrid» servida por el dominio, con los servicios «ofrecidos por el Servicio Madrileño de Salud» |
+| `sas` | `sspa.juntadeandalucia.es` | <https://www.sspa.juntadeandalucia.es/servicioandaluzdesalud/> | 2026-12-20 | página servida por el dominio, título «Página inicial \| Servicio Andaluz de Salud - Junta de Andalucia» |
+| `catsalut` | `catsalut.gencat.cat` | <https://catsalut.gencat.cat/> | 2026-12-20 | redirige a /ca/inici/, título «Inici. CatSalut. Servei Català de la Salut» |
+| `gva-sanitat` | `san.gva.es` | <https://www.san.gva.es/> | 2026-12-20 | redirige a www.san.gva.es/va/web/sanidad, título «Inici - Sanitat - Conselleria de Sanitat» |
+| `sergas` | `sergas.es` | <https://www.sergas.es/> | 2026-12-20 | redirige a www.sergas.gal, título «Inicio - Consellería de Sanidade - Servizo Galego de Saúde» |
+| `sergas` | `sergas.gal` | <https://www.sergas.gal/> | 2026-12-20 | página de inicio servida por el dominio, título «Inicio - Consellería de Sanidade - Servizo Galego de Saúde» |
+| `osakidetza` | `osakidetza.euskadi.eus` | <https://www.osakidetza.euskadi.eus/> | 2026-12-20 | redirige a /ataria/, título «Osakidetza - Hasiera» |
+| `sacyl` | `saludcastillayleon.es` | <https://www.saludcastillayleon.es/> | 2026-12-20 | redirige a /es, descripción «Página principal - Portal de Salud de la Junta de Castilla y León», palabras clave «…, Sacyl» |
+| `sescam` | `sanidad.castillalamancha.es` | <https://sescam.jccm.es/> | 2026-12-20 | redirige a sanidad.castillalamancha.es, título «Servicio de Salud de Castilla-La Mancha» |
+| `sescam` | `sescam.jccm.es` | <https://sescam.jccm.es/> | 2026-12-20 | redirige a sanidad.castillalamancha.es, título «Servicio de Salud de Castilla-La Mancha» |
+| `murciasalud` | `murciasalud.es` | <https://www.murciasalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Home - murciasalud», con «Servicio Murciano de Salud» en la cabecera |
+| `ib-salut` | `ibsalut.es` | <https://www.ibsalut.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Inici - IB-SALUT \| Servei de Salut de les Illes Balears» |
+| `scsalud` | `scsalud.es` | <https://www.scsalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Salud Cantabria», logotipo con el texto «Servicio Cántabro de Salud» |
+| `rioja-salud` | `riojasalud.es` | <https://www.riojasalud.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Portada riojasalud.es - Rioja Salud» |
+| `salud-aragon` | `saludinforma.es` | <https://www.saludinforma.es/> | 2026-12-20 | redirige a /portalsi/web/salud/inicio, título «SaludInforma - Inicio», pie «© Gobierno de Aragón. Departamento de Sanidad. 2026» |
+
+## Entidades (`kind` de cada marca de `data/marcas.json`)
+
+Cada marca es una entidad: `empresa` (una sociedad, pública o privada) u `organismo` (una administración pública
+o un organismo suyo). Nunca una persona física.
+
+| Marca (`id`) | Tipo |
+|---|---|
+| `correos` | empresa |
+| `correos-express` | empresa |
+| `seur` | empresa |
+| `mrw` | empresa |
+| `dhl` | empresa |
+| `gls` | empresa |
+| `fedex` | empresa |
+| `amazon` | empresa |
+| `shein` | empresa |
+| `temu` | empresa |
+| `ebay` | empresa |
+| `wallapop` | empresa |
+| `vinted` | empresa |
+| `bbva` | empresa |
+| `santander` | empresa |
+| `caixabank` | empresa |
+| `sabadell` | empresa |
+| `unicaja` | empresa |
+| `kutxabank` | empresa |
+| `abanca` | empresa |
+| `ibercaja` | empresa |
+| `openbank` | empresa |
+| `ing` | empresa |
+| `cajamar` | empresa |
+| `bizum` | empresa |
+| `paypal` | empresa |
+| `revolut` | empresa |
+| `apple` | empresa |
+| `microsoft` | empresa |
+| `google` | empresa |
+| `netflix` | empresa |
+| `spotify` | empresa |
+| `facebook` | empresa |
+| `instagram` | empresa |
+| `whatsapp` | empresa |
+| `tiktok` | empresa |
+| `x` | empresa |
+| `linkedin` | empresa |
+| `telegram` | empresa |
+| `booking` | empresa |
+| `airbnb` | empresa |
+| `dropbox` | empresa |
+| `docusign` | empresa |
+| `ctt-express` | empresa |
+| `zeleris` | empresa |
+| `tipsa` | empresa |
+| `paack` | empresa |
+| `packlink` | empresa |
+| `caja-rural` | empresa |
+| `laboral-kutxa` | empresa |
+| `banca-march` | empresa |
+| `cetelem` | empresa |
+| `cofidis` | empresa |
+| `myinvestor` | empresa |
+| `pibank` | empresa |
+| `mediolanum` | empresa |
+| `deutsche-bank` | empresa |
+| `self-bank` | empresa |
+| `agencia-tributaria` | organismo |
+| `seguridad-social` | organismo |
+| `dgt` | organismo |
+| `sepe` | organismo |
+| `incibe` | organismo |
+| `policia-nacional` | organismo |
+| `guardia-civil` | organismo |
+| `mossos` | organismo |
+| `endesa` | empresa |
+| `naturgy` | empresa |
+| `repsol` | empresa |
+| `totalenergies` | empresa |
+| `holaluz` | empresa |
+| `octopus-energy` | empresa |
+| `energia-xxi` | empresa |
+| `movistar` | empresa |
+| `vodafone` | empresa |
+| `orange` | empresa |
+| `yoigo` | empresa |
+| `masmovil` | empresa |
+| `digi` | empresa |
+| `pepephone` | empresa |
+| `jazztel` | empresa |
+| `lowi` | empresa |
+| `simyo` | empresa |
+| `euskaltel` | empresa |
+| `renfe` | empresa |
+| `adif` | organismo |
+| `ouigo` | empresa |
+| `euskotren` | empresa |
+| `aena` | empresa |
+| `metro-de-madrid` | empresa |
+| `tmb` | empresa |
+| `metro-bilbao` | empresa |
+| `metrovalencia` | empresa |
+| `metro-de-sevilla` | empresa |
+| `metro-de-malaga` | empresa |
+| `sermas` | organismo |
+| `sas` | organismo |
+| `catsalut` | organismo |
+| `gva-sanitat` | organismo |
+| `sergas` | organismo |
+| `osakidetza` | organismo |
+| `sacyl` | organismo |
+| `sescam` | organismo |
+| `murciasalud` | organismo |
+| `ib-salut` | organismo |
+| `scsalud` | organismo |
+| `rioja-salud` | organismo |
+| `salud-aragon` | organismo |
 
 ## Homónimos (`homonyms` de `data/marcas.json`)
 
