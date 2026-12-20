@@ -314,7 +314,7 @@ class FilterNotifications internal constructor(
         val admission = ledger.admit(id, liveDangers())
         admission.cancel.forEach { manager?.cancel(it) }
         val builder =
-            alertBuilder(text)
+            alertBuilder(withReportWhere(text))
                 .setContentTitle(ctx.getString(title))
                 .setGroup(GROUP_DANGER)
         // Only a few alerts sound in a burst; the rest join the group silently. The app alerts keep their own sound.
@@ -339,7 +339,7 @@ class FilterNotifications internal constructor(
         val blocked = domain?.let { ctx.getString(R.string.danger_text, DisplayText.domain(it)) }
         val text = blocked?.let { lines(it, reason) } ?: reason
         val builder =
-            alertBuilder(text)
+            alertBuilder(withReportWhere(text))
                 .setContentTitle(ctx.getString(R.string.app_name))
                 .setGroup(GROUP_DANGER)
                 .setOnlyAlertOnce(true)
@@ -397,6 +397,12 @@ class FilterNotifications internal constructor(
             .setOnlyAlertOnce(true)
             .build()
     }
+
+    /**
+     * A block notice's text followed by where to report a mistake (Plan 5c Task FP-5a; counsel's round 3, §5.1: after
+     * the line that names the list). Plain text, never a link: the app sends nothing and opens nothing.
+     */
+    private fun withReportWhere(text: String): String = text + " " + ctx.getString(R.string.fp_report_where)
 
     fun cancel(id: Int) {
         manager?.cancel(id)

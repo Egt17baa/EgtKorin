@@ -1710,5 +1710,141 @@ class FalsePositiveControlData(unittest.TestCase):
         self.assertNotIn("data/revisadas/", notice)
 
 
+# --- Plan 5c Task FP-5a: the false-positive report form and the formal route ---------------------------------------
+
+ISSUE_TEMPLATES = ROOT / ".github" / "ISSUE_TEMPLATE"
+FP_FORM = ISSUE_TEMPLATES / "falso-positivo.yml"
+ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+# The published files of the channel that write the formal route (FP-5a Interfaces): each one writes it as
+# FORMAL_ROUTE and no other address. Other legal documents may quote third parties' addresses (a security.txt line).
+FORMAL_ROUTE_FILES = ("docs/legal/textos-avisos.md", "docs/legal/fuentes-de-datos.md", "docs/legal/falsos-positivos.md")
+
+
+def formal_route():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import fp_triage  # noqa: E402
+    return fp_triage.FORMAL_ROUTE
+
+
+def paragraphs(text):
+    """The paragraphs of a text, each with its whitespace collapsed to single spaces."""
+    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text) if p.strip()]
+
+
+def round3_header(language):
+    """Counsel's round 3, §4.2: the form's header in `language` («español» or «inglés»), as paragraphs."""
+    text = ROUND3.read_text(encoding="utf-8")
+    section = text[text.index("### 4.2 "):text.index("### 4.3 ")]
+    start = section.index("**Cabecera (%s):**" % language)
+    quoted = []
+    for line in section[start:].splitlines()[1:]:
+        if line.startswith(">"):
+            quoted.append(line[1:].strip())
+        elif quoted and line.strip():
+            break
+    return paragraphs("\n".join(quoted))
+
+
+def form_items(text):
+    """The `body:` items of an issue form, read as text (no YAML parser): [(type, {key: value}, [block lines])].
+    Keys are the scalar `key: value` lines of the item; block lines are those of its `value: |` scalar."""
+    items = []
+    lines = text.splitlines()
+    i = lines.index("body:") + 1
+    while i < len(lines):
+        m = re.match(r"^  - type: (\S+)$", lines[i])
+        if not m:
+            i += 1
+            continue
+        kind, keys, block, options = m.group(1), {}, [], []
+        i += 1
+        while i < len(lines) and not lines[i].startswith("  - "):
+            line = lines[i]
+            if line.strip() == "value: |":
+                indent = len(line) - len(line.lstrip()) + 2
+                i += 1
+                while i < len(lines) and (not lines[i].strip() or lines[i].startswith(" " * indent)):
+                    block.append(lines[i][indent:])
+                    i += 1
+                continue
+            o = re.match(r"^ {8}- (?:label: )?(.+)$", line)
+            if o:
+                options.append(o.group(1).strip().strip('"'))
+            else:
+                k = re.match(r"^\s+([a-z_]+): (.+)$", line)
+                if k:
+                    keys[k.group(1)] = k.group(2).strip().strip('"')
+            i += 1
+        keys["options"] = options
+        items.append((kind, keys, "\n".join(block)))
+    return items
+
+
+class FalsePositiveForm(unittest.TestCase):
+    """Counsel's round 3, §4.2 and C1, C3, C7 (Plan 5c Task FP-5a)."""
+
+    def test_issue_form_has_no_free_text_field_but_domain(self):
+        items = form_items(FP_FORM.read_text(encoding="utf-8"))
+        fields = [(kind, keys.get("id")) for kind, keys, _ in items if kind != "markdown"]
+        self.assertEqual(fields, [("input", "dominio"), ("dropdown", "donde"), ("dropdown", "peticion"),
+                                  ("checkboxes", "entiendo")])
+        self.assertNotIn("textarea", FP_FORM.read_text(encoding="utf-8"))
+        for kind, keys, _ in items:
+            if kind != "markdown":
+                self.assertEqual(keys.get("required"), "true", keys)
+
+    def test_issue_form_fields_are_counsels_round3_text(self):
+        text = FP_FORM.read_text(encoding="utf-8")
+        self.assertIn('name: "Falso positivo: web bloqueada o marcada por error"', text)
+        self.assertIn('description: "False positive: website blocked or flagged by mistake"', text)
+        fields = {keys.get("id"): keys for kind, keys, _ in form_items(text) if kind != "markdown"}
+        self.assertEqual(fields["dominio"]["label"], "Dominio / Domain")
+        self.assertEqual(fields["dominio"]["description"],
+                         "Solo el nombre, por ejemplo `ejemplo.com`, sin `https://` ni ruta. / Only the name, for "
+                         "example `example.com`, without `https://` or a path.")
+        self.assertEqual(fields["donde"]["label"], "¿Dónde lo ves? / Where do you see it?")
+        self.assertEqual(fields["donde"]["options"], ["Bloqueado por el filtro / Blocked by the filter",
+                                                      "Aviso del comprobador de enlaces / Link checker warning",
+                                                      "Otro / Other"])
+        self.assertEqual(fields["peticion"]["label"], "¿Qué pides? / What are you asking for?")
+        self.assertEqual(fields["peticion"]["options"], ["Que se quite de las listas / Remove it from the lists",
+                                                         "Que se añada a las listas / Add it to the lists"])
+        self.assertEqual(fields["entiendo"]["options"],
+                         ["Entiendo que este aviso es público, que la respuesta es automática y que un aviso no "
+                          "retira por sí solo ningún dominio / I understand that this report is public, that the "
+                          "reply is automatic and that a report alone never removes a domain"])
+
+    def test_blank_issues_are_disabled(self):
+        lines = (ISSUE_TEMPLATES / "config.yml").read_text(encoding="utf-8").splitlines()
+        self.assertIn("blank_issues_enabled: false", lines)
+
+    def test_issue_form_header_is_counsels_round3_text(self):
+        route = formal_route()
+        headers = [block for kind, _, block in form_items(FP_FORM.read_text(encoding="utf-8")) if kind == "markdown"]
+        self.assertEqual(len(headers), 2)
+        for language, block in zip(("español", "inglés"), headers):
+            want = [p.replace("`<via-formal>`", route) for p in round3_header(language)]
+            self.assertTrue(any(route in p for p in want), language)
+            self.assertEqual(paragraphs(block), want, language)
+
+    def test_formal_route_placeholder_is_not_published(self):
+        route = formal_route()
+        self.assertEqual(route, "seguridad.egt17baa@gmail.com")
+        published = [p for p in (ROOT / ".github").rglob("*") if p.is_file()]
+        published += [p for p in (ROOT / "docs" / "legal").rglob("*")
+                      if p.is_file() and "dictamenes" not in p.relative_to(ROOT / "docs" / "legal").parts]
+        published += [p for p in (ROOT / "android" / "app" / "src" / "main" / "res").glob("values*/*") if p.is_file()]
+        self.assertIn(FP_FORM, published)
+        for path in published:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            self.assertNotIn("<via-formal>", text, path)
+            self.assertNotIn("&lt;via-formal&gt;", text, path)
+            rel = path.relative_to(ROOT).as_posix()
+            if rel.startswith(".github/") or "/res/" in rel or rel in FORMAL_ROUTE_FILES:
+                self.assertEqual(set(EMAIL.findall(text)) - {route}, set(), path)
+        self.assertIn(route, FP_FORM.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,9 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.text.Spanned
+import android.text.style.URLSpan
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.foregroundServiceBehavior
@@ -176,8 +179,9 @@ class FilterNotificationsTest {
         assertTrue(text, text.lines().first().contains("x Falso positivo"))
         assertTrue(text, text.contains("x Falso positivo"))
         assertFalse(text, text.contains("y".repeat(40)))
-        // Bounded: the cleaned label and domain, and the fixed sentence that it cannot be allowed from here.
-        assertTrue(text, text.length < 500)
+        // Bounded: the cleaned label and domain, the fixed sentence that it cannot be allowed from here and, after it,
+        // the fixed sentence on where to report a mistake (Plan 5c Task FP-5a).
+        assertTrue(text, text.length < 500 + 1 + context.getString(R.string.fp_report_where).length)
     }
 
     /**
@@ -397,6 +401,44 @@ class FilterNotificationsTest {
         assertTrue(alert.text(), alert.text().contains("evil.example"))
         assertTrue(alert.actions == null || alert.actions.isEmpty())
         assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+    }
+
+    /**
+     * Plan 5c Task FP-5a (counsel's round 3, §5.1): the block notice says where to report a mistake, after the line
+     * that names the list. Text only: the app sends nothing.
+     */
+    @Test
+    fun `block notice shows report address`() {
+        for (category in listOf(FilterCategory.PHISHING, FilterCategory.MALWARE)) {
+            manager.cancelAll()
+            notifications.danger("evil.example", category, null)
+
+            val text = dangerChildren().single().text()
+            val where = context.getString(R.string.fp_report_where)
+            assertTrue(text, text.contains(where))
+            assertTrue(text, where.contains("github.com/Egt17baa/EgtKorin/issues"))
+            assertTrue(text, text.indexOf("evil.example") < text.indexOf(where))
+        }
+        notifications.notAllowable(0x1234, "evil.example")
+        val old = shadowOf(manager).getNotification(0x1234).text()
+        assertTrue(old, old.contains(context.getString(R.string.fp_report_where)))
+    }
+
+    /** The address is plain text: no link in the notice, and tapping it opens the app, never the blocked name. */
+    @Test
+    fun `report address is not a link to the blocked name`() {
+        notifications.danger("evil.example", FilterCategory.PHISHING, null)
+
+        val alert = dangerChildren().single()
+        for (key in listOf(Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT)) {
+            val text = alert.extras.getCharSequence(key)
+            assertNotNull(key, text)
+            if (text is Spanned) assertEquals(0, text.getSpans(0, text.length, URLSpan::class.java).size)
+        }
+        assertTrue(alert.actions == null || alert.actions.isEmpty())
+        val tap = shadowOf(alert.contentIntent).savedIntent
+        assertFalse(tap.action == Intent.ACTION_VIEW)
+        assertNull(tap.data)
     }
 
     private companion object {
