@@ -3664,3 +3664,27 @@ fn real_brands_and_restricted_files_protect_in_danger_kinds() {
     assert!(f.domain_set("ads").matches(&format!("ads.{official}")));
     assert!(!f.domain_set("ads").matches(&official));
 }
+
+#[test]
+fn own_list_of_a_danger_kind_is_refused() {
+    // Decisions-7 §104.8: the own lists skip the false-positive control, so a danger kind never has one.
+    for kind in ["phishing", "malware"] {
+        let mut f = BuildFixture::new(&format!("fp-own-{kind}"));
+        f.source("a", "ads", "domains", "ads.example\n");
+        assert_ok(&f.run(&[]));
+        f.own(kind, "evil.example\n");
+        let res = f.run(&[]);
+        assert_eq!(res.status.code(), Some(1), "{kind}: {res:?}");
+        assert!(
+            String::from_utf8_lossy(&res.stderr).contains(&format!("danger kind {kind}")),
+            "{res:?}"
+        );
+        assert_eq!(std::fs::read_dir(f.out()).unwrap().count(), 0, "{kind}");
+        // Nor by kind through --own <kind>=<file>, which takes only the caution kinds.
+        let mut g = BuildFixture::new(&format!("fp-own-file-{kind}"));
+        g.source("a", "ads", "domains", "ads.example\n");
+        let own = g.file("propia.txt", "evil.example\n");
+        let res = g.run(&["--own", &format!("{kind}={own}")]);
+        assert_eq!(res.status.code(), Some(1), "{kind}: {res:?}");
+    }
+}

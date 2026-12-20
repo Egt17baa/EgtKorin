@@ -1186,6 +1186,18 @@ fn collect_inputs(
     {
         let file = format!("{}.txt", kind_name(kind));
         let path = own.join(&file);
+        // Decisions-7 §104.8: the own lists are outside the false-positive control, so there is no own list of
+        // a danger kind; the day one appears it must not skip rules 3, 4 and 7.
+        if is_danger(kind) {
+            if path.exists() {
+                return Err(input(format!(
+                    "--own {}: an own list of the danger kind {} is refused: it would skip the false-positive control",
+                    path.display(),
+                    kind_name(kind)
+                )));
+            }
+            continue;
+        }
         if !path.is_file() {
             continue;
         }

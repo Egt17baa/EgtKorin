@@ -1134,8 +1134,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `max_bytes` es un error. Una fuente descargada que no aporta ninguna entrada válida (antes de
   never-block; p. ej. una página de error HTML servida con 200) hace fallar la compilación con 2: no
   se publica una lista que ha perdido una fuente en silencio. Las listas propias están exentas. Los bytes que no son UTF-8 se sustituyen y la línea afectada cuenta como
-  `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads`,
-  `trackers`, `phishing` y `malware`) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
+  `skipped`. Las listas propias son `<own>/<kind>.txt` en formato `domains` (solo para `ads` y
+  `trackers`; un `<own>/phishing.txt` o `<own>/malware.txt` es error 1, porque las listas propias no pasan por el
+  control de falsos positivos: director §104.8) y se añaden con `name: "EgtKorin"`, `license: "Apache-2.0"` y
   `url: https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/<kind>.txt`.
 - **Exclusión por fuente (`exclude`).** Cada fuente nombrada en algún `exclude` se lee de
   `<downloads>/<id>` y se analiza para restar: en formato `adblock` se ignoran las opciones `$…`
