@@ -25,7 +25,8 @@ todas las versiones:**
 
 - **No copiar a nadie**: ni código, ni reglas, ni listas, ni diseño de otros
   productos (AdGuard, NetGuard, Blokada, etc.). Todo es propio o procede de
-  fuentes con licencia permitida (§5) y aprobadas por el abogado digital.
+  fuentes con licencia permitida (§5) y aprobadas por el abogado digital
+  (listas de datos de AdGuard: ver la modificación del titular de 2026-12-11 en §3.1).
 - **Gratis**: sin precio, sin suscripciones, sin compras dentro de la app y
   sin funciones de pago.
 - **Código abierto**: todo el código y los datos propios bajo Apache-2.0.
@@ -69,6 +70,14 @@ Cada versión tendrá su propio diseño, revisión legal (abogado digital) y de
 seguridad. Nada se copia de AdGuard ni de otros productos: código y reglas
 propios, con las licencias de §5.
 
+> **Modificación del titular (2026-12-11):** para **listas de datos** se admiten las de AdGuard cuya
+> licencia sea compatible con la licencia del proyecto (GPL-3.0-only) y que superen el dictamen del
+> abogado digital; hoy, solo las secciones de servidores de anuncios y de rastreo de
+> `AdguardTeam/AdguardFilters` enumeradas en `docs/legal/dictamenes/2026-12-11-ampliacion-de-fuentes.md`
+> §3.20. Sigue prohibido copiar código, motor de reglas, sintaxis propia o diseño de AdGuard. Palabras
+> del titular: «AdGuard pero si es compatible con nuestra licencia y está disponible algo de AdGuard si
+> podríamos poner algo que este compatible».
+
 | Versión | Alcance |
 |---|---|
 | v1 | Lo de este documento: filtro DNS (anuncios, rastreadores, phishing, malware), antivirus de apps y antimalware de archivos. |
@@ -81,6 +90,13 @@ propios, con las licencias de §5.
 - **Incluir cualquier componente GPL/LGPL/AGPL/MPL/CC-BY-SA/no comercial**,
   ya sea código o datos. Esto incluye código copiado de NetGuard, DNS66,
   personalDNSfilter, ClamAV, EasyList, AdGuard, Hagezi y Disconnect.
+  Modificación del titular (2026-12-11): la exclusión de AdGuard y la de
+  componentes GPL/CC-BY-SA/MPL no rigen para las **listas de datos** admitidas
+  por la decisión 6 del dictamen `2026-12-11-cambio-a-gpl-3.0-only.md` y por el
+  dictamen `2026-12-11-ampliacion-de-fuentes.md`; sigue rigiendo para el código.
+  *[El mismo día el titular levantó también, por escrito, la exclusión nominativa de EasyList para las listas de
+  datos EasyList y EasyPrivacy, solo reglas `||dominio^` por la rama GPL-3.0-or-later (decisión al pie de ese
+  dictamen; `docs/legal/fuentes-de-datos.md` §1.1).]*
   > **Nota 2026-12-11 (decisión del titular):** este anti-objetivo se refiere a **componentes de terceros** y sigue
   > vigente aunque el código propio sea GPL-3.0-only: el proyecto no admite dependencias con copyleft sin decisión
   > nominativa (dictamen `docs/legal/dictamenes/2026-12-11-cambio-a-gpl-3.0-only.md`, §4.3). Para los datos, manda la ampliación del §5.
@@ -371,7 +387,15 @@ Estado tras el dictamen del abogado digital (`docs/legal/fuentes-de-datos.md`,
 | Hashes de malware (apps y archivos) | ESET malware-ioc (ficheros `samples.sha256` del zip del repositorio) | BSD-2-Clause (excepción nominativa del §5) | Aprobada (2026-12-04) |
 | Firmas de rastreadores en apps | Propia del proyecto | Apache-2.0 | Crear |
 | Reglas de archivos | Propias del proyecto | Apache-2.0 | Crear |
-| Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), EasyList, AdGuard, Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
+| Excluidas | StevenBlack unificada (incluye fuentes CC-BY y CC BY-NC-SA), Hagezi, Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish | CC-BY / NC / GPL / CC-BY-SA / restrictivas | No usar |
+| Admitidas por decisión del titular (2026-12-11) | Secciones de servidores de AdguardFilters (§3.20 del dictamen de ampliación) | GPL-3.0 | Solo reglas de dominio; salida GPL-3.0-only con fuente adjunta |
+| Admitidas por decisión del titular (2026-12-11) | EasyList y EasyPrivacy (§3.3 y §3.8 del dictamen de ampliación; exclusión nominativa levantada) | GPL-3.0-or-later (rama GPL de su doble licencia) | Solo reglas `\|\|dominio^`; salida GPL-3.0-only con fuente adjunta |
+
+*[Estado del 2026-12-20 (`docs/legal/fuentes-de-datos.md` §10): la lista de malware de ShadowWhisperer se retiró el
+2026-12-20 y está fuera de la V1, como las cuatro listas de phishing y de minería añadidas el 2026-12-06 (durablenapkin,
+infinitytec, ShadowWhisperer Scam y NoCoin); los dominios de Echap quedan fuera de toda lista; CERT Polska se
+mantiene. Las fuentes nuevas del Plan 5c y sus condiciones, en el §11 de ese documento. El texto anterior de esta
+tabla se conserva como historia.]*
 
 **Canal de distribución (aprobado por el usuario):**
 
@@ -555,6 +579,14 @@ Presente en todo el proyecto. Entregables de la v1:
   `combined_disguised_trackers_justdomains.txt` (rastreadores camuflados por CNAME,
   `kind` `trackers`). No se copia ningún otro código, regla ni lista de AdGuard.
   Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`.
+- Modificación del titular (2026-12-11) del principio «nada se copia de AdGuard»
+  (§1, §3.1, §4, §8.4), solo para **listas de datos**: se admiten las secciones de
+  servidores de anuncios y de rastreo de `AdguardTeam/AdguardFilters` enumeradas en
+  el §3.20 del dictamen `docs/legal/dictamenes/2026-12-11-ampliacion-de-fuentes.md`,
+  bajo GPL-3.0 y con sus condiciones; sigue prohibido copiar código, motor de reglas,
+  sintaxis propia o diseño de AdGuard. El mismo día, el titular levantó la exclusión
+  nominativa de EasyList para EasyList y EasyPrivacy (solo `||dominio^`, rama
+  GPL-3.0-or-later). Registro: `docs/legal/fuentes-de-datos.md` §1.1 y §11.
 - Enfoque B: Kotlin + Compose para la app, Rust para el motor.
 - Licencias Apache-2.0/MIT en todo; abogado digital presente; agentes de
   revisión en cada fase.

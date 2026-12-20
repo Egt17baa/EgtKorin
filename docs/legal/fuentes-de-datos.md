@@ -9,6 +9,8 @@
 - **Alcance:** fuentes candidatas para `data/sources.json` (Plan 2, canal de listas firmadas) y
   fuentes citadas en el diseño (§4, §5, §8.4 y §10 de
   `docs/superpowers/specs/2026-12-04-egtkorin-v1-design.md`).
+  *[Ampliación del 2026-12-20 (Plan 5c): nueva C0.2, lista de popularidad, apps de monitorización, veredictos del
+  dictamen de C0.2 y licencias de salida en el §10; fichas de las fuentes del Plan 5c en el §11.]*
 
 ## 1. Criterio aplicado
 
@@ -16,7 +18,13 @@
    tener licencia MIT, Apache-2.0, CC0 o dominio público, o ser creados por el proyecto
    (Apache-2.0). Se excluyen siempre StevenBlack (unificada), EasyList, AdGuard, Hagezi,
    Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish y cualquier fuente
-   GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4). **Excepción nominativa** (decisión del
+   GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4).
+   *[Modificaciones del 2026-12-11 (decisión del titular, dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`,
+   §10 y «Decisión del titular (2026-12-11)»). EasyList: el titular levanta su exclusión nominativa para EasyList y
+   EasyPrivacy, solo reglas `||dominio^` tomadas por la rama GPL-3.0-or-later (§3.3 y §3.8 de ese dictamen; fichas
+   `easylist` y `easyprivacy`, §11). AdGuard: salvo las listas de datos admitidas por decisión del titular de
+   2026-12-11 (dictamen `2026-12-11-ampliacion-de-fuentes.md` §3.20).]*
+   **Excepción nominativa** (decisión del
    usuario de 2026-12-04, recogida en el §5 y el §11 del diseño): la licencia propia de la
    Lista de advertencias de CERT Polska (`cert-polska`). **Segunda excepción nominativa**
    (decisión del usuario de 2026-12-04, respuesta «Si»): los datos de ESET `malware-ioc` bajo
@@ -56,6 +64,19 @@
    opera, en la práctica, como licencia permisiva. Riesgo residual en §4.6.
 4. **Verificación.** Cada veredicto se basa en las páginas primarias leídas hoy (URL y fecha en
    cada ficha). Donde no se pudo leer la fuente, se dice. No se ha resuelto nada de memoria.
+5. **Medición del contenido.** Una fuente de dominios de peligro no se aprueba solo por su licencia. Antes de
+   activarla, o si cambia su URL, formato o categoría, se mide su contenido contra listas de webs conocidas y se
+   revisa una a una cada coincidencia entre las 100 000 primeras; la ficha guarda la fecha y el resultado. Sin esa
+   medición, la fuente no entra. (Causa del 2026-12-20: las fuentes se aprobaron por su licencia y nadie midió lo que
+   contenían.)
+   *[Criterio del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §6.3, y orden del titular «También
+   quiero que no vuelva a pasar esto». La medición la escribe `cross_check_sources.py --measure` (Plan 5c); las fichas
+   dan solo totales, nunca nombres de dominio calificados.]*
+6. **Dominios populares (C0.2).** Desde el 2026-12-20 rige la C0.2 del §10.1, que sustituye a la del dictamen del
+   2026-12-11 y vale para **todas** las fuentes, antiguas y nuevas. La lista de popularidad y sus condiciones están en
+   el §10.2.
+7. **Apps de monitorización.** Una app de monitorización que se anuncia abiertamente nunca entra en un tipo de
+   peligro: §10.3.
 
 ## 2. Tabla de veredictos
 
@@ -68,6 +89,11 @@ aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: nu
 de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas de 2026-12-10 proceden del dictamen
 `docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` y de la decisión del usuario de ese día (ficha en
 §9); `echap-stalkerware-hashes` lee solo la columna `SHA256` de un CSV (formato `hashes-csv`, `docs/formats.md`).
+Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
+2026-12-11 y de las decisiones del titular y del director del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
+Ninguna tiene aún entrada en `data/sources.json`: la añade la tarea del Plan 5c que la activa, con su fila del §5, y
+solo tras su medición (§1.5) si es de peligro. Formatos y tipos nuevos (`psl`, `suricata-et`, `hashes-text`,
+`echap-websites`; `shorteners`, `hosting`, `psl`) los define el Plan 5c en `docs/formats.md`.
 
 | `id` | Nombre (manifiesto) | `kind` | URL de descarga exacta | Formato | Licencia (SPDX) | Acceso | Veredicto |
 |---|---|---|---|---|---|---|---|
@@ -79,13 +105,13 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 | [`perflyst-android-tracking`](#perflyst-android-tracking) | Perflyst PiHoleBlocklist (Android Tracking) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/android-tracking.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`perflyst-session-replay`](#perflyst-session-replay) | Perflyst PiHoleBlocklist (Session Replay) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SessionReplay.txt` | domains | MIT | libre, sin registro | **aprobada con condiciones** |
 | [`cert-polska`](#cert-polska) | CERT Polska Warning List (NASK-PIB) | phishing | `https://hole.cert.pl/domains/v2/domains.txt` | domains | `LicenseRef-CERT-Polska-Warning-List` (licencia propia; excepción nominativa del usuario) | libre, sin registro | **aprobada** |
-| [`durablenapkin-scam`](#durablenapkin-scam) | Scam Blocklist (durablenapkin) | phishing | `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt` | hosts (`exclude: ["norwegianlist"]`) | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
-| [`infinitytec-scams`](#infinitytec-scams) | infinitytec blocklists (scams-and-phishing) | phishing | `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt` | adblock | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
-| [`shadowwhisperer-scam`](#shadowwhisperer-scam) | ShadowWhisperer BlockLists (Scam) | phishing | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` | domains | Unlicense | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
-| [`nocoin`](#nocoin) | NoCoin Filter List (hoshsadiq) | malware | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` | hosts | MIT | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
+| [`durablenapkin-scam`](#durablenapkin-scam) | Scam Blocklist (durablenapkin) | phishing | `https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt` | hosts (`exclude: ["norwegianlist"]`) | MIT | libre, sin registro | **fuera de la V1** (2026-12-20) |
+| [`infinitytec-scams`](#infinitytec-scams) | infinitytec blocklists (scams-and-phishing) | phishing | `https://raw.githubusercontent.com/infinitytec/blocklists/master/scams-and-phishing.txt` | adblock | MIT | libre, sin registro | **fuera de la V1** (2026-12-20) |
+| [`shadowwhisperer-scam`](#shadowwhisperer-scam) | ShadowWhisperer BlockLists (Scam) | phishing | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Scam` | domains | Unlicense | libre, sin registro | **fuera de la V1** (2026-12-20) |
+| [`nocoin`](#nocoin) | NoCoin Filter List (hoshsadiq) | malware | `https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt` | hosts | MIT | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`talos-iocs`](#talos-iocs) | Cisco Talos IOCs | hashes | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` | hashes (zip, `members: "*.txt"`) | CC0-1.0 | libre, sin registro | **aprobada con condiciones** (2026-12-06) |
 | [`echap-stalkerware-hashes`](#echap-stalkerware-hashes) | Echap stalkerware-indicators (hashes) | hashes | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` | hashes-csv (`column: "SHA256"`) | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10) |
-| [`echap-stalkerware-domains`](#echap-stalkerware-domains) | Echap stalkerware-indicators (C2 domains) | malware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` | domains | CC-BY-4.0 | libre, sin registro | **aprobada con condiciones** (2026-12-10) |
+| [`echap-stalkerware-domains`](#echap-stalkerware-domains) | Echap stalkerware-indicators (C2 domains) | malware | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` | domains | CC-BY-4.0 | libre, sin registro | **fuera de toda lista** (2026-12-20; §10.3) |
 | [`adguard-cname-trackers`](#adguard-cname-trackers) | AdGuard CNAME disguised trackers list | trackers | `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt` | domains | MIT (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-06) |
 | [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **solo para restar**; nunca se publica |
 | [`urlhaus`](#urlhaus) | URLhaus (abuse.ch) | malware | — | — | sin licencia libre | Auth-Key | **rechazada** |
@@ -100,6 +126,31 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 | [`phishtank`](#phishtank) | PhishTank | — | — | — | no consta | clave de aplicación | **rechazada** |
 | [`virusshare`](#virusshare) | VirusShare | — | — | — | no consta | solo por invitación | **rechazada** |
 | [`feodotracker`](#feodotracker) | Feodo Tracker (abuse.ch) | — | — | — | CC0 | libre | **rechazada** (no pertinente: solo IP) |
+| [`shadowwhisperer-urlshortener`](#shadowwhisperer-urlshortener) | ShadowWhisperer BlockLists (UrlShortener) | shorteners | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/UrlShortener` | domains | Unlicense | libre, sin registro | **admitida con condiciones** (solo «Precaución») |
+| [`shadowwhisperer-dynamic`](#shadowwhisperer-dynamic) | ShadowWhisperer BlockLists (Dynamic) | hosting | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic` | domains | Unlicense | libre, sin registro | **admitida con condiciones** (solo «Precaución», solo subdominios) |
+| [`shadowwhisperer-free`](#shadowwhisperer-free) | ShadowWhisperer BlockLists (Free) | hosting | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free` | domains | Unlicense | libre, sin registro | **admitida con condiciones** (solo «Precaución», solo subdominios) |
+| [`peterdavehello-shorteners`](#peterdavehello-shorteners) | PeterDaveHello url-shorteners | shorteners | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` | domains | CC-BY-SA-4.0 | libre, sin registro | **admitida con condiciones** (solo «Precaución») |
+| [`publicsuffix-list`](#publicsuffix-list) | Public Suffix List (Mozilla Foundation) | psl | `https://publicsuffix.org/list/public_suffix_list.dat` | psl | MPL-2.0 | libre, sin registro | **admitida con condiciones** (fichero separado) |
+| [`et-open-phishing`](#et-open-phishing) | Emerging Threats Open (phishing rules, ET-authored subset) | phishing | `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules` | suricata-et | BSD-3-Clause | libre, sin registro | **admitida con condiciones** (subconjunto; espera su medición, §1.5) |
+| [`ublock-badware`](#ublock-badware) | uBlock Origin uAssets (Badware risks) | malware | `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (solo reglas revisadas una a una) |
+| [`echap-stalkerware-websites`](#echap-stalkerware-websites) | Echap stalkerware-indicators (websites) | — | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml` (solo `websites`) | echap-websites | CC-BY-4.0 | libre, sin registro | **no activable** en la V1 (§10.3); sin entrada |
+| [`zscaler-iocs`](#zscaler-iocs) | Zscaler ThreatLabz IOCs | hashes | `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip` | hashes-text (zip, `members: "*/*.txt"`) | MIT | libre, sin registro | **admitida con condiciones** (solo SHA-256) |
+| [`easylist`](#easylist) | EasyList | ads | `https://easylist.to/easylist/easylist.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`easyprivacy`](#easyprivacy) | EasyPrivacy | trackers | `https://easylist.to/easylist/easyprivacy.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`adguard-base-adservers`](#adguard-base-adservers) | AdGuard Filters (Base, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-base-adservers-firstparty`](#adguard-base-adservers-firstparty) | AdGuard Filters (Base, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-mobile-adservers`](#adguard-mobile-adservers) | AdGuard Filters (Mobile, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-spanish-adservers`](#adguard-spanish-adservers) | AdGuard Filters (Spanish/Portuguese, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-spanish-adservers-firstparty`](#adguard-spanish-adservers-firstparty) | AdGuard Filters (Spanish/Portuguese, adservers first-party) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-tracking-servers`](#adguard-tracking-servers) | AdGuard Filters (Tracking Protection, tracking servers) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-tracking-servers-firstparty`](#adguard-tracking-servers-firstparty) | AdGuard Filters (Tracking Protection, tracking servers first-party) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`adguard-mobile-tracking`](#adguard-mobile-tracking) | AdGuard Filters (Tracking Protection, mobile) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
+| [`notrack-trackers`](#notrack-trackers) | NoTrack Tracker Blocklist (QuidsUp) | trackers | `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt` | domains (comentario por línea) | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`perflyst-smarttv`](#perflyst-smarttv) | Perflyst PiHoleBlocklist (SmartTV) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt` | domains | MIT | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`unicode-confusables`](#unicode-confusables) | Unicode confusables.txt (UTS #39) | — | `https://www.unicode.org/Public/security/latest/confusables.txt` (versión fijada, ver ficha) | — | Unicode-3.0 (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-09); dato del motor, no del canal |
+| [`scamsniffer-domains`](#scamsniffer-domains) | ScamSniffer scam-database | — | — | — | GPL-3.0 | — | **fuera de la V1** (2026-12-20) |
+| [`netapi-compromised`](#netapi-compromised) | NetAPI (dominios comprometidos) | — | — | — | CC-BY-4.0 | — | **fuera definitivamente** (titular, 2026-12-20) |
 
 **Resultado por tipo de lista:** los cinco tipos (`ads`, `trackers`, `phishing`, `malware` y
 `hashes`) tienen fuentes aprobadas; las de `hashes` son `eset-malware-ioc`, `talos-iocs` y
@@ -274,6 +325,13 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
   centra en estafas dirigidas a usuarios de Polonia: protección útil pero parcial, y así se
   dice en la app.
 - **Veredicto:** aprobada (por excepción nominativa del usuario).
+- **Medición y confianza (2026-12-20): `confirmed`; se mantiene.** La medición propia FP-0 del 2026-12-20 comparó la
+  lista con listas públicas de las webs más visitadas: **503 coincidencias entre los 100 000 primeros, 0 legítimas**
+  (casi todas son subdominios de clientes de plataformas de alojamiento compartido, que el control de falsos
+  positivos trata aparte). Las entradas llevan fecha y caducan a los seis meses aproximadamente. Decisión del
+  director del 2026-12-20. La medición no valora ningún dominio concreto. El control de falsos positivos del §10 se
+  le aplica igual que a toda fuente de peligro (coste aceptado de la regla de popularidad: unas 60 a 100 entradas de
+  más de 131 000).
 
 ### urlhaus
 
@@ -448,15 +506,24 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    phishing/malware). Para evitar afirmaciones lesivas (§4 y §10.5 del diseño): el aviso dice
    «bloqueado porque figura en la lista *X* (fuente, fecha)» y nunca «este sitio es malware»;
    se ofrece siempre «Permitir este dominio».
-2. **Canal de reclamación.** Quien considere que su dominio se bloquea por error abre un *issue*
-   en `https://github.com/Egt17baa/EgtKorin/issues` (plantilla «Dominio bloqueado por error»).
-   Titular del proyecto: **Egt17baa**; no se publica nombre real, correo ni dirección. Respuesta
-   prevista: (a) si el dominio procede de una lista propia, se retira tras comprobarlo; (b) si
-   procede de una fuente de terceros, se añade a `data/never-block.txt` en la siguiente
-   compilación y se remite al reclamante al canal de la fuente (ShadowWhisperer, Anudeep y
-   Perflyst: *issues* de GitHub; CERT Polska: objeción ante la UKE, art. 21 de la ley polaca; Echap: *issues* de
-   GitHub o `contact AT echap.eu.org`).
-   El texto de la plantilla y de `SECURITY.md` lo redactará el abogado digital en su tarea.
+2. **Canal de reclamación.** Quien considere que un dominio figura por error en las listas abre un *issue* en
+   `https://github.com/Egt17baa/EgtKorin/issues` con la plantilla «Falso positivo»
+   (`.github/ISSUE_TEMPLATE/falso-positivo.yml`). Titular del proyecto: **Egt17baa**; no se publica nombre real
+   ni dirección. El aviso lo atiende un proceso automático, sin intervención humana y sin IA, con textos fijos
+   (dictamen de la tercera ronda de C0.2): dice si el dominio figura en las listas, en cuál y de qué fuente, y
+   dónde pedir la corrección a la fuente; vuelve a comprobarlo en cada publicación durante un máximo de 14 días y
+   cierra el aviso. **Ningún aviso retira por sí solo un dominio.** Un dominio sale de las listas de peligro por
+   las reglas fijas del control de falsos positivos o porque su fuente lo retira. Los dominios avisados que siguen
+   listados al cierre se revisan en la revisión semestral (§4.3); en ella, o ante una reclamación formal, el
+   proyecto puede añadir el dominio a `data/falsos-positivos.txt`, con dictamen previo. `data/never-block.txt`
+   queda para los *hosts* del sistema, de la app y de las marcas. Las reclamaciones formales y el ejercicio de
+   derechos de protección de datos van por seguridad.egt17baa@gmail.com. Vías de corrección de las fuentes: CERT Polska,
+   objeción ante la UKE (art. 21 de la ley polaca de 28-7-2023); las demás, sus *issues* de GitHub.
+   *[Texto del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §5.2 y §6.3; sustituye al anterior, que
+   mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
+   `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
+   referencia, sin datos personales; ese fichero no responde a avisos: lo edita el proyecto en la revisión semestral
+   o ante una reclamación formal, nunca el proceso automático.]*
 3. **Cambios de licencia de las fuentes.** Las licencias se revisan en cada nueva fuente y, al
    menos, cada seis meses. Si una fuente cambia a una licencia no permitida, sale de
    `data/sources.json` y la siguiente compilación la elimina. Los datos ya publicados bajo la
@@ -475,7 +542,8 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 
    **Peticiones de los autores de una fuente** (crédito, licencia, dejar de usarla): por un *issue* con la plantilla
    «Licencia o crédito de una fuente de datos» (`.github/ISSUE_TEMPLATE/licencia-o-credito.yml`), o por el canal
-   que la fuente prefiera; la plantilla «Dominio bloqueado por error» del §4.2 sigue pendiente (P6-02).
+   que la fuente prefiera. La plantilla «Falso positivo» del §4.2 la escribe el Plan 5c (FP-5a); la plantilla P6-02 y
+   el registro de avisos, también el Plan 5c (FP-5d).
 
    **Retirada del crédito a petición** (condición (g) de la ficha de Echap; §3(a)(3) CC BY 4.0). Si Echap pide que se
    retire su crédito, en la siguiente publicación se quita su nombre de `NOTICE`, del `README.md`, del `name` del
@@ -507,19 +575,18 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
    recomienda CC0 o PDDL precisamente por esto. **Condición:** la aprobación se mantiene; el
    riesgo se revisa cada seis meses (§4.3) y, de forma opcional, se pide a ShadowWhisperer una
    declaración expresa que cubra los derechos sobre bases de datos o un aviso CC0.
-7. **App marcada por error** (dictamen de 2026-12-09, I3). Es el cauce de rectificación del desarrollador de una app
-   que la pestaña «Apps» muestra como coincidencia con malware conocido (el §4.2 cubre los dominios bloqueados;
-   `README.md` enlaza este apartado):
+7. **App marcada por error** (dictamen de 2026-12-09, I3; texto del director del 2026-12-20). Es el cauce de
+   rectificación del desarrollador de una app que la pestaña «Apps» muestra como coincidencia con malware conocido (el
+   §4.2 cubre los dominios; `README.md` enlaza este apartado):
 
    > **App marcada por error.** Si desarrollas o distribuyes una app o un archivo que EgtKorin muestra como
-   > coincidencia con malware conocido y crees que es un error, abre un *issue* en el repositorio con el nombre del
-   > paquete o del archivo, la versión y el SHA-256 que muestra la ficha. No adjuntes el archivo. Si se confirma que
-   > el archivo es legítimo, su hash se añade a `data/hashes-allow.txt` y deja de coincidir desde la siguiente
-   > publicación de las listas. Además, te indicaremos qué fuente lo incluye (ESET `malware-ioc`, Cisco Talos IOCs o
-   > Echap `stalkerware-indicators`) para que puedas pedir allí la corrección.
+   > coincidencia con una fuente de malware conocido y crees que es un error, pide la corrección a la fuente que nombra
+   > la coincidencia (ESET `malware-ioc`, Cisco Talos IOCs o Echap `stalkerware-indicators`): cuando la fuente lo
+   > retira, deja de coincidir desde la publicación siguiente. El canal automático de avisos cubre solo dominios: un
+   > aviso sobre una app no recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses.
+   > Una reclamación formal va por seguridad.egt17baa@gmail.com.
 
-   El repositorio es `https://github.com/Egt17baa/EgtKorin/issues` (§4.2). El mecanismo técnico es
-   `data/hashes-allow.txt` (`docs/formats.md`, «Hashes permitidos»).
+   Este texto lo lee el abogado digital en la Tarea 19 del Plan 5c antes de su publicación en la app.
 
 ## 5. Conclusión
 
@@ -542,6 +609,11 @@ de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuye. Las filas d
 | `talos-iocs` | hashes | hashes | zip (`members: "*.txt"`) | null | CC0-1.0 | `https://github.com/Cisco-Talos/IOCs/archive/refs/heads/main.zip` |
 | `echap-stalkerware-hashes` | hashes | hashes-csv (`column: "SHA256"`) | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/samples.csv` |
 | `echap-stalkerware-domains` | malware | domains | null | null | CC-BY-4.0 | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/generated/hosts` |
+
+*[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
+y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). Sus filas siguen en esta tabla mientras sigan en
+`data/sources.json`, que es lo que la tabla describe; las quita la tarea FP-R del Plan 5c junto con sus entradas.
+Las fuentes del Plan 5c (§11) entran en esta tabla con la tarea que añade cada entrada.]*
 
 **Fuente solo de exclusión** (se descarga para restarla de `durablenapkin-scam`; `kind: "exclude"`,
 nunca entra en el manifiesto ni en `NOTICE`):
@@ -644,7 +716,9 @@ viva; (d) descarga automatizable sin clave.
   el hash: la app nombra las fuentes de la lista («fuentes de la lista: ESET, Cisco Talos y Echap»), no la de cada hash,
   porque KHS1 no guarda la procedencia (dictamen de 2026-12-09, I1 y M2); (b) el
   desarrollador afectado puede pedir la rectificación por el cauce del §4.7 («App marcada
-  por error»); confirmado el error, el hash se añade a `data/hashes-allow.txt`; (c) los falsos positivos se
+  por error»), que remite a la fuente; si ESET retira el hash, deja de coincidir desde la publicación siguiente, y el
+  proyecto, en su revisión semestral, puede añadir a `data/hashes-allow.txt` un hash que resulte ser de un binario
+  legítimo (sin promesa de confirmación a quien avisa: §4.7, texto del 2026-12-20); (c) los falsos positivos se
   comunican a ESET por su canal (*issues* de GitHub) y, mientras, el proyecto puede excluir el
   hash en su compilación; (d) revisión semestral de la licencia y del README.
 - **Entrada exacta para `data/sources.json`:**
@@ -710,7 +784,12 @@ viva; (d) descarga automatizable sin clave.
 
 - **Fuente primaria consultada (2026-12-04):** `https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel`
   (git): `LICENSE` = GNU GPL v3.
-- **Veredicto:** rechazada (GPL, excluida por el §4).
+- **Veredicto:** rechazada. *[Motivo vigente desde el 2026-12-11 (dictamen
+  `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §3.10), que sustituye al anterior «GPL, excluida por el §4»: la
+  licencia ya no es obstáculo (decisión 6 del cambio a GPL-3.0-only). Se rechaza por calidad y estructura: los
+  ficheros son notas sin estructura que acompañan publicaciones en redes sociales, mezclan binarios legítimos
+  abusados con *malware* y pueden incluir datos personales; una extracción automática marcaría ficheros legítimos
+  como «malware conocido». No agrega listas de terceros.]*
 
 ### yaraify
 
@@ -774,6 +853,11 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "Scam Blocklist (durablenapkin)"`, `license: "MIT"`.
   `NOTICE`: `- Scam Blocklist (durablenapkin), hosts.txt (MIT) - Copyright (c) 2019 durablenapkin - https://github.com/durablenapkin/scamblocklist`.
 - **Veredicto:** aprobada con condiciones (la condición (a) es requisito para dejar de ser dudosa).
+- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
+  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
+  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+  anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
+  falsos positivos del §10 y un dictamen.
 
 #### norwegianlist
 
@@ -811,6 +895,11 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "infinitytec blocklists (scams-and-phishing)"`,
   `license: "MIT"`. `NOTICE`: infinitytec y Snota418 con sus avisos de copyright y el texto MIT.
 - **Veredicto:** aprobada con condiciones.
+- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
+  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
+  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+  anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
+  falsos positivos del §10 y un dictamen.
 
 ### shadowwhisperer-scam
 
@@ -824,6 +913,11 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Scam)"`. `NOTICE`: la línea de
   ShadowWhisperer pasa a «Ads, Tracking, Malware, Scam».
 - **Veredicto:** aprobada con condiciones (Unlicense, ya dentro del §5; no es MIT/Apache).
+- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
+  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
+  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y la palabra «Scam» de la línea de ShadowWhisperer en `NOTICE`. El veredicto
+  anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
+  falsos positivos del §10 y un dictamen.
 
 ### nocoin
 
@@ -838,6 +932,11 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "NoCoin Filter List (hoshsadiq)"`, `license: "MIT"`.
   `NOTICE`: `- NoCoin Filter List, hosts.txt (MIT) - Copyright (c) 2017 Hosh - https://github.com/hoshsadiq/adblock-nocoin-list`.
 - **Veredicto:** aprobada con condiciones (valor práctico bajo).
+- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
+  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
+  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+  anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
+  falsos positivos del §10 y un dictamen.
 
 ### talos-iocs
 
@@ -1069,10 +1168,16 @@ cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errón
     (comprobado el 2026-12-12 por la adenda del dictamen). Ninguno de los dos se enlaza en la app.
 - **Riesgo de una entrada errónea** (un dominio, una app o un archivo legítimos): es el de las fuentes ESET o Cisco Talos, con el
   matiz propio de Echap descrito arriba («Riesgo propio de esta fuente»: empresas que presentan sus apps como «control
-  parental»). Se cubre igual: `data/never-block.txt` al compilar, las exclusiones de `data/hashes-allow.txt` y el cauce
-  del §4.7, que cubre también los archivos (dictamen del 2026-12-11, §5.4).
+  parental»). Se cubre igual: el control de falsos positivos y `data/falsos-positivos.txt` (§4.2) para los dominios,
+  las exclusiones de `data/hashes-allow.txt` en la revisión semestral y el cauce del §4.7, que remite a la fuente
+  (dictamen del 2026-12-11, §5.4; textos del 2026-12-20).
 - **Veredicto:** **admitida con condiciones** (2026-12-10). Sustituye al veredicto «rechazada
   (CC-BY, §4)» del 2026-12-06, que se conserva como historia.
+- **Apps de monitorización (2026-12-20).** Se aplica la regla del §10.3. Hasta que el abogado dictamine el texto de
+  esta fuente, la compilación descarta las muestras de toda app que el fichero de *watchware* de la propia Echap
+  lista también, y las de las apps de monitorización que se anuncian abiertamente con usos lícitos que el control
+  de falsos positivos identifica por su nombre de paquete (Plan 5c, tarea FP-3); si el fichero de *watchware* no
+  puede leerse, la fuente se retiene. Coste aceptado: esos APK no se señalan.
 
 ### echap-stalkerware-domains
 
@@ -1080,3 +1185,967 @@ Entrada de dominios de la misma fuente: la ficha [`echap-stalkerware-hashes`](#e
 entera (descarga `generated/hosts`, `format: "domains"`, `kind: "malware"`, `license: "CC-BY-4.0"`, la misma
 atribución en `NOTICE`); su `legal` es `docs/legal/fuentes-de-datos.md#echap-stalkerware-domains`. **Aprobada con
 condiciones** (decisión del usuario 2026-12-10).
+
+- **Veredicto (2026-12-20): fuera de toda lista.** Sale del tipo `malware` en el Plan 5c (decisión del director del
+  2026-12-20, que acepta entera la regla del §10.3): `malware` afirma que un software es código malicioso, y esta
+  fuente incluye servidores y webs de apps de monitorización que se anuncian abiertamente con usos lícitos. El tipo
+  neutro que podría admitir los servidores de las apps que Echap clasifica solo como *stalkerware* no se construye
+  en ningún plan salvo decisión del titular; hasta entonces ningún dominio de esta fuente se publica. Coste
+  aceptado: en la V1 no se bloquea ningún servidor de Echap. La medición FP-0 de esta fuente no se publica por
+  dominio.
+
+## 10. Dominios populares, falsos positivos y apps de monitorización (2026-12-20)
+
+Este apartado recoge lo que el público necesita de los dictámenes del 2026-12-20 sobre C0.2: el texto nuevo de C0.2,
+el veredicto de cada fuente con sus totales, la lista de popularidad y sus condiciones, la regla de las apps de
+monitorización y la medición fuera de línea. Tres de esos dictámenes no se publican (§10.7); sus conclusiones y
+condiciones están aquí. El dictamen de la tercera ronda sí se publica: `dictamenes/2026-12-20-c02-ronda3.md`.
+
+### 10.1 C0.2 (texto literal del dictamen del 2026-12-20)
+
+Sustituye a la C0.2 del dictamen del 2026-12-11 y vale para **todas** las fuentes, antiguas y nuevas (decisión del
+director del 2026-12-20). Texto literal:
+
+> **C0.2. Dominios populares, «nunca bloquear» y plataformas.**
+>
+> a) Toda fuente pasa por la lista de «nunca bloquear» (`data/never-block.txt`). Esa lista protege solo los
+> nombres exactos y sus dominios padre, **no sus subdominios**, y no sustituye en ningún caso a un control
+> de dominios populares. Antes de activar cualquier fuente, la lista de «nunca bloquear» incluye:
+> - los *hosts* que necesitan la app, el canal de listas y el sistema;
+> - cuando exista `data/marcas.json`, los dominios oficiales de esas marcas.
+>
+> b) **Fuentes que afirman peligro** (tipos `phishing` y `malware`, el «Riesgo», la «Precaución» con texto de
+> estafa, y el *stalkerware*): ninguna entrada puede figurar entre los 100 000 dominios más populares. Esto se
+> garantiza de una de dos maneras:
+> 1. la propia fuente los excluye con un filtro documentado, y una medición anotada en su ficha (fecha y
+>    resultado) confirma 0 coincidencias; la medición se repite en cada revisión semestral, o en cada
+>    compilación si el canal puede hacerlo;
+> 2. el canal aplica una resta de dominios populares (`kind: "exclude"` sobre una lista de popularidad con
+>    licencia admitida).
+>
+> **Mientras el canal no tenga esa resta, solo entran fuentes de este grupo que cumplan el punto 1, o que
+> tengan menos de 2 000 entradas revisadas una a una antes de activarlas**, con la revisión anotada en la
+> ficha y repetida en cada revisión semestral.
+>
+> c) **Fuentes de anuncios y de rastreo** (`ads` y `trackers`) y la de acortadores («Precaución» sin texto de
+> estafa): no se les aplica la resta de populares, porque sus entradas son populares por naturaleza. Sí se
+> les aplica:
+> - se descartan los sufijos públicos y los dominios genéricos de plataformas;
+> - en las secciones pensadas para subdominios (`*_firstparty`), se descarta toda entrada que sea un dominio
+>   registrable;
+> - hay una alarma de crecimiento (tope) que retiene la fuente hasta su revisión.
+>
+> d) En todas, el bloqueo es reversible por el usuario («Permitir este dominio»), y se aplican el canal y la
+> retirada de C0.3.
+
+Frase clave del dictamen: ninguna fuente que diga de un sitio que es peligroso (phishing, malware, estafa,
+*stalkerware* o «Riesgo») entra en una lista publicada si contiene dominios populares, salvo que la propia fuente
+los excluya con un filtro documentado, verificado por medición, o que el canal aplique una resta de dominios
+populares; la lista de «nunca bloquear» no sustituye a esa resta.
+
+**Cómo se cumple en la V1 (decisión del director del 2026-12-20, después del dictamen).** El canal aplica a toda
+fuente de peligro un control de falsos positivos en la compilación, con reglas fijas por orden: sufijos públicos y
+dominios de plataformas; *hosts* exactos de contenido de usuarios; nombres de «nunca bloquear» y de marcas, con sus
+subdominios; sufijos restringidos de instituciones; popularidad (regla 5: un nombre de la cadena hasta el dominio
+registrable dentro del primer **1 000 000** de la lista del §10.2, más que los 100 000 que pide C0.2.b); naturaleza
+de la fuente (`confidence`: `confirmed`, `community` o `heuristic`), y `data/falsos-positivos.txt` (regla 7). Una
+entrada retirada no se convierte en ninguna otra señal. No hay lista de «mantener pese a la popularidad» ni opción
+para saltarse la regla 5. Si falta la lista de popularidad, está caducada o es corta, la compilación falla y no se
+publica nada. El método completo y sus límites los escribe el Plan 5c (tarea FP-6) en este documento. Una revisión
+una a una cuenta como confirmación de las entradas revisadas.
+
+**Límite declarado.** La lista de popularidad solo ve webs: no ve nombres que no son webs (servidores de API, de
+operadores o de infraestructura) ni webs pequeñas. Lo que evita que se repita el defecto del 2026-12-20 no es la
+regla 5, sino que las listas de voluntarios están fuera, la regla de naturaleza de la fuente y la medición previa a
+la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
+
+### 10.2 Lista de popularidad: Chrome UX Report (CrUX)
+
+- **Elección (dictamen del 2026-12-20; aprobada por el titular el 2026-12-20, respuesta «Sí»):** el tramo de
+  1 000 000 de orígenes del Chrome UX Report (CrUX) de Google, en el volcado mensual público
+  `zakird/crux-top-lists`. Licencia: CC BY 4.0, declarada por Google, que licencia también el derecho *sui generis*
+  (CC BY 4.0, §1(m) y §4). Es la candidata más difícil de manipular, porque mide cargas de página reales y no
+  enlaces ni consultas DNS. El volcado no lleva fichero de licencia propio; quien lo vuelca no añade derechos que
+  pueda oponer en la UE (un listado de orígenes por tramos no es original, art. 10 TRLPI; dato de residencia fuera
+  de la UE pendiente de confirmar).
+- **Descartadas:** Majestic Million (admisible por licencia, pero se manipula con enlaces; ni reserva ni segunda
+  lista en la V1); Tranco (no declara licencia propia y tiene componentes no comerciales; solo para medir fuera de
+  línea, §10.6); Cisco Umbrella (sin licencia); la Top 1M de NetAPI (fuera por decisión del titular).
+- **Condiciones de uso** (todas obligatorias):
+  1. **Descarga:** `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz`, en
+     Actions y sin clave. El informe de la compilación anota el SHA-256 del fichero y el mes del dato.
+  2. **Nunca en el repositorio, en un artefacto ni en una publicación.** Como mucho, en la caché de Actions.
+  3. **Normalización (requisito de la regla 5).** De cada origen se toma el *host*: sin esquema ni puerto, en
+     minúsculas, en punycode y sin punto final. Al conjunto se añaden el *host* y su dominio registrable, según la
+     PSL completa (secciones ICANN y privada) más la lista `hosting`. Así, el origen `https://www.example.org`
+     protege `example.org`, y el origen `https://algo.pages.dev` protege solo `algo.pages.dev`, nunca `pages.dev`.
+     Pruebas: `crux_www_origin_protects_registrable_domain` y una que compruebe que un subdominio de una plataforma
+     no queda protegido por la plataforma.
+  4. **Frescura:** 60 días contados desde el último día del mes del dato (decisión del director; el volcado se
+     publica el segundo martes de cada mes y `current.csv.gz` no lleva fecha: el mes se lee del último fichero
+     `AAAAMM.csv.gz`). Más antiguo: la compilación falla cerrada.
+  5. **Tamaño y contenido:** con menos del 90 % de 1 000 000 de orígenes, la compilación falla; y falla también si
+     el fichero no contiene un conjunto fijo de nombres conocidos (canarios elegidos entre nombres de «nunca
+     bloquear» y de marcas presentes en la lista; nunca servidores de API).
+  6. **Atribución**, por cortesía y porque el informe comparte fragmentos. Va en `NOTICE` (cuando la regla 5 entre
+     en la compilación, Plan 5c, tarea FP-2) y en la cabecera del informe: «Chrome UX Report (CrUX) by Google,
+     licensed under CC BY 4.0 (https://developer.chrome.com/docs/crux/), top 1M origins via
+     https://github.com/zakird/crux-top-lists; used only to exclude popular sites from EgtKorin's danger lists;
+     not redistributed».
+  7. **Revisión semestral** de la línea de licencia de la página de metodología de Google, con el vigilante de
+     licencias. Si durante 14 días no puede comprobarse, la regla 5 no se desactiva: la compilación falla cerrada.
+  8. **Sin vía de escape:** ni lista de «mantener pese a la popularidad» ni opción para saltarse la regla 5.
+  9. **Informe de retiradas:** solo nombre, fuente, regla y tramo; nunca la lista de popularidad entera.
+- **Base C0.2.b de las fuentes que dependen de la resta:** «resta del canal (reglas 1 a 7), lista CrUX, fecha», en
+  el campo `confidence` y la base de su entrada de `data/sources.json`.
+- **Coste aceptado:** los sitios de estafa que de verdad tienen muchas visitas también están en CrUX y dejan de
+  alarmar. La ficha formal de CrUX como entrada `kind: "exclude"` la escribe la tarea FP-2 del Plan 5c con estas
+  condiciones enteras.
+
+### 10.3 Apps de monitorización
+
+**Regla (dictamen del 2026-12-20, aceptado entero por el director):** una app de monitorización que se anuncia
+abiertamente, con usos lícitos (control parental, localización familiar, rastreo de flotas o de dispositivos
+propios, incluido el software libre de uso general), **nunca entra en un tipo de peligro** (`phishing`, `malware`,
+«Riesgo»). Motivo: `malware` es una afirmación de hecho sobre el software (dice que es código malicioso), y la
+categoría la elige el proyecto, no la fuente; para esas apps la afirmación no se puede probar, porque el mal uso es
+una cualidad del uso, no del código. El riesgo está en la etiqueta (intromisión en el honor de una persona
+jurídica, art. 7.7 LO 1/1982; daños, art. 1902 CC; en otras jurisdicciones, figuras análogas), no en el bloqueo
+reversible en el dispositivo del usuario.
+
+Lo que se deduce:
+1. **Fuera siempre:** las webs de los vendedores de estas apps (campo `websites` de Echap) y su dominio principal,
+   con o sin `www.`, aunque la fuente los ponga también como servidores de control.
+2. **Fuera del todo:** el software libre de uso general que una fuente incluye por una variante de su cliente, y
+   toda app que la fuente clasifica a la vez como *stalkerware* y como *watchware* (si la fuente duda, queda fuera).
+3. Los servidores propios de las apps que la fuente clasifica **solo** como *stalkerware* podrían admitirse en una
+   categoría aparte y neutra, nunca en `malware`, con un texto que no nombra a la empresa ni dice *stalkerware*,
+   espía ni malware. Esa categoría **no se construye** en ningún plan salvo decisión del titular (director,
+   2026-12-20). Hasta entonces, ningún dominio de esas fuentes se publica (`echap-stalkerware-domains`, §9, y
+   `echap-stalkerware-websites`, §11).
+4. **Hashes de APK** (`echap-stalkerware-hashes`): el texto aprobado atribuye la clasificación a la lista y no
+   habla de malware; mientras el abogado no dictamine su texto, la compilación aplica la exclusión de su ficha (§9).
+
+Prueba del Plan 5c: `monitoring_source_is_not_in_a_danger_kind`.
+
+### 10.4 Avisos de falsos positivos y retiradas
+
+- El canal de avisos es automático y no tiene poder de retirar: el texto vigente es el del §4.2 (dictamen
+  `dictamenes/2026-12-20-c02-ronda3.md`, que fija sus textos y plazos). Ningún aviso retira por sí solo un dominio.
+- **Dónde se anota una retirada propia:** en `data/falsos-positivos.txt` (regla 7), que retira el nombre y sus
+  subdominios de las listas de peligro; solo dominio, fecha, fuentes que lo listaban y referencia, sin datos
+  personales. `data/never-block.txt` queda para los *hosts* del sistema, de la app y de las marcas.
+- **Registro de cada caso** (issue, fecha del aviso, fecha de la decisión, regla y fuente) y plantilla P6-02: los
+  escribe el Plan 5c (FP-5d).
+
+### 10.5 Veredictos del 2026-12-20 por fuente
+
+Los totales proceden de mediciones del abogado y de la medición propia FP-0 del proyecto, todas del 2026-12-20
+salvo que se indique otra fecha; son estimaciones del día. Ninguna valora un dominio concreto, y los nombres
+medidos no se publican.
+
+| Fuente | Veredicto | Motivo y totales |
+|---|---|---|
+| `scamsniffer-domains` | **fuera de la V1** | Licencia GPL-3.0 compatible, pero de sus 367 237 entradas, 35 están entre los 100 000 primeros de una lista pública de popularidad (120 en el primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos. Las medidas alternativas no bastan para una lista grande que dice «estafa». Vuelta: §11, su ficha. |
+| `netapi-compromised` | **fuera definitivamente** (titular) | El abogado la admitía con condiciones (solo sus 566 entradas de detección propia, 0 entre los 100 000 primeros, solo como «Precaución» del comprobador). El titular la excluye: «NetAPI fuera definitivamente». Su Top 1M tampoco se usa como lista de popularidad. |
+| `adguard-*` (ocho secciones) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c): unas 314 entradas de las secciones `*_firstparty` son dominios registrables y se descartan; ninguna coincide con los *hosts* que necesitan la app o el canal. |
+| `ublock-badware` | **admitida con condiciones** | Grupo b. Con `$doc` hay 2 196 reglas de host; solo entran las reglas puras sin `$doc` (57 el 2026-12-11), revisadas una a una antes de activarla (vía de menos de 2 000 entradas). |
+| `echap-stalkerware-websites` | **no activable** | Unos 1 971 elementos en el YAML (medición aproximada, sin aislar `websites`), con nombres del primer tramo de popularidad; además, §10.3.1. |
+| `easylist`, `easyprivacy`, `jcoscia-evasive-ads`, `notrack-trackers`, `perflyst-smarttv` | se activan con C0.2.c | Grupo c. |
+| `peterdavehello-shorteners`, `shadowwhisperer-urlshortener` | se activan con C0.2.c | Acortadores, «Precaución» sin texto de estafa: el texto («es un acortador de enlaces») es cierto y neutro. |
+| `publicsuffix-list`, `zscaler-iocs` | no aplica | No es lista de bloqueo; no contiene dominios. |
+| `cert-polska` | **`confirmed`; se mantiene** | FP-0: 503 coincidencias entre los 100 000 primeros, 0 legítimas; entradas fechadas, caducan a unos seis meses. |
+| `shadowwhisperer-malware` | **retirada** | Veredicto literal en su ficha (§3). |
+| `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Por el criterio de evitar falsos positivos; medición FP-0. |
+| `echap-stalkerware-domains` | **fuera de toda lista** | §10.3. Coste: ningún servidor de Echap se bloquea en la V1 (929 nombres hoy). |
+| `et-open-phishing` | **espera su medición** | Grupo b; se mide con CrUX y, para nombres que no son webs, con la referencia del §10.6, antes de activarla. |
+
+`shadowwhisperer-urlshortener`, `-dynamic` y `-free`: el grupo de C0.2 de los textos de `hosting` (que mencionan
+estafas) lo fija el abogado en su lectura de los textos por tipo (Plan 5c, tarea 19).
+
+### 10.6 Medición de admisión con Tranco, fuera de línea
+
+Una medición de admisión (§1.5) puede usar la lista Tranco como segunda referencia, para los nombres que no son
+webs, solo con estas cinco condiciones (nota jurídica del 2026-12-20):
+
+a) **Solo en local**, en la máquina de quien mide; nunca en GitHub Actions, en el repositorio, en un artefacto ni en
+   una publicación.
+b) **No se publica ni se sube** la lista Tranco ni ningún extracto o subconjunto. Lo que se escriba en el
+   repositorio da solo **totales y la conclusión**, nunca los nombres que coinciden con Tranco.
+c) **Copia temporal:** se guarda el identificador permanente de la lista usada (para reproducir la medición) y se
+   borra el fichero al terminar.
+d) **Solo como referencia adicional para decidir**, nunca como regla del producto ni del canal: una entrada no sale
+   ni entra en las listas publicadas por estar o no en Tranco. La compilación usa solo CrUX (§10.2).
+e) **Uso no comercial.** Si EgtKorin empieza a tener ingresos, se revisa esta condición antes de la siguiente
+   medición.
+
+### 10.7 Dictámenes no publicados
+
+Análisis interno que nombra a terceros; sus conclusiones y condiciones están en este documento.
+
+| Fecha | Título | SHA-256 |
+|---|---|---|
+| 2026-12-20 | Dictamen: nueva redacción de C0.2 y veredicto sobre ScamSniffer, NetAPI y AdGuard | `386a2cef72dbbc8d910d750b6ec1092699cf3f7ad98578b77a3b8079fabacd74` |
+| 2026-12-20 | Dictamen, segunda ronda de C0.2: lista de popularidad, reglas 1 a 7 de §64.6, canal de falsos positivos y apps de monitorización | `24749d0f6aa85da92e109bc758f41263e7b1a838f3826a29178f4728cd5094fc` |
+| 2026-12-20 | Nota jurídica: residuo del PR #4 y uso de Tranco en una medición propia fuera de línea | `260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0` |
+
+### 10.8 Licencias de salida, frases de modificación y textos de «Licencias»
+
+Licencia de cada lista compilada, según sus fuentes (dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §5):
+solo datos permisivos (MIT, Apache-2.0, BSD, ISC, CC0, Unlicense, CC-BY-4.0) → como hoy, con atribuciones;
+CC-BY-SA-4.0 y nada GPL → CC-BY-SA-4.0 con la fuente adjunta; algún dato GPL-3.0 o GPL-3.0-or-later → GPL-3.0-only
+con la fuente adjunta; PSL → fichero separado bajo MPL-2.0, nunca fusionado. Los datos propios de `data/` siguen
+siendo Apache-2.0 y no reciben ninguna entrada de una fuente copyleft. La «fuente adjunta» son las entradas
+descargadas (o su URL y SHA-256 fijados) y la versión del *script* de compilación, en el mismo *release*
+(GPLv3 §6(d); CC BY-SA 4.0 §3(b); MPL-2.0 §3.2).
+
+**Frases de modificación** (las escribe `publish_lists.py` en las notas del *release* y en la cabecera de la fuente
+adjunta, Plan 5c, tarea 13; `AAAA-MM-DD` es la fecha de la publicación):
+
+- **CC-BY-SA-4.0:** «Lists are modified versions of the listed sources (normalised, deduplicated, filtered and
+  merged) by EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include CC BY-SA 4.0 data are licensed under
+  CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); their source (the downloaded entries and the build
+  script) is attached to this release.» (§3(a)(1)(B) y §3(b) CC BY-SA 4.0: indicar la modificación y aplicar la
+  misma licencia; no se añaden medidas tecnológicas, §2(a)(5)(C).)
+- **GPL-3.0-only:** «Lists are modified versions of the listed sources (normalised, deduplicated, filtered and
+  merged) by EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include GPL data are licensed under the GNU
+  General Public License, version 3 only (https://www.gnu.org/licenses/gpl-3.0.html); their Corresponding Source
+  (the downloaded entries and the build script) is attached to this release.» (GPLv3 §5(a): aviso de modificación
+  con fecha; §6(d): fuente en el mismo lugar.)
+- **MPL-2.0:** «This file is the Public Suffix List (https://publicsuffix.org/), Mozilla Foundation and
+  contributors, licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Modified by EgtKorin
+  on AAAA-MM-DD (comments removed, converted to the EgtKorin format); its Source Code Form is attached to this
+  release.» (MPL-2.0 §3.2(a): informar de cómo obtener la forma fuente; §3.4: no se quitan los avisos.)
+- Si una lista solo tiene datos permisivos, sigue la frase de hoy (`CC_BY_SENTENCE` cuando hay una fuente
+  CC-BY-4.0).
+
+**Textos de la pantalla «Licencias»** (uno por lista compilada que incluya fuentes del Plan 5c; la pantalla los
+muestra junto a `NOTICE`; la licencia exacta de cada lista la calcula `publish_lists.py` con la tabla de arriba):
+
+- **Anuncios (`ads`):** «Lista de anuncios: incluye datos de EasyList y de AdGuard Filters (GPL), y se publica bajo
+  la GNU GPL versión 3. Es una versión modificada de sus fuentes; la fuente está en la publicación de las listas.
+  Atribuciones: ver NOTICE.»
+- **Rastreadores (`trackers`):** «Lista de rastreadores: incluye datos de EasyPrivacy, AdGuard Filters y NoTrack
+  (GPL), y se publica bajo la GNU GPL versión 3. Es una versión modificada de sus fuentes; la fuente está en la
+  publicación de las listas. Atribuciones: ver NOTICE.»
+- **Malware (`malware`):** «Lista de malware: incluye reglas revisadas de uBlock Origin uAssets (GPL), y se publica
+  bajo la GNU GPL versión 3. Es una versión modificada de su fuente; la fuente está en la publicación de las listas.
+  Atribuciones: ver NOTICE.»
+- **Phishing (`phishing`):** «Lista de phishing: datos de CERT Polska y de Emerging Threats Open (BSD), con sus
+  avisos en NOTICE. Es una versión modificada de sus fuentes.»
+- **Acortadores (`shorteners`):** «Lista de acortadores de enlaces: incluye datos de URL Shorteners de Peter Dave
+  Hello (CC BY-SA 4.0) y de ShadowWhisperer, y se publica bajo CC BY-SA 4.0. Es una versión modificada de sus
+  fuentes; la fuente está en la publicación de las listas. Atribuciones: ver NOTICE.»
+- **Alojamientos (`hosting`):** «Lista de alojamientos y DNS dinámico: datos de ShadowWhisperer (dominio público,
+  Unlicense) y del proyecto. Atribuciones: ver NOTICE.»
+- **Sufijos públicos (`psl`):** «Public Suffix List, Mozilla Foundation y colaboradores, bajo la Mozilla Public
+  License 2.0, en un fichero aparte. Versión modificada (sin comentarios); la forma fuente está en la publicación de
+  las listas.»
+- **Hashes (`hashes`):** si entra Zscaler, «Lista de hashes de malware conocido: datos de ESET, Cisco Talos, Echap y
+  Zscaler ThreatLabz, con sus avisos en NOTICE.» (cambia la frase «fuentes de la lista: ESET, Cisco Talos y Echap»
+  y su prueba en la misma tarea).
+
+## 11. Fuentes del Plan 5c
+
+Fichas de las fuentes aprobadas por el titular el 2026-12-10 (dictamen
+`dictamenes/2026-12-10-revision-fuentes-por-licencia.md`, cuatro fichas pegadas de su §3) y el 2026-12-11 (dictamen
+`dictamenes/2026-12-11-ampliacion-de-fuentes.md`, con su §5, su §6 y la decisión del titular), con los veredictos
+del 2026-12-20 (§10). Las fichas pegadas se reproducen como las escribió el abogado, salvo lo marcado entre
+corchetes: se quitan los nombres de entradas concretas que el dictamen ponía como ejemplo de entradas que quizá no
+pertenecen a la lista (el criterio del proyecto es no nombrar un sitio con un juicio), el canal del reclamante pasa a ser el
+del §4.2, y se añaden datos comprobados y notas del 2026-12-20. Ninguna fuente de esta sección tiene entrada en
+`data/sources.json`; la añade la tarea del Plan 5c que la activa. Una fuente de peligro necesita además su medición
+(§1.5) y su base C0.2.b (§10.1).
+
+**Elementos comunes a todas las fichas de esta sección.** (1) Regla de retirada general: si la fuente cambia a una
+licencia no admitida, cambia sus condiciones o declara incorporar listas ajenas, sale de `data/sources.json` y la
+siguiente compilación la elimina (§4.3; C0.7 del dictamen del 2026-12-11); revisión semestral, la próxima el
+2027-06-10; descarga como máximo una vez al día y solo desde Actions. (2) Frase de modificación: la de la licencia de
+salida de la lista compilada (§10.8). (3) `attribution_url`: el campo de la entrada que da la página que `NOTICE`
+cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deriva otros *hosts*; dictamen del
+2026-12-11, §6.1); en GitHub no hace falta. (4) Atribución en `NOTICE`: en la sección «Data sources approved for Plan
+5c», que rige desde la primera publicación que incluya cada fuente.
+
+### shadowwhisperer-urlshortener
+
+- **Fuentes primarias consultadas (2026-12-10):** repositorio
+  `https://github.com/ShadowWhisperer/BlockLists` (rama `master`, último *commit*
+  `9d1e4f43299b44ccbb90c077d4f0d397f7ad3b77`, 2026-12-07); `LICENSE`: texto íntegro de la
+  Unlicense, sin cambios; `README.md`: «**Sources**: Lists are made from a custom script and
+  manual additions» y «I will not merge other lists» (sin cambios). Cabecera de
+  `Lists/UrlShortener`: `Info: URL Shorteners. Can be used to mask malicious domains`,
+  `Domains: 5,986`, `Updated: 12/6/2026`.
+- **Contenido:** 5 986 dominios. **No contiene** `bit.ly`, `tinyurl.com` ni `t.co` (comprobado).
+  Contiene entradas que quizá no son acortadores *[redacción ajustada y ejemplos del dictamen omitidos]*. Sin datos
+  personales apreciables.
+- **Procedencia:** la del repositorio, ya aprobado cuatro veces. El informe del 2026-12-09
+  comprobó que la copia va de ShadowWhisperer a Hagezi (el `sources.md` de Hagezi la cita como
+  fuente), y no al revés.
+- **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/UrlShortener`,
+  formato `domains`, sin comprimir, sin clave. *[Comprobada el 2026-12-20: HTTP 200.]*
+- **Licencia:** `Unlicense`. Mantenedor fuera de la UE (las cabeceras usan hora CST): no se
+  plantea el derecho *sui generis* (art. 203 TRLPI). *[URL de la licencia:
+  `https://github.com/ShadowWhisperer/BlockLists/blob/master/LICENSE`, leída el 2026-12-10.]*
+- **Condiciones:**
+  - (a) **Solo «Precaución» en el comprobador del 5c; nunca en el filtro DNS** (§6 del diseño
+    del 5c).
+  - (b) Texto apoyado en la lista: «el dominio figura en una lista pública de acortadores de
+    enlaces; no se puede ver a dónde lleva sin abrirlo». Siempre con «Permitir».
+  - (c) Se complementa con la **lista propia del proyecto** de acortadores principales (§1.4 del
+    informe), que tiene preferencia; si una entrada de ShadowWhisperer resulta no ser un
+    acortador, se excluye en la compilación y se avisa al mantenedor por *issue*.
+  - (d) Las condiciones (a)–(e) que ya rigen para ShadowWhisperer en `fuentes-de-datos.md`
+    (no incorporación de listas ajenas, atribución de cortesía, no alarmismo, petición opcional
+    de CC0).
+  - (e) Cómo llega a la app (§11.4 del diseño del 5c): con la Unlicense puede ir dentro del APK o
+    por el canal firmado como un tipo de lista nuevo. Recomiendo el canal: permite retirarla.
+- **Nota 4 (2026-12-20), del abogado:** la condición (b) dice «siempre con Permitir» porque trata del bloqueo; los
+  acortadores nunca llegan al filtro DNS (la configuración del motor nunca contiene los tipos de «Precaución»: prueba
+  `engine_config_never_contains_caution_kinds`, Plan 5c, tarea 11), de modo que en el comprobador no hay nada que
+  permitir y la condición se cumple sin botón: la señal no bloquea.
+- **Lista de control:** 1 Unlicense ✔ · 2 repositorio que solo publica listas ✔ · 3 ✔ ·
+  4 elaboración propia declarada ✔ · 5 GitHub ✔ · 6 5 986 dominios; algunas entradas quizá fuera de categoría ⚠
+  (condición c) · 7 2026-12-06 ✔ · 8 *issues* de GitHub ✔ · 9 cortesía ✔ · 10 `kind` por definir
+  en el 5c ⚠ · 11 ✔ · 12 esta ficha. *[10: `kind: "shorteners"` (Plan 5c).]*
+- **Atribución.** `NOTICE`: la línea de ShadowWhisperer pasa a «Ads, Tracking, Malware, Scam,
+  UrlShortener, Dynamic, Free (Unlicense, public domain)». Manifiesto:
+  `name: "ShadowWhisperer BlockLists (UrlShortener)"`, `license: "Unlicense"`.
+  *[2026-12-20: «Malware» ya no figura (retirada) y «Scam» sale con FP-R; las tres listas nuevas tienen su propia
+  línea en la sección del Plan 5c de `NOTICE`:
+  `- ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense, public domain) - https://github.com/ShadowWhisperer/BlockLists`.]*
+- **Veredicto:** **admitida con condiciones** (solo «Precaución»).
+
+### shadowwhisperer-dynamic
+
+- **Fuentes primarias consultadas (2026-12-10):** las de `shadowwhisperer-urlshortener`.
+  Cabecera de `Lists/Dynamic`: `Info: Dynamic DNS`, `Domains: 1,463`, `Updated: 9/29/2026`;
+  último *commit* que toca el fichero: 2026-11-18.
+- **Contenido:** 1 463 dominios (incluye `duckdns.org`, `ddns.net`, `no-ip.com`). **342** coinciden
+  con los dominios que particulares y pequeñas empresas comparten en el registro público de
+  afraid.org (cruce con `links.csv` de alexandrosmagos/dyn-dns-list, ficha `dyn-dns-list`), por
+  ejemplo dominios con aspecto de proyecto personal. 560 coinciden con proveedores comerciales.
+  Riesgo: el dominio base puede ser de una persona física (dato personal, art. 4.1 RGPD) y su web
+  ser legítima; lo que es «dinámico» son los subdominios que presta.
+- **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic`,
+  formato `domains`, sin clave. *[Comprobada el 2026-12-20: HTTP 200.]*
+- **Licencia:** `Unlicense`. *[La de `shadowwhisperer-urlshortener`.]*
+- **Condiciones:**
+  - (a) Solo «Precaución» en el 5c; nunca en el filtro DNS.
+  - (b) **La señal solo se aplica a subdominios** del dominio listado (p. ej. `x.duckdns.org`),
+    **nunca al dominio exacto** (p. ej. `duckdns.org` o el dominio de un particular que comparte
+    subdominios). Así la afirmación siempre es cierta y no se señala la web del titular.
+  - (c) Texto: «el enlace usa un subdominio de un servicio de DNS dinámico, muy usado en
+    estafas; eso no significa que sea una estafa».
+  - (d) Condiciones (a)–(e) de ShadowWhisperer y canal de corrección.
+- **Nota (2026-12-20):** el texto de (c) menciona estafas; el grupo de C0.2 (§10.1, b o c) lo fija el abogado en su
+  lectura de los textos por tipo (Plan 5c, tarea 19). La señal describe el servicio y nunca se aplica al dominio
+  listado. `kind: "hosting"`.
+- **Lista de control:** como `shadowwhisperer-urlshortener`; 6 contenido: posibles dominios de
+  particulares ⚠ (condición b) · 7 2026-11-18 ✔.
+- **Atribución.** La misma línea de `NOTICE`. Manifiesto:
+  `name: "ShadowWhisperer BlockLists (Dynamic)"`, `license: "Unlicense"`.
+- **Veredicto:** **admitida con condiciones** (solo «Precaución», solo subdominios).
+
+### shadowwhisperer-free
+
+- **Fuentes primarias consultadas (2026-12-10):** las de `shadowwhisperer-urlshortener`.
+  Cabecera de `Lists/Free`: `Info: Free/Cheap Hosting & Blogs`, `Domains: 1,875`,
+  `Updated: 10/6/2026`; último *commit* que toca el fichero: 2026-11-18. README: «Blocking
+  *junk*, *Free*, *Marketing*, *Risk* will probably break stuff».
+- **Contenido:** 1 875 dominios; incluye `blogspot.com`, `wixsite.com`, `weebly.com` y
+  `pages.dev`, pero no `github.io` (comprobado). Hay entradas que no son alojamiento gratuito en
+  sentido estricto *[ejemplo del dictamen omitido]*.
+- **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free`,
+  formato `domains`, sin clave. *[Comprobada el 2026-12-20: HTTP 200.]*
+- **Licencia:** `Unlicense`. *[La de `shadowwhisperer-urlshortener`.]*
+- **Condiciones:**
+  - (a) Solo «Precaución»; nunca en el filtro DNS (como bloqueo rompería muchas webs).
+  - (b) Solo subdominios del dominio listado (p. ej. `x.blogspot.com`), nunca el dominio exacto.
+  - (c) Texto: «la web está en un servicio de alojamiento gratuito, donde cualquiera puede crear
+    páginas».
+  - (d) Se completa con la lista propia de alojamientos del §1.4 del informe (github.io,
+    netlify.app, vercel.app…), con la página del proveedor y la fecha de consulta.
+  - (e) Condiciones (a)–(e) de ShadowWhisperer.
+- **Nota (2026-12-20):** `kind: "hosting"`; grupo de C0.2 como en `shadowwhisperer-dynamic`.
+- **Lista de control:** como `shadowwhisperer-urlshortener`; 6 contenido: algunas entradas fuera
+  de categoría ⚠ (condiciones b y c).
+- **Atribución.** La misma línea de `NOTICE`. Manifiesto:
+  `name: "ShadowWhisperer BlockLists (Free)"`, `license: "Unlicense"`.
+- **Veredicto:** **admitida con condiciones** (solo «Precaución», solo subdominios).
+
+### peterdavehello-shorteners
+
+- **Fuentes primarias (2026-12-11; comprobadas de nuevo el 2026-12-20):** repositorio
+  `https://github.com/PeterDaveHello/url-shorteners` (rama `master`): `LICENSE` y `README.md` declaran CC BY-SA 4.0
+  International («This project is licensed under a Creative Commons Attribution-ShareAlike 4.0 International
+  License(CC-BY-SA-4.0)»). Lista propia del autor, con un fichero `inactive` para retirar acortadores muertos. El
+  README dice «use these lists at your own risk».
+- **Descarga:** `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list`, formato `domains`
+  (líneas de comentario con `#`), sin comprimir, sin clave. `kind: "shorteners"`.
+- **Licencia:** `CC-BY-SA-4.0`; texto oficial en `LICENSES/CC-BY-SA-4.0.txt`.
+- **Condiciones** (dictamen del 2026-12-11, §3.5): (a) solo «Precaución» (acortador), nunca bloqueo ni «Riesgo»;
+  (b) compartir igual: la lista compilada que la incluya se publica como CC-BY-SA-4.0 o, si se combina con datos GPL,
+  como GPL-3.0-only (compatibilidad unidireccional BY-SA 4.0 → GPLv3), con la fuente adjunta; (c) sin medidas
+  tecnológicas que restrinjan el uso (BY-SA 4.0 §2(a)(5)(C)); (d) grupo c de C0.2 (§10.1).
+- **Texto neutro:** «es un acortador de enlaces».
+- **Retirada:** la general; además, si el README deja de declarar CC BY-SA 4.0, se suspende.
+- **Atribución.** Manifiesto: `name: "PeterDaveHello url-shorteners"`, `license: "CC-BY-SA-4.0"`. `NOTICE`:
+  `- URL Shorteners, by Peter Dave Hello (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/; modified by EgtKorin) - https://github.com/PeterDaveHello/url-shorteners`
+  (atribución del dictamen: «URL Shorteners, Peter Dave Hello, https://github.com/PeterDaveHello/url-shorteners,
+  CC BY-SA 4.0, modificada»).
+- **Veredicto:** **admitida con condiciones** (solo «Precaución»).
+
+### publicsuffix-list
+
+- **Fuentes primarias (2026-12-11):** `https://publicsuffix.org/list/public_suffix_list.dat`: cabecera MPL-2.0
+  **sin** el aviso «Incompatible With Secondary Licenses» (compatible con GPLv3 por la MPL §3.3); el fichero pide
+  «Please pull this list from, and only from https://publicsuffix.org/list/public_suffix_list.dat»; licencia del
+  repositorio en `https://github.com/publicsuffix/list/blob/main/LICENSE`. Los comentarios contienen nombres y correos
+  de personas.
+- **Descarga:** `https://publicsuffix.org/list/public_suffix_list.dat`, formato `psl`, sin clave, solo desde
+  publicsuffix.org (condición del propio proyecto PSL); recomendado semanal. `kind: "psl"`.
+  `attribution_url: "https://publicsuffix.org/"`.
+- **Licencia:** `MPL-2.0`; texto oficial en `LICENSES/MPL-2.0.txt`.
+- **Condiciones** (dictamen del 2026-12-11, §3.4 y §4.3–§4.4): (1) descarga solo desde publicsuffix.org; (2) fichero
+  separado (MPL §3.2), nunca fusionado con otra lista; (3) si se transforma (formato binario o recortado), el
+  fichero transformado es «Modification» (MPL §1.10) y se publica también su forma fuente bajo MPL-2.0, con el mismo
+  adjunto de `publish_lists.py`; (4) no se meten en la app ni se muestran los comentarios (nombres y correos): se
+  quitan al transformar; (5) prohibido obtener la PSL a través de un *crate* que la incruste sin un dictamen
+  nominativo.
+- **Uso:** no es lista de bloqueo: da el dominio registrable para el motor y para el control de falsos positivos.
+  C0.2: no aplica.
+- **Retirada:** la general; además, si la cabecera pasa a declarar «Incompatible With Secondary Licenses», se
+  suspende hasta un dictamen.
+- **Atribución.** Manifiesto: `name: "Public Suffix List (Mozilla Foundation)"`, `license: "MPL-2.0"`. `NOTICE`,
+  literal del dictamen: «Public Suffix List, Mozilla Foundation and contributors, MPL-2.0, https://publicsuffix.org/»,
+  con el texto de la MPL en `LICENSES/MPL-2.0.txt`.
+- **Veredicto:** **admitida con condiciones**.
+
+### et-open-phishing
+
+- **Fuentes primarias consultadas (2026-12-10):**
+  - `https://rules.emergingthreats.net/open/suricata-5.0/LICENSE` (HTTP 200): «Rules with sids 1
+    through 3464, and 100000000 through 100000908 are under the GPLv2»; «Rules with sids 2000000
+    through 2799999 are from Emerging Threats and are covered under the BSD License as follows:
+    Copyright (c) 2003-2026, Emerging Threats. All rights reserved. Redistribution and use in
+    source and binary forms, with or without modification, are permitted provided that…»; y los
+    sids 2800000–2900000 son ETPro, con otra licencia. La tercera cláusula tiene una errata de
+    plantilla: «Neither the name of the nor the names of its contributors…». Se trata como
+    BSD-3-Clause y se copia el texto tal cual.
+  - `https://rules.emergingthreats.net/open/suricata-5.0/emerging.rules.tar.gz` (HTTP 200,
+    5 719 266 bytes, `last-modified: Wed, 09 Dec 2026 22:47:42 GMT`). Contiene también
+    `gpl-2.0.txt`, `BSD-License.txt` y ficheros de terceros (`3coresec`, `ciarmy`, `compromised`,
+    `dshield`, `botcc`, `threatview_CS_c2.rules`, `tor`).
+  - `https://rules.emergingthreats.net/OPEN_download_instructions.html`: la descarga automática
+    está prevista y recomendada «once daily»; aviso de limitación con HTTP 429. No hay condiciones
+    que prohíban la redistribución ni el uso comercial.
+  - Foro `https://community.emergingthreats.net/t/licensing-of-third-party-rules/2396` (2025-01):
+    un empleado de ET dice que 3CoreSec y Threatview «are under agreement with Proofpoint» para
+    entrar en ET Open, y que la situación de CI Army está por confirmar. El rango 2100000–2103999
+    son reglas GPL de Snort mantenidas por ET.
+- **Contenido de `emerging-phishing.rules` (hoy):** 2 954 reglas, sids entre 2012630 y 2072925
+  (todas en el rango BSD; ninguna en 2100000–2103999). Solo 658 dan un nombre exacto
+  (`dns.query` 414, `tls.sni` 244). De ellas:
+  - **410 citan informes de terceros** (`reference:url`: Mandiant 132, twitter.com/x.com 116,
+    otx.alienvault.com 57, Group-IB 20, threatconnect.com 14, abnormal.ai 14…);
+  - **470 no se han actualizado desde antes de junio de 2025**, y hay reglas de 2015 a 2023: los
+    dominios de phishing duran poco y se vuelven a registrar, de modo que una regla vieja puede
+    señalar a un titular nuevo e inocente;
+  - **160 son propias** (sin referencia o con referencia solo a Proofpoint/ET) **y recientes**;
+    dan unos **80 dominios** (recuento aproximado de hoy; p. ej. reglas «Observed DNS Query to
+    TA461 Domain», nomenclatura de actores de Proofpoint).
+- **Análisis.** La licencia BSD cubre las reglas, que son los propios datos (punto 2 ✔). Pero el
+  criterio del proyecto rechaza los indicadores copiados de informes de terceros cuyas condiciones
+  no constan (`mvt-indicators`, 2026-12-06). Las reglas que citan a Mandiant, OTX o publicaciones
+  en X están en ese caso: aunque un dominio suelto es un hecho, el proyecto no puede acreditar que
+  esos terceros permitan redistribuir sus listas en bloque. Ante la duda, solo se admite el
+  subconjunto propio y reciente.
+- **Descarga:** el paquete completo anterior, **una vez al día**. Se descarga el paquete, pero
+  solo se lee `rules/emerging-phishing.rules`; nada más se procesa ni se redistribuye. **Nota
+  técnica:** el canal solo admite hoy `archive: "zip"`; hay
+  `https://rules.emergingthreats.net/open/suricata-5.0/emerging.rules.zip`, o se puede bajar
+  `…/suricata-5.0/rules/emerging-phishing.rules` (el índice de ET dice que el directorio
+  `rules` tiene el mismo contenido). Hace falta un extractor nuevo de reglas Suricata.
+- **Licencia:** `BSD-3-Clause` (texto de ET, con la errata), solo para sids 2000000–2799999.
+- **Condiciones:**
+  - (a) **Solo** `emerging-phishing.rules`; **solo** sids 2000000–2099999; **nunca** ficheros de
+    terceros, reglas GPL (1–3464, 2100000–2103999, 100000000–100000908) ni ETPro.
+  - (b) **Solo reglas propias**: sin `reference:url` o con referencias solo a `proofpoint.com` o
+    `emergingthreats.net`, y cuyo `msg` no atribuya el hallazgo a un tercero («Observed by», «@»,
+    «h/t»).
+  - (c) **Solo reglas recientes:** `updated_at` en los últimos 18 meses; la regla que envejece
+    sale en la siguiente compilación.
+  - (d) Solo el nombre exacto de `dns.query` o `tls.sni` con `content` igual al dominio
+    (o `endswith`). Nada de patrones parciales, URL ni contenido HTTP. Se descartan las reglas cuyo
+    `msg` diga «compromised» o «legitimate».
+  - (e) No se usa la extracción de tweedge (`hosts.tweedge.net`), que no aplica (b) ni (c).
+  - (f) Aviso BSD completo en `NOTICE` y «Licencias». «Emerging Threats» y «Proofpoint» solo en
+    la atribución; nunca para promocionar EgtKorin (cláusula 3).
+  - (g) Mensaje neutro: «bloqueado porque figura en Emerging Threats Open (phishing)».
+  - (h) Descarga como máximo una vez al día, sin reintentos agresivos.
+  - (i) Antes de activarla, el abogado revisa la primera salida del extractor (lista de dominios
+    con su sid) y se mide el solape con las demás fuentes.
+- **Correcciones:** foro de ET (`https://community.emergingthreats.net/`, categoría de falsos
+  positivos). Para el reclamante, el canal del proyecto *[el del §4.2; antes `never-block`]* y remisión a ET.
+- **Datos personales:** dominios registrados por actores de phishing; con la condición (d), sin
+  webs comprometidas. Riesgo bajo.
+- **Lista de control:** 1 BSD (rango), con GPL y ETPro en el mismo paquete ⚠ (condición a) ·
+  2 la licencia cubre las reglas ✔ · 3 ✔ · 4 procedencia mixta ⚠ (condición b) · 5 descarga
+  diaria prevista por ET ✔ · 6 ~80 dominios del subconjunto ✔ · 7 diaria ✔ · 8 foro de ET ✔ ·
+  9 texto BSD completo ✔ · 10 abajo ✔ · 11 sin marca ✔ · 12 esta ficha.
+- **Atribución.** Manifiesto: `name: "Emerging Threats Open (phishing rules, ET-authored subset)"`,
+  `license: "BSD-3-Clause"`. `NOTICE`:
+
+  ```text
+  - Emerging Threats Open ruleset, emerging-phishing.rules (sids 2000000-2099999, ET-authored
+    rules only; domain names extracted by EgtKorin) -
+    https://rules.emergingthreats.net/open/suricata-5.0/
+    No cooperation, partnership or endorsement by Emerging Threats or Proofpoint is implied.
+
+    Copyright (c) 2003-2026, Emerging Threats
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without modification, are
+    permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice, this list of
+      conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice, this list of
+      conditions and the following disclaimer in the documentation and/or other materials
+      provided with the distribution.
+    * Neither the name of the nor the names of its contributors may be used to endorse or
+      promote products derived from this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS AS IS AND ANY EXPRESS OR
+    IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+    AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+    CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+    THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+    OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+  ```
+
+  (Texto copiado del LICENSE de ET del 2026-12-10, incluida la errata; si ET la corrige, se
+  actualiza.)
+- **Notas (2026-12-20):**
+  - **Descarga elegida:** `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules`
+    (fichero suelto, sin comprimir, sin clave; HTTP 200 el 2026-12-20), formato nuevo `suricata-et` con extractor
+    propio que aplica (a)–(d). `kind: "phishing"`. `attribution_url: "https://rules.emergingthreats.net/open/suricata-5.0/"`.
+    URL de la licencia: `https://rules.emergingthreats.net/open/suricata-5.0/LICENSE` (leída el 2026-12-10).
+  - **C0.2:** grupo b. Antes de activarla, medición de admisión (§1.5) con CrUX y, para los nombres que no son webs,
+    con la referencia fuera de línea del §10.6, además de la revisión de la condición (i). Sin esa medición no entra.
+  - **Retirada:** la general; además, la regla que pasa de 18 meses sin actualizar sale en la siguiente compilación
+    (condición (c)), y si ET cambia la licencia del rango 2000000–2799999, la fuente se suspende.
+  - **Errata de la licencia:** el texto se copia tal cual, con su errata; la comprobación de `NOTICE`
+    (`check_notice_covers.py`) busca hoy la frase BSD-3 sin errata, y la tarea que active la fuente la adapta sin
+    alterar el texto de ET.
+- **Veredicto:** **admitida con condiciones, solo el subconjunto (a)–(d)**. El fichero completo y
+  la extracción de tweedge: **dudosas — no usar**. Valor práctico bajo (unos 80 dominios).
+
+### ublock-badware
+
+- **Fuentes primarias (2026-12-11; licencia comprobada de nuevo el 2026-12-20):**
+  `https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE` (texto íntegro de la GPLv3, sin declaración de
+  versión); `filters/badware.txt`: cada entrada cita su informe o *issue*; no hay `!#include` de listas ajenas, solo
+  bloques `!#if` de entorno. Son entradas propias de los colaboradores de uAssets, no un agregador.
+- **Descarga:** `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt`, formato
+  `adblock`, sin comprimir, sin clave. `kind: "malware"` (la lectura del texto por tipo la hace el abogado en el Plan
+  5c, tarea 19, que saca la fuente de su tipo si no cumple; el dictamen del 2026-12-11 recomendaba «Riesgo»).
+- **Licencia:** `GPL-3.0-only`: por GPLv3 §14, a falta de declaración de versión se puede elegir cualquier versión
+  publicada, y se elige la 3. Salida GPL-3.0-only con la fuente adjunta.
+- **Subconjunto (decisión del director del 2026-12-20, sobre el dictamen del 2026-12-11, §3.11, y la C0.2.b):**
+  - solo reglas puras `||dominio^` **sin** `$doc` ni ningún otro modificador (57 el 2026-12-11); las reglas con
+    `$doc` (2 196 reglas de host el 2026-12-20) se descartan y se cuentan;
+  - se excluyen todas las reglas con ruta: convertidas en un bloqueo DNS bloquearían todo el *host*;
+  - se descarta, no se convierte, cualquier otro modificador;
+  - **revisión una a una** de cada regla admitida antes de activarla (vía de menos de 2 000 entradas de C0.2.b),
+    repetida en cada revisión semestral; una regla revisada queda marcada por la huella de la regla y de la entrada
+    que se deriva de ella, y si cambia, vuelve a esperar revisión; solo entran las reglas revisadas, y una revisión
+    una a una cuenta como confirmación;
+  - solo entran las reglas que la revisión confirma como estafa, anuncio malicioso o *phishing*; las demás no se
+    marcan y no entran;
+  - **retención:** por encima de 2 000 reglas puras, la fuente se retiene hasta una revisión.
+- **Revisión (la hace el Plan 5c, tarea 16):** aquí se anotan solo el **número** de reglas admitidas, la **fecha** y
+  el **método**. El anexo de la revisión (cada dominio con su motivo) no se publica: es una afirmación del proyecto
+  sobre sitios con nombre. *Pendiente de la tarea 16.*
+- **Texto neutro:** el del tipo en que quede tras la tarea 19, atribuido a la lista («figura en una lista de…»).
+- **Retirada:** la general; además, si `badware.txt` empieza a incluir listas ajenas (`!#include`), se suspende.
+- **Atribución.** Manifiesto: `name: "uBlock Origin uAssets (Badware risks)"`, `license: "GPL-3.0-only"`. `NOTICE`:
+  `- uBlock Origin uAssets, filters/badware.txt, by the uBlock Origin contributors (GPL-3.0; modified by EgtKorin: reviewed host rules only) - https://github.com/uBlockOrigin/uAssets`
+  (atribución del dictamen: «uBlock Origin uAssets, colaboradores de uBlock Origin,
+  https://github.com/uBlockOrigin/uAssets, GPL-3.0, modificada»).
+- **Veredicto:** **admitida con condiciones** (solo reglas revisadas una a una).
+
+### echap-stalkerware-websites
+
+- **Fuente:** `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml`, la misma fuente y
+  licencia que `echap-stalkerware-hashes` (§9: CC-BY-4.0, revisión semestral, retirada del crédito a petición).
+  Formato nuevo `echap-websites`. Esta ficha cubre **solo** el campo `websites`; los campos `packages` y
+  `certificates`, y su entrada de `data/sources.json`, son del Plan (ii).
+- **Contenido (2026-12-20, medición aproximada):** unos 1 971 elementos de lista en el YAML, sin aislar `websites`,
+  con nombres del primer tramo de popularidad.
+- **Veredicto (2026-12-20): no activable en la V1; sin entrada.** Son las webs de los vendedores, que según la regla
+  del §10.3.1 quedan fuera siempre cuando se trata de apps de monitorización que se anuncian abiertamente, y el
+  director aceptó esa regla entera. El Plan (ii) no la activa sin el control de falsos positivos o una revisión una a
+  una del campo `websites` exacto, y sin un dictamen nuevo que la concilie con el §10.3; nunca como `malware` para
+  esas webs.
+- **Atribución:** la de Echap en `NOTICE` (§9), si algún día entra.
+
+### zscaler-iocs
+
+- **Fuentes primarias (2026-12-11; licencia comprobada de nuevo el 2026-12-20):**
+  `https://github.com/threatlabz/iocs/blob/main/LICENSE`: MIT, «Copyright (c) 2022 Zscaler ThreatLabz». Repositorio de
+  IOC de campañas, en ficheros de texto sin formato uniforme (109 ficheros `.txt` en la rama `main`, último *commit*
+  `8c01e81`, 2026-10-29).
+- **Descarga:** `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip`, `archive: "zip"`,
+  `members: "*/*.txt"`, formato nuevo `hashes-text` (extracción por expresión regular de SHA-256, con prueba).
+  `kind: "hashes"`. *[El 2026-12-20 el *proxy* de la sesión respondió 403 a la descarga del zip, como con ESET; la CI la
+  verifica.]*
+- **Licencia:** `MIT`; aviso íntegro en `NOTICE`.
+- **Condiciones** (dictamen del 2026-12-11, §3.15): (a) solo SHA-256 de los ficheros de IOC de campañas; (b) se
+  excluyen las URL de GitHub, de Google Play y de alojamientos legítimos y cualquier dominio de servicio compartido;
+  (c) los nombres de paquete sacados de enlaces de Play solo entrarían tras una revisión manual (¿sigue publicada?,
+  ¿es del atacante o una app legítima suplantada?): no se extraen en el Plan 5c; (d) las exclusiones de
+  `data/hashes-allow.txt` en la revisión semestral; (e) C0.2: no aplica (no contiene dominios).
+- **Texto neutro:** el de la lista de *hashes* («coincide con la lista de malware conocido»); al entrar, la frase de
+  fuentes pasa a nombrar también a Zscaler ThreatLabz y su prueba cambia en la misma tarea.
+- **Retirada:** la general.
+- **Atribución.** Manifiesto: `name: "Zscaler ThreatLabz IOCs"`, `license: "MIT"`. `NOTICE`:
+  `- Zscaler ThreatLabz IOCs, SHA-256 hashes from the .txt files (MIT) - Copyright (c) 2022 Zscaler ThreatLabz - https://github.com/threatlabz/iocs`,
+  con el texto MIT.
+- **Veredicto:** **admitida con condiciones** (solo SHA-256).
+
+### easylist
+
+- **Fuentes primarias (2026-12-11):** `https://easylist.to/pages/licence.html`: «dual licensed under the GNU General
+  Public License version 3 of the License, or (at your option) any later version, and Creative Commons
+  Attribution-ShareAlike 3.0 Unported, or (at your option) any later version. You may use and/or modify the files as
+  permitted by either licence». La licencia es disyuntiva: se toma **solo la rama GPL-3.0-or-later**, y por «or any
+  later version» se elige la versión 3; la rama CC-BY-SA-3.0 no se usa, así que su exclusión no se activa.
+- **Exclusión nominativa levantada:** por el titular el 2026-12-11 (decisión al pie del dictamen de ampliación; §1.1
+  y diseño v1).
+- **Descarga:** `https://easylist.to/easylist/easylist.txt`, formato `adblock`, sin clave, solo desde easylist.to,
+  respetando `! Expires` y la protección de Cloudflare (una descarga diaria como máximo, agente de usuario genérico);
+  sin espejos de terceros. `kind: "ads"`. `attribution_url: "https://easylist.to/"`.
+- **Licencia:** `GPL-3.0-or-later` (rama elegida); salida GPL-3.0-only con la fuente adjunta.
+- **Condiciones** (dictamen del 2026-12-11, §3.3 y §3.8): solo reglas puras `||dominio^`, sin modificadores, rutas,
+  excepciones `@@` ni reglas cosméticas (unas 49 000 el 2026-12-11); se descarta, no se convierte, cualquier regla con
+  modificador; C0.2 grupo c (§10.1); «EasyList» solo en la atribución, nunca en la promoción.
+- **Texto neutro:** «coincide con una lista de servidores de anuncios (EasyList)».
+- **Retirada:** la general; además, si la página de licencia deja de ofrecer la rama GPL, se suspende.
+- **Atribución.** Manifiesto: `name: "EasyList"`, `license: "GPL-3.0-or-later"`. `NOTICE`:
+  `- EasyList and EasyPrivacy, by The EasyList authors (https://easylist.to/), used under the GPL-3.0-or-later branch of their dual licence (domain rules only; modified by EgtKorin) - https://easylist.to/`
+  (texto de la propia página: «The EasyList authors (https://easylist.to/)»).
+- **Veredicto:** **admitida con condiciones** (2026-12-11).
+
+### easyprivacy
+
+- **Fuentes primarias, licencia, exclusión levantada, condiciones, retirada y atribución:** las de `easylist`.
+- **Descarga:** `https://easylist.to/easylist/easyprivacy.txt`, formato `adblock`, sin clave. `kind: "trackers"`.
+  `attribution_url: "https://easylist.to/"`. Reglas puras `||dominio^`: unas 43 600 el 2026-12-11.
+- **Texto neutro:** «coincide con una lista de servidores de rastreo (EasyPrivacy)».
+- **Manifiesto:** `name: "EasyPrivacy"`, `license: "GPL-3.0-or-later"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11).
+
+### adguard-filters
+
+Condiciones comunes de las ocho fichas `adguard-*` siguientes; forman parte, enteras, de cada una de ellas. No es una
+fuente ni una entrada.
+
+- **Decisión del titular (2026-12-11), en sus palabras:** «AdGuard pero si es compatible con nuestra licencia y está
+  disponible algo de AdGuard si podríamos poner algo que este compatible». Relaja el principio «Nada se copia de
+  AdGuard» **solo para listas de datos**; el código, el motor de reglas, la sintaxis propia y el diseño de AdGuard
+  siguen sin copiarse (diseño v1, §3.1, modificación del 2026-12-11).
+- **Licencia (2026-12-11; comprobada de nuevo el 2026-12-20):** cada filtro lleva `! License:
+  https://github.com/AdguardTeam/AdguardFilters/blob/master/LICENSE`, texto íntegro de la GPLv3 sin declaración de
+  versión; por GPLv3 §14 se elige la versión 3: `GPL-3.0-only`.
+- **Procedencia:** las secciones de servidores solo tienen `!#include` de la lista MIT `cname-trackers` ya aprobada
+  (no se expanden: son comentarios para el compilador) y ninguna mención de EasyList ni de otras listas. Rechazados:
+  los filtros compilados Base y Tracking Protection (incluyen EasyList o EasyPrivacy), el AdGuard DNS filter
+  (agregador), Annoyances y URL Tracking. Riesgo residual de copias puntuales de EasyList sin declarar, aceptado como
+  el de uBlock, con retirada inmediata ante cualquier reclamación.
+- **Condiciones del dictamen del 2026-12-11, §3.20, que se mantienen todas:**
+  1. solo los ocho ficheros exactos de la rama `master` (reglas puras contadas el 2026-12-11: Base `adservers` 687,
+     Base `adservers_firstparty` 315, Mobile `adservers` 881, Spanish `adservers` 49, Spanish `adservers_firstparty` 9,
+     Spyware `tracking_servers` 1 500, Spyware `tracking_servers_firstparty` 6 112, Spyware `mobile` 1 122);
+  2. solo reglas `||dominio^` sin `$` ni ruta; se descartan, no se convierten, `$third-party`, `$domain=`, `@@`, las
+     reglas cosméticas y de *scriptlet*, las líneas `!#include` y los comentarios;
+  3. atribución en `NOTICE` y en «Licencias» (abajo); la marca «AdGuard» solo ahí, nunca en el nombre, la promoción
+     ni las capturas de EgtKorin, y sin sugerir afiliación;
+  4. oferta de fuente: las listas `ads` y `trackers` que incluyan estas entradas se publican como GPL-3.0-only,
+     `publish_lists.py` adjunta los ficheros descargados (o su URL y *commit* fijados) y el *script*, y la app enlaza
+     el *release* con la fuente;
+  5. descarga una vez al día como máximo y desde Actions;
+  6. falsos positivos: C0.2 y C0.3, y remisión a los *issues* de AdguardFilters cuando el error sea de origen;
+  7. las entradas nunca se copian a `data/` propio;
+  8. `cname-trackers` sigue siendo una fuente aparte; no se duplica a través de los `!#include`.
+- **Condiciones del dictamen del 2026-12-20 (§5.3), enteras:**
+  1. **Uso:** solo en las listas `ads` y `trackers`; nunca en `phishing`, `malware` ni «Precaución». Texto: «coincide
+     con una lista de servidores de anuncios o de rastreo (AdGuard Filters)».
+  2. **Secciones `*_firstparty`:** se descarta toda entrada que sea, ella misma, un **dominio registrable** (eTLD+1
+     según la Public Suffix List); solo se conservan los subdominios estrictos (`metrics.empresa.example` y no
+     `empresa.example`), para no bloquear la web principal de una empresa. Hoy, unas 314 entradas de unas 10 000. El
+     descarte usa la PSL real del canal (`publicsuffix-list`), no una aproximación de dos etiquetas (director,
+     2026-12-20): las tareas se ordenan para que la PSL esté antes.
+  3. **Ampliación de `never-block.txt`** antes de activarla: los *hosts* que necesitan Android y la app
+     (actualizaciones del sistema, Play Services y FCM si la app los usa, hora NTP, el canal de listas) y, cuando
+     exista `marcas.json`, los dominios oficiales de las marcas. Cada adición se justifica en un comentario del propio
+     fichero, es el *host* más estrecho que sirve y respeta el tope de 64 KiB; un dominio registrable pasa por el
+     abogado.
+  4. **Plataformas y sufijos:** se descarta toda entrada que sea un sufijo público o el dominio genérico de una
+     plataforma de alojamiento; los subdominios concretos se conservan.
+  5. **Tope:** una alarma, no un corte. Si el total de las ocho secciones crece más de un 50 % entre dos
+     compilaciones, o pasa de 25 000 reglas puras, la compilación avisa y la fuente se retiene hasta una revisión
+     (por la lógica de suelos de la tarea 18; las fuentes retenidas se nombran).
+  6. **Reversibilidad:** «Permitir este dominio» siempre visible en el aviso de bloqueo de `ads` y `trackers`.
+  7. **Canal:** C0.3, con remisión a los *issues* de AdguardFilters cuando el error venga de la fuente.
+- **Retirada:** la general y, además, retirada inmediata de la sección ante cualquier reclamación de su titular.
+- **Atribución.** `NOTICE` (una línea para las ocho):
+  `- AdGuard Filters (ad server and tracking server sections), by AdGuard Software Ltd and contributors (GPL-3.0; modified by EgtKorin: domain rules only, normalised and deduplicated) - https://github.com/AdguardTeam/AdguardFilters`,
+  seguida de «No cooperation, partnership or endorsement by AdGuard Software Ltd is implied.». Texto del dictamen
+  para «Licencias»: «AdGuard Filters (secciones de servidores de anuncios y de rastreo), AdGuard Software Ltd y
+  colaboradores, https://github.com/AdguardTeam/AdguardFilters, GPL-3.0, modificada (solo reglas de dominio,
+  normalizadas y deduplicadas)».
+
+### adguard-base-adservers
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 687.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Base, adservers)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-base-adservers-firstparty
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 315.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Base, adservers first-party)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-mobile-adservers
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 881.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Mobile, adservers)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-spanish-adservers
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 49.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-spanish-adservers-firstparty
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "ads"`. Reglas puras `||dominio^` el 2026-12-11: 9.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers first-party)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-tracking-servers
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "trackers"`. Reglas puras `||dominio^` el 2026-12-11: 1 500.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-tracking-servers-firstparty
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "trackers"`. Reglas puras `||dominio^` el 2026-12-11: 6 112.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20). **Sección `*_firstparty`:** se descarta toda entrada que sea un dominio registrable según la PSL (condición 2 del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers first-party)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+### adguard-mobile-tracking
+
+- **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` (HTTP 200 el 2026-12-20), formato `adblock`, sin comprimir, sin clave.
+  `kind: "trackers"`. Reglas puras `||dominio^` el 2026-12-11: 1 122.
+- **Licencia:** `GPL-3.0-only` (URL y fecha en [`adguard-filters`](#adguard-filters)).
+- **Condiciones, texto neutro, retirada y atribución:** las de [`adguard-filters`](#adguard-filters), enteras (§3.20
+  del dictamen del 2026-12-11 y §5.3 del dictamen del 2026-12-20).
+- **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, mobile)"`, `license: "GPL-3.0-only"`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
+
+### notrack-trackers
+
+- **Fuentes primarias (2026-12-11):** cabecera «License: GNU General Public License v3.0» de
+  `notrack-blocklist.txt` y `LICENSE` GPLv3 en `https://gitlab.com/quidsup/notrack-blocklists`. Lista propia del
+  autor, clasificada por empresa: 15 214 dominios, actualizada el 2026-10-22.
+- **Descarga:** `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt`, formato
+  `domains` con un comentario `#Empresa - Tracker` por línea, sin clave. `kind: "trackers"`.
+  `attribution_url: "https://gitlab.com/quidsup/notrack-blocklists"`. Solo este fichero; `notrack-malware.txt` no se
+  ha evaluado y queda fuera.
+- **Licencia:** `GPL-3.0-only`; salida GPL-3.0-only con la fuente adjunta.
+- **Condiciones** (dictamen del 2026-12-11, §3.13): el lector quita el comentario de cada línea y **no** muestra la
+  clasificación por empresa en la app; se queda solo el dominio (C0.4); C0.2 grupo c.
+- **Texto neutro:** «coincide con una lista de servidores de rastreo (NoTrack)».
+- **Retirada:** la general; además, si pasa 18 meses sin actualizarse, la fuente se suspende.
+- **Atribución.** Manifiesto: `name: "NoTrack Tracker Blocklist (QuidsUp)"`, `license: "GPL-3.0-only"`. `NOTICE`:
+  `- NoTrack Tracker Blocklist, by QuidsUp (GPL-3.0; modified by EgtKorin: domains only, company labels removed) - https://gitlab.com/quidsup/notrack-blocklists`
+  (atribución del dictamen: «NoTrack Tracker Blocklist, QuidsUp, https://gitlab.com/quidsup/notrack-blocklists,
+  GPL-3.0, modificada»).
+- **Veredicto:** **admitida con condiciones** (2026-12-11).
+
+### jcoscia-evasive-ads
+
+- **Fuentes primarias (2026-12-11; repositorio visto de nuevo el 2026-12-20):**
+  `https://codeberg.org/jcoscia/evasive-ads-blocklist/src/branch/main/LICENSE`: CC0 1.0. El README dice que la lista
+  es automática, con salvaguardas de las *warninglists* de MISP.
+- **Descarga:** `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` (rama `main`, un
+  dominio por línea), sin clave, una vez al día como máximo. `kind: "ads"`.
+  `attribution_url: "https://codeberg.org/jcoscia/evasive-ads-blocklist"`. *[El 2026-12-20 Codeberg limitó las
+  descargas desde la sesión (HTTP 429); la CI verifica la descarga.]*
+- **Licencia:** `CC0-1.0`.
+- **Condiciones** (dictamen del 2026-12-11, §3.7): atribución de cortesía (CC0 no la exige); los dominios son
+  efímeros: las entradas que desaparecen de la fuente salen en la compilación siguiente; C0.2 grupo c.
+- **Texto neutro:** «coincide con una lista de servidores de anuncios».
+- **Retirada:** la general.
+- **Atribución.** Manifiesto: `name: "evasive-ads-blocklist (jcoscia, Adcash)"`, `license: "CC0-1.0"`. `NOTICE`:
+  `- evasive-ads-blocklist, adcash.txt, by jcoscia (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://codeberg.org/jcoscia/evasive-ads-blocklist`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11).
+
+### perflyst-smarttv
+
+- **Fuentes primarias (2026-12-11; comprobada de nuevo el 2026-12-20):**
+  `https://github.com/Perflyst/PiHoleBlocklist/blob/master/LICENSE`: MIT, «Copyright (c) 2018 Perflyst». Mismo
+  repositorio que las dos fuentes Perflyst ya aprobadas (§3).
+- **Descarga:** `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt`, formato `domains`,
+  sin clave. `kind: "trackers"`.
+- **Licencia:** `MIT`; aviso MIT en `NOTICE`, como el de las otras dos.
+- **Condiciones** (dictamen del 2026-12-11, §3.6): revisar que no bloquee dominios de actualización de *firmware* ni
+  de servicio esencial del televisor (si se bloquean, el televisor queda sin parches); esos dominios van a «nunca
+  bloquear»; valor bajo para una app Android; C0.2 grupo c.
+- **Texto neutro:** «coincide con una lista de servidores de rastreo».
+- **Retirada:** la general.
+- **Atribución.** Manifiesto: `name: "Perflyst PiHoleBlocklist (SmartTV)"`, `license: "MIT"`. `NOTICE`:
+  `- Perflyst PiHoleBlocklist: SmartTV.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist`.
+- **Veredicto:** **admitida con condiciones** (2026-12-11).
+
+### scamsniffer-domains
+
+- **Licencia:** GPL-3.0 (`https://github.com/scamsniffer/scam-database`, LICENSE y README, comprobados el 2026-12-11
+  y de nuevo el 2026-12-20): compatible. El README no vinculante para coautores, resuelto a favor: los datos son de
+  quien los licencia.
+- **Veredicto (2026-12-20): fuera de la V1**, también cuando exista el control de falsos positivos (decisión del
+  director del 2026-12-20). Sustituye a la admisión del 2026-12-11. **Porqué** (dictamen del 2026-12-20, §4.1): de
+  sus 367 237 entradas, 35 están entre los 100 000 sitios más visitados de una lista pública de popularidad (120 en el
+  primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos: el tipo de
+  error que ninguna lista de popularidad detecta. Las medidas alternativas no bastan para una lista grande y
+  heterogénea que dice «estafa» (§10.5).
+- **Lo que la traería de vuelta** (dictamen del 2026-12-20, §5.4): que el canal tenga una resta de dominios populares
+  y que una medición previa muestre 0 entradas del top 100 000 tras la resta y la exclusión de plataformas; seguirían
+  aplicándose las condiciones del dictamen del 2026-12-11 (§3.14), más la exclusión de las plataformas de contenido de
+  usuarios y de los acortadores genéricos, y el uso solo en la lista `phishing`, con remisión a sus *issues*. Además,
+  una nueva decisión del director y del titular.
+- **Sin URL de descarga activa, sin entrada y sin lector:** la prueba del manifiesto sigue rechazando su `id`.
+
+### netapi-compromised
+
+- **Veredicto (2026-12-20): fuera definitivamente** (titular, 2026-12-20: «NetAPI fuera definitivamente»), aunque el
+  abogado la admitía con condiciones (dictamen del 2026-12-20, §5.2: licencia CC BY 4.0 compatible; solo sus 566
+  entradas de detección propia, 0 entre los 100 000 primeros; solo como «Precaución» del comprobador, nunca en el
+  filtro DNS). Sus condiciones de servicio (indemnidad, ley y tribunales de Chipre, cambio unilateral) no llegaron a
+  valorarse para el titular.
+- Su **Top 1M tampoco se usa como lista de popularidad** (§10.2); el análisis de su licencia se conserva solo como
+  constancia.
+- **Sin URL de descarga activa ni entrada.**
+
+### unicode-confusables
+
+- **Decisión del usuario (2026-12-09):** excepción nominativa Unicode-3.0 **solo** para la tabla oficial
+  `confusables.txt` del Consorcio Unicode (UTS #39), revisada por el abogado y anotada aquí; hay que copiar el aviso de
+  licencia y fijar la versión (diseño del Plan 5c, §10).
+- **Fuente:** `https://www.unicode.org/Public/security/latest/confusables.txt`. Leída el 2026-12-20: «Version:
+  18.0.0», «Date: 2026-08-06».
+- **Licencia:** `Unicode-3.0` (UNICODE LICENSE V3, `https://www.unicode.org/license.txt`, leída el 2026-12-20,
+  «Copyright © 1991-2026 Unicode, Inc.»). Permite usar, copiar, modificar, publicar y distribuir los *Data Files*
+  siempre que el aviso de copyright y permiso acompañe a las copias o figure en la documentación asociada. Texto
+  oficial en `LICENSES/Unicode-3.0.txt`; aviso en `NOTICE`. Licencia permisiva, compatible con GPLv3.
+- **Uso:** dato del motor (`core/crates/korin-core/data/confusables.txt`), dentro del APK, copia sin modificar
+  (cabecera SPDX `None` en `scripts/check_spdx_headers.py`); no es fuente del canal ni tiene entrada en
+  `data/sources.json`. Solo esta tabla: `Scripts.txt` u otros ficheros de Unicode necesitarían otra excepción.
+- **Versión fijada:** la que fije el Plan 5c, tarea 4 (`CONFUSABLES_VERSION`), con su SHA-256
+  (`CONFUSABLES_SHA256`), que se anotan aquí en esa tarea. *Pendiente de la tarea 4.*
+- **Condiciones:** el nombre del Consorcio Unicode no se usa para promocionar EgtKorin (última cláusula de la
+  licencia); la tabla se actualiza solo con una nueva versión fijada y su SHA-256.
+- **Atribución.** `NOTICE`: el aviso de copyright y permiso de la licencia, entero, en la sección del Plan 5c.
+- **Veredicto:** **aprobada** (excepción nominativa del usuario, 2026-12-09).
+
+## 12. Datos propios del Plan 5c
+
+Ficheros del proyecto (Apache-2.0, como el resto de `data/`; nunca reciben entradas de una fuente copyleft ni de
+ninguna lista ajena):
+
+| Fichero | Contenido |
+|---|---|
+| `data/marcas.json` | dominios oficiales de marcas que se suelen suplantar (bancos, operadores, administraciones, paquetería) |
+| `data/acortadores.txt` | acortadores de enlaces principales; preferencia sobre las listas de terceros |
+| `data/alojamientos.txt` | servicios de alojamiento gratuito y de DNS dinámico (la señal se aplica solo a subdominios) |
+| `data/alojamientos-exactos.txt` | *hosts* exactos de contenido de usuarios (regla 2 del control, §10.1) |
+| `data/no-precaucion.txt` | entradas (`<tipo> <dominio>`) que una fuente ajena trae por error a `shorteners` o `hosting` y se quitan |
+| `data/parametros-de-rastreo.txt` | parámetros de rastreo que la limpieza del enlace quita antes de abrirlo |
+
+**Método (vale para todos):**
+
+1. **Cada entrada se comprueba en la web del propio titular o fabricante** (la marca, el servicio o el proveedor):
+   página consultada (URL) y fecha de consulta, por entrada o por grupo, en el propio fichero o en su registro, como
+   en `docs/legal/firmas-de-rastreadores.md`; el registro por entrada es `docs/legal/datos-propios-comprobador.md`
+   (Plan 5c). Sin esa comprobación, la entrada no entra. El dato final es del proyecto.
+2. **Wikidata P856 solo como pista**, con las condiciones (a)–(e) de la ficha `wikidata-p856` (abajo): consulta manual
+   y moderada, verificación en la web oficial, solo organizaciones, solo nombres de dominio, atribución de cortesía en
+   la cabecera de `data/marcas.json`.
+3. **Nada se copia** de ClearURLs, de AdGuard URL Tracking ni de ninguna otra lista ajena, ni siquiera de una fuente
+   aprobada para el canal: una lista ajena puede servir para saber qué buscar, nunca como origen de una entrada.
+4. **Solo datos de hecho**: nombres de dominio o de parámetros; sin logotipos, colores ni descripciones de terceros.
+   Las marcas se nombran solo como marcas protegidas (uso referencial, art. 37.1.c) y 37.2 Ley 17/2001).
+5. **Licencia y cabecera:** `SPDX-License-Identifier: Apache-2.0` en los ficheros de texto; `data/marcas.json`, que
+   no admite comentarios, declara su licencia en `NOTICE` y en su registro (Plan 5c).
+6. **Corrección:** por el canal del §4.2; una entrada errónea se corrige en la compilación siguiente.
+
+### wikidata-p856
+
+- **Fuentes primarias consultadas (2026-12-10):**
+  `https://www.wikidata.org/wiki/Wikidata:Licensing` (fuente leída en wikitexto): «All
+  structured data (i.e. the main, Property, Lexeme, and EntitySchema namespaces) is released into
+  the public domain under Creative Commons Zero»; y «When any Wikidata user makes a contribution…
+  that user applies a CC0 license to their contribution… irrespective of whether the user has any
+  claim of ownership to the data they contribute». Manual del servicio de consultas
+  (`https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual`): 60 s por consulta y HTTP
+  429 si se superan los límites. La política de *User-Agent* de Wikimedia se ha trasladado a
+  `foundation.wikimedia.org` (no releída hoy; la conocida exige un *User-Agent* identificativo).
+- **Qué aportaría:** pistas de dominios oficiales (P856) de bancos, operadores, administraciones y
+  empresas de paquetería para la **lista propia de marcas** del 5c (`data/marcas.json`,
+  Apache-2.0, §11.5 del diseño del 5c). No es una fuente del canal ni se consulta desde la app.
+- **Riesgos:** (a) calidad: el informe del 2026-12-09 vio fundaciones, entidades extinguidas y
+  webs que no son la banca; (b) vandalismo; (c) el aporte puede venir de bases ajenas (la propia
+  página lo admite), pero se usa solo como pista y cada dominio se comprueba en la web del titular,
+  así que no se extrae una parte sustancial de nada; (d) marcas: uso referencial (art. 37.1.c) y
+  37.2 Ley 17/2001; dictamen de ampliación §4.4.4).
+- **Condiciones:**
+  - (a) Solo como **ayuda de investigación**: consulta manual y moderada, con *User-Agent*
+    genérico del proyecto (sin datos del titular) y sin automatizar desde la app ni desde el canal.
+  - (b) Cada dominio que pase a `data/marcas.json` se **verifica en la web oficial del titular**,
+    con URL y fecha, como en `docs/legal/firmas-de-rastreadores.md`. El dato final es del
+    proyecto.
+  - (c) Solo organizaciones, nunca personas físicas (excluir instancias de Q5).
+  - (d) Solo nombres de dominio; sin logotipos, colores ni descripciones.
+  - (e) Atribución de cortesía en la cabecera de `data/marcas.json` («dominios localizados con
+    ayuda de Wikidata (CC0) y verificados en la web de cada titular»). No hace falta en `NOTICE`,
+    porque no se redistribuye ninguna base de Wikidata.
+- **Veredicto:** **admitida con condiciones**, solo como ayuda para redactar la lista propia.

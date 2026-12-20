@@ -2,14 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Checks on lists kept in the docs: the manual-check list of `docs/android.md` has its nine Plan 5b lines, and the
-pendientes file of Plan 5b holds every parked row of the final review's three triage tables."""
+pendientes file of Plan 5b holds every parked row of the final review's three triage tables; and the legal register
+keeps out what director ruling §76 and the round-3 texts keep out (unpublished opinions, a human promise in §4.7)."""
 import re
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_data_files import echap_open_conditions, flat  # noqa: E402  (functions only: no test class is imported)
+from test_data_files import echap_open_conditions, flat, legal_section  # noqa: E402  (functions only: no test class)
 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "docs" / "android.md"
@@ -251,6 +252,61 @@ class PendientesPlan5b(unittest.TestCase):
         self.assertEqual(1, len(problems(good, conditions=["(z) una condición que no está"])))
         with self.assertRaises(AssertionError):
             problems(good + "| CI-P01 | x | y | Plan 6 |\n")
+
+
+# Director ruling §76 (2026-12-20): these opinions name third parties with a judgement and are never committed, whole
+# or redacted; their conclusions and conditions are in docs/legal/fuentes-de-datos.md §10.
+UNPUBLISHED_OPINION_PATTERNS = ("*c02-tres-fuentes*", "*c02-ronda2*", "*residuo-tranco*")
+
+
+def unpublished_opinions(root):
+    """Paths under `root` whose file name matches one of the unpublished opinions, sorted."""
+    found = set()
+    for pattern in UNPUBLISHED_OPINION_PATTERNS:
+        found.update(p for p in root.rglob(pattern) if p.is_file())
+    return sorted(found)
+
+
+def wrong_app_item(section):
+    """Item 7 «App marcada por error» of §4 of fuentes-de-datos.md, flattened, up to the next numbered item."""
+    m = re.search(r"\n7\. \*\*App marcada por error\*\*(.*?)(?=\n\d+\. \*\*|\Z)", section, re.S)
+    if m is None:
+        raise AssertionError("no «App marcada por error» item in §4")
+    return flat(re.sub(r"^\s*> ?", "", m.group(1), flags=re.M))
+
+
+def human_promises(item):
+    """What item 7 must not say: a promise of a human confirmation to whoever reports an app (director §69.1)."""
+    low = item.lower()
+    return [bad for bad in ("si se confirma", "hashes-allow.txt") if bad in low]
+
+
+class LegalRegister(unittest.TestCase):
+    def test_unpublished_opinions_are_not_in_the_repository(self):
+        self.assertEqual([], unpublished_opinions(ROOT / "docs"))
+
+    def test_unpublished_opinions_self_test(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "legal" / "dictamenes").mkdir(parents=True)
+            (root / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md").write_text("x")
+            self.assertEqual([], unpublished_opinions(root))
+            for name in ("2026-12-20-c02-tres-fuentes.md", "x-c02-ronda2-redactado.md", "dictamen-residuo-tranco.md"):
+                (root / "legal" / "dictamenes" / name).write_text("x")
+            self.assertEqual(3, len(unpublished_opinions(root)))
+
+    def test_hash_section_promises_no_human_confirmation(self):
+        item = wrong_app_item(legal_section("## 4. "))
+        self.assertIn("ESET `malware-ioc`, Cisco Talos IOCs o Echap `stalkerware-indicators`", item)
+        self.assertIn("seguridad.egt17baa@gmail.com", item)
+        self.assertEqual([], human_promises(item))
+
+    def test_hash_section_self_test(self):
+        text = "\n7. **App marcada por error** x\n   > Si se confirma, su hash se añade a `data/hashes-allow.txt`.\n"
+        self.assertEqual(["si se confirma", "hashes-allow.txt"], human_promises(wrong_app_item(text)))
+        two_items = "\n7. **App marcada por error** pide la corrección.\n8. **Otro** si se confirma\n"
+        self.assertEqual([], human_promises(wrong_app_item(two_items)))
 
 
 if __name__ == "__main__":
