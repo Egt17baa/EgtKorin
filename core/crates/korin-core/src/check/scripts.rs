@@ -14,11 +14,15 @@
 //! Hiragana, Katakana and Bopomofo has its class here, except letters outside the Basic
 //! Multilingual Plane (Latin, Greek, Cyrillic and Arabic extensions, Arabic mathematical letters,
 //! the kana supplements and extensions, a few Han and Devanagari letters), which are
-//! [`ScriptClass::Other`]: mixed with any other class, never hidden. The other differences only
-//! count a Common character as a script, which can make a label mixed but never hides a mix: the
-//! Common signs inside script blocks above, and eight letters that `Scripts.txt` calls Common but
-//! whose `ScriptExtensions.txt` names their scripts (U+0374 Greek, U+0640 Arabic, U+3006 Han,
-//! U+30FC, U+FF70, U+FF9E and U+FF9F Katakana; U+A788 Latin), plus U+A9CF (Javanese, Other).
+//! [`ScriptClass::Other`]: mixed with any named class, but next to another `Other` script they are
+//! not seen, since any two `Other` scripts are not told apart (a known limit). Some characters are
+//! kept on a named class so that a mix with an `Other` script is still seen (`Other` is one shared
+//! bucket; moving them there would hide such mixes): the Coptic letters U+03E2–U+03EF on Greek,
+//! Small Seal U+3D000–U+3FC3F on Han, and eight letters that `Scripts.txt` calls Common but whose
+//! `ScriptExtensions.txt` names their scripts (U+0374 Greek, U+0640 Arabic, U+3006 Han, U+30FC,
+//! U+FF70, U+FF9E and U+FF9F Katakana; U+A788 Latin), plus U+A9CF (Javanese, Other). The other
+//! differences only count a Common sign inside a script block as that script, which can make a
+//! label mixed but never hides a mix.
 
 /// The script of a character, as far as the checker needs to tell them apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -85,9 +89,7 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x02E5, 0x02E9, Common),   // tone letters
     (0x02EA, 0x02EB, Bopomofo), // Bopomofo tone marks
     (0x02EC, 0x036F, Common),   // modifiers, combining diacritics
-    (0x0370, 0x03E1, Greek),
-    // U+03E2–U+03EF are Coptic letters: Other.
-    (0x03F0, 0x03FF, Greek),
+    (0x0370, 0x03FF, Greek),    // Coptic U+03E2–U+03EF kept on Greek (module doc)
     (0x0400, 0x052F, Cyrillic),
     (0x0530, 0x058F, Armenian),
     (0x0590, 0x05FF, Hebrew),
@@ -198,7 +200,7 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x1F000, 0x1F1FF, Common),   // game symbols, enclosed alphanumerics
     (0x1F200, 0x1F200, Hiragana), // square hiragana hoka
     (0x1F201, 0x1FBFF, Common),   // enclosed ideographic supplement, emoji, pictographs
-    (0x20000, 0x3CFFF, Han),      // CJK extensions B and later; Small Seal (U+3D000…) is Other
+    (0x20000, 0x3FFFF, Han),      // CJK extensions B and later; Small Seal U+3D000… kept on Han
     (0xE0000, 0xE01EF, Common),   // tags, variation selectors supplement
 ];
 

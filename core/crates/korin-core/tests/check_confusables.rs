@@ -237,8 +237,8 @@ fn script_of_follows_scripts_txt_for_letters() {
         ('\u{2E4}', ScriptClass::Latin),     // ˤ
         ('\u{2E5}', ScriptClass::Common),    // tone letter
         ('\u{3E1}', ScriptClass::Greek),     // ϡ
-        ('\u{3E2}', ScriptClass::Other),     // Ϣ Coptic
-        ('\u{3EF}', ScriptClass::Other),     // ϯ Coptic
+        ('\u{3E2}', ScriptClass::Greek),     // Ϣ Coptic, kept on Greek
+        ('\u{3EF}', ScriptClass::Greek),     // ϯ Coptic, kept on Greek
         ('\u{3F0}', ScriptClass::Greek),     // ϰ
         ('\u{1D25}', ScriptClass::Latin),    // ᴥ
         ('\u{1D26}', ScriptClass::Greek),    // ᴦ small capital gamma
@@ -293,15 +293,19 @@ fn script_of_follows_scripts_txt_for_letters() {
         ('\u{28FF}', ScriptClass::Other),
         ('\u{27FF}', ScriptClass::Common),
         ('\u{2900}', ScriptClass::Common),
-        ('\u{33479}', ScriptClass::Han), // last plane-3 Han ideograph...
-        ('\u{3D000}', ScriptClass::Other), // ...but Small Seal is not
+        ('\u{33479}', ScriptClass::Han), // last plane-3 Han ideograph
+        ('\u{3D000}', ScriptClass::Han), // Small Seal, kept on Han
+        ('\u{3FC3F}', ScriptClass::Han),
     ];
     for &(c, class) in samples {
         assert_eq!(script_of(c), class, "U+{:04X}", c as u32);
     }
     // A Greek letter from the phonetic block next to Latin is a mix.
     assert!(is_mixed_script("p\u{1D66}y"));
-    assert!(is_mixed_script("\u{3B1}\u{3E2}"));
+    // Coptic and Small Seal stay on a named class (Greek, Han), so a mix with an Other-class script
+    // such as Tamil is still seen.
+    assert!(is_mixed_script("\u{3E3}\u{BA4}"));
+    assert!(is_mixed_script("\u{3D000}\u{BA4}"));
 }
 
 #[test]

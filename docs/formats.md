@@ -263,13 +263,16 @@ código que la tabla no conoce). Es gruesa: un bloque entero toma el alfabeto de
 danda devanagari cuentan como su alfabeto). Se ha cotejado con `Scripts.txt` 18.0.0 (sin copiarlo): toda letra,
 número-letra o marca de esos alfabetos del plano básico tiene aquí su clase (las letras modificadoras latinas
 U+02B0–U+02B8 y U+02E0–U+02E4, las letras griegas del bloque fonético U+1D26–U+1D2A, U+1D5D–U+1D61, U+1D66–U+1D6A
-y U+1DBF, los números romanos, el hangul y el katakana encerrados de U+3200–U+33FF; las coptas U+03E2–U+03EF y el
-braille son `Other`). Las letras de esos alfabetos fuera del plano básico (extensiones, letras matemáticas árabes,
-suplementos de kana) son `Other`: con cualquier otra clase son mezcla, nunca la ocultan. Las demás diferencias
-solo cuentan un carácter `Common` como alfabeto, lo que puede dar mezcla de más pero nunca la oculta: los signos
-de dentro de los bloques y ocho letras que `Scripts.txt` llama `Common` pero cuyo `ScriptExtensions.txt` nombra
-su alfabeto (U+0374 griega, U+0640 árabe, U+3006 han, U+30FC, U+FF70, U+FF9E y U+FF9F katakana, U+A788 latina),
-más U+A9CF (javanesa, `Other`).
+y U+1DBF, los números romanos, el hangul y el katakana encerrados de U+3200–U+33FF; el braille es `Other`). Las
+letras de esos alfabetos fuera del plano básico (extensiones, letras matemáticas árabes, suplementos de kana) son
+`Other`: junto a una clase con nombre son mezcla, pero junto a otro alfabeto `Other` no se ve, porque dos
+alfabetos `Other` cualesquiera no se distinguen (límite conocido). Algunos caracteres se **mantienen en una clase
+con nombre** para que su mezcla con un alfabeto `Other` se siga viendo (`Other` es un único cajón y llevarlos allí
+ocultaría esas mezclas): las coptas U+03E2–U+03EF en `Greek`, el sello pequeño U+3D000–U+3FC3F en `Han` y ocho
+letras que `Scripts.txt` llama `Common` pero cuyo `ScriptExtensions.txt` nombra su alfabeto (U+0374 griega, U+0640
+árabe, U+3006 han, U+30FC, U+FF70, U+FF9E y U+FF9F katakana, U+A788 latina), más U+A9CF (javanesa, `Other`). Las
+demás diferencias solo cuentan como su alfabeto un signo `Common` de dentro de un bloque, lo que puede dar mezcla
+de más pero nunca la oculta.
 
 `is_mixed_script(etiqueta)` es cierto si hay dos o más clases distintas de `Common`, salvo que todas quepan en
 una combinación que UTS #39 «Highly Restrictive» permite: `{Latin, Han, Hiragana, Katakana}`,
