@@ -570,6 +570,65 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 | `not_cleaned` | no se ha podido limpiar |
 | `not_applicable` | no es un enlace `http` o `https` con host |
 
+### Contenido de un QR (`check::qr`)
+
+`check::classify_qr(contenido, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing en el
+proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales y el texto
+cuyos enlaces se comprueban (`text_for_links`). Un contenido de más de `qr_bytes` (4 096) bytes es el
+error `QrError::TooLarge` («QR content longer than the limit»), antes de leer nada más.
+
+El tipo se decide por el comienzo del contenido, sin mirar los espacios ni la marca de orden de bytes
+de los extremos y sin distinguir mayúsculas de minúsculas en el prefijo. **Cualquier forma que no se
+lea bien es `text`** y todo el contenido va a `text_for_links`; la excepción es el wifi (abajo).
+
+| Código (`qr.kind`) | Empieza por | Campos | Señales | `text_for_links` |
+|---|---|---|---|---|
+| `url` | `http://`, `https://`, sin espacios después | — | — | el enlace |
+| `wifi` | `WIFI:` | `ssid`, `security` (si hay `T`), `hidden` (si hay `H`) | `qr_wifi_open` (`T:nopass`, `T` vacío o sin `T`), `qr_wifi_weak` (`T:WEP`); `part` es el SSID | el SSID |
+| `contact` | `MECARD:`, primera línea `BEGIN:VCARD` | `name`, `tel`, `email`, `url` | `qr_premium_number` por cada teléfono | sus URL y correos |
+| `sms` | `SMSTO:`, `MMSTO:`, `sms:`, `mms:` | `number`, `message` | `qr_premium_number` | el mensaje |
+| `tel` | `tel:` | `number` | `qr_premium_number` | — |
+| `email` | `mailto:` | `to`, `subject` | — | direcciones, asunto y cuerpo |
+| `geo` | `geo:` | `coordinates`, `query` | — | la búsqueda (`q`) |
+| `payment` | `bitcoin:`, `ethereum:`, primera línea `BCD` | `method` (`bitcoin`, `ethereum`, `sepa`), `recipient`, `account` (IBAN, solo `sepa`) | — | los valores del query; en `sepa`, el texto y la información |
+| `text` | cualquier otra cosa | — | — | el contenido entero |
+
+- **`fields`** es una lista ordenada de pares (clave, valor); cada valor, como mucho `part_bytes`
+  (256) bytes, cortado en un límite de carácter. `tel`, `email`, `url`, `number` y `to` pueden
+  repetirse, como mucho `MAX_REPEATED_FIELD` (5) veces cada una; las demás no se muestran, pero van a
+  `text_for_links` y dan sus señales. Las señales salen una vez cada una, como mucho
+  `signals_per_item`, con `part` de como mucho `part_bytes`. `text_for_links` une sus partes con
+  saltos de línea y nunca es más largo que el contenido.
+- **Los valores se guardan tal como se escribieron** (tras sus escapes): pueden llevar caracteres de
+  control o de dirección del texto (bidi), y quien los muestra los escapa o los aísla.
+- **Wifi.** Segmentos `CLAVE:VALOR` separados por `;`, con `\` que escapa el carácter siguiente
+  (`\;`, `\,`, `\:`, `\\`). Las claves (sin distinguir mayúsculas) son `S`, `T`, `P`, `H` y las de
+  WPA2-Enterprise y WPA3 (`E`, `A`, `I`, `PH2`, `R`, `K`), que se leen y se descartan; cada una una
+  vez. Hace falta un `S` no vacío. **La contraseña `P` nunca se devuelve**: ni en campos, ni en
+  señales, ni en `text_for_links`, ni en la salida `Debug`, ni en un error. Un `WIFI:` mal formado
+  (sin `S`, una clave repetida o desconocida, un segmento sin `:`) es `text`, y su `text_for_links`
+  son solo los segmentos **anteriores** al primero cuya clave es `P`: un `;` sin escapar dentro de la
+  contraseña hace que el resto parezca más segmentos, así que de ahí en adelante no se guarda nada.
+- **Contactos.** Solo nombre, teléfonos, correos y URL. MECARD: `N`, `TEL`, `EMAIL`, `URL`, con los
+  escapes del wifi. vCard: líneas desplegadas (una línea que empieza por espacio o tabulador sigue a
+  la anterior), sin grupo (`item1.`) ni parámetros; `FN` o, si no hay, los componentes no vacíos de
+  `N` unidos por espacios; `TEL` sin `tel:`; hace falta una línea `END:VCARD`. Sin ninguno de los
+  cuatro datos es `text`.
+- **Números.** Se quitan los separadores visuales (espacio, `-`, `.`, `(`, `)`) y los parámetros tras
+  `;`; queda un `+` opcional y de 1 a 20 cifras, o no es un número y el contenido es `text` (`*` y
+  `#` incluidos). `qr_premium_number` solo para los números españoles de tarificación adicional que
+  se saben sin red: `803`, `806`, `807` y `905` de nueve cifras y `118` de cinco (`118AB`), con `+34`,
+  `0034` o sin prefijo internacional; otro prefijo internacional no es español. Fuente: el Plan
+  nacional de numeración telefónica (anexo del Real Decreto 2296/2004, apéndice «Listado de
+  atribuciones y adjudicaciones vigentes»), cuyos números asigna la CNMC; URL y fecha en
+  `check/qr.rs`.
+- **Pagos.** Solo qué es y el destinatario, nunca el importe. `bitcoin:` (BIP 21): la dirección,
+  letras y cifras ASCII. `ethereum:` (EIP-681, con `pay-` opcional): el destino, o el parámetro
+  `address` de un `transfer`. `BCD` (EPC069-12): versión `001` o `002`, `SCT` o `INST`, nombre no
+  vacío y un IBAN de letras y cifras de como mucho 34.
+- **Correo y mapa.** `mailto:` necesita al menos una dirección, todas con `@` (también las de `to=`).
+  `geo:` necesita dos o tres números `-?cifras[.cifras]`, con la latitud en ±90 y la longitud en ±180.
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma

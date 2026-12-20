@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Tienda
+item1.URL;TYPE=work:https://tienda.exa
+ mple/contacto
+TEL:+34 806 000 111
+EMAIL:hola@tienda.example
+END:VCARD

@@ -211,3 +211,10 @@ path = "fuzz_targets/check_clean.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_qr"
+path = "fuzz_targets/check_qr.rs"
+test = false
+doc = false
+bench = false

@@ -15,6 +15,8 @@
 //!   ([`CheckLists`]).
 //! - [`psl`]: the Public Suffix List in the KPS1 format ([`PublicSuffixes`],
 //!   [`kps1_from_psl_dat`]).
+//! - [`qr`]: the content of a QR code once read, with the wifi password never returned
+//!   ([`classify_qr`], [`QrSummary`], [`QrKind`]).
 //! - [`scripts`]: a coarse script of each character and mixed-script labels ([`script_of`],
 //!   [`is_mixed_script`]).
 //! - [`signals`]: the analyzers, one per family of signals, and what they find ([`Analyzer`],
@@ -29,6 +31,7 @@ pub mod extract;
 pub mod limits;
 pub mod lists;
 pub mod psl;
+pub mod qr;
 pub mod scripts;
 pub mod signals;
 pub mod url;
@@ -43,6 +46,7 @@ pub use lists::{
     CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,
 };
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
+pub use qr::{QrError, QrKind, QrSummary, classify_qr};
 pub use scripts::{ScriptClass, is_mixed_script, script_of};
 pub use signals::{
     Analyzer, CheckedItem, Findings, IssueCode, LONG_HOST_BYTES, MANY_SUBDOMAINS_LABELS, Severity,
