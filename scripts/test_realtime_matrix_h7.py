@@ -4,34 +4,55 @@
 130 ms after `rt8 look buffers case=nonutf8 … when=after`, so the whole real-time table had no row. The twin-first
 reader (`twin_first_by=`) piped awk into `grep -m 1` under `set -euo pipefail`: grep left at its first line, awk was
 killed writing the rest, and `set -e` ended the script. A window of 2 000 matching lines must still give the row. The
-whole script runs against test_look_rows.py's stand-ins, as its TwinFirstByTest does."""
+whole script runs against this file's own stand-ins."""
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_look_rows as tl  # noqa: E402
-
 ROOT = Path(__file__).resolve().parent.parent
-D = tl.TwinFirstByTest.D
-P = tl.TwinFirstByTest.P
+D = "Download/egtkorin-look-nonutf8-7"
+P = "12-18 14:22:0{s}.000   411   431 I EgtKorinE2E: "
 TW = f"/storage/emulated/0/{D}-tw/tw"
+BEGIN = "rt8 look nonutf8 twin_first_write triggers=file-observer"
+END = "rt8 look nonutf8 twin_first=written listed=2"
+
+
+def stand_ins(d):
+    """Review H-7 m-5: this file's own stand-ins (no other test module's private helpers): `adb` answers the version,
+    the root checks and the logcat dump the nonutf8 case reads, nothing else; `timeout` and `sleep` only log."""
+    calls = d / "calls.txt"
+    calls.write_text("", encoding="utf-8")
+    (d / "bin").mkdir()
+    (d / "bin" / "adb").write_text(
+        '#!/usr/bin/env bash\necho "adb $*" >> "$FAKE_LOG"\n'
+        'case "$*" in "shell getprop ro.build.version.sdk") echo 34 ;; "shell getprop ro.build.version.release") '
+        'echo 14 ;; "shell date +%s") date +%s ;;\n'
+        '  "shell id -u") echo 2000 ;;\n'
+        '  "devices") printf "List of devices attached\\nemulator-5554\\tdevice\\n" ;;\n'
+        '  "logcat -d -v threadtime -b main -b system -b crash") cat "$FAKE_LOGCAT" ;;\n'
+        ' esac\nexit 0\n',
+        encoding="utf-8")
+    (d / "bin" / "timeout").write_text('#!/usr/bin/env bash\necho "timeout $*" >> "$FAKE_LOG"\nshift\nexec "$@"\n',
+                                       encoding="utf-8")
+    (d / "bin" / "sleep").write_text('#!/bin/sh\necho "sleep $*" >> "$FAKE_LOG"\n', encoding="utf-8")
+    for f in (d / "bin").iterdir():
+        f.chmod(0o755)
+    return calls
 
 
 def run(window):
     """The whole script with WINDOW as the twin-first phase's lines; returns (exit code, stderr, the nonutf8 row or
     None)."""
     with tempfile.TemporaryDirectory() as d:
-        calls = tl._stand_ins(Path(d))
+        calls = stand_ins(Path(d))
         head = (P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={D} pid=300 run=1\n"
                 + P.format(s=0) + f"rt8 look case=nonutf8 config=both dir={D} pid=411 run=2\n"
                 + P.format(s=0) + "rt8 look nonutf8 pid=411 debuggable=false\n")
-        lines = [tl.TwinFirstByTest.BEGIN, *window, tl.TwinFirstByTest.END]
+        lines = [BEGIN, *window, END]
         tail = P.format(s=9) + "rt8 look nonutf8 shell=written alive=yes pid_end=411\n"
         logcat = Path(d) / "logcat.txt"
         logcat.write_text(head + "".join(P.format(s=5) + ln + "\n" for ln in lines) + tail, encoding="utf-8")

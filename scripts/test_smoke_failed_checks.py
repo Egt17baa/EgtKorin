@@ -152,6 +152,18 @@ class FailedChecksAreCollected(unittest.TestCase):
         self.assertEqual(1, rc)
         self.assertIn("early red", errors(out)[-1])
 
+    def test_a_failed_run_with_fault_lines_dumps_once_and_names_both(self):
+        """Review H-7 m-4: `check_run` dumped already; the fault lines of the same step do not dump again."""
+        rc, out, _, _ = run('check_step "crashed run" "$step_before" "%s"' % CRASHED, verdicts="red")
+        self.assertNotEqual(0, rc, out)
+        self.assertEqual(1, out.splitlines().count("dump_failure"), out)
+        self.assertIn("crashed run | crashed run: fault lines", errors(out)[-1])
+
+    def test_fault_lines_after_a_pass_still_dump(self):
+        rc, out, _, _ = run('check_step "passed run" "$step_before" "%s"' % OK, verdicts="red")
+        self.assertNotEqual(0, rc, out)
+        self.assertEqual(1, out.splitlines().count("dump_failure"), out)
+
     def test_all_green_stays_green(self):
         rc, out, summary, _ = run('check_step "green check" "$step_before" "%s"' % OK)
         self.assertEqual(0, rc, out)
@@ -164,6 +176,25 @@ class NoCheckEndsTheStepAlone(unittest.TestCase):
         script = smoke()
         for name in ("check_run", "check_step", "require_passed", "require_analyzer_passed", "killed_run", "e2e_run"):
             self.assertNotRegex(function(script, name), r"\bexit\b", name)
+
+    def test_the_reboot_exit_is_in_the_final_list(self):
+        """Review H-7 m-1: the one check that still ends the step is named in the final list too."""
+        script = smoke()
+        reboot = script[script.index('echo "::error::the emulator did not reboot'):]
+        reboot = reboot[:reboot.index("exit 1")]
+        self.assertIn('fail_check "the emulator did not reboot"', reboot)
+
+    def test_the_sticky_skips_read_their_own_window_and_pidof_cannot_end_the_script(self):
+        """Review H-7 m-3: each early return of the sticky restart reads the step's window first, and a gone process
+        (pidof fails) is «not one pid», never `set -e`."""
+        script = smoke()
+        body = function(script, "sticky_restart")
+        returns = body.split("return 0")[:-1]
+        self.assertEqual(3, len(returns))
+        for before in returns:
+            self.assertRegex(before.rstrip().splitlines()[-1].strip(), r"^(sticky_window|faults_verdict .*)$")
+        self.assertIn('main_pid="$(adb shell pidof "$pkg" | tr -d \'\\r\' || true)"', body)
+        self.assertIn("faults_verdict", function(script, "sticky_window"))
 
     def test_only_the_reboot_and_set_up_exit_once_the_checks_start(self):
         """After the first check, an `exit 1` remains only where nothing after it can run: the stress counts that

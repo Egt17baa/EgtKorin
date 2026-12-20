@@ -977,18 +977,21 @@ jobs:
               # The stack traces are in the instrument output above.
               dump_failure
               fail_check "$1"
+              return 1
             fi
           }
           # check_run, then the fault lines of the step (director decisions 6 §4.2): red even if its tests passed. The
           # fault lines are read whatever the run said, so the next step's window starts where this one ended (§83.4).
           # $1 the step's name, $2 the snapshot before it, $3 its output.
           check_step() {
-            check_run "$1" "$3"
+            local dumped=0
+            # Review H-7 m-4: a run that failed has dumped already; its fault lines do not dump a second time.
+            check_run "$1" "$3" || dumped=1
             faults_verdict "$2" "$3" push
             if [ "$verdict" != "green" ] || { [ "$stress" = "true" ] && [ "$buffers_ok" -eq 0 ]; }; then
               echo "::error::$1: a crash, fatal signal, tombstone or ANR of the app or :analyzer not declared by a test" \
                 "(or a declared one missing, or short log buffers in the stress); lines above"
-              dump_failure
+              [ "$dumped" -eq 1 ] || dump_failure
               fail_check "$1: fault lines"
             fi
           }
@@ -1575,6 +1578,15 @@ jobs:
           prepare_step "$step_before"
           # §83.4: only the kill and its check need the service up and one pid; without them both are skipped (a failed
           # check) and the later batches run.
+          # Review H-7 m-3: a skip before the kill reads this step's window here, so a fault in it (a crash when the app
+          # opened) is this step's and not the next one's.
+          sticky_window() {
+            faults_verdict "$step_before" "" push
+            if [ "$verdict" != "green" ]; then
+              echo "::error::sticky restart: a fault of the app or :analyzer before the kill (lines above)"
+              fail_check "sticky restart: fault lines"
+            fi
+          }
           sticky_restart() {
             adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
             sticky_up=0
@@ -1586,13 +1598,16 @@ jobs:
               echo "::error::FileWatchService not in the foreground after the app opened (API $sdk)"
               dump_failure
               fail_check "sticky restart: FileWatchService not in the foreground after the app opened"
+              sticky_window
               return 0
             fi
             adb shell input keyevent KEYCODE_HOME
-            main_pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+            # No process (pidof fails) is «not one pid» too, never an end of the script (review H-7 m-3).
+            main_pid="$(adb shell pidof "$pkg" | tr -d '\r' || true)"
             if ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then
               echo "::error::the app's main process is not one pid: '$main_pid'"
               fail_check "sticky restart: the app's main process is not one pid"
+              sticky_window
               return 0
             fi
             # One argument on the device: adb shell joins its words into a command line, and toybox log (API 37) takes
@@ -1662,6 +1677,8 @@ jobs:
           done
           if [ "$booted" -ne 1 ]; then
             echo "::error::the emulator did not reboot and finish booting after svc power reboot (API $sdk)"
+            # Review H-7 m-1: nothing after it can run, so the step ends here; the final list names it too.
+            fail_check "the emulator did not reboot"
             exit 1
           fi
           echo "app ops after the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \

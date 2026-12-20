@@ -42,9 +42,14 @@ import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import io.github.egt17baa.egtkorin.ui.files.PickedResultViewModel
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -778,14 +783,19 @@ class FileScanEndToEndTest {
         alert: StatusBarNotification,
     ): String {
         // Sweeps run one at a time: once this holds their lock, the sweep that posted the alert has ended.
-        val fast = runBlocking { graph.alertSweeper.exclusive { fileRow(file)?.alertedKind } }
+        val fast =
+            bounded("the alert sweeper's lock (the sweep that posted the alert)") {
+                graph.alertSweeper.exclusive { storedMark(file) }
+            }
         if (fast != null) {
             E2e.log("$TEST mark path=fast alertedKind=$fast postTime=${alert.postTime}")
             return fast
         }
-        val sincePostMs = System.currentTimeMillis() - alert.postTime
-        if (sincePostMs < CONFIRM_STEPS_MS) SystemClock.sleep(CONFIRM_STEPS_MS - sincePostMs)
-        runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
+        // Review H-7 m-2: no wait for the product's confirm delays first. The alert is listed (awaitAlert saw it) and
+        // there was one post, so the next publish finds that token live whatever the delays did.
+        bounded("the alert sweeper's next sweep (the product's next publish)") {
+            graph.alertSweeper.sweep(SweepReason.PASS_START)
+        }
         val mark = fileRow(file)?.alertedKind
         val now = alertOf(checkNotNull(alert.tag))
         val line =
@@ -798,6 +808,30 @@ class FileScanEndToEndTest {
         assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)
         assertEquals("$finding: posted again: $line", alert.notification.`when`, now?.notification?.`when`)
         return checkNotNull(mark)
+    }
+
+    /** [file]'s stored mark, read with the database's own suspending call (cancellable inside [bounded]). */
+    private suspend fun storedMark(file: File): String? {
+        val stored = graph.db.fileScans().get(file.path)
+        return stored?.alertedKind
+    }
+
+    /**
+     * Review H-7 I-1: [block] within the limit the mark wait had before ([STEP_TIMEOUT_MS]); past it, a failure that
+     * names [what], with the diagnostics. It runs off this thread, so a call that blocks (a hung binder or database
+     * call) cannot hold the limit up.
+     */
+    private fun <T> bounded(
+        what: String,
+        block: suspend () -> T,
+    ): T {
+        val work = CoroutineScope(Dispatchers.IO).async { block() }
+        return try {
+            runBlocking { withTimeout(STEP_TIMEOUT_MS) { work.await() } }
+        } catch (e: TimeoutCancellationException) {
+            work.cancel()
+            throw AssertionError("timed out after $STEP_TIMEOUT_MS ms waiting for $what; ${diagnostics()}", e)
+        }
     }
 
     private fun watchServiceRunning(): Boolean =
@@ -935,9 +969,6 @@ class FileScanEndToEndTest {
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
         const val STEP_TIMEOUT_MS = 60_000L
-
-        /** `FileAlerts.CONFIRM_STEPS_MS` in all (300 + 700 + 2 000 ms), and a margin: its looks are over. */
-        const val CONFIRM_STEPS_MS = 3_000L + 1_000L
 
         /** §42.2 H-8: how long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
         const val MODE_BACK_MS = 30_000L

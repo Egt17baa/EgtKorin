@@ -44,11 +44,16 @@ import io.github.egt17baa.egtkorin.filter.E2e.FaultKind
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -568,14 +573,19 @@ class AnalyzerEndToEndTest {
      */
     private fun awaitMark(alert: StatusBarNotification): String {
         // Sweeps run one at a time: once this holds their lock, the sweep that posted the alert has ended.
-        val fast = runBlocking { graph.alertSweeper.exclusive { row(graph.db, TARGET).alertedKind } }
+        val fast =
+            bounded("the alert sweeper's lock (the sweep that posted the alert)") {
+                graph.alertSweeper.exclusive { storedMark() }
+            }
         if (fast != null) {
             E2e.log("$TEST mark path=fast alertedKind=$fast postTime=${alert.postTime}")
             return fast
         }
-        val sincePostMs = System.currentTimeMillis() - alert.postTime
-        if (sincePostMs < CONFIRM_DELAYS_MS) SystemClock.sleep(CONFIRM_DELAYS_MS - sincePostMs)
-        runBlocking { graph.alertSweeper.sweep(SweepReason.PASS_START) }
+        // Review H-7 m-2: no wait for the product's confirm delays first. The alert is listed (awaitAlert saw it) and
+        // there was one post, so the next publish finds that token live whatever the delays did.
+        bounded("the alert sweeper's next sweep (the product's next publish)") {
+            graph.alertSweeper.sweep(SweepReason.PASS_START)
+        }
         val mark = row(graph.db, TARGET).alertedKind
         val now = alertOf(TARGET)
         val line =
@@ -588,6 +598,30 @@ class AnalyzerEndToEndTest {
         assertEquals("$finding: posted again: $line", alert.postTime, now?.postTime)
         assertEquals("$finding: posted again: $line", alert.notification.`when`, now?.notification?.`when`)
         return checkNotNull(mark)
+    }
+
+    /** The target's stored mark, read with the database's own suspending call (cancellable inside [bounded]). */
+    private suspend fun storedMark(): String? {
+        val stored = graph.db.appScans().get(TARGET)
+        return stored?.alertedKind
+    }
+
+    /**
+     * Review H-7 I-1: [block] within the limit the mark wait had before ([ALERT_TIMEOUT_MS]); past it, a failure that
+     * names [what], with the diagnostics. It runs off this thread, so a call that blocks (a hung binder or database
+     * call) cannot hold the limit up.
+     */
+    private fun <T> bounded(
+        what: String,
+        block: suspend () -> T,
+    ): T {
+        val work = CoroutineScope(Dispatchers.IO).async { block() }
+        return try {
+            runBlocking { withTimeout(ALERT_TIMEOUT_MS) { work.await() } }
+        } catch (e: TimeoutCancellationException) {
+            work.cancel()
+            throw AssertionError("timed out after $ALERT_TIMEOUT_MS ms waiting for $what; ${diagnostics()}", e)
+        }
     }
 
     // ---- the module, the filter, the processes ----
@@ -739,9 +773,6 @@ class AnalyzerEndToEndTest {
         const val BUDGET_MS = AppBudget.TIME_MS
         const val STEP_TIMEOUT_MS = 60_000L
         const val ALERT_TIMEOUT_MS = 10_000L
-
-        /** `AppAlerts.CONFIRM_DELAYS_MS` in all (100 + 300 + 800 + 2 000 ms), and a margin: its looks are over. */
-        const val CONFIRM_DELAYS_MS = 3_200L + 1_000L
         const val SETTLE_MS = 2_000L
         const val WATCHDOG_SLACK_MS = 10_000L
         const val CLOCK_SLACK_MS = 500L
