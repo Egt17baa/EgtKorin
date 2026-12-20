@@ -169,7 +169,7 @@ class LinkChecker(
                 val active = lists()
                 val neverBlock = assets.neverBlock()?.let(EngineConfig::parseNeverBlock).orEmpty()
                 val users = CheckConfig.userAllow(allowed(), neverBlock)
-                active to CheckConfig.of(active, users, neverBlock, assets.brands(), assets.params())
+                active to CheckConfig.of(active, users, neverBlock, assets.brands(), assets.params(), clock())
             }
         val handle = native.nativeCheckOpen(config.json)
         val report =
@@ -226,14 +226,20 @@ internal class CheckConfig private constructor(
             return EngineConfig.allow(inputs).drop(EngineConfig.reserved(neverBlock).size)
         }
 
+        /**
+         * [nowMs]: a kept copy is sent only while its own date is current (FP-7 round 2, director §121.2:
+         * `usableKept`); its kind is `list_missing` either way.
+         */
+        @Suppress("LongParameterList") // The config's inputs, each read once by the caller.
         fun of(
             active: ActiveLists?,
             allow: List<AllowEntry>,
             neverBlock: List<String>,
             brands: String?,
             params: String?,
+            nowMs: Long,
         ): CheckConfig {
-            val files = active?.withKept().orEmpty()
+            val files = active?.withKept(nowMs).orEmpty()
             val absent = absentByManifest(active)
             // FP-7: a kind the channel withheld is a fault even while the copy the phone kept is sent (its «Peligro»
             // still shows): never complete, never «Sin coincidencias».

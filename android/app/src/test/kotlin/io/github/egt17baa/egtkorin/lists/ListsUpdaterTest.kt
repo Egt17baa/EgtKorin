@@ -321,6 +321,39 @@ class ListsUpdaterTest {
         assertDropped(withholdAgain())
     }
 
+    // FP-7 round 2 (director §121.3): a check of a kept copy that cannot finish now (storage, not a verdict) never puts
+    // an unverified copy to use. At a switch it installs nothing: the copy in use stays the one verified at its own
+    // switch, and the next run verifies it again. The trust of the VPN restart is refused.
+
+    @Test
+    fun kept_copy_that_cannot_be_checked_at_a_switch_installs_nothing() {
+        val copy = keepMalware()
+        val before = checkNotNull(store.active())
+        engine.unreadable = { it.name == copy.name }
+        val ads3 = listOf(testList("ads", "ads three"))
+        val release3 = TestRelease("2026-12-06T06:00:00Z", ads3, signer, withheld = listOf("malware"))
+        publish(release3)
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updater().runOnce() })
+
+        assertEquals(before, store.active())
+        assertEquals(mapOf("malware" to copy), before.kept)
+        engine.unreadable = { false }
+        assertEquals(UpdateResult.Updated(release3.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertArrayEquals(malware1.bytes, checkNotNull(store.active()).kept.getValue("malware").readBytes())
+    }
+
+    @Test
+    fun still_verifies_is_refused_while_a_kept_copy_cannot_be_checked() {
+        val copy = keepMalware()
+        val active = checkNotNull(store.active())
+        assertTrue(active.stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
+
+        engine.unreadable = { it == copy }
+
+        assertFalse(active.stillVerifies(engine, ListsKeys.PUBLIC_KEYS_HEX))
+    }
+
     /** FP-7: with nothing to keep, a withheld kind has no file; one the manifest simply does not name is not kept. */
     @Test
     fun withheld_kind_without_a_copy_and_unnamed_kind_have_no_file() {
@@ -1092,6 +1125,34 @@ class ListsUpdaterTest {
         assertEquals(setOf("malware"), active.withheld)
         assertEquals(ListsKeys.fingerprint(newKeys), store.verifiedWithKeys())
         assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
+    }
+
+    /**
+     * FP-7 round 2 (director §121.3): at a key change, a kept copy that cannot be checked now (storage, not a verdict)
+     * changes nothing: the pointer keeps the copy verified at its switch and the old fingerprint, so the next run
+     * verifies it again with the keys of now, and keeps it only then.
+     */
+    @Test
+    fun kept_copy_that_cannot_be_checked_at_a_key_change_changes_nothing_until_it_verifies() {
+        val both = oldKeys + newKeys
+        publish(release1)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val ads2 = listOf(testList("ads", "ads two"))
+        val release2 = TestRelease("2026-12-06T00:00:00Z", ads2, signer, withheld = listOf("malware"))
+        publish(release2)
+        runBlocking { updaterWith(FakeEngine(signer, oldKeys), oldKeys).runOnce() }
+        val before = checkNotNull(store.active())
+        val copy = before.kept.getValue("malware")
+        val rotated = FakeEngine(signer, both).apply { unreadable = { it == copy } }
+
+        assertEquals(UpdateResult.Failed(UpdateFailure.STORAGE), runBlocking { updaterWith(rotated, both).runOnce() })
+
+        assertEquals(before, store.active())
+        assertEquals(ListsKeys.fingerprint(oldKeys), store.verifiedWithKeys())
+        rotated.unreadable = { false }
+        assertEquals(UpdateResult.UpToDate, runBlocking { updaterWith(rotated, both).runOnce() })
+        assertEquals(mapOf("malware" to copy), checkNotNull(store.active()).kept)
+        assertEquals(ListsKeys.fingerprint(both), store.verifiedWithKeys())
     }
 
     @Test

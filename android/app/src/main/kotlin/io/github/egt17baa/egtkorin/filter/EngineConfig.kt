@@ -204,7 +204,7 @@ object EngineConfig {
             )
             append("},\"paused\":").append(inputs.isPaused(nowMs))
             append(",\"lists\":[")
-            val files = inputs.lists?.withKept().orEmpty() // FP-7: a kept copy filters too; its kind stays missing
+            val files = inputs.lists?.withKept(nowMs).orEmpty() // FP-7: a kept copy filters too; its kind stays missing
             val lists =
                 FilterCategory.entries.mapNotNull { c ->
                     val path = files[kindOf(c)]?.absolutePath

@@ -22,7 +22,7 @@ import io.github.egt17baa.egtkorin.check.QrReader
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.check.listsForSources
 import io.github.egt17baa.egtkorin.lists.ActiveLists
-import io.github.egt17baa.egtkorin.lists.manifestSources
+import io.github.egt17baa.egtkorin.lists.listOrigin
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -42,11 +42,19 @@ import kotlinx.coroutines.withContext
  * The sources and date a «Peligro» may name (opinion 2026-12-20 §5): [names] by list kind, from the signed manifest
  * of the generation the check used, and only while it is still the installed one (`listsForSources`); [dateUnix], the
  * `generated_at` of the generation the check used. No names: `check_list_sources_date_only`.
+ *
+ * FP-7 round 2 (director §121.1): a kind whose list was the copy kept for a withheld kind is in [keptDates], with the
+ * `generated_at` of that copy's own signed manifest (null: not known, and no line is written); its [names] come from
+ * that manifest too (`listOrigin`). Never the active generation's date or sources for it.
  */
 data class ListSources(
     val names: Map<String, List<String>> = emptyMap(),
     val dateUnix: Long? = null,
-)
+    val keptDates: Map<String, Long?> = emptyMap(),
+) {
+    /** The date the line under a signal of list [kind] names: the kept copy's own, else the generation's. */
+    fun dateOf(kind: String): Long? = if (kind in keptDates) keptDates[kind] else dateUnix
+}
 
 /** What the screen shows below the input: a result, or why there is none. Never a level without a check. */
 sealed interface CheckView {
@@ -210,9 +218,15 @@ class CheckViewModel internal constructor(
                 .distinct()
         if (kinds.isEmpty()) return ListSources()
         return withContext(io) {
+            val checked = done.lists
             val named = done.listsForSources(installed())
-            val names = kinds.associateWith { manifestSources(named, it) }.filterValues { it.isNotEmpty() }
-            ListSources(names, done.lists?.generatedAtUnix)
+            val names =
+                kinds
+                    .associateWith { kind -> named?.let { listOrigin(it, kind) }?.names.orEmpty() }
+                    .filterValues { it.isNotEmpty() }
+            // FP-7 round 2: a kept copy's line has its own manifest's date, whatever is installed now.
+            val keptDates = kinds.filter { it in checked?.kept.orEmpty() }.associateWith { checked?.keptAt?.get(it) }
+            ListSources(names, checked?.generatedAtUnix, keptDates)
         }
     }
 

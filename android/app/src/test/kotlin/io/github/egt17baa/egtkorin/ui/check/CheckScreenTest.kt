@@ -602,6 +602,37 @@ class CheckScreenTest {
         assertShown(str(R.string.check_level_danger))
     }
 
+    /**
+     * FP-7 round 2 (director §121.1): under a «Peligro» from a kept copy, the line has that copy's own sources and
+     * date; the active generation's date stays only under its own lists. A kept copy with no known date has no line.
+     */
+    @Test
+    fun danger_from_a_kept_copy_shows_its_own_sources_and_date() {
+        val malware = CheckSignal("list_malware", Severity.DANGER, "")
+        val keptAt = 1_765_000_000L
+        val sources =
+            ListSources(
+                mapOf("phishing" to listOf("CERT Polska"), "malware" to listOf("URLhaus")),
+                1_766_188_800L,
+                keptDates = mapOf("malware" to keptAt),
+            )
+        showResult(outcome(CheckLevel.DANGER, signals = listOf(phishing, malware)), sources)
+
+        assertShown(str(R.string.check_list_sources, "URLhaus", Formats.date(keptAt)))
+        assertShown(str(R.string.check_list_sources, "CERT Polska", Formats.date(1_766_188_800L)))
+        assertNotShown(str(R.string.check_list_sources, "URLhaus", Formats.date(1_766_188_800L)))
+    }
+
+    @Test
+    fun danger_from_a_kept_copy_without_a_date_shows_no_line() {
+        val malware = CheckSignal("list_malware", Severity.DANGER, "")
+        val sources = ListSources(emptyMap(), 1_766_188_800L, keptDates = mapOf("malware" to null))
+        showResult(outcome(CheckLevel.DANGER, signals = listOf(malware)), sources)
+
+        assertNotShown(str(R.string.check_list_sources_date_only, Formats.date(1_766_188_800L)))
+        assertShown(str(R.string.check_level_danger))
+    }
+
     @Test
     fun allowed_by_user_is_said_without_changing_the_level() {
         val allowed = link(level = CheckLevel.DANGER, signals = listOf(phishing), allowed = true)

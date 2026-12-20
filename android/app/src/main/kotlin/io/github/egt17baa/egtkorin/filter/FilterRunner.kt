@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.usableKept
 import io.github.egt17baa.egtkorin.lists.withKept
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -203,6 +204,7 @@ class FilterRunner(
                 retryReload()
                 retryDeferred()
                 endExpiredPause()
+                dropStaleKept()
             }
         }
     }
@@ -335,25 +337,39 @@ class FilterRunner(
 
     private fun update(json: String): Boolean = guard("reload") { native.nativeFilterUpdate(handle, json) } != null
 
-    /** [inputs] without the lists in [unusable] or [deferred] (forgetting the ones no longer in the inputs). */
+    /**
+     * [inputs] without the lists in [unusable] or [deferred] (forgetting the ones no longer in the inputs), and without
+     * a kept copy past the stale threshold (FP-7 round 2, director §121.2: [usableKept]).
+     */
     private fun usable(inputs: FilterInputs): FilterInputs {
-        val lists = inputs.lists
-        val current =
-            lists
-                ?.withKept()
-                ?.values
-                .orEmpty()
-                .toSet()
-        unusable.retainAll(current)
-        deferred.retainAll(current)
-        if (deferred.isEmpty()) clearDeferred()
-        return if (lists == null || (unusable.isEmpty() && deferred.isEmpty())) {
+        val lists = inputs.lists ?: return inputs.also { forgetLists(emptySet()) }
+        val kept = lists.usableKept(clock())
+        forgetLists((lists.files + kept).values.toSet())
+        return if (unusable.isEmpty() && deferred.isEmpty() && kept.size == lists.kept.size) {
             inputs
         } else {
             val loads = { file: File -> file !in unusable && file !in deferred }
-            val usable = lists.copy(files = lists.files.filterValues(loads), kept = lists.kept.filterValues(loads))
+            val usable = lists.copy(files = lists.files.filterValues(loads), kept = kept.filterValues(loads))
             inputs.copy(lists = usable)
         }
+    }
+
+    /** Forgets the [unusable] and [deferred] lists that are not in [current]. */
+    private fun forgetLists(current: Set<File>) {
+        unusable.retainAll(current)
+        deferred.retainAll(current)
+        if (deferred.isEmpty()) clearDeferred()
+    }
+
+    /**
+     * FP-7 round 2 (director §121.2): once a kept copy the filter loaded is past the stale threshold ([usableKept]),
+     * the filter reloads without it at once, in place, not at the next switch. Its kind was missing all along.
+     */
+    private fun dropStaleKept() {
+        val loaded = applied?.lists ?: return
+        val wanted = desired ?: return
+        val stale = loaded.usableKept(clock()).size != loaded.kept.size
+        if (stale && reloadRetryAt == 0L && filterHandle != 0L) reload(wanted)
     }
 
     /**
@@ -373,7 +389,7 @@ class FilterRunner(
 
     /** The filter category lists of [inputs], as (kind, file). */
     private fun filterLists(inputs: FilterInputs): List<Pair<String, File>> {
-        val files = inputs.lists?.withKept().orEmpty()
+        val files = inputs.lists?.withKept(clock()).orEmpty()
         return FilterCategory.entries.mapNotNull { c ->
             val kind = EngineConfig.kindOf(c)
             files[kind]?.let { kind to it }

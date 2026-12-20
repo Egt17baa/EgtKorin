@@ -158,6 +158,20 @@ class ListsRecoveryTest {
         assertFalse("malware" in active.files)
     }
 
+    /** FP-7 round 2 (director §121.3): a kept copy that cannot be checked now is left out of a rebuilt pointer. */
+    @Test
+    fun recovery_leaves_out_a_kept_copy_that_cannot_be_checked_now() {
+        val copy = keepMalwareThenCorrupt()
+        engine.unreadable = { it == copy }
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+
+        val active = checkNotNull(store.active())
+        assertEquals(emptyMap<String, File>(), active.kept)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse("malware" in active.files)
+    }
+
     @Test
     fun truncated_pointer_is_rebuilt_from_the_newest_generation_that_verifies() {
         twoGenerations()

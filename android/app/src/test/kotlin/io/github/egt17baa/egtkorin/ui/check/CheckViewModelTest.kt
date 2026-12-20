@@ -146,6 +146,43 @@ class CheckViewModelTest {
         assertEquals(ListSources(emptyMap(), 1_000L), sources(none))
     }
 
+    /**
+     * FP-7 round 2 (director §121.1): a «Peligro» from the copy kept for a withheld kind takes the sources and the date
+     * of that copy's own signed manifest, never the active generation's (which has another date and other sources).
+     */
+    @Test
+    fun danger_from_a_kept_copy_names_its_own_manifest_sources_and_date() {
+        val dir = tmp.newFolder("g1")
+        val active = lists(dir, 2_000L)
+        val copy = File(dir, "malware.kfl").apply { writeText("x") }
+        File(dir, "kept-malware.manifest.json").writeText(
+            """{"generated_at":"1970-01-01T00:16:40Z","lists":[{"kind":"malware","file":"malware.kfl",""" +
+                """"sources":[{"name":"URLhaus"}]}]}""",
+        )
+        val checked =
+            active.copy(
+                named = setOf("phishing"),
+                withheld = setOf("malware"),
+                kept = mapOf("malware" to copy),
+                keptAt = mapOf("malware" to 1_000L),
+            )
+        val signals = listOf("list_phishing", "list_malware").map { CheckSignal(it, Severity.DANGER, "") }
+        fakes.textResult = CheckResult.Done(outcome(CheckLevel.DANGER, signals = signals), checked)
+        fakes.installed = checked
+
+        val shown = sources(fakes.vm().also { it.checkText("x") })
+
+        assertEquals(mapOf("phishing" to listOf("CERT Polska"), "malware" to listOf("URLhaus")), shown.names)
+        assertEquals(1_000L, shown.dateOf("malware"))
+        assertEquals(2_000L, shown.dateOf("phishing"))
+        // Another generation installed since: no names, still each list's own date.
+        fakes.installed = lists(tmp.newFolder("g2"), 3_000L)
+        val later = sources(fakes.vm().also { it.checkText("x") })
+        assertEquals(emptyMap<String, List<String>>(), later.names)
+        assertEquals(1_000L, later.dateOf("malware"))
+        assertEquals(2_000L, later.dateOf("phishing"))
+    }
+
     @Test
     fun copy_clean_copies_only_a_link_that_shows_the_button() {
         val copied = mutableListOf<String>()

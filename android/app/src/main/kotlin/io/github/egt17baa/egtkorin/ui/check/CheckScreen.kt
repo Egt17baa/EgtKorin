@@ -352,7 +352,7 @@ private fun SourcesLine(
     sources: ListSources,
     kind: String,
 ) {
-    val generatedAt = sources.dateUnix ?: return
+    val generatedAt = sources.dateOf(kind) ?: return
     Body(sourcesLine(LocalContext.current.resources, sources.names[kind].orEmpty(), generatedAt), GlassLevel.Subtle)
 }
 

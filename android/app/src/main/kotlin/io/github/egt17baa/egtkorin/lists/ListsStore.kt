@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -10,6 +11,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 /**
  * The «Precaución» list kinds (Plan 5c Task 11; spec §6): signals for the link checker, never a block. They are
@@ -47,13 +50,27 @@ data class ActiveLists(
      * C-1): for them a withheld `hashes` list is missing, as before FP-7.
      */
     val kept: Map<String, File> = emptyMap(),
+    /**
+     * FP-7 round 2 (director §121.1, §121.2): for a kind in [kept], the `generated_at` of the signed manifest kept with
+     * that copy (`kept-<kind>.manifest.json`), never [generatedAtUnix]. A copy whose date could not be read has none
+     * here: its age is unknown, so it is never used ([usableKept]) and its line names no date.
+     */
+    val keptAt: Map<String, Long> = emptyMap(),
 )
 
 /**
- * The lists the DNS filter and the link checker load: [ActiveLists.files] and the [ActiveLists.kept] copies (FP-7).
- * Only those two read the kept copies, and both count a withheld kind as missing. Never for the app or file modules.
+ * FP-7 round 2 (director §121.2): the [ActiveLists.kept] copies whose own date ([ActiveLists.keptAt]) is current at
+ * [nowMs] by the app's stale threshold ([ListsAge.isStale], [ListsAge.STALE_AFTER_SECONDS]). Past it, with no date or
+ * with one after the clock, a copy is not used; its kind (withheld) is a fault either way.
  */
-fun ActiveLists.withKept(): Map<String, File> = files + kept
+fun ActiveLists.usableKept(nowMs: Long): Map<String, File> = kept.filterKeys { !ListsAge.isStale(keptAt[it], nowMs) }
+
+/**
+ * The lists the DNS filter and the link checker load at [nowMs]: [ActiveLists.files] and the kept copies still
+ * current ([usableKept]; FP-7). Only those two read the kept copies, and both count a withheld kind as missing. Never
+ * for the app or file modules.
+ */
+fun ActiveLists.withKept(nowMs: Long): Map<String, File> = files + usableKept(nowMs)
 
 /**
  * Called after the active lists changed: a new generation was installed, or none is left (the lists of a
@@ -235,6 +252,7 @@ class FileListsStore(
                 named,
                 withheld,
                 kept.associate { it.toPair() },
+                kept.mapNotNull { (kind, copy) -> keptGeneratedAt(copy, kind)?.let { kind to it } }.toMap(),
             )
         } else {
             null
@@ -569,3 +587,29 @@ class FileListsStore(
         }
     }
 }
+
+/**
+ * FP-7 round 2 (director §121.1): the `generated_at` (Unix seconds) of the signed manifest kept beside [copy] for
+ * [kind] ([ListFileNames.keptManifest]), the one it was verified against at its switch; null if it cannot be read or is
+ * not exactly `YYYY-MM-DDTHH:MM:SSZ` (docs/formats.md, «Manifiesto firmado»). Reads a file.
+ */
+internal fun keptGeneratedAt(
+    copy: File,
+    kind: String,
+): Long? =
+    try {
+        val manifest = File(copy.parentFile, ListFileNames.keptManifest(kind))
+        val root = MiniJson.parse(String(readFileBounded(manifest, MAX_KEPT_MANIFEST_BYTES), Charsets.UTF_8))
+        val at = (root as? Map<*, *>)?.get("generated_at") as? String
+        at?.takeIf { GENERATED_AT.matches(it) }?.let { Instant.parse(it).epochSecond }
+    } catch (_: IOException) {
+        null
+    } catch (_: JsonException) {
+        null
+    } catch (_: DateTimeParseException) {
+        null
+    }
+
+private val GENERATED_AT = Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$")
+
+private const val MAX_KEPT_MANIFEST_BYTES = 1 shl 20

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+@file:Suppress("TooManyFunctions") // One small reader per line and sentence that names a list's sources.
+
 package io.github.egt17baa.egtkorin.lists
 
 import android.content.res.Resources
@@ -27,20 +29,53 @@ fun manifestSources(
     installed: ActiveLists?,
     kind: String,
 ): List<String> {
-    val file = installed?.files?.get(kind)
-    val manifest = file?.parentFile?.let { File(it, ListFileNames.MANIFEST) }
-    return try {
-        if (file == null || manifest == null) {
-            emptyList()
-        } else {
-            sourcesOf(String(readFileBounded(manifest, MAX_MANIFEST_BYTES), Charsets.UTF_8), kind, file.name)
+    val file = installed?.files?.get(kind) ?: return emptyList()
+    return sourcesIn(File(file.parentFile, ListFileNames.MANIFEST), kind, file)
+}
+
+/**
+ * Where a list the DNS filter or the link checker loaded comes from (FP-7 round 2, director §121.1): the source
+ * [names] its signed manifest gives and that manifest's date ([dateUnix]).
+ */
+data class ListOrigin(
+    val names: List<String>,
+    val dateUnix: Long,
+)
+
+/**
+ * The [ListOrigin] of the list of [kind] in [installed]. For a copy kept for a withheld kind ([ActiveLists.kept]): the
+ * sources and the `generated_at` of the signed manifest kept with it (`kept-<kind>.manifest.json`,
+ * [ActiveLists.keptAt]), never those of the active generation; null if that date is not known (then no line is
+ * written: the active generation's date would be another list's). Otherwise, the active generation's own
+ * ([manifestSources], with [ActiveLists.generatedAtUnix]), as before. Reads a file: off the main thread.
+ */
+fun listOrigin(
+    installed: ActiveLists,
+    kind: String?,
+): ListOrigin? {
+    val copy = kind?.let { installed.kept[it] }
+    return if (kind == null || copy == null) {
+        ListOrigin(kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
+    } else {
+        installed.keptAt[kind]?.let { at ->
+            ListOrigin(sourcesIn(File(copy.parentFile, ListFileNames.keptManifest(kind)), kind, copy), at)
         }
+    }
+}
+
+/** The source names [manifest] gives for its one entry of [kind] naming [file]; empty if none can be read. */
+private fun sourcesIn(
+    manifest: File,
+    kind: String,
+    file: File,
+): List<String> =
+    try {
+        sourcesOf(String(readFileBounded(manifest, MAX_MANIFEST_BYTES), Charsets.UTF_8), kind, file.name)
     } catch (_: IOException) {
         emptyList()
     } catch (_: JsonException) {
         emptyList()
     }
-}
 
 /**
  * The installed `hashes` list the app and file modules match with: only a list the installed generation's signed
@@ -111,17 +146,18 @@ fun knownMatchSentence(
 
 /**
  * The line that follows a «Peligro» or a block notice (Plan 5c Tasks 22 and 23c, opinion 2026-12-20 §5):
- * `check_list_sources`, the [manifestSources] of the list [kind] joined ([joinSourceNames]) and the installed
- * generation's date, or, with no readable name (or [kind] unknown), `check_list_sources_date_only`. Null when no
- * generation is installed: there is no date to give. Reads a file: off the main thread.
+ * `check_list_sources`, the sources of the list [kind] joined ([joinSourceNames]) and that list's date, or, with no
+ * readable name (or [kind] unknown), `check_list_sources_date_only`; both from [listOrigin], so a kept copy's line
+ * takes its own manifest's sources and date (FP-7 round 2). Null when no generation is installed, or a kept copy's
+ * date is not known: there is no date to give. Reads a file: off the main thread.
  */
 fun listSourcesLine(
     res: Resources,
     installed: ActiveLists?,
     kind: String?,
 ): String? {
-    if (installed == null) return null
-    return sourcesLine(res, kind?.let { manifestSources(installed, it) }.orEmpty(), installed.generatedAtUnix)
+    val origin = installed?.let { listOrigin(it, kind) } ?: return null
+    return sourcesLine(res, origin.names, origin.dateUnix)
 }
 
 /**

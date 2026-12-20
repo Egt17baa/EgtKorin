@@ -149,6 +149,53 @@ class ManifestSourcesTest {
         assertEquals("Listas del $date", sourcesLine(res, emptyList(), GENERATED_AT))
     }
 
+    /**
+     * FP-7 round 2 (director §121.1): a «Peligro» from the copy kept for a withheld kind names the sources and the date
+     * of the signed manifest kept with that copy (`kept-<kind>.manifest.json`), never those of the active generation,
+     * whose manifest here gives other sources and another date. No readable date for the copy: no line at all.
+     */
+    @Test
+    @Config(qualifiers = "es")
+    fun kept_copy_line_takes_the_sources_and_date_of_its_own_manifest() {
+        val malwareFile = "malware-0123456789abcdef.kfl"
+        val installed =
+            generation(
+                manifest(
+                    entry("phishing", phishingFile, "CERT Polska"),
+                    entry("malware", malwareFile, "Fuente Activa"),
+                ),
+                mapOf("phishing" to phishingFile),
+            )
+        val dir = installed.files.getValue("phishing").parentFile
+        val copy = File(dir, malwareFile).apply { writeBytes(ByteArray(1)) }
+        val keptEntry = entry("malware", malwareFile, "URLhaus")
+        File(dir, ListFileNames.keptManifest("malware")).writeText(
+            """{"format":1,"generated_at":"2026-11-30T00:00:00Z","lists":[$keptEntry]}""",
+        )
+        val keptAt = GENERATED_AT - 20 * 24 * 3600
+        val lists =
+            installed.copy(
+                named = setOf("phishing"),
+                withheld = setOf("malware"),
+                kept = mapOf("malware" to copy),
+                keptAt = mapOf("malware" to keptAt),
+            )
+        val res = context.resources
+
+        assertEquals(ListOrigin(listOf("URLhaus"), keptAt), listOrigin(lists, "malware"))
+        assertEquals(
+            "Fuentes de la lista: URLhaus · listas del ${Formats.date(keptAt)}",
+            listSourcesLine(res, lists, "malware"),
+        )
+        // The active generation's own lists keep its sources and date.
+        assertEquals(ListOrigin(listOf("CERT Polska"), GENERATED_AT), listOrigin(lists, "phishing"))
+        // The kept copy's manifest unreadable: only its date; no date: no line (never the active generation's).
+        File(dir, ListFileNames.keptManifest("malware")).writeText("not json")
+        assertEquals("Listas del ${Formats.date(keptAt)}", listSourcesLine(res, lists, "malware"))
+        assertEquals(null, listSourcesLine(res, lists.copy(keptAt = emptyMap()), "malware"))
+        assertEquals(null, listOrigin(lists.copy(keptAt = emptyMap()), "malware"))
+    }
+
     /** Review M-4: the sources go only to a match of the installed generation; another or unknown: none. */
     @Test
     fun hash_sources_name_only_a_match_of_the_installed_generation() {

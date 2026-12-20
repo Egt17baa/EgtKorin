@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,12 +158,34 @@ class EngineConfigTest {
         // A withheld kind whose kept copy is installed is still missing (decisions-7 §70.3: a fault, never scope), and
         // the copy still filters (FP-7 fix round 1, C-1: it is kept apart, in ActiveLists.kept).
         val copy = File("/data/lists/gen-0/malware-0123456789abcdef.kfl")
-        val keptLists = ActiveLists(1_796_000_000L, files, kinds, setOf("malware"), mapOf("malware" to copy))
+        val keptAt = mapOf("malware" to now / 1000 - 3600)
+        val keptLists = ActiveLists(1_796_000_000L, files, kinds, setOf("malware"), mapOf("malware" to copy), keptAt)
         val keptCopy = inputs(lists = keptLists)
         assertTrue(FilterCategory.MALWARE in EngineConfig.missing(keptCopy))
         assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(keptCopy))
         assertTrue(EngineConfig.json(keptCopy, now).contains(copy.path))
         assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(inputs(lists = null)))
+    }
+
+    /**
+     * FP-7 round 2 (director §121.2): the kept copy filters only while its own signed manifest's date is current by the
+     * app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); one second past it, the engine no longer gets it. Its
+     * kind is missing either way.
+     */
+    @Test
+    fun kept_copy_past_the_stale_threshold_is_not_loaded_and_stays_missing() {
+        val kinds = setOf("ads", "trackers", "phishing", "hashes")
+        val files = kinds.associateWith { File("/data/lists/gen-0/$it-0123456789abcdef.kfl") }
+        val copy = File("/data/lists/gen-0/malware-0123456789abcdef.kfl")
+        val keptAt = 1_796_000_000L
+        val kept = mapOf("malware" to copy)
+        val lists = ActiveLists(keptAt + 3600, files, kinds, setOf("malware"), kept, mapOf("malware" to keptAt))
+        val i = inputs(lists = lists)
+        val lastCurrentMs = (keptAt + ListsAge.STALE_AFTER_SECONDS) * 1000 + 999
+
+        assertTrue(EngineConfig.json(i, lastCurrentMs).contains(copy.path))
+        assertFalse(EngineConfig.json(i, lastCurrentMs + 1).contains(copy.path))
+        assertTrue(FilterCategory.MALWARE in EngineConfig.missing(i))
     }
 
     @Test

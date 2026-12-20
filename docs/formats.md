@@ -1291,7 +1291,17 @@ el JSON.
   traspaso, en la reconstrucción del puntero y tras un cambio de claves se vuelven a comprobar con las
   claves actuales: la firma de ese manifiesto, su entrada del tipo con el nombre de la copia, y el tamaño
   y el SHA-256 firmados de la copia; en el traspaso, además, el motor la vuelve a cargar. Si algo no
-  verifica, la copia se descarta (fallo cerrado: el tipo sigue siendo un fallo). `publish_lists.py` borra
+  verifica, la copia se descarta (fallo cerrado: el tipo sigue siendo un fallo). Si una de esas
+  comprobaciones no puede terminar ahora (almacenamiento, no un veredicto), el resultado es el mismo o
+  ninguno: el traspaso y el cambio de claves no cambian nada y se reintentan (sigue la copia verificada en
+  su traspaso), y la reconstrucción del puntero y la confianza del reinicio de la VPN la dejan fuera
+  (decisiones-7 §121.3). La copia solo se usa mientras la fecha (`generated_at`) de **su** manifiesto
+  conservado está al día según el umbral de listas antiguas de la app (`ListsAge.STALE_AFTER_SECONDS`, 7
+  días); pasado el umbral, sin fecha legible o con una fecha posterior al reloj, ni el filtro ni el
+  comprobador la cargan (el filtro la quita en cuanto pasa el umbral) y el tipo sigue en falta
+  (§121.2). Un «Peligro» o un aviso de bloqueo que sale de la copia nombra las fuentes y la fecha de ese
+  manifiesto conservado, nunca las de la generación activa; sin fecha conocida no se escribe la línea
+  (§121.1). `publish_lists.py` borra
   de la release viva los ficheros de un tipo retenido y su copia de fuentes (§ Publicación, paso 5;
   decisiones-7 §115.1 (b)): la copia conservada solo existe en el móvil.
 

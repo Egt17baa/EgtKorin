@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.lists
 
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +15,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 
 private const val KEYS = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11"
 private const val OTHER_KEYS = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22"
@@ -227,10 +229,61 @@ class FileListsStoreTest {
     private fun withKeptManifest(
         stage: File,
         kind: String,
+        manifest: String = "{}",
     ): File {
-        File(stage, "kept-$kind.manifest.json").writeText("{}")
+        File(stage, "kept-$kind.manifest.json").writeText(manifest)
         File(stage, "kept-$kind.manifest.sig").writeBytes(ByteArray(64))
         return stage
+    }
+
+    /**
+     * FP-7 round 2 (director §121.1, §121.2): a kept copy carries the `generated_at` of the signed manifest kept with
+     * it, never the active generation's; one whose date cannot be read has none (and is then never used).
+     */
+    @Test
+    fun kept_copy_carries_the_date_of_its_own_signed_manifest() {
+        val malware = testList("malware", "kept")
+        val kept = """{"format":1,"generated_at":"2026-12-01T00:00:00Z","lists":[]}"""
+        store.commit(withKeptManifest(staged(ads, malware), "malware", kept), 100, KEYS, setOf("ads"), setOf("malware"))
+        val active = checkNotNull(store.active())
+        assertEquals(100L, active.generatedAtUnix)
+        assertEquals(mapOf("malware" to Instant.parse("2026-12-01T00:00:00Z").epochSecond), active.keptAt)
+
+        for (bad in listOf("{}", "not json", """{"generated_at":"2026-12-01"}""", """{"generated_at":1796342400}""")) {
+            val stage = withKeptManifest(staged(ads, malware), "malware", bad)
+            store.commit(stage, 200, KEYS, setOf("ads"), setOf("malware"))
+            val undated = checkNotNull(store.active())
+            assertEquals(bad, setOf("malware"), undated.kept.keys)
+            assertEquals(bad, emptyMap<String, Long>(), undated.keptAt)
+        }
+    }
+
+    /**
+     * FP-7 round 2 (director §121.2): a kept copy is loaded ([withKept]) only while its own date is current by the
+     * app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); right after it, or with no date or one past the clock,
+     * it is not, and its kind (withheld) stays a fault.
+     */
+    @Test
+    fun kept_copy_is_used_up_to_the_stale_threshold_and_never_after() {
+        val at = 1_796_000_000L
+        val copy = File("/data/lists/gen-1/malware-0123456789abcdef.kfl")
+        val adsFile = File("/data/lists/gen-1/ads-0123456789abcdef.kfl")
+        val lists =
+            ActiveLists(
+                at + 3 * 24 * 3600,
+                mapOf("ads" to adsFile),
+                setOf("ads"),
+                setOf("malware"),
+                mapOf("malware" to copy),
+                mapOf("malware" to at),
+            )
+        val lastCurrentMs = (at + ListsAge.STALE_AFTER_SECONDS) * 1000 + 999
+
+        assertEquals(mapOf("ads" to adsFile, "malware" to copy), lists.withKept(lastCurrentMs))
+        assertEquals(mapOf("ads" to adsFile), lists.withKept(lastCurrentMs + 1))
+        assertEquals(mapOf("ads" to adsFile), lists.copy(keptAt = emptyMap()).withKept(at * 1000))
+        val future = at + ListsAge.MAX_FUTURE_SECONDS + 1
+        assertEquals(mapOf("ads" to adsFile), lists.copy(keptAt = mapOf("malware" to future)).withKept(at * 1000))
     }
 
     /** FP-7: a list of a kind the manifest neither names nor withholds, or a kind in both, is never committed. */

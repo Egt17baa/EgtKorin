@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.MiniJson
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -441,12 +442,33 @@ class LinkCheckerTest {
         val kept = File("/data/lists/gen-1/malware.kfl")
         val active =
             lists(withoutMalware, named = withoutMalware.toSet(), withheld = setOf("malware"))
-                .copy(kept = mapOf("malware" to kept))
+                .copy(kept = mapOf("malware" to kept), keptAt = mapOf("malware" to genAt))
         val native = FakeCheckNative()
         val outcome = outcome(runBlocking { checker(native, active = { active }).checkText("x.test") })
         assertEquals(kept.path, paths(config(native.configs.single()))["malware"])
         assertTrue("list_missing:malware" in outcome.issues)
         assertFalse(outcome.level == CheckLevel.NO_MATCH)
+    }
+
+    /**
+     * FP-7 round 2 (director §121.2): the kept copy is sent only while its own signed manifest's date is current by
+     * the app's stale threshold ([ListsAge.STALE_AFTER_SECONDS]); one second past it, it is not sent, and its kind is
+     * `list_missing` either way.
+     */
+    @Test
+    fun kept_copy_past_the_stale_threshold_is_not_sent_and_stays_missing() {
+        val withoutMalware = ALL_KINDS - "malware"
+        val kept = File("/data/lists/gen-1/malware.kfl")
+        val lastCurrent = nowMs / 1000 - ListsAge.STALE_AFTER_SECONDS
+        for ((keptAt, sent) in listOf(lastCurrent to true, lastCurrent - 1 to false, null to false)) {
+            val active =
+                lists(withoutMalware, named = withoutMalware.toSet(), withheld = setOf("malware"))
+                    .copy(kept = mapOf("malware" to kept), keptAt = listOfNotNull(keptAt).associateBy { "malware" })
+            val native = FakeCheckNative()
+            val outcome = outcome(runBlocking { checker(native, active = { active }).checkText("x.test") })
+            assertEquals("$keptAt", if (sent) kept.path else null, paths(config(native.configs.single()))["malware"])
+            assertTrue("$keptAt", "list_missing:malware" in outcome.issues)
+        }
     }
 
     @Test

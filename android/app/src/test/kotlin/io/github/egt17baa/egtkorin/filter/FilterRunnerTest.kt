@@ -7,6 +7,7 @@ import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
+import io.github.egt17baa.egtkorin.ui.ListsAge
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -472,6 +473,43 @@ class FilterRunnerTest {
         assertEquals(FilterState.Active(setOf(FilterCategory.MALWARE)), status.state.value)
         assertEquals(1, native.updates.size)
         assertFalse("\"kind\":\"malware\"" in native.updates.single().second)
+        assertEquals(1, native.starts.size)
+    }
+
+    /**
+     * FP-7 round 2 (director §121.2): the copy kept for a withheld kind filters only while its own signed manifest's
+     * date is current by the app's stale threshold; at the first tick past it the filter reloads without it, in place,
+     * once. Its kind is missing all along.
+     */
+    @Test
+    fun `a_kept_copy_that_goes_stale_leaves_the_filter_at_the_next_tick - its kind stays missing`() {
+        val copy = File("/data/lists/gen-0/malware-0123456789abcdef.kfl")
+        val keptAt = clock.now / 1000 - ListsAge.STALE_AFTER_SECONDS
+        val lists =
+            testLists("ads", "trackers", "phishing").copy(
+                named = setOf("ads", "trackers", "phishing"),
+                withheld = setOf("malware"),
+                kept = mapOf("malware" to copy),
+                keptAt = mapOf("malware" to keptAt),
+            )
+        runner.apply(inputs(lists = lists))
+        assertTrue(copy.path in native.starts.single().second)
+        assertEquals(FilterState.Active(setOf(FilterCategory.MALWARE)), status.state.value)
+
+        clock.now += 999
+        runner.tick()
+        assertTrue(native.updates.isEmpty())
+
+        clock.now += 1
+        runner.tick()
+        assertEquals(1, native.updates.size)
+        assertFalse(copy.path in native.updates.single().second)
+        assertEquals(FilterState.Active(setOf(FilterCategory.MALWARE)), status.state.value)
+        repeat(5) {
+            clock.now += 1_000
+            runner.tick()
+        }
+        assertEquals("reloaded once", 1, native.updates.size)
         assertEquals(1, native.starts.size)
     }
 
