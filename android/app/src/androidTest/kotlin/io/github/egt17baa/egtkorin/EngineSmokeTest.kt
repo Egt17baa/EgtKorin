@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin
 
+import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.core.KorinException
@@ -40,7 +41,7 @@ class EngineSmokeTest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         when (val state = BundledLists(AndroidAssetSource(context.assets), KorinNative).verify()) {
-            is SnapshotState.Verified -> assertEveryBundledListLoads(state)
+            is SnapshotState.Verified -> assertEveryBundledListLoads(context, state)
             else -> fail("bundled snapshot did not verify on the device: $state")
         }
     }
@@ -50,8 +51,10 @@ class EngineSmokeTest {
      * bundled signed manifest names, `phishing` is among them, and the engine loads every named list as the filter
      * would, from a copy in `cacheDir`.
      */
-    private fun assertEveryBundledListLoads(state: SnapshotState.Verified) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun assertEveryBundledListLoads(
+        context: Context,
+        state: SnapshotState.Verified,
+    ) {
         val assets = AndroidAssetSource(context.assets)
         val manifest = checkNotNull(assets.readListAsset("manifest.json", MAX_MANIFEST)) { "no bundled manifest" }
         val sig = checkNotNull(assets.readListAsset("manifest.sig", SIGNATURE_BYTES)) { "no bundled signature" }
@@ -66,8 +69,11 @@ class EngineSmokeTest {
         try {
             assertTrue("cannot create $dir", dir.mkdirs())
             for (list in signed.lists) {
+                require(list.size in 0..LIST_LIMIT) { "list ${list.file} has an invalid size: ${list.size}" }
                 val bytes = checkNotNull(assets.readListAsset(list.file, list.size.toInt())) { "no ${list.file}" }
                 val copy = File(dir, list.file).apply { writeBytes(bytes) }
+                // As production does: the copy's size and SHA-256 first (catches a short write), then a full load.
+                KorinNative.nativeCheckListFileAt(list.sha256, list.size, copy.absolutePath)
                 KorinNative.nativeValidateListFile(list.kind, copy.absolutePath)
             }
         } finally {
