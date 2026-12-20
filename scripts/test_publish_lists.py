@@ -911,6 +911,13 @@ class OutputLicenceTests(unittest.TestCase):
             self.assertIn("«%s»" % squash(sentence), section, lic)
             self.assertIn("AAAA-MM-DD", sentence, lic)
             self.assertNotIn("  ", sentence)
+        # §18.1 (m-4): the copyleft-list sentences say what the source asset really holds (no build script inside).
+        for lic in ("CC-BY-SA-4.0", "GPL-3.0-only"):
+            sentence = pl.MODIFICATION_SENTENCES[lic]
+            self.assertIn("(the list as text, the downloaded files of its copyleft sources, and BUILD.json, which "
+                          "gives the commit of https://github.com/Egt17baa/EgtKorin that holds the build scripts and "
+                          "the project's own data) is attached to this release.", sentence, lic)
+            self.assertNotIn("the build script)", sentence, lic)
 
     def test_section_10_8_has_the_literal_texts_of_i4_and_m9b(self):
         section = squash(fdd_section_10_8())

@@ -200,13 +200,17 @@ MODIFICATION_SENTENCES = {
     "CC-BY-SA-4.0": (
         "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and merged) by "
         "EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include CC BY-SA 4.0 data are licensed under "
-        "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); their source (the downloaded entries and "
-        "the build script) is attached to this release."),
+        "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); their source (the list as text, the "
+        "downloaded files of its copyleft sources, and BUILD.json, which gives the commit of "
+        "https://github.com/Egt17baa/EgtKorin that holds the build scripts and the project's own data) is attached "
+        "to this release."),
     "GPL-3.0-only": (
         "Lists are modified versions of the listed sources (normalised, deduplicated, filtered and merged) by "
         "EgtKorin, published on AAAA-MM-DD; see NOTICE. Lists that include GPL data are licensed under the GNU "
         "General Public License, version 3 only (https://www.gnu.org/licenses/gpl-3.0.html); their Corresponding "
-        "Source (the downloaded entries and the build script) is attached to this release."),
+        "Source (the list as text, the downloaded files of its copyleft sources, and BUILD.json, which gives the "
+        "commit of https://github.com/Egt17baa/EgtKorin that holds the build scripts and the project's own data) is "
+        "attached to this release."),
     "MPL-2.0": (
         "This file is the Public Suffix List (https://publicsuffix.org/), Mozilla Foundation and contributors, "
         "licensed under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Modified by EgtKorin on "
