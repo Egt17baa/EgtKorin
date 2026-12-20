@@ -104,12 +104,13 @@ private fun ListLicencesCard(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() },
         )
-        SelectionContainer {
-            Text(
-                (lines + listOfNotNull(release)).joinToString("\n"),
-                color = text,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+        // The lines; once, under them, the note (counsel §18.2: the licence shown is the compiled list's, not each
+        // source's data); then the link to this version's release (fuentes de datos §10.8, in this order).
+        val note = licences?.let { stringResource(R.string.licenses_lists_note) }
+        listOfNotNull(lines.joinToString("\n"), note, release).forEach {
+            SelectionContainer {
+                Text(it, color = text, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

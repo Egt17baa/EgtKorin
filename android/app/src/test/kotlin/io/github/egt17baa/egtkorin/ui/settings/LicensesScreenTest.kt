@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +25,9 @@ import java.io.File
 
 private const val RELEASE = "https://github.com/Egt17baa/EgtKorin/releases/tag/v1.2.3"
 private const val SOURCE = "(su fuente se adjunta a la publicación de esta versión de EgtKorin)"
+private const val NOTE =
+    "La licencia indicada es la de cada lista compilada. Los datos de cada fuente mantienen sus propias condiciones " +
+        "y avisos, que están en NOTICE."
 private const val UNVERIFIED =
     "No se puede verificar la licencia de las listas incluidas. Consulta la publicación de esta versión de EgtKorin."
 
@@ -110,19 +114,51 @@ class LicensesScreenTest {
             )
         rule.setContent { AuroraTheme { LicensesScreen(state) } }
         shown("Licencias de las listas incluidas").assertExists()
-        shown(
-            "Lista de anuncios: Apache-2.0\nLista de rastreadores: GPL-3.0-only $SOURCE\n" +
-                "Publicación de esta versión: $RELEASE",
-        ).assertExists()
+        val lines = shown("Lista de anuncios: Apache-2.0\nLista de rastreadores: GPL-3.0-only $SOURCE")
+        val note = shown(NOTE)
+        val link = shown("Publicación de esta versión: $RELEASE")
+        // In the order of fuentes de datos §10.8: the lines, the note, the link.
+        assertTrue(note.fetchSemanticsNode().boundsInRoot.top >= lines.fetchSemanticsNode().boundsInRoot.bottom)
+        assertTrue(link.fetchSemanticsNode().boundsInRoot.top >= note.fetchSemanticsNode().boundsInRoot.bottom)
         rule.onNodeWithText(UNVERIFIED, substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `licenses_screen_notes_under_the_list_lines_that_each_source_keeps_its_terms - counsel 18_2`() {
+        val state = LicensesState(loading = false, listLicences = listOf(ListLicence("phishing", "Apache-2.0", false)))
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        val lines = shown("Lista de phishing: Apache-2.0").fetchSemanticsNode().boundsInRoot
+        val note = shown(NOTE).fetchSemanticsNode().boundsInRoot
+        assertTrue("the note goes under the list lines", note.top >= lines.bottom)
+    }
+
+    @Test
+    fun `licenses_screen_names_the_kinds_as_counsel_wrote_them`() {
+        val state =
+            LicensesState(
+                loading = false,
+                listLicences =
+                    listOf(
+                        ListLicence("hashes", "Apache-2.0", false),
+                        ListLicence("hosting", "Apache-2.0", false),
+                        ListLicence("malware", "Apache-2.0", false),
+                    ),
+            )
+        rule.setContent { AuroraTheme { LicensesScreen(state) } }
+        shown(
+            "Lista de hashes de malware conocido: Apache-2.0\nLista de alojamientos y DNS dinámico: Apache-2.0\n" +
+                "Lista de webs de malware: Apache-2.0",
+        ).assertExists()
     }
 
     @Test
     fun `licenses_screen_without_list_licences_points_to_release - unverified, no guess`() {
         rule.setContent { AuroraTheme { LicensesScreen(LicensesState(loading = false, releaseUrl = RELEASE)) } }
         shown("Licencias de las listas incluidas").assertExists()
-        shown("$UNVERIFIED\nPublicación de esta versión: $RELEASE").assertExists()
+        shown(UNVERIFIED).assertExists()
+        shown("Publicación de esta versión: $RELEASE").assertExists()
         rule.onNodeWithText("Apache-2.0", substring = true).assertDoesNotExist()
+        rule.onNodeWithText(NOTE).assertDoesNotExist()
     }
 
     @Test

@@ -305,13 +305,14 @@
     <string name="licenses_list_with_source">%1$s list: %2$s (its source is attached to the release of this EgtKorin version)</string>
     <string name="licenses_lists_unverified">The licence of the bundled lists cannot be verified. See the release of this EgtKorin version.</string>
     <string name="licenses_lists_release">Release of this version: %1$s</string>
+    <string name="licenses_lists_note">The licence shown is that of each compiled list. The data from each source keeps its own terms and notices, which are in NOTICE.</string>
     <string name="licenses_kind_ads">Ads</string>
     <string name="licenses_kind_trackers">Trackers</string>
     <string name="licenses_kind_phishing">Phishing</string>
-    <string name="licenses_kind_malware">Malware</string>
-    <string name="licenses_kind_hashes">Known malware samples</string>
+    <string name="licenses_kind_malware">Malware sites</string>
+    <string name="licenses_kind_hashes">Known malware hashes</string>
     <string name="licenses_kind_shorteners">Link shorteners</string>
-    <string name="licenses_kind_hosting">Hosting</string>
+    <string name="licenses_kind_hosting">Hosting and dynamic DNS</string>
     <string name="licenses_kind_psl">Public suffixes</string>
     <string name="licenses_rust_title">Third-party code licences: Rust engine</string>
     <string name="licenses_android_title">Third-party code licences: Android libraries</string>
