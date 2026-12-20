@@ -1286,7 +1286,7 @@ fn asks_action_each_class_has_its_case() {
         ("Su cuenta ha sido bloqueada", "account"),
         ("Acceso no autorizado a su banca", "account"),
         ("Tiene una multa pendiente", "money"),
-        ("Su reembolso esta listo para tramitar", "money"),
+        ("Tramite su reembolso aqui", "money"),
         ("Sanción: abone el importe", "money"),
     ] {
         let report = check_default(&format!("{text} https://otra.test/x"));
@@ -1699,4 +1699,70 @@ fn many_line_breaks_stay_fast() {
         start.elapsed()
     );
     assert_eq!(ask(&report, "otra.test"), None);
+}
+
+/// Director §113.2: `delivery` B gains «podido/pudo entregar» and «podido/pudo ser entregado»
+/// (never a bare «entregar»), `health_card` B gains «renovacion».
+#[test]
+fn asks_action_words_added_by_the_director() {
+    for (text, class) in [
+        (
+            "Su paquete no se ha podido entregar. Programe la entrega: https://otra.test/x",
+            "delivery",
+        ),
+        (
+            "No pudimos: su pedido no se pudo entregar https://otra.test/x",
+            "delivery",
+        ),
+        (
+            "Su envío no ha podido ser entregado https://otra.test/x",
+            "delivery",
+        ),
+        (
+            "El paquete no pudo ser entregado hoy https://otra.test/x",
+            "delivery",
+        ),
+        (
+            "Tarjeta Sanitaria: solicite la renovación en https://otra.test/x",
+            "health_card",
+        ),
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test").as_deref(), Some(class), "{text}");
+    }
+    for text in [
+        "Vamos a entregar tu paquete hoy https://otra.test/x",
+        "Su pedido se va a entregar mañana https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text}");
+    }
+}
+
+/// Director §113.2, the measured try: `money` B has no infinitive (`pagar`, `tramitar`,
+/// `reclamar`: a town hall's or a shop's notice uses them), only the imperatives `pague`, `abone`,
+/// `tramite`, `reclame` and `pendiente(s)`.
+#[test]
+fn money_asks_by_imperative_never_by_infinitive() {
+    for text in [
+        "Ayuntamiento de Villar: el plazo para pagar la multa acaba el día 30. Info: https://otra.test/x",
+        "Tienda Rumbo: para tramitar su devolución entre en https://otra.test/x",
+        "Recuerde: puede reclamar el reembolso del billete en https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text}");
+    }
+    for text in [
+        "Multa sin abonar: pague hoy en https://otra.test/x",
+        "Tramite su devolución en https://otra.test/x",
+        "Reclame su reembolso en https://otra.test/x",
+        "Abone la sanción en https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("money"),
+            "{text}"
+        );
+    }
 }

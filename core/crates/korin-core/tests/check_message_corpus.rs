@@ -66,8 +66,13 @@ const LEGIT_PENDING: [(&str, &str); 0] = [];
 
 /// Legitimate rows of `sms_corpus_exceptions.tsv` that are written limits of a message signal:
 /// each still gives exactly that code, with that `part`, and the message is «Precaución», never
-/// «Peligro» (coordinator's ruling on L54, director §113.3: no negation rule).
-const LIMIT_ROWS: [(&str, SignalCode, &str); 1] = [("L54", SignalCode::AsksAction, "money")];
+/// «Peligro» (director §93.2 and §113.2: real messages use these forms too; no negation rule and no
+/// silence by the sender's name in the domain).
+const LIMIT_ROWS: [(&str, SignalCode, &str); 3] = [
+    ("LV02", SignalCode::AsksAction, "delivery"),
+    ("LV05", SignalCode::AsksAction, "account"),
+    ("LV09", SignalCode::AsksAction, "money"),
+];
 
 fn kfl(entries: &[(String, MatchKind)]) -> Vec<u8> {
     DomainSet::build_with_key(KEY, entries.iter().cloned())
@@ -376,15 +381,20 @@ fn scam_corpus_rows_carry_their_expected_codes() {
     let exceptions = exceptions();
     let mut wrong = Vec::new();
     for row in scam() {
-        let expected: Vec<&str> = row[2].split(',').map(str::trim).collect();
+        // An empty `expected`: a scam row whose message gives no message code by the rule (its
+        // signal is another one; `scam_corpus_is_never_no_match` still holds it).
+        let expected: Vec<&str> = row[2]
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .collect();
         assert!(
-            !expected.is_empty()
-                && expected.iter().all(|c| {
-                    matches!(
-                        *c,
-                        "brand_named_elsewhere" | "brand_in_path" | "asks_action"
-                    )
-                }),
+            expected.iter().all(|c| {
+                matches!(
+                    *c,
+                    "brand_named_elsewhere" | "brand_in_path" | "asks_action"
+                )
+            }),
             "{}: expected {:?}",
             row[0],
             row[2]

@@ -1,3 +1,5 @@
 id	reason	ruling
 LR02	the real sender links to another domain (a survey): indistinguishable from the forged form; data can add a verified official domain	director §106.3: accepted as a limit for list R
-L54	a public warning («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra») has the money pair multa + pagar in one sentence and a link official of no named brand	coordinator ruling, director §113.3: accepted as a limit for list R: «Precaución» by asks_action with its reason, never «Peligro»; no negation rule (evadable: «No ignore este aviso: pague ya»)
+LV02	a shop's «Envío gratis y sin tasas de aduana en todos los pedidos» has the delivery pair envio + tasas/aduana in one sentence and a link official of no named brand	director §113.2: accepted as a limit for list R: «Precaución» by asks_action, never «Peligro»; real messages use this form too
+LV05	a card notice that does not name its bank («Su tarjeta caduca este mes…») on the bank's own site: tarjeta + caduca	director §93.2: accepted limit: «Precaución» by asks_action, never «Peligro»
+LV09	a shared article on a «deuda pendiente» has the money pair deuda + pendiente in one sentence	director §113.2: accepted as a limit for list R: «Precaución» by asks_action, never «Peligro»; real messages use this form too

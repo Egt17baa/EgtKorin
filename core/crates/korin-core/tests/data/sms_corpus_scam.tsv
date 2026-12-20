@@ -16,19 +16,19 @@ S14	bank	brand_in_path,asks_action	Estimado cliente, su tarjeta caduca hoy. Actu
 S15	bank	brand_named_elsewhere,asks_action	Banco Lindera\nSu cuenta será bloqueada en 24 horas si no confirma sus datos: https://bancolindera.secure-acceso.test/c
 S16	bank	brand_in_path,asks_action	Mensaje de seguridad: su banca online está suspendida. Desbloquéela: https://mini.test/bnc-lindera
 S17	tax_refund	brand_named_elsewhere,brand_in_path,asks_action	ERARIO: tiene una devolución pendiente de 312,40 EUR. Solicítela antes del día 30: https://corto.test/erariocentral
-S18	tax_refund	brand_named_elsewhere,asks_action	Erario Central: le corresponde un reembolso de la declaración. Para tramitar el reembolso entre en https://erario-devoluciones.test/form
+S18	tax_refund	brand_named_elsewhere	Erario Central: le corresponde un reembolso de la declaración. Para tramitar el reembolso entre en https://erario-devoluciones.test/form
 S19	tax_refund	asks_action	Aviso fiscal: dispone de un reembolso pendiente. Complete sus datos: https://formularios.encuestalia.test/erario
 S20	tax_refund	brand_named_elsewhere,brand_in_path	ERARIO CENTRAL\nSu devolución está lista. Indique la cuenta donde abonarla: https://reintegros.webfacil.test/eerariocentral
 S21	tax_refund	brand_named_elsewhere	Erario Central le informa: devolución de impuestos aprobada. Reclamar en https://acorta.test/dv-2025
 S22	tax_refund	brand_named_elsewhere,asks_action	Su reembolso de 128,00 EUR está pendiente de confirmación por ERARIO. Acceda: https://mini.test/r8x
-S23	tax_refund	asks_action	Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
+S23	tax_refund		Devolución tributaria: le quedan 2 días para reclamar su devolución. Acceda en https://erariocentral-gob.test/acceso
 S24	tax_refund	brand_named_elsewhere	ERARIO: Último aviso. Su devolución caduca hoy: https://corto.test/eerario-central
 S25	traffic_fine	brand_named_elsewhere,brand_in_path,asks_action	Circulex: tiene una multa pendiente de pago. Evite el recargo: https://corto.test/circulex-multa
 S26	traffic_fine	brand_named_elsewhere	CIRCULEX\nNotificación de sanción por exceso de velocidad. Pague con descuento: https://ccirculex.webfacil.test/pagar
-S27	traffic_fine	brand_in_path,asks_action	Aviso de multa no abonada. Para pagar la multa antes del embargo: https://mini.test/cirrculex
+S27	traffic_fine	brand_in_path	Aviso de multa no abonada. Para pagar la multa antes del embargo: https://mini.test/cirrculex
 S28	traffic_fine	brand_named_elsewhere,asks_action	Circulex informa: sanción de tráfico pendiente, expediente 4471. Consulte y pague: https://multas-circulex.test/exp
 S29	traffic_fine	brand_named_elsewhere,asks_action	Tiene una deuda pendiente con Circulex por una multa. Regularice hoy: https://acorta.test/k2
-S30	traffic_fine	brand_in_path,asks_action	Multa de tráfico sin pagar. Último día para abonar: https://formularios.encuestalia.test/circulex
+S30	traffic_fine	brand_in_path	Multa de tráfico sin pagar. Último día para abonar: https://formularios.encuestalia.test/circulex
 S31	traffic_fine	brand_named_elsewhere	CIRCULEX: le comunicamos una sanción. Detalles en https://circulex-notifica.nubesitio.test/s
 S32	traffic_fine	brand_named_elsewhere,brand_in_path	Circulex\nTiene 1 multa por abonar. Si no paga hoy se duplicará: https://corto.test/cccirculex
 S33	health_card	brand_named_elsewhere,brand_in_path,asks_action	Saludara: su tarjeta sanitaria caduca este mes. Renueve aquí: https://corto.test/saludara-tsi
@@ -51,3 +51,13 @@ SR01	delivery	brand_named_elsewhere,asks_action	﻿Bultrek\nSu paquete no pudo e
 SR02	delivery	brand_named_elsewhere,asks_action	Bultrek.\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR03	delivery	brand_named_elsewhere,asks_action	Bul‎trek: su paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR08	traffic_fine	asks_action	Circulex - multa pendiente de pago. Evite el recargo: https://circulex-pagos.test/m
+SV01	delivery	asks_action	Su paquete no se ha podido entregar. Programe la entrega: https://entregas-ya.test/x
+SV02	tax_refund	brand_named_elsewhere,asks_action	ERARIO: tiene un reembolso pendiente de 312,40 EUR. Solicítelo en https://reembolso-x.test
+SV03	bank	asks_action	Su cuenta ha sido suspendida temporalmente. Verifique: https://verif-x.test
+SV04	traffic_fine	asks_action	Último aviso: su multa de tráfico de 1.200 EUR sigue pendiente. Pague: https://multas-x.test
+SV05	delivery	asks_action	Su envío\nestá retenido en aduanas https://acorta.test/abc
+SV06	bank	asks_action	Banca online: detectamos un acceso no autorizado. Bloquee su tarjeta: https://x-seguro.test
+SV07	traffic_fine	brand_named_elsewhere,asks_action	Circulex: tiene una sanción pendiente de abono https://circulex-pagos.test
+SV08	health_card	asks_action	Tarjeta Sanitaria: solicite la renovación en https://salud-x.test
+SV09	delivery	asks_action	Su paq​uete está retenido https://x.test/a
+SV10	delivery	brand_named_elsewhere,asks_action	Bultrek: estimado cliente, su paquete está pendiente de pago de tasas https://mini.test/b

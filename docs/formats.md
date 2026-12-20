@@ -614,21 +614,26 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   m-2).
 - **`asks_action` (Tarea 10b commit 3, §93.1):** una **frase** del texto tapado (partido por `.`, `!`,
   `?`, `¿`, `¡` y saltos de línea; un `.` entre dos dígitos ASCII no parte, el separador de miles de
-  «1.500 EUR»: §113.1 (a)) tiene una palabra de la columna A y una de la columna B de la
+  «1.500 EUR»: §113.1 (a); un solo salto de línea no parte si la línea de antes no acaba en `.`,
+  `!`, `?` ni `:` y la de después empieza por minúscula, «Su envío\nestá retenido»: §113.1 (c),
+  estrechada; una línea en blanco siempre parte) tiene una palabra de la columna A y una de la columna B de la
   **misma** clase: palabras enteras comparadas con `fold_for_match`, las de varias palabras seguidas
   y sin un intervalo tapado en medio. Conjunto **cerrado, en español, compilado en el motor**
   (`check::AskClass::words`), sin canal de datos:
   - `health_card`: A `tarjeta sanitaria`; B `caduca`, `caducada`, `caducado`, `renovar`, `renueve`,
-    `actualizar`, `actualice`;
+    `actualizar`, `actualice`, `renovacion` (§113.2);
   - `delivery`: A `paquete`, `paquetes`, `envio`, `envios`, `pedido`, `pedidos`, `entrega`; B
     `incidencia`, `incidencias`, `no entregado`, `no entregada`, `retenido`, `retenida`, `aduana`,
     `aduanas`, `tasas`, `falta de datos`, `direccion incompleta`, `direccion incorrecta`,
-    `direccion erronea`;
+    `direccion erronea`, `podido entregar`, `pudo entregar`, `podido ser entregado`, `pudo ser
+    entregado` (§113.2; nunca `entregar` suelto: «vamos a entregar tu paquete» es corriente);
   - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
     `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
     `caducada`;
   - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`; B `pendiente`,
-    `pendientes`, `pagar`, `pague`, `abone`, `tramitar`, `reclamar`.
+    `pendientes`, `pague`, `abone`, `tramite`, `reclame`. Sin infinitivos (`pagar`, `tramitar`,
+    `reclamar`: §113.2, intento medido): los usan los avisos de un ayuntamiento o de una tienda, y
+    sin ellos todas las filas de estafa de los corpus conservan una señal.
 
   Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
   es oficial de una marca nombrada **para ese elemento** (§108.1). Nunca sin enlace; las palabras de
@@ -637,16 +642,24 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
   `list_missing:brands`/`list_unreadable:brands`; sin `shorteners` o `hosting`, su problema.
   Límites aceptados (§93.2): solo español; un aviso legítimo que no nombra su marca y habla de una
-  tarjeta bloqueada da «Precaución» también en su web oficial. Un aviso público que describe la
-  estafa («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra», fila L54) da
-  «Precaución» por `asks_action`, nunca «Peligro»: sin regla de negación, que el atacante esquiva
-  («No ignore este aviso: pague ya»; fallo del coordinador, §113.3). Límite para la lista R (revisión
-  m-4): una palabra partida con un signo **visible** («paq-uete», «p.a.q.u.e.t.e») no casa; lo mismo
-  pasa con los nombres de marca. Se ve en pantalla, y ninguna regla de palabras enteras lo cubre.
+  tarjeta bloqueada da «Precaución» también en su web oficial (fila LV05). Límites para la lista R
+  (§113.2; filas de excepción de los corpus; «Precaución», nunca «Peligro», y los mensajes de verdad
+  también usan esta forma): una tienda con «envío gratis y sin tasas de aduana» (LV02) y un artículo
+  compartido sobre una «deuda pendiente» (LV09). Un aviso público que describe la estafa con un
+  imperativo («… le pide que pague una multa con un enlace, no lo abra») daría «Precaución»: no hay
+  regla de negación, que el atacante esquiva («No ignore este aviso: pague ya»; §113.3), ni se calla
+  porque el nombre del remitente esté en el dominio (cualquiera puede escribirlo). Otros límites para
+  la lista R: `¿` y `¡` siguen partiendo la frase (§113.1 (b) no entra: «llega mañana ¿Alguna
+  incidencia?» de un mensaje legítimo pediría), así que «Su paquete ¡retenido!» no casa; un salto de
+  línea antes de una línea en mayúscula parte («Su envío\nRetenido en aduanas»); y una palabra partida
+  con un signo **visible** («paq-uete», «p.a.q.u.e.t.e», «Su paquete. Retenido») no casa, igual que
+  los nombres de marca (revisión m-4). Se ve en pantalla, y ninguna regla de palabras enteras lo
+  cubre.
   **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
   cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
   un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
-  Actualice la tarjeta» no tiene par).
+  Actualice la tarjeta» no tiene par). `expected` puede quedar vacío si la regla no da ningún código
+  del mensaje (S23 avisa por `brand_in_domain`); aun así la fila nunca da «Sin coincidencias».
 - **Límite: redirección abierta en un dominio oficial** (revisión m-8, lista R). El comprobador no
   sigue redirecciones: un enlace a un dominio oficial de la marca que firma
   («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese

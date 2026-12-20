@@ -218,8 +218,8 @@ impl AskClass {
         }
     }
 
-    /// The class's columns A and B, as the brief fixes them (compared folded, whole words; a
-    /// word of several words, in a row).
+    /// The class's columns A and B, as the brief fixes them with the director's §113.2 (compared
+    /// folded, whole words; a word of several words, in a row).
     #[must_use]
     pub fn words(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
@@ -233,6 +233,7 @@ impl AskClass {
                     "renueve",
                     "actualizar",
                     "actualice",
+                    "renovacion",
                 ],
             ),
             AskClass::Delivery => (
@@ -253,6 +254,10 @@ impl AskClass {
                     "direccion incompleta",
                     "direccion incorrecta",
                     "direccion erronea",
+                    "podido entregar",
+                    "pudo entregar",
+                    "podido ser entregado",
+                    "pudo ser entregado",
                 ],
             ),
             AskClass::Account => (
@@ -282,11 +287,10 @@ impl AskClass {
                 &[
                     "pendiente",
                     "pendientes",
-                    "pagar",
                     "pague",
                     "abone",
-                    "tramitar",
-                    "reclamar",
+                    "tramite",
+                    "reclame",
                 ],
             ),
         }

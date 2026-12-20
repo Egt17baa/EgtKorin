@@ -86,3 +86,16 @@ LR12	warning	LINDERA - TEJAR: nuevos horarios de la línea 4 desde el lunes. htt
 LR13	article	Monedix - nueva función para dividir pagos entre amigos, te lo explican aquí https://blog-tecno.test/monedix-pagos
 LH16	appointment	Atención directa: su cita del lunes en el centro de salud Arenal es a las 10:30. Cambios en https://centro-salud-arenal.test/citas
 LH17	appointment	Atención Directa: le recordamos su cita del martes a las 9:15 en el centro de salud Arenal. https://centro-salud-arenal.test/citas
+LV01	shop	Tienda Rumbo: para tramitar su devolución entre en https://tiendarumbo.test/devoluciones
+LV02	shop	Envío gratis y sin tasas de aduana en todos los pedidos: https://tiendarumbo.test/rebajas
+LV03	tracking	Su pedido 4821 está en camino. Siga la entrega en https://tiendarumbo.test/seguimiento
+LV04	warning	Ayuntamiento de Villar: el plazo para pagar la multa en periodo voluntario acaba el día 30. Info: https://villar.test/multas
+LV05	warning	Su tarjeta caduca este mes; le enviaremos la nueva por correo. Más info en https://bancolindera.test
+LV06	warning	Banco Lindera: su tarjeta caduca este mes, recibirá la nueva. https://bancolindera.test/tarjetas
+LV07	warning	Recuerde: puede reclamar el reembolso del billete en https://trenvia.test/reclamaciones
+LV08	tracking	Tu pedido de Fardo Envíos ha sido entregado. Valora la entrega: https://encuestas-x.test/f
+LV09	article	Hola! Te paso el artículo sobre la deuda pendiente de los ayuntamientos https://periodico.test/deuda
+LV10	invoice	Comunidad de vecinos: la cuota pendiente de marzo, pague en https://admin-fincas.test
+LV11	shop	Tienda Rumbo\nPedido 4821 confirmado\nEnvío: mañana\nTasas: incluidas\nTotal: 23,40 EUR\nDetalle: https://tiendarumbo.test/p/4821
+LV12	tracking	Tienda Rumbo: su pedido llega mañana ¿Alguna incidencia? Responda en https://tiendarumbo.test/ayuda
+LV13	shop	Hola Marta, gracias por tu pedido\nTe avisaremos por aquí de cualquier incidencia: https://tiendarumbo.test/p
