@@ -163,7 +163,7 @@ def write_inputs(d):
              "tenancy": "plataforma.test\thttps://plataforma.test/\t2026-12-20\n",
              "exact": "sitio-exacto.test\n", "restricted": "tld:gov\ncc2:gob\n",
              "fp": "retirado.test\t2026-12-20\tretirada:2026-12-20-1\tx\n",
-             "exceptions": "# Una línea no es una valoración del dominio.\nexcepcion.test\n",
+             "exceptions": "# Una línea no es una valoración del dominio.\nexcepcion.test\ncuenta.servicio.test\n",
              "canaries": "protegido.test\nmarca.test\n", "regression": "name\texpected_rule\tcrux_2026_11\n"
                                                                        "fabricada.test\t5\tnone\n"}
     for k, v in files.items():
@@ -551,6 +551,26 @@ class AdsAndTrackersCross(unittest.TestCase):
             self.assertIn("gate-hit %s rule=exception sha256=%s" % (kind, ccs.sha12("excepcion.test")), out)
         self.assertNotIn("excepcion", out)
         self.assertIn("gate failed problems=2", out)
+
+    def test_a_suffix_rule_over_a_name_of_the_exceptions_file_is_a_hit(self):
+        # Review of the close of Task 17, C-m1: a suffix entry over a name of the exceptions file (a parent of it)
+        # still blocks it, as in protected_hits; an exact entry above it, or any entry under it, does not.
+        for kind in ("ads", "trackers"):
+            dump(self.dir, kind, ["||test^", "||excepcion.test^", "||sub.excepcion.test^", "otro.test"])
+        dump(self.dir, "phishing", ["||test^"])
+        got = ccs.exception_hits(self.dir, {"sub.excepcion.test"})
+        self.assertEqual(sorted(got), [(k, n) for k in ("ads", "trackers")
+                                       for n in ("excepcion.test", "sub.excepcion.test", "test")])
+        for kind in ("ads", "trackers"):
+            dump(self.dir, kind, ["test", "excepcion.test", "||x.sub.excepcion.test^"])
+        self.assertEqual(ccs.exception_hits(self.dir, {"sub.excepcion.test"}), [])
+        write_manifest(Path(self.dir, "manifest.json"), ("phishing", "shorteners", "hosting", "ads", "trackers"))
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True,
+                               extra_dumps={"ads": ["servicio.test"], "trackers": ["||servicio.test^"]})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-hit trackers rule=exception sha256=%s" % ccs.sha12("servicio.test"), out)
+        self.assertNotIn("servicio", out)
+        self.assertIn("gate failed problems=1", out)
 
     def test_exceptions_file_is_read_whole(self):
         for bad in ("excepcion.test\tmotivo\n", "excepcion.test motivo\n", "*.excepcion.test\n", "excepcion\n"):

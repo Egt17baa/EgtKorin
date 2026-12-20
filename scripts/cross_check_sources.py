@@ -9,9 +9,9 @@ decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6,
   each danger kind that `korin lists build --dump-entries <dir>` writes. Any entry a rule still matches, any canary
   in a danger list, any shortener of MUST_HAVE_SHORTENERS missing from the compiled `shorteners` list, and any entry
   of the published `ads` or `trackers` list that is a protected name or a suffix over one (`protected_hits`,
-  director's decision §123, D3), and any entry of them whose name is in the exceptions file (`exception_hits`,
-  director §126) make it exit 1: the job fails and nothing is published. What it prints is the kind,
-  the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (R-143: a
+  director's decision §123, D3), and any entry of them whose name is in the exceptions file, or a suffix entry over
+  one (`exception_hits`, director §126) make it exit 1: the job fails and nothing is published. What it prints is the
+  kind, the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (R-143: a
   truncated hash is not anonymity, but no reader or search engine finds a name in the project's output); a missing
   shortener is printed by name (a shortener is not a name of the control). With `--popularity-pending` rule 5 is
   not checked, and the output says so. It also fails closed on a missing dump (review of FP-4, I-2): `--manifest` is
@@ -503,12 +503,16 @@ def protected_hits(dump_dir, never_block, brand_official, app_and_system=APP_AND
 
 def exception_hits(dump_dir, exceptions):
     """[(kind, name)]: every final entry of `ads` or `trackers` whose name is a name of the exceptions file (director
-    §126), a name entry or a suffix entry of that name. A more specific entry (a subdomain) is no hit."""
+    §126), a name entry or a suffix entry of that name, or a suffix entry over one (a parent of it), which would still
+    block it (review of the close of Task 17, C-m1; as in protected_hits). A more specific entry (a subdomain) is no
+    hit, nor is a name entry above one."""
+    over = {p for n in exceptions for p in proper_parents(n)}
     out = []
     for kind in CROSSED_KINDS:
         path = Path(dump_dir) / ("%s.txt" % kind)
         if path.exists():
-            out.extend((kind, name) for name, _ in read_dump(path) if name in exceptions)
+            out.extend((kind, name) for name, suffix in read_dump(path)
+                       if name in exceptions or (suffix and name in over))
     return out
 
 

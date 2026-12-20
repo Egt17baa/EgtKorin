@@ -1648,8 +1648,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     precaución. Si en un tipo quita más del 0,5 % de las entradas de sus fuentes (antes de deduplicar), la
     compilación falla con 2 (`ads_trackers_exceptions`, solo totales) y no publica nada. La puerta de salida
     (`cross_check_sources.py gate --ads-trackers-exceptions`) falla si un nombre del fichero es una entrada de
-    `ads` o `trackers` publicados (`gate-hit <tipo> rule=exception sha256=<12 hex>`). Never-block sigue actuando
-    después, en la unión, como antes.
+    `ads` o `trackers` publicados, o si una entrada de sufijo publicada en ellos está por encima de él (un padre suyo,
+    que lo seguiría bloqueando), como con los nombres protegidos (`gate-hit <tipo> rule=exception sha256=<12 hex>`,
+    del nombre de la entrada). Never-block sigue actuando después, en la unión, como antes.
   - **Salida:** tras las líneas `source`, una línea por fuente y regla que quitó algo,
     `fp <id> rule=<1|1b|2|3|4|5|6|7|c1|c3|c4> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
     fijo de los tipos y de `sources.json`. La línea `source` de cada fuente sigue contando lo leído antes del
