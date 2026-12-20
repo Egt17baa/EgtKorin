@@ -32,7 +32,8 @@ STATES_WITHOUT_BASELINE = ("none", "first", "incomplete", "nosources")
 # feed --previous-sources), first line `manifest-sha256 <hex>` binding it to the manifest.json it was built with.
 BUILD_OUT = "build.out"
 MAX_BUILD_OUT = 1 << 20
-# ` filtered=<k>`: a suricata-et source (Plan 5c Task 12; docs/formats.md, «Informe»), read back by korin.
+# ` filtered=<k>`: an adblock or suricata-et source (Plan 5c Task 12, §123; docs/formats.md, «Informe»), read back
+# by korin.
 SOURCE_LINE = re.compile(r"source [A-Za-z0-9._-]+ entries=[0-9]+ skipped=[0-9]+(?: filtered=[0-9]+)?")
 HEADER = "manifest-sha256 "
 

@@ -966,9 +966,15 @@ fn build_unions_sources_and_own_lists() {
         );
     f.own("ads", "# own\nown.ads.example\n");
     let out = assert_ok(&f.run(&[]));
+    // The `$third-party` rule is a well-formed rule the policy leaves out: filtered, not skipped
+    // (§123); the list line counts only the skipped lines.
     assert_eq!(
         stdout_line(&out, "ads"),
-        "ads entries=3 skipped=1 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
+        "ads entries=3 skipped=0 removed_never_block=0 removed_excluded=0 removed_allowed=0 bytes=60"
+    );
+    assert!(
+        out.contains("\nsource adblock-ads entries=1 skipped=0 filtered=1\n"),
+        "{out}"
     );
     // Only kinds with inputs: `ads`, and the `psl` the fixture adds for the false-positive control.
     let kinds: Vec<&str> = out
@@ -1651,7 +1657,8 @@ fn build_prints_one_line_per_source() {
         BuildFixture::source_lines(&out),
         [
             "source dl entries=3 skipped=1",
-            "source ab entries=1 skipped=0",
+            // An adblock source counts its well-formed rules left out apart (§123).
+            "source ab entries=1 skipped=0 filtered=0",
             "source h entries=1 skipped=1",
             // The PSL the false-positive control needs (plan 5c Task FP-1), added by the fixture.
             "source psl entries=10 skipped=0",
@@ -6125,4 +6132,43 @@ fn build_suricata_et_max_entry_age_shortens_the_window() {
     );
     let ads = f.domain_set("ads");
     assert!(ads.matches("nuevo.et.example") && !ads.matches("mes.et.example"));
+}
+
+/// Director's decision §123: an `adblock` source counts its well-formed rules the policy leaves
+/// out (`$`, a path, a regex, `@@`, a wildcard, a cosmetic rule) in ` filtered=<k>`, outside the
+/// skipped ratio; only a malformed line is skipped, and enough of them still fail the build.
+#[test]
+fn build_adblock_filtered_rules_stay_out_of_the_skipped_ratio() {
+    let mut text = String::from("! AdGuard section\n||uno.ab.example^\n||dos.ab.example^\n");
+    for i in 0..20 {
+        text.push_str(&format!("||t{i}.ab.example^$third-party\n"));
+    }
+    text.push_str(
+        "@@||ok.ab.example^\n||ab.example/ads^\n/banner[0-9]+/\n##.ad\n||*.ab.example^\n",
+    );
+    text.push_str("not a rule\n");
+    let mut f = BuildFixture::new("adblock-filtered");
+    f.source("ab", "ads", "adblock", &text);
+    let out = assert_ok(&f.run(&[]));
+    assert_eq!(
+        BuildFixture::source_lines(&out)[..1],
+        ["source ab entries=2 skipped=1 filtered=25"]
+    );
+    let ads = f.domain_set("ads");
+    assert!(ads.matches("uno.ab.example") && ads.matches("x.dos.ab.example"));
+    assert!(!ads.matches("t0.ab.example") && !ads.matches("ok.ab.example"));
+    // Malformed lines over the ratio still fail the build.
+    let mut f = BuildFixture::new("adblock-malformed");
+    f.source(
+        "ab",
+        "ads",
+        "adblock",
+        "||uno.ab.example^\n<html>\n<body>\n",
+    );
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("source ab: 2 of 3 lines skipped"),
+        "{res:?}"
+    );
 }

@@ -540,8 +540,8 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
 
 HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
-# ` filtered=<k>`: the well-formed rules a suricata-et source's policy left out (Plan 5c Task 12, §118 I-1 (c)), kept
-# in source-counts.json next to "entries"; never in the skipped ratio.
+# ` filtered=<k>`: the well-formed rules an adblock or suricata-et source's policy left out (Plan 5c Task 12, §118
+# I-1 (c); §123), kept in source-counts.json next to "entries"; never in the skipped ratio.
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+(?: filtered=([0-9]+))?")
 HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
 # Plan 5c Task FP-5c (docs/formats.md, «Recuentos de la regla 7»; shared vectors scripts/testdata/retirada_counts.tsv):
@@ -839,8 +839,8 @@ def load_source_counts(directory, manifest, build_out=None):
     source, or leaves out a danger source the manifest names (r1-m3: a source-counts.json without them would leave
     the next run without its fallback dates). Plan 5c Task FP-3: each source line of `build_out` (the build's report)
     adds that source's "entries", the baseline of the next run's growth alarm (`korin lists build
-    --previous-counts`); a held source's is its `held-baseline` (its previous count), or none. A suricata-et
-    source's line also adds its "filtered" (Plan 5c Task 12), a count that no run reads back."""
+    --previous-counts`); a held source's is its `held-baseline` (its previous count), or none. An adblock or
+    suricata-et source's line also adds its "filtered" (Plan 5c Task 12, §123), a count that no run reads back."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)

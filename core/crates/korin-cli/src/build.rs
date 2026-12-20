@@ -132,7 +132,7 @@ impl std::fmt::Display for ListReport {
 
 /// One line of the build report per published source of `sources.json`
 /// (after the list lines): `source <id> entries=<n> skipped=<m>`, and ` filtered=<k>` for a
-/// format whose reader filters well-formed items by policy (today `suricata-et`).
+/// format whose reader filters well-formed items by policy (`adblock` and `suricata-et`).
 #[derive(Debug)]
 pub struct SourceReport {
     /// Source id.
@@ -713,9 +713,9 @@ impl SourceFormat {
     }
 
     /// The source's domain entries, read by its format (`None` for a hash or psl format), and
-    /// the well-formed items its policy filtered (`Some` only for `suricata-et`). `today` is the
-    /// build date, `YYYY-MM-DD`, and `max_age_days` the source's `max_entry_age_days` (the window
-    /// of `suricata-et`).
+    /// the well-formed items its policy filtered (`Some` only for `adblock` and `suricata-et`).
+    /// `today` is the build date, `YYYY-MM-DD`, and `max_age_days` the source's
+    /// `max_entry_age_days` (the window of `suricata-et`).
     fn read_domains(
         self,
         text: &str,
@@ -723,6 +723,12 @@ impl SourceFormat {
         max_age_days: Option<u64>,
     ) -> Option<(korin_core::lists::ParseReport, Option<usize>)> {
         match self {
+            // Director's decision §123: an adblock source counts its well-formed rules left out
+            // apart, as suricata-et; the entries are those of `parse_list`.
+            SourceFormat::Domains(ListFormat::Adblock) => {
+                let r = formats::parse_adblock(text);
+                Some((r.report, Some(r.filtered)))
+            }
             SourceFormat::Domains(f) => Some((parse_list(text, f), None)),
             SourceFormat::EchapWebsites => Some((formats::parse_echap_websites(text), None)),
             SourceFormat::SuricataEt => {
@@ -2939,7 +2945,8 @@ fn parse_previous_sources(text: &str) -> Result<HashMap<String, usize>, String> 
         ) else {
             return Err(bad());
         };
-        // ` filtered=<k>` (a `suricata-et` source, plan 5c Task 12): checked, not used.
+        // ` filtered=<k>` (an `adblock` or `suricata-et` source, plan 5c Task 12, §123): checked,
+        // not used.
         if let Some(f) = filtered {
             f.strip_prefix("filtered=")
                 .and_then(|n| n.parse::<usize>().ok())
@@ -3032,6 +3039,14 @@ pub fn fuzz_parsers(data: &[u8]) {
                 .all(|(n, k)| *k != MatchKind::Suffix || n.contains('.'))
         );
     }
+    // §123: the adblock reader of the build takes exactly korin-core's entries and counts every
+    // line at most once.
+    let ab = formats::parse_adblock(text);
+    assert_eq!(
+        ab.report.domains,
+        parse_list(text, ListFormat::Adblock).domains
+    );
+    assert!(ab.report.domains.len() + ab.report.skipped + ab.filtered <= lines);
     let (hashes, skipped) = formats::parse_hashes_text(text);
     assert!(hashes.len() + skipped <= lines);
     if let Ok(prev) = parse_previous_sources(text) {

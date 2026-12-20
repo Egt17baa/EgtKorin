@@ -28,7 +28,7 @@ import publish_lists  # noqa: E402
 import strict_json  # noqa: E402
 
 PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
-# ` filtered=<k>` only follows a suricata-et source (Plan 5c Task 12); never an Echap one.
+# ` filtered=<k>` only follows an adblock or suricata-et source (Plan 5c Task 12, §123); never an Echap one.
 SOURCE_LINE = re.compile(r"source (\S+) entries=(\d+) skipped=(\d+)(?: filtered=\d+)?")
 HELD_LINE = re.compile(r"held ([a-z0-9-]{1,32})")
 

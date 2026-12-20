@@ -135,7 +135,7 @@ fn yaml_scalar(item: &str) -> Option<&str> {
 /// out (`filtered`: `sid`, reference, `msg`, age, action or shape), which never enter the ratio
 /// (director's decision §118, I-1 (c)).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EtReport {
+pub struct FilteredReport {
     pub report: ParseReport,
     pub filtered: usize,
 }
@@ -163,9 +163,9 @@ pub const ET_MAX_ENTRY_AGE_DAYS: u64 = 546;
 /// date (`YYYY-MM-DD`); `max_age_days` (the source's `max_entry_age_days`) may shorten the window
 /// of [`ET_MAX_AGE_MONTHS`] months, never lengthen it. With an invalid `today` no rule is judged
 /// and every rule is skipped. Blank lines and `#` lines (disabled rules) are not rules.
-pub fn parse_suricata_et(text: &str, today: &str, max_age_days: Option<u64>) -> EtReport {
+pub fn parse_suricata_et(text: &str, today: &str, max_age_days: Option<u64>) -> FilteredReport {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut out = EtReport::default();
+    let mut out = FilteredReport::default();
     let window = recent_window(today, max_age_days);
     for line in text.lines() {
         let line = line.trim();
@@ -403,6 +403,147 @@ fn hex64(token: &str) -> Option<Sha256> {
     Some(out)
 }
 
+/// Separators of a cosmetic rule (element hiding, CSS, scriptlet, HTML filtering), exceptions
+/// included: a well-formed rule a DNS filter cannot honour.
+const ADBLOCK_COSMETIC: [&str; 12] = [
+    "##", "#@#", "#?#", "#@?#", "#$#", "#@$#", "#$?#", "#@$?#", "#%#", "#@%#", "$$", "$@$",
+];
+
+/// One `adblock` line, judged.
+enum AdblockRule {
+    Entry(String),
+    /// Well formed, left out by the policy.
+    Filtered,
+    /// Not a well-formed rule.
+    Malformed,
+    /// A comment (`!`, `!#include` too) or the `[Adblock Plus 2.0]` header: not a rule.
+    Comment,
+}
+
+/// `adblock`: only `||<name>^` (no option), as a suffix entry; the entries are exactly those of
+/// `korin-core`'s reader (`parse_list` with `ListFormat::Adblock`, which `korin lists compile` and
+/// the subtraction of an excluded source use). Every other line is counted in one of two places
+/// (director's decision §123, as §118 for `suricata-et`): `filtered`, a well-formed rule the policy
+/// leaves out (any `$` option, `@@`, a path or port, a regex, an IP the reader does not take, a
+/// wildcard, a cosmetic rule), never in the skipped ratio; or `skipped`, a line that is not a
+/// well-formed rule (whitespace; one of `<>"{}#` or a backquote outside a cosmetic rule or a
+/// regex; an empty or invalid name after `||`; an empty `$` option list or a first option that
+/// is not a name), the only one in the ratio. Blank lines, `!` comments (`!#include` is never
+/// expanded) and the `[...]` header are not counted.
+pub fn parse_adblock(text: &str) -> FilteredReport {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut out = FilteredReport::default();
+    for line in text.lines() {
+        match adblock_rule(line.trim()) {
+            AdblockRule::Entry(name) => out.report.domains.push((name, MatchKind::Suffix)),
+            AdblockRule::Filtered => out.filtered += 1,
+            AdblockRule::Malformed => out.report.skipped += 1,
+            AdblockRule::Comment => {}
+        }
+    }
+    out
+}
+
+fn adblock_rule(content: &str) -> AdblockRule {
+    if content.is_empty()
+        || content.starts_with('!')
+        || (content.starts_with('[') && content.ends_with(']') && !content.contains("||"))
+    {
+        return AdblockRule::Comment;
+    }
+    if is_cosmetic(content) {
+        return AdblockRule::Filtered;
+    }
+    // The entry of korin-core's reader, as it reads it.
+    if !content.contains('$')
+        && let Some(name) = content
+            .strip_prefix("||")
+            .and_then(|r| r.strip_suffix('^'))
+            .and_then(normalize)
+    {
+        return AdblockRule::Entry(name);
+    }
+    let body = content.strip_prefix("@@").unwrap_or(content);
+    // A regex `/.../`, whose `$` (an anchor) is not an option separator; its options follow the
+    // last `/`. Anything else after it (`/ads/banner.gif$image`) makes it a plain pattern.
+    let regex = body
+        .strip_prefix('/')
+        .and_then(|r| r.rfind('/'))
+        .map(|end| body.split_at(end + 2))
+        .filter(|(_, rest)| rest.is_empty() || rest.starts_with('$'));
+    let (pattern, options) = match regex {
+        Some((re, rest)) => (re, rest.strip_prefix('$')),
+        None => match body.split_once('$') {
+            Some((p, o)) => (p, Some(o)),
+            None => (body, None),
+        },
+    };
+    if options.is_some_and(|o| !adblock_options(o)) {
+        return AdblockRule::Malformed;
+    }
+    if pattern.is_empty() {
+        // `$popup,domain=...`: options alone match every address.
+        return if options.is_some() {
+            AdblockRule::Filtered
+        } else {
+            AdblockRule::Malformed
+        };
+    }
+    let bad = |c: char| {
+        c.is_whitespace() || c.is_control() || (regex.is_none() && "<>\"{}`#".contains(c))
+    };
+    if pattern.chars().any(bad) {
+        return AdblockRule::Malformed;
+    }
+    if let Some(rest) = pattern.strip_prefix("||") {
+        // An IPv6 address.
+        if rest.starts_with('[') {
+            return AdblockRule::Filtered;
+        }
+        let host = rest
+            .find(['^', '/', ':', '?', '|'])
+            .map_or(rest, |end| rest.get(..end).unwrap_or_default());
+        if host.is_empty() {
+            return AdblockRule::Malformed;
+        }
+        if !host.contains('*') && normalize(host).is_none() && !idn_like(host) {
+            return AdblockRule::Malformed;
+        }
+    }
+    AdblockRule::Filtered
+}
+
+/// A cosmetic rule: one of [`ADBLOCK_COSMETIC`], with no whitespace in the domains before it and
+/// something after it.
+fn is_cosmetic(content: &str) -> bool {
+    ADBLOCK_COSMETIC.iter().any(|sep| {
+        content.split_once(sep).is_some_and(|(domains, rule)| {
+            !rule.is_empty() && !domains.chars().any(char::is_whitespace)
+        })
+    })
+}
+
+/// A `$` option list whose first option is a name (`~name`, `name=value`): the rest may hold a
+/// value with commas, so it is not judged.
+fn adblock_options(options: &str) -> bool {
+    let first = options.split(',').next().unwrap_or_default();
+    let name = first.split_once('=').map_or(first, |(n, _)| n);
+    let name = name.strip_prefix('~').unwrap_or(name);
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// A name in Unicode (an IDN the reader does not convert): letters, digits and `-` in non-empty
+/// labels, at least one character outside ASCII.
+fn idn_like(host: &str) -> bool {
+    !host.is_ascii()
+        && host
+            .split('.')
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,12 +561,12 @@ mod tests {
 
     const EXACT: &str = "dns.query; content:\"login-ejemplo.test\"; nocase; bsize:18;";
 
-    fn et(sid: u64, msg: &str, detect: &str, extra: &str, updated: &str) -> EtReport {
+    fn et(sid: u64, msg: &str, detect: &str, extra: &str, updated: &str) -> FilteredReport {
         parse_suricata_et(&rule(sid, msg, detect, extra, updated), TODAY, None)
     }
 
     /// `(entries, skipped, filtered)`.
-    fn counts(r: &EtReport) -> (usize, usize, usize) {
+    fn counts(r: &FilteredReport) -> (usize, usize, usize) {
         (r.report.domains.len(), r.report.skipped, r.filtered)
     }
 
@@ -861,23 +1002,116 @@ mod tests {
     /// comment, never expanded (nothing is read but the downloaded file).
     #[test]
     fn adblock_include_lines_are_not_expanded() {
-        let r = parse_list(
-            "!#include x.txt\n!#include https://lists.example/y.txt\n",
-            ListFormat::Adblock,
-        );
-        assert!(r.domains.is_empty());
-        assert_eq!(r.skipped, 0);
-        let r = parse_list("!#include x.txt\n||a.example^\n", ListFormat::Adblock);
-        assert_eq!(r.domains, vec![("a.example".to_owned(), MatchKind::Suffix)]);
+        let r = parse_adblock("!#include x.txt\n!#include https://lists.example/y.txt\n");
+        assert_eq!(counts(&r), (0, 0, 0));
+        let r = parse_adblock("!#include x.txt\n||a.example^\n");
+        assert_eq!(r.report.domains, suffix("a.example"));
     }
 
+    /// §123: `$doc` is an option like any other, a well-formed rule the policy leaves out.
     #[test]
-    fn adblock_doc_rules_are_skipped_and_counted() {
-        let r = parse_list(
-            "||a.example^$doc\n||b.example^$document\n||c.example^\n",
-            ListFormat::Adblock,
+    fn adblock_doc_rules_are_filtered_and_counted() {
+        let r = parse_adblock("||a.example^$doc\n||b.example^$document\n||c.example^\n");
+        assert_eq!(r.report.domains, suffix("c.example"));
+        assert_eq!(counts(&r), (1, 0, 2));
+    }
+
+    fn suffix(name: &str) -> Vec<(String, MatchKind)> {
+        vec![(name.to_owned(), MatchKind::Suffix)]
+    }
+
+    /// §123: each well-formed rule the policy leaves out (`$`, a path, a regex, `@@`, an IP the
+    /// reader does not take, a wildcard, a cosmetic rule) is filtered, never skipped.
+    #[test]
+    fn adblock_policy_rules_are_filtered() {
+        for line in [
+            "||t.example^$third-party",
+            "||c.example^$third-party,important",
+            "||d.example^$~third-party",
+            "||e.example^$domain=a.example|b.example",
+            "$popup,domain=a.example",
+            "@@||ok.example^",
+            "@@||ok.example^$document",
+            "||a.example/path^",
+            "||a.example/ads/*.js",
+            "||a.example/ads/b\\c.js",
+            "||a.example:8080^",
+            "||b.example",
+            "||c.example^|",
+            "||*.d.example^",
+            "||ads*.example^",
+            "||[2001:db8::1]^",
+            "|https://a.example/banner",
+            "/banner/ads/",
+            "/ads/banner.gif$image",
+            "/ads/banner$image,domain=a.example/b",
+            "-ad-300x250.",
+            "/^https?:\\/\\/[a-z]+\\.example\\//$third-party",
+            "/ads[0-9]+\\.example$/",
+            "##.banner",
+            "a.example##.ad",
+            "a.example#@#.ad",
+            "a.example#?#div:has(> .ad)",
+            "a.example#$#body { padding: 0 !important; }",
+            "a.example#%#//scriptlet('abort-on-property-read', 'ads')",
+            "a.example$$script[data-ad]",
+            "||\u{440}\u{444}-\u{440}\u{435}\u{43a}\u{43b}\u{430}\u{43c}\u{430}.\u{440}\u{444}^",
+        ] {
+            assert_eq!(counts(&parse_adblock(line)), FILTERED, "{line}");
+        }
+    }
+
+    /// §123: only a line that is not a well-formed rule is skipped.
+    #[test]
+    fn adblock_malformed_lines_are_skipped() {
+        for line in [
+            "<html>",
+            "<div class=\"x\">",
+            "some free text",
+            "||a b.example^",
+            "||^",
+            "||",
+            "@@",
+            "||a..example^",
+            "||x..example^|",
+            "||.example/ads",
+            "||e.example^$",
+            "||f.example^$,",
+            "||g.example^$=x",
+            "{\"rules\": []}",
+            "# not a cosmetic rule",
+        ] {
+            assert_eq!(counts(&parse_adblock(line)), MALFORMED, "{line}");
+        }
+        // Comments, blank lines and a header are not counted.
+        let r = parse_adblock("\u{feff}[Adblock Plus 2.0]\n! Title: x\n\n   \n! c\r\n");
+        assert_eq!(counts(&r), (0, 0, 0));
+    }
+
+    /// The entries are exactly those of `korin-core`'s reader, and every line is counted once.
+    #[test]
+    fn adblock_entries_match_the_core_reader() {
+        let text = concat!(
+            "[Adblock Plus 2.0]\n! c\n||ads.a.example^\n||T.B.example.^\n||1.2.3.4^\n",
+            "||t.b.example^$third-party\n##.banner\n@@||ok.example^\n||a.example/path^\n",
+            "not a rule\n||a..example^\n||x.example^\n",
         );
-        assert_eq!(r.domains, vec![("c.example".to_owned(), MatchKind::Suffix)]);
-        assert_eq!(r.skipped, 2);
+        let r = parse_adblock(text);
+        assert_eq!(
+            r.report.domains,
+            parse_list(text, ListFormat::Adblock).domains
+        );
+        assert_eq!(counts(&r), (4, 2, 4));
+    }
+
+    /// §123: a section of mostly option rules has a small skipped share.
+    #[test]
+    fn adblock_filtered_rules_stay_out_of_skipped() {
+        let mut text = String::from("||a.example^\n");
+        for i in 0..30 {
+            text.push_str(&format!("||t{i}.example^$third-party\n"));
+        }
+        text.push_str("not a rule\n");
+        assert_eq!(counts(&parse_adblock(&text)), (1, 1, 30));
     }
 }

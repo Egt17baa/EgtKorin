@@ -82,17 +82,35 @@ el error `TooLarge` en lugar de truncar o abortar.
 - **hosts**: `IP nombre [nombre...]` con IP `0.0.0.0`, `127.0.0.1`, `::` o `::1`; entradas exactas. Se
   ignoran `localhost`, `localhost.localdomain`, `local`, `broadcasthost`, `0.0.0.0` e `ip6-*`.
 - **domains**: un nombre por línea; entradas exactas. `#` inicia comentario en ambos formatos.
-- **adblock**: solo `||nombre^`, como sufijo. Se descartan (y cuentan en `skipped`) las reglas con
-  cualquier opción `$...` (por ejemplo `$third-party`: un filtro DNS no puede distinguir primera y
-  tercera parte), las excepciones `@@`, las reglas cosméticas, rutas y comodines. `!` es comentario.
-  Por eso `!#include x.txt` (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga
-  nada más que el fichero de la fuente, y `||a.example^$doc` se descarta y cuenta en `skipped`
-  (`adblock_include_lines_are_not_expanded`, `adblock_doc_rules_are_skipped_and_counted`).
+- **adblock**: solo `||nombre^`, sin opciones, como sufijo. En `korin lists build` (lector
+  `parse_adblock` de `core/crates/korin-cli/src/formats.rs`; decisión del director §123, como la §118
+  para `suricata-et`) cada línea que no es una entrada cuenta en uno de dos sitios:
+  - **`filtered`**, si es una regla bien formada que la política deja fuera: con cualquier opción
+    `$...` (por ejemplo `$third-party`: un filtro DNS no puede distinguir primera y tercera parte, o
+    `$doc`), una excepción `@@`, una ruta o un puerto, una expresión regular `/.../`, una IP que el
+    lector no toma (IPv6 entre corchetes), un comodín `*`, `||nombre` sin `^`, un patrón de URL
+    suelto o una regla cosmética (`##`, `#@#`, `#?#`, `#$#`, `#%#`, `$$`…). Nunca entra en el ratio
+    de `skipped`;
+  - **`skipped`**, si no es una regla bien formada: espacios; `<>"{}#` o la comilla invertida fuera
+    de una regla cosmética o de una expresión regular; un nombre vacío o inválido tras `||`
+    (`||a..example^`); una lista de opciones `$` vacía o cuya primera opción no es un nombre. Es lo
+    único que entra en el ratio (`max_skipped_ratio`): un cambio de formato (una página HTML en
+    lugar de la lista) sigue haciendo fallar la compilación.
+
+  `!` es comentario y la cabecera `[Adblock Plus 2.0]` no cuenta. Por eso `!#include x.txt`
+  (AdGuard, uBlock) es un comentario: **nunca** se expande ni se descarga nada más que el fichero de
+  la fuente, y `||a.example^$doc` se descarta y cuenta en `filtered`
+  (`adblock_include_lines_are_not_expanded`, `adblock_doc_rules_are_filtered_and_counted`,
+  `adblock_policy_rules_are_filtered`, `adblock_malformed_lines_are_skipped`). Las entradas son
+  exactamente las del lector de `korin-core` (`adblock_entries_match_the_core_reader`, y el objetivo de
+  fuzz `build_sources`), que usan `korin lists compile` (allí todo lo que no es entrada cuenta en
+  `skipped`) y la resta de una fuente `exclude`. La línea `source` de una fuente `adblock` lleva
+  ` filtered=<k>` («Informe», abajo).
 
 Los tres formatos siguientes (Plan 5c, Tarea 12; `core/crates/korin-cli/src/formats.rs`) son lectores
 por líneas fijos: ni un analizador YAML, ni un motor Suricata, ni expresiones regulares. Lo que no
 toman con certeza cuenta en `skipped` (salvo las reglas bien formadas de `suricata-et` que deja fuera
-su política, que van a `filtered`); las líneas vacías y las que empiezan por `#` no cuentan.
+su política, que van a `filtered`, como las de `adblock`); las líneas vacías y las que empiezan por `#` no cuentan.
 
 - **echap-websites** (`ioc.yaml` de Echap): solo los elementos `- <nombre>` de cada clave
   `websites:` (también `- websites:` al empezar un elemento de la lista), como entradas **exactas**.
@@ -1452,7 +1470,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   - `--previous-sources`: el `build.out` de la compilación publicada: primera línea exacta
     `manifest-sha256 <hex>` (SHA-256 en minúsculas de los bytes del `manifest.json` que escribió; la
     pone `scripts/plan_publish.py stamp`) y después su salida estándar (sus líneas
-    `source <id> entries=<n> skipped=<m>`, con ` filtered=<k>` al final en una fuente `suricata-et`, que
+    `source <id> entries=<n> skipped=<m>`, con ` filtered=<k>` al final en una fuente `adblock` o `suricata-et`, que
     se comprueba y no se usa; las demás se ignoran; una línea `source` mal formada o un
     `id` repetido es error 1). Cada fuente que estaba debe conservar al menos `--source-min-ratio` ×
     sus entradas válidas de entonces; una fuente nueva no se compara y una quitada de `sources.json`
@@ -1781,9 +1799,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   una línea por fuente publicada (no las listas propias ni las fuentes `exclude`):
   `source <id> entries=<n> skipped=<m>` (`n`, entradas válidas leídas de esa fuente antes de
   deduplicar, de `exclude`, de never-block y de `--hashes-allow`; `m`, sus líneas o filas saltadas, con
-  el SHA-256 del fichero vacío). Una fuente `suricata-et` añade ` filtered=<k>`: sus reglas bien
-  formadas que la política deja fuera (Plan 5c, Tarea 12; §118, I-1 (c)), que no entran en el ratio de
-  `skipped`. La leen `--previous-sources` (la comprueba y no la usa), `scripts/plan_publish.py` (la
+  el SHA-256 del fichero vacío). Una fuente `adblock` o `suricata-et` añade ` filtered=<k>`: sus reglas
+  bien formadas que la política deja fuera (Plan 5c, Tarea 12; §118, I-1 (c); §123 para `adblock`), que
+  no entran en el ratio de `skipped`. La leen `--previous-sources` (la comprueba y no la usa), `scripts/plan_publish.py` (la
   copia al `build.out` sellado), `scripts/check_echap.py` (la admite) y `scripts/publish_lists.py`, que
   la escribe en `source-counts.json` como `"filtered"`, junto a `"entries"`; ninguna ejecución la vuelve
   a leer.
