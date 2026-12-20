@@ -8,7 +8,7 @@ use korin_core::check::{
 
 /// A test KPS1, sorted by bytes. `pdf` is not in it; `xn--fiqs8s` is `中国`, `xn--p1ai` is `рф`.
 const TEST_KPS1: &str =
-    "KPS1\nco.uk\ncom\ncom.es\nes\nexample\nno\nstore\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
+    "KPS1\nco.uk\ncom\ncom.es\nes\nexample\ngoogle\nno\nstore\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
 
 fn psl() -> PublicSuffixes {
     PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
@@ -971,7 +971,8 @@ fn host_after_the_last_at_has_a_plain_scheme() {
 //       last dot must be covered when that one has a known suffix (`evil.example.Gracias` names
 //       `evil.example`; review R5-1), and this holds for the hosts of links too. The same goes
 //       for a name whose last label is a known suffix but looks glued on: after `。`, `｡` or
-//       `．`, or capitalised after a label with no capital (`evil.com.Es`; review R5R-1); or
+//       `．`, or capitalised, with a lower-case letter, whatever the labels before it look like
+//       (`evil.com.Es`, `Evil.Com.Es`; reviews R5R-1 and R5R2-1); or
 //   (d) part of the text of a link item that has no host to analyse (a dangerous scheme, or a
 //       link `parse_url` refuses), which the caller reports as dangerous or as not checkable,
 //       never as clean.
@@ -1048,8 +1049,8 @@ struct RefHost {
     name: String,
     kind: RefKind,
     /// Its last label looks like a word glued on after a sentence-final dot: the last dot is
-    /// `。`, `｡` or `．`, or the last label starts with an upper-case letter and the label before
-    /// it has none (`evil.com.Es`).
+    /// `。`, `｡` or `．`, or the last label starts with an upper-case letter and has a lower-case
+    /// one (`evil.com.Es`, `Evil.Com.Es`).
     glued: bool,
 }
 
@@ -1183,13 +1184,10 @@ fn ref_name(run: &[char]) -> Option<(String, bool)> {
     let to = run.iter().rposition(|c| !is_dot(c))? + 1;
     let run = &run[from..to];
     let last_dot = run.iter().rposition(is_dot)?;
-    let before_from = run[..last_dot]
-        .iter()
-        .rposition(is_dot)
-        .map_or(0, |p| p + 1);
+    let last = &run[last_dot + 1..];
     let glued = run[last_dot] != '.'
-        || (run.get(last_dot + 1).is_some_and(|c| c.is_uppercase())
-            && !run[before_from..last_dot].iter().any(|c| c.is_uppercase()));
+        || (last.first().is_some_and(|c| c.is_uppercase())
+            && last.iter().any(|c| c.is_lowercase()));
     let name: String = run
         .iter()
         .map(|c| {
@@ -1703,6 +1701,15 @@ const REVIEW_PROBES: &[&str] = &[
     "a@evil.com.Es urgente",
     "visita evil.example.Store",
     "evil.example.Gracias.Adios",
+    // Task 5-R5, fix round 1.
+    "Evil.Com.Es",
+    "Entra en EVIL.COM.Es urgente",
+    "https://Evil.Com.Es/x",
+    "a@Evil.Com.Es",
+    "Mail.Google.Com",
+    "Amazon.Es",
+    "evil.com.es urgente",
+    "EVIL.COM.ES URGENTE",
 ];
 
 /// The property holds for every probe string of the reviews, and the reference finds hosts to
@@ -1770,6 +1777,9 @@ const TARGETS: &[&str] = &[
     "www.evil.com.Es",
     "a@evil.com.No",
     "https://evil.example.Store/x",
+    "Evil.Com.Es",
+    "https://Evil.Com.No/x",
+    "a@EVIL.COM.Es",
 ];
 const GLUE: &[&str] = &[
     "\"",
@@ -2037,8 +2047,8 @@ fn sentence_final_dot_without_a_space_keeps_the_domain() {
 }
 
 /// R5R-1: the word glued on after a sentence-final dot can be a real TLD (`Es`, `No`, `Store`).
-/// With a PSL, when the last label looks glued on (it is capitalised and the label before it has
-/// no capital, or the last dot is `。`, `｡` or `．`), the name before the last dot is an item too,
+/// With a PSL, when the last label looks glued on (it is capitalised and has a lower-case letter,
+/// or the last dot is `。`, `｡` or `．`), the name before the last dot is an item too,
 /// beside the name as written.
 #[test]
 fn glued_capitalised_tld_keeps_the_domain() {
@@ -2076,19 +2086,65 @@ fn glued_capitalised_tld_keeps_the_domain() {
     );
     let got = run("https://paypal.com\"@evil.com.Es/");
     assert!(has_link_host(&got, "evil.com"), "{:?}", got.items);
-    // Not for a lower-case or all-capitals name (it is ambiguous, and stays one item), nor when
-    // the label before the last has a capital too.
-    for text in [
-        "evil.com.es",
-        "EVIL.COM.ES",
-        "Evil.Com.Es",
-        "https://evil.com.es/x",
-    ] {
+    // Not for a lower-case or all-capitals name (it is ambiguous, and stays one item).
+    for text in ["evil.com.es", "EVIL.COM.ES", "https://evil.com.es/x"] {
         assert_eq!(run(text).items.len(), 1, "{text}");
     }
     // Without a PSL nothing is added.
     assert_eq!(
         run_without_psl("www.evil.com.Es y a@evil.com.Es").items,
         vec![link("http://www.evil.com.Es"), email("evil.com.Es")]
+    );
+}
+
+/// R5R2-1: title case does not get round the glued-word rule. With a PSL, a last label that
+/// starts with an upper-case letter and has a lower-case one looks glued on, whatever the labels
+/// before it look like: the name before the last dot is an item too, beside the name as written.
+#[test]
+fn title_case_glued_tld_keeps_the_domain() {
+    assert_eq!(
+        run("Evil.Com.Es").items,
+        vec![domain("Evil.Com.Es"), domain("Evil.Com")]
+    );
+    assert_eq!(
+        run("Entra en EVIL.COM.Es urgente").items,
+        vec![domain("EVIL.COM.Es"), domain("EVIL.COM")]
+    );
+    assert_eq!(
+        run("https://Evil.Com.Es/x").items,
+        vec![link("https://Evil.Com.Es/x"), link("https://Evil.Com")]
+    );
+    assert_eq!(
+        run("a@Evil.Com.Es").items,
+        vec![email("Evil.Com.Es"), email("Evil.Com")]
+    );
+    // Accepted limit: with no capital marking a sentence start there is nothing to go by.
+    assert_eq!(
+        run("evil.com.es urgente").items,
+        vec![domain("evil.com.es")]
+    );
+    assert_eq!(
+        run("EVIL.COM.ES URGENTE").items,
+        vec![domain("EVIL.COM.ES")]
+    );
+}
+
+/// The price of the glued-word rule, pinned: a real host written in title case gives its name
+/// without the last label too, when that shorter name has a known suffix (`google` is one).
+#[test]
+fn title_case_host_also_gives_its_shorter_name() {
+    assert_eq!(
+        run("Mail.Google.Com").items,
+        vec![domain("Mail.Google.Com"), domain("Mail.Google")]
+    );
+}
+
+/// A name of two labels has no shorter name: it stays one item, capitalised or not.
+#[test]
+fn two_label_title_case_name_stays_one_item() {
+    assert_eq!(run("Amazon.Es").items, vec![domain("Amazon.Es")]);
+    assert_eq!(
+        run("https://Amazon.Es/x").items,
+        vec![link("https://Amazon.Es/x")]
     );
 }

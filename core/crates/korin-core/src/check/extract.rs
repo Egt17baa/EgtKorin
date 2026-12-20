@@ -68,9 +68,12 @@
 //!   `https://evil.example` beside the link as written. The glued word can be a real TLD (`Es`,
 //!   `No`, `Store`), so the same holds, beside the name as written, when the last label looks
 //!   glued on: the last dot is `。`, `｡` or `．`, or the last label starts with an upper-case letter
-//!   and the label before it has none (`evil.com.Es` gives `evil.com.Es` and `evil.com`). A name
-//!   all in lower case (`evil.com.es`) or all in capitals stays one item. One label only. Without
-//!   a PSL nothing is added, and [`Extracted::bare_domains_searched`] is `false`.
+//!   and has a lower-case one, whatever the labels before it look like (`evil.com.Es` gives
+//!   `evil.com.Es` and `evil.com`; `Evil.Com.Es` gives `Evil.Com.Es` and `Evil.Com`). So a real
+//!   host written in title case gives its shorter name too (`Mail.Google.Com` gives `Mail.Google`,
+//!   `google` being a suffix). A name all in lower case (`evil.com.es`) or all in capitals stays
+//!   one item, and so does a name of two labels (`Amazon.Es`). One label only. Without a PSL
+//!   nothing is added, and [`Extracted::bare_domains_searched`] is `false`.
 //! - **Scripts written without spaces** (Han, Hiragana, Katakana, Hangul, Bopomofo, Thai, Lao,
 //!   Khmer, Myanmar): such a character is a boundary before `www.` and the dangerous schemes, and a
 //!   name ends where it touches a letter or digit of another script directly or across `。`/`｡`.
@@ -627,8 +630,10 @@ fn is_shorter_name(name: &str, shorter: &str, glued: bool, psl: &PublicSuffixes)
 
 /// The last label of `name` (as written, no outer dots) looks like a word glued on after a
 /// sentence-final dot, even if it is a real TLD (`evil.com.Es`, `evil.com。es`): the last dot is
-/// `。`, `｡` or `．`, or the last label starts with an upper-case letter and the label before it
-/// has none. A name all in lower case or all in capitals does not: it is one name.
+/// `。`, `｡` or `．`, or the last label starts with an upper-case letter and has a lower-case one,
+/// whatever the labels before it look like (`Evil.Com.Es` and `EVIL.COM.Es` too, so title case
+/// does not get round the rule). A name all in lower case or all in capitals does not: it is one
+/// name.
 fn last_label_looks_glued(name: &str) -> bool {
     let Some((dot_at, dot)) = name.char_indices().rev().find(|&(_, c)| is_dot(c)) else {
         return false;
@@ -636,10 +641,8 @@ fn last_label_looks_glued(name: &str) -> bool {
     if dot != '.' {
         return true;
     }
-    let before = name.get(..dot_at).unwrap_or_default();
-    let before = before.rsplit(is_dot).next().unwrap_or_default();
     let last = name.get(dot_at + 1..).unwrap_or_default();
-    last.chars().next().is_some_and(char::is_uppercase) && !before.chars().any(char::is_uppercase)
+    last.chars().next().is_some_and(char::is_uppercase) && last.chars().any(char::is_lowercase)
 }
 
 /// The parts of `run` between two dots in a row (as `str::split("..")` gives them once every dot
