@@ -7,11 +7,11 @@
 
 use korin_core::check::limits::{
     MAX_BRAND_DOMAINS, MAX_BRAND_TOKENS, MAX_BRANDS, MAX_BRANDS_JSON_BYTES, MAX_PARAMS_BYTES,
-    MAX_PARAMS_LINES,
+    MAX_PARAMS_LINES, NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES,
 };
 use korin_core::check::{
     CheckDataError, CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, parse_brands,
-    parse_tracking_params,
+    parse_tracking_params, reserved_never_block,
 };
 use korin_core::dns::{AllowEntry, BlockMode, Category, DnsEngine};
 use korin_core::filter::{DomainSet, MatchKind};
@@ -244,6 +244,121 @@ fn never_block_parent_does_not_hide_deeper_danger_entry() {
     assert_eq!(lists.danger().blocking_entry("www.google.com"), None);
 }
 
+/// `n` filler never-block names, `f0.test`, `f1.test`, …
+fn filler(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("f{i}.test")).collect()
+}
+
+#[test]
+fn never_block_past_the_filter_cap_is_still_danger() {
+    // The filter receives only the first NEVER_BLOCK_ENTRIES distinct names (EngineConfig.reserved).
+    let mut names = filler(NEVER_BLOCK_ENTRIES - 1);
+    names.push("last.test".into()); // the 256th: inside the cap
+    names.push("evil.test".into()); // the 257th: past it
+    names.extend(filler(400).into_iter().skip(NEVER_BLOCK_ENTRIES));
+    assert!(names.len() > NEVER_BLOCK_ENTRIES + 1);
+    let phishing = kfl(&[("evil.test", Exact), ("last.test", Exact)]);
+    let malware = kfl(&[]);
+    let input = CheckListsInput {
+        phishing: ListInput::Bytes(&phishing),
+        malware: ListInput::Bytes(&malware),
+        never_block: names.clone(),
+        ..CheckListsInput::default()
+    };
+    let lists = CheckLists::load(input);
+    assert_eq!(
+        lists.danger().blocking_entry("evil.test"),
+        Some((Category::Phishing, 2))
+    );
+    assert_eq!(lists.danger().blocking_entry("last.test"), None);
+    // The same as a filter given exactly the names the app sends it.
+    let reserved = reserved_never_block(&names);
+    assert_eq!(reserved.len(), NEVER_BLOCK_ENTRIES);
+    assert_eq!(reserved.last().map(String::as_str), Some("last.test"));
+    let refs: Vec<&str> = reserved.iter().map(String::as_str).collect();
+    let mut filter = never_block_engine(&refs);
+    filter.set_list(
+        Category::Phishing,
+        set(&[("evil.test", Exact), ("last.test", Exact)]),
+    );
+    for name in ["evil.test", "last.test", "f0.test", "f300.test"] {
+        assert_eq!(
+            lists.danger().blocking_entry(name),
+            filter.blocking_entry(name),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn reserved_never_block_is_the_apps_selection() {
+    // Invalid names are dropped before the cap (EngineConfig.parseNeverBlock), repeats count once
+    // (`distinct`), file order is kept, then at most NEVER_BLOCK_ENTRIES names.
+    let mut names = vec![
+        "Bad Name".to_string(),
+        "a.test".into(),
+        "A.TEST.".into(),
+        "".into(),
+    ];
+    names.extend(filler(NEVER_BLOCK_ENTRIES));
+    let got = reserved_never_block(&names);
+    assert_eq!(got.len(), NEVER_BLOCK_ENTRIES);
+    assert_eq!(got[0], "a.test");
+    assert_eq!(got[1], "f0.test");
+    assert_eq!(got.last().map(String::as_str), Some("f254.test"));
+    // Idempotent: the app may send names it already selected.
+    assert_eq!(reserved_never_block(&got), got);
+    // The byte room: every normalised name fits, so for names of at most 253 bytes the entry cap
+    // is the one that binds (each entry's JSON is the name plus 67 bytes, comma included).
+    let long: Vec<String> = (0..NEVER_BLOCK_ENTRIES)
+        .map(|i| {
+            format!(
+                "{i:03}.{}.{}.{}.{}",
+                "a".repeat(63),
+                "b".repeat(63),
+                "c".repeat(63),
+                "d".repeat(57)
+            )
+        })
+        .collect();
+    assert!(long.iter().all(|n| n.len() == 253));
+    const { assert!(NEVER_BLOCK_ENTRIES * (253 + 67) <= NEVER_BLOCK_BYTES) };
+    assert_eq!(reserved_never_block(&long), long);
+}
+
+/// The caps mirror the app's `AllowListPolicy` (the filter's source of truth): a change on one side
+/// fails here until the other follows.
+#[test]
+fn never_block_caps_match_allow_list_policy_kt() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/AllowListPolicy.kt"
+    );
+    let kt = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert!(
+        kt.contains(&format!(
+            "const val NEVER_BLOCK_ENTRIES = {NEVER_BLOCK_ENTRIES}\n"
+        )),
+        "NEVER_BLOCK_ENTRIES differs from {path}"
+    );
+    assert_eq!(NEVER_BLOCK_BYTES, 96 * 1024);
+    assert!(
+        kt.contains("const val NEVER_BLOCK_BYTES = 96 * 1024\n"),
+        "NEVER_BLOCK_BYTES differs from {path}"
+    );
+    let config = std::fs::read_to_string(path.replace("AllowListPolicy.kt", "EngineConfig.kt"))
+        .expect("EngineConfig.kt");
+    // The selection rule this crate mirrors: distinct, then the entry cap, then the byte room.
+    assert!(config.contains(
+        "            .distinct()\n            .take(AllowListPolicy.NEVER_BLOCK_ENTRIES)\n            .takeWhile { name ->\n                bytes += size(AllowEntry.neverBlock(name))\n                bytes <= AllowListPolicy.NEVER_BLOCK_BYTES\n"
+    ));
+    assert!(
+        config.contains(
+            "val entries = reserved(inputs.neverBlock).map(AllowEntry::neverBlock) + users"
+        )
+    );
+}
+
 #[test]
 fn never_block_is_not_a_user_exception() {
     let phishing = kfl(&[("google.com", Exact)]);
@@ -271,8 +386,93 @@ fn user_allow_does_not_hide_danger() {
     assert_eq!(cat, Category::Phishing);
     let allowed = lists.user().allow_depth_for("evil.test", cat);
     assert!(allowed.is_some_and(|a| a >= depth));
+    assert!(lists.user_allows("evil.test"));
     // The user context blocks nothing: it has no lists.
     assert_eq!(lists.user().blocking_entry("evil.test"), None);
+}
+
+#[test]
+fn user_allow_must_cover_every_blocking_category() {
+    let phishing = kfl(&[("x.test", Exact)]);
+    let malware = kfl(&[("x.test", Exact)]);
+    let only = |cats: &[Category]| {
+        let allow = vec![AllowEntry::new("x.test", cats)];
+        CheckLists::load(loaded(&phishing, &malware, &[], allow))
+    };
+    // Listed as both: the filter, with the user's entry merged in, still blocks it under the
+    // category the user did not allow.
+    let lists = only(&[Category::Phishing]);
+    assert_eq!(
+        lists
+            .danger()
+            .blocking_entries("x.test")
+            .collect::<Vec<_>>(),
+        [(Category::Malware, 2), (Category::Phishing, 2)]
+    );
+    assert!(!lists.user_allows("x.test"));
+    // The reported (first) category alone is not enough either.
+    let lists = only(&[Category::Malware]);
+    assert_eq!(
+        lists.danger().blocking_entry("x.test"),
+        Some((Category::Malware, 2))
+    );
+    assert!(!lists.user_allows("x.test"));
+    // Both allowed, each at least as specific as its entry: the filter lets it through.
+    let lists = only(&[Category::Malware, Category::Phishing]);
+    assert!(lists.user_allows("x.test"));
+    // The filter agrees: the same entries merged into one engine block nothing.
+    let mut filter = DnsEngine::new(BlockMode::NxDomain);
+    filter.set_list(Category::Phishing, set(&[("x.test", Exact)]));
+    filter.set_list(Category::Malware, set(&[("x.test", Exact)]));
+    filter.set_allow_entries(vec![AllowEntry::new("x.test", &[Category::Phishing])]);
+    assert_eq!(
+        filter.blocking_entry("x.test"),
+        Some((Category::Malware, 2))
+    );
+    filter.set_allow_entries(vec![AllowEntry::new("x.test", &[Category::Malware])]);
+    assert_eq!(
+        filter.blocking_entry("x.test"),
+        Some((Category::Phishing, 2))
+    );
+    filter.set_allow_entries(vec![AllowEntry::new(
+        "x.test",
+        &[Category::Malware, Category::Phishing],
+    )]);
+    assert_eq!(filter.blocking_entry("x.test"), None);
+}
+
+#[test]
+fn user_allows_is_false_when_nothing_blocks() {
+    let phishing = kfl(&[("evil.test", Exact)]);
+    let malware = kfl(&[]);
+    let allow = vec![AllowEntry::new("good.test", &[Category::Phishing])];
+    let lists = CheckLists::load(loaded(&phishing, &malware, &[], allow));
+    assert!(!lists.user_allows("good.test"));
+}
+
+#[test]
+fn blocking_entries_are_every_category_not_overridden_in_priority_order() {
+    let mut e = DnsEngine::new(BlockMode::NxDomain);
+    e.set_list(Category::Ads, set(&[("x.test", Exact)]));
+    e.set_list(Category::Trackers, set(&[("x.test", Suffix)]));
+    e.set_list(Category::Phishing, set(&[("x.test", Suffix)]));
+    e.set_list(Category::Malware, set(&[("a.x.test", Exact)]));
+    let all = |e: &DnsEngine, n: &str| e.blocking_entries(n).collect::<Vec<_>>();
+    assert_eq!(
+        all(&e, "a.x.test"),
+        [
+            (Category::Malware, 3),
+            (Category::Phishing, 2),
+            (Category::Trackers, 2)
+        ]
+    );
+    e.set_allow_entries(vec![AllowEntry::new(
+        "x.test",
+        &[Category::Phishing, Category::Ads],
+    )]);
+    assert_eq!(all(&e, "x.test"), [(Category::Trackers, 2)]);
+    assert_eq!(e.blocking_entry("x.test"), Some((Category::Trackers, 2)));
+    assert!(all(&e, "other.test").is_empty());
 }
 
 #[test]
@@ -285,6 +485,7 @@ fn user_allow_of_a_parent_is_not_for_a_deeper_danger_entry() {
     let allowed = lists.user().allow_depth_for("c2.example.test", cat);
     assert_eq!(allowed, Some(2));
     assert!(allowed.is_some_and(|a| a < depth));
+    assert!(!lists.user_allows("c2.example.test"));
 }
 
 #[test]

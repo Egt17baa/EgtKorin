@@ -30,7 +30,9 @@ pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
 pub use extract::{Extracted, ItemSource, RawItem, extract};
 pub use limits::CheckLimits;
-pub use lists::{CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy};
+pub use lists::{
+    CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,
+};
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use scripts::{ScriptClass, is_mixed_script, script_of};
 pub use url::{

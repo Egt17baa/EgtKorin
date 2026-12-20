@@ -88,3 +88,14 @@ pub const MAX_PARAMS_BYTES: usize = 64 * 1024;
 pub const MAX_PARAMS_LINES: usize = 1000;
 /// Bytes of one tracking parameter name or prefix (without its `*`).
 pub const MAX_PARAM_BYTES: usize = 64;
+
+/// Never-block names the DNS filter receives, at most: the app's `AllowListPolicy.NEVER_BLOCK_ENTRIES`
+/// (`android/…/filter/AllowListPolicy.kt`), the source of truth; a test keeps the two equal. The
+/// checker applies the same cap ([`crate::check::reserved_never_block`]) so that it never treats as
+/// allowed a name the filter does not allow.
+pub const NEVER_BLOCK_ENTRIES: usize = 256;
+/// Bytes of JSON the never-block entries may take in the filter's `allow` array, commas included:
+/// the app's `AllowListPolicy.NEVER_BLOCK_BYTES`, kept equal by the same test. With names of at
+/// most 253 bytes (each entry is the name plus 67 bytes) [`NEVER_BLOCK_ENTRIES`] always binds
+/// first; the checker applies it anyway, as the app does.
+pub const NEVER_BLOCK_BYTES: usize = 96 * 1024;

@@ -226,16 +226,19 @@ impl DnsEngine {
         self.allow_depth(name, bit(cat))
     }
 
-    /// The block the filter applies to the normalised name `name`: the first category in priority
-    /// order (malware, phishing, trackers, ads) whose list matches `name` and whose block no
-    /// allowlist entry overrides, with the label count of the most specific matching entry of that
-    /// list. `None` if the filter lets `name` through.
+    /// Every block of the normalised name `name` that no allowlist entry overrides, in priority
+    /// order (malware, phishing, trackers, ads): each category whose list matches `name`, with the
+    /// label count of the most specific matching entry of that list, unless an entry granted for
+    /// that category overrides it (see the module documentation). Empty if the filter lets `name`
+    /// through. A name that is not normalised gives an unspecified result (never a panic).
     ///
-    /// The DNS filter's own rule ([`DnsEngine::decide_packet`] blocks exactly these names), so
-    /// the link checker can never contradict it (spec 5c §11 bis.2). A name that is not normalised
-    /// gives an unspecified result (never a panic).
-    pub fn blocking_entry(&self, name: &str) -> Option<(Category, u8)> {
-        PRIORITY.into_iter().find_map(|cat| {
+    /// The link checker needs all of them: a user's exception lets a name through the filter only
+    /// if it overrides every one (spec 5c §11 bis.3).
+    pub fn blocking_entries<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Iterator<Item = (Category, u8)> + 'a {
+        PRIORITY.into_iter().filter_map(move |cat| {
             let block = self.sets[idx(cat)].matches_normalized(name)?;
             // Only an entry granted for this category may override its block.
             let allow = self.allow_depth(name, bit(cat));
@@ -246,6 +249,18 @@ impl DnsEngine {
             };
             (!overridden).then_some((cat, block))
         })
+    }
+
+    /// The block the filter applies to the normalised name `name`: the first of
+    /// [`DnsEngine::blocking_entries`], the first category in priority order whose list matches
+    /// `name` and whose block no allowlist entry overrides. `None` if the filter lets `name`
+    /// through.
+    ///
+    /// The DNS filter's own rule ([`DnsEngine::decide_packet`] blocks exactly these names), so
+    /// the link checker can never contradict it (spec 5c §11 bis.2). A name that is not normalised
+    /// gives an unspecified result (never a panic).
+    pub fn blocking_entry(&self, name: &str) -> Option<(Category, u8)> {
+        self.blocking_entries(name).next()
     }
 
     /// Decision for a normalised query name.

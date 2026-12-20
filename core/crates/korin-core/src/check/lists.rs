@@ -9,9 +9,13 @@
 //!   [`DnsEngine::blocking_entry`] gives a category: the filter's own matching and precedence
 //!   rules, so the checker and the filter never contradict each other.
 //! - **The user's exceptions** (spec 5c §11 bis.3): [`CheckLists::user`] is a [`DnsEngine`] with no
-//!   list and the user's allowlist. «You allowed this domain» is
+//!   list and the user's allowlist. «You allowed this domain» is [`CheckLists::user_allows`]:
 //!   `user.allow_depth_for(host, cat) >= depth`, the filter's rule for phishing and malware, for
-//!   the `(cat, depth)` the danger context gave. It never changes the level.
+//!   **every** `(cat, depth)` of [`DnsEngine::blocking_entries`] in the danger context, not only
+//!   the first. It never changes the level.
+//! - **Never-block** goes to the danger context only as the filter receives it: the same
+//!   selection and cap as the app ([`reserved_never_block`]), so a name the filter does not allow
+//!   is never allowed here.
 //! - **Caution lists and data**: the shortener and hosting lists (KFL2), the Public Suffix List
 //!   (KPS1), the brands (`marcas.json`) and the tracking parameters.
 //!
@@ -21,9 +25,13 @@
 //! says so). A caller must report every missing slot; it can never mistake a list that failed to
 //! load for a list in which nothing matched.
 
+use std::collections::HashSet;
+
 use super::data::{Brand, TrackingParams, parse_brands, parse_tracking_params};
+use super::limits::{NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES};
 use super::psl::PublicSuffixes;
 use crate::dns::{AllowEntry, BlockMode, Category, DnsEngine};
+use crate::domain::normalize;
 use crate::filter::DomainSet;
 
 /// What a never-block name is granted for: every category, as the app sends it to the filter
@@ -111,8 +119,9 @@ pub struct CheckListsInput<'a> {
     /// The user's exceptions of the DNS filter, each with the categories it was granted for.
     /// Invalid names are dropped, as in [`DnsEngine::set_allow_entries`].
     pub allow: Vec<AllowEntry>,
-    /// The never-block names (`data/never-block.txt`). Each is granted for every category in the
-    /// danger context, as the app sends it to the filter. Invalid names are dropped.
+    /// The never-block names (`data/never-block.txt`, or the names the app already selected from
+    /// it). The danger context keeps only [`reserved_never_block`] of them, the names the filter
+    /// receives, each granted for every category as the app sends it.
     pub never_block: Vec<String>,
 }
 
@@ -150,6 +159,37 @@ fn kfl2(b: &[u8]) -> Option<DomainSet> {
 
 fn utf8(b: &[u8]) -> Option<&str> {
     std::str::from_utf8(b).ok()
+}
+
+/// JSON bytes of a never-block entry in the filter's `allow` array, comma included, as the app
+/// counts them (`EngineConfig.size(AllowEntry.neverBlock(name))`): the categories in the app's
+/// order (`FilterCategory`: ads, trackers, phishing, malware). A normalised name needs no escape.
+fn never_block_entry_bytes(name: &str) -> usize {
+    format!(r#"{{"domain":"{name}","categories":["ads","trackers","phishing","malware"]}}"#).len()
+        + 1
+}
+
+/// The never-block names the DNS filter receives, chosen as the app chooses them
+/// (`EngineConfig.parseNeverBlock` then `EngineConfig.reserved`): each name normalised, invalid
+/// ones dropped, repeats counted once (the first is kept), file order kept, then at most
+/// [`NEVER_BLOCK_ENTRIES`] names and at most [`NEVER_BLOCK_BYTES`] of their JSON. Idempotent, so it
+/// gives the same result whether the caller sends the whole file or the names the app already
+/// selected. A name past the cap is not allowed by the filter, so it is not allowed in
+/// [`CheckLists::danger`] either.
+#[must_use]
+pub fn reserved_never_block(names: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut bytes = 0usize;
+    names
+        .iter()
+        .filter_map(|n| normalize(n))
+        .filter(|n| seen.insert(n.clone()))
+        .take(NEVER_BLOCK_ENTRIES)
+        .take_while(|n| {
+            bytes += never_block_entry_bytes(n);
+            bytes <= NEVER_BLOCK_BYTES
+        })
+        .collect()
 }
 
 impl CheckLists {
@@ -190,8 +230,7 @@ impl CheckLists {
             danger.set_list(Category::Malware, set);
         }
         danger.set_allow_entries(
-            input
-                .never_block
+            reserved_never_block(&input.never_block)
                 .iter()
                 .map(|name| AllowEntry::new(name, &ALL_CATEGORIES))
                 .collect(),
@@ -224,6 +263,23 @@ impl CheckLists {
     #[must_use]
     pub fn user(&self) -> &DnsEngine {
         &self.user
+    }
+
+    /// «You allowed this domain in the filter» (spec 5c §11 bis.3): the normalised `host` is
+    /// «Danger» and the user's exceptions override **every** block the danger context has for it,
+    /// each by the filter's rule for phishing and malware: for every `(cat, depth)` of
+    /// [`DnsEngine::blocking_entries`], `user.allow_depth_for(host, cat) >= depth`. Then the filter,
+    /// which merges the user's exceptions with never-block, lets `host` through every danger list.
+    /// `false` if `host` is not «Danger», or if any block stays. It never changes the level.
+    #[must_use]
+    pub fn user_allows(&self, host: &str) -> bool {
+        let mut blocks = self.danger.blocking_entries(host).peekable();
+        blocks.peek().is_some()
+            && blocks.all(|(cat, depth)| {
+                self.user
+                    .allow_depth_for(host, cat)
+                    .is_some_and(|a| a >= depth)
+            })
     }
 
     /// The shortener list (KFL2), unless missing.

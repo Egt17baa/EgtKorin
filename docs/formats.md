@@ -318,8 +318,8 @@ que no cargó nunca pasa por una lista en la que nada coincide.
 ### Peligro y permisos del usuario
 
 - **`danger`**: un `DnsEngine` con **solo** las listas `phishing` y `malware` y, como lista de
-  permitidos, cada nombre de nunca bloquear concedido para **todas** las categorías, igual que la app
-  configura el filtro DNS. «Peligro» es `danger.blocking_entry(host)`: la primera categoría en orden de
+  permitidos, los nombres de nunca bloquear que recibe el filtro (`check::reserved_never_block`, abajo),
+  cada uno concedido para **todas** las categorías, igual que la app configura el filtro DNS. «Peligro» es `danger.blocking_entry(host)`: la primera categoría en orden de
   prioridad (malware, phishing) cuya lista casa con `host` según § KFL2, «Búsqueda», y cuyo bloqueo no
   anula ningún permiso, con las etiquetas de la entrada más específica que casa. Son las mismas reglas
   del filtro (`DnsEngine::decide` llama a `blocking_entry`), así que el comprobador y el filtro no se
@@ -327,9 +327,24 @@ que no cargó nunca pasa por una lista en la que nada coincide.
   `danger`, y solo `missing` lo dice.
 - **`user`**: un `DnsEngine` sin listas, con las excepciones del usuario (`allow`, cada una con sus
   categorías; una sin categorías es solo para `trackers` y `ads`). «Tú permitiste este dominio en el
-  filtro» es `user.allow_depth_for(host, cat) >= depth` para el `(cat, depth)` que dio `danger`: la
-  regla del filtro para phishing y malware. **No cambia el nivel** (diseño 5c §11 bis.3). Nunca bloquear
-  no es una excepción del usuario y no entra en `user`.
+  filtro» es `CheckLists::user_allows(host)`: `host` es «Peligro» y
+  `user.allow_depth_for(host, cat) >= depth` (la regla del filtro para phishing y malware) se cumple para
+  **cada** `(cat, depth)` de `danger.blocking_entries(host)`, todos los bloqueos que no anula nunca
+  bloquear, no solo el primero. Así la nota solo sale cuando el filtro, que junta las excepciones del
+  usuario con nunca bloquear, deja pasar `host` por todas las listas de peligro: un nombre en `phishing`
+  y en `malware` que el usuario permitió solo para `phishing` no la lleva. **No cambia el nivel**
+  (diseño 5c §11 bis.3). Nunca bloquear no es una excepción del usuario y no entra en `user`.
+- **Tope de nunca bloquear**: el filtro recibe solo los nombres que elige `EngineConfig.reserved`
+  (`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt:144-153`, tras
+  `parseNeverBlock`): normalizados, sin los inválidos, sin repetidos (queda el primero), en el orden del
+  fichero, a lo sumo **256** (`AllowListPolicy.NEVER_BLOCK_ENTRIES`, `AllowListPolicy.kt:20`) y a lo sumo
+  **96 KiB** de su JSON (`NEVER_BLOCK_BYTES`, `:21`; cada entrada es el nombre más 67 bytes con su coma,
+  así que con nombres de a lo sumo 253 bytes manda siempre el tope de 256). `check::reserved_never_block`
+  hace la misma elección con las mismas cifras (`check::limits::NEVER_BLOCK_ENTRIES` y
+  `NEVER_BLOCK_BYTES`; una prueba las compara con `AllowListPolicy.kt` y la regla con `EngineConfig.kt`)
+  y `CheckLists::load` solo pone esos nombres en `danger`: un nombre más allá del tope, que el filtro
+  sigue bloqueando, sigue siendo «Peligro». Es idempotente, así que da lo mismo pasarle el fichero entero
+  o lo que la app ya eligió.
 
 ### Qué cubre nunca bloquear
 
@@ -341,12 +356,12 @@ Comprobado contra el árbol de este cambio:
   subdominio de un nombre protegido: una entrada `x.google.com` de una fuente se queda. Los tipos de
   «Precaución» no pasan por ella (Tarea 11).
 - **En el filtro y en el contexto `danger`** (`core/crates/korin-core/src/dns/engine.rs:212-220`,
-  `allow_depth`; `:237-249`, `blocking_entry`; `:252-261`, `decide`): cada nombre de nunca bloquear se
-  envía como permiso de todas las categorías
+  `allow_depth`; `:237-252`, `blocking_entries`; `:262-264`, `blocking_entry`; `:267-276`, `decide`):
+  cada nombre de nunca bloquear que cabe en el tope se envía como permiso de todas las categorías
   (`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/filter/EngineConfig.kt:65`, el primero en
   `:129`) y casa con su nombre y **todos sus subdominios**. Contra `ads`/`trackers` siempre gana
-  (`engine.rs:245`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
-  entrada que bloquea (`engine.rs:244`): `google.com` no tapa una entrada de phishing
+  (`engine.rs:248`); contra `phishing`/`malware`, solo si tiene al menos tantas etiquetas como la
+  entrada que bloquea (`engine.rs:247`): `google.com` no tapa una entrada de phishing
   `sites.google.com`.
 - Por tanto nunca bloquear **no da «Peligro» ni lo quita** en un subdominio más profundo listado, y
   **no dice nada** de una página bajo el host de una plataforma grande: eso es la sección de sitios
