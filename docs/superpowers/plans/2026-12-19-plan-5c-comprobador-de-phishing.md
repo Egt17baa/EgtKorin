@@ -137,6 +137,11 @@ para un tipo de peligro; **lo que la CI imprime o sube es publicación** (R-143)
 reclamación formal vale contra toda fuente y no caduca (R-136); la revisión de los avisos que siguen listados es
 **mensual**; nuevas **Tarea 1b** (correcciones de `fuentes-de-datos.md`, dos commits; puede empezar ya) y **Tarea
 23b** (la frase de coincidencia nombra las fuentes del manifiesto, R-144). Tarea 0d-bis **hecha** (6bc26e9, 4ecfcfe).
+**Correcciones del director, §81 (aprobada con ocho):** el commit 2 de la Tarea 1b se sube cuando exista; `check_echap`
+conserva las comprobaciones de hoy que valen para `hashes`; la referencia pública de una línea por reclamación formal
+es neutra (`retirada:`); un hash truncado no es anonimato; **nueva Tarea 0e** (un flujo de listas solo de prueba en la
+rama, antes de FP-R); el commit 1 de la Tarea 1b saca del árbol el dictamen del 2026-12-06; la Tarea 25 pasa el §76 por
+todos los dictámenes publicados; las fuentes de `hosting` llevan `growth_alarm`.
 Las Notas al director dicen dónde quedó cada punto.
 
 ## Restricciones globales (Global Constraints)
@@ -256,14 +261,17 @@ Las Notas al director dicen dónde quedó cada punto.
   publicado lleva el marcador `<via-formal>` ni otra dirección (`formal_route_placeholder_is_not_published`).
   **Enmienda 70 (D5 «Retirar primero», I-6):** ante una reclamación formal (qué cuenta como tal lo escribe el abogado:
   quién reclama, qué dominio, con qué base; FP-5d) el dominio **sale** de las listas de peligro en la publicación
-  siguiente, con una línea de la regla 7 que vale contra toda fuente y no caduca (FP-5c), y el caso se estudia
+  siguiente, con una línea de la regla 7 que vale contra toda fuente y no caduca (FP-5c; referencia pública neutra
+  `retirada:<AAAA-MM-DD>-<n>`, §81.3.3), y el caso se estudia
   después; lo que no llega a reclamación formal recibe la respuesta fija que remite al formulario. Coste aceptado
   (§80.1): el dueño de una web peligrosa puede sacarla con una reclamación formal de verdad.
 - **Lo que la CI imprime o sube es publicación (enmienda 70, §80.2.5, R-143):** el repositorio es público y
   cualquiera con cuenta lee los registros y baja los artefactos de Actions. `fp-report.tsv` y todo volcado de
   entradas se escriben **fuera de `out/`** y **nunca** se suben (`lists-unsigned` sube `out/` entero); lo que la CI
   imprime, resume o sube del control de falsos positivos son **totales y códigos de regla**, y un nombre solo aparece
-  como los 12 primeros hex de su SHA-256. El informe por nombre existe solo en una ejecución local. Pruebas
+  como los 12 primeros hex de su SHA-256. **Límite, dicho tal cual (§81.3.4):** un hash truncado **no es
+  anonimato**; quien tenga las listas de origen puede recalcularlo. Su fin es que ningún lector ni ningún buscador
+  encuentre un nombre en la salida del proyecto. El informe por nombre existe solo en una ejecución local. Pruebas
   `no_upload_artifact_path_holds_fp_report_or_dumps` y `ci_output_of_fp_control_names_no_domain` (FP-3).
 - **Sin IA (titular, 2026-12-20: «Nada de IA entonces»; «Ya tenemos en la V3 lo de la IA»):** ninguna tarea del 5c
   usa un modelo de IA, una clave de un servicio de IA ni un modelo local; el canal de avisos son reglas fijas.
@@ -592,14 +600,28 @@ uBlock: **retirado, enmienda 70**).
   exactamente los tipos que nombra el manifiesto instalado verificado. FP-7 **no** la lista como trabajo propio; al
   cambiar `FilterState` la mantiene correcta (FP-7 Paso 3b).
 
+**Dictamen §81 (correcciones a la enmienda 70)** y su sitio: (n), (o), (p), (q) y (r) **acordadas**; (o) con
+`growth_alarm` en las fuentes de `hosting` (valor del director en FP-6) → Tarea 15, FP-3 (corrección 8); (p): la
+Tarea 1b escribe el SHA-256 del fichero en el momento del commit (hoy `e471e0ba…6cade`) y **desde ese commit el
+fichero privado queda congelado** (una adenda posterior es otro fichero privado con su fila) → Tarea 1b; (q): el
+abogado coteja el art. 9 de la Ley 3/1991 con el texto oficial al escribir la frase y lo dice en su informe → Tarea
+1b. Correcciones: (1) commit 2 de la Tarea 1b sin esperar a la Tarea 19 → Tarea 1b, tabla, Plan de subidas; (2)
+`check_echap` con las comprobaciones que valen para `hashes`, nombre verdadero del paso y prueba estática contra el
+§4.3 → FP-R; (3) `retirada:<AAAA-MM-DD>-<n>` y `no_lapse_lines` → FP-1, FP-5c, FP-5d, Restricciones globales, Tarea
+19; (4) un hash truncado no es anonimato → Restricciones globales, FP-3; (5) **Tarea 0e** (R-146) → nueva tarea, cada
+paso «en CI» de prueba de listas, orden, Plan de subidas, FP-6 Paso 5; (6) dictamen del 2026-12-06 fuera del árbol →
+Tarea 1b commit 1; (7) pasada del §76 por personas y proyectos → Tarea 25 Paso 3; (8) → Tarea 15, FP-3. §81.5
+(`main`, «Sí, así» del titular; el parche del coordinador): fuera de este plan.
+
 **Qué espera a quién (enmienda 66; FP-2, FP-3, Tarea 16 y 0c ya no esperan a los cambios del §72):**
 
 | Espera | Qué | Lo demás de la tarea |
 |---|---|---|
 | **Merge del PR #4 en `main`** (titular, «Squash and merge») | Tarea 0c; FP-R empieza después de ella | — |
 | **Merge de la enmienda 70** (§80.4) | FP-R, 11–18, FP-1 a FP-6, 19 y 23b | Tareas 6–10 y la Tarea 1b no esperan |
+| **Tarea 0e, primera ejecución** (§81.3.5) | todo paso de prueba de listas en CI, FP-R Paso 4 el primero | — |
 | **Abogado, línea sobre Tranco** (§69.2) | **dada** (§73.2, §77; sexta condición, enmienda 70): `et-open-phishing` se mide con ella (Tarea 15) | — |
-| **Abogado, lecturas pendientes** (Tarea 19) | la **subida** de `fp0_regression.tsv` (FP-4), del §4.7 nuevo (Tarea 1), de los textos nuevos de FP-7, del §4.8 y la cita de M-17 (Tarea 1b), de la definición de reclamación formal y los textos de la revisión mensual (FP-5b, FP-5d) y de las frases de la Tarea 23b (regla del §70.1) | el commit local no espera |
+| **Abogado, lecturas pendientes** (Tarea 19) | la **subida** de `fp0_regression.tsv` (FP-4), del §4.7 nuevo (Tarea 1), de los textos nuevos de FP-7, de la definición de reclamación formal y los textos de la revisión mensual (FP-5b, FP-5d) y de las frases de la Tarea 23b (regla del §70.1) | el commit local no espera |
 | **Abogado** (§80.2.6) | la definición de «reclamación formal» (FP-5d) | el resto de FP-5d no espera |
 | **Director** | valores de FP-6 (alarmas con FP-0b; tope del grupo `adguard` para cinco secciones); las adiciones registrables a nunca bloquear (FP-4); una segunda compilación del APK para `old_lists_never_show_no_match_end_to_end` si hiciera falta (Tarea 24) | — |
 | **Titular** | elemento de la puerta de la V1: dice que vio el mensaje de prueba (FP-6 Paso 5) | — |
@@ -638,7 +660,8 @@ Tarea 1, FP-1 a FP-5d, FP-7 y FP-2 Paso 6. La Tarea 0c espera el merge del PR #4
 esperando lo que dice la tabla, FP-6 Pasos 1–4 (valores del director tras FP-0b) y las Tareas 15 a 18 detrás de FP-1
 a FP-4. **Enmienda 70 (§80.4; sustituye a lo anterior donde choque):** hechas 0, 0b, 0c, 0d, 0d-bis y 1; siguen
 abiertas 2–10 y 21, y la **Tarea 1b** puede empezar ya (su commit 1 va en la siguiente subida); **FP-R es la
-siguiente tarea de datos**, y FP-R, 11–18, FP-1 a FP-6, 19 y 23b esperan al merge de esta enmienda.
+siguiente tarea de datos**, y FP-R, 11–18, FP-1 a FP-6, 19 y 23b esperan al merge de esta enmienda. **§81:** la
+Tarea 0e va antes de FP-R.
 
 ---
 
@@ -754,6 +777,38 @@ atada a un número está atada a una publicación. Arreglo de la rama, tarea pro
 - [ ] **Paso 2: Verificar** ktlint y detekt en local; la prueba de emulador corre en la CI (Subida 2), en las cinco
   versiones.
 - [ ] **Paso 3: Commit** `test(android): engine smoke test checks every bundled list, not a count`.
+
+---
+
+### Task 0e: Un flujo de listas solo de prueba que pueda correr (R-146)
+
+**Por qué (§81.3.5):** `lists.yml` está `disabled_manually` (API, 2026-12-20), y eso apaga también su disparador de
+*push* en todas las ramas: las pruebas en seco salían de él (`lists.yml:7-14`). Desde la retirada no ha corrido
+ninguna, y los pasos «`lists.yml --dry-run` en CI» del plan no pueden correr tal como están (el Paso 4 de FP-R el
+primero). Reactivar `lists.yml` volvería a armar la publicación diaria de `main` sin el control: **no**. Va **antes de
+FP-R**. Implementa el controlador o un implementador de CI (opus, medium). Skills: `desarrollo-movil-senior`.
+
+**Ficheros:** crear `.github/workflows/lists-dry-run.yml`; el fichero de pasos compartido si se elige esa vía (p. ej.
+`.github/actions/lists-build/action.yml`, acción compuesta local) y `.github/workflows/lists.yml` para usarlo; pruebas
+en `scripts/test_lists_workflow.py` (o la prueba de flujos existente).
+
+- [ ] **Paso 1: Pruebas que fallan** (estáticas): `dry_run_workflow_has_no_secret_and_reads_only` (sin `secrets.`,
+  `permissions: {contents: read}` y nada más), `dry_run_workflow_has_no_sign_or_publish_job` (ningún paso de firma con
+  la clave real, de `publish_lists.py` ni de subida a una release), `dry_run_workflow_builds_like_lists_yml` (los dos
+  usan el mismo fichero de pasos de compilación, o la prueba compara sus pasos de compilación y falla si divergen),
+  `dry_run_workflow_uploads_and_prints_nothing_named` (R-143: ningún artefacto ni registro con `fp-report` ni volcados).
+- [ ] **Paso 2: Escribir** el flujo: disparadores `push` sobre las mismas rutas que `lists.yml` (y el propio fichero) y
+  `workflow_dispatch` (este solo funciona cuando el fichero esté en la rama por defecto; en la rama manda el *push*);
+  solo compilación y prueba en seco, con la clave de usar y tirar que ya usa la prueba en seco de hoy; los pasos de
+  compilación **los mismos que `lists.yml` por construcción** (fichero compartido) **o** por la prueba que falla si
+  divergen.
+- [ ] **Paso 3: Comprobar [pista del director]** que un fichero de pasos compartido sigue corriendo con `lists.yml`
+  desactivado: lo prueba la primera subida; si no, los pasos de compilación pasan a un tercer fichero que no dependa
+  de `lists.yml`.
+- [ ] **Paso 4: Primera ejecución**, verde o roja leída, **antes** de que el Paso 4 de FP-R se apoye en ella. Desde
+  aquí, todo paso del plan que dice «`lists.yml --dry-run` en CI» se lee como **«`lists-dry-run.yml` en CI»**; en el
+  PR de la V1, la prueba de que «el control corrió en la cabeza de la V1» sale de este flujo.
+- [ ] **Paso 5: Commit** `ci(lists): dry-run-only lists workflow for the working branch (no secrets, no publish)`.
 
 ---
 
@@ -916,9 +971,19 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
 
 **Ficheros:** `docs/legal/fuentes-de-datos.md`, `scripts/test_docs_lists.py`.
 
-- [ ] **Paso 1: Commit 1 (va en la siguiente subida, sea cual sea; I-5 y M-15).** Texto sobre terceros nombrados que
-  ya es público: se corrige hacia delante, sin reescribir historia. Son textos del propio abogado: no esperan otra
-  lectura (§70.1).
+- [ ] **Paso 1: Commit 1 (va en la siguiente subida, sea cual sea; puede subir en cuanto esté revisado, como subida
+  solo de documentos con su `android` cancelado por id, §81.5; I-5, M-15 y el dictamen del 2026-12-06).** Texto sobre
+  terceros nombrados que ya es público: se corrige hacia delante, sin reescribir historia. Son textos del propio
+  abogado: no esperan otra lectura (§70.1).
+  - **Dictamen del 2026-12-06 fuera del árbol (§81.4, corrección 6):** `git rm
+    docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md` (sin versión tachada; la historia no se
+    reescribe); la §10.7 gana la fila del abogado, literal: «2026-12-06 · Reverificación: Phishing.Database como
+    fuente de EgtKorin · retirado del árbol el AAAA-MM-DD (§76; publicado antes de la regla) · SHA-256
+    `4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c`» (con la fecha del commit); la referencia de
+    la ficha `phishing-database` pasa a ser «(dictamen no publicado, §10.7)»; y `unpublished_opinions_are_not_in_the_repository`
+    gana ese SHA-256 y su título (rojo antes de añadirlo), para que no vuelva. Las menciones en los dos documentos
+    viejos de plan y relevo y en el dictamen del 2026-12-10 se quedan como historia, salvo que una prueba pida otra
+    cosa. `main` lo recibe con el PR de la V1.
   - Ficha `phishing-database` (I-5): el punto «Indicio indirecto…» y la frase «el solape sugiere fuentes con
     condiciones restrictivas y» se sustituyen por:
     > **Análisis:** el §8.4 condiciona esta fuente a que se confirme que sus orígenes no imponen condiciones
@@ -934,7 +999,8 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
     el criterio del §1.5 (precisión antes que cobertura), no se admite en la V1.»
   - Ficha `blocklistproject` (M-15): «**Análisis:** su README declara que sincroniza listas de terceros, entre ellas
     una excluida por el §8.4; con el criterio del §1.1 (*nemo dat*), no se admite.»
-  - Commit `docs(legal): neutral wording on third-party sources (counsel's re-review I-5, M-15)`.
+  - Commit `docs(legal): neutral wording on third-party sources and the 2026-12-06 opinion out of the tree (counsel's
+    re-review I-5, M-15; director §81.4)`.
 - [ ] **Paso 2: Commit 2.** Cada punto con el texto de la revisión, literal:
   - **I-1 (D1):** fila del §2 de `ublock-badware`: veredicto «**fuera de la V1** (2026-12-20)»; al final de su ficha:
     «**Veredicto (2026-12-20): fuera de la V1.** Por prudencia: su admisión dependía de una revisión propia del
@@ -1004,16 +1070,20 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
   - **M-17, sin nombres** (§10.3, párrafo «Regla»; la forma que da el propio abogado en el §5 de su revisión):
     «…art. 1902 CC; si se apreciara finalidad concurrencial, también art. 9 de la Ley 3/1991 de Competencia Desleal
     (denigración). En EE. UU., la protección legal de los filtros de software no ampara una clasificación con motivo
-    competitivo, y EgtKorin no compite con nadie.» La cita de la ley la lee el abogado en la Tarea 19.
+    competitivo, y EgtKorin no compite con nadie.» **(q), §81.2:** el abogado coteja el art. 9 de la Ley 3/1991 con
+    el texto oficial al escribir la frase y lo dice en su informe; la Tarea 19 la relee en su contexto.
   - **§10.7, cuarta fila:** «2026-12-20 · Revisión del "Dictamen sobre las fuentes de datos de EgtKorin" · SHA-256
-    `<sha256 del fichero privado en el momento del commit>`» (decisión (p) de las Notas).
+    `<sha256 del fichero privado en el momento del commit>`» (hoy `e471e0ba…6cade`; §81.2 (p)). **Desde este
+    commit el fichero privado queda congelado:** una adenda posterior es un fichero privado nuevo con su propia fila
+    (la prueba encuentra una copia por contenido; un fichero que siguiera cambiando vaciaría la guarda).
 - [ ] **Paso 3: Prueba:** `unpublished_opinions_are_not_in_the_repository` gana el título y el SHA-256 de la cuarta
   revisión (rojo antes de añadirla); siguen verdes `formal_route_placeholder_is_not_published` (el §4.8 usa la
   dirección) y `hash_section_promises_no_human_confirmation`.
 - [ ] **Paso 4: Verificar** `python3 -m unittest discover -s scripts`; el revisor busca en el diff cualquier frase de
   la columna «Problema» (defecto: una).
 - [ ] **Paso 5: Commit 2** `docs(legal): fuentes-de-datos after counsel's re-review (I-1, I-2, I-6, monthly review,
-  minors)`.
+  minors)`. **Se sube cuando exista** (§81.3.1): el §4.8 y M-17 son textos del propio abogado y no nombran a terceros;
+  el §70.1 no los retiene; la Tarea 19 los relee en contexto.
 
 **No es de la Tarea 1b** (el texto que describe código cambia con su código): I-3 y M-6 (FP-R), I-4 y M-9b (Tarea 13),
 M-11 (FP-1), el párrafo del canal de M-13 y el manual de D5 (FP-5d), M-14 (Tarea 19), M-18 (Tarea 23b). **`main`
@@ -1612,7 +1682,7 @@ oferta de fuente, con la condición de que no se borre mientras el APK siga publ
   `LICENSES/MPL-2.0.txt`, `LICENSES/CC-BY-SA-4.0.txt` y `LICENSES/Unicode-3.0.txt`, y la pantalla «Licencias» los
   muestra; prueba `licence_texts_of_bundled_data_are_app_assets` (los tres en los activos del APK de depuración, CI).
 - [ ] **Paso 4: Verificar** `python3 -m unittest discover -s scripts`, Kotlin local y, en CI, una ejecución de
-  `lists.yml` en modo de prueba (`--dry-run`).
+  `lists-dry-run.yml` en CI (Tarea 0e).
 - [ ] **Paso 5: Commit** `feat(lists): per-list output licence and corresponding source assets`.
 
 ---
@@ -1703,7 +1773,7 @@ Skills: `desarrollo-movil-senior`.
 **Ficheros:** `data/sources.json` (salen `shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`,
 `durablenapkin-scam`, `nocoin` y `echap-stalkerware-domains`), lo que en `scripts/`, `docs/` y las pruebas los nombre
 como activos (`grep -rn` de los seis ids; las fichas las cambia la Tarea 1 Paso 1), `scripts/test_data_files.py`;
-enmienda 70: `.github/workflows/lists.yml` (paso «Echap in both lists»), crear `scripts/check_echap.py` y
+enmienda 70: `.github/workflows/lists.yml` (paso «Echap in both lists», que pasa a «Echap hashes source»), crear `scripts/check_echap.py` y
 `scripts/test_check_echap.py`, `NOTICE`, `README.md`, `docs/legal/fuentes-de-datos.md` (§4.3 y ficha `norwegianlist`,
 **en el mismo commit** que el paso y la entrada).
 
@@ -1711,17 +1781,26 @@ enmienda 70: `.github/workflows/lists.yml` (paso «Echap in both lists»), crear
 `scamsniffer-domains`, los cinco de arriba y `ublock-badware` (enmienda 70, D1; la Tarea 15 añade las tres
 `adguard-*-firstparty`); `MONITORING_SOURCES`: `echap-stalkerware-domains`, `echap-stalkerware-websites`. Tras esta
 tarea `phishing` = `cert-polska` y `malware` **no tiene fuentes en la V1**; la compilación sin fuentes de un tipo no lo
-construye (`build.rs:1432-1445`). `def check_echap(sources: list[dict]) -> list[str]` (`scripts/check_echap.py`;
-la llama el paso de `lists.yml`, que deja de llevar el código en línea): exactamente **una** fuente de Echap
-(encontrada por el prefijo de su URL, como hoy), de tipo `hashes`; una de Echap en cualquier otro tipo, o ninguna,
-es un error (falla cerrada, sin publicar datos de Echap). Si el
+construye (`build.rs:1432-1445`). `def check_echap(sources, manifest, build_out, notes) -> list[str]`
+(`scripts/check_echap.py`; la llama el paso de `lists.yml`, que deja de llevar el código en línea): exactamente **una**
+fuente de Echap (encontrada por el prefijo de su URL, como hoy), de tipo `hashes`; una de Echap en cualquier otro
+tipo, o ninguna, es un error (falla cerrada, sin publicar datos de Echap). **§81.3.2:** se quedan todas las
+comprobaciones de hoy que valen para la fuente `hashes`: el manifiesto nombra la fuente de Echap en la lista `hashes`
+bajo `CC-BY-4.0`; sus entradas son más de 0; el aviso por filas saltadas del CSV (aviso, no fallo); y
+`CC_BY_SENTENCE` en las notas. Solo se van el requisito de `malware` y la comprobación de plataformas desnudas
+(`appspot.com`, `firebaseio.com`) del fichero de dominios. El paso cambia a un nombre **verdadero**, «Echap hashes
+source», y el §4.3 de `fuentes-de-datos.md` lo nombra igual que `lists.yml` (dentro de la frase del abogado se permite
+cambiar el nombre del paso). Si el
 PR de un elemento del §66.1 ya llegó a la rama por un merge de `main`, `shadowwhisperer-malware` ya no está: la prueba
 es la misma.
 
 - [ ] **Paso 1: Pruebas que fallan:** `monitoring_source_is_not_in_a_danger_kind` (ningún id de
   `MONITORING_SOURCES` en `phishing` ni `malware`), `no_out_of_v1_source_in_sources_json` (pasa aquí desde la Tarea 15;
   ningún id de `OUT_OF_V1_SOURCES` ni `echap-stalkerware-websites`); enmienda 70: `echap_in_a_danger_kind_fails`,
-  `echap_hashes_missing_fails` (y una fuente de Echap `hashes` sola pasa), `lists_yml_echap_step_calls_check_echap`,
+  `echap_hashes_missing_fails` (y una fuente de Echap `hashes` sola pasa), `lists_yml_echap_step_calls_check_echap`;
+  §81.3.2: `echap_source_missing_from_manifest_or_not_cc_by_fails`, `echap_zero_entries_fails`,
+  `echap_skipped_rows_only_warn`, `notes_without_cc_by_sentence_fail`,
+  `fdd_names_the_echap_step_as_lists_yml_does` (estática: el nombre del paso en `lists.yml` aparece en el §4.3),
   `notice_and_readme_have_no_out_of_v1_attribution` (ni ShadowWhisperer Malware ni Scam, durablenapkin, infinitytec,
   Snota418, NoCoin o uBlock, ni sus copyrights en la lista del aviso MIT), `echap_notice_line_names_samples_csv_only`,
   `norwegianlist_is_gone`.
@@ -1764,12 +1843,13 @@ es la misma.
   `fuentes-de-datos.md`, «**Echap** (`echap-stalkerware-hashes`, CC-BY-4.0) entra en esta revisión… las entradas
   salen de `data/sources.json`…» pasa a ser, literal: «Si cambia la licencia o el README pasa a declarar fuentes
   ajenas, `echap-stalkerware-hashes` sale de `data/sources.json` (suspensión; condición (g) de su ficha, §9). La
-  suspensión exige editar también el paso «Echap in both lists» de `.github/workflows/lists.yml`, que exige esa
+  suspensión exige editar también el paso «Echap hashes source» de `.github/workflows/lists.yml`, que exige esa
   entrada y falla si falta; hasta que se edite, la publicación de las listas se detiene (falla cerrada, sin publicar
-  datos de Echap).»; en «Retirada del crédito» se quita « / «stalkerware-indicators (C2 domains)»»; la ficha
+  datos de Echap).» (con el nombre nuevo del paso en lugar de «Echap in both lists», §81.3.2); en «Retirada del crédito» se quita « / «stalkerware-indicators (C2 domains)»»; la ficha
   `norwegianlist` gana «**Veredicto (2026-12-20):** sale con `durablenapkin-scam` (FP-R); sin fuente de la que
   restar, no tiene uso.».
-- [ ] **Paso 4: Verificar** scripts; `lists.yml --dry-run` en CI: `phishing` solo con `cert-polska`, sin `malware`.
+- [ ] **Paso 4: Verificar** scripts; `lists-dry-run.yml` en CI (Tarea 0e, su primera ejecución ya hecha):
+  `phishing` solo con `cert-polska`, sin `malware`.
 - [ ] **Paso 5: Commit** `feat(lists): five volunteer danger sources out of V1, Echap domains out of malware, Echap
   step for hashes only`.
 
@@ -1829,9 +1909,10 @@ sale como hoy; (4) `R(E)` está bajo un sufijo restringido; (7) `E` es o está b
 `int`) o `cc2:<label>` (`gov`, `gob`, `edu`, `ac` como segunda etiqueta bajo cualquier TLD de dos letras).
 `data/falsos-positivos.txt` (§65.3.5; herramienta propia del proyecto, **nunca** respuesta a un aviso):
 `<nombre>\t<AAAA-MM-DD>\t<referencia>\t<ids de las fuentes que lo listaban, separados por comas>`; `referencia` es
-una sección de `decisions-7.md`, la revisión mensual (`revision-mensual:<AAAA-MM>`, enmienda 70) o una reclamación
-formal (`reclamacion-formal:<AAAA-MM-DD>-<n>`, **sin** el nombre de quien reclama; FP-5c) (nunca un número de aviso
-como motivo); una línea que es un sufijo público, sin fecha, sin referencia o sin el cuarto campo invalida el fichero. La
+una sección de `decisions-7.md`, la revisión mensual (`revision-mensual:<AAAA-MM>`, enmienda 70) o una retirada por
+reclamación formal (`retirada:<AAAA-MM-DD>-<n>`, referencia **neutra**, §81.3.3: «reclamación formal» junto a un
+dominio en un fichero público diría que su titular se quejó; el enlace a la reclamación vive solo en el registro de
+casos; FP-5c) (nunca un número de aviso como motivo); una línea que es un sufijo público, sin fecha, sin referencia o sin el cuarto campo invalida el fichero. La
 caducidad del cuarto campo y la negativa sobre plataformas y nombres protegidos son de FP-5c.
 `data/plataformas-multiusuario.txt` (§66.2; **solo de compilación, nunca un activo de la app**: no cambia la
 «Precaución» de alojamientos del comprobador): `<apex>\t<URL de la página propia de la plataforma>\t<AAAA-MM-DD>`, una
@@ -1879,7 +1960,7 @@ hoy de nunca bloquear, **sin** subdominios y sin copiarlos a `never-block.txt`; 
 - [ ] **Paso 2: Verlas fallar** (`cargo test -p korin-cli`, `python3 -m unittest discover -s scripts`).
 - [ ] **Paso 3: Implementar** `fp.rs` y su llamada en `build.rs` después de leer las fuentes y antes de la unión;
   cada quitada se cuenta por fuente y regla (el informe lo escribe FP-3). `lists.yml` pasa los ficheros nuevos.
-- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI.
+- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists-dry-run.yml` en CI (Tarea 0e).
 - [ ] **Paso 5: Commit** `feat(cli): false-positive control rules 1-4, 1b and 7, tenancy set, real-PSL registrable
   domains, group (c) drops` (con `NOTICE` y el §12, enmienda 70).
 
@@ -1981,8 +2062,8 @@ informe lo dice y escribe `"publishable": false`, y `publish_lists.py` **nunca**
   `sources.json` sin tocar `c02b_basis` ⇒ rojo).
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar** con ficheros de popularidad fabricados en las pruebas; valores provisionales en
-  `data/sources.json`; `lists.yml` usa `--popularity-pending` en `--dry-run`.
-- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI.
+  `data/sources.json`; `lists.yml` y `lists-dry-run.yml` usan `--popularity-pending` en la prueba en seco.
+- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists-dry-run.yml` en CI (Tarea 0e).
 - [ ] **Paso 5: Commit** `feat(cli): popularity, source confidence, stale-source hold and fail-closed checks`.
 - [ ] **Paso 6 (Q1 contestada: «Sí», 2026-12-20; ya no espera):** entrada `crux-top-1m` (`kind` propio que nunca se
   publica, `crux-csv`, `CC-BY-4.0`), ficha en la §11 de `fuentes-de-datos.md` que remite a las condiciones de la §10
@@ -2075,7 +2156,8 @@ a `source-counts.json` de la release anterior; ausente o ilegible ⇒ solo el to
 (decisión (f)).
 **Salida de la CI (enmienda 70, §80.2.5, R-143):** `fp-report.tsv` se escribe fuera de `out/` (`fp-local/`) y la CI
 **no lo sube ni lo imprime**; el resumen de la ejecución, los registros y las notas de la release dan del control
-**totales por fuente y por regla**, y donde haga falta señalar un nombre, los 12 primeros hex de su SHA-256. El
+**totales por fuente y por regla**, y donde haga falta señalar un nombre, los 12 primeros hex de su SHA-256 (que
+no es anonimato: quien tenga las listas de origen lo recalcula; §81.3.4). El
 informe por nombre se lee solo en una ejecución local de `korin build`.
 
 - [ ] **Paso 1: Pruebas que fallan, las del suelo primero y en rojo antes de cualquier código de `--hold`**:
@@ -2087,6 +2169,7 @@ informe por nombre se lee solo en una ejecución local de `korin build`.
   publicado), `suspicious_hold_above_floor_publishes_kind_without_the_source`; después (§64.6)
   `every_removed_entry_is_reported_with_its_rule`, `source_over_alarm_limit_is_held_and_named`; y
   `group_c_source_over_growth_alarm_is_held`, `adguard_group_over_its_cap_is_held` (enmienda 70),
+  `hosting_source_over_growth_alarm_is_held` y `hosting_skips_group_c_build_rules` (§81.3.8),
   `missing_previous_counts_applies_only_the_cap`,
   `release_notes_name_each_held_source_and_withheld_kind` (cada motivo); enmienda 70 (R-143):
   `no_upload_artifact_path_holds_fp_report_or_dumps` (estática sobre `.github/workflows/`: ningún `path` de
@@ -2100,7 +2183,7 @@ informe por nombre se lee solo en una ejecución local de `korin build`.
   `watchware_reader_reads_names_of_fabricated_file`; enmienda 66: las dos del manifiesto de arriba.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar.**
-- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists.yml --dry-run` en CI con los totales del informe en
+- [ ] **Paso 4: Verificar** las puertas Rust y scripts; `lists-dry-run.yml` en CI (Tarea 0e) con los totales del informe en
   el resumen (sin nombres; R-143).
 - [ ] **Paso 5: Commit** `feat(cli): removed-entry report, holds with a per-kind floor (withheld or fail closed by
   reason), source and growth alarms`.
@@ -2119,7 +2202,7 @@ informe por nombre se lee solo en una ejecución local de `korin build`.
 entradas finales de cada tipo de peligro en texto ordenado, **fuera de `out/`**, solo para la puerta, nunca subido como
 artefacto ni impreso, R-143; enmienda 70: no contradice el `entries-<kind>.txt` de la Tarea 13, que es la lista final
 de un tipo **copyleft** como fuente adjunta y nunca existe para un tipo de peligro permisivo);
-`.github/workflows/lists.yml` (paso de puerta después de compilar, también en `--dry-run` y con `bootstrap`; paso de
+`.github/workflows/lists.yml` (paso de puerta después de compilar, también en la prueba en seco (y en `lists-dry-run.yml`, Tarea 0e) y con `bootstrap`; paso de
 la release viva al empezar); `data/never-block.txt`; crear `scripts/testdata/fp0_regression.tsv` (vectores) y
 `scripts/testdata/fp_canaries.txt` (canarios fijos), `scripts/check_live_release.py` y su prueba.
 
@@ -2181,7 +2264,7 @@ director: en tiempo de ejecución cubre todos sus subdominios contra anuncios y 
   `output_gate_catches_rule_1b`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar**; las adiciones registrables a nunca bloquear van al director antes del commit.
-- [ ] **Paso 4: Verificar** scripts y Rust; `lists.yml --dry-run` en CI con la puerta en verde.
+- [ ] **Paso 4: Verificar** scripts y Rust; `lists-dry-run.yml` en CI (Tarea 0e) con la puerta en verde.
 - [ ] **Paso 5: Commit** `ci(lists): output gate for the false-positive control and never-block additions`.
 
 ---
@@ -2336,15 +2419,17 @@ cuarto campo lista el nombre en una compilación posterior, la compilación **ig
 (`override_lapsed <nombre> <fuente>`); una línea que nombra un sufijo público, una plataforma (`hosting` o
 multiinquilino) o un nombre protegido (nunca bloquear, marcas) invalida el fichero. Se usa en la revisión mensual o
 ante una reclamación formal, **nunca** como respuesta a un aviso. **Enmienda 70 (D5 «Retirar primero»):** una línea
-cuya referencia es una reclamación formal (`reclamacion-formal:<AAAA-MM-DD>-<n>`, forma fija; **nunca** el nombre de
-quien reclama) vale contra **toda** fuente, presente o futura, y **no caduca** (`override_lapsed` volvería a listar un
-nombre que su titular reclamó formalmente); las demás caducan como antes. La compilación cuenta esas líneas en el
-resumen de la ejecución (`formal_claim_lines <n>`, sin nombres).
+cuya referencia es una retirada por reclamación formal (`retirada:<AAAA-MM-DD>-<n>`, forma fija y neutra, §81.3.3;
+**nunca** el nombre de quien reclama ni la palabra «reclamación»; el enlace a la reclamación vive solo en el registro
+de casos de FP-5d) vale contra **toda** fuente, presente o futura, y **no caduca** (`override_lapsed` volvería a listar
+un nombre que su titular reclamó formalmente); las demás caducan como antes. La compilación cuenta esas líneas en el
+resumen de la ejecución (`no_lapse_lines <n>`, sin nombres). El abogado confirma la forma en la lectura de la Tarea 19.
 
 - [ ] **Paso 1: Pruebas que fallan:** `override_lapses_when_a_new_source_lists_the_name`,
   `override_on_platform_or_protected_name_is_refused`; enmienda 70: `formal_claim_line_holds_against_a_new_source`,
-  `ordinary_line_still_lapses_beside_a_formal_claim_line`, `formal_claim_reference_has_the_fixed_form` (una
-  referencia con otro texto, p. ej. un nombre, invalida el fichero), `run_summary_counts_formal_claim_lines`.
+  `ordinary_line_still_lapses_beside_a_formal_claim_line`, `formal_claim_reference_has_the_fixed_form` (solo
+  `retirada:<AAAA-MM-DD>-<n>`; una referencia con otro texto, p. ej. un nombre, invalida el fichero),
+  `run_summary_counts_no_lapse_lines`.
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar.**
 - [ ] **Paso 4: Verificar** las puertas Rust y scripts.
@@ -2369,7 +2454,8 @@ sesión del proyecto con la relación de avisos con la etiqueta `sigue-listado` 
 las apps marcadas por error no pasan por el canal (§4.7). (La frase de uBlock de la enmienda 68: **retirada**,
 enmienda 70.)
 **Enmienda 70 (sustituye a lo anterior donde choque):** (1) **D5 «Retirar primero»:** ante una reclamación formal, el
-dominio sale en la **publicación siguiente** (línea `reclamacion-formal:` de FP-5c, sin caducidad) y el caso se
+dominio sale en la **publicación siguiente** (línea `retirada:` de FP-5c, sin caducidad; el enlace a la reclamación
+solo en el registro de casos) y el caso se
 estudia **después**; **el abogado escribe qué cuenta como reclamación formal** (quién reclama, qué dominio, con qué
 base) y el manual lo copia literal; lo que no llega a eso recibe una respuesta fija que remite al formulario (texto
 del abogado). Sin esa definición el buzón sería un botón de retirada (R-136); FP-5d no se cierra sin ella. Coste
@@ -2416,14 +2502,14 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
 - [ ] **Paso 1: Prueba que falla:** `every_danger_source_has_c02b_basis_and_confidence` (sobre el `data/sources.json`
   real: ninguna base provisional de FP-2), `release_gate_has_false_positive_control_item`.
 - [ ] **Paso 2: Escribir** los valores del §65 y la sección de `fuentes-de-datos.md`.
-- [ ] **Paso 3: Ensayo con datos reales:** `lists.yml --dry-run` en CI; el resumen por fuente (totales, de la CI) y el
+- [ ] **Paso 3: Ensayo con datos reales:** `lists-dry-run.yml` en CI (Tarea 0e); el resumen por fuente (totales, de la CI) y el
   `fp-report.tsv` (por nombre, **de una ejecución local**: R-143, enmienda 70) van al director **antes de activar
   ninguna fuente nueva de peligro** (Tarea 15 `et-open-phishing`; `ublock-badware` está fuera de la V1); el director
   da también el tope del grupo `adguard` para cinco secciones (Tarea 17).
 - [ ] **Paso 4: Commit** `docs(legal): false-positive control method, per-source values and V1 gate`.
 - [ ] **Paso 5: puerta de la V1** en `release-gate.toml`, seis elementos abiertos hasta cumplirse:
-  (1) el control corre en `lists.yml` en la cabeza de la V1 **sin** `--popularity-pending` y el informe del ensayo da
-  **0** en la puerta de salida; (2) **`lists.yml` sigue desactivado hasta que el commit que lo reactiva contiene el
+  (1) el control corre en la cabeza de la V1 **sin** `--popularity-pending` (la prueba sale de `lists-dry-run.yml`,
+  Tarea 0e, §81.3.5) y el informe del ensayo da **0** en la puerta de salida; (2) **`lists.yml` sigue desactivado hasta que el commit que lo reactiva contiene el
   control** (§66.3.1; titular: «También quiero que no vuelva a pasar esto»): el titular lo activa solo tras el merge
   del PR de la V1, y la primera ejecución tras activarlo da 0 en la puerta y en los canarios; (3) **después del merge**,
   el proyecto abre un aviso de prueba y el flujo de FP-5b lo contesta y lo cierra solo (los flujos de incidencias corren
@@ -2531,11 +2617,14 @@ ET.
 - Produces: cinco entradas nuevas en `data/sources.json` (`publicsuffix-list` ya entró en FP-1): tres `domains` de
   ShadowWhisperer (`shorteners`, `hosting`, `hosting`), `peterdavehello-shorteners` (`shorteners`, `CC-BY-SA-4.0`) y
   `et-open-phishing` (`phishing`, `suricata-et`, `BSD-3-Clause`), cada una con `min_entries` y `max_skipped_ratio`
-  medidos; las de `shorteners` con `growth_alarm` (grupo (c), FP-3); `et-open-phishing` con `confidence`,
+  medidos; las de `shorteners` con `growth_alarm` (grupo (c), FP-3) y **también las dos de `hosting`** (§81.2 (o),
+  corrección 8: una lista de alojamientos que crece sin límite pone «Precaución» en sitios corrientes; `hosting` no
+  pasa las reglas de compilación del grupo (c); valor del director en FP-6); `et-open-phishing` con `confidence`,
   `c02b_basis`, `fp_alarm` y `max_entry_age_days` que diga el director, y **solo después del informe del ensayo de
   FP-6** (§64.6: ninguna fuente nueva de peligro antes).
 
-- [ ] **Paso 1: Prueba que falla:** `checker_sources_present_with_fichas` (cada id tiene su ficha y su `legal`), y que
+- [ ] **Paso 1: Prueba que falla:** `checker_sources_present_with_fichas` (cada id tiene su ficha y su `legal`),
+  `every_hosting_source_has_growth_alarm` (§81.3.8), y que
   `shorteners`/`hosting`/`psl` no tienen fuentes de otro tipo; `cross_reports_never_block_brand_and_app_hosts` y
   `cross_reports_subdomain_of_protected_name` (`test_cross_check_sources.py`, de FP-4, siguen verdes);
   `no_out_of_v1_source_in_sources_json` (ahora de FP-R) sigue verde; las tres `adguard-*-firstparty` **entran** en
@@ -2570,7 +2659,7 @@ ET.
      minería legible por máquina (condiciones, *robots.txt* o metadatos); si la hay, Tranco **no se usa**, y
      `et-open-phishing`, que no entra con una medición solo de CrUX, espera.
 - [ ] **Paso 3: Añadir** las entradas.
-- [ ] **Paso 4: Verificar** scripts y, en CI, `lists.yml` en modo de prueba con las fuentes de ese momento (la cuenta
+- [ ] **Paso 4: Verificar** scripts y, en CI, `lists-dry-run.yml` (Tarea 0e) con las fuentes de ese momento (la cuenta
   sale de `data/sources.json`, no de un número fijo; enmienda 70): verde, licencias por lista correctas y asset de fuente de `shorteners` (CC-BY-SA) y `psl` (MPL).
 - [ ] **Paso 5: Commit** `feat(lists): shortener, hosting, public suffix and ET phishing sources`.
 
@@ -2592,13 +2681,13 @@ definitivamente), `scamsniffer-domains` (fuera de la V1) y `echap-stalkerware-we
 la CI **no entra** (sin espejo ni copia manual).
 
 - [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; el informe del ensayo de FP-6 está con el
-  director; **descarga real de Zscaler (el `zip`) desde la CI** en `lists.yml --dry-run` (también nota del
+  director; **descarga real de Zscaler (el `zip`) desde la CI** en `lists-dry-run.yml` (Tarea 0e; también nota del
   implementador de la Tarea 1, enmienda 69); si falla, Zscaler no se añade y va al director.
 - [ ] **Paso 2: Prueba que falla:** `threat_sources_present_with_fichas` (solo `zscaler-iocs`);
   `no_out_of_v1_source_in_sources_json` sigue verde (con `ublock-badware`).
 - [ ] **Paso 3: Medir** (`korin build` local): `entries`/`skipped`. Zscaler: el abogado lee la lista de hashes
   extraída con el fichero de origen de cada uno.
-- [ ] **Paso 4: Añadir** la entrada; verificar scripts y `lists.yml` en modo de prueba.
+- [ ] **Paso 4: Añadir** la entrada; verificar scripts y `lists-dry-run.yml` en CI (Tarea 0e).
 - [ ] **Paso 5: Commit** `feat(lists): Zscaler hashes source`.
 
 ---
@@ -2626,7 +2715,7 @@ jcoscia (Codeberg) entra solo si la CI la descarga; sin espejo ni copia manual.
 
 - [ ] **Paso 1: Puerta.** La §10 de `fuentes-de-datos.md` está en el repositorio; FP-1 y FP-3 hechos; **descarga real de jcoscia desde Codeberg en la CI** (también nota del
   implementador de la Tarea 1, enmienda 69)
-  (`lists.yml --dry-run`); si falla, jcoscia no se añade y va al director.
+  (`lists-dry-run.yml`, Tarea 0e); si falla, jcoscia no se añade y va al director.
 - [ ] **Paso 2: Prueba que falla:** `ads_tracker_sources_present_with_fichas`;
   `adguard_five_server_sections_only` (enmienda 70: las cinco, todas solo en `ads`/`trackers` y en el grupo
   `adguard`; ninguna `*_firstparty`).
@@ -2637,7 +2726,7 @@ jcoscia (Codeberg) entra solo si la CI la descarga; sin espejo ni copia manual.
   `never-block.txt` con las reglas de FP-4: el host más estrecho, justificado en el fichero, y uno registrable va al
   director). Anotar las entradas totales de `ads` y `trackers`
   ampliados: son la entrada de la medición del filtro de la Tarea 24.
-- [ ] **Paso 4: Añadir** las entradas; `lists.yml` en modo de prueba, verde, con `ads` y `trackers` en GPL-3.0-only y
+- [ ] **Paso 4: Añadir** las entradas; `lists-dry-run.yml` en CI (Tarea 0e), verde, con `ads` y `trackers` en GPL-3.0-only y
   su asset de fuente.
 - [ ] **Paso 5: Commit** `feat(lists): EasyList, EasyPrivacy, five AdGuard server sections, NoTrack, jcoscia and SmartTV`.
 
@@ -2735,6 +2824,7 @@ bajo **todo** resultado del comprobador; el §4.7 nuevo de `fuentes-de-datos.md`
 subdominio de un servicio de DNS dinámico, donde cualquiera puede crear nombres» (el de Free ya es neutro); con él,
 `hosting` queda en el grupo c del §10.5 de `fuentes-de-datos.md` (clasificación legal; se anota en este commit;
 decisión (o) de las Notas). Esta lectura cubre también la definición de reclamación formal y la respuesta fija (FP-5d),
+la forma neutra `retirada:<AAAA-MM-DD>-<n>` de las líneas por reclamación formal (FP-5c, §81.3.3),
 los textos de la revisión mensual (el del vigilante, FP-5b; el manual, FP-5d), el §4.8 nuevo y la cita de ley de M-17
 (Tarea 1b), y las dos formas de las frases de la Tarea 23b.
 **Textos por tipo (§63.1 nota 3):** un texto de `check_signal_list_phishing`/`check_signal_list_malware` cierto para
@@ -3158,7 +3248,10 @@ su evidencia), `scripts/test_docs_lists.py`.
   `UserContentHost` frente a nunca bloquear (§63.5.1), la puerta de salida de FP-4 y `--popularity-pending` nunca
   publicado (§64.6)) → por qué sus entradas son conocidas, actuales, completas y
   verificadas → la prueba que lo fija.
-- [ ] **Paso 3: Lectura legal** de todos los textos `check_*`, de las fichas y de `NOTICE`; la pantalla «Licencias»
+- [ ] **Paso 3: Lectura legal** de todos los textos `check_*`, de las fichas y de `NOTICE`; **antes del PR de la V1
+  (§81.3.7)** el abogado pasa el §76 por **todos** los ficheros de `docs/legal/dictamenes/`, buscando **personas y
+  proyectos** nombrados con un juicio, no solo webs; lo que no pasa sale del árbol como el del 2026-12-06 (fila en la
+  §10.7 y en `unpublished_opinions_are_not_in_the_repository`); la pantalla «Licencias»
   muestra las atribuciones nuevas.
 - [ ] **Paso 4: Pendientes:** fichero nuevo con una fila por cosa aparcada y su casa; 5C-02 re-comprobado (ninguna fila
   de las tablas de clasificación del 5b nombra el comprobador, o se cierra cada una); `release-gate.toml` gana el
@@ -3187,7 +3280,8 @@ listas F y R (funcionamiento y resistencia) con su evidencia. **Sin menú de ram
 → 11 → 12 → 13 → 14 → FP-1 → FP-2 → FP-3 → FP-4 → FP-5a → FP-5b → FP-5c → FP-5d → FP-6 → FP-7 → 15 → 16 → 17 → 18 →
 19 → 20 → 21 → 22 → 23 → 24 → 25.
 **Enmienda 70 (§80.4):** hechas 0, 0b, 0c, 0d, 0d-bis y 1; la **1b** va en el carril de documentos y puede empezar
-ya (su commit 1, en la siguiente subida); **FP-R es la siguiente tarea de datos** (tras el merge de esta enmienda);
+ya (su commit 1, en la siguiente subida); **la 0e va antes de FP-R** y su primera ejecución, antes del Paso 4 de FP-R
+(§81.3.5); **FP-R es la siguiente tarea de datos** (tras el merge de esta enmienda);
 la **23b** va entre 23 y 24. 1b antes de 19 (el abogado lee el §4.8 y la cita de M-17); FP-R antes de 13 (paso
 Echap); FP-5d no se cierra sin la definición de reclamación formal del abogado.
 **Arranque (enmienda 66; §69.5, §70):** 0, 0b, 0d, 1, 2–14, 21, FP-1 a FP-5d (con FP-2 Paso 6) y FP-7 pueden
@@ -3218,7 +3312,7 @@ subida que **no** toca `android/`, `core/` ni un activo que la app copia (`data/
 |---|---|---|---|
 | 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va al director; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
 | 2 | Tareas 0c (merge de `main` tras el PR #4), 0d (`EngineSmokeTest`), FP-R, 1, 6–14 (fuentes fuera de la V1, la ronda 3 y la §10 de `fuentes-de-datos.md`, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
-| 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists.yml --dry-run` verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
+| 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists-dry-run.yml` (Tarea 0e) verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
 | 4 | Tareas 19–24 y 23b (textos, app, QR, pantalla, entradas, frase de coincidencia, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host y costes) |
 | 5 | Tarea 25 y la ola de correcciones | sí | CI final en las cinco versiones; lista F/R del director |
 
@@ -3226,9 +3320,12 @@ Una subida solo de documentos entre medias (p. ej. una adenda del abogado suelta
 **Regla del §70.1 (enmienda 66):** una subida que lleva texto sobre terceros con una lectura del abogado pendiente
 (`fp0_regression.tsv`, el §4.7 nuevo, los textos nuevos de FP-7) espera esa lectura (Tarea 19); si la subida no puede
 esperar, ese commit se queda fuera de ella.
-**Enmienda 70:** el commit 1 de la Tarea 1b va en la **siguiente** subida, sea cual sea (§80.3), y su commit 2 en la
-que le siga cuando esté (el §4.8 y la cita de M-17 esperan la lectura de la Tarea 19, regla del §70.1). Ninguna
-subida lleva un artefacto o un registro con nombres del control de falsos positivos (R-143).
+**Enmienda 70:** el commit 1 de la Tarea 1b va en la **siguiente** subida, sea cual sea (§80.3; puede ser una subida
+solo de documentos en cuanto esté revisado, §81.5), y su commit 2 se sube **cuando exista** (§81.3.1: no espera a la
+Tarea 19). Ninguna subida lleva un artefacto o un registro con nombres del control de falsos positivos (R-143).
+**§81.3.5:** la Tarea 0e va en la primera subida que la tenga lista, antes de la que lleve FP-R; desde entonces la
+puerta «prueba de listas en seco verde» de las Subidas 2 y 3 la da `lists-dry-run.yml` (`lists.yml` sigue
+desactivado).
 
 ## Autorrevisión
 
@@ -3288,6 +3385,9 @@ subida lleva un artefacto o un registro con nombres del control de falsos positi
   (T20) en T22; `SharedInput` (T23) usa `SharedFiles` existente.
 - **Puntos de revisión:** cada uno con su prueba en la tarea dueña (T2 y T24, T5, T20, T23/T5, T21, T7/T11, FP-1/FP-4,
   FP-7).
+- **Dictamen §81:** (1) → T1b, Plan de subidas; (2) → FP-R; (3) → FP-1, FP-5c, FP-5d, T19; (4) → Restricciones
+  globales, FP-3; (5) → **T0e** (R-146), FP-R, FP-1–FP-4, FP-6, T13, T16, T17, orden, Plan de subidas; (6) → T1b; (7)
+  → T25; (8) → T15, FP-3; (p), (q) → T1b.
 - **Tarea 1b (enmienda 70):** solo textos de la columna «Corrección»; el revisor busca la columna «Problema» en el
   diff; `unpublished_opinions_are_not_in_the_repository` con la cuarta revisión.
 - **Proporción:** firmas, reglas, valores y nombres de prueba; ningún cuerpo de función.
