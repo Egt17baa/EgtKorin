@@ -5665,3 +5665,81 @@ fn fp5c_suffix_above_withdrawn_name_is_in_the_report_under_rule7() {
         assert!(!public.contains("empresa.test"), "{public}");
     }
 }
+
+/// Review FP-5c, m-1: a held source is not read today, or is not trusted today: it re-lists
+/// nothing, so a day held breaks the run of `retirada_relisted_since` (the FP-5d manual says so).
+#[test]
+fn fp5c_held_source_is_not_counted_and_breaks_the_relisted_run() {
+    let mut f = BuildFixture::new("fp5c-held");
+    f.source(
+        "cert",
+        "phishing",
+        "domains",
+        "estafa.test\nestafa2.test\nestafa3.test\n",
+    )
+    .source("nueva", "phishing", "domains", "empresa.test\notra.test\n");
+    rule7_file(
+        &f,
+        &["empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    let counts = f.dir.join("source-counts.json");
+    let doc = serde_json::json!({"version": 1, "sources": {}, "retirada_lines": 1,
+        "retirada_relisted": 1, "retirada_relisted_since": "2026-11-20"});
+    std::fs::write(&counts, doc.to_string()).unwrap();
+    let path = counts.to_str().unwrap();
+    // Not held: counted, and the run goes on.
+    let out = assert_ok(&f.run(&["--previous-counts", path]));
+    assert_eq!(
+        lines_with(&out, "retirada_relisted"),
+        ["retirada_relisted 1", "retirada_relisted_since 2026-11-20"]
+    );
+    // Held today, before the control (`--hold`) or by the control's alarm: not counted, the run
+    // ends.
+    let out = assert_ok(&f.run(&["--previous-counts", path, "--hold", "nueva:licence"]));
+    assert_eq!(
+        lines_with(&out, "retirada_relisted"),
+        ["retirada_relisted 0", "retirada_relisted_since none"]
+    );
+    std::fs::write(
+        f.dir.join("downloads").join("nueva"),
+        "a.protegido.test\nb.protegido.test\nempresa.test\n",
+    )
+    .unwrap();
+    f.edit(
+        "nueva",
+        |s| s["fp_alarm"] = serde_json::json!({"max_removed_top10k": 0, "max_removed_share": 0.5}),
+    );
+    let out = assert_ok(&f.run(&["--previous-counts", path]));
+    assert_eq!(lines_with(&out, "held "), ["held nueva"], "{out}");
+    assert_eq!(
+        lines_with(&out, "retirada_relisted"),
+        ["retirada_relisted 0", "retirada_relisted_since none"]
+    );
+}
+
+/// Review FP-5c, m-3: a line of rule 7 on the apex of a platform that a foreign `hosting` source
+/// lists invalidates the file end to end, as one on a `--tenancy` platform does.
+#[test]
+fn fp5c_override_on_foreign_hosting_apex_is_refused() {
+    let mut f = BuildFixture::new("fp5c-hosting-apex");
+    f.source("cert", "phishing", "domains", "estafa.test\n")
+        .source("ho", "hosting", "adblock", "||alojamiento.test^\n");
+    rule7_file(
+        &f,
+        &["alojamiento.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(stderr_of(&res).contains("--false-positives"), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("may not name a platform"),
+        "{res:?}"
+    );
+    assert!(out_is_empty(&f), "a refused build writes nothing");
+    // A tenant under it is its own registrable domain: the line is accepted.
+    rule7_file(
+        &f,
+        &["algo.alojamiento.test\t2026-12-01\tretirada:2026-12-01-1\tcert"],
+    );
+    assert_ok(&f.run(&[]));
+}
