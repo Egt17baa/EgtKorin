@@ -80,6 +80,9 @@ FILE_READERS = [
      'if [ "$state" != none ] && python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "manifest.json" and a.get("state") == "uploaded" for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
     ('previous manifest',
      'expected=$(sha256sum "$live/manifest.json" | cut -d\' \' -f1)'),
+    # Plan 5c Task FP-2: reads the release's asset list (names, states and sizes), prints nothing.
+    ('previous manifest',
+     'if [ "$state" != none ] && python3 -I -c \'import json,sys; sys.exit(0 if any(a.get("name") == "source-counts.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)\' "$RUNNER_TEMP/rel.json"; then'),
     ('previous manifest',
      'decision=$(python3 -I scripts/plan_publish.py baseline --state "$1" --event "$EVENT" --publish "$PUBLISH" --bootstrap "${INPUT_BOOTSTRAP:-}")'),
     ('previous manifest',
@@ -100,8 +103,9 @@ FILE_READERS = [
      'assets = {a.get("name"): a for a in json.load(open(sys.argv[2])).get("assets", [])}'),
     ('previous manifest',
      'print(name)'),
+    # Plan 5c Task FP-2: prints, for each danger source, its id and upstream date; never an entry.
     ('fetch sources',
-     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"'),
+     'python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}'),
     ('build lists',
      'cat "$RUNNER_TEMP/build.out"'),
     ('build lists',

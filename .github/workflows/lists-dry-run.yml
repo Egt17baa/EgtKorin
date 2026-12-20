@@ -139,6 +139,14 @@ jobs:
           fi
           echo "EXPECTED_LIVE=$expected" >> "$GITHUB_ENV"
           echo "live manifest.json seen by this build: $expected"
+          # Plan 5c Task FP-2: the upstream dates the previous release recorded (source-counts.json, at most 1 MiB),
+          # the fallback of fetch_sources.py when a date cannot be read today. Without it a failed lookup fails the run.
+          if [ "$state" != none ] && python3 -I -c 'import json,sys; sys.exit(0 if any(a.get("name") == "source-counts.json" and a.get("state") == "uploaded" and a.get("size", 1 << 30) <= 1048576 for a in json.load(open(sys.argv[1])).get("assets", [])) else 1)' "$RUNNER_TEMP/rel.json"; then
+            mkdir "$RUNNER_TEMP/prev-counts"
+            if gh release download lists-current --repo "$REPO" --dir "$RUNNER_TEMP/prev-counts" -p source-counts.json; then
+              echo "PREVIOUS_COUNTS=$RUNNER_TEMP/prev-counts/source-counts.json" >> "$GITHUB_ENV"
+            fi
+          fi
           # Exits 1 (job red, nothing signed or published) for a publishing run with no baseline; for a run
           # allowed to go on without one, sets PREVIOUS= and ends the step.
           decide() {
@@ -238,8 +246,12 @@ jobs:
             echo "::warning::cannot select the previous list files; every list gets a new file"
           fi
           echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
+      # --upstream-out (Plan 5c Task FP-2): the upstream date of each danger source, for the stale-source hold and for
+      # source-counts.json; GITHUB_TOKEN goes only to api.github.com (the commits API), never printed.
       - name: fetch sources
-        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/fetch_sources.py --sources data/sources.json --out "$RUNNER_TEMP/downloads" --upstream-out "$RUNNER_TEMP/upstream.json" ${PREVIOUS_COUNTS:+--previous-counts "$PREVIOUS_COUNTS"}
       # The output (one line per list, then one per source) is kept for the Echap step below.
       - name: build lists
         run: |
@@ -268,6 +280,7 @@ jobs:
             --exact-user-content data/alojamientos-exactos.txt \
             --brands data/marcas.json \
             --tenancy data/plataformas-multiusuario.txt \
+            --popularity-pending \
             --out "$out" \
             --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --min-ratio 0.5 \
@@ -281,6 +294,8 @@ jobs:
           # build.out goes with the lists (and is published with the manifest) for the next run's --previous-sources.
           python3 -I scripts/plan_publish.py stamp --report "$RUNNER_TEMP/build.out" --manifest "$out/manifest.json" \
             --out "$out/build.out"
+          # Published as source-counts.json by publish_lists.py (Plan 5c Task FP-2).
+          cp "$RUNNER_TEMP/upstream.json" "$out/upstream.json"
           ls -l "$out"
       # Echap stalkerware-indicators (CC-BY-4.0, Plan 5b Task 7c), a hashes-only source since Plan 5c Task FP-R
       # (amendment 70): scripts/check_echap.py finds it by its URL prefix, never by its name (its credit may be removed

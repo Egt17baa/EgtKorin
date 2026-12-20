@@ -155,6 +155,12 @@ pub struct BuildOutput {
     pub sources: Vec<SourceReport>,
     /// Entries removed by the false-positive control, per source and rule (after the sources).
     pub fp: Vec<FpReport>,
+    /// How rule 5 ran: the popularity list's month, SHA-256, size and canaries and its
+    /// attribution, or that it is pending (plan 5c Task FP-2).
+    pub popularity: Vec<String>,
+    /// `false` for a build without rule 5 (`--popularity-pending`): `publish_lists.py` never
+    /// publishes it (the report's last line, `publishable false`).
+    pub publishable: bool,
 }
 
 /// One line of the build report per source and false-positive rule that removed something:
@@ -164,7 +170,7 @@ pub struct BuildOutput {
 pub struct FpReport {
     /// Source id.
     pub id: String,
-    /// The rule's label (`1`, `1b`, `2`, `3`, `4`, `7`; `c1`, `c3` for group (c)).
+    /// The rule's label (`1`, `1b`, `2`, `3`, `4`, `5`, `6`, `7`; `c1`, `c3` for group (c)).
     pub rule: &'static str,
     /// Entries of this source the rule removed (before deduplication).
     pub removed: usize,
@@ -200,6 +206,30 @@ struct BuildArgs {
     bounds: SourceBounds,
     /// The files of the false-positive control (plan 5c Task FP-1).
     fp_files: FpFiles,
+    /// Rule 5's input, or `--popularity-pending` (plan 5c Task FP-2).
+    popularity: PopularityArg,
+}
+
+/// `--popularity <file>` with its six companions, or `--popularity-pending`: one of the two is
+/// required, so a build never runs rule 5 by omission.
+enum PopularityArg {
+    /// No popularity list yet (decision (a) of the plan's notes): the build runs without rule 5,
+    /// says so and is never published.
+    Pending,
+    File(PopularityFile),
+}
+
+struct PopularityFile {
+    path: PathBuf,
+    /// Rows with a bucket up to this rank are popular (`--popularity-top`).
+    top: u32,
+    /// The rows a whole file has (`--popularity-expected`); under 90 % the build fails.
+    expected: u32,
+    /// `YYYY-MM`, the data month, from the downloaded file's name (`--popularity-month`).
+    month: String,
+    /// Days after the last day of the data month the file may still be used.
+    max_age_days: u32,
+    canaries: PathBuf,
 }
 
 /// The files of the false-positive control, all required: a build never runs without a rule.
@@ -269,7 +299,7 @@ struct SourceBounds {
 }
 
 fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
-    const NAMES: [&str; 21] = [
+    const NAMES: [&str; 28] = [
         "--sources",
         "--downloads",
         "--own",
@@ -291,11 +321,26 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
         "--exact-user-content",
         "--brands",
         "--tenancy",
+        "--popularity",
+        "--popularity-format",
+        "--popularity-top",
+        "--popularity-expected",
+        "--popularity-month",
+        "--popularity-max-age-days",
+        "--popularity-canaries",
     ];
-    let mut vals: [Option<&str>; 21] = [None; 21];
+    let mut vals: [Option<&str>; 28] = [None; 28];
     let mut own_caution: Vec<OwnFile> = Vec::new();
+    let mut pending = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
+        // The one flag without a value.
+        if arg == "--popularity-pending" {
+            if std::mem::replace(&mut pending, true) {
+                return Err(usage("--popularity-pending given twice".into()));
+            }
+            continue;
+        }
         let own_exact = arg == "--own-exact";
         let i = NAMES.iter().position(|n| n == arg);
         if i.is_none() && !own_exact {
@@ -391,6 +436,7 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
     if vals[10].is_some() && vals[6].is_none() {
         return Err(usage("--previous-sources needs --previous".into()));
     }
+    let popularity = parse_popularity(&vals[21..], pending)?;
     Ok(BuildArgs {
         sources: req(0)?.into(),
         downloads: req(1)?.into(),
@@ -413,7 +459,65 @@ fn parse_args(args: &[String]) -> Result<BuildArgs, BuildError> {
             brands: req(19)?.into(),
             tenancy: req(20)?.into(),
         },
+        popularity,
     })
+}
+
+/// The seven popularity flags (in `NAMES` order from `--popularity`) or `--popularity-pending`.
+fn parse_popularity(vals: &[Option<&str>], pending: bool) -> Result<PopularityArg, BuildError> {
+    const FLAGS: [&str; 7] = [
+        "--popularity",
+        "--popularity-format",
+        "--popularity-top",
+        "--popularity-expected",
+        "--popularity-month",
+        "--popularity-max-age-days",
+        "--popularity-canaries",
+    ];
+    let given: Vec<&str> = FLAGS
+        .iter()
+        .zip(vals)
+        .filter(|(_, v)| v.is_some())
+        .map(|(f, _)| *f)
+        .collect();
+    if pending {
+        return match given.first() {
+            Some(f) => Err(usage(format!("--popularity-pending excludes {f}"))),
+            None => Ok(PopularityArg::Pending),
+        };
+    }
+    let get = |i: usize| -> Result<&str, BuildError> {
+        vals.get(i).copied().flatten().ok_or_else(|| {
+            usage(format!(
+                "missing {} (or --popularity-pending: the build never runs without saying how rule 5 ran)",
+                FLAGS.get(i).unwrap_or(&"")
+            ))
+        })
+    };
+    let number = |i: usize| -> Result<u32, BuildError> {
+        let v = get(i)?;
+        v.parse::<u32>().ok().filter(|n| *n > 0).ok_or_else(|| {
+            usage(format!(
+                "invalid {} {v:?}: expected a positive whole number",
+                FLAGS.get(i).unwrap_or(&"")
+            ))
+        })
+    };
+    let path = get(0)?;
+    let format = get(1)?;
+    if format != "crux-csv" {
+        return Err(usage(format!(
+            "invalid --popularity-format {format:?}: expected crux-csv"
+        )));
+    }
+    Ok(PopularityArg::File(PopularityFile {
+        path: path.into(),
+        top: number(2)?,
+        expected: number(3)?,
+        month: get(4)?.to_owned(),
+        max_age_days: number(5)?,
+        canaries: get(6)?.into(),
+    }))
 }
 
 fn manifest_at(generated_at: &str) -> Manifest {
@@ -518,12 +622,24 @@ struct SourceSpec {
     /// The source's own floor of valid entries, on top of
     /// `--source-min-entries`.
     min_entries: Option<usize>,
+    /// Rule 6 of the false-positive control: `confidence` and `copies` (danger kinds only, where they
+    /// are required with `c02b_basis`; plan 5c Task FP-2).
+    trust: Option<Trust>,
+}
+
+/// What rule 6 reads of a danger source (`docs/formats.md`, «Naturaleza de la fuente»).
+#[derive(Debug)]
+struct Trust {
+    /// `confidence: "community"`: an entry needs an independent second danger source.
+    community: bool,
+    /// `copies`: the sources this one copies or is copied by (symmetric for corroboration).
+    copies: Vec<String>,
 }
 
 /// Longest `column` name, in bytes.
 const COLUMN_MAX_BYTES: usize = 64;
 
-const SOURCE_FIELDS: [&str; 16] = [
+const SOURCE_FIELDS: [&str; 20] = [
     "id",
     "kind",
     "format",
@@ -540,7 +656,14 @@ const SOURCE_FIELDS: [&str; 16] = [
     "max_skipped_ratio",
     "min_entries",
     "attribution_url",
+    "confidence",
+    "copies",
+    "c02b_basis",
+    "max_entry_age_days",
 ];
+
+/// The fields of `c02b_basis` (amendment 70: no `count` or `marks`).
+const C02B_FIELDS: [&str; 5] = ["via", "date", "ref", "definition_sha256", "measured"];
 
 /// Rejects unknown fields and missing required ones (everything except
 /// `optional`); the equivalent of `serde(deny_unknown_fields)` without a
@@ -627,6 +750,10 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
             "max_skipped_ratio",
             "min_entries",
             "attribution_url",
+            "confidence",
+            "copies",
+            "c02b_basis",
+            "max_entry_age_days",
         ],
         &what,
     )?;
@@ -763,6 +890,8 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         ));
     }
 
+    let trust = parse_trust(obj, role, id, &what)?;
+
     Ok(SourceSpec {
         id: id.to_owned(),
         role,
@@ -775,7 +904,105 @@ fn parse_source(v: &Value, index: usize) -> Result<SourceSpec, String> {
         column,
         max_skipped_ratio,
         min_entries,
+        trust,
     })
+}
+
+/// `confidence`, `copies`, `c02b_basis` and `max_entry_age_days` (plan 5c Task FP-2; decisions-7
+/// §64.3, §64.6, §66.3.4; amendment 70). The first three are required for a danger kind
+/// (`phishing`, `malware`) and refused for any other kind; `heuristic` never enters a DNS kind;
+/// a `one-by-one` basis is a configuration error (amendment 70). `max_entry_age_days` needs a
+/// format with a date per entry, and none of today's formats has one.
+fn parse_trust(
+    obj: &Map<String, Value>,
+    role: Role,
+    id: &str,
+    what: &str,
+) -> Result<Option<Trust>, String> {
+    if obj.contains_key("max_entry_age_days") {
+        return Err(format!(
+            "{what}: max_entry_age_days needs a format with a date per entry (hosts, domains, adblock, hashes, \
+             hashes-csv and psl have none)"
+        ));
+    }
+    let danger = matches!(role, Role::Publish(k) if is_danger(k));
+    if !danger {
+        if let Some(k) = ["confidence", "copies", "c02b_basis"]
+            .into_iter()
+            .find(|k| obj.contains_key(*k))
+        {
+            return Err(format!(
+                "{what}: {k:?} is for the danger kinds (phishing, malware) only"
+            ));
+        }
+        return Ok(None);
+    }
+    let community = match obj.get("confidence").and_then(Value::as_str) {
+        Some("confirmed") => false,
+        Some("community") => true,
+        Some("heuristic") => {
+            return Err(format!(
+                "{what}: confidence \"heuristic\" never enters a DNS list (phishing, malware)"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{what}: a danger source needs confidence \"confirmed\" or \"community\""
+            ));
+        }
+    };
+    let err = || format!("{what}: copies must be an array of distinct ids of other sources");
+    let list = obj
+        .get("copies")
+        .and_then(Value::as_array)
+        .ok_or_else(err)?;
+    let mut copies: Vec<String> = Vec::with_capacity(list.len());
+    for item in list {
+        let c = item.as_str().filter(|c| !c.is_empty()).ok_or_else(err)?;
+        if c == id || copies.iter().any(|o| o == c) {
+            return Err(err());
+        }
+        copies.push(c.to_owned());
+    }
+    let basis = obj
+        .get("c02b_basis")
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("{what}: a danger source needs its c02b_basis object"))?;
+    let what_b = format!("{what}: c02b_basis");
+    check_fields(basis, &C02B_FIELDS, &[], &what_b)?;
+    match basis.get("via").and_then(Value::as_str) {
+        Some("source-filter" | "channel") => {}
+        Some("one-by-one") => {
+            return Err(format!(
+                "{what_b}: via \"one-by-one\" is not a basis (amendment 70: no reviewed set in V1)"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{what_b}: via must be \"source-filter\" or \"channel\""
+            ));
+        }
+    }
+    if !basis
+        .get("date")
+        .and_then(Value::as_str)
+        .is_some_and(fp::valid_date)
+    {
+        return Err(format!("{what_b}: date must be YYYY-MM-DD"));
+    }
+    for k in ["ref", "measured"] {
+        non_empty_str(basis, k, &what_b)?;
+    }
+    if !basis
+        .get("definition_sha256")
+        .and_then(Value::as_str)
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    {
+        return Err(format!(
+            "{what_b}: definition_sha256 must be 64 lowercase hex digits"
+        ));
+    }
+    Ok(Some(Trust { community, copies }))
 }
 
 /// `column`: required with format `hashes-csv` and forbidden with any other;
@@ -856,6 +1083,20 @@ fn check_exclusions(sources: &[SourceSpec]) -> Result<(), String> {
             "source {:?}: kind \"exclude\" but no source excludes it",
             s.id
         ));
+    }
+    // Rule 6: a `copies` id that names no source would hide nothing and is a typo.
+    for s in sources {
+        if let Some(c) = s
+            .trust
+            .iter()
+            .flat_map(|t| &t.copies)
+            .find(|c| !sources.iter().any(|o| &o.id == *c))
+        {
+            return Err(format!(
+                "source {:?}: copies names unknown source {c:?}",
+                s.id
+            ));
+        }
     }
     // A public suffix list is one file: two cannot be merged.
     if sources
@@ -1417,22 +1658,34 @@ fn hosting_set(input: Option<&KindInput>, exclude: Option<&HashSet<String>>) -> 
     foreign.chain(own).cloned().collect()
 }
 
+/// What [`apply_fp`] reports besides the removed entries: the popularity lines.
+struct FpRun {
+    reports: Vec<FpReport>,
+    popularity: Vec<String>,
+}
+
 /// Runs the false-positive control on the upstream sources of the danger kinds and group (c),
 /// after reading the sources and before the union; every other kind's sources join their kind
 /// unchanged. Returns the entries removed, per source and rule. Without a readable PSL of this
 /// same build (the `psl` source) and with a source to control, the build fails
-/// (`fp_psl_missing`).
+/// (`fp_psl_missing`); with a popularity list that cannot be used, it fails too
+/// (`popularity_unusable <reason>`).
+#[allow(clippy::too_many_arguments)]
 fn apply_fp(
     inputs: &mut HashMap<ListKind, KindInput>,
     files: &FpFiles,
     never_block: &HashSet<String>,
     caution_exclude: &HashMap<ListKind, HashSet<String>>,
-) -> Result<Vec<FpReport>, BuildError> {
+    sources: &[SourceSpec],
+    popularity: &PopularityArg,
+    today: &str,
+) -> Result<FpRun, BuildError> {
     let controlled = KINDS
         .into_iter()
         .filter(|k| is_danger(*k) || is_group_c(*k))
         .any(|k| inputs.get(&k).is_some_and(|i| !i.foreign.is_empty()));
     let mut reports = Vec::new();
+    let mut popularity_lines = Vec::new();
     let ctx = if controlled {
         let kps1 = inputs
             .get(&ListKind::Psl)
@@ -1477,10 +1730,37 @@ fn apply_fp(
                 fp::read_false_positives(t, &psl)
             })?,
         };
-        Some(fp::FpContext::new(psl, data))
+        let mut ctx = fp::FpContext::new(psl, data);
+        popularity_lines = load_popularity(&mut ctx, popularity, today)?;
+        Some(ctx)
     } else {
         None
     };
+    // Rule 6: what each danger source lists, before any rule removes anything. FP-3's `--hold`
+    // fills `held`; a held source corroborates nothing (decisions-7 §65.4).
+    let held: HashSet<&str> = HashSet::new();
+    let trust: HashMap<&str, &Trust> = sources
+        .iter()
+        .filter_map(|s| s.trust.as_ref().map(|t| (s.id.as_str(), t)))
+        .collect();
+    let mut danger_sources: Vec<fp::DangerSource<'_>> = Vec::new();
+    for kind in KINDS.into_iter().filter(|k| is_danger(*k)) {
+        for (id, entries) in inputs.get(&kind).iter().flat_map(|i| &i.foreign) {
+            let t = trust
+                .get(id.as_str())
+                .ok_or_else(|| input(format!("source {id}: a danger source without confidence")))?;
+            let id = sources
+                .iter()
+                .find(|s| &s.id == id)
+                .map_or("", |s| s.id.as_str());
+            danger_sources.push(fp::DangerSource {
+                id,
+                copies: &t.copies,
+                held: held.contains(id),
+                index: fp::SourceIndex::new(entries.iter()),
+            });
+        }
+    }
     for kind in KINDS {
         let Some(input) = inputs.get_mut(&kind) else {
             continue;
@@ -1489,9 +1769,15 @@ fn apply_fp(
             if let Some(ctx) = ctx.as_ref().filter(|_| is_danger(kind) || is_group_c(kind)) {
                 let mut counts: std::collections::BTreeMap<&'static str, usize> =
                     std::collections::BTreeMap::new();
+                let this = danger_sources.iter().find(|d| d.id == id);
+                let community = trust.get(id.as_str()).is_some_and(|t| t.community);
+                let check =
+                    |name: &str| this.is_some_and(|t| fp::corroborated(&danger_sources, t, name));
+                let corroborated: Option<&dyn Fn(&str) -> bool> =
+                    if community { Some(&check) } else { None };
                 entries.retain(|e| {
                     let rule = if is_danger(kind) {
-                        fp::danger_rule(ctx, e).map(fp::FpRule::label)
+                        fp::danger_rule(ctx, e, corroborated).map(fp::FpRule::label)
                     } else {
                         fp::group_c_rule(ctx, e).map(fp::GroupCRule::label)
                     };
@@ -1512,7 +1798,99 @@ fn apply_fp(
             input.domains.extend(entries);
         }
     }
-    Ok(reports)
+    Ok(FpRun {
+        reports,
+        popularity: popularity_lines,
+    })
+}
+
+/// Largest popularity file read (a CrUX top-1M CSV is about 35 MB).
+const POPULARITY_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+fn popularity_unusable(reason: &str, detail: impl std::fmt::Display) -> BuildError {
+    BuildError::Safety(format!(
+        "popularity_unusable {reason}: {detail}: the false-positive control is never skipped"
+    ))
+}
+
+/// Reads rule 5's popularity list into `ctx` and returns the report's popularity lines. Fails
+/// closed (`popularity_unusable <reason>`) when the file is missing (`missing`), its month is
+/// unreadable (`month`), later than this month (`future`) or more than `max_age_days` past
+/// (`old`), the file is not `crux-csv` (`format`), it has under 90 % of the expected rows
+/// (`short`), or under 90 % of the canaries are popular (`canaries`).
+fn load_popularity(
+    ctx: &mut fp::FpContext,
+    popularity: &PopularityArg,
+    today: &str,
+) -> Result<Vec<String>, BuildError> {
+    let p = match popularity {
+        PopularityArg::Pending => {
+            return Ok(vec![
+                "popularity pending: rule 5 did not run; this build is never published".to_owned(),
+            ]);
+        }
+        PopularityArg::File(p) => p,
+    };
+    if !p.path.is_file() {
+        return Err(popularity_unusable(
+            "missing",
+            format!("{} is not a file", p.path.display()),
+        ));
+    }
+    if let Some(reason) = fp::popularity_month_problem(&p.month, today, p.max_age_days) {
+        return Err(popularity_unusable(
+            reason,
+            format!(
+                "data month {:?} on {today} (at most {} days after the month's end)",
+                p.month, p.max_age_days
+            ),
+        ));
+    }
+    let bytes = read_capped(&p.path, POPULARITY_MAX_BYTES)?;
+    let sha = hex::encode(
+        sha256_reader(&bytes[..])
+            .map_err(|e| input(format!("cannot hash the popularity list: {e}")))?,
+    );
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| popularity_unusable("format", "not UTF-8"))?;
+    let rows = fp::read_crux_csv(text, p.top).map_err(|e| popularity_unusable("format", e))?;
+    let n = rows.rows.len();
+    if (n as u64) * 10 < u64::from(p.expected) * 9 {
+        return Err(popularity_unusable(
+            "short",
+            format!(
+                "{n} origins within the first {}, under 90 % of {}",
+                p.top, p.expected
+            ),
+        ));
+    }
+    for (host, rank) in &rows.rows {
+        ctx.add_popular(host, *rank);
+    }
+    let canaries = read_fp_file("--popularity-canaries", &p.canaries, fp::read_canaries)?;
+    let present = canaries
+        .iter()
+        .filter(|c| ctx.popular().rank(c).is_some())
+        .count();
+    if present * 10 < canaries.len() * 9 {
+        return Err(popularity_unusable(
+            "canaries",
+            format!(
+                "{present} of {} canaries in the list, under 90 %",
+                canaries.len()
+            ),
+        ));
+    }
+    Ok(vec![
+        format!(
+            "popularity format=crux-csv month={} sha256={sha} origins={n} skipped={} top={} canaries={present}/{}",
+            p.month,
+            rows.skipped,
+            p.top,
+            canaries.len()
+        ),
+        format!("popularity-attribution {}", fp::CRUX_ATTRIBUTION),
+    ])
 }
 
 // ---------------------------------------------------------------------------
@@ -2006,7 +2384,15 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
         }
         check_previous_sources(prev, &source_reports, a.bounds.min_ratio)?;
     }
-    let fp_reports = apply_fp(&mut inputs, &a.fp_files, &protected, &caution_exclude)?;
+    let fp_run = apply_fp(
+        &mut inputs,
+        &a.fp_files,
+        &protected,
+        &caution_exclude,
+        &sources.sources,
+        &a.popularity,
+        a.generated_at.get(..10).unwrap_or_default(),
+    )?;
     let previous_files = match (&previous, &a.previous_dir) {
         (Some(prev), Some(dir)) => load_previous_files(prev, dir),
         _ => HashMap::new(),
@@ -2059,7 +2445,9 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     Ok(BuildOutput {
         lists: reports,
         sources: source_reports,
-        fp: fp_reports,
+        fp: fp_run.reports,
+        popularity: fp_run.popularity,
+        publishable: !matches!(a.popularity, PopularityArg::Pending),
     })
 }
 

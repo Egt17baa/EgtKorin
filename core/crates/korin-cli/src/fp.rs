@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! False-positive control of `korin lists build` (plan 5c, Task FP-1; decisions-7 §64.6, §66.2,
-//! §100.8): the rules that take out of the danger lists (`phishing`, `malware`) and of group (c)
+//! False-positive control of `korin lists build` (plan 5c, Tasks FP-1 and FP-2; decisions-7 §64.6,
+//! §65.2, §65.4, §66.2, §69.2, §100.8): the rules that take out of the danger lists (`phishing`, `malware`) and of group (c)
 //! (`ads`, `trackers`, `shorteners`) the entries of upstream sources that would touch legitimate
 //! sites. Precision comes before coverage: a removed entry gives nothing (no alarm and no
 //! «Caution»). The rules and their order are specified in `docs/formats.md`, «Control de falsos
@@ -13,7 +13,7 @@
 use korin_core::check::{HostKind, PublicSuffixes, parse_brands, parse_host};
 use korin_core::domain::normalize;
 use korin_core::filter::MatchKind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// One entry of a source, already normalised (ASCII, lowercase, no final dot).
 pub type Entry = (String, MatchKind);
@@ -33,11 +33,11 @@ pub enum FpRule {
     Protected,
     /// «4»: the registrable domain is under a restricted suffix.
     Restricted,
-    /// «5»: popularity (Task FP-2).
-    #[allow(dead_code)]
+    /// «5»: a name of the chain is within the first `--popularity-top` names of the popularity
+    /// list (Task FP-2).
     Popular,
-    /// «6»: nature of the source (Task FP-2).
-    #[allow(dead_code)]
+    /// «6»: an entry of a `community` source that no independent, not held danger source lists
+    /// (Task FP-2).
     Confidence,
     /// «7»: the name or a parent is in `data/falsos-positivos.txt`.
     FalsePositive,
@@ -122,12 +122,33 @@ pub struct FpData {
     pub false_positives: HashSet<String>,
 }
 
+/// Rule 5's names: every host of the popularity list and its registrable domain `R(host)`, with
+/// the best (lowest) bucket that put it there. Empty while the popularity list is pending.
+#[derive(Debug, Default, Clone)]
+pub struct Popular {
+    ranks: HashMap<String, u32>,
+}
+
+impl Popular {
+    fn add(&mut self, name: &str, rank: u32) {
+        let slot = self.ranks.entry(name.to_owned()).or_insert(rank);
+        *slot = (*slot).min(rank);
+    }
+
+    /// The bucket of `name`, if the popularity list protects it.
+    pub fn rank(&self, name: &str) -> Option<u32> {
+        self.ranks.get(name).copied()
+    }
+}
+
 /// The control's context: the real PSL and [`FpData`], with the parents of the protected names.
 pub struct FpContext {
     psl: PublicSuffixes,
     data: FpData,
     /// Proper parents of never-block names and official brand domains (rule 3, suffix entries).
     protected_parents: HashSet<String>,
+    /// Rule 5 (empty while the popularity list is pending).
+    popular: Popular,
     /// Proper parents of official brand domains (group (c)).
     brand_parents: HashSet<String>,
 }
@@ -154,7 +175,22 @@ impl FpContext {
             data,
             protected_parents,
             brand_parents,
+            popular: Popular::default(),
         }
+    }
+
+    /// Adds one host of the popularity list (already normalised) with its bucket: the host and its
+    /// registrable domain `R(host)` become popular. A platform apex or a public suffix adds only
+    /// itself (`https://algo.pages.dev` protects `algo.pages.dev`, never `pages.dev`).
+    pub fn add_popular(&mut self, host: &str, rank: u32) {
+        if let Some(r) = registrable(self, host) {
+            self.popular.add(&r, rank);
+        }
+        self.popular.add(host, rank);
+    }
+
+    pub fn popular(&self) -> &Popular {
+        &self.popular
     }
 
     fn platform_apex(&self, name: &str) -> bool {
@@ -222,7 +258,15 @@ pub fn is_ip_literal(name: &str) -> bool {
 }
 
 /// The first danger-list rule that removes `entry`, or `None` if it stays.
-pub fn danger_rule(ctx: &FpContext, entry: &Entry) -> Option<FpRule> {
+///
+/// `corroborated` is `None` for a `confirmed` source (rule 6 does not apply) and, for a
+/// `community` source, tells whether an independent, not held danger source lists the name
+/// ([`corroborated`]).
+pub fn danger_rule(
+    ctx: &FpContext,
+    entry: &Entry,
+    corroborated: Option<&dyn Fn(&str) -> bool>,
+) -> Option<FpRule> {
     let (name, kind) = entry;
     let name = name.as_str();
     // An IP literal never has a registrable domain (its last label is a number, or it has a `:`), so rules 1
@@ -245,6 +289,12 @@ pub fn danger_rule(ctx: &FpContext, entry: &Entry) -> Option<FpRule> {
     if ctx.data.restricted.covers(&r) {
         return Some(FpRule::Restricted);
     }
+    if popularity_rank(ctx, name, &r).is_some() {
+        return Some(FpRule::Popular);
+    }
+    if corroborated.is_some_and(|f| !f(name)) {
+        return Some(FpRule::Confidence);
+    }
     if std::iter::once(name)
         .chain(proper_parents(name))
         .any(|n| ctx.data.false_positives.contains(n))
@@ -252,6 +302,65 @@ pub fn danger_rule(ctx: &FpContext, entry: &Entry) -> Option<FpRule> {
         return Some(FpRule::FalsePositive);
     }
     None
+}
+
+/// Rule 5: the best bucket among the names of the chain of `name` (down to its registrable domain
+/// `registrable`, never above it), or `None` if no name of the chain is popular. A page under a
+/// platform is its own registrable domain, so the platform's rank never reaches it.
+pub fn popularity_rank(ctx: &FpContext, name: &str, registrable: &str) -> Option<u32> {
+    chain(name, registrable)
+        .into_iter()
+        .filter_map(|n| ctx.popular.rank(n))
+        .min()
+}
+
+/// The names one danger source lists, for rule 6's corroboration: a name entry covers its name;
+/// a suffix entry covers its name and every subdomain.
+#[derive(Debug, Default, Clone)]
+pub struct SourceIndex {
+    names: HashSet<String>,
+    suffixes: HashSet<String>,
+}
+
+impl SourceIndex {
+    pub fn new<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> SourceIndex {
+        let mut ix = SourceIndex::default();
+        for (name, kind) in entries {
+            if *kind == MatchKind::Suffix {
+                ix.suffixes.insert(name.clone());
+            }
+            ix.names.insert(name.clone());
+        }
+        ix
+    }
+
+    /// The source lists `name` itself, or a suffix entry that covers it.
+    pub fn covers(&self, name: &str) -> bool {
+        self.names.contains(name) || proper_parents(name).any(|p| self.suffixes.contains(p))
+    }
+}
+
+/// One danger source as rule 6 sees it.
+pub struct DangerSource<'a> {
+    pub id: &'a str,
+    /// Its `copies` relation (`sources.json`).
+    pub copies: &'a [String],
+    /// Held today (Task FP-3's `--hold`): it corroborates nothing (decisions-7 §65.4).
+    pub held: bool,
+    pub index: SourceIndex,
+}
+
+/// Rule 6: another danger source lists `name` (same name, or a suffix entry that covers it), and it
+/// is independent of `of` (neither names the other in `copies`: the relation is symmetric) and is
+/// not held.
+pub fn corroborated(sources: &[DangerSource<'_>], of: &DangerSource<'_>, name: &str) -> bool {
+    sources.iter().any(|o| {
+        o.id != of.id
+            && !o.held
+            && !of.copies.iter().any(|c| c == o.id)
+            && !o.copies.iter().any(|c| c == of.id)
+            && o.index.covers(name)
+    })
 }
 
 /// The first group (c) rule that removes `entry`, or `None` if it stays.
@@ -463,6 +572,177 @@ pub fn read_brand_official(json: &str) -> Result<HashSet<String>, String> {
     Ok(brands.into_iter().flat_map(|b| b.domains).collect())
 }
 
+// ---------------------------------------------------------------------------
+// Popularity list (rule 5) and dates
+// ---------------------------------------------------------------------------
+
+/// The attribution of the popularity list, literal (`docs/legal/fuentes-de-datos.md` §10.2,
+/// condition 6; second opinion §2.4.6). The build report carries it.
+pub const CRUX_ATTRIBUTION: &str = "Chrome UX Report (CrUX) by Google, licensed under CC BY 4.0 \
+(https://developer.chrome.com/docs/crux/), top 1M origins via https://github.com/zakird/crux-top-lists; \
+used only to exclude popular sites from EgtKorin's danger lists; not redistributed";
+
+/// The hosts of a `crux-csv` file within the first `top` (by bucket), with their bucket.
+#[derive(Debug, Default)]
+pub struct CruxRows {
+    pub rows: Vec<(String, u32)>,
+    /// Origins whose host is not a domain name (an address, an unparsable host): not counted.
+    pub skipped: usize,
+}
+
+/// Reads a `crux-csv` file: the header `origin,rank`, then one `<origin>,<bucket>` row per line.
+/// From the origin the host is taken: no scheme or port, lowercase, punycode, no final dot. A row
+/// that does not have that shape (no scheme, no comma, a bucket that is not a positive whole
+/// number) fails the whole file: a format change upstream is never read in part.
+pub fn read_crux_csv(text: &str, top: u32) -> Result<CruxRows, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
+    if lines.next() != Some("origin,rank") {
+        return Err("the first line is not the header origin,rank".into());
+    }
+    let mut out = CruxRows::default();
+    for (i, line) in lines.enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let n = i + 2;
+        let (origin, rank) = line
+            .rsplit_once(',')
+            .ok_or_else(|| format!("line {n}: not <origin>,<rank>"))?;
+        let rank: u32 = rank
+            .parse()
+            .ok()
+            .filter(|r| *r > 0)
+            .ok_or_else(|| format!("line {n}: the rank is not a positive whole number"))?;
+        let rest = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+            .ok_or_else(|| format!("line {n}: the origin has no http or https scheme"))?;
+        if rank > top {
+            continue;
+        }
+        let authority = rest.split('/').next().unwrap_or_default();
+        // An address in brackets is never a domain; a port is dropped.
+        let host = if authority.starts_with('[') {
+            None
+        } else {
+            let host = match authority.rsplit_once(':') {
+                Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                    h
+                }
+                _ => authority,
+            };
+            own_name(host)
+        };
+        match host {
+            Some(h) => out.rows.push((h, rank)),
+            None => out.skipped += 1,
+        }
+    }
+    Ok(out)
+}
+
+/// The canaries of the popularity list (`--popularity-canaries`): one name per line, `#` comments
+/// allowed. Any line that is not a domain name, or no name at all, is an error.
+pub fn read_canaries(text: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for (n, line) in data_lines(text) {
+        let name = own_name(line.trim()).ok_or_else(|| format!("line {n}: not a domain name"))?;
+        out.push(name);
+    }
+    if out.is_empty() {
+        return Err("no canary: refusing to trust the popularity list without them".into());
+    }
+    Ok(out)
+}
+
+/// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn last_day(y: i64, m: u32) -> u32 {
+    match m {
+        2 if is_leap(y) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// `YYYY-MM-DD` (a real date) as days from 1970-01-01.
+pub fn date_days(s: &str) -> Option<i64> {
+    if !valid_date(s) {
+        return None;
+    }
+    let y = s.get(0..4)?.parse().ok()?;
+    let m = s.get(5..7)?.parse().ok()?;
+    let d = s.get(8..10)?.parse().ok()?;
+    Some(days_from_civil(y, m, d))
+}
+
+/// `YYYY-MM` (month 01 to 12).
+pub fn parse_month(s: &str) -> Option<(i64, u32)> {
+    let b = s.as_bytes();
+    if b.len() != 7
+        || b.get(4) != Some(&b'-')
+        || !s
+            .bytes()
+            .enumerate()
+            .all(|(i, c)| i == 4 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let m: u32 = s.get(5..7)?.parse().ok()?;
+    (1..=12).contains(&m).then_some((y, m))
+}
+
+/// Why a popularity list's data month cannot be used on `today` (`YYYY-MM-DD`), or `None`:
+/// `future` for a month after the current one (a file named for the future would pass freshness
+/// for ever, decisions-7 §69.5), `old` when more than `max_age_days` have passed since the last
+/// day of the data month (§65.2), `month` when a date is unreadable.
+pub fn popularity_month_problem(
+    month: &str,
+    today: &str,
+    max_age_days: u32,
+) -> Option<&'static str> {
+    let (Some((y, m)), Some(now), Some(current)) = (
+        parse_month(month),
+        date_days(today),
+        today.get(0..7).and_then(parse_month),
+    ) else {
+        return Some("month");
+    };
+    if (y, m) > current {
+        return Some("future");
+    }
+    let end = days_from_civil(y, m, last_day(y, m));
+    (now - end > i64::from(max_age_days)).then_some("old")
+}
+
+/// An entry dated `entry_date` (`YYYY-MM-DD`) is older than `max_age_days` on `today`; an
+/// unreadable date is too old (it can never make an entry stay). For the formats with a date per
+/// entry (`max_entry_age_days`, decisions-7 §64.6 rule 6); none of today's formats has one (the
+/// first is Task 12's `suricata-et`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn entry_too_old(entry_date: &str, today: &str, max_age_days: u32) -> bool {
+    match (date_days(entry_date), date_days(today)) {
+        (Some(d), Some(t)) => t - d > i64::from(max_age_days),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,22 +788,22 @@ mod tests {
     fn exact_protected_name_is_removed() {
         let c = ctx(|d| d.never_block = set(&["safe.test"]));
         assert_eq!(
-            danger_rule(&c, &exact("safe.test")),
+            danger_rule(&c, &exact("safe.test"), None),
             Some(FpRule::Protected)
         );
         let empty = ctx(|_| {});
-        assert_eq!(danger_rule(&empty, &exact("safe.test")), None);
+        assert_eq!(danger_rule(&empty, &exact("safe.test"), None), None);
     }
 
     #[test]
     fn subdomain_of_single_owner_name_is_removed() {
         let c = ctx(|d| d.brand_official = set(&["marca.example"]));
         assert_eq!(
-            danger_rule(&c, &exact("login.marca.example")),
+            danger_rule(&c, &exact("login.marca.example"), None),
             Some(FpRule::Protected)
         );
         assert_eq!(
-            danger_rule(&ctx(|_| {}), &exact("login.marca.example")),
+            danger_rule(&ctx(|_| {}), &exact("login.marca.example"), None),
             None
         );
     }
@@ -537,9 +817,9 @@ mod tests {
             exact("www.marca.example"),
             suffix("marca.example"),
         ] {
-            assert_eq!(danger_rule(&c, &e), Some(FpRule::Protected), "{e:?}");
+            assert_eq!(danger_rule(&c, &e, None), Some(FpRule::Protected), "{e:?}");
         }
-        assert_eq!(danger_rule(&c, &exact("marca-login.example")), None);
+        assert_eq!(danger_rule(&c, &exact("marca-login.example"), None), None);
     }
 
     #[test]
@@ -548,7 +828,7 @@ mod tests {
             d.hosting = set(&["pages.dev"]);
             d.never_block = set(&["google.com"]);
         });
-        assert_eq!(danger_rule(&c, &exact("evil.pages.dev")), None);
+        assert_eq!(danger_rule(&c, &exact("evil.pages.dev"), None), None);
         assert_eq!(
             registrable(&c, "evil.pages.dev").as_deref(),
             Some("evil.pages.dev")
@@ -563,26 +843,26 @@ mod tests {
         });
         for name in ["com", "gob.es", "github.io", "pages.dev", "web.app"] {
             assert_eq!(
-                danger_rule(&c, &suffix(name)),
+                danger_rule(&c, &suffix(name), None),
                 Some(FpRule::SuffixOrPlatform),
                 "{name}"
             );
         }
         // Without the hosting and tenancy lines the two platform apexes are ordinary names.
         let plain = ctx(|_| {});
-        assert_eq!(danger_rule(&plain, &exact("pages.dev")), None);
-        assert_eq!(danger_rule(&plain, &exact("web.app")), None);
+        assert_eq!(danger_rule(&plain, &exact("pages.dev"), None), None);
+        assert_eq!(danger_rule(&plain, &exact("web.app"), None), None);
     }
 
     #[test]
     fn suffix_entry_parent_of_protected_name_is_removed() {
         let c = ctx(|d| d.never_block = set(&["www.empresa.test"]));
         assert_eq!(
-            danger_rule(&c, &suffix("empresa.test")),
+            danger_rule(&c, &suffix("empresa.test"), None),
             Some(FpRule::Protected)
         );
         // An exact entry of the parent blocks only the parent itself: it stays.
-        assert_eq!(danger_rule(&c, &exact("empresa.test")), None);
+        assert_eq!(danger_rule(&c, &exact("empresa.test"), None), None);
     }
 
     #[test]
@@ -590,7 +870,7 @@ mod tests {
         let c = ctx(|d| d.restricted = restricted());
         for name in ["x.gov", "ayto.gob.es", "uni.ac.uk", "a.b.uni.ac.uk"] {
             assert_eq!(
-                danger_rule(&c, &exact(name)),
+                danger_rule(&c, &exact(name), None),
                 Some(FpRule::Restricted),
                 "{name}"
             );
@@ -601,20 +881,20 @@ mod tests {
             "x.gob.example",
             "gov.evil.test",
         ] {
-            assert_eq!(danger_rule(&c, &exact(name)), None, "{name}");
+            assert_eq!(danger_rule(&c, &exact(name), None), None, "{name}");
         }
-        assert_eq!(danger_rule(&ctx(|_| {}), &exact("ayto.gob.es")), None);
+        assert_eq!(danger_rule(&ctx(|_| {}), &exact("ayto.gob.es"), None), None);
     }
 
     #[test]
     fn exact_user_content_host_is_removed_from_danger_lists() {
         let c = ctx(|d| d.exact_user_content = set(&["sites.google.com"]));
         assert_eq!(
-            danger_rule(&c, &exact("sites.google.com")),
+            danger_rule(&c, &exact("sites.google.com"), None),
             Some(FpRule::ExactUserContent)
         );
         // Only the host itself: a page under it is a path, an entry under it is another name.
-        assert_eq!(danger_rule(&c, &exact("x.sites.google.com")), None);
+        assert_eq!(danger_rule(&c, &exact("x.sites.google.com"), None), None);
     }
 
     #[test]
@@ -624,12 +904,12 @@ mod tests {
         let c = ctx(|d| d.false_positives = fps);
         for name in ["empresa.test", "a.b.empresa.test"] {
             assert_eq!(
-                danger_rule(&c, &exact(name)),
+                danger_rule(&c, &exact(name), None),
                 Some(FpRule::FalsePositive),
                 "{name}"
             );
         }
-        assert_eq!(danger_rule(&c, &exact("otraempresa.test")), None);
+        assert_eq!(danger_rule(&c, &exact("otraempresa.test"), None), None);
     }
 
     #[test]
@@ -680,7 +960,11 @@ mod tests {
         );
         assert_eq!(parsed.domains.len(), 3);
         for e in &parsed.domains {
-            assert_eq!(danger_rule(&c, e), Some(FpRule::FalsePositive), "{e:?}");
+            assert_eq!(
+                danger_rule(&c, e, None),
+                Some(FpRule::FalsePositive),
+                "{e:?}"
+            );
         }
     }
 
@@ -699,23 +983,23 @@ mod tests {
             d.false_positives = fps.clone();
         });
         let e = exact("sites.gob.es");
-        assert_eq!(danger_rule(&c, &e), Some(FpRule::ExactUserContent));
+        assert_eq!(danger_rule(&c, &e, None), Some(FpRule::ExactUserContent));
         c.data.exact_user_content.clear();
-        assert_eq!(danger_rule(&c, &e), Some(FpRule::Protected));
+        assert_eq!(danger_rule(&c, &e, None), Some(FpRule::Protected));
         c = ctx(|d| {
             d.restricted = restricted();
             d.false_positives = fps.clone();
         });
-        assert_eq!(danger_rule(&c, &e), Some(FpRule::Restricted));
+        assert_eq!(danger_rule(&c, &e, None), Some(FpRule::Restricted));
         c = ctx(|d| d.false_positives = fps);
-        assert_eq!(danger_rule(&c, &e), Some(FpRule::FalsePositive));
+        assert_eq!(danger_rule(&c, &e, None), Some(FpRule::FalsePositive));
         // An IP literal is 1b before any later rule; a suffix is 1 before all.
         let all = ctx(|d| {
             d.never_block = set(&["gob.es"]);
             d.restricted = restricted();
         });
         assert_eq!(
-            danger_rule(&all, &suffix("gob.es")),
+            danger_rule(&all, &suffix("gob.es"), None),
             Some(FpRule::SuffixOrPlatform)
         );
         assert_eq!(FpRule::IpLiteral.label(), "1b");
@@ -774,12 +1058,12 @@ mod tests {
             "2001:db8::1",
         ] {
             assert_eq!(
-                danger_rule(&c, &exact(name)),
+                danger_rule(&c, &exact(name), None),
                 Some(FpRule::IpLiteral),
                 "{name}"
             );
         }
-        assert_eq!(danger_rule(&c, &exact("1.example")), None);
+        assert_eq!(danger_rule(&c, &exact("1.example"), None), None);
     }
 
     #[test]
@@ -854,6 +1138,7 @@ mod tests {
         let mut data = FpData::default();
         let mut restricted = Vec::new();
         let mut fps = Vec::new();
+        let mut popular = Vec::new();
         let mut vectors = Vec::new();
         for line in text.lines().filter(|l| !l.starts_with('#')) {
             let fields: Vec<&str> = line.split('\t').collect();
@@ -869,6 +1154,7 @@ mod tests {
                         "@exact" => drop(data.exact_user_content.insert(v)),
                         "@restricted" => restricted.push(v),
                         "@false-positive" => fps.push(v),
+                        "@popular" => popular.push(v),
                         other => panic!("unknown set {other}"),
                     }
                 }
@@ -888,7 +1174,10 @@ mod tests {
                 .map(|n| format!("{n}\t2026-12-20\tretirada:2026-12-20-1\tx\n"))
                 .collect::<String>();
         data.false_positives = read_false_positives(&fp_text, &psl).unwrap();
-        let c = FpContext::new(psl, data);
+        let mut c = FpContext::new(psl, data);
+        for host in &popular {
+            c.add_popular(host, 1000);
+        }
         assert!(vectors.len() >= 40, "only {} vectors", vectors.len());
         let mut wrong = Vec::new();
         for (entry, kind, want) in vectors {
@@ -897,7 +1186,7 @@ mod tests {
                 None => exact(entry),
             };
             let got = match kind {
-                "phishing" | "malware" => danger_rule(&c, &e).map(FpRule::label),
+                "phishing" | "malware" => danger_rule(&c, &e, None).map(FpRule::label),
                 "ads" | "trackers" | "shorteners" => group_c_rule(&c, &e).map(GroupCRule::label),
                 "hashes" | "hosting" | "psl" | "exclude" => None,
                 other => panic!("unknown kind {other}"),
@@ -908,6 +1197,169 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Rule 5's report rank is the CrUX bucket: the best bucket among the names of the chain.
+    #[test]
+    fn popularity_rank_is_the_crux_bucket() {
+        let mut c = ctx(|d| d.hosting = set(&["pages.dev"]));
+        c.add_popular("www.tienda.test", 5000);
+        c.add_popular("tienda.test", 50_000);
+        c.add_popular("pages.dev", 1000);
+        assert_eq!(c.popular().rank("tienda.test"), Some(5000));
+        assert_eq!(
+            popularity_rank(&c, "login.tienda.test", "tienda.test"),
+            Some(5000)
+        );
+        assert_eq!(
+            danger_rule(&c, &exact("login.tienda.test"), None),
+            Some(FpRule::Popular)
+        );
+        // The platform apex is popular, its tenant is its own registrable domain.
+        assert_eq!(
+            popularity_rank(&c, "evil.pages.dev", "evil.pages.dev"),
+            None
+        );
+        assert_eq!(danger_rule(&c, &exact("evil.pages.dev"), None), None);
+        // Rules 1 to 4 come first: a popular public suffix is rule 1.
+        assert_eq!(
+            danger_rule(&c, &exact("pages.dev"), None),
+            Some(FpRule::SuffixOrPlatform)
+        );
+    }
+
+    /// Rule 6 (decisions-7 §65.4): a held source corroborates nothing; a source in a `copies`
+    /// relation (either way) is not a second source.
+    #[test]
+    fn held_source_corroborates_nothing() {
+        let entries = [exact("estafa.test"), suffix("otra.test")];
+        fn source<'a>(
+            id: &'a str,
+            copies: &'a [String],
+            held: bool,
+            e: &[Entry],
+        ) -> DangerSource<'a> {
+            DangerSource {
+                id,
+                copies,
+                held,
+                index: SourceIndex::new(e.iter()),
+            }
+        }
+        let none: &[String] = &[];
+        let community = DangerSource {
+            id: "comunidad",
+            copies: none,
+            held: false,
+            index: SourceIndex::new([exact("estafa.test")].iter()),
+        };
+        let held = [source("retenida", none, true, &entries)];
+        assert!(!corroborated(&held, &community, "estafa.test"));
+        let free = [source("libre", none, false, &entries)];
+        assert!(corroborated(&free, &community, "estafa.test"));
+        // A suffix entry covers the name and its subdomains, never a parent.
+        assert!(corroborated(&free, &community, "x.otra.test"));
+        assert!(corroborated(&free, &community, "otra.test"));
+        assert!(!corroborated(&free, &community, "test"));
+        // Its own entries never count.
+        assert!(!corroborated(
+            std::slice::from_ref(&community),
+            &community,
+            "estafa.test"
+        ));
+        // `copies`, in either direction.
+        let copies_community = ["comunidad".to_owned()];
+        let copier = [source("copia", &copies_community, false, &entries)];
+        assert!(!corroborated(&copier, &community, "estafa.test"));
+        let copied = ["libre".to_owned()];
+        let copying = DangerSource {
+            copies: &copied,
+            ..community
+        };
+        assert!(!corroborated(&free, &copying, "estafa.test"));
+        // In the rule: uncorroborated community entries are rule 6, after rules 1 to 5.
+        let c = ctx(|_| {});
+        let alone = |_: &str| false;
+        let listed = |_: &str| true;
+        assert_eq!(
+            danger_rule(&c, &exact("estafa.test"), Some(&alone)),
+            Some(FpRule::Confidence)
+        );
+        assert_eq!(danger_rule(&c, &exact("estafa.test"), Some(&listed)), None);
+    }
+
+    /// An entry of a source that dates its entries is dropped after `max_entry_age_days`; an
+    /// unreadable date never keeps it.
+    #[test]
+    fn entry_older_than_max_age_is_dropped() {
+        assert!(!entry_too_old("2025-06-28", "2026-12-20", 540));
+        assert!(entry_too_old("2025-06-27", "2026-12-20", 540));
+        assert!(entry_too_old("2025-13-01", "2026-12-20", 540));
+        assert!(entry_too_old("", "2026-12-20", 540));
+    }
+
+    #[test]
+    fn popularity_month_from_the_end_of_the_data_month() {
+        assert_eq!(popularity_month_problem("2026-11", "2027-01-29", 60), None);
+        assert_eq!(
+            popularity_month_problem("2026-11", "2027-01-30", 60),
+            Some("old")
+        );
+        assert_eq!(
+            popularity_month_problem("2026-11", "2027-01-31", 60),
+            Some("old")
+        );
+        assert_eq!(popularity_month_problem("2026-12", "2026-12-20", 60), None);
+        assert_eq!(
+            popularity_month_problem("2027-01", "2026-12-20", 60),
+            Some("future")
+        );
+        assert_eq!(popularity_month_problem("2024-02", "2024-04-29", 60), None);
+        assert_eq!(
+            popularity_month_problem("2024-02", "2024-04-30", 60),
+            Some("old")
+        );
+        for bad in ["2026-13", "2026-1", "26-11-01", "2026/11", "+026-11"] {
+            assert_eq!(
+                popularity_month_problem(bad, "2026-12-20", 60),
+                Some("month"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn crux_csv_reader() {
+        let r = read_crux_csv(
+            "origin,rank\r\nhttps://www.Tienda.test,1000\nhttp://blog.test:8080,5000\nhttps://[::1],1000\n\
+             https://192.0.2.1,1000\nhttps://lejos.test,5000000\n\n",
+            1_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            r.rows,
+            [
+                ("www.tienda.test".to_owned(), 1000),
+                ("blog.test".to_owned(), 5000)
+            ]
+        );
+        assert_eq!(r.skipped, 2);
+        for bad in [
+            "",
+            "rank,origin\nhttps://a.test,1000\n",
+            "origin,rank\nhttps://a.test\n",
+            "origin,rank\na.test,1000\n",
+            "origin,rank\nhttps://a.test,0\n",
+            "origin,rank\nhttps://a.test,mil\n",
+        ] {
+            assert!(read_crux_csv(bad, 1_000_000).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            read_canaries("# x\nTienda.test.\n").unwrap(),
+            ["tienda.test"]
+        );
+        assert!(read_canaries("# only a comment\n").is_err());
+        assert!(read_canaries("no es un nombre\n").is_err());
     }
 
     #[test]

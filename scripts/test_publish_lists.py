@@ -60,7 +60,8 @@ def echap_sources():
     return [s for s in doc["sources"] if s["url"].startswith(ECHAP_PREFIX)]
 
 
-REPORT = "source a entries=3 skipped=0\n"
+# The report of a build that ran every rule (Plan 5c Task FP-2: its last line).
+REPORT = "source a entries=3 skipped=0\npublishable true\n"
 
 
 def make_dir(root, files, sig=b"s" * 64):
@@ -722,6 +723,51 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(code, 1, err)
                 self.assertIn("build.out", err)
                 self.assertEqual(api.ops(), [])
+
+    def test_popularity_pending_build_is_never_published(self):
+        # Plan 5c Task FP-2, decision (a): a build without rule 5 ends `publishable false`; a real run publishes
+        # nothing (no API write at all), and neither does a report without the line. A dry run says so and goes on.
+        pending = "source a entries=3 skipped=0\npopularity pending: rule 5 did not run; this build is never " \
+                  "published\npublishable false\n"
+        for report in (pending, "source a entries=3 skipped=0\n",
+                       "source a entries=3 skipped=0\npublishable true\npublishable false\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                d = make_dir(tmp, self.files)
+                (d / "build.out").write_text(pp.stamp(report, (d / "manifest.json").read_bytes()), encoding="utf-8")
+                api = FakeApi()
+                code, _, err = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice),
+                                    "--expect-live", "none"], api=api, environ={})
+                self.assertEqual(code, 1, err)
+                self.assertIn("publishable true", err)
+                self.assertEqual(api.ops(), [])
+                code, out, err = run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.notice), "--dry-run"],
+                                     environ={})
+                self.assertEqual(code, 0, err)
+                self.assertIn("not publishable", out)
+
+    def test_source_counts_published_from_upstream_dates(self):
+        # Plan 5c Task FP-2: the upstream date of each danger source goes in source-counts.json, after the manifest;
+        # the next run reads it when a date lookup fails.
+        (self.dir / "upstream.json").write_text(json.dumps(
+            {"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20", "otra": "no_date"}}))
+        api = FakeApi(release=False)
+        self.assertEqual(self.go(api)[0], 0)
+        ops = api.ops()
+        self.assertEqual(ops[-2:], [("upload", "list-licences.json"), ("upload", "source-counts.json")])
+        self.assertEqual(json.loads(api.store["source-counts.json"]), {"version": 1, "sources": {
+            "cert-polska": {"upstream_changed_at": "2026-12-20"}, "otra": {"upstream_changed_at": "no_date"}}})
+        # Unchanged: kept.
+        code, out, _ = self.go(api)
+        self.assertIn("keep source-counts.json (unchanged)", out)
+        for bad in ({"version": 1, "upstream_changed_at": {"x": "2026-13-01"}},
+                    {"version": 2, "upstream_changed_at": {}}, {"upstream_changed_at": {}},
+                    {"version": 1, "upstream_changed_at": {"X Y": "no_date"}}):
+            (self.dir / "upstream.json").write_text(json.dumps(bad))
+            api = FakeApi(release=False)
+            code, _, err = self.go(api)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("upstream.json", err)
+            self.assertEqual(api.ops(), [])
 
     def test_bad_repo_rejected(self):
         code, _, err = run(["--repo", "nope", "--dir", str(self.dir)], api=FakeApi(), environ={})

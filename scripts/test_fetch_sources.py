@@ -549,5 +549,167 @@ class Cli(Base):
                 out.rmdir()
 
 
+def danger(**edits):
+    """A danger source as Plan 5c Task FP-2 wants it, with `edits` applied (None removes a field)."""
+    entry = {"id": "p", "kind": "phishing", "format": "domains", "url": "https://lists.example/p.txt",
+             "archive": None, "auth": None, "max_bytes": 1024, "name": "P", "license": "MIT",
+             "legal": "docs/legal/fuentes-de-datos.md#p", "confidence": "confirmed", "copies": [],
+             "c02b_basis": {"via": "channel", "date": "2026-12-20", "ref": "decisions-7 §66.2; FP-0",
+                            "definition_sha256": "0" * 64, "measured": "fp0-medicion.md"}}
+    for k, v in edits.items():
+        if v is None:
+            entry.pop(k, None)
+        else:
+            entry[k] = v
+    return entry
+
+
+class FalsePositiveFields(unittest.TestCase):
+    """validate_source (Plan 5c Task FP-2), the same checks as `korin lists build` (shared fixtures above)."""
+
+    def test_valid_danger_source(self):
+        self.assertEqual(fs.validate_source(danger()), [])
+        self.assertEqual(fs.validate_source(danger(confidence="community", copies=["q"])), [])
+
+    def test_danger_source_without_confidence_is_refused(self):
+        self.assertTrue(fs.validate_source(danger(confidence=None)))
+        self.assertTrue(fs.validate_source(danger(confidence="seguro")))
+
+    def test_danger_source_without_c02b_basis_is_refused(self):
+        self.assertTrue(fs.validate_source(danger(c02b_basis=None)))
+        self.assertTrue(fs.validate_source(danger(copies=None)))
+        base = danger()["c02b_basis"]
+        for field, value in (("date", "2026-02-30"), ("definition_sha256", "ABC"), ("ref", ""),
+                             ("measured", None), ("count", 3)):
+            basis = dict(base, **{field: value})
+            self.assertTrue(fs.validate_source(danger(c02b_basis=basis)), field)
+
+    def test_one_by_one_basis_is_refused(self):
+        basis = dict(danger()["c02b_basis"], via="one-by-one")
+        self.assertIn("one-by-one", fs.validate_source(danger(c02b_basis=basis))[0])
+
+    def test_heuristic_source_never_in_a_dns_kind(self):
+        self.assertIn("heuristic", fs.validate_source(danger(confidence="heuristic"))[0])
+        ads = {k: v for k, v in danger(kind="ads").items()}
+        self.assertIn("danger kinds", fs.validate_source(ads)[0])
+
+    def test_max_entry_age_needs_a_dated_format(self):
+        self.assertTrue(fs.validate_source(danger(max_entry_age_days=540)))
+
+    def test_copies_of_itself_or_repeated(self):
+        self.assertTrue(fs.validate_source(danger(copies=["p"])))
+        self.assertTrue(fs.validate_source(danger(copies=["q", "q"])))
+        self.assertTrue(fs.validate_source(danger(copies="q")))
+
+    def test_definition_sha256_ignores_the_basis_only(self):
+        a = danger()
+        b = danger(c02b_basis=dict(a["c02b_basis"], measured="otra"))
+        self.assertEqual(fs.definition_sha256(a), fs.definition_sha256(b))
+        self.assertNotEqual(fs.definition_sha256(a), fs.definition_sha256(danger(url="https://lists.example/q")))
+
+
+class UpstreamDates(unittest.TestCase):
+    """upstream_changed_at and holds (Plan 5c Task FP-2; decisions-7 §64.6, §65.4)."""
+
+    TODAY = __import__("datetime").date(2026, 12, 20)
+
+    @staticmethod
+    def answering(table):
+        calls = []
+
+        def fetch(url, head):
+            calls.append((url, head))
+            answer = table.get(url)
+            if answer is None or isinstance(answer, Exception):
+                raise answer or OSError("no answer")
+            return answer
+        fetch.calls = calls
+        return fetch
+
+    def test_commits_api_for_github_and_codeberg(self):
+        raw = "https://raw.githubusercontent.com/Owner/Repo/master/Lists/Ads"
+        self.assertEqual(fs._commits_api(raw),
+                         "https://api.github.com/repos/Owner/Repo/commits?sha=master&path=Lists/Ads&per_page=1")
+        self.assertEqual(fs._commits_api("https://github.com/o/r/archive/refs/heads/main.zip"),
+                         "https://api.github.com/repos/o/r/commits?sha=main&per_page=1")
+        self.assertEqual(fs._commits_api("https://codeberg.org/o/r/raw/branch/main/list.txt"),
+                         "https://codeberg.org/api/v1/repos/o/r/commits?sha=main&path=list.txt&limit=1")
+        self.assertIsNone(fs._commits_api("https://hole.cert.pl/domains/v2/domains.txt"))
+
+    def test_dates_from_the_commits_api_and_last_modified(self):
+        import datetime
+        gh = danger(url="https://raw.githubusercontent.com/o/r/main/list.txt")
+        body = json.dumps([{"commit": {"committer": {"date": "2026-12-01T23:30:00-02:00"}}}]).encode()
+        fetch = self.answering({fs._commits_api(gh["url"]): ({}, body)})
+        self.assertEqual(fs.upstream_changed_at(gh, fetch, {}), datetime.date(2026, 12, 2))
+        plain = danger()
+        fetch = self.answering({plain["url"]: ({"Last-Modified": "Sun, 20 Dec 2026 14:50:07 GMT"}, b"")})
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}), datetime.date(2026, 12, 20))
+        self.assertEqual(fetch.calls, [(plain["url"], True)])
+
+    def test_stale_source_is_held(self):
+        import datetime
+        fetched = {"p": datetime.date(2026, 6, 22), "q": datetime.date(2026, 6, 23), "a": datetime.date(2020, 1, 1)}
+        sources = [danger(), danger(id="q"), dict(danger(), id="a", kind="ads")]
+        # 181 days before 2026-12-20 is held, 180 is not; an ads source is never held for its age.
+        self.assertEqual(fs.holds(sources, fetched, self.TODAY), {"p": "stale"})
+
+    def test_failed_date_lookup_uses_previous_release_date(self):
+        import datetime
+        plain = danger()
+        fetch = self.answering({plain["url"]: OSError("timeout")})
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {"p": datetime.date(2026, 12, 1)}),
+                         datetime.date(2026, 12, 1))
+        gh = danger(url="https://raw.githubusercontent.com/o/r/main/list.txt")
+        fetch = self.answering({fs._commits_api(gh["url"]): ({}, b"<html>rate limited</html>")})
+        self.assertEqual(fs.upstream_changed_at(gh, fetch, {"p": datetime.date(2026, 11, 2)}),
+                         datetime.date(2026, 11, 2))
+        with tempfile.TemporaryDirectory() as d:
+            counts = Path(d) / "source-counts.json"
+            counts.write_text(json.dumps({"version": 1, "sources": {"p": {"upstream_changed_at": "2026-12-01"},
+                                                                     "q": {"upstream_changed_at": "no_date"}}}))
+            self.assertEqual(fs.read_previous_counts(counts), {"p": datetime.date(2026, 12, 1)})
+            self.assertEqual(fs.read_previous_counts(Path(d) / "absent.json"), {})
+
+    def test_failed_date_lookup_without_previous_date_fails_the_build(self):
+        plain = danger()
+        fetch = self.answering({plain["url"]: OSError("timeout")})
+        self.assertIsNone(fs.upstream_changed_at(plain, fetch, {}))
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "sources.json"
+            src.write_text(json.dumps({"version": 1, "sources": [plain]}))
+            with self.assertRaises(fs.FetchError) as cm:
+                fs.write_upstream(src, Path(d) / "upstream.json", None, fetch, self.TODAY)
+            self.assertIn("nothing is built", str(cm.exception))
+
+    def test_source_without_any_date_is_held(self):
+        plain = danger()
+        fetch = self.answering({plain["url"]: ({"Content-Type": "text/plain"}, b"")})
+        self.assertEqual(fs.upstream_changed_at(plain, fetch, {}), "no_date")
+        self.assertEqual(fs.holds([plain], {"p": "no_date"}, self.TODAY), {"p": "no_date"})
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "sources.json"
+            src.write_text(json.dumps({"version": 1, "sources": [plain]}))
+            out = Path(d) / "upstream.json"
+            with self.assertRaises(fs.FetchError) as cm:
+                fs.write_upstream(src, out, None, fetch, self.TODAY)
+            self.assertIn("held: p no_date", str(cm.exception))
+            self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"}})
+
+    def test_write_upstream_dates_danger_sources_only(self):
+        plain = danger()
+        ads = dict(danger(), id="a", kind="ads", url="https://lists.example/a.txt")
+        for k in ("confidence", "copies", "c02b_basis"):
+            ads.pop(k)
+        fetch = self.answering({plain["url"]: ({"Last-Modified": "Fri, 18 Dec 2026 10:00:00 GMT"}, b"")})
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "sources.json"
+            src.write_text(json.dumps({"version": 1, "sources": [ads, plain]}))
+            out = Path(d) / "upstream.json"
+            fs.write_upstream(src, out, None, fetch, self.TODAY)
+            self.assertEqual(json.loads(out.read_text())["upstream_changed_at"], {"p": "2026-12-18"})
+        self.assertEqual(fetch.calls, [(plain["url"], True)])
+
+
 if __name__ == "__main__":
     unittest.main()

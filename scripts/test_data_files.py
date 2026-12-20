@@ -14,7 +14,8 @@ import strict_json as _strict_json  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL = ROOT / "docs" / "legal" / "fuentes-de-datos.md"
 FIELDS = {"id", "kind", "format", "url", "archive", "auth", "max_bytes", "name", "license", "legal"}
-OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url"}
+OPTIONAL = {"members", "exclude", "column", "max_skipped_ratio", "min_entries", "attribution_url",
+            "confidence", "copies", "c02b_basis", "max_entry_age_days"}
 GITHUB_HOSTS = {"github.com", "raw.githubusercontent.com"}
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 MAX_SKIPPED_CAP = 0.95  # korin-cli build.rs SOURCE_MAX_SKIPPED_RATIO_CAP
@@ -415,6 +416,39 @@ class SourcesJson(unittest.TestCase):
         # Never redistributed, so never attributed as distributed data.
         self.assertNotIn("NorwegianList", notice)
         self.assertNotIn("DandelionSprout", notice)
+
+    def test_danger_source_changed_without_new_measurement(self):
+        # decisions-7 §66.3.4: c02b_basis.definition_sha256 is the SHA-256 of the source's definition (its entry
+        # without c02b_basis, canonical JSON); a definition changed without a new measurement fails here.
+        import copy
+        import fetch_sources
+
+        def stale(sources):
+            return [s["id"] for s in sources if s.get("kind") in fetch_sources.DANGER_KINDS
+                    and s.get("c02b_basis", {}).get("definition_sha256") != fetch_sources.definition_sha256(s)]
+
+        sources = self.doc["sources"]
+        self.assertTrue([s for s in sources if s["kind"] in fetch_sources.DANGER_KINDS])
+        self.assertEqual(stale(sources), [])
+        changed = copy.deepcopy(sources)
+        cert = next(s for s in changed if s["id"] == "cert-polska")
+        cert["url"] = "https://hole.cert.pl/domains/v2/domains_hosts.txt"
+        self.assertEqual(stale(changed), ["cert-polska"])
+        # The basis itself is not part of the definition: a new measurement changes only c02b_basis.
+        remeasured = copy.deepcopy(sources)
+        next(s for s in remeasured if s["id"] == "cert-polska")["c02b_basis"]["measured"] = "otra medición"
+        self.assertEqual(stale(remeasured), [])
+
+    def test_danger_sources_pass_validate_source(self):
+        # Plan 5c Task FP-2: every source of data/sources.json passes the false-positive control's field checks.
+        import fetch_sources
+        for s in self.doc["sources"]:
+            self.assertEqual(fetch_sources.validate_source(s), [], s["id"])
+        cert = next(s for s in self.doc["sources"] if s["id"] == "cert-polska")
+        self.assertEqual(cert["confidence"], "confirmed")
+        self.assertEqual(cert["c02b_basis"]["via"], "channel")
+        self.assertEqual(cert["c02b_basis"]["ref"], "decisions-7 §66.2; FP-0")
+        self.assertEqual(cert["c02b_basis"]["measured"], "fp0-medicion.md §2–§4 (totales)")
 
     def test_monitoring_source_is_not_in_a_danger_kind(self):
         for s in self.doc["sources"]:

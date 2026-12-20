@@ -1134,12 +1134,19 @@ línea, `#` comentarios) se aplica después de todas las fuentes.
    "attribution_url":"https://cert.pl/en/warning-list/","archive":null,"auth":null,
    "max_bytes":16777216,"name":"CERT Polska Warning List (NASK-PIB)",
    "license":"LicenseRef-CERT-Polska-Warning-List",
-   "legal":"docs/legal/fuentes-de-datos.md#cert-polska"}]}
+   "legal":"docs/legal/fuentes-de-datos.md#cert-polska",
+   "confidence":"confirmed","copies":[],
+   "c02b_basis":{"via":"channel","date":"2026-12-20","ref":"decisions-7 §66.2; FP-0",
+                 "definition_sha256":"<64 hex>","measured":"fp0-medicion.md §2–§4 (totales)"}}]}
 ```
 
 Campos desconocidos o ausentes: error. Todos son obligatorios salvo `members`, que es opcional y solo
 válido con `archive: "zip"`, `exclude`, opcional, y `column`, obligatorio con `format: "hashes-csv"` y
 prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_url` son opcionales.
+`confidence`, `copies` y `c02b_basis` son obligatorios en una fuente de `phishing` o `malware` y prohibidos en
+cualquier otra (Plan 5c, Tarea FP-2); `max_entry_age_days` hoy es siempre un error. `korin lists build` y
+`scripts/fetch_sources.py` (`validate_source`) los comprueban igual (ficheros compartidos de
+`fixtures/json/sources/`).
 
 | Campo       | Valores                                                                                  |
 |-------------|------------------------------------------------------------------------------------------|
@@ -1160,6 +1167,10 @@ prohibido con cualquier otro. `max_skipped_ratio`, `min_entries` y `attribution_
 | `name`      | nombre mostrado en el manifiesto, tal como lo fija el dictamen legal                     |
 | `license`   | identificador SPDX (o `LicenseRef-...`)                                                  |
 | `legal`     | `docs/legal/fuentes-de-datos.md#<ancla>`; la ancla debe existir como encabezado          |
+| `confidence` | solo en `phishing` y `malware`, y obligatorio en ellos: `"confirmed"` (un CERT o un grupo que verifica cada entrada: sus entradas entran solas) o `"community"` (sus entradas necesitan una segunda fuente independiente: regla 6 del control de falsos positivos). `"heuristic"` nunca entra en una lista DNS: es error 1 |
+| `copies`    | solo en `phishing` y `malware`, y obligatorio en ellos: lista (puede ser vacía) de `id` distintos de **otras** fuentes del fichero que esta copia o que la copian. A efectos de corroboración la relación es simétrica: si A nombra a B, ni A corrobora a B ni B a A. Un `id` que no existe es error 1 |
+| `c02b_basis` | solo en `phishing` y `malware`, y obligatorio en ellos: la base C0.2.b de la fuente, un objeto con exactamente `via` (`"source-filter"` o `"channel"`; `"one-by-one"` es error 1: enmienda 70, no hay conjunto revisado en la V1), `date` (`AAAA-MM-DD`), `ref` (la ficha o el dictamen), `definition_sha256` (64 hex en minúsculas) y `measured` (el informe de la medición). `definition_sha256` es el SHA-256 de la **definición** de la fuente: su entrada sin `c02b_basis`, en JSON canónico (claves ordenadas, sin espacios, UTF-8; `fetch_sources.definition_sha256`). Si la definición cambia (`url`, `format`, `kind`…) sin una medición nueva, `scripts/test_data_files.py` falla (`danger_source_changed_without_new_measurement`, director §66.3.4); `korin lists build` solo comprueba su forma |
+| `max_entry_age_days` | entero positivo, solo en un formato con fecha por entrada (la entrada más antigua que esos días se quita); hoy ningún formato la tiene (el primero será `suricata-et`, Tarea 12), así que el campo es siempre error 1 |
 
 `hashes` es un `kind` de fuente con `format: "hashes"` o `"hashes-csv"`; hoy hay tres fuentes aprobadas,
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`; el prefijo del zip es
@@ -1177,6 +1188,21 @@ build` falla con 2 (`source <id>: <mensaje> (column "<column>")`), como cualquie
 compilación programada de `lists.yml` sale en rojo y la lista publicada sigue siendo la anterior hasta
 que se corrija `column`.
 
+**Fecha del origen y fuente parada** (Plan 5c, Tarea FP-2; director §64.6, §65.4).
+`scripts/fetch_sources.py --upstream-out <fichero> [--previous-counts <source-counts.json>]` escribe, para cada
+fuente de `phishing` o `malware`, el día en que cambió su origen por última vez:
+`{"version":1,"upstream_changed_at":{"<id>":"AAAA-MM-DD" | "no_date"}}`. La fecha sale de la API de *commits* de
+GitHub o Codeberg para la ruta del fichero (`raw.githubusercontent.com`, `github.com/…/archive/refs/heads/…`,
+`codeberg.org/…/raw/branch/…`; la clave de GitHub solo va a `api.github.com` y nunca se imprime) y, en otro host,
+de la cabecera `Last-Modified`. Si la consulta falla, vale la fecha que anotó la publicación anterior
+(`source-counts.json`); sin ella, la descarga sale con 1 y no se compila nada. Solo una fuente cuyo host no tiene
+API y cuya respuesta no trae `Last-Modified` es `"no_date"`. Se **retiene** (`holds()`) una fuente sin cambios en
+origen durante más de 180 días (`STALE_SOURCE_DAYS`) y una `"no_date"`; hasta que la Tarea FP-3 pase las
+retenciones a `korin lists build --hold`, una fuente retenida hace salir la descarga con 1 (no se compila nada).
+`lists.yml` copia el fichero a `<out>/upstream.json` y `scripts/publish_lists.py` lo publica como
+`source-counts.json` (`{"version":1,"sources":{"<id>":{"upstream_changed_at":…}}}`), que la ejecución siguiente
+descarga y pasa como `--previous-counts`.
+
 `scripts/fetch_sources.py` descarga todas las fuentes en modo **todo o nada** (fallo seguro, por
 diseño): si una sola fuente no responde o devuelve algo inválido, no se deja ninguna descarga, la
 ejecución de `lists.yml` falla y ese día no se actualiza **ninguna** lista; los clientes conservan
@@ -1191,6 +1217,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   [--caution-exclude <file>] \
   --never-block <file> --restricted <file> --false-positives <file> --exact-user-content <file> \
   --brands <marcas.json> --tenancy <file> \
+  (--popularity <file> --popularity-format crux-csv --popularity-top <n> --popularity-expected <n> \
+   --popularity-month <YYYY-MM> --popularity-max-age-days <n> --popularity-canaries <file> \
+   | --popularity-pending) \
   --out <dir> --generated-at <YYYY-MM-DDTHH:MM:SSZ> \
   [--previous <manifest.json> --previous-sources <build.out> [--previous-dir <dir>]] \
   [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
@@ -1307,17 +1336,52 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     oficiales a los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
     está bajo un sufijo restringido (una regla `cc2:<etiqueta>` toca solo un `R(E)` con una etiqueta propia por
     encima de `<etiqueta>.<cc>`; si la PSL no lista `<etiqueta>.<cc>`, `R(E)` es ese mismo nombre, que es un
-    dominio de alguien como cualquier otro, y la entrada se queda: `x.edu.zz` con una PSL sin `edu.zz`); (7) `E` es o está bajo un nombre de `--false-positives`. Las reglas 5 y 6
-    son de la Tarea FP-2.
+    dominio de alguien como cualquier otro, y la entrada se queda: `x.edu.zz` con una PSL sin `edu.zz`); (5) un
+    nombre de la cadena es popular (abajo); (6) la fuente es `community` y ninguna otra fuente de peligro
+    independiente y no retenida lista la entrada (abajo); (7) `E` es o está bajo un nombre de `--false-positives`.
+  - **Popularidad (regla 5; Tarea FP-2; director §64.6, §65.2, §66.2, §69.2, §69.5).** Solo en los tipos de
+    peligro, **nunca** en `ads`, `trackers` ni `shorteners` (les quitaría un 36 %). Entrada: o los siete
+    `--popularity*` o `--popularity-pending`; ninguno, los dos o uno de los siete solo es error 1 (la regla 5 no
+    se salta por omisión). `--popularity-format crux-csv`: la cabecera `origin,rank` y una fila
+    `<origen>,<tramo>` por línea (el volcado mensual de CrUX); del origen se toma el *host* (sin esquema ni
+    puerto, en minúsculas, en punycode, sin punto final); una fila sin esquema `http`/`https`, sin coma o con un
+    tramo que no es un entero positivo invalida el fichero; un *host* que no es un dominio (una dirección) se
+    salta y se cuenta. Son populares las filas con tramo `<= --popularity-top` (1 000 000): su *host* **y su
+    `R(host)`** (PSL, `hosting` y `--tenancy`), con el mejor tramo de cada nombre. Así `https://www.ejemplo.org`
+    protege `ejemplo.org` y `https://algo.pages.dev` protege solo `algo.pages.dev`, nunca `pages.dev` ni otro de
+    sus inquilinos; una página bajo una plataforma es su propio `R(E)` y se queda por construcción. El tramo es
+    el `rank` del informe de la Tarea FP-3. **Falla cerrada** con 2 (`popularity_unusable <motivo>`): fichero
+    ausente (`missing`), `--popularity-month` ilegible (`month`), posterior al mes en curso de
+    `--generated-at` (`future`: un fichero con nombre de futuro pasaría la frescura para siempre) o con más de
+    `--popularity-max-age-days` (60) días desde el **último día del mes del dato** (`old`: 2026-11 vale el
+    2027-01-29 y no el 2027-01-31), fichero que no es `crux-csv` (`format`), menos del 90 % de
+    `--popularity-expected` filas populares (`short`) o menos del 90 % de los canarios entre los nombres
+    populares (`canaries`). `--popularity-canaries`: un nombre por línea, `#` comenta (al menos uno; una línea
+    que no es un dominio es error 1); el del repositorio es `scripts/testdata/popularidad-canarios.txt`, con su
+    porqué. El mes sale del nombre del fichero descargado (`AAAAMM.csv.gz`), nunca de la fecha de descarga. El
+    fichero de popularidad nunca está en el repositorio, en un artefacto ni en una publicación.
+    `--popularity-pending` (decisión (a) de las notas del plan): la compilación corre sin la regla 5, lo dice y
+    acaba `publishable false`; `publish_lists.py` nunca la publica.
+  - **Naturaleza de la fuente (regla 6; Tarea FP-2).** Una entrada de una fuente `confirmed` entra sola. Una de
+    una fuente `community` entra solo si otra fuente de `phishing` o `malware`, que no está en su relación
+    `copies` (en ningún sentido) y que no está retenida (la Tarea FP-3 llena las retenidas con `--hold`; una
+    fuente retenida no corrobora nada, director §65.4), lista el mismo nombre o una entrada de sufijo que lo
+    cubre. Las entradas de la otra fuente cuentan tal como se leyeron (tras su `exclude`, antes de sus reglas).
+    Sola, sale (no hay «solo Precaución» ni «bloqueo como hoy»: enmienda 70).
   - **Grupo (c):** sale la entrada que es un sufijo público o el apex de una plataforma de `hosting` (`c1`), y
     la que es un dominio oficial de `--brands` o una entrada de sufijo padre de uno (`c3`; la semántica de
     never-block: **sin** sus subdominios y sin copiarlos a `never-block.txt`; decisión (c) del plan, ampliada a
     `shorteners` por el §100.8). Never-block sigue actuando después, en la unión, como antes.
   - **Salida:** tras las líneas `source`, una línea por fuente y regla que quitó algo,
-    `fp <id> rule=<1|1b|2|3|4|7|c1|c3> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
+    `fp <id> rule=<1|1b|2|3|4|5|6|7|c1|c3> removed=<n>` (entradas de esa fuente antes de deduplicar), en el orden
     fijo de los tipos y de `sources.json`. La línea `source` de cada fuente sigue contando lo leído antes del
-    control (la comparación por fuente de `--previous-sources` no cambia). El informe completo es de la Tarea
-    FP-3.
+    control (la comparación por fuente de `--previous-sources` no cambia). Después, cómo corrió la regla 5:
+    `popularity format=crux-csv month=<AAAA-MM> sha256=<hex del fichero> origins=<n> skipped=<m> top=<n>
+    canaries=<presentes>/<total>` y `popularity-attribution <atribución literal de la §10.2 de
+    fuentes-de-datos.md, condición 6>`, o `popularity pending: rule 5 did not run; this build is never
+    published`. La última línea de toda compilación correcta es `publishable true` o `publishable false` (esta
+    con `--popularity-pending`): `publish_lists.py` solo publica un `build.out` con la línea `publishable true` y
+    ninguna otra línea `publishable` (en `--dry-run` lo dice y sigue). El informe completo es de la Tarea FP-3.
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
   `ads, trackers, phishing, malware, hashes, shorteners, hosting, psl`, con `id` = `kind`. Las fuentes
   de cada lista aparecen en el orden de `sources.json` y la propia al final. Nombre del fichero:
@@ -1402,8 +1466,8 @@ Códigos de salida:
 | Código | Causa |
 |-------:|-------|
 | 0 | Correcto. |
-| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl` o una con otra `url`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa…), descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
-| 2 | Comprobación de seguridad: sin PSL legible con alguna fuente de peligro o del grupo (c) (`fp_psl_missing`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
+| 1 | Uso o E/S: argumentos inválidos (opción sin valor o con un valor que empieza por `--`, `--generated-at` con el formato estricto del manifiesto, `--min-ratio` fuera de `0..=1`, `--own`/`--own-exact` con un tipo que no es `shorteners` ni `hosting` o repetido, `--caution-exclude` repetido, falta uno de los ficheros del control de falsos positivos, ni los siete `--popularity*` ni `--popularity-pending`, o los dos, `--popularity-format` que no es `crux-csv`, `--popularity-top`, `--popularity-expected` o `--popularity-max-age-days` que no es un entero positivo), `--out` existente y no vacío o que no es un directorio, `sources.json` inválido (campo desconocido o ausente, `url` mal formada, `auth` no `null`, `members` sin `archive: "zip"`, `kind`/`format` incompatibles, más de una fuente `psl` o una con otra `url`, `column` ausente con `hashes-csv`, presente con otro formato o inválido, `id` repetido, `exclude` mal formado o con un `id` desconocido, propio o de `hashes`, fuente `exclude` que nadie usa, `confidence`/`copies`/`c02b_basis` ausentes en una fuente de peligro o presentes en otra, `confidence` `heuristic`, una base `one-by-one`, `copies` con un `id` desconocido, `max_entry_age_days`…), un fichero de `--popularity-canaries` ilegible, vacío o con una línea que no es un dominio, descarga ausente o demasiado grande, never-block, `--hashes-allow`, `--caution-exclude` o una lista propia de `--own <kind>=`/`--own-exact` inválidos o ausentes, un fichero del control de falsos positivos inválido o ausente, `--previous` ilegible o inválido, `--previous-dir` sin `--previous`, `--previous` sin `--previous-sources` o al revés, `--previous-sources` ilegible o con una línea `source` mal formada, un ratio fuera de `0..=1` o `--source-min-entries` que no es un entero. Un fichero de `--previous-dir` ausente o que no verifica **no** es un error (aviso y clave nueva). |
+| 2 | Comprobación de seguridad: sin PSL legible con alguna fuente de peligro o del grupo (c) (`fp_psl_missing`); una lista de popularidad que no se puede usar (`popularity_unusable missing|month|future|old|format|short|canaries`); una fuente descargada sin ninguna entrada válida, también una fuente excluida (el mensaje nombra su `id`); una fuente `hashes-csv` cuyo CSV no se puede leer (sin cabecera, sin la columna o con ella repetida, cabecera demasiado grande: `source <id>: <mensaje> (column "<column>")`); una fuente `psl` que no da un KPS1; ninguna lista con entradas configuradas (manifiesto vacío); una lista con entradas configuradas queda vacía; `--generated-at` no es estrictamente posterior al `generated_at` de `--previous`; una lista de `--previous` ya no tiene entradas configuradas; el tamaño de una lista es menor que `--min-ratio` × su `size` en `--previous`; o se rompe un «Límite por fuente» (`--previous-sources`, también sin la línea `manifest-sha256` del manifiesto de `--previous`, sin líneas `source` o sin la de una fuente del manifiesto anterior, `--source-min-entries`, `--max-excluded-ratio`, sufijo de una etiqueta en una fuente excluida, `--max-skipped-ratio`). |
 
 ## Publicación
 
@@ -1422,9 +1486,13 @@ en minúsculas; sin rutas; qué extensión va con cada tipo lo comprueba `korin 
 repositorio) y no estar vacío. `build.out` (la salida de `korin lists build` con una primera línea
 `manifest-sha256 <hex>` del `manifest.json` de `--dir`, escrita por `scripts/plan_publish.py stamp`) es
 obligatorio y debe tener esa línea correcta y al menos una línea `source <id> entries=<n> skipped=<m>`
-bien formada. Solo se publican esos ficheros más `manifest.json`, `manifest.sig`, `build.out`, las fuentes
-adjuntas y `list-licences.json` (abajo); los bytes subidos son los ya validados. Un `entries-<kind>.txt` suelto
-en `--dir` nunca se sube.
+bien formada, y la línea `publishable true` sin ninguna otra línea `publishable` (Plan 5c, Tarea FP-2: una
+compilación con `--popularity-pending` acaba `publishable false` y nunca se publica; sin token ni escritura, el
+`--dry-run` lo dice y sigue). Solo se publican esos ficheros más `manifest.json`, `manifest.sig`, `build.out`, las
+fuentes adjuntas, `list-licences.json` (abajo) y, si `--dir` trae `upstream.json` (la salida de
+`fetch_sources.py --upstream-out`), `source-counts.json` justo después de `list-licences.json` (se conserva si no
+cambia; un `upstream.json` mal formado es error 1 sin tocar nada); los bytes subidos son los ya validados. Un
+`entries-<kind>.txt` suelto en `--dir` nunca se sube.
 
 **Licencia de cada lista** (Plan 5c, tarea 13; dictamen `2026-12-11-ampliacion-de-fuentes`, §5; `fuentes-de-datos.md`
 §10.8). `output_licence` la calcula con las licencias de las fuentes de la lista en el manifiesto: solo permisivas

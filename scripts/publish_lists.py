@@ -70,6 +70,15 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 # list file goes (step 4). Also the only source names step 4 may delete.
 SOURCE_RE = re.compile(r"^source-([a-z]{1,16})-([0-9a-f]{16})\.tar\.gz$")
 LIST_LICENCES = "list-licences.json"
+# Plan 5c Task FP-2: the upstream date of each danger source (fetch_sources.py --upstream-out, copied into --dir as
+# upstream.json) is published as source-counts.json; the next run reads it when a date lookup fails (decision (d)).
+UPSTREAM = "upstream.json"
+SOURCE_COUNTS = "source-counts.json"
+# The last line of `korin lists build`'s report: only a build that ran every rule of the false-positive control says
+# `publishable true` (a --popularity-pending build says `publishable false`; decision (a) of the plan's notes).
+PUBLISHABLE_LINE = "publishable true"
+NOT_PUBLISHABLE = ("build.out does not say `publishable true` (a build without rule 5, --popularity-pending, or an "
+                   "older report): nothing is published")
 KORIN_VERSION_RE = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,99}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 
@@ -682,6 +691,43 @@ def load_local(directory):
     return manifest, sig, files, build_out
 
 
+def is_publishable(build_out):
+    """The build's report (build.out bytes) has the line `publishable true` and no other `publishable` line."""
+    if build_out is None:
+        return False
+    try:
+        lines = build_out.decode("utf-8").split("\n")
+    except UnicodeDecodeError:
+        return False
+    marks = [l for l in lines if l.startswith("publishable")]
+    return marks == [PUBLISHABLE_LINE]
+
+
+def load_source_counts(directory):
+    """source-counts.json for --dir/upstream.json, or None without it: {"version": 1, "sources": {id:
+    {"upstream_changed_at": "YYYY-MM-DD" | "no_date"}}}. A malformed upstream.json publishes nothing."""
+    path = Path(directory) / UPSTREAM
+    if not path.exists():
+        return None
+    try:
+        doc = strict_json.loads(path.read_bytes())
+        dates = doc["upstream_changed_at"]
+        if set(doc) != {"version", "upstream_changed_at"} or doc["version"] != 1 or not isinstance(dates, dict):
+            raise ValueError
+        rows = {}
+        for sid, day in dates.items():
+            if not (isinstance(sid, str) and re.match(r"^[a-z0-9-]{1,32}$", sid)):
+                raise ValueError
+            if day != "no_date":
+                datetime.date.fromisoformat(day)
+                if not re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+                    raise ValueError
+            rows[sid] = {"upstream_changed_at": day}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise PublishError("%s is unreadable or malformed; nothing published" % UPSTREAM)
+    return (json.dumps({"version": 1, "sources": rows}, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
 def load_sources_assets(directory, rows):
     """The source assets of --dir ({name: bytes}): exactly one for each copyleft list (rows: list_rows), readable,
     with that kind's entries text, and none for any other list. PublishError otherwise (nothing published)."""
@@ -792,6 +838,11 @@ def check_live(api, assets, expected, own_manifest):
 def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print, previous=None,
             expect_live=None):
     manifest, sig, files, build_out = load_local(directory)
+    if not is_publishable(build_out):
+        if not dry_run:
+            raise PublishError(NOT_PUBLISHABLE)
+        out("not publishable: %s; a real run stops here" % NOT_PUBLISHABLE)
+    source_counts = load_source_counts(directory)
     notice = load_notice(notice_path)
     doc = read_manifest(manifest)
     body = release_notes(repo, doc)
@@ -900,6 +951,13 @@ def publish(api, directory, dry_run, repo, notice_path=DEFAULT_NOTICE, out=print
     else:
         delete(LIST_LICENCES)
         upload(LIST_LICENCES, licences_json)
+    if source_counts is not None:
+        old_counts = by_name.get(SOURCE_COUNTS, [])
+        if len(old_counts) == 1 and intact(old_counts[0], source_counts):
+            out("keep %s (unchanged)" % SOURCE_COUNTS)
+        else:
+            delete(SOURCE_COUNTS)
+            upload(SOURCE_COUNTS, source_counts)
     if notes_stale:
         out("%supdate release notes" % verb)
         if not dry_run:

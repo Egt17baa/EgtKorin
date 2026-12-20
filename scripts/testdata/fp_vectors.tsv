@@ -4,9 +4,10 @@
 # fp_vectors_tsv_agrees) and the independent Python exit check (Task FP-4) must agree on every line.
 # Context lines: @<set><TAB><value>. Sets: psl (a rule of a PSL of ICANN rules only), hosting, tenancy,
 # never-block, brand (an official domain of marcas.json), exact (an exact user-content host),
-# restricted (tld:<label> or cc2:<label>), false-positive (a name of rule 7).
+# restricted (tld:<label> or cc2:<label>), false-positive (a name of rule 7), popular (a host of the popularity
+# list, plan 5c Task FP-2: the host and its registrable domain are popular).
 # Vector lines: <entry><TAB><kind><TAB><expected rule>. `||name^` is a suffix entry, any other a name entry.
-# Expected: 1, 1b, 2, 3, 4, 7 (danger kinds), c1, c3 (group (c)), or - (kept). Other kinds are never touched.
+# Expected: 1, 1b, 2, 3, 4, 5, 7 (danger kinds; rule 6 depends on the other sources, never on the name), c1, c3 (group (c)), or - (kept). Other kinds are never touched.
 # A cc2 rule needs the PSL to list <label>.<cc>: without it R is edu.zz itself and nothing is above it (kept).
 # Invented names (.test, .example, .zz) except the public-platform names the plan itself cites.
 @psl	com
@@ -38,6 +39,9 @@
 @restricted	cc2:edu
 @restricted	cc2:ac
 @false-positive	retirado.test
+@popular	popular.test
+@popular	www.famosa.test
+@popular	pages.dev
 com	phishing	1
 ||gob.es^	phishing	1
 github.io	phishing	1
@@ -96,3 +100,13 @@ com	hosting	-
 pages.dev	hosting	-
 www.empresa.test	hosting	-
 com	psl	-
+popular.test	phishing	5
+login.popular.test	malware	5
+||popular.test^	phishing	5
+famosa.test	phishing	5
+x.famosa.test	malware	5
+www.famosa.test	phishing	5
+famosa-login.test	phishing	-
+popular.test	ads	-
+popular.test	trackers	-
+login.popular.test	shorteners	-

@@ -776,6 +776,14 @@ const FP_FILES: [(&str, &str, &str); 4] = [
 /// The PSL of a fixture's automatic `psl` source (ten rules).
 const FP_PSL_DAT: &str = "// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\nio\nuk\nco.uk\nes\ncom.es\ngob.es\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n";
 
+/// A valid `c02b_basis` of a fixture's danger source.
+fn basis() -> serde_json::Value {
+    serde_json::json!({
+        "via": "channel", "date": "2026-12-20", "ref": "decisions-7 §66.2; FP-0",
+        "definition_sha256": "0".repeat(64), "measured": "fp0-medicion.md"
+    })
+}
+
 /// The kinds the false-positive control reads (danger and group (c)).
 const FP_KINDS: [&str; 5] = ["phishing", "malware", "ads", "trackers", "shorteners"];
 
@@ -825,13 +833,20 @@ impl BuildFixture {
         } else {
             format!("https://lists.example/{id}.txt")
         };
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "id": id, "kind": kind, "format": format,
             "url": url,
             "archive": null, "auth": null, "max_bytes": 1_048_576,
             "name": format!("Source {id}"), "license": "MIT",
             "legal": format!("docs/legal/fuentes-de-datos.md#{id}")
-        })
+        });
+        // A danger source states its nature and its C0.2.b basis (plan 5c Task FP-2).
+        if kind == "phishing" || kind == "malware" {
+            v["confidence"] = "confirmed".into();
+            v["copies"] = serde_json::json!([]);
+            v["c02b_basis"] = basis();
+        }
+        v
     }
 
     /// Adds a source and writes its (already fetched) download.
@@ -883,6 +898,11 @@ impl BuildFixture {
             .arg(out)
             .args(self.fp_args())
             .args(extra)
+            // Rule 5 has no input unless the test gives one (plan 5c Task FP-2).
+            .args(
+                (!extra.iter().any(|a| a.starts_with("--popularity")))
+                    .then_some("--popularity-pending"),
+            )
             .output()
             .unwrap()
     }
@@ -953,7 +973,11 @@ fn build_unions_sources_and_own_lists() {
     // Only kinds with inputs: `ads`, and the `psl` the fixture adds for the false-positive control.
     let kinds: Vec<&str> = out
         .lines()
-        .filter(|l| !l.starts_with("source ") && !l.starts_with("psl "))
+        .filter(|l| {
+            !["source ", "psl ", "popularity", "publishable "]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
         .collect();
     assert_eq!(kinds.len(), 1, "only kinds with inputs: {out}");
 
@@ -1296,7 +1320,7 @@ fn unknown_field_in_sources_fails_with_1() {
         .arg("--out")
         .arg(f.out())
         .args(f.fp_args())
-        .args(["--generated-at", GEN_AT])
+        .args(["--generated-at", GEN_AT, "--popularity-pending"])
         .output()
         .unwrap();
     assert_eq!(res.status.code(), Some(1));
@@ -1487,10 +1511,19 @@ fn real_data_files_are_accepted() {
         ])
         .args(["--brands", &format!("{data}/marcas.json")])
         .args(["--tenancy", &format!("{data}/plataformas-multiusuario.txt")])
+        // The real canaries over a fabricated popularity list that has them (plan 5c Task FP-2).
+        .args(popularity_args(
+            &f.dir,
+            &crux(&REAL_CANARIES.map(|c| (c, 1000))),
+            "2026-11",
+            REAL_CANARIES.len(),
+            &format!("{data}/../scripts/testdata/popularidad-canarios.txt"),
+        ))
         .args(["--generated-at", GEN_AT])
         .output()
         .unwrap();
     let out = assert_ok(&res);
+    assert!(out.ends_with("publishable true\n"), "{out}");
     let ids: Vec<String> = f.manifest().lists.into_iter().map(|l| l.id).collect();
     // A kind with no source is not built. Since Plan 5c Task FP-R, `malware` has no source in V1.
     assert!(
@@ -1604,7 +1637,15 @@ fn build_prints_one_line_per_source() {
             "source psl entries=10 skipped=0",
         ]
     );
-    assert_eq!(lines.len(), 7, "{out}");
+    // Then how rule 5 ran (here: pending) and the last line, `publishable` (plan 5c Task FP-2).
+    assert_eq!(lines.len(), 9, "{out}");
+    assert_eq!(
+        lines[7..],
+        [
+            "popularity pending: rule 5 did not run; this build is never published",
+            "publishable false"
+        ]
+    );
 }
 
 #[test]
@@ -2129,7 +2170,8 @@ fn exclude_kind_is_never_published() {
         .exclude("a", &["b"]);
     let out = assert_ok(&f.run(&["--max-excluded-ratio", "1"]));
     // One list line and one source line, and those of the fixture's `psl`: nothing for the kind "exclude" source.
-    assert_eq!(out.lines().count(), 4, "{out}");
+    // Then the popularity line and `publishable` (plan 5c Task FP-2).
+    assert_eq!(out.lines().count(), 6, "{out}");
     assert_eq!(stdout_line(&out, "source"), "source a entries=2 skipped=0");
     let m = f.manifest();
     assert_eq!(m.lists.len(), 2);
@@ -3505,7 +3547,7 @@ fn fp_files_are_required_and_fail_closed() {
             .arg("--out")
             .arg(f.out())
             .args(&args)
-            .args(["--generated-at", GEN_AT])
+            .args(["--generated-at", GEN_AT, "--popularity-pending"])
             .output()
             .unwrap();
         assert_eq!(res.status.code(), Some(1), "{:?}: {res:?}", all[i]);
@@ -3693,4 +3735,562 @@ fn own_list_of_a_danger_kind_is_refused() {
         let res = g.run(&["--own", &format!("{kind}={own}")]);
         assert_eq!(res.status.code(), Some(1), "{kind}: {res:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Rule 5 (popularity) and rule 6 (nature of the source): plan 5c Task FP-2
+// ---------------------------------------------------------------------------
+
+/// `scripts/testdata/popularidad-canarios.txt`, the real canaries.
+const REAL_CANARIES: [&str; 13] = [
+    "github.com",
+    "google.com",
+    "apple.com",
+    "microsoft.com",
+    "wikipedia.org",
+    "f-droid.org",
+    "paypal.com",
+    "amazon.com",
+    "amazon.es",
+    "facebook.com",
+    "ups.com",
+    "allegro.pl",
+    "agenciatributaria.gob.es",
+];
+
+/// A `crux-csv` file: the header, then one https origin per `(host, bucket)`.
+fn crux(rows: &[(&str, u32)]) -> String {
+    let mut s = "origin,rank\n".to_owned();
+    for (host, rank) in rows {
+        s.push_str(&format!("https://{host},{rank}\n"));
+    }
+    s
+}
+
+/// Writes `crux` into `dir` and returns the seven popularity flags (top 1 000 000, 60 days).
+fn popularity_args(
+    dir: &std::path::Path,
+    crux: &str,
+    month: &str,
+    expected: usize,
+    canaries: &str,
+) -> Vec<std::ffi::OsString> {
+    let file = dir.join("popularidad.csv");
+    std::fs::write(&file, crux).unwrap();
+    let mut args: Vec<std::ffi::OsString> = vec!["--popularity".into(), file.into_os_string()];
+    for a in [
+        "--popularity-format",
+        "crux-csv",
+        "--popularity-top",
+        "1000000",
+        "--popularity-expected",
+        &expected.to_string(),
+        "--popularity-month",
+        month,
+        "--popularity-max-age-days",
+        "60",
+        "--popularity-canaries",
+        canaries,
+    ] {
+        args.push(a.into());
+    }
+    args
+}
+
+impl BuildFixture {
+    /// Runs a build with a popularity list of `rows` plus the fixture's canary `canario.test`, on
+    /// the day of `generated_at`.
+    fn run_popular(
+        &self,
+        rows: &[(&str, u32)],
+        month: &str,
+        generated_at: &str,
+    ) -> std::process::Output {
+        let mut all = vec![("canario.test", 1000)];
+        all.extend_from_slice(rows);
+        let canaries = self.dir.join("canarios.txt");
+        std::fs::write(&canaries, "# fixture\ncanario.test\n").unwrap();
+        self.run_popular_with(&crux(&all), month, all.len(), &canaries, generated_at)
+    }
+
+    fn run_popular_with(
+        &self,
+        crux: &str,
+        month: &str,
+        expected: usize,
+        canaries: &std::path::Path,
+        generated_at: &str,
+    ) -> std::process::Output {
+        let _ = std::fs::remove_dir_all(self.out());
+        std::fs::create_dir_all(self.out()).unwrap();
+        let mut args =
+            popularity_args(&self.dir, crux, month, expected, canaries.to_str().unwrap());
+        args.extend(["--generated-at".into(), generated_at.into()]);
+        let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        self.run_into(&self.out(), &args)
+    }
+
+    /// Edits the JSON of source `id`.
+    fn edit(&mut self, id: &str, f: impl FnOnce(&mut serde_json::Value)) -> &mut Self {
+        f(self.sources.iter_mut().find(|s| s["id"] == id).unwrap());
+        self
+    }
+}
+
+fn fp_line(out: &str, id: &str, rule: &str) -> Option<String> {
+    let prefix = format!("fp {id} rule={rule} ");
+    out.lines()
+        .find(|l| l.starts_with(&prefix))
+        .map(str::to_owned)
+}
+
+fn stderr_of(res: &std::process::Output) -> String {
+    String::from_utf8_lossy(&res.stderr).into_owned()
+}
+
+#[test]
+fn name_within_first_million_is_removed() {
+    let mut f = BuildFixture::new("fp2-popular");
+    f.source(
+        "p",
+        "phishing",
+        "domains",
+        "popular.test\nlogin.popular.test\nestafa.test\n",
+    );
+    let out = assert_ok(&f.run_popular(&[("www.popular.test", 1_000_000)], "2026-11", GEN_AT));
+    let set = f.domain_set("phishing");
+    assert!(set.matches("estafa.test"));
+    assert!(!set.matches("popular.test"));
+    assert!(!set.matches("login.popular.test"));
+    assert_eq!(
+        fp_line(&out, "p", "5").as_deref(),
+        Some("fp p rule=5 removed=2")
+    );
+    assert!(out.ends_with("publishable true\n"), "{out}");
+}
+
+#[test]
+fn real_phishing_under_popular_platform_is_kept() {
+    let mut f = BuildFixture::new("fp2-platform");
+    f.source("p", "phishing", "domains", "evil.pages.dev\nestafa.test\n")
+        .source("h", "hosting", "domains", "pages.dev\n");
+    assert_ok(&f.run_popular(&[("pages.dev", 50)], "2026-11", GEN_AT));
+    assert!(f.domain_set("phishing").matches("evil.pages.dev"));
+}
+
+/// Amendment 65 (second opinion §3.2): the host and its registrable domain are popular.
+#[test]
+fn crux_www_origin_protects_registrable_domain() {
+    let mut f = BuildFixture::new("fp2-www");
+    f.source(
+        "p",
+        "phishing",
+        "domains",
+        "control.test\npagos.control.test\nestafa.test\n",
+    );
+    let out = assert_ok(&f.run_popular(&[("www.control.test", 5000)], "2026-11", GEN_AT));
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("control.test"));
+    assert!(!set.matches("pagos.control.test"));
+    assert!(set.matches("estafa.test"));
+    assert_eq!(
+        fp_line(&out, "p", "5").as_deref(),
+        Some("fp p rule=5 removed=2")
+    );
+}
+
+/// Amendment 65: `https://algo.pages.dev` protects `algo.pages.dev` and its subdomains, never
+/// `pages.dev`'s other tenants.
+#[test]
+fn crux_platform_origin_does_not_protect_platform_apex() {
+    let mut f = BuildFixture::new("fp2-tenant");
+    f.source(
+        "p",
+        "phishing",
+        "domains",
+        "evil.pages.dev\nalgo.pages.dev\nx.algo.pages.dev\n",
+    )
+    .source("h", "hosting", "domains", "pages.dev\n");
+    let out = assert_ok(&f.run_popular(&[("algo.pages.dev", 1000)], "2026-11", GEN_AT));
+    let set = f.domain_set("phishing");
+    assert!(set.matches("evil.pages.dev"));
+    assert!(!set.matches("algo.pages.dev"));
+    assert!(!set.matches("x.algo.pages.dev"));
+    assert_eq!(
+        fp_line(&out, "p", "5").as_deref(),
+        Some("fp p rule=5 removed=2")
+    );
+}
+
+#[test]
+fn popularity_rule_never_applies_to_ads_or_trackers() {
+    let mut f = BuildFixture::new("fp2-ads");
+    f.source("a", "ads", "domains", "popular.test\n")
+        .source("t", "trackers", "domains", "popular.test\n")
+        .source("p", "phishing", "domains", "popular.test\nestafa.test\n");
+    let out = assert_ok(&f.run_popular(&[("popular.test", 1000)], "2026-11", GEN_AT));
+    assert!(f.domain_set("ads").matches("popular.test"));
+    assert!(f.domain_set("trackers").matches("popular.test"));
+    assert!(!f.domain_set("phishing").matches("popular.test"));
+    assert_eq!(fp_line(&out, "a", "5"), None);
+    assert_eq!(fp_line(&out, "t", "5"), None);
+}
+
+/// Three ways the popularity list cannot be used: missing, old, short. Exit 2, nothing written.
+#[test]
+fn popularity_missing_old_or_short_fails_closed() {
+    let mut f = BuildFixture::new("fp2-unusable");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let good = crux(&[("canario.test", 1000), ("otra.test", 1000)]);
+    // Missing.
+    let args = popularity_args(&f.dir, &good, "2026-11", 2, canaries.to_str().unwrap());
+    let mut args: Vec<String> = args.into_iter().map(|a| a.into_string().unwrap()).collect();
+    args[1] = f.dir.join("no-existe.csv").to_string_lossy().into_owned();
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let res = f.run(&refs);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable missing"),
+        "{res:?}"
+    );
+    // Old: 62 days after the end of 2026-11.
+    let res = f.run_popular_with(&good, "2026-11", 2, &canaries, "2027-01-31T04:41:00Z");
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable old"),
+        "{res:?}"
+    );
+    // Short: 2 origins of 100 expected.
+    let res = f.run_popular_with(&good, "2026-11", 100, &canaries, GEN_AT);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable short"),
+        "{res:?}"
+    );
+    assert!(!f.out().join("manifest.json").exists());
+    // And a file that is not crux-csv.
+    let res = f.run_popular_with("dominio,puesto\n", "2026-11", 1, &canaries, GEN_AT);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable format"),
+        "{res:?}"
+    );
+    // The good file works.
+    assert_ok(&f.run_popular_with(&good, "2026-11", 2, &canaries, GEN_AT));
+}
+
+/// 60 days counted from the last day of the data month (decisions-7 §65.2): 2026-11 is usable on
+/// 2027-01-29 and not on 2027-01-31.
+#[test]
+fn popularity_age_counts_from_end_of_data_month() {
+    let mut f = BuildFixture::new("fp2-age");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    assert_ok(&f.run_popular(&[], "2026-11", "2027-01-29T23:00:00Z"));
+    let res = f.run_popular(&[], "2026-11", "2027-01-31T00:00:00Z");
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable old"),
+        "{res:?}"
+    );
+}
+
+/// Guard of decisions-7 §69.5: with today 2026-12-20, the data month 2027-01 (`202701.csv.gz`)
+/// fails, 2026-11 (`202611.csv.gz`) passes; an unreadable month fails too.
+#[test]
+fn popularity_month_in_the_future_fails_closed() {
+    let mut f = BuildFixture::new("fp2-future");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let today = "2026-12-20T04:41:00Z";
+    let res = f.run_popular(&[], "2027-01", today);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable future"),
+        "{res:?}"
+    );
+    assert_ok(&f.run_popular(&[], "2026-11", today));
+    let res = f.run_popular(&[], "2026-13", today);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("popularity_unusable month"),
+        "{res:?}"
+    );
+}
+
+/// Amendment 66: 89 of 100 canaries fail, 90 pass.
+#[test]
+fn popularity_with_under_90_percent_of_canaries_fails_closed() {
+    let mut f = BuildFixture::new("fp2-canaries");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let names: Vec<String> = (0..100).map(|i| format!("canario{i}.test")).collect();
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, names.join("\n")).unwrap();
+    for (present, ok) in [(89, false), (90, true)] {
+        let rows: Vec<(&str, u32)> = names[..present]
+            .iter()
+            .map(|n| (n.as_str(), 1000))
+            .collect();
+        let res = f.run_popular_with(&crux(&rows), "2026-11", present, &canaries, GEN_AT);
+        if ok {
+            let out = assert_ok(&res);
+            assert!(out.contains(" canaries=90/100\n"), "{out}");
+        } else {
+            assert_eq!(res.status.code(), Some(2), "{res:?}");
+            assert!(
+                stderr_of(&res).contains("popularity_unusable canaries"),
+                "{res:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn build_report_has_popularity_sha256_month_and_attribution() {
+    let mut f = BuildFixture::new("fp2-report");
+    f.source("p", "phishing", "domains", "estafa.test\n");
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let file = "origin,rank\nhttps://canario.test,1000\nhttp://otra.test:8080,5000\nhttps://192.0.2.1,1000\n";
+    let out = assert_ok(&f.run_popular_with(file, "2026-11", 2, &canaries, GEN_AT));
+    let bytes = std::fs::read(f.dir.join("popularidad.csv")).unwrap();
+    let sha = hex::encode(korin_core::hashset::sha256_reader(&bytes[..]).unwrap());
+    let lines: Vec<&str> = out.lines().collect();
+    let n = lines.len();
+    assert_eq!(
+        lines[n - 3..],
+        [
+            format!(
+                "popularity format=crux-csv month=2026-11 sha256={sha} origins=2 skipped=1 top=1000000 canaries=1/1"
+            )
+            .as_str(),
+            "popularity-attribution Chrome UX Report (CrUX) by Google, licensed under CC BY 4.0 \
+             (https://developer.chrome.com/docs/crux/), top 1M origins via https://github.com/zakird/crux-top-lists; \
+             used only to exclude popular sites from EgtKorin's danger lists; not redistributed",
+            "publishable true",
+        ]
+    );
+}
+
+/// Decision (a) of the plan's notes: `--popularity-pending` builds without rule 5, says so, and
+/// its report ends `publishable false` (`publish_lists.py` never publishes it: the Python half of
+/// this test). Rule 5 is never left out by omission.
+#[test]
+fn popularity_pending_build_is_never_published() {
+    let mut f = BuildFixture::new("fp2-pending");
+    f.source("p", "phishing", "domains", "popular.test\n");
+    let out = assert_ok(&f.run(&["--popularity-pending"]));
+    assert!(
+        out.ends_with(
+            "popularity pending: rule 5 did not run; this build is never published\npublishable false\n"
+        ),
+        "{out}"
+    );
+    assert!(f.domain_set("phishing").matches("popular.test"));
+    // Neither, or both: a usage error.
+    let canaries = f.dir.join("canarios.txt");
+    std::fs::write(&canaries, "canario.test\n").unwrap();
+    let mut both: Vec<String> = popularity_args(
+        &f.dir,
+        &crux(&[("canario.test", 1000)]),
+        "2026-11",
+        1,
+        canaries.to_str().unwrap(),
+    )
+    .into_iter()
+    .map(|a| a.into_string().unwrap())
+    .collect();
+    both.push("--popularity-pending".into());
+    let refs: Vec<&str> = both.iter().map(String::as_str).collect();
+    let res = f.run(&refs);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("--popularity-pending excludes --popularity"),
+        "{res:?}"
+    );
+    let res = f.run(&["--popularity-top", "1000000"]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(stderr_of(&res).contains("missing --popularity "), "{res:?}");
+}
+
+#[test]
+fn community_entry_alone_is_not_listed() {
+    let mut f = BuildFixture::new("fp2-alone");
+    f.source("k", "phishing", "domains", "otra.test\n")
+        .source("c", "phishing", "domains", "sola.test\n")
+        .edit("c", |s| s["confidence"] = "community".into());
+    let out = assert_ok(&f.run(&[]));
+    let set = f.domain_set("phishing");
+    assert!(set.matches("otra.test"));
+    assert!(!set.matches("sola.test"));
+    assert_eq!(
+        fp_line(&out, "c", "6").as_deref(),
+        Some("fp c rule=6 removed=1")
+    );
+}
+
+#[test]
+fn community_entry_with_independent_second_source_is_listed() {
+    let mut f = BuildFixture::new("fp2-second");
+    f.source(
+        "c",
+        "phishing",
+        "domains",
+        "estafa.test\nsub.cubierta.test\nsola.test\n",
+    )
+    .edit("c", |s| s["confidence"] = "community".into())
+    .source(
+        "k",
+        "phishing",
+        "adblock",
+        "||estafa.test^\n||cubierta.test^\n",
+    );
+    let out = assert_ok(&f.run(&[]));
+    let set = f.domain_set("phishing");
+    assert!(set.matches("estafa.test"));
+    assert!(set.matches("sub.cubierta.test"));
+    assert!(!set.matches("sola.test"));
+    assert_eq!(
+        fp_line(&out, "c", "6").as_deref(),
+        Some("fp c rule=6 removed=1")
+    );
+    // A second source of the other danger kind corroborates too.
+    let mut g = BuildFixture::new("fp2-second-malware");
+    g.source("c", "phishing", "domains", "estafa.test\n")
+        .edit("c", |s| s["confidence"] = "community".into())
+        .source("m", "malware", "domains", "estafa.test\n");
+    assert_ok(&g.run(&[]));
+    assert!(g.domain_set("phishing").matches("estafa.test"));
+}
+
+/// `copies` is symmetric: two community sources in a copy relation do not corroborate each other.
+#[test]
+fn copying_source_is_not_a_second_source() {
+    let mut f = BuildFixture::new("fp2-copies");
+    f.source("k", "phishing", "domains", "otra.test\n")
+        .source("a", "phishing", "domains", "estafa.test\n")
+        .edit("a", |s| {
+            s["confidence"] = "community".into();
+            s["copies"] = serde_json::json!(["b"]);
+        })
+        .source("b", "phishing", "domains", "estafa.test\n")
+        .edit("b", |s| s["confidence"] = "community".into());
+    let out = assert_ok(&f.run(&[]));
+    assert!(!f.domain_set("phishing").matches("estafa.test"));
+    assert_eq!(
+        fp_line(&out, "a", "6").as_deref(),
+        Some("fp a rule=6 removed=1")
+    );
+    assert_eq!(
+        fp_line(&out, "b", "6").as_deref(),
+        Some("fp b rule=6 removed=1")
+    );
+    // Without the relation, each corroborates the other.
+    f.edit("a", |s| s["copies"] = serde_json::json!([]));
+    assert_ok(&f.run(&[]));
+    assert!(f.domain_set("phishing").matches("estafa.test"));
+    // A copies id that names no source is refused.
+    f.edit("a", |s| s["copies"] = serde_json::json!(["nadie"]));
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("copies names unknown source"),
+        "{res:?}"
+    );
+}
+
+#[test]
+fn heuristic_source_never_in_a_dns_kind() {
+    let mut f = BuildFixture::new("fp2-heuristic");
+    f.source("p", "phishing", "domains", "estafa.test\n")
+        .edit("p", |s| s["confidence"] = "heuristic".into());
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("confidence \"heuristic\" never enters a DNS list"),
+        "{res:?}"
+    );
+    // The fields are for danger kinds only.
+    let mut g = BuildFixture::new("fp2-heuristic-ads");
+    g.source("a", "ads", "domains", "anuncio.test\n")
+        .edit("a", |s| s["confidence"] = "heuristic".into());
+    let res = g.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("is for the danger kinds"),
+        "{res:?}"
+    );
+}
+
+#[test]
+fn danger_source_without_confidence_is_refused() {
+    let mut f = BuildFixture::new("fp2-no-confidence");
+    f.source("p", "phishing", "domains", "estafa.test\n")
+        .edit("p", |s| {
+            s.as_object_mut().unwrap().remove("confidence");
+        });
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(stderr_of(&res).contains("needs confidence"), "{res:?}");
+    for bad in [serde_json::json!("seguro"), serde_json::json!(true)] {
+        f.edit("p", |s| s["confidence"] = bad);
+        assert_eq!(f.run(&[]).status.code(), Some(1));
+    }
+}
+
+#[test]
+fn danger_source_without_c02b_basis_is_refused() {
+    let mut f = BuildFixture::new("fp2-no-basis");
+    f.source("p", "malware", "domains", "malo.test\n")
+        .edit("p", |s| {
+            s.as_object_mut().unwrap().remove("c02b_basis");
+        });
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(stderr_of(&res).contains("needs its c02b_basis"), "{res:?}");
+    // Each field is required and checked; no field more.
+    for (field, value) in [
+        ("date", serde_json::json!("2026-02-30")),
+        ("definition_sha256", serde_json::json!("ABC")),
+        ("ref", serde_json::json!("")),
+        ("measured", serde_json::Value::Null),
+        ("count", serde_json::json!(3)),
+    ] {
+        f.edit("p", |s| {
+            let mut b = basis();
+            b[field] = value;
+            s["c02b_basis"] = b;
+        });
+        assert_eq!(f.run(&[]).status.code(), Some(1), "{field}");
+    }
+    // Without copies too.
+    f.edit("p", |s| {
+        s["c02b_basis"] = basis();
+        s.as_object_mut().unwrap().remove("copies");
+    });
+    assert_eq!(f.run(&[]).status.code(), Some(1));
+    f.edit("p", |s| s["copies"] = serde_json::json!([]));
+    assert_ok(&f.run(&[]));
+    // `max_entry_age_days` needs a dated format, and none of today's has one.
+    f.edit("p", |s| s["max_entry_age_days"] = 540.into());
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("max_entry_age_days needs a format"),
+        "{res:?}"
+    );
+}
+
+/// Amendment 70: there is no reviewed set; a `one-by-one` basis is a configuration error.
+#[test]
+fn one_by_one_basis_is_refused() {
+    let mut f = BuildFixture::new("fp2-one-by-one");
+    f.source("p", "phishing", "domains", "estafa.test\n")
+        .edit("p", |s| s["c02b_basis"]["via"] = "one-by-one".into());
+    let res = f.run(&[]);
+    assert_eq!(res.status.code(), Some(1), "{res:?}");
+    assert!(
+        stderr_of(&res).contains("via \"one-by-one\" is not a basis"),
+        "{res:?}"
+    );
 }
