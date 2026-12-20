@@ -8,6 +8,17 @@
 //! the Arabic comma or the Devanagari danda, count as that script), and every script without a class
 //! of its own is [`ScriptClass::Other`]. Digits, punctuation, symbols and combining marks are
 //! [`ScriptClass::Common`] and never make a label mixed.
+//!
+//! Checked against `Scripts.txt` 18.0.0 (not vendored): every letter, letter number and mark of
+//! Latin, Greek, Cyrillic, Armenian, Hebrew, Arabic, Devanagari, Thai, Georgian, Hangul, Han,
+//! Hiragana, Katakana and Bopomofo has its class here, except letters outside the Basic
+//! Multilingual Plane (Latin, Greek, Cyrillic and Arabic extensions, Arabic mathematical letters,
+//! the kana supplements and extensions, a few Han and Devanagari letters), which are
+//! [`ScriptClass::Other`]: mixed with any other class, never hidden. The other differences only
+//! count a Common character as a script, which can make a label mixed but never hides a mix: the
+//! Common signs inside script blocks above, and eight letters that `Scripts.txt` calls Common but
+//! whose `ScriptExtensions.txt` names their scripts (U+0374 Greek, U+0640 Arabic, U+3006 Han,
+//! U+30FC, U+FF70, U+FF9E and U+FF9F Katakana; U+A788 Latin), plus U+A9CF (Javanese, Other).
 
 /// The script of a character, as far as the checker needs to tell them apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -67,9 +78,16 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x00D7, 0x00D7, Common),
     (0x00D8, 0x00F6, Latin),
     (0x00F7, 0x00F7, Common),
-    (0x00F8, 0x02AF, Latin),  // Latin-1 letters, Extended-A and -B, IPA
-    (0x02B0, 0x036F, Common), // spacing modifier letters, combining diacritics
-    (0x0370, 0x03FF, Greek),
+    (0x00F8, 0x02AF, Latin), // Latin-1 letters, Extended-A and -B, IPA
+    (0x02B0, 0x02B8, Latin), // modifier letters ʰ…ʸ
+    (0x02B9, 0x02DF, Common),
+    (0x02E0, 0x02E4, Latin),    // modifier letters ˠ…ˤ
+    (0x02E5, 0x02E9, Common),   // tone letters
+    (0x02EA, 0x02EB, Bopomofo), // Bopomofo tone marks
+    (0x02EC, 0x036F, Common),   // modifiers, combining diacritics
+    (0x0370, 0x03E1, Greek),
+    // U+03E2–U+03EF are Coptic letters: Other.
+    (0x03F0, 0x03FF, Greek),
     (0x0400, 0x052F, Cyrillic),
     (0x0530, 0x058F, Armenian),
     (0x0590, 0x05FF, Hebrew),
@@ -83,12 +101,40 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x1AB0, 0x1AFF, Common), // combining diacritics extended
     (0x1C80, 0x1C8F, Cyrillic),
     (0x1C90, 0x1CBF, Georgian),
-    (0x1CD0, 0x1CFF, Common), // Vedic extensions
-    (0x1D00, 0x1DBF, Latin),  // phonetic extensions
+    (0x1CD0, 0x1CFF, Common),   // Vedic extensions
+    (0x1D00, 0x1D25, Latin),    // phonetic extensions
+    (0x1D26, 0x1D2A, Greek),    // small capital gamma…psi
+    (0x1D2B, 0x1D2B, Cyrillic), // small capital el
+    (0x1D2C, 0x1D5C, Latin),
+    (0x1D5D, 0x1D61, Greek), // modifier beta…chi
+    (0x1D62, 0x1D65, Latin),
+    (0x1D66, 0x1D6A, Greek), // subscript beta…chi
+    (0x1D6B, 0x1D77, Latin),
+    (0x1D78, 0x1D78, Cyrillic), // modifier en
+    (0x1D79, 0x1DBE, Latin),
+    (0x1DBF, 0x1DBF, Greek),  // modifier theta
     (0x1DC0, 0x1DFF, Common), // combining diacritics supplement
     (0x1E00, 0x1EFF, Latin),
     (0x1F00, 0x1FFF, Greek),
-    (0x2000, 0x2BFF, Common), // punctuation, symbols, letterlike forms, arrows, shapes
+    (0x2000, 0x2070, Common), // punctuation, superscripts
+    (0x2071, 0x2071, Latin),
+    (0x2072, 0x207E, Common),
+    (0x207F, 0x207F, Latin),
+    (0x2080, 0x208F, Common),
+    (0x2090, 0x209F, Latin),  // subscript letters ₐ…ₜ
+    (0x20A0, 0x2125, Common), // currency, combining marks, letterlike forms
+    (0x2126, 0x2126, Greek),  // ohm sign
+    (0x2127, 0x2129, Common),
+    (0x212A, 0x212B, Latin), // kelvin and angstrom signs
+    (0x212C, 0x2131, Common),
+    (0x2132, 0x2132, Latin),
+    (0x2133, 0x214D, Common),
+    (0x214E, 0x214E, Latin),
+    (0x214F, 0x215F, Common),
+    (0x2160, 0x2188, Latin),  // Roman numerals, reversed c
+    (0x2189, 0x27FF, Common), // number forms, arrows, symbols
+    // U+2800–U+28FF are Braille patterns: Other.
+    (0x2900, 0x2BFF, Common), // arrows, symbols, shapes
     (0x2C60, 0x2C7F, Latin),
     (0x2D00, 0x2D2F, Georgian),
     (0x2DE0, 0x2DFF, Cyrillic),
@@ -98,7 +144,9 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x3005, 0x3007, Han),
     (0x3008, 0x3020, Common),
     (0x3021, 0x3029, Han),
-    (0x302A, 0x3037, Common),
+    (0x302A, 0x302D, Common),
+    (0x302E, 0x302F, Hangul), // Hangul tone marks
+    (0x3030, 0x3037, Common),
     (0x3038, 0x303B, Han),
     (0x303C, 0x303F, Common),
     (0x3040, 0x309F, Hiragana),
@@ -109,7 +157,14 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0x31A0, 0x31BF, Bopomofo),
     (0x31C0, 0x31EF, Common),
     (0x31F0, 0x31FF, Katakana),
-    (0x3200, 0x33FF, Common), // enclosed CJK, CJK compatibility
+    (0x3200, 0x321E, Hangul), // parenthesized Hangul
+    (0x321F, 0x325F, Common),
+    (0x3260, 0x327E, Hangul), // circled Hangul
+    (0x327F, 0x32CF, Common),
+    (0x32D0, 0x32FE, Katakana), // circled Katakana
+    (0x32FF, 0x32FF, Common),
+    (0x3300, 0x3357, Katakana), // squared Katakana words
+    (0x3358, 0x33FF, Common),
     (0x3400, 0x4DBF, Han),
     (0x4DC0, 0x4DFF, Common),
     (0x4E00, 0x9FFF, Han),
@@ -118,14 +173,18 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0xA720, 0xA7FF, Latin),
     (0xA8E0, 0xA8FF, Devanagari),
     (0xA960, 0xA97F, Hangul),
-    (0xAB30, 0xAB6F, Latin),
+    (0xAB30, 0xAB64, Latin),
+    (0xAB65, 0xAB65, Greek), // small capital omega
+    (0xAB66, 0xAB6F, Latin),
     (0xAC00, 0xD7FF, Hangul), // syllables, jamo extended-B
     (0xF900, 0xFAFF, Han),
     (0xFB00, 0xFB06, Latin),
     (0xFB13, 0xFB17, Armenian),
     (0xFB1D, 0xFB4F, Hebrew),
     (0xFB50, 0xFDFF, Arabic),
-    (0xFE00, 0xFE6F, Common), // variation selectors, vertical, half marks, small forms
+    (0xFE00, 0xFE2D, Common), // variation selectors, vertical forms, half marks
+    (0xFE2E, 0xFE2F, Cyrillic), // combining titlo halves
+    (0xFE30, 0xFE6F, Common), // compatibility and small forms
     (0xFE70, 0xFEFE, Arabic),
     (0xFEFF, 0xFF20, Common),
     (0xFF21, 0xFF3A, Latin),
@@ -135,10 +194,12 @@ const RANGES: &[(u32, u32, ScriptClass)] = &[
     (0xFF66, 0xFF9F, Katakana),
     (0xFFA0, 0xFFDF, Hangul),
     (0xFFE0, 0xFFFF, Common),
-    (0x1D400, 0x1D7FF, Common), // mathematical alphanumerics
-    (0x1F000, 0x1FBFF, Common), // game symbols, emoji, pictographs
-    (0x20000, 0x3FFFF, Han),    // CJK extensions B and later, planes 2 and 3
-    (0xE0000, 0xE01EF, Common), // tags, variation selectors supplement
+    (0x1D400, 0x1D7FF, Common),   // mathematical alphanumerics
+    (0x1F000, 0x1F1FF, Common),   // game symbols, enclosed alphanumerics
+    (0x1F200, 0x1F200, Hiragana), // square hiragana hoka
+    (0x1F201, 0x1FBFF, Common),   // enclosed ideographic supplement, emoji, pictographs
+    (0x20000, 0x3CFFF, Han),      // CJK extensions B and later; Small Seal (U+3D000…) is Other
+    (0xE0000, 0xE01EF, Common),   // tags, variation selectors supplement
 ];
 
 const _: () = {

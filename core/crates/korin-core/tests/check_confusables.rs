@@ -3,7 +3,7 @@
 //! `check::confusables` and `check::scripts`: confusable skeletons (UTS #39,
 //! from the vendored `confusables.txt`) and mixed-script labels. `paypal` is
 //! only the brand a look-alike imitates; every other name is fabricated.
-use korin_core::check::limits::MAX_PROTOTYPE_CHARS;
+use korin_core::check::limits::{MAX_PROTOTYPE_CHARS, MAX_SKELETON_BYTES_PER_INPUT_BYTE};
 use korin_core::check::{
     CONFUSABLES_SHA256, CONFUSABLES_VERSION, ScriptClass, is_mixed_script, script_of, skeleton,
 };
@@ -100,9 +100,36 @@ fn skeleton_is_idempotent() {
 
 #[test]
 fn skeleton_output_is_bounded() {
-    // One code point never becomes more than MAX_PROTOTYPE_CHARS code points.
-    let s = "\u{FDFA}\u{FDFB}\u{1F75C}m";
-    assert!(skeleton(s).chars().count() <= s.chars().count() * MAX_PROTOTYPE_CHARS);
+    // Every scalar value: one character never becomes more than MAX_PROTOTYPE_CHARS characters, nor
+    // more than MAX_SKELETON_BYTES_PER_INPUT_BYTE bytes per byte of its own UTF-8. Both bounds are
+    // reached (U+FDFA), so neither constant is larger than the data needs.
+    let mut max_chars = 0;
+    let mut max_ratio = 0;
+    let mut buf = [0u8; 4];
+    for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+        let out = skeleton(c.encode_utf8(&mut buf));
+        let chars = out.chars().count();
+        assert!(
+            chars <= MAX_PROTOTYPE_CHARS,
+            "U+{:04X}: {chars} chars",
+            c as u32
+        );
+        assert!(
+            out.len() <= MAX_SKELETON_BYTES_PER_INPUT_BYTE * c.len_utf8(),
+            "U+{:04X}: {} bytes",
+            c as u32,
+            out.len()
+        );
+        max_chars = max_chars.max(chars);
+        max_ratio = max_ratio.max(out.len().div_ceil(c.len_utf8()));
+    }
+    assert_eq!(max_chars, MAX_PROTOTYPE_CHARS);
+    assert_eq!(max_ratio, MAX_SKELETON_BYTES_PER_INPUT_BYTE);
+    // And over a whole string, the bound is per byte of input.
+    let s = "\u{FDFA}\u{FDFB}\u{1F75C}mM\u{3c}";
+    let out = skeleton(s);
+    assert!(out.chars().count() <= s.chars().count() * MAX_PROTOTYPE_CHARS);
+    assert!(out.len() <= s.len() * MAX_SKELETON_BYTES_PER_INPUT_BYTE);
 }
 
 #[test]
@@ -196,6 +223,85 @@ fn script_of_covers_each_class() {
     for &(c, class) in samples {
         assert_eq!(script_of(c), class, "{c:?} (U+{:04X})", c as u32);
     }
+}
+
+#[test]
+fn script_of_follows_scripts_txt_for_letters() {
+    // Letters (and letter numbers, marks) whose Scripts.txt (18.0.0) script differs from their
+    // block's.
+    let samples: &[(char, ScriptClass)] = &[
+        ('\u{2B0}', ScriptClass::Latin),     // ʰ modifier letter small h
+        ('\u{2B8}', ScriptClass::Latin),     // ʸ
+        ('\u{2B9}', ScriptClass::Common),    // ʹ
+        ('\u{2E0}', ScriptClass::Latin),     // ˠ
+        ('\u{2E4}', ScriptClass::Latin),     // ˤ
+        ('\u{2E5}', ScriptClass::Common),    // tone letter
+        ('\u{3E1}', ScriptClass::Greek),     // ϡ
+        ('\u{3E2}', ScriptClass::Other),     // Ϣ Coptic
+        ('\u{3EF}', ScriptClass::Other),     // ϯ Coptic
+        ('\u{3F0}', ScriptClass::Greek),     // ϰ
+        ('\u{1D25}', ScriptClass::Latin),    // ᴥ
+        ('\u{1D26}', ScriptClass::Greek),    // ᴦ small capital gamma
+        ('\u{1D2A}', ScriptClass::Greek),    // ᴪ
+        ('\u{1D2B}', ScriptClass::Cyrillic), // ᴫ
+        ('\u{1D2C}', ScriptClass::Latin),    // ᴬ
+        ('\u{1D5D}', ScriptClass::Greek),    // ᵝ
+        ('\u{1D61}', ScriptClass::Greek),    // ᵡ
+        ('\u{1D62}', ScriptClass::Latin),    // ᵢ
+        ('\u{1D66}', ScriptClass::Greek),    // ᵦ
+        ('\u{1D6A}', ScriptClass::Greek),    // ᵪ
+        ('\u{1D78}', ScriptClass::Cyrillic), // ᵸ
+        ('\u{1DBF}', ScriptClass::Greek),    // ᶿ
+        ('\u{2071}', ScriptClass::Latin),    // ⁱ
+        ('\u{207F}', ScriptClass::Latin),    // ⁿ
+        ('\u{2090}', ScriptClass::Latin),    // ₐ
+        ('\u{209C}', ScriptClass::Latin),    // ₜ
+        ('\u{2126}', ScriptClass::Greek),    // Ω ohm sign
+        ('\u{212A}', ScriptClass::Latin),    // K kelvin sign
+        ('\u{212B}', ScriptClass::Latin),    // Å angstrom sign
+        ('\u{2132}', ScriptClass::Latin),    // Ⅎ
+        ('\u{214E}', ScriptClass::Latin),    // ⅎ
+        ('\u{2183}', ScriptClass::Latin),    // Ↄ
+        ('\u{2184}', ScriptClass::Latin),    // ↄ
+        ('\u{3200}', ScriptClass::Hangul),   // ㈀
+        ('\u{321E}', ScriptClass::Hangul),
+        ('\u{321F}', ScriptClass::Common),
+        ('\u{3260}', ScriptClass::Hangul), // ㉠
+        ('\u{327E}', ScriptClass::Hangul),
+        ('\u{327F}', ScriptClass::Common),
+        ('\u{32D0}', ScriptClass::Katakana), // ㋐
+        ('\u{32FE}', ScriptClass::Katakana),
+        ('\u{32FF}', ScriptClass::Common),
+        ('\u{3300}', ScriptClass::Katakana), // ㌀
+        ('\u{3357}', ScriptClass::Katakana),
+        ('\u{3358}', ScriptClass::Common),
+        ('\u{AB65}', ScriptClass::Greek),   // ꭥ
+        ('\u{2EA}', ScriptClass::Bopomofo), // ˪ Bopomofo tone mark
+        ('\u{2EB}', ScriptClass::Bopomofo),
+        ('\u{2EC}', ScriptClass::Common),
+        ('\u{215F}', ScriptClass::Common), // ⅟
+        ('\u{2160}', ScriptClass::Latin),  // Ⅰ Roman numeral
+        ('\u{216F}', ScriptClass::Latin),  // Ⅿ
+        ('\u{2188}', ScriptClass::Latin),
+        ('\u{2189}', ScriptClass::Common),
+        ('\u{302E}', ScriptClass::Hangul), // Hangul single dot tone mark
+        ('\u{302F}', ScriptClass::Hangul),
+        ('\u{FE2E}', ScriptClass::Cyrillic), // combining titlo left half
+        ('\u{FE2F}', ScriptClass::Cyrillic),
+        ('\u{1F200}', ScriptClass::Hiragana), // 🈀
+        ('\u{2800}', ScriptClass::Other),     // Braille
+        ('\u{28FF}', ScriptClass::Other),
+        ('\u{27FF}', ScriptClass::Common),
+        ('\u{2900}', ScriptClass::Common),
+        ('\u{33479}', ScriptClass::Han), // last plane-3 Han ideograph...
+        ('\u{3D000}', ScriptClass::Other), // ...but Small Seal is not
+    ];
+    for &(c, class) in samples {
+        assert_eq!(script_of(c), class, "U+{:04X}", c as u32);
+    }
+    // A Greek letter from the phonetic block next to Latin is a mix.
+    assert!(is_mixed_script("p\u{1D66}y"));
+    assert!(is_mixed_script("\u{3B1}\u{3E2}"));
 }
 
 #[test]

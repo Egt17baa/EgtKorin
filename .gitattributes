@@ -1,0 +1,3 @@
+# Vendored byte for byte from Unicode, pinned by SHA-256: no end-of-line conversion, and its
+# trailing whitespace is part of the data.
+core/crates/korin-core/data/confusables.txt -text -whitespace

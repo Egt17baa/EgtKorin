@@ -178,9 +178,19 @@ fn push_lower<I: Iterator<Item = char>>(
 /// Two strings that look alike have the same skeleton (`раураl`, in Cyrillic but its `l`, and
 /// `paypal` both give `paypal`). A skeleton is only for comparing; it is not a name to show.
 ///
-/// Linear in `s`; each character becomes at most [`MAX_PROTOTYPE_CHARS`] characters. Callers pass
-/// a label or a host (≤ 253 bytes); the function itself has no error to report and never cuts.
-/// `skeleton(&skeleton(s)) == skeleton(s)`.
+/// `s` is a label or a host **in NFC**, as [`crate::check::Host::unicode`] gives it: not
+/// [`crate::check::Host::ascii`] (the skeleton of `xn--…` compares nothing), and not raw or
+/// decomposed text (a letter followed by a combining mark is not folded, so it would not meet its
+/// precomposed look-alike).
+///
+/// Linear in `s`: each character becomes at most [`MAX_PROTOTYPE_CHARS`] characters, and the
+/// output is at most [`MAX_SKELETON_BYTES_PER_INPUT_BYTE`] times `s.len()` bytes. The function has
+/// no error to report, so it neither checks nor cuts the length: **callers bound the input** (a
+/// host from [`crate::check::parse_host`] has at most 253 code points, so its skeleton is at most
+/// 253 × 18 code points) and must not truncate it, since the skeleton of a cut string is not the
+/// skeleton of the name. `skeleton(&skeleton(s)) == skeleton(s)`.
+///
+/// [`MAX_SKELETON_BYTES_PER_INPUT_BYTE`]: super::limits::MAX_SKELETON_BYTES_PER_INPUT_BYTE
 #[must_use]
 pub fn skeleton(s: &str) -> String {
     let table = &*TABLE;

@@ -221,6 +221,12 @@ SHA-256.
 **Empaquetado.** Entra en la biblioteca con `include_str!` (≤ 2 MiB, comprobado al compilar) y se analiza una
 sola vez, en el primer uso (`LazyLock`): unos 2 ms y unas 6 700 entradas. No se descarga nunca, no viaja en el
 canal de listas ni tiene entrada en `data/sources.json`; cambia solo con una versión nueva de la app.
+**Tamaño:** el texto entero (763 128 bytes, unos **745 KiB**, la mayor parte comentarios) queda en `.rodata` de la
+`.so` de **cada ABI**; como AGP guarda las bibliotecas nativas sin comprimir, son unos 745 KiB por ABI en el APK,
+más unos 100 KB de memoria tras el análisis. Una copia sin comentarios generada al compilar dejaría unos 140 KB de
+líneas de datos, pero ya no sería el fichero sin modificar: es una decisión del plan, no un ajuste.
+El fichero va en `.gitattributes` con `-text -whitespace`: git no le cambia los finales de línea (con
+`core.autocrlf` el SHA-256 dejaría de cuadrar) ni avisa de sus espacios finales, que son de Unicode.
 
 **Lectura.** Cada línea de datos es `origen ; prototipo ; MA # comentario`, con puntos de código en hexadecimal;
 las líneas que empiezan por `#` y las vacías se saltan. Una línea mal formada, repetida o con un prototipo de más
@@ -236,8 +242,13 @@ entero (tantas entradas como su línea `# total:`).
 3. pasa a minúsculas ASCII. Si la minúscula tiene a su vez prototipo (en 18.0.0, solo `m` → `rn`) se usa ese
    prototipo, para que un carácter cuyo prototipo es `M` (la Μ griega) y la `m` latina den lo mismo.
 
-El resultado es su propio esqueleto, y cada carácter da a lo sumo 18. Sirve solo para comparar, nunca para
-mostrarlo. **Limitaciones:** no hay datos de normalización (no se añade *crate*), así que no se pliegan otros
+El resultado es su propio esqueleto; cada carácter da a lo sumo 18 puntos de código (`MAX_PROTOTYPE_CHARS`) y
+la salida tiene a lo sumo **10 bytes por byte** de entrada (`MAX_SKELETON_BYTES_PER_INPUT_BYTE`; U+FDFA, 3 bytes,
+da 30); una prueba lo comprueba para todos los valores escalares. Sirve solo para comparar, nunca para
+mostrarlo. **Entrada:** `skeleton` no devuelve error, así que ni mide ni corta: quien llama acota la entrada (un
+host de `check::parse_host` tiene a lo sumo 253 puntos de código) y **no** la recorta, porque el esqueleto de un
+nombre cortado no es el del nombre. Se le pasa `Host::unicode` (en NFC), nunca `Host::ascii` (el esqueleto de
+`xn--…` no compara nada) ni texto sin normalizar. **Limitaciones:** no hay datos de normalización (no se añade *crate*), así que no se pliegan otros
 diacríticos (U+0180 en adelante) ni las secuencias descompuestas (letra + marca combinante); los hosts que da
 `check::parse_host` ya vienen en NFC y en minúsculas (UTS #46). `I` mayúscula es `l` en UTS #39: el esqueleto no
 es una conversión a minúsculas.
@@ -249,7 +260,16 @@ hecho; no es `Scripts.txt`, que necesitaría otra excepción): `Common` (cifras,
 marcas combinantes), `Latin`, `Greek`, `Cyrillic`, `Armenian`, `Hebrew`, `Arabic`, `Devanagari`, `Thai`,
 `Georgian`, `Hangul`, `Han`, `Hiragana`, `Katakana`, `Bopomofo` y `Other` (cualquier otro alfabeto o un punto de
 código que la tabla no conoce). Es gruesa: un bloque entero toma el alfabeto de sus letras (la coma árabe o el
-danda devanagari cuentan como su alfabeto).
+danda devanagari cuentan como su alfabeto). Se ha cotejado con `Scripts.txt` 18.0.0 (sin copiarlo): toda letra,
+número-letra o marca de esos alfabetos del plano básico tiene aquí su clase (las letras modificadoras latinas
+U+02B0–U+02B8 y U+02E0–U+02E4, las letras griegas del bloque fonético U+1D26–U+1D2A, U+1D5D–U+1D61, U+1D66–U+1D6A
+y U+1DBF, los números romanos, el hangul y el katakana encerrados de U+3200–U+33FF; las coptas U+03E2–U+03EF y el
+braille son `Other`). Las letras de esos alfabetos fuera del plano básico (extensiones, letras matemáticas árabes,
+suplementos de kana) son `Other`: con cualquier otra clase son mezcla, nunca la ocultan. Las demás diferencias
+solo cuentan un carácter `Common` como alfabeto, lo que puede dar mezcla de más pero nunca la oculta: los signos
+de dentro de los bloques y ocho letras que `Scripts.txt` llama `Common` pero cuyo `ScriptExtensions.txt` nombra
+su alfabeto (U+0374 griega, U+0640 árabe, U+3006 han, U+30FC, U+FF70, U+FF9E y U+FF9F katakana, U+A788 latina),
+más U+A9CF (javanesa, `Other`).
 
 `is_mixed_script(etiqueta)` es cierto si hay dos o más clases distintas de `Common`, salvo que todas quepan en
 una combinación que UTS #39 «Highly Restrictive» permite: `{Latin, Han, Hiragana, Katakana}`,

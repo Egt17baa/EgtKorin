@@ -60,3 +60,7 @@ pub const MAX_CONFUSABLES_BYTES: usize = 2 * 1024 * 1024;
 /// one code point never becomes more than this many in [`crate::check::skeleton`]. Version 18.0.0
 /// needs 18 (U+FDFA ARABIC LIGATURE SALLALLAHOU ALAYHE WASALLAM); a longer entry is not loaded.
 pub const MAX_PROTOTYPE_CHARS: usize = 18;
+/// UTF-8 bytes of [`crate::check::skeleton`]'s output per byte of its input: the skeleton of `s` is
+/// never longer than `s.len()` times this. Version 18.0.0 needs 10 (U+FDFA, 3 bytes, becomes 30);
+/// a test over every scalar value checks it is enough and reached.
+pub const MAX_SKELETON_BYTES_PER_INPUT_BYTE: usize = 10;
