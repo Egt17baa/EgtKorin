@@ -247,14 +247,16 @@ class FilterEndToEndTest {
 
     /**
      * Control of [expectedMissing], with no filter start: the five kinds leave nothing missing, no `malware` leaves
-     * MALWARE missing, no `phishing` fails the guard.
+     * MALWARE missing, no `phishing`, `ads` or `trackers` fails the guard (each kind it protects).
      */
     @Test
     fun expected_missing_follows_the_kinds_the_manifest_names() {
         val five = setOf("ads", "trackers", "phishing", "malware", "hashes")
         assertEquals(emptySet<FilterCategory>(), expectedMissing(five))
         assertEquals(setOf(FilterCategory.MALWARE), expectedMissing(five - "malware"))
-        assertThrows(AssertionError::class.java) { expectedMissing(five - "phishing") }
+        for (kind in listOf("phishing", "ads", "trackers")) {
+            assertThrows("no $kind list", AssertionError::class.java) { expectedMissing(five - kind) }
+        }
     }
 
     /** The DNS servers of the default network as a default network callback delivers them (5 s at most). */
@@ -306,7 +308,8 @@ class FilterEndToEndTest {
      * the filter's own state. FP-7 rewrites this wait on its own state; this replaces none of FP-7's seven tests.
      */
     private fun startFilter() {
-        // The bundled snapshot is the floor of what is installed: its guard fails at once, before any wait.
+        // Fail fast: the guard on the bundled manifest fails before any wait. Not a floor (anti-rollback is on
+        // `generated_at`, a newer generation may name fewer kinds): the installed manifest is guarded on every poll.
         val bundled = expectedMissing(bundledKinds())
         filterStartMs = System.currentTimeMillis()
         graph.filter.start()
@@ -314,7 +317,10 @@ class FilterEndToEndTest {
         E2e.waitUntil(
             "filter active, missing exactly the categories the signed manifest names no list for",
             START_TIMEOUT_MS,
-            diagnose = { "expected missing=$expected (bundled: $bundled)\n${diagnostics()}" },
+            diagnose = {
+                val wanted = expected?.let { "expected missing=$it" } ?: NO_GENERATION
+                "$wanted (bundled manifest: expected missing=$bundled)\n${diagnostics()}"
+            },
         ) {
             expected = installedKinds()?.let(::expectedMissing)
             val state = graph.filterStatus.state.value
@@ -444,6 +450,7 @@ class FilterEndToEndTest {
         const val SIGNATURE = "manifest.sig"
         const val MAX_MANIFEST = 1 shl 20
         const val SIGNATURE_BYTES = 64
+        const val NO_GENERATION = "no installed generation (or its manifest is gone)"
 
         /** The only category whose list may be absent from the signed manifest (malware, withdrawn). */
         val TOLERATED_MISSING = setOf(FilterCategory.MALWARE)
