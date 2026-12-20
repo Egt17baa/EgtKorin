@@ -5,13 +5,16 @@
 //! the user's exceptions never hide a danger entry, and data that does not validate is missing,
 //! never empty.
 
+use korin_core::check::data::{
+    MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MAX_BRAND_NAMES, MIN_BRAND_NAME_CHARS,
+};
 use korin_core::check::limits::{
     MAX_BRAND_DOMAINS, MAX_BRAND_TOKENS, MAX_BRANDS, MAX_BRANDS_JSON_BYTES, MAX_PARAMS_BYTES,
     MAX_PARAMS_LINES, NEVER_BLOCK_BYTES, NEVER_BLOCK_ENTRIES,
 };
 use korin_core::check::{
-    CheckDataError, CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, parse_brands,
-    parse_tracking_params, reserved_never_block,
+    Brand, CheckDataError, CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy,
+    parse_brands, parse_tracking_params, reserved_never_block,
 };
 use korin_core::dns::{AllowEntry, BlockMode, Category, DnsEngine};
 use korin_core::filter::{DomainSet, MatchKind};
@@ -814,6 +817,226 @@ fn brands_limits() {
     assert_eq!(parse_brands(&big).err(), Some(CheckDataError::TooLarge));
     big.pop();
     assert!(parse_brands(&big).is_ok());
+}
+
+// --- marcas.json: nombres escritos en un mensaje (`names`, `names_cased`) --------------------
+
+/// A brand with the optional name lists; `None` leaves the field out of the JSON.
+fn brand_named(id: &str, names: Option<&[&str]>, names_cased: Option<&[&str]>) -> String {
+    // JSON strings (Rust's `{:?}` writes `\u{a0}`, which JSON does not read).
+    let q = |v: &[&str]| {
+        v.iter()
+            .map(|s| serde_json::to_string(s).expect("a string"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut fields = format!(r#""id":{id:?},"tokens":["{id}"],"domains":["{id}.test"]"#);
+    if let Some(n) = names {
+        fields.push_str(&format!(r#","names":[{}]"#, q(n)));
+    }
+    if let Some(n) = names_cased {
+        fields.push_str(&format!(r#","names_cased":[{}]"#, q(n)));
+    }
+    format!("{{{fields}}}")
+}
+
+/// `parse_brands` of one brand `paquetix` with these name lists.
+fn parse_named(
+    names: Option<&[&str]>,
+    names_cased: Option<&[&str]>,
+) -> Result<Vec<Brand>, CheckDataError> {
+    parse_brands(&brands_json(&brand_named("paquetix", names, names_cased)))
+}
+
+const BAD_NAME: Option<CheckDataError> = Some(CheckDataError::BadName { brand: 0 });
+
+#[test]
+fn brands_without_names_still_parse() {
+    let brands = parse_brands(BRANDS).expect("a file without names is still valid");
+    assert!(brands[0].names.is_empty());
+    assert!(brands[0].names_cased.is_empty());
+    let brands = parse_named(Some(&[]), Some(&[])).expect("empty lists are valid");
+    assert!(brands[0].names.is_empty() && brands[0].names_cased.is_empty());
+}
+
+#[test]
+fn brands_accept_names_and_names_cased() {
+    let max_bytes = format!("{}é", "a".repeat(MAX_BRAND_NAME_BYTES - 2));
+    assert_eq!(max_bytes.len(), MAX_BRAND_NAME_BYTES);
+    let names: &[&str] = &[
+        "Paquetix",
+        "paquetix envíos",
+        "Paquetix Envíos Rápidos Hoy",
+        "Paque-tix S.A. & D'Ejemplo",
+        "ПАКЕТИКС",
+        "Envios24",
+        &max_bytes,
+    ];
+    let cased: &[&str] = &["Ejemplo", "EJM", "EJMP", "E.J.M.", "Ejemplo Norte", "Ñandú"];
+    let brands = parse_named(Some(names), Some(cased)).expect("valid names");
+    assert_eq!(brands[0].names, names);
+    assert_eq!(brands[0].names_cased, cased);
+    // Only one of the two lists.
+    let brands = parse_named(None, Some(&["Ejemplo"])).expect("valid");
+    assert!(brands[0].names.is_empty());
+    assert_eq!(brands[0].names_cased, ["Ejemplo"]);
+}
+
+#[test]
+fn brands_reject_name_too_short() {
+    // At least MIN_BRAND_NAME_CHARS letters or digits; spaces and punctuation do not count.
+    for name in ["PQ", "P.Q.", "P-Q", "P Q", "P&Q", "''", "-", "."] {
+        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
+        assert_eq!(parse_named(Some(&[name]), None).err(), BAD_NAME, "{name:?}");
+    }
+    assert_eq!(MIN_BRAND_NAME_CHARS, 3);
+    assert!(parse_named(None, Some(&["PQR"])).is_ok());
+}
+
+#[test]
+fn brands_reject_name_too_long() {
+    let over = format!("{}é", "a".repeat(MAX_BRAND_NAME_BYTES - 1));
+    assert_eq!(over.len(), MAX_BRAND_NAME_BYTES + 1);
+    assert_eq!(parse_named(Some(&[&over]), None).err(), BAD_NAME);
+    let cased = format!("P{}", "a".repeat(MAX_BRAND_NAME_BYTES));
+    assert_eq!(parse_named(None, Some(&[&cased])).err(), BAD_NAME);
+}
+
+#[test]
+fn brands_reject_name_with_bad_char() {
+    for name in [
+        "",
+        "Paque_tix",
+        "Paquetix!",
+        "Paque/tix",
+        "Paque\ttix",
+        "Paque\ntix",
+        "Paque\u{a0}tix",
+        "Paque\u{200b}tix",
+        "Paque\u{ad}tix",
+        "Paquetix\u{fe0f}",
+        "Paque:tix",
+        "Paque,tix",
+        "P@quetix",
+        "Paquetix.test/x",
+        "Paquetix\u{301}",
+        " Paquetix",
+        "Paquetix ",
+        "Paquetix  Envios",
+        "Paquetix \u{3000}Envios",
+    ] {
+        assert_eq!(parse_named(Some(&[name]), None).err(), BAD_NAME, "{name:?}");
+        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
+    }
+}
+
+#[test]
+fn brands_reject_name_with_five_words() {
+    assert_eq!(MAX_BRAND_NAME_WORDS, 4);
+    let five = "Uno Dos Tres Cuatro Cinco";
+    assert_eq!(parse_named(Some(&[five]), None).err(), BAD_NAME);
+    assert_eq!(parse_named(None, Some(&[five])).err(), BAD_NAME);
+    // A word of punctuation alone is still a word.
+    assert_eq!(
+        parse_named(Some(&["Uno & Dos y Tres"]), None).err(),
+        BAD_NAME
+    );
+    assert!(parse_named(Some(&["Uno Dos Tres Cuatro"]), Some(&["Uno & Dos Tres"])).is_ok());
+}
+
+#[test]
+fn brands_reject_names_cased_lowercase_start() {
+    for name in [
+        "ejemplo", "eJEMPLO", "1Ejemplo", "'Ejemplo", ".Ejemplo", "éjemplo",
+    ] {
+        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
+    }
+    // In `names` the case is free.
+    assert!(parse_named(Some(&["ejemplo", "1ejemplo"]), Some(&["Éjemplo"])).is_ok());
+}
+
+#[test]
+fn brands_reject_repeated_name_across_lists() {
+    assert_eq!(
+        parse_named(Some(&["Paquetix"]), Some(&["PAQUETIX"])).err(),
+        BAD_NAME
+    );
+    assert_eq!(
+        parse_named(Some(&["Paquetix", "paquetix"]), None).err(),
+        BAD_NAME
+    );
+    assert_eq!(
+        parse_named(None, Some(&["Ejemplo", "EJEMPLO"])).err(),
+        BAD_NAME
+    );
+    assert_eq!(
+        parse_named(Some(&["Paquetix Envíos"]), Some(&["Paquetix ENVÍOS"])).err(),
+        BAD_NAME
+    );
+    // The index is the brand's.
+    let json = brands_json(&format!(
+        "{},{}",
+        brand_named("ejemplo", Some(&["Ejemplo"]), None),
+        brand_named("paquetix", Some(&["Paquetix"]), Some(&["Paquetix"]))
+    ));
+    assert_eq!(
+        parse_brands(&json).err(),
+        Some(CheckDataError::BadName { brand: 1 })
+    );
+}
+
+#[test]
+fn brands_reject_more_than_16_names() {
+    assert_eq!(MAX_BRAND_NAMES, 16);
+    let names: Vec<String> = (0..=MAX_BRAND_NAMES)
+        .map(|i| format!("Paquetix {i:02}"))
+        .collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(parse_named(Some(&refs), None).err(), BAD_NAME);
+    assert_eq!(parse_named(None, Some(&refs)).err(), BAD_NAME);
+    // The limit is per list: 16 in each.
+    let cased: Vec<String> = (0..MAX_BRAND_NAMES)
+        .map(|i| format!("Ejemplo {i:02}"))
+        .collect();
+    let cased: Vec<&str> = cased.iter().map(String::as_str).collect();
+    let brands = parse_named(Some(&refs[..MAX_BRAND_NAMES]), Some(&cased)).expect("16 + 16");
+    assert_eq!(brands[0].names.len() + brands[0].names_cased.len(), 32);
+}
+
+#[test]
+fn brands_reject_short_name_outside_names_cased() {
+    // §96.1.6: a name of at most 4 letters or digits goes in `names_cased`, in capitals.
+    for name in ["EJM", "EJMP", "ejm", "E-J-M-P", "EJ 2"] {
+        assert_eq!(parse_named(Some(&[name]), None).err(), BAD_NAME, "{name:?}");
+    }
+    assert!(parse_named(Some(&["EJMPL", "abcde"]), None).is_ok());
+}
+
+#[test]
+fn brands_reject_short_name_not_all_capitals() {
+    for name in ["Ejm", "EJm", "Ejmp", "E-j-m", "EJ m"] {
+        assert_eq!(parse_named(None, Some(&[name])).err(), BAD_NAME, "{name:?}");
+    }
+    for name in ["EJM", "EJMP", "E-J-M", "EJ2", "ÑJM"] {
+        assert!(parse_named(None, Some(&[name])).is_ok(), "{name:?}");
+    }
+    // Five letters or more: the capital at the start is enough.
+    assert!(parse_named(None, Some(&["Ejmpl"])).is_ok());
+}
+
+#[test]
+fn brands_reject_names_that_are_not_a_list_of_strings() {
+    for json in [
+        r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"],"names":null}]}"#,
+        r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"],"names":"Paquetix"}]}"#,
+        r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"],"names_cased":[1]}]}"#,
+        r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"],"names":[],"names":[]}]}"#,
+    ] {
+        assert!(
+            matches!(parse_brands(json), Err(CheckDataError::Json(_))),
+            "{json}"
+        );
+    }
 }
 
 // --- parámetros de rastreo -------------------------------------------------------------------

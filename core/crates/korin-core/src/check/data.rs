@@ -22,6 +22,15 @@ use crate::domain::normalize;
 /// The only version of `marcas.json`.
 const BRANDS_VERSION: u32 = 1;
 
+/// Names in [`Brand::names`], and again in [`Brand::names_cased`], at most.
+pub const MAX_BRAND_NAMES: usize = 16;
+/// Bytes of one brand name, at most.
+pub const MAX_BRAND_NAME_BYTES: usize = 64;
+/// Words of one brand name, at most.
+pub const MAX_BRAND_NAME_WORDS: usize = 4;
+/// Letters and digits of one brand name, at least (spaces and punctuation do not count).
+pub const MIN_BRAND_NAME_CHARS: usize = 3;
+
 /// Why a data file of the checker was rejected. The messages never include an entry; a brand
 /// index or a line number is the only detail (the JSON parser's message may name a field).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -57,6 +66,11 @@ pub enum CheckDataError {
     /// repeated one, or a domain that is not normalised or has a single label.
     #[error("bad domain in brand {brand}")]
     BadDomain { brand: usize },
+    /// The brand at this index (0-based) has a name in `names` or `names_cased` outside the rules
+    /// of [`Brand::names`] and [`Brand::names_cased`], more than [`MAX_BRAND_NAMES`] in one of the
+    /// two lists, or the same name twice (in the two lists together, comparing in lowercase).
+    #[error("bad name in brand {brand}")]
+    BadName { brand: usize },
     /// Parameter list: over [`MAX_PARAMS_LINES`] lines.
     #[error("more lines than the limit")]
     TooManyLines,
@@ -79,6 +93,20 @@ pub struct Brand {
     /// 1 to [`MAX_BRAND_DOMAINS`] distinct official domains, each normalised
     /// ([`crate::domain::normalize`] leaves it unchanged) and of at least two labels.
     pub domains: Vec<String>,
+    /// Names as written in a message, matched in any case. Empty when the file has none; a brand
+    /// without `names` or `names_cased` is not recognised in the text of a message (its `tokens`
+    /// still serve the host). Each name, in either list: 1 to [`MAX_BRAND_NAME_WORDS`] words
+    /// separated by one space, with no space at the start or the end; only letters (Unicode
+    /// alphabetic), ASCII digits, space, `-`, `'`, `.` and `&`; at most [`MAX_BRAND_NAME_BYTES`]
+    /// bytes and at least [`MIN_BRAND_NAME_CHARS`] letters or digits. At most [`MAX_BRAND_NAMES`]
+    /// per list, and no name twice in the brand, in the two lists together, comparing in
+    /// lowercase. A name of 4 letters or digits or fewer is never here (director §96.1.6).
+    pub names: Vec<String>,
+    /// Names that are also common words or places, matched only as written. Empty when the file
+    /// has none. The rules of [`Brand::names`], and each name starts with an uppercase letter; a
+    /// name of 4 letters or digits or fewer has all its letters in uppercase (an acronym that is
+    /// also a common word, or an abbreviation at the start of a sentence: director §96.1.6).
+    pub names_cased: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +122,10 @@ struct RawBrand {
     id: String,
     tokens: Vec<String>,
     domains: Vec<String>,
+    #[serde(default)]
+    names: Vec<String>,
+    #[serde(default)]
+    names_cased: Vec<String>,
 }
 
 // Objects only: not the array of field values a derive also accepts (strict_json).
@@ -118,6 +150,59 @@ fn valid_domain(domain: &str) -> bool {
     domain.contains('.') && normalize(domain).as_deref() == Some(domain)
 }
 
+/// Letters and digits of a name, at most, that make it short (director §96.1.6): such a name
+/// goes in `names_cased`, all in capitals.
+const SHORT_NAME_CHARS: usize = 4;
+
+/// A character of a name that counts as a letter or a digit.
+fn is_name_alnum(c: char) -> bool {
+    c.is_alphabetic() || c.is_ascii_digit()
+}
+
+/// The rules every name follows, in `names` or `names_cased` (see [`Brand::names`]).
+fn valid_name_shape(name: &str) -> bool {
+    name.len() <= MAX_BRAND_NAME_BYTES
+        && name.split(' ').count() <= MAX_BRAND_NAME_WORDS
+        && name.split(' ').all(|word| !word.is_empty())
+        && name
+            .chars()
+            .all(|c| is_name_alnum(c) || matches!(c, ' ' | '-' | '\'' | '.' | '&'))
+        && name.chars().filter(|&c| is_name_alnum(c)).count() >= MIN_BRAND_NAME_CHARS
+}
+
+fn is_short_name(name: &str) -> bool {
+    name.chars().filter(|&c| is_name_alnum(c)).count() <= SHORT_NAME_CHARS
+}
+
+fn valid_name(name: &str) -> bool {
+    valid_name_shape(name) && !is_short_name(name)
+}
+
+fn valid_name_cased(name: &str) -> bool {
+    valid_name_shape(name)
+        && name.chars().next().is_some_and(char::is_uppercase)
+        && (!is_short_name(name)
+            || name
+                .chars()
+                .filter(|c| c.is_alphabetic())
+                .all(char::is_uppercase))
+}
+
+/// `names` and `names_cased` of one brand: each list at most [`MAX_BRAND_NAMES`], each name
+/// valid for its list, and no name twice in the two lists together, comparing in lowercase.
+fn valid_names(names: &[String], names_cased: &[String]) -> bool {
+    if names.len() > MAX_BRAND_NAMES || names_cased.len() > MAX_BRAND_NAMES {
+        return false;
+    }
+    let mut seen = HashSet::with_capacity(names.len() + names_cased.len());
+    names
+        .iter()
+        .all(|n| valid_name(n) && seen.insert(n.to_lowercase()))
+        && names_cased
+            .iter()
+            .all(|n| valid_name_cased(n) && seen.insert(n.to_lowercase()))
+}
+
 /// 1 to `max` distinct items, each `valid`.
 fn valid_list(items: &[String], max: usize, valid: fn(&str) -> bool) -> bool {
     let mut seen = HashSet::with_capacity(items.len());
@@ -125,7 +210,8 @@ fn valid_list(items: &[String], max: usize, valid: fn(&str) -> bool) -> bool {
 }
 
 /// Parses and validates a `marcas.json`:
-/// `{"version":1,"brands":[{"id":"…","tokens":["…"],"domains":["…"]}]}`, no other field, at
+/// `{"version":1,"brands":[{"id":"…","tokens":["…"],"domains":["…"]}]}`, with the optional
+/// `"names":["…"]` and `"names_cased":["…"]` in a brand (missing is empty), no other field, at
 /// most [`MAX_BRANDS_JSON_BYTES`] (checked before parsing) and 1 to [`MAX_BRANDS`] brands, each
 /// as [`Brand`] documents. Any deviation rejects the whole file (see [`CheckDataError`]).
 pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
@@ -157,6 +243,9 @@ pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
         if !valid_list(&b.domains, MAX_BRAND_DOMAINS, valid_domain) {
             return Err(CheckDataError::BadDomain { brand });
         }
+        if !valid_names(&b.names, &b.names_cased) {
+            return Err(CheckDataError::BadName { brand });
+        }
     }
     Ok(file
         .brands
@@ -165,6 +254,8 @@ pub fn parse_brands(json: &str) -> Result<Vec<Brand>, CheckDataError> {
             id: b.id,
             tokens: b.tokens,
             domains: b.domains,
+            names: b.names,
+            names_cased: b.names_cased,
         })
         .collect())
 }
