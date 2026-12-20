@@ -7,7 +7,8 @@ use korin_core::check::{
 };
 
 /// A test KPS1, sorted by bytes. `pdf` is not in it; `xn--fiqs8s` is `中国`, `xn--p1ai` is `рф`.
-const TEST_KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
+const TEST_KPS1: &str =
+    "KPS1\nco.uk\ncom\ncom.es\nes\nexample\nno\nstore\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
 
 fn psl() -> PublicSuffixes {
     PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
@@ -809,6 +810,12 @@ fn text_of_64_kib_runs_under_200_ms() {
         format!("https://{}zz", "a.".repeat(limits.text_bytes / 2 - 8)),
         format!("{}zz", "ж.".repeat(n - 8)),
         "x@a.com.zz1 ".repeat(limits.text_bytes / 12),
+        // Names whose last label looks glued on.
+        "a.com.Es ".repeat(limits.text_bytes / 9),
+        "www.a.com。es,".repeat(limits.text_bytes / 15),
+        "x@a.com.Es ".repeat(limits.text_bytes / 11),
+        format!("{}Es", "a.".repeat(limits.text_bytes / 2 - 8)),
+        "a..".repeat(limits.text_bytes / 3),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);
@@ -962,7 +969,9 @@ fn host_after_the_last_at_has_a_plain_scheme() {
 //       a PSL, when `bare_domains_searched == false` or its suffix is not known. With a PSL, a
 //       name whose last label is not a known suffix does not get away whole: the name before its
 //       last dot must be covered when that one has a known suffix (`evil.example.Gracias` names
-//       `evil.example`; review R5-1), and this holds for the hosts of links too; or
+//       `evil.example`; review R5-1), and this holds for the hosts of links too. The same goes
+//       for a name whose last label is a known suffix but looks glued on: after `。`, `｡` or
+//       `．`, or capitalised after a label with no capital (`evil.com.Es`; review R5R-1); or
 //   (d) part of the text of a link item that has no host to analyse (a dangerous scheme, or a
 //       link `parse_url` refuses), which the caller reports as dangerous or as not checkable,
 //       never as clean.
@@ -1038,6 +1047,10 @@ struct RefHost {
     /// Lower case, with `。．｡` written as `.` and no outer dots.
     name: String,
     kind: RefKind,
+    /// Its last label looks like a word glued on after a sentence-final dot: the last dot is
+    /// `。`, `｡` or `．`, or the last label starts with an upper-case letter and the label before
+    /// it has none (`evil.com.Es`).
+    glued: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1139,7 +1152,7 @@ fn is_separator(c: char) -> bool {
 /// The host in `t[from..to]` (a host part): after its last `@`, the leading run of name
 /// characters. `None` if there is none, or the run touches a character the reference does not
 /// model.
-fn ref_host_in(t: &[char], from: usize, to: usize, cut_reading: bool) -> Option<String> {
+fn ref_host_in(t: &[char], from: usize, to: usize, cut_reading: bool) -> Option<(String, bool)> {
     let part = t.get(from..to)?;
     let start = part.iter().rposition(|&c| c == '@').map_or(0, |p| p + 1);
     // (The leading name of a cut link goes up to an `http://` inside it, which starts a link of
@@ -1161,27 +1174,42 @@ fn ref_host_in(t: &[char], from: usize, to: usize, cut_reading: bool) -> Option<
     ref_name(&run)
 }
 
-/// A run of name characters as a name: lower case, dots as `.`, no outer dots. `None` without an
-/// inner dot or with two dots in a row.
-fn ref_name(run: &[char]) -> Option<String> {
+/// A run of name characters as a name (lower case, dots as `.`, no outer dots), and whether its
+/// last label looks glued on (see [`RefHost::glued`]). `None` without an inner dot or with two
+/// dots in a row.
+fn ref_name(run: &[char]) -> Option<(String, bool)> {
+    let is_dot = |c: &char| matches!(class(*c), Class::Dot | Class::Stop);
+    let from = run.iter().position(|c| !is_dot(c))?;
+    let to = run.iter().rposition(|c| !is_dot(c))? + 1;
+    let run = &run[from..to];
+    let last_dot = run.iter().rposition(is_dot)?;
+    let before_from = run[..last_dot]
+        .iter()
+        .rposition(is_dot)
+        .map_or(0, |p| p + 1);
+    let glued = run[last_dot] != '.'
+        || (run.get(last_dot + 1).is_some_and(|c| c.is_uppercase())
+            && !run[before_from..last_dot].iter().any(|c| c.is_uppercase()));
     let name: String = run
         .iter()
-        .map(|&c| match class(c) {
-            Class::Dot | Class::Stop => '.',
-            _ => c.to_ascii_lowercase(),
+        .map(|c| {
+            if is_dot(c) {
+                '.'
+            } else {
+                c.to_ascii_lowercase()
+            }
         })
         .collect();
-    let name = name.trim_matches('.');
-    (name.contains('.') && !name.contains("..")).then(|| name.to_string())
+    (!name.contains("..")).then_some((name, glued))
 }
 
 /// The hosts and dangerous schemes the reference sees in `text`.
 fn reference_hosts(text: &str) -> Vec<RefHost> {
     let t: Vec<char> = text.chars().collect();
     let mut out: Vec<RefHost> = Vec::new();
-    let mut push = |name: Option<String>, kind: RefKind| {
-        if let Some(name) = name {
-            let host = RefHost { name, kind };
+    let mut push = |name: Option<(String, bool)>, kind: RefKind| {
+        if let Some((name, glued)) = name {
+            let host = RefHost { name, kind, glued };
             if !out.contains(&host) {
                 out.push(host);
             }
@@ -1203,7 +1231,7 @@ fn reference_hosts(text: &str) -> Vec<RefHost> {
                 }
                 // With nothing after the scheme there is no item (`data: 5 GB`).
                 if (body..end).any(|k| !matches!(t[k], '.' | ',' | ';' | ':' | '!' | '?')) {
-                    push(Some(word.to_string()), RefKind::Scheme);
+                    push(Some((word.to_string(), false)), RefKind::Scheme);
                 }
                 i = end.max(body);
                 continue;
@@ -1292,28 +1320,33 @@ fn reference_hosts(text: &str) -> Vec<RefHost> {
             && i.checked_sub(2)
                 .is_some_and(|p| t[p].is_ascii_alphanumeric());
         if !opaque(before) && !opaque(after) && !local_part {
-            let run: String = t[i..j]
-                .iter()
-                .map(|&c| match class(c) {
-                    Class::Dot | Class::Stop => '.',
-                    _ => c.to_ascii_lowercase(),
-                })
-                .collect();
             // `evil.example.中国` is one longer name: its head is not a candidate.
             let longer = class(t[j - 1]) == Class::Dot
                 && after.is_some_and(|c| class(c) == Class::CjkLetter);
-            let pieces: Vec<&str> = run.split("..").collect();
+            // The pieces between two dots in a row.
+            let is_dot = |k: usize| matches!(class(t[k]), Class::Dot | Class::Stop);
+            let mut pieces: Vec<&[char]> = Vec::new();
+            let (mut from, mut k) = (i, i);
+            while k < j {
+                if k + 1 < j && is_dot(k) && is_dot(k + 1) {
+                    pieces.push(&t[from..k]);
+                    from = k + 2;
+                    k += 2;
+                } else {
+                    k += 1;
+                }
+            }
+            pieces.push(&t[from..j]);
             for (k, piece) in pieces.iter().enumerate() {
                 if longer && k + 1 == pieces.len() {
                     continue;
                 }
-                let piece: Vec<char> = piece.chars().collect();
                 let kind = if email && k == 0 {
                     RefKind::Email
                 } else {
                     RefKind::Bare
                 };
-                push(ref_name(&piece), kind);
+                push(ref_name(piece), kind);
             }
         }
         i = j;
@@ -1404,7 +1437,8 @@ fn assert_hosts_covered(text: &str, psl: Option<&PublicSuffixes>, got: &Extracte
         }
         // With a PSL, a name whose last label is not a known suffix may be a name and a glued
         // word (`evil.example.Gracias`): the name before its last dot is a host too, if that one
-        // has a known suffix.
+        // has a known suffix. The same when the last label looks glued on, even if it is a known
+        // suffix itself (`evil.com.Es`, `evil.com。es`; review R5R-1).
         let shorter = psl.and_then(|psl| {
             let (head, _) = want.name.rsplit_once('.')?;
             // (Not when the «word» is a link prefix glued to the name: a browser's host after an
@@ -1413,7 +1447,7 @@ fn assert_hosts_covered(text: &str, psl: Option<&PublicSuffixes>, got: &Extracte
             let glued_link = want.name.ends_with("http") || want.name.ends_with("https");
             (head.contains('.')
                 && !glued_link
-                && !known_suffix(&want.name, psl)
+                && (want.glued || !known_suffix(&want.name, psl))
                 && known_suffix(head, psl))
             .then(|| head.to_string())
         });
@@ -1469,7 +1503,8 @@ fn reference_extractor_sees_the_reviewed_shapes() {
         assert!(
             hosts.contains(&RefHost {
                 name: name.to_string(),
-                kind
+                kind,
+                glued: false
             }),
             "{text:?}: {hosts:?}"
         );
@@ -1545,11 +1580,13 @@ fn reference_extractor_sees_the_reviewed_shapes() {
         vec![
             RefHost {
                 name: "x.example".to_string(),
-                kind: RefKind::Email
+                kind: RefKind::Email,
+                glued: false
             },
             RefHost {
                 name: "y.example".to_string(),
-                kind: RefKind::Link
+                kind: RefKind::Link,
+                glued: false
             },
         ]
     );
@@ -1558,11 +1595,13 @@ fn reference_extractor_sees_the_reviewed_shapes() {
         vec![
             RefHost {
                 name: "x.example".to_string(),
-                kind: RefKind::Link
+                kind: RefKind::Link,
+                glued: false
             },
             RefHost {
                 name: "usuario.example".to_string(),
-                kind: RefKind::Bare
+                kind: RefKind::Bare,
+                glued: false
             },
         ]
     );
@@ -1657,6 +1696,13 @@ const REVIEW_PROBES: &[&str] = &[
     "https://evil.example.Gracias",
     "https://paypal.com%40evil.example/",
     "زورواwww.evil.example",
+    // Task 5-R5.
+    "Entra en evil.com.Es urgente",
+    "Entra en evil.com.No tardes",
+    "Entra en www.evil.com.Es urgente",
+    "a@evil.com.Es urgente",
+    "visita evil.example.Store",
+    "evil.example.Gracias.Adios",
 ];
 
 /// The property holds for every probe string of the reviews, and the reference finds hosts to
@@ -1720,6 +1766,10 @@ const TARGETS: &[&str] = &[
     "www.evil.example.Gracias",
     "https://evil.co.uk.Gracias/x",
     "a@evil.example.Gracias1",
+    "evil.com.Es",
+    "www.evil.com.Es",
+    "a@evil.com.No",
+    "https://evil.example.Store/x",
 ];
 const GLUE: &[&str] = &[
     "\"",
@@ -1759,6 +1809,9 @@ const GLUE: &[&str] = &[
     "．",
     ".Gracias",
     "。gracias",
+    ".Es",
+    "．es",
+    ".No",
     "，",
     "、",
     "「",
@@ -1981,4 +2034,61 @@ fn sentence_final_dot_without_a_space_keeps_the_domain() {
     let without = run_without_psl("visita evil.example.Gracias y https://evil.example.Gracias");
     assert_eq!(without.items, vec![link("https://evil.example.Gracias")]);
     assert!(!without.bare_domains_searched);
+}
+
+/// R5R-1: the word glued on after a sentence-final dot can be a real TLD (`Es`, `No`, `Store`).
+/// With a PSL, when the last label looks glued on (it is capitalised and the label before it has
+/// no capital, or the last dot is `。`, `｡` or `．`), the name before the last dot is an item too,
+/// beside the name as written.
+#[test]
+fn glued_capitalised_tld_keeps_the_domain() {
+    assert_eq!(
+        run("Entra en evil.com.Es urgente").items,
+        vec![domain("evil.com.Es"), domain("evil.com")]
+    );
+    assert_eq!(
+        run("Entra en evil.com.No tardes").items,
+        vec![domain("evil.com.No"), domain("evil.com")]
+    );
+    assert_eq!(
+        run("Entra en www.evil.com.Es urgente").items,
+        vec![link("http://www.evil.com.Es"), link("http://www.evil.com")]
+    );
+    assert_eq!(
+        run("a@evil.com.Es urgente").items,
+        vec![email("evil.com.Es"), email("evil.com")]
+    );
+    assert_eq!(
+        run("visita evil.example.Store").items,
+        vec![domain("evil.example.Store"), domain("evil.example")]
+    );
+    // The other dots, a link with a path, and a host after an `@`.
+    for text in ["evil.com。es", "evil.com｡es", "evil.com．es"] {
+        assert_eq!(
+            run(text).items,
+            vec![domain("evil.com.es"), domain("evil.com")],
+            "{text}"
+        );
+    }
+    assert_eq!(
+        run("https://evil.com.Es/x").items,
+        vec![link("https://evil.com.Es/x"), link("https://evil.com")]
+    );
+    let got = run("https://paypal.com\"@evil.com.Es/");
+    assert!(has_link_host(&got, "evil.com"), "{:?}", got.items);
+    // Not for a lower-case or all-capitals name (it is ambiguous, and stays one item), nor when
+    // the label before the last has a capital too.
+    for text in [
+        "evil.com.es",
+        "EVIL.COM.ES",
+        "Evil.Com.Es",
+        "https://evil.com.es/x",
+    ] {
+        assert_eq!(run(text).items.len(), 1, "{text}");
+    }
+    // Without a PSL nothing is added.
+    assert_eq!(
+        run_without_psl("www.evil.com.Es y a@evil.com.Es").items,
+        vec![link("http://www.evil.com.Es"), email("evil.com.Es")]
+    );
 }

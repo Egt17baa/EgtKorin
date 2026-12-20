@@ -65,8 +65,12 @@
 //!   label of a bare name, an e-mail domain or the host of an `http`/`www.` link is not a known
 //!   suffix and the name before its last dot has one, that shorter name is an item too: the bare
 //!   domain or e-mail domain `evil.example`, and for `https://evil.example.Gracias/x` the link
-//!   `https://evil.example` beside the link as written. One label only. Without a PSL nothing is
-//!   added, and [`Extracted::bare_domains_searched`] is `false`.
+//!   `https://evil.example` beside the link as written. The glued word can be a real TLD (`Es`,
+//!   `No`, `Store`), so the same holds, beside the name as written, when the last label looks
+//!   glued on: the last dot is `。`, `｡` or `．`, or the last label starts with an upper-case letter
+//!   and the label before it has none (`evil.com.Es` gives `evil.com.Es` and `evil.com`). A name
+//!   all in lower case (`evil.com.es`) or all in capitals stays one item. One label only. Without
+//!   a PSL nothing is added, and [`Extracted::bare_domains_searched`] is `false`.
 //! - **Scripts written without spaces** (Han, Hiragana, Katakana, Hangul, Bopomofo, Thai, Lao,
 //!   Khmer, Myanmar): such a character is a boundary before `www.` and the dangerous schemes, and a
 //!   name ends where it touches a letter or digit of another script directly or across `。`/`｡`.
@@ -606,15 +610,57 @@ fn push_host_without_last_label(
     else {
         return;
     };
-    if is_shorter_name(&normalize_dots(name), &normalize_dots(shorter), psl) {
+    let glued = last_label_looks_glued(name);
+    if is_shorter_name(&normalize_dots(name), &normalize_dots(shorter), glued, psl) {
         out.push(Cow::Owned(format!("{before}{shorter}")), ItemSource::Link);
     }
 }
 
-/// `name` (dots written `.`) does not end in a known suffix, and `shorter`, the name before its
-/// last dot, has a dot and does: `shorter` is the name, and the last label of `name` a glued word.
-fn is_shorter_name(name: &str, shorter: &str, psl: &PublicSuffixes) -> bool {
-    shorter.contains('.') && !has_known_suffix(name, psl) && has_known_suffix(shorter, psl)
+/// `shorter`, the name before the last dot of `name` (dots written `.`), is a name of its own and
+/// the last label of `name` a glued word: `shorter` has a dot and a known suffix, and `name` has
+/// no known suffix or its last label looks `glued` on (see [`last_label_looks_glued`]).
+fn is_shorter_name(name: &str, shorter: &str, glued: bool, psl: &PublicSuffixes) -> bool {
+    shorter.contains('.')
+        && (glued || !has_known_suffix(name, psl))
+        && has_known_suffix(shorter, psl)
+}
+
+/// The last label of `name` (as written, no outer dots) looks like a word glued on after a
+/// sentence-final dot, even if it is a real TLD (`evil.com.Es`, `evil.com。es`): the last dot is
+/// `。`, `｡` or `．`, or the last label starts with an upper-case letter and the label before it
+/// has none. A name all in lower case or all in capitals does not: it is one name.
+fn last_label_looks_glued(name: &str) -> bool {
+    let Some((dot_at, dot)) = name.char_indices().rev().find(|&(_, c)| is_dot(c)) else {
+        return false;
+    };
+    if dot != '.' {
+        return true;
+    }
+    let before = name.get(..dot_at).unwrap_or_default();
+    let before = before.rsplit(is_dot).next().unwrap_or_default();
+    let last = name.get(dot_at + 1..).unwrap_or_default();
+    last.chars().next().is_some_and(char::is_uppercase) && !before.chars().any(char::is_uppercase)
+}
+
+/// The parts of `run` between two dots in a row (as `str::split("..")` gives them once every dot
+/// is written `.`), as written.
+fn parts_between_dots(run: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut from = 0usize;
+    let mut dot_before: Option<usize> = None;
+    for (at, c) in run.char_indices() {
+        match (is_dot(c), dot_before) {
+            (true, Some(first)) => {
+                parts.push(run.get(from..first).unwrap_or_default());
+                from = at + c.len_utf8();
+                dot_before = None;
+            }
+            (true, None) => dot_before = Some(at),
+            (false, _) => dot_before = None,
+        }
+    }
+    parts.push(run.get(from..).unwrap_or_default());
+    parts
 }
 
 /// A link item as written; a `www.` link gets `http://` before it.
@@ -845,28 +891,34 @@ fn run_len(rest: &str, join_adjacent: bool) -> usize {
 /// local part of an e-mail, its last part is the local part and never a domain; the parts before
 /// it still are (`evil.example..soporte@x.example`).
 fn push_bare_domains(run: &str, local_part: bool, psl: &PublicSuffixes, out: &mut Collector) {
-    let normal = normalize_dots(run);
-    let mut parts = normal.split("..").peekable();
-    while let Some(part) = parts.next() {
-        if !(local_part && parts.peek().is_none()) {
-            push_bare_domain(part, psl, out);
-        }
+    let mut parts = parts_between_dots(run);
+    if local_part {
+        parts.pop();
+    }
+    for part in parts {
+        push_bare_domain(part, psl, out);
     }
 }
 
-/// Pushes one part of a run (between two or more dots) as a bare domain, without its outer dots,
-/// if it has a known suffix; if it has none but the name before its last dot has one, that name.
+/// Pushes one part of a run (between two or more dots, as written) as a bare domain, without its
+/// outer dots and with its dots written `.`, if it has a known suffix. Also the name before its
+/// last dot, when the last label is a glued word (see [`is_shorter_name`]).
 fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
-    let name = part.trim_matches('.');
+    let written = part.trim_matches(is_dot);
+    let glued = last_label_looks_glued(written);
+    let normal = normalize_dots(written);
+    let name = normal.as_ref();
     if !name.contains('.') {
         return;
     }
     if has_known_suffix(name, psl) {
         out.push(Cow::Owned(name.to_string()), ItemSource::Domain);
-    } else if let Some((shorter, _)) = name.rsplit_once('.')
-        && is_shorter_name(name, shorter, psl)
+    }
+    if let Some((shorter, _)) = name.rsplit_once('.')
+        && is_shorter_name(name, shorter, glued, psl)
     {
-        // `evil.example.Gracias`: a sentence-final dot with no space glued the next word on.
+        // `evil.example.Gracias`, `evil.com.Es`: a sentence-final dot with no space glued the
+        // next word on.
         out.push(Cow::Owned(shorter.to_string()), ItemSource::Domain);
     }
 }
@@ -875,31 +927,29 @@ fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
 /// without its trailing dots, with at least two labels, and with a PSL a known suffix or a last
 /// label that looks like a TLD. With a PSL, the parts after it are bare domain candidates.
 fn push_email_domain(run: &str, psl: Option<&PublicSuffixes>, out: &mut Collector) {
-    let normal = normalize_dots(run);
-    let mut parts = normal.split("..");
-    let name = parts.next().unwrap_or_default().trim_end_matches('.');
+    let mut parts = parts_between_dots(run).into_iter();
+    let written = parts.next().unwrap_or_default().trim_end_matches(is_dot);
+    let normal = normalize_dots(written);
+    let name = normal.as_ref();
     let known = psl.map(|psl| has_known_suffix(name, psl));
     let tld_rule = known == Some(false) && name.rsplit('.').next().is_some_and(looks_like_tld);
     let kept = name.contains('.') && (psl.is_none() || known == Some(true) || tld_rule);
     if kept {
         out.push(Cow::Owned(name.to_string()), ItemSource::Email);
     }
-    // `a@evil.example。gracias`, `a@evil.example.Gracias`: the word after the last full stop may be
-    // text, not a label. Also the name before it: with a PSL, when the name has no known suffix
-    // and the shorter one has; without one, when the last dot is `。`/`｡`.
-    let ideographic_last = run
+    // `a@evil.example。gracias`, `a@evil.example.Gracias`, `a@evil.com.Es`: the word after the last
+    // full stop may be text, not a label. Also the name before it: with a PSL, when the last
+    // label is a glued word (see [`is_shorter_name`]); without one, when the last dot is
+    // `。`/`｡`.
+    let ideographic_last = written
         .chars()
-        .take(name.chars().count())
-        .filter(|&c| is_dot(c))
-        .last()
+        .rev()
+        .find(|&c| is_dot(c))
         .is_some_and(is_ideographic_stop);
     if let Some((cut, _)) = name.rsplit_once('.')
         && cut.contains('.')
         && match psl {
-            Some(psl) => {
-                is_shorter_name(name, cut, psl)
-                    || (kept && ideographic_last && has_known_suffix(cut, psl))
-            }
+            Some(psl) => is_shorter_name(name, cut, last_label_looks_glued(written), psl),
             None => kept && ideographic_last,
         }
     {
