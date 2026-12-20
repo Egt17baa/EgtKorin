@@ -33,6 +33,10 @@ def echap_sources(sources):
     return [s for s in sources if isinstance(s, dict) and isinstance(s.get("url"), str) and s["url"].startswith(PREFIX)]
 
 
+def has_id(s):
+    return isinstance(s.get("id"), str) and s["id"] != ""
+
+
 def source_lines(build_out, sid):
     """The `source <sid> entries=N skipped=M` lines of the build report, as match objects."""
     return [m for m in map(SOURCE_LINE.fullmatch, build_out.splitlines()) if m and m.group(1) == sid]
@@ -43,6 +47,9 @@ def check_echap(sources, manifest, build_out, notes):
     the text of the build report `build_out` and the release notes `notes`."""
     errors = []
     echap = echap_sources(sources)
+    if any(not has_id(s) for s in echap):
+        errors.append("data/sources.json: an Echap source without an id (found by its URL prefix)")
+        echap = [s for s in echap if has_id(s)]
     for s in echap:
         if s.get("kind") != "hashes":
             errors.append("data/sources.json: the Echap source %s is of kind %s; Echap is a hashes-only source"
@@ -68,8 +75,8 @@ def check_echap(sources, manifest, build_out, notes):
 def echap_warnings(sources, build_out):
     """Warnings that never stop the build: CSV rows of the Echap hashes source that korin skipped."""
     out = []
-    for s in echap_sources(sources):
-        line = source_lines(build_out, s.get("id"))
+    for s in filter(has_id, echap_sources(sources)):
+        line = source_lines(build_out, s["id"])
         if s.get("kind") == "hashes" and len(line) == 1 and int(line[0].group(3)) > 0:
             out.append("%s: %s CSV rows skipped (shape drift upstream?)" % (s["id"], line[0].group(3)))
     return out

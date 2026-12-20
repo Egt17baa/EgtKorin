@@ -29,7 +29,8 @@ ESET = {"id": "eset-malware-ioc", "kind": "hashes", "format": "hashes",
         "url": "https://github.com/eset/malware-ioc/archive/refs/heads/master.zip", "name": "ESET malware-ioc",
         "license": "BSD-2-Clause"}
 CERT = {"id": "cert-polska", "kind": "phishing", "format": "domains",
-        "url": "https://hole.cert.pl/domains/v2/domains.txt", "name": "CERT Polska Warning List (NASK-PIB)", "license": "LicenseRef-CERT-Polska-Warning-List"}
+        "url": "https://hole.cert.pl/domains/v2/domains.txt", "name": "CERT Polska Warning List (NASK-PIB)",
+        "license": "LicenseRef-CERT-Polska-Warning-List"}
 STEP = "Echap hashes source"
 COMMAND = ('python3 -I scripts/check_echap.py --sources data/sources.json --manifest "$RUNNER_TEMP/out/manifest.json" '
            '--build-out "$RUNNER_TEMP/build.out"')
@@ -121,6 +122,13 @@ class CheckEchap(unittest.TestCase):
             self.assertEqual(len(got), 1, got)
             self.assertIn("CC_BY_SENTENCE", got[0])
 
+    def test_echap_source_without_id_is_an_error(self):
+        # Review m4: an Echap entry without a string `id` is an error line, never a traceback.
+        for bad in ({k: v for k, v in HASHES.items() if k != "id"}, dict(HASHES, id=None), dict(HASHES, id=3)):
+            got = errors((bad, ESET), m=manifest(bad, ESET))
+            self.assertTrue(any("without an id" in e for e in got), (bad, got))
+            self.assertEqual(ce.echap_warnings([bad], GOOD_OUT.replace("skipped=0", "skipped=4")), [])
+
     def test_messages_name_no_list_entry(self):
         # R-143: the step reads no downloaded file and no built list; its messages carry ids, kinds and counts only.
         got = errors((DOMAINS,), m=manifest(ESET), out="", notes="")
@@ -169,6 +177,13 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("withdrawal note", printed)
 
+    def test_main_fails_on_echap_source_without_id(self):
+        bad = {k: v for k, v in HASHES.items() if k != "id"}
+        code, printed = self.run_main([bad, ESET, CERT], manifest(bad, ESET, CERT), GOOD_OUT)
+        self.assertEqual(code, 1)
+        self.assertIn("::error::data/sources.json: an Echap source without an id", printed)
+        self.assertNotIn("Traceback", printed)
+
     def test_main_rejects_unreadable_input(self):
         code, printed = self.run_main([HASHES], {"format": 1, "lists": [{"x": True}]}, GOOD_OUT)
         self.assertEqual(code, 1)
@@ -197,8 +212,9 @@ class Workflow(unittest.TestCase):
         self.assertIn(
             "Si cambia la licencia o el README pasa a declarar fuentes ajenas, `echap-stalkerware-hashes` sale de "
             "`data/sources.json` (suspensión; condición (g) de su ficha, §9). La suspensión exige editar también "
-            "el paso «%s» de `.github/workflows/lists.yml`, que exige esa entrada y falla si falta; hasta que se edite, "
-            "la publicación de las listas se detiene (falla cerrada, sin publicar datos de Echap)." % name, review)
+            "el paso «%s» de `.github/workflows/lists.yml`, que exige esa entrada y falla si falta; hasta que se "
+            "edite, la publicación de las listas se detiene (falla cerrada, sin publicar datos de Echap)." % name,
+            review)
         self.assertNotIn("echap-stalkerware-domains", review)
         self.assertNotIn("las dos entradas", review)
         self.assertNotIn("«stalkerware-indicators (C2 domains)»", review)

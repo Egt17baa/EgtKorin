@@ -787,8 +787,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   una regla de sufijo (`||dominio^`) de ella; la resta va **antes** de unirla a su `kind` y antes
   de never-block, así que otra fuente del mismo `kind` que liste el dominio por sí misma lo
   conserva. Las fuentes `kind: "exclude"` no generan lista ni aparecen en `sources` del
-  manifiesto. Uso actual: `durablenapkin-scam` resta `norwegianlist` (dictamen
-  `docs/legal/fuentes-de-datos.md#durablenapkin-scam`).
+  manifiesto. Hoy ninguna fuente de `data/sources.json` usa `exclude`: la que lo usaba salió de la V1 con la
+  tarea FP-R del Plan 5c (`docs/legal/fuentes-de-datos.md#norwegianlist`).
 - **Listas emitidas.** Solo los `kind` con al menos una fuente o una lista propia, en el orden fijo
   `ads, trackers, phishing, malware, hashes`, con `id` = `kind`. Las fuentes de cada lista aparecen en
   el orden de `sources.json` y la propia al final. Nombre del fichero:
