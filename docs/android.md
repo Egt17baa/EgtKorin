@@ -2507,8 +2507,8 @@ opción recomendada:
   ningún archivo atascado.
 - **Solo para el cierre** (6, 18, 19, 21, 22, 23, 24; también el 7, aunque se respondió en la clase B): «Aceptar para
   el cierre»; cada uno se arregla, o se mide como seguro, antes de la V1.
-- **El resto** (4, 5, 11, 13, 16, 17, 20): «Aceptar». El 12 se aceptó antes, el mismo día, para el 5b; cuenta como
-  aceptado solo para el cierre hasta que el titular lo confirme para la V1 (decisiones 7 §56.5).
+- **El resto** (4, 5, 11, 13, 16, 17, 20): «Aceptar». El 12 se aceptó antes, el mismo día, para el 5b, y el titular lo
+  aceptó también para la V1 el 2026-12-19 (decisiones 7 §63; registro R-101).
 
 Dos clases de aceptación: **para la V1 (queda escrito en la documentación)**, la V1 sale con el límite escrito; **solo
 para el cierre del 5b (se arregla o se mide como seguro antes de la V1)**, el 5b se cierra con él abierto. Puertas
@@ -2580,9 +2580,9 @@ coincidencias» anterior) sobre algo que EgtKorin no ha vuelto a leer: cada uno 
 12. **Límite declarado 12 — Archivo vaciado después de escribirlo: «parcial»** (§43.5; registro R-101; clase A). Un
     archivo escrito y luego dejado vacío de verdad conserva «No se pudo analizar», y el módulo parcial, hasta que
     tenga contenido, se borre o el teléfono se reinicie (descrito arriba, al final de la regla B). Aceptado por el
-    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43) para el 5b: solo para el
-    cierre del 5b, hasta que el titular lo confirme para la V1 (decisiones 7 §56.5; se le pregunta en una línea). Sin
-    otra condición; el Plan 6 (lectura por MediaStore) distingue los dos casos.
+    titular el 2026-12-19 (antes de la lista, entre las tres preguntas de decisiones 7 §43) para el 5b. Aceptado para la
+    V1 por el titular el 2026-12-19 (decisiones 7 §63; registro R-101). Sin otra condición; el Plan 6 (lectura por
+    MediaStore) distingue los dos casos.
 13. **Límite declarado 13 — El reloj del móvil se adelanta** (§43.2, caso 3; registro R-101; clase A). Escrito
     arriba, tras la regla B, con su aceptación: para la V1, sin condición.
 14. **Límite declarado 14 — Android cierra EgtKorin: nadie vigila hasta que vuelve** (registro R-116; clase B).

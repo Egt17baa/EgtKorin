@@ -154,7 +154,7 @@ con su respuesta y la fecha (2026-12-19). Ninguno da un «Sin coincidencias» nu
 
 | Clase | Qué significa | Límites | Su respuesta |
 |---|---|---|---|
-| **A — malas noticias que pueden ser falsas** | EgtKorin dice «parcial» o «No se pudo analizar» de más | 4, 5, 6, 11, 12, 13, 16, 19, 23, 24 | «Aceptar» (6, 19, 23, 24 solo para el cierre; 12, ver la pregunta del apartado 10) |
+| **A — malas noticias que pueden ser falsas** | EgtKorin dice «parcial» o «No se pudo analizar» de más | 4, 5, 6, 11, 12, 13, 16, 19, 23, 24 | «Aceptar» (6, 19, 23, 24 solo para el cierre; 12 también para la V1, apartado 10) |
 | **B — una palabra buena que sigue a la vista un tiempo acotado** | «Tiempo real», la notificación o un «Sin coincidencias» anterior, sobre algo no vuelto a mirar | 1, 7, 14, 15 | «Aceptar», sabiendo que son excepciones a su regla (7 solo para el cierre) |
 | **C — EgtKorin podría dejar vacío el archivo de otra app** | Por mirarlo en mal momento (R-106) | 2, 3, 8, 9, 10 y la línea M-2 | «Aceptar con D1»: valen si en su móvil no aparece ningún archivo atascado |
 | **Coste** | Batería y CPU | 21, 22 | «Aceptar para el cierre»; se arreglan o se miden **antes de D1** |
@@ -281,6 +281,8 @@ aparece, sin cambios, en `docs/claves.md` (donde se guarda la contraseña de la 
 **¿El límite 12 (un archivo que se vacía después de escribirlo queda «parcial»), que aceptó para el cierre del 5b,
 cuenta también como aceptado para la V1?** (Recomendado: sí.)
 
+Respuesta del titular, 2026-12-19: sí, también para la V1 (decisiones 7 §63; registro R-101).
+
 ## 11. Lo probado al cierre (ejecución 50535931966, `6cc2cd6`)
 
 - **Ningún fallo del producto en ninguna de las cinco versiones.** Las pruebas básicas del emulador (smoke) pasaron
@@ -318,7 +320,7 @@ cuenta también como aceptado para la V1?** (Recomendado: sí.)
 - **D1**, las comprobaciones en su móvil por USB, antes de instalar el APK en un móvil real y antes de la PR de la V1.
   La clase C de límites vale solo si D1 no encuentra ningún archivo atascado.
 - **R-119 y R-120** (coste en batería y CPU, límites 21 y 22): arreglados o medidos antes de D1.
-- **Los límites solo para el cierre** (6, 7, 18, 19, 23, 24 y la línea M-2), y el 12 hasta que usted responda.
+- **Los límites solo para el cierre** (6, 7, 18, 19, 23, 24 y la línea M-2).
 - **La prueba de estrés** sobre el candidato a V1.
 - **R-04**: la prueba común de la «costura» motor → app → pantalla.
 - **R-126**: la matriz de las cinco versiones termina en verde por sí sola.
