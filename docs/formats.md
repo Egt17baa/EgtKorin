@@ -546,11 +546,15 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los que UTS-46 ignora), los controles de dirección
   `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069` **y** los demás que no se pintan
   (revisión I-1 del commit 3): `U+2061`–`U+2064`, `U+206A`–`U+206F`, `U+E0000`–`U+E0FFF` (etiquetas y
-  selectores de variación suplementarios), `U+1BCA0`–`U+1BCA3`, `U+17B4`–`U+17B5`. `extract` sigue
+  selectores de variación suplementarios), `U+1BCA0`–`U+1BCA3`, `U+17B4`–`U+17B5`,
+  `U+1D173`–`U+1D17A`. `extract` sigue
   cortando un host en todos ellos salvo los que UTS-46 ignora (ningún navegador abre ese nombre). Se
-  comparan con `check::fold_for_match` (sin esos caracteres ni los rellenos hangul `U+115F`, `U+1160`,
-  `U+3164`, `U+FFA0`, que son letras y por eso no cortan una palabra; minúsculas, sin acentos latinos,
-  `skeleton`, minúsculas). Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
+  comparan con `check::fold_for_match` (sin esos caracteres; minúsculas, sin acentos latinos,
+  `skeleton`, minúsculas). Los rellenos hangul `U+115F`, `U+1160`, `U+3164`, `U+FFA0` se ven en
+  blanco: separan palabras como un espacio (una palabra acaba en uno y `fold_for_match` lo lee como
+  espacio), así que «paquete<U+3164>retenido» son dos palabras y casa. Límite para la lista R: uno
+  dentro de una palabra («paq<U+3164>uete») la parte y no casa; se prefirió a unir dos palabras.
+  Límite para la lista R (§106.1, sin medir): un control de dirección dentro de un enlace o
   junto a él puede mostrar una dirección distinta de la comprobada; 5c no añade señal por ello. Un nombre de `n` palabras casa con `n` palabras seguidas
   iguales (palabras enteras). Un nombre de `names_cased` necesita además que su primera palabra
   empiece por mayúscula o esté toda en mayúsculas; si está escrito todo en mayúsculas, todas sus

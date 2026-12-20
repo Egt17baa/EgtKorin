@@ -27,7 +27,8 @@ pub(crate) fn is_zero_width(c: char) -> bool {
 /// default-ignorable code points no text view draws (review I-1 of Task 10b commit 3): the
 /// invisible operators U+2061–U+2064, the deprecated format characters U+206A–U+206F, the tags
 /// U+E0000–U+E0FFF (with the variation selectors supplement), the shorthand format controls
-/// U+1BCA0–U+1BCA3 and the Khmer inherent vowels U+17B4–U+17B5. The extractor ignores only those
+/// U+1BCA0–U+1BCA3, the Khmer inherent vowels U+17B4–U+17B5 and the musical format controls
+/// U+1D173–U+1D17A. The extractor ignores only those
 /// of [`is_zero_width`] and still ends a host at the others (UTS-46 disallows the controls: a name
 /// no browser opens is not checked as if it were another); only the words of a message,
 /// [`fold_for_match`] and the trim of the sender line skip them.
@@ -43,11 +44,14 @@ pub(crate) fn is_invisible_in_text(c: char) -> bool {
             | '\u{206A}'..='\u{206F}'
             | '\u{17B4}'..='\u{17B5}'
             | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E0FFF}')
 }
 
-/// The hangul fillers U+115F, U+1160, U+3164 and U+FFA0: letters (so a word runs over them) that
-/// show as blank; [`fold_for_match`] drops them (review I-1 of Task 10b commit 3).
+/// The hangul fillers U+115F, U+1160, U+3164 and U+FFA0: letters that show as blank. They separate
+/// words like a space (the message's words end at one, and [`fold_for_match`] reads one as a
+/// space), so «paquete<U+3164>retenido» is two words, never one that matches nothing; one inside
+/// a word splits it (a limit for list R).
 pub(crate) fn is_hangul_filler(c: char) -> bool {
     matches!(c, '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}')
 }
@@ -59,7 +63,7 @@ pub(crate) fn is_combining_accent(c: char) -> bool {
 }
 
 /// `s` folded for matching: lowercase, without the invisible characters of
-/// [`is_invisible_in_text`], the hangul fillers of [`is_hangul_filler`] and the combining accents of [`is_combining_accent`], without the
+/// [`is_invisible_in_text`] (a hangul filler of [`is_hangul_filler`] read as a space) and the combining accents of [`is_combining_accent`], without the
 /// diacritics of the Latin letters of U+00C0–U+017F (`á` → `a`,
 /// `ñ` → `n`, `ü` → `u`: the fixed table of [`skeleton`]), through [`skeleton`] (look-alikes of
 /// other scripts and widths become their prototype) and lowercase again. Two names that fold the
@@ -70,7 +74,8 @@ pub(crate) fn is_combining_accent(c: char) -> bool {
 pub fn fold_for_match(s: &str) -> String {
     let lower: String = s
         .chars()
-        .filter(|&c| !is_invisible_in_text(c) && !is_hangul_filler(c) && !is_combining_accent(c))
+        .filter(|&c| !is_invisible_in_text(c) && !is_combining_accent(c))
+        .map(|c| if is_hangul_filler(c) { ' ' } else { c })
         .flat_map(char::to_lowercase)
         .collect();
     skeleton(&lower).to_lowercase()

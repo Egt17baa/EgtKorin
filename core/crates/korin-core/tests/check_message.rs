@@ -1495,8 +1495,8 @@ fn holder_users_pages_host_keeps_brand_in_path() {
 /// Default-ignorable code points no Android text view draws (review I-1), beyond those of UTS-46
 /// and the bidirectional controls: the invisible operators, the deprecated format characters, the
 /// tags (and the variation selectors supplement inside that block), the shorthand format controls
-/// and the Khmer inherent vowels.
-const MORE_INVISIBLES: [char; 23] = [
+/// the Khmer inherent vowels and the musical format controls.
+const MORE_INVISIBLES: [char; 31] = [
     '\u{2061}',
     '\u{2062}',
     '\u{2063}',
@@ -1520,15 +1520,23 @@ const MORE_INVISIBLES: [char; 23] = [
     '\u{1BCA3}',
     '\u{17B4}',
     '\u{17B5}',
+    '\u{1D173}',
+    '\u{1D174}',
+    '\u{1D175}',
+    '\u{1D176}',
+    '\u{1D177}',
+    '\u{1D178}',
+    '\u{1D179}',
+    '\u{1D17A}',
 ];
 
-/// The hangul fillers: letters that show as blank (review I-1); the folding drops them.
+/// The hangul fillers: letters that show as blank (review I-1); a word ends at one, like at a space.
 const HANGUL_FILLERS: [char; 4] = ['\u{115F}', '\u{1160}', '\u{3164}', '\u{FFA0}'];
 
 /// Review I-1: a character that does not show, inside a word of column A or B, never hides the ask.
 #[test]
 fn invisible_code_points_never_hide_an_ask_word() {
-    for c in MORE_INVISIBLES.iter().chain(&HANGUL_FILLERS) {
+    for c in MORE_INVISIBLES {
         for (text, class) in [
             (
                 format!("Su paq{c}uete está retenido https://otra.test/x"),
@@ -1560,7 +1568,7 @@ fn invisible_code_points_never_hide_an_ask_word() {
 /// Review I-1: the same characters inside a brand name never hide the name.
 #[test]
 fn invisible_code_points_never_hide_a_brand_name() {
-    for c in MORE_INVISIBLES.iter().chain(&HANGUL_FILLERS) {
+    for c in MORE_INVISIBLES {
         let name = format!("Paque{c}tix");
         assert_eq!(fold_for_match(&name), fold_for_match("paquetix"), "{c:?}");
         let text = format!("{name}: su envio sale hoy https://otra.test/p");
@@ -1764,5 +1772,40 @@ fn money_asks_by_imperative_never_by_infinitive() {
             Some("money"),
             "{text}"
         );
+    }
+}
+
+/// A hangul filler shows as blank: between two words it separates them like a space, so it never
+/// joins them into one word that matches nothing. Inside a word it splits the word too: a limit
+/// for list R (formats.md), never a joined pair.
+#[test]
+fn hangul_filler_separates_words() {
+    for f in HANGUL_FILLERS {
+        assert_eq!(
+            fold_for_match(&format!("Paquetix{f}Envios")),
+            fold_for_match("Paquetix Envios"),
+            "{f:?}"
+        );
+        for text in [
+            format!("Su paquete{f}retenido https://otra.test/x"),
+            format!("Su{f}paquete{f}{f}está{f}retenido https://otra.test/x"),
+        ] {
+            let report = check_default(&text);
+            assert_eq!(
+                ask(&report, "otra.test").as_deref(),
+                Some("delivery"),
+                "{text:?}"
+            );
+        }
+        let text = format!("Paquetix{f}: su envio sale hoy https://otra.test/p");
+        let report = check_default(&text);
+        assert_eq!(
+            part(item(&report, "otra.test"), SignalCode::BrandNamedElsewhere),
+            "Paquetix",
+            "{text:?}"
+        );
+        // The limit: inside a word it splits it.
+        let report = check_default(&format!("Su paq{f}uete está retenido https://otra.test/x"));
+        assert_eq!(ask(&report, "otra.test"), None, "{f:?}");
     }
 }

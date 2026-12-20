@@ -58,7 +58,7 @@ use std::sync::LazyLock;
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
 use super::extract::{Extracted, ItemSource, ItemSpan, extract_with_spans};
-use super::fold::{fold_for_match, is_combining_accent, is_invisible_in_text};
+use super::fold::{fold_for_match, is_combining_accent, is_hangul_filler, is_invisible_in_text};
 use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
 use super::run::parse_item;
@@ -160,18 +160,21 @@ fn is_all_caps(s: &str) -> bool {
 /// The byte ranges of the words of `s` (see the [module](self)): a word starts at a letter or an
 /// ASCII digit and runs over letters, digits, invisible characters ([`is_invisible_in_text`]) and
 /// combining accents; it ends after its last letter, digit or accent (an invisible character
-/// after it is not part of it).
+/// after it is not part of it), and at a hangul filler ([`is_hangul_filler`]), which shows as
+/// blank and separates words like a space.
 fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut chars = s.char_indices().peekable();
     std::iter::from_fn(move || {
         let (first, mut end) = loop {
             let (i, c) = chars.next()?;
-            if is_name_alnum(c) {
+            if is_name_alnum(c) && !is_hangul_filler(c) {
                 break (i, i + c.len_utf8());
             }
         };
         while let Some(&(i, c)) = chars.peek() {
-            if is_name_alnum(c) || is_combining_accent(c) {
+            if is_hangul_filler(c) {
+                break;
+            } else if is_name_alnum(c) || is_combining_accent(c) {
                 end = i + c.len_utf8();
             } else if !is_invisible_in_text(c) {
                 break;
@@ -327,10 +330,10 @@ static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
     out
 });
 
-/// Blank inside a line, for [`ends_sentence`]: a space, a tab, `\r` or a character that does not
-/// show ([`is_invisible_in_text`]).
+/// Blank inside a line, for [`ends_sentence`]: a space, a tab, `\r`, a hangul filler or a
+/// character that does not show ([`is_invisible_in_text`]).
 fn is_line_blank(c: char) -> bool {
-    matches!(c, ' ' | '\t' | '\r') || is_invisible_in_text(c)
+    matches!(c, ' ' | '\t' | '\r') || is_invisible_in_text(c) || is_hangul_filler(c)
 }
 
 /// What ends a sentence for the asks (director §113.1): `.`, `!`, `?`, `¿` and `¡`, except a `.`
