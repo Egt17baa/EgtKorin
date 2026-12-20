@@ -431,7 +431,7 @@ def vias_from_sources(doc):
 def lookup(release, name, vias):
     """[(kind, listed name, source name, via)] for every list and source of the publication that lists `name`; []
     only if the publication can tell that no list holds it; UNKNOWN otherwise (a withheld kind, amendment 67: the
-    source may still list it)."""
+    source may still list it; a listing kind with more than one source, whose name is not known to list it)."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -439,7 +439,10 @@ def lookup(release, name, vias):
         data, sources = release.lists[kind]
         listed = kfl_listed_name(data, name)
         if listed:
-            found.extend((kind, listed, s, vias.get(s) or via_for(u)) for s, u in sources)
+            if len(sources) != 1:  # decision (j): exact with one source; which of several lists it is not known
+                return UNKNOWN
+            (s, u), = sources
+            found.append((kind, listed, s, vias.get(s) or via_for(u)))
     if not found and release.withheld:
         return UNKNOWN
     return found
@@ -505,7 +508,7 @@ def read_marker(comment):
 
 def reply(tid, values, pairs=(), state=None):
     """A T text: Spanish, its automatic line, English, its automatic line (rules 4.1.5 and 4.1.7). With pairs, the
-    text is repeated for each list and source (rule 4.1.3)."""
+    text is repeated for each list (rule 4.1.3), each with its one source."""
     out = [] if state is None else [marker(state)]
     for lang in ("es", "en"):
         rows = pairs or [None]

@@ -335,6 +335,25 @@ class Unreadable(unittest.TestCase):
         a = fp.triage(report("anuncio.test"), self.withheld(), VIAS, [], NOW)
         self.assertEqual(a.text_id, "listed_facts")
 
+    def multi(self):
+        two = {"ads": [("Fuente A", "https://a.test/x"), ("Fuente B", "https://b.test/y")]}
+        return release(lists={"ads": [("anuncio.test", False)], "phishing": [("listado.test", False)]}, sources=two)
+
+    def test_multi_source_kind_never_attributes_to_a_source_that_may_not_list_it(self):
+        a = fp.triage(report("anuncio.test"), self.multi(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "lists_unreadable")
+        for source in ("Fuente A", "Fuente B", "a.test", "b.test"):
+            self.assertNotIn(source, a.comment)
+        self.assertEqual(fp.triage(report("listado.test"), self.multi(), VIAS, [], NOW).text_id, "listed_facts")
+        first = fp.triage(report("anuncio.test"), release(lists={"ads": [("anuncio.test", False)]}), VIAS, [], NOW)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": first.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, self.multi(), VIAS, NOW + datetime.timedelta(days=3)))
+        end = fp.daily_look(issue, comments, self.multi(), VIAS, NOW + datetime.timedelta(days=14))
+        for source in ("Fuente A", "Fuente B"):
+            self.assertNotIn(source, end.comment)
+        r = fp.monthly_relation([{"number": 12, "name": "anuncio.test"}], self.multi(), NOW)
+        self.assertEqual((r.still, r.actions), ([12], []))
+
     def test_kind_both_published_and_withheld_is_unreadable(self):
         self.assertIsInstance(release(manifest_extra={"withheld": ["phishing"]}), fp.Unreadable)
 
