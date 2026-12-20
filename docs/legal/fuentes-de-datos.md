@@ -144,10 +144,10 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`peterdavehello-shorteners`](#peterdavehello-shorteners) | PeterDaveHello url-shorteners | shorteners | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` | domains | CC-BY-SA-4.0 | libre, sin registro | **admitida con condiciones** (solo «Precaución») |
 | [`publicsuffix-list`](#publicsuffix-list) | Public Suffix List (Mozilla Foundation) | psl | `https://publicsuffix.org/list/public_suffix_list.dat` | psl | MPL-2.0 | libre, sin registro | **admitida con condiciones** (fichero separado) |
 | [`crux-top-1m`](#crux-top-1m) | Chrome UX Report (CrUX) top 1M origins (Google) | popularity | `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/` (el `AAAAMM.csv.gz` más reciente) | crux-csv | CC-BY-4.0 | libre, sin registro | **admitida con condiciones** (2026-12-20; solo regla 5, nunca publicada; §10.2) |
-| [`et-open-phishing`](#et-open-phishing) | Emerging Threats Open (phishing rules, ET-authored subset) | phishing | `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules` | suricata-et | BSD-3-Clause | libre, sin registro | **admitida con condiciones** (subconjunto); **no entra en la V1** (2026-12-20) |
+| [`et-open-phishing`](#et-open-phishing) | Emerging Threats Open (phishing rules, ET-authored subset) | phishing | `https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules` | suricata-et | BSD-3-Clause | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`ublock-badware`](#ublock-badware) | uBlock Origin uAssets (Badware risks) | malware | `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20) |
 | [`echap-stalkerware-websites`](#echap-stalkerware-websites) | Echap stalkerware-indicators (websites) | — | `https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml` (solo `websites`) | echap-websites | CC-BY-4.0 | libre, sin registro | **no activable** en la V1 (§10.3); sin entrada |
-| [`zscaler-iocs`](#zscaler-iocs) | Zscaler ThreatLabz IOCs | hashes | `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip` | hashes-text (zip, `members: "*/*.txt"`) | MIT | libre, sin registro | **admitida con condiciones** (solo SHA-256) |
+| [`zscaler-iocs`](#zscaler-iocs) | Zscaler ThreatLabz IOCs | hashes | `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip` | hashes-text (zip, `members: "*/*.txt"`) | MIT | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`easylist`](#easylist) | EasyList | ads | `https://easylist.to/easylist/easylist.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
 | [`easyprivacy`](#easyprivacy) | EasyPrivacy | trackers | `https://easylist.to/easylist/easyprivacy.txt` | adblock | GPL-3.0-or-later (rama GPL de la doble licencia) | libre, sin registro | **admitida con condiciones** (2026-12-11) |
 | [`adguard-base-adservers`](#adguard-base-adservers) | AdGuard Filters (Base, adservers) | ads | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
@@ -1461,7 +1461,8 @@ medidos no se publican.
 | `jcoscia-evasive-ads` | **sin medición en la V1** | — |
 | `perflyst-smarttv` | **no entra en la V1** | — |
 | `peterdavehello-shorteners`, `shadowwhisperer-urlshortener` | se activan con C0.2.c | Acortadores, «Precaución» sin texto de estafa: el texto («es un acortador de enlaces») es cierto y neutro. |
-| `publicsuffix-list`, `zscaler-iocs` | no aplica | No es lista de bloqueo; no contiene dominios. |
+| `publicsuffix-list` | no aplica | No es lista de bloqueo; no contiene dominios. |
+| `zscaler-iocs` | **no entra en la V1** | — |
 | `cert-polska` | **`confirmed`; se mantiene** | FP-0: 503 coincidencias entre los 100 000 primeros, 0 legítimas; entradas fechadas, caducan a unos seis meses. |
 | `shadowwhisperer-malware` | **retirada** | Veredicto literal en su ficha (§3). |
 | `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Decisión del proyecto sobre su producto (§1.5); no valora la fuente ni sus datos. Medición FP-0. |
@@ -2040,7 +2041,7 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
     alterar el texto de ET.
 - **Veredicto:** **admitida con condiciones, solo el subconjunto (a)–(d)**. El fichero completo y
   la extracción de tweedge: *[no se usan: el fichero completo no cumple las condiciones (a)–(d) y la extracción de
-  tweedge no aplica (b) ni (c)]*. Valor práctico bajo (unos 80 dominios). *[2026-12-20: no entra en la V1.]*
+  tweedge no aplica (b) ni (c)]*. Valor práctico bajo (unos 80 dominios). **2026-12-20: no entra en la V1.**
 
 ### ublock-badware
 
@@ -2103,9 +2104,8 @@ esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen
   `8c01e81`, 2026-10-29).
 - **Descarga:** `https://github.com/threatlabz/iocs/archive/refs/heads/main.zip`, `archive: "zip"`,
   `members: "*/*.txt"`, formato nuevo `hashes-text` (extracción por expresión regular de SHA-256, con prueba).
-  `kind: "hashes"`. *[El 2026-12-20 el *proxy* de la sesión respondió 403 a la descarga del zip, como con ESET; la CI la
-  verifica.]*
-- **Licencia:** `MIT`; aviso íntegro en `NOTICE`.
+  `kind: "hashes"`.
+- **Licencia:** `MIT`; aviso íntegro en `NOTICE` si entra.
 - **Condiciones** (dictamen del 2026-12-11, §3.15): (a) solo SHA-256 de los ficheros de IOC de campañas; (b) se
   excluyen las URL de GitHub, de Google Play y de alojamientos legítimos y cualquier dominio de servicio compartido;
   (c) los nombres de paquete sacados de enlaces de Play solo entrarían tras una revisión manual (¿sigue publicada?,
@@ -2117,7 +2117,7 @@ esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen
 - **Atribución.** Manifiesto: `name: "Zscaler ThreatLabz IOCs"`, `license: "MIT"`. `NOTICE`:
   `- Zscaler ThreatLabz IOCs, SHA-256 hashes from the .txt files (MIT) - Copyright (c) 2022 Zscaler ThreatLabz - https://github.com/threatlabz/iocs`,
   con el texto MIT.
-- **Veredicto:** **admitida con condiciones** (solo SHA-256).
+- **Veredicto:** **admitida con condiciones** (solo SHA-256). **2026-12-20: no entra en la V1.**
 
 ### easylist
 

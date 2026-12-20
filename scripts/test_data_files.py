@@ -77,6 +77,8 @@ OUT_OF_V1_SOURCES = {
     "adguard-tracking-servers-firstparty",
     # Plan 5c Task 17 (director §123): they keep their card; not measured in the V1 / not in the V1.
     "jcoscia-evasive-ads", "perflyst-smarttv",
+    # Director §125: not in the V1; each keeps its card.
+    "zscaler-iocs", "et-open-phishing",
 }
 # Plan 5c Task 17: the ads and trackers sources of §11: id -> (kind, format, manifest name, licence, attribution_url,
 # valid entries the build counted on 2026-12-20, or None for the AdGuard sections, whose cap is the group's).
@@ -122,7 +124,50 @@ OUT_OF_V1_ATTRIBUTIONS = (
     "uBlock", "uAssets",
     # Plan 5c Task 17 (director §123): not in the V1.
     "evasive-ads-blocklist", "jcoscia", "SmartTV",
+    # Director §125: not in the V1.
+    "Zscaler", "ThreatLabz", "threatlabz/iocs", "Copyright (c) 2022 Zscaler ThreatLabz",
+    "Emerging Threats", "emerging-phishing.rules", "Copyright (c) 2003-2026, Emerging Threats", "Proofpoint",
 )
+# Director §125: NOTICE attributes only the sources of data/sources.json. Each id -> the text that is its attribution
+# in NOTICE (several ids may share one line); every data bullet of NOTICE holds the text of at least one id, but for
+# the project's own lists and the engine's Unicode file, which are not sources of the channel.
+NOTICE_SOURCE_ATTRIBUTIONS = {
+    "shadowwhisperer-ads": "ShadowWhisperer BlockLists: Ads, Tracking (Unlicense",
+    "shadowwhisperer-tracking": "ShadowWhisperer BlockLists: Ads, Tracking (Unlicense",
+    "anudeep-adservers": "Anudeep's Blacklist, adservers.txt (MIT)",
+    "perflyst-android-tracking": "Perflyst PiHoleBlocklist: android-tracking.txt",
+    "perflyst-session-replay": "android-tracking.txt, SessionReplay.txt (MIT)",
+    "adguard-cname-trackers": "AdGuard CNAME disguised trackers list",
+    "easylist": "EasyList and EasyPrivacy, by The EasyList authors",
+    "easyprivacy": "EasyList and EasyPrivacy, by The EasyList authors",
+    "adguard-base-adservers": "AdGuard Filters (ad server and tracking server sections)",
+    "adguard-mobile-adservers": "AdGuard Filters (ad server and tracking server sections)",
+    "adguard-spanish-adservers": "AdGuard Filters (ad server and tracking server sections)",
+    "adguard-tracking-servers": "AdGuard Filters (ad server and tracking server sections)",
+    "adguard-mobile-tracking": "AdGuard Filters (ad server and tracking server sections)",
+    "notrack-trackers": "NoTrack Tracker Blocklist, by QuidsUp",
+    "cert-polska": "CERT Polska Warning List (NASK-PIB)",
+    "eset-malware-ioc": "ESET malware-ioc (BSD-2-Clause)",
+    "talos-iocs": "Cisco Talos IOCs, SHA-256 hashes",
+    "echap-stalkerware-hashes": "Stalkerware Indicators of Compromise, by Echap",
+    "shadowwhisperer-urlshortener": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
+    "shadowwhisperer-dynamic": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
+    "shadowwhisperer-free": "ShadowWhisperer BlockLists: UrlShortener, Dynamic, Free (Unlicense",
+    "peterdavehello-shorteners": "URL Shorteners, by Peter Dave Hello",
+    "publicsuffix-list": "Public Suffix List, Mozilla Foundation and contributors",
+    "crux-top-1m": "Chrome UX Report (CrUX) by Google",
+}
+# The data bullets of NOTICE that are no source of data/sources.json.
+NOTICE_NON_SOURCE_DATA = ("EgtKorin own lists (data/lists/ads.txt, data/lists/trackers.txt)",
+                          "Unicode confusables.txt (Unicode Technical Standard #39)")
+# The copyright each MIT source of data/sources.json keeps in NOTICE's MIT notice.
+MIT_COPYRIGHTS = {
+    "anudeep-adservers": "Copyright (c) 2018 Anudeep ND",
+    "perflyst-android-tracking": "Copyright (c) 2018 Perflyst",
+    "perflyst-session-replay": "Copyright (c) 2018 Perflyst",
+    "adguard-cname-trackers": "Copyright 2021 Adguard Software Ltd",
+}
+MIT_NOTICE_HEAD = "MIT permission notice, applicable to the MIT-licensed"
 # Every CI check identifies Echap by this URL prefix, never by its name (credit removal, director S4).
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 ECHAP_REPO = "https://github.com/AssoEchap/stalkerware-indicators"
@@ -812,6 +857,57 @@ class SourcesJson(unittest.TestCase):
         head = notice.split("MIT permission notice, applicable to the MIT-licensed lists above", 1)[1].split("):", 1)[0]
         self.assertEqual(flat(head).strip(), "(Copyright (c) 2018 Anudeep ND; Copyright (c) 2018 Perflyst; "
                                              "Copyright 2021 Adguard Software Ltd")
+
+    def notice_data_bullets(self):
+        """The `- ` lines of NOTICE's two data sections (the distributed lists and the Plan 5c sources)."""
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        data = notice.split("\nData (block lists distributed by the signed list channel)\n", 1)[1]
+        bullets = [l for l in data.splitlines() if l.startswith("- ")]
+        self.assertGreater(len(bullets), 10)
+        return bullets
+
+    def test_notice_attributes_exactly_the_sources_of_sources_json(self):
+        # Director §125, both ways: each id of data/sources.json has its attribution in NOTICE, and each data
+        # attribution of NOTICE is that of an id of data/sources.json.
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        ids = {s["id"] for s in self.doc["sources"]}
+        self.assertEqual(set(NOTICE_SOURCE_ATTRIBUTIONS), ids)
+        for sid, text in NOTICE_SOURCE_ATTRIBUTIONS.items():
+            self.assertIn(text, notice, sid)
+        for bullet in self.notice_data_bullets():
+            if any(bullet.startswith("- " + n) for n in NOTICE_NON_SOURCE_DATA):
+                continue
+            self.assertTrue(any(text in bullet for text in NOTICE_SOURCE_ATTRIBUTIONS.values()), bullet)
+        for sid in OUT_OF_V1_SOURCES:
+            self.assertNotIn(sid, NOTICE_SOURCE_ATTRIBUTIONS)
+
+    def test_mit_notice_only_while_an_mit_source_remains(self):
+        # Director §125: the MIT notice stays only while a data source is MIT, once, naming only their copyrights.
+        notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+        mit = {s["id"] for s in self.doc["sources"] if s["license"] == "MIT"}
+        self.assertEqual(set(MIT_COPYRIGHTS), mit)
+        self.assertEqual(notice.count(MIT_NOTICE_HEAD), 1 if mit else 0)
+        if mit:
+            head = flat(notice.split(MIT_NOTICE_HEAD, 1)[1].split("):", 1)[0])
+            named = set(re.findall(r"Copyright[^;]*", head.split("(", 1)[1]))
+            self.assertEqual({n.strip() for n in named}, set(MIT_COPYRIGHTS.values()))
+
+    def test_every_data_licence_text_is_used_by_a_source(self):
+        # Director §125: a licence text of LICENSES/ for data that no source uses any more leaves too.
+        used = {s["license"] for s in self.doc["sources"]}
+        for licence in ("CC-BY-SA-4.0", "MPL-2.0"):
+            self.assertEqual((ROOT / "LICENSES" / ("%s.txt" % licence)).exists(), licence in used, licence)
+
+    def test_sources_out_of_v1_by_director_125_say_only_so(self):
+        # Director §125: the rows of zscaler-iocs and et-open-phishing say only «no entra en la V1», no reason.
+        text = LEGAL.read_text(encoding="utf-8")
+        for sid in ("zscaler-iocs", "et-open-phishing"):
+            self.assertNotIn(sid, {s["id"] for s in self.doc["sources"]})
+            row = next(l for l in text.splitlines() if l.startswith("| [`%s`]" % sid))
+            self.assertTrue(row.endswith("| libre, sin registro | **no entra en la V1** (2026-12-20) |"), sid)
+            self.assertIn("| `%s` | **no entra en la V1** | — |" % sid, text)
+            card = flat(legal_section("### %s\n" % sid))
+            self.assertIn("**2026-12-20: no entra en la V1.**", card)
 
     def test_notice_has_no_shadowwhisperer_malware_attribution(self):
         notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
