@@ -52,8 +52,22 @@ const NO_SIGNAL_PENDING: [(&str, &str); 1] = [(
      list then marks brevgl.test exact",
 )];
 
-/// The codes this commit adds; `asks_action` comes with commit 3.
-const COMMIT_2_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+/// The message codes of Task 10b (commits 2 and 3).
+const MESSAGE_CODES: [SignalCode; 3] = [
+    SignalCode::BrandNamedElsewhere,
+    SignalCode::BrandInPath,
+    SignalCode::AsksAction,
+];
+
+/// Legitimate rows known to give a message signal, each with why, pending a director ruling
+/// (never fixed by changing the row or the rule in silence). The test fails when a listed row
+/// stops giving one, so the entry is removed then.
+const LEGIT_PENDING: [(&str, &str); 1] = [(
+    "L54",
+    "a public warning («si recibe un SMS que le pide pagar una multa con un enlace, no lo abra») \
+     has the money pair multa + pagar in one sentence and a link that is official of no named \
+     brand: asks_action by the rule of the brief (pending a director ruling)",
+)];
 
 fn kfl(entries: &[(String, MatchKind)]) -> Vec<u8> {
     DomainSet::build_with_key(KEY, entries.iter().cloned())
@@ -104,7 +118,7 @@ fn codes(report: &CheckReport) -> BTreeSet<&'static str> {
 
 /// For every brand of `data/marcas.json`, the owner's wording with its first name (or first
 /// token if it has no name) and a look-alike of a token on a test shortener: never «Sin
-/// coincidencias», always `brand_in_path`, and `brand_named_elsewhere` when the brand has names.
+/// coincidencias», always `brand_in_path` and `asks_action` (`delivery`), and `brand_named_elsewhere` when the brand has names.
 /// The look-alike repeats the first letter of the first token of at least
 /// [`MIN_LOOKALIKE_TOKEN_CHARS`]; a brand with only 3-character tokens is written with the token
 /// itself, the only way such a token matches (director §100.2).
@@ -142,7 +156,15 @@ fn sms_golden_never_no_match_for_any_real_brand() {
         let found = codes(&report);
         let named = !(brand.names.is_empty() && brand.names_cased.is_empty());
         let is_pending = GOLDEN_PENDING.iter().any(|(id, _)| *id == brand.id);
-        if report.level == Level::NoMatch || !found.contains(SignalCode::BrandInPath.code()) {
+        let asks_delivery = report.items.iter().any(|i| {
+            i.signals
+                .iter()
+                .any(|s| s.code == SignalCode::AsksAction && s.part == "delivery")
+        });
+        if report.level == Level::NoMatch
+            || !found.contains(SignalCode::BrandInPath.code())
+            || !asks_delivery
+        {
             wrong.push(format!("{}: {:?} {found:?}", brand.id, report.level));
         } else if named && !found.contains(SignalCode::BrandNamedElsewhere.code()) {
             if is_pending {
@@ -250,6 +272,7 @@ fn legit_corpus_gives_no_message_signal() {
     let lists = corpus_lists();
     let exceptions = exceptions();
     let mut wrong = Vec::new();
+    let mut pending = Vec::new();
     for row in legit() {
         if exceptions.contains_key(&row[0]) {
             continue;
@@ -257,13 +280,23 @@ fn legit_corpus_gives_no_message_signal() {
         let found = codes(&check(&row[2], &lists));
         let new: Vec<&&str> = found
             .iter()
-            .filter(|c| COMMIT_2_CODES.iter().any(|k| k.code() == **c))
+            .filter(|c| MESSAGE_CODES.iter().any(|k| k.code() == **c))
             .collect();
-        if !new.is_empty() {
+        if new.is_empty() {
+            continue;
+        }
+        if LEGIT_PENDING.iter().any(|(id, _)| *id == row[0]) {
+            pending.push(row[0].clone());
+        } else {
             wrong.push(format!("{} ({}): {new:?}", row[0], row[1]));
         }
     }
     assert!(wrong.is_empty(), "to the director: {wrong:#?}");
+    let listed: Vec<&str> = LEGIT_PENDING.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        pending, listed,
+        "a listed row no longer gives a signal: remove it from LEGIT_PENDING"
+    );
 }
 
 /// §105.3: the rows of [`NO_SIGNAL_ROWS`] give no signal at all, except those pending.
@@ -310,8 +343,7 @@ fn scam_corpus_is_never_no_match() {
     assert!(wrong.is_empty(), "to the director: {wrong:#?}");
 }
 
-/// §96.1.4: each expected code of a row is on some item of its message. In commit 2, the codes
-/// `brand_named_elsewhere` and `brand_in_path`; `asks_action` with commit 3.
+/// §96.1.4: each expected code of a row is on some item of its message, all three codes.
 #[test]
 fn scam_corpus_rows_carry_their_expected_codes() {
     let lists = corpus_lists();
@@ -337,7 +369,7 @@ fn scam_corpus_rows_carry_their_expected_codes() {
         let found = codes(&check(&row[3], &lists));
         let missing: Vec<&&str> = expected
             .iter()
-            .filter(|c| COMMIT_2_CODES.iter().any(|k| k.code() == **c))
+            .filter(|c| MESSAGE_CODES.iter().any(|k| k.code() == **c))
             .filter(|c| !found.contains(**c))
             .collect();
         if !missing.is_empty() {

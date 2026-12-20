@@ -55,7 +55,7 @@ pub use limits::CheckLimits;
 pub use lists::{
     CheckLists, CheckListsInput, ListInput, ListSlot, MissingWhy, reserved_never_block,
 };
-pub use message::{MessageAnalyzer, MessageContext, message_analyzers, message_context};
+pub use message::{AskClass, MessageAnalyzer, MessageContext, message_analyzers, message_context};
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use qr::{QrError, QrKind, QrSummary, classify_qr};
 pub use run::{

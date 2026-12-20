@@ -21,7 +21,11 @@ use libfuzzer_sys::fuzz_target;
 
 const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
 const BRANDS: &str = r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix","pqx"],"domains":["paquetix.test"],"homonyms":["paquetix-ciudad.test"],"names":["Paquetix","Ejem"]},{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"names_cased":["Ejemplo","EJM"]}]}"#;
-const MESSAGE_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+const MESSAGE_CODES: [SignalCode; 3] = [
+    SignalCode::BrandNamedElsewhere,
+    SignalCode::BrandInPath,
+    SignalCode::AsksAction,
+];
 
 fn kfl(entries: &[(&str, MatchKind)]) -> Vec<u8> {
     DomainSet::build_with_key([7; 16], entries.iter().map(|(n, k)| (n.to_string(), *k)))
@@ -85,7 +89,11 @@ fuzz_target!(|data: &[u8]| {
             assert!(n <= 1, "{code:?} twice");
             if n == 1 {
                 assert!(matches!(item.source, ItemSource::Link | ItemSource::Domain));
-                assert!(!own.named_brands().is_empty() || code == SignalCode::BrandInPath);
+                match code {
+                    SignalCode::BrandNamedElsewhere => assert!(!own.named_brands().is_empty()),
+                    SignalCode::AsksAction => assert!(!own.asks().is_empty()),
+                    _ => {}
+                }
             }
         }
         assert!(

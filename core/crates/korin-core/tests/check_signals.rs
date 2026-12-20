@@ -178,6 +178,7 @@ fn signal_codes_are_snake_case_unique_and_fixed_severity() {
             Severity::Caution,
         ),
         (SignalCode::BrandInPath, "brand_in_path", Severity::Caution),
+        (SignalCode::AsksAction, "asks_action", Severity::Caution),
     ];
     assert_eq!(SignalCode::ALL.len(), expected.len());
     for ((code, text, severity), listed) in expected.iter().zip(SignalCode::ALL) {

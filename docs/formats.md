@@ -517,7 +517,8 @@ en este orden:
   (`CheckLimits::part_bytes`), cortado en un límite de carácter: el esquema (`scheme_*`, `http`), el
   puerto (`port`), el host ASCII (`ip_host`, `punycode`, `long_host`), la etiqueta tal como se muestra
   (`mixed_script`, `confusable_brand`, `brand_in_domain`), el nombre de la marca tal como está escrito
-  en el mensaje (`brand_named_elsewhere`), la pieza de la ruta tal como está escrita (`brand_in_path`)
+  en el mensaje (`brand_named_elsewhere`), la pieza de la ruta tal como está escrita (`brand_in_path`),
+  el código de la clase de la petición (`asks_action`: `health_card`, `delivery`, `account`, `money`)
   o el host tal como se
   muestra (las demás; en `userinfo`, el host de verdad, el que va tras la última `@`, nunca lo que va
   antes, que puede llevar una contraseña).
@@ -525,8 +526,8 @@ en este orden:
 ### Señales del mensaje (`check::message`, Tarea 10b)
 
 Solo en `check_text`, nunca en `check_qr`: después de los analizadores de cada elemento, los
-analizadores del mensaje (`check::message_analyzers()`: `brand_named_elsewhere`, `brand_in_path`, en
-ese orden) **añaden** a cada elemento enlace o dominio con host de tipo dominio (nunca a un correo),
+analizadores del mensaje (`check::message_analyzers()`: `brand_named_elsewhere`, `brand_in_path`,
+`asks_action`, en ese orden) **añaden** a cada elemento enlace o dominio con host de tipo dominio (nunca a un correo),
 como mucho una señal de cada código. Ninguna es `danger` y ninguna combinación da «Peligro» (§93.1).
 
 - **El texto del mensaje.** `check::item_spans(text, psl, limits)` da los intervalos en bytes de
@@ -581,9 +582,19 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
   oficial (y el elemento lleva el problema de la lista).
 - **`brand_named_elsewhere`:** el mensaje nombra una marca, el host no es oficial de **ninguna**
-  marca nombrada, y hay una marca nombrada en posición de remitente o el host está en `shorteners`
-  o `hosting` (subdominio o entrada exacta). `part`: el nombre tal como está escrito, el de la
+  marca nombrada, y hay una marca nombrada en posición de remitente, o el host está en `shorteners`
+  o `hosting` (subdominio o entrada exacta), o el mensaje tiene una petición de `asks_action`. `part`: el nombre tal como está escrito, el de la
   posición de remitente si lo hay, si no el primero del texto.
+  **Páginas de usuarios del propio titular (§112):** en un elemento, la marca B no cuenta como
+  nombrada si el host está bajo un `homonyms` de B **y** ese mismo elemento recibe
+  `user_content_host` por una entrada exacta de `hosting` (la misma coincidencia que da esa señal,
+  no una segunda consulta): «Pagix: … https://pagame.test/juan» da solo `user_content_host`. Por
+  elemento y por marca: otro enlace del mensaje conserva su señal, el homónimo de otra marca no
+  retira nada, y `brand_in_path` sigue saliendo. Sin la lista `hosting` no hay coincidencia exacta y
+  la señal vuelve. La otra mitad de la regla está en los datos: la prueba del carril S
+  `test_no_homonym_is_a_public_suffix_or_listed_except_own_user_pages` solo deja que un homónimo sea
+  una entrada exacta de contenido de usuario con una fila de registro del tipo «dominio propio para
+  las páginas de sus usuarios»; ninguna de las dos mitades se afloja sola.
   Límite aceptado para la lista R (§106.3): la marca de verdad, como remitente, enlazando a otro
   dominio suyo que no está en `domains` (una encuesta de satisfacción) da la señal igual que la forma
   falsificada; se arregla con datos, añadiendo el dominio oficial verificado.
@@ -596,8 +607,42 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   (`%70aquetix` no casa) y un carácter que no se ve dentro de una pieza la esconde
   (`paque%E2%80%8Btix` o un `U+200B` escrito): límites aceptados para la lista R (§105.4, revisión
   m-2).
-- **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal; sin
-  `shorteners` o `hosting`, su problema.
+- **`asks_action` (Tarea 10b commit 3, §93.1):** una **frase** del texto tapado (partido por `.`, `!`,
+  `?`, `¿`, `¡` y saltos de línea) tiene una palabra de la columna A y una de la columna B de la
+  **misma** clase: palabras enteras comparadas con `fold_for_match`, las de varias palabras seguidas
+  y sin un intervalo tapado en medio. Conjunto **cerrado, en español, compilado en el motor**
+  (`check::AskClass::words`), sin canal de datos:
+  - `health_card`: A `tarjeta sanitaria`; B `caduca`, `caducada`, `caducado`, `renovar`, `renueve`,
+    `actualizar`, `actualice`;
+  - `delivery`: A `paquete`, `paquetes`, `envio`, `envios`, `pedido`, `pedidos`, `entrega`; B
+    `incidencia`, `incidencias`, `no entregado`, `no entregada`, `retenido`, `retenida`, `aduana`,
+    `aduanas`, `tasas`, `falta de datos`, `direccion incompleta`, `direccion incorrecta`,
+    `direccion erronea`;
+  - `account`: A `cuenta`, `tarjeta`, `acceso`, `banca`; B `bloqueada`, `bloqueado`, `suspendida`,
+    `suspendido`, `desactivada`, `desactivado`, `no autorizado`, `no autorizada`, `caduca`,
+    `caducada`;
+  - `money`: A `multa`, `sancion`, `deuda`, `impago`, `reembolso`, `devolucion`; B `pendiente`,
+    `pendientes`, `pagar`, `pague`, `abone`, `tramitar`, `reclamar`.
+
+  Se añade a cada elemento enlace o dominio que tiene host (también una dirección IP) y cuyo host no
+  es oficial de una marca nombrada **para ese elemento** (§108.1). Nunca sin enlace; las palabras de
+  urgencia solas («urgente», «último aviso», «24 horas») no son señal. `part`: el código de la
+  **primera** clase que casa en el orden `health_card`, `delivery`, `account`, `money`. No necesita
+  `marcas.json`: sin él, la señal sale en todo enlace (ningún host es oficial) y el elemento lleva
+  `list_missing:brands`/`list_unreadable:brands`; sin `shorteners` o `hosting`, su problema.
+  Límites aceptados (§93.2): solo español; un aviso legítimo que no nombra su marca y habla de una
+  tarjeta bloqueada da «Precaución» también en su web oficial.
+  **Criterio de los corpus** (`expected` de `sms_corpus_scam.tsv`): una fila espera `asks_action`
+  cuando, por la regla de arriba, una frase suya tiene un par A + B de una clase y el mensaje tiene
+  un enlace que no es oficial de una marca nombrada para él; si no, no la espera (p. ej. «vence hoy.
+  Actualice la tarjeta» no tiene par).
+- **Límite: redirección abierta en un dominio oficial** (revisión m-8, lista R). El comprobador no
+  sigue redirecciones: un enlace a un dominio oficial de la marca que firma
+  («Bultrek: https://bultrek.test/redir?u=https://malo.test») calla las señales de marca de ese
+  enlace (solo `asks_action` o una señal del host pueden darse). Señal futura posible, no hecha: un
+  parámetro de consulta cuyo valor es una URL de otro dominio.
+- **Listas:** sin `marcas.json`, `list_missing:brands`/`list_unreadable:brands` y ninguna señal de
+  marca; sin `shorteners` o `hosting`, su problema.
 
 ### Señales
 
@@ -627,6 +672,7 @@ La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
 | `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9) |
 | `brand_named_elsewhere` | `caution` | el mensaje nombra una marca y el enlace no va a su web oficial (Tarea 10b) |
 | `brand_in_path` | `caution` | la ruta de un acortador o alojamiento es el nombre de una marca o se escribe como él (Tarea 10b) |
+| `asks_action` | `caution` | el mensaje pide una de cuatro cosas (tarjeta sanitaria, paquete, cuenta, dinero) y el enlace no va a la web oficial de una marca que nombra (Tarea 10b) |
 
 ### Problemas
 
@@ -1002,6 +1048,7 @@ exactamente los `code()` del motor, y la prueba Kotlin `every_engine_code_has_a_
 | `signals[].code` | `qr_premium_number` |
 | `signals[].code` | `brand_named_elsewhere` |
 | `signals[].code` | `brand_in_path` |
+| `signals[].code` | `asks_action` |
 | `issues[]` | `list_missing:phishing` |
 | `issues[]` | `list_missing:malware` |
 | `issues[]` | `list_missing:shorteners` |

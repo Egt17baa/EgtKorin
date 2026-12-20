@@ -111,11 +111,15 @@ pub enum SignalCode {
     /// The path of a link on a shortener, hosting or user content host is a brand's token, or
     /// written like one (Task 10b; [`crate::check::message`]).
     BrandInPath,
+    /// The message asks one of four closed asks (health card, delivery, account, money) and this
+    /// link does not go to an official domain of a brand it names (Task 10b commit 3;
+    /// [`crate::check::message`]).
+    AsksAction,
 }
 
 impl SignalCode {
     /// Every code, in declaration order.
-    pub const ALL: [SignalCode; 22] = [
+    pub const ALL: [SignalCode; 23] = [
         SignalCode::ListPhishing,
         SignalCode::ListMalware,
         SignalCode::SchemeDangerous,
@@ -138,6 +142,7 @@ impl SignalCode {
         SignalCode::QrPremiumNumber,
         SignalCode::BrandNamedElsewhere,
         SignalCode::BrandInPath,
+        SignalCode::AsksAction,
     ];
 
     /// The signal's code in the report, in snake case.
@@ -166,6 +171,7 @@ impl SignalCode {
             SignalCode::QrPremiumNumber => "qr_premium_number",
             SignalCode::BrandNamedElsewhere => "brand_named_elsewhere",
             SignalCode::BrandInPath => "brand_in_path",
+            SignalCode::AsksAction => "asks_action",
         }
     }
 
@@ -193,7 +199,8 @@ impl SignalCode {
             | SignalCode::QrWifiWeak
             | SignalCode::QrPremiumNumber
             | SignalCode::BrandNamedElsewhere
-            | SignalCode::BrandInPath => Severity::Caution,
+            | SignalCode::BrandInPath
+            | SignalCode::AsksAction => Severity::Caution,
         }
     }
 }

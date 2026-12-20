@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The message signals (Task 10b, director §93): what the text of a message says about its links.
-//! Two signals, both [`Severity::Caution`](super::Severity::Caution), per link or domain item of
+//! Three signals, all [`Severity::Caution`](super::Severity::Caution), per link or domain item of
 //! [`check_text`](super::check_text), never of an e-mail item and never in
 //! [`check_qr`](super::check_qr):
 //!
 //! - [`SignalCode::BrandNamedElsewhere`]: the message names a brand of `marcas.json`, the item's
 //!   host is not official of **any** brand it names, and either a named brand is in the sender
-//!   position or the host is in the shortener, hosting or user content lists. `part` is the name
-//!   as written: the sender's, otherwise the first in the text.
+//!   position, or the host is in the shortener, hosting or user content lists, or the message has
+//!   an ask. `part` is the name as written: the sender's, otherwise the first in the text.
+//! - [`SignalCode::AsksAction`] (commit 3): one sentence of the masked text (split at `.`, `!`,
+//!   `?`, `¿`, `¡` and line breaks) holds a word of column A and one of column B of the same
+//!   [`AskClass`], on an item whose host is not official of a brand named for it. `part` is the
+//!   code of the first class in [`AskClass::ALL`] order. Needs no `marcas.json`.
 //! - [`SignalCode::BrandInPath`]: only on a host of those lists, a piece of the path is a brand
 //!   token: equal, equal after [`skeleton`], or equal once repeated letters are collapsed on both
 //!   sides; a token shorter than [`MIN_LOOKALIKE_TOKEN_CHARS`] only equal (director §100.2).
@@ -49,6 +53,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
@@ -57,7 +62,7 @@ use super::fold::{fold_for_match, is_combining_accent, is_invisible_in_text};
 use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
 use super::run::parse_item;
-use super::signals::{CheckedItem, Findings, SignalCode, is_official, token_skeleton};
+use super::signals::{CheckedItem, Findings, SignalCode, is_homonym, is_official, token_skeleton};
 use super::url::HostKind;
 
 /// Words before the first `:` of the first line, at most, for a name among them to be in the
@@ -177,6 +182,204 @@ fn words(s: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
+/// One of the four asks of a message (director §93.1, Task 10b commit 3): a closed set of
+/// concept pairs, in Spanish, compiled into the engine (no data channel). A sentence asks one when
+/// it holds a word of its column A and a word of its column B (see [`AskClass::words`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AskClass {
+    /// A health card that expires or must be renewed.
+    HealthCard,
+    /// A parcel with a problem.
+    Delivery,
+    /// An account or card blocked, suspended or expired.
+    Account,
+    /// Money owed or due.
+    Money,
+}
+
+impl AskClass {
+    /// Every class, in the order of `part` (the first one that matches is shown).
+    pub const ALL: [AskClass; 4] = [
+        AskClass::HealthCard,
+        AskClass::Delivery,
+        AskClass::Account,
+        AskClass::Money,
+    ];
+
+    /// The class's code, the `part` of [`SignalCode::AsksAction`]: `health_card`, `delivery`,
+    /// `account` or `money`.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            AskClass::HealthCard => "health_card",
+            AskClass::Delivery => "delivery",
+            AskClass::Account => "account",
+            AskClass::Money => "money",
+        }
+    }
+
+    /// The class's columns A and B, as the brief fixes them (compared folded, whole words; a
+    /// word of several words, in a row).
+    #[must_use]
+    pub fn words(self) -> (&'static [&'static str], &'static [&'static str]) {
+        match self {
+            AskClass::HealthCard => (
+                &["tarjeta sanitaria"],
+                &[
+                    "caduca",
+                    "caducada",
+                    "caducado",
+                    "renovar",
+                    "renueve",
+                    "actualizar",
+                    "actualice",
+                ],
+            ),
+            AskClass::Delivery => (
+                &[
+                    "paquete", "paquetes", "envio", "envios", "pedido", "pedidos", "entrega",
+                ],
+                &[
+                    "incidencia",
+                    "incidencias",
+                    "no entregado",
+                    "no entregada",
+                    "retenido",
+                    "retenida",
+                    "aduana",
+                    "aduanas",
+                    "tasas",
+                    "falta de datos",
+                    "direccion incompleta",
+                    "direccion incorrecta",
+                    "direccion erronea",
+                ],
+            ),
+            AskClass::Account => (
+                &["cuenta", "tarjeta", "acceso", "banca"],
+                &[
+                    "bloqueada",
+                    "bloqueado",
+                    "suspendida",
+                    "suspendido",
+                    "desactivada",
+                    "desactivado",
+                    "no autorizado",
+                    "no autorizada",
+                    "caduca",
+                    "caducada",
+                ],
+            ),
+            AskClass::Money => (
+                &[
+                    "multa",
+                    "sancion",
+                    "deuda",
+                    "impago",
+                    "reembolso",
+                    "devolucion",
+                ],
+                &[
+                    "pendiente",
+                    "pendientes",
+                    "pagar",
+                    "pague",
+                    "abone",
+                    "tramitar",
+                    "reclamar",
+                ],
+            ),
+        }
+    }
+}
+
+/// One word of an ask, compiled: its class, its column (`false` for A, `true` for B) and its
+/// folded words.
+struct AskWord {
+    class: AskClass,
+    column_b: bool,
+    words: Vec<String>,
+}
+
+/// The ask words, compiled once: first folded word ⇒ the ask words that start with it.
+static ASK_WORDS: LazyLock<HashMap<String, Vec<AskWord>>> = LazyLock::new(|| {
+    let mut out: HashMap<String, Vec<AskWord>> = HashMap::new();
+    for class in AskClass::ALL {
+        let (a, b) = class.words();
+        for (column, column_b) in [(a, false), (b, true)] {
+            for phrase in column {
+                let words: Vec<String> = phrase.split(' ').map(fold_for_match).collect();
+                let Some(first) = words.first().cloned() else {
+                    continue;
+                };
+                out.entry(first).or_default().push(AskWord {
+                    class,
+                    column_b,
+                    words,
+                });
+            }
+        }
+    }
+    out
+});
+
+/// What ends a sentence for the asks: `.`, `!`, `?`, `¿`, `¡` and a line break.
+fn ends_sentence(c: char) -> bool {
+    matches!(c, '.' | '!' | '?' | '\u{BF}' | '\u{A1}' | '\n')
+}
+
+/// The classes asked in the masked text (see [`AskClass`]): a sentence holds a word of column A
+/// and one of column B of the same class, whole words in a row within one sentence and with no
+/// masked span between them. In the order of [`AskClass::ALL`].
+fn asks_of(
+    masked: &str,
+    ranges: &[Range<usize>],
+    folded: &[String],
+    segment: &[usize],
+) -> Vec<AskClass> {
+    // The sentence of each word: how many sentence ends come before it.
+    let ends: Vec<usize> = masked
+        .char_indices()
+        .filter(|&(_, c)| ends_sentence(c))
+        .map(|(i, _)| i)
+        .collect();
+    let mut seen = 0;
+    let sentence: Vec<usize> = ranges
+        .iter()
+        .map(|r| {
+            while ends.get(seen).is_some_and(|&e| e < r.start) {
+                seen += 1;
+            }
+            seen
+        })
+        .collect();
+    // (sentence, class) ⇒ [column A seen, column B seen].
+    let mut columns: HashMap<(usize, AskClass), [bool; 2]> = HashMap::new();
+    for (i, first) in folded.iter().enumerate() {
+        let Some(candidates) = ASK_WORDS.get(first) else {
+            continue;
+        };
+        for w in candidates {
+            let last = i + w.words.len() - 1;
+            if folded.get(i..=last) != Some(w.words.as_slice())
+                || sentence[i] != sentence[last]
+                || segment[i] != segment[last]
+            {
+                continue;
+            }
+            columns.entry((sentence[i], w.class)).or_default()[usize::from(w.column_b)] = true;
+        }
+    }
+    AskClass::ALL
+        .into_iter()
+        .filter(|&class| {
+            columns
+                .iter()
+                .any(|(&(_, c), seen)| c == class && seen[0] && seen[1])
+        })
+        .collect()
+}
+
 /// What the text of a message says, for the [`MessageAnalyzer`]s: the brands it names and the
 /// name to show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,6 +393,8 @@ pub struct MessageContext {
     /// The name to show, as written: the first one in the sender position, otherwise the first one
     /// in the text.
     part: Option<String>,
+    /// The classes of the asks of the message, in the order of [`AskClass::ALL`].
+    asks: Vec<AskClass>,
 }
 
 /// One name of the message: its brand, where it starts, as written, whether it is in the sender
@@ -206,7 +411,7 @@ struct Naming {
 
 impl MessageContext {
     /// The context of these names.
-    fn from_namings(namings: Vec<Naming>) -> MessageContext {
+    fn from_namings(namings: Vec<Naming>, asks: Vec<AskClass>) -> MessageContext {
         let shown = namings
             .iter()
             .filter(|n| n.sender)
@@ -220,7 +425,15 @@ impl MessageContext {
             part: shown.map(|n| n.part.clone()),
             named,
             namings,
+            asks,
         }
+    }
+
+    /// The classes of the asks of the message ([`AskClass`]), each once, in the order of
+    /// [`AskClass::ALL`].
+    #[must_use]
+    pub fn asks(&self) -> &[AskClass] {
+        &self.asks
     }
 
     /// The context as the item at `item` (its index among the items of the text) reads it: without
@@ -236,6 +449,20 @@ impl MessageContext {
                 .filter(|n| n.item != Some(item))
                 .cloned()
                 .collect(),
+            self.asks.clone(),
+        )
+    }
+
+    /// The context without the names of `brands` (director §112: for one item, the brands whose
+    /// own users'-pages host it is).
+    fn without_brands(&self, brands: &[usize]) -> MessageContext {
+        MessageContext::from_namings(
+            self.namings
+                .iter()
+                .filter(|n| !brands.contains(&n.brand))
+                .cloned()
+                .collect(),
+            self.asks.clone(),
         )
     }
 
@@ -305,9 +532,6 @@ pub(crate) fn context_of(
     lists: &CheckLists,
     limits: &CheckLimits,
 ) -> MessageContext {
-    let (Some(names), Some(brands)) = (lists.brand_names(), lists.brands()) else {
-        return MessageContext::default();
-    };
     let masked = mask(text, spans);
     let ranges: Vec<Range<usize>> = words(&masked).collect();
     let folded: Vec<String> = ranges
@@ -327,6 +551,11 @@ pub(crate) fn context_of(
             before
         })
         .collect();
+    // The asks need no `marcas.json`.
+    let asks = asks_of(&masked, &ranges, &folded, &segment);
+    let (Some(names), Some(brands)) = (lists.brand_names(), lists.brands()) else {
+        return MessageContext::from_namings(Vec::new(), asks);
+    };
     let mut found = Vec::new();
     for (i, first) in folded.iter().enumerate() {
         let Some(candidates) = names.by_first.get(first) else {
@@ -379,7 +608,7 @@ pub(crate) fn context_of(
             item: f.item,
         })
         .collect();
-    MessageContext::from_namings(namings)
+    MessageContext::from_namings(namings, asks)
 }
 
 /// The link and domain items whose host is official of a brand ([`is_official`], never its
@@ -624,9 +853,11 @@ pub trait MessageAnalyzer: Send + Sync {
     );
 }
 
-static MESSAGE_ANALYZERS: [&dyn MessageAnalyzer; 2] = [&BrandNamedElsewhere, &BrandInPath];
+static MESSAGE_ANALYZERS: [&dyn MessageAnalyzer; 3] =
+    [&BrandNamedElsewhere, &BrandInPath, &AsksAction];
 
-/// The message analyzers, in the order they run: `brand_named_elsewhere`, `brand_in_path`.
+/// The message analyzers, in the order they run: `brand_named_elsewhere`, `brand_in_path`,
+/// `asks_action`.
 #[must_use]
 pub fn message_analyzers() -> &'static [&'static dyn MessageAnalyzer] {
     &MESSAGE_ANALYZERS
@@ -670,6 +901,34 @@ impl MessageAnalyzer for BrandNamedElsewhere {
         if out.missing(lists, ListSlot::Brands) {
             return;
         }
+        // Director §112: a brand whose homonym this host is under, when this same item got
+        // `user_content_host` (the exact entry match of the hosting analyzer, read from `out`, not
+        // a second lookup), is not «named elsewhere» here: the link is the holder's own users'
+        // pages. Without the hosting list there is no such match, and the signal stays.
+        let own_pages = out
+            .signals
+            .iter()
+            .any(|s| s.code == SignalCode::UserContentHost);
+        let holders: Vec<usize> = match lists.brands() {
+            Some(brands) if own_pages => msg
+                .named_brands()
+                .iter()
+                .copied()
+                .filter(|&b| {
+                    brands
+                        .get(b)
+                        .is_some_and(|brand| is_homonym(brand, &host.ascii, lists.psl()))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let view;
+        let msg = if holders.is_empty() {
+            msg
+        } else {
+            view = msg.without_brands(&holders);
+            &view
+        };
         let Some(part) = msg.part() else {
             return;
         };
@@ -677,7 +936,7 @@ impl MessageAnalyzer for BrandNamedElsewhere {
         if msg.is_official_of_named(&host.ascii, lists) {
             return;
         }
-        if msg.has_sender() || listed {
+        if msg.has_sender() || listed || !msg.asks().is_empty() {
             out.signal(SignalCode::BrandNamedElsewhere, part);
         }
     }
@@ -726,5 +985,37 @@ impl MessageAnalyzer for BrandInPath {
                 return;
             }
         }
+    }
+}
+
+/// [`SignalCode::AsksAction`] (see the [module](self)).
+struct AsksAction;
+
+impl MessageAnalyzer for AsksAction {
+    fn id(&self) -> &'static str {
+        "asks_action"
+    }
+
+    fn analyze(
+        &self,
+        msg: &MessageContext,
+        item: &CheckedItem,
+        lists: &CheckLists,
+        out: &mut Findings,
+    ) {
+        let Some(host) = &item.url.host else {
+            return;
+        };
+        let Some(first) = msg.asks().first() else {
+            return;
+        };
+        // Whether the host is official of a named brand needs these lists: each missing one is
+        // named, and then no host is official (the ask is shown).
+        out.missing(lists, ListSlot::Brands);
+        listed(&host.ascii, lists, out);
+        if msg.is_official_of_named(&host.ascii, lists) {
+            return;
+        }
+        out.signal(SignalCode::AsksAction, first.code());
     }
 }

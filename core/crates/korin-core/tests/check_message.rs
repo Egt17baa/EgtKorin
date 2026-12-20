@@ -25,8 +25,12 @@ const MARCAS_PRUEBA: &str = include_str!("data/marcas-prueba.json");
 const SMS_GOLDEN: &str = include_str!("data/sms_golden.txt");
 const PARAMS: &str = "utm_*\n";
 
-/// The codes this commit adds.
-const MESSAGE_CODES: [SignalCode; 2] = [SignalCode::BrandNamedElsewhere, SignalCode::BrandInPath];
+/// The message codes (Task 10b commits 2 and 3).
+const MESSAGE_CODES: [SignalCode; 3] = [
+    SignalCode::BrandNamedElsewhere,
+    SignalCode::BrandInPath,
+    SignalCode::AsksAction,
+];
 
 fn kfl(entries: &[(&str, MatchKind)]) -> Vec<u8> {
     DomainSet::build_with_key(KEY, entries.iter().map(|(n, k)| (n.to_string(), *k)))
@@ -584,7 +588,15 @@ fn missing_brands_is_an_issue_never_silence() {
     for why in [MissingWhy::NotGiven, MissingWhy::Unreadable] {
         let lists = Data::default().without(ListSlot::Brands, why).load();
         let report = check(&golden("Paquetix", "pppaquetix"), &lists);
-        assert!(message_codes(&report).is_empty());
+        // No brand signal; the ask needs no brand, and with no brand known no host is official
+        // of one: it is shown (never silence).
+        assert_eq!(
+            message_codes(&report),
+            [(
+                "https://corto.test/pppaquetix-ejemplo".to_string(),
+                SignalCode::AsksAction
+            )]
+        );
         let i = item(&report, "corto.test");
         assert!(
             i.issues
@@ -615,6 +627,7 @@ fn message_signals_are_caution_never_danger() {
         "brand_named_elsewhere"
     );
     assert_eq!(SignalCode::BrandInPath.code(), "brand_in_path");
+    assert_eq!(SignalCode::AsksAction.code(), "asks_action");
     let only: Vec<Signal> = MESSAGE_CODES.iter().map(|&c| Signal::new(c, "x")).collect();
     assert_eq!(level_of(&only, &[], 1), Level::Caution);
     let report = check_default(&golden("Paquetix", "pppaquetix"));
@@ -647,7 +660,7 @@ fn message_analyzers_only_append() {
     out.signal(SignalCode::Http, "uno");
     out.issue(IssueCode::TimeLimit);
     let first = out.clone();
-    assert_eq!(message_analyzers().len(), 2);
+    assert_eq!(message_analyzers().len(), 3);
     for a in message_analyzers() {
         a.analyze(&msg, &checked, &lists, &mut out);
     }
@@ -656,13 +669,16 @@ fn message_analyzers_only_append() {
     let codes: Vec<SignalCode> = out.signals[1..].iter().map(|s| s.code).collect();
     assert_eq!(codes, MESSAGE_CODES);
     let ids: Vec<&str> = message_analyzers().iter().map(|a| a.id()).collect();
-    assert_eq!(ids, ["brand_named_elsewhere", "brand_in_path"]);
+    assert_eq!(
+        ids,
+        ["brand_named_elsewhere", "brand_in_path", "asks_action"]
+    );
 }
 
 #[test]
 fn at_most_one_signal_of_each_code_per_item() {
     let report = check_default(
-        "Paquetix: Ejemplo, Paquetix y Ejemplo https://corto.test/pppaquetix/ejemplo/paquetix-ejemplo",
+        "Paquetix: Ejemplo, Paquetix y Ejemplo. Su paquete retenido, su envio retenido. https://corto.test/pppaquetix/ejemplo/paquetix-ejemplo",
     );
     let i = item(&report, "corto.test");
     for code in MESSAGE_CODES {
@@ -705,6 +721,7 @@ fn sms_golden_is_caution_with_brand_and_path() {
     assert!(has(i, SignalCode::Shortener));
     assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
     assert_eq!(part(i, SignalCode::BrandInPath), "pppaquetix");
+    assert_eq!(part(i, SignalCode::AsksAction), "delivery");
 }
 
 #[test]
@@ -792,10 +809,10 @@ fn fuzz_seeds_load_and_give_the_signals() {
 fn official_domain_as_sender_names_the_brand() {
     let lists = Data::default().load();
     for text in [
-        "paquetix.test: su envio esta retenido, paga en https://otra.test/pago",
-        "paquetix.test\nSu envio esta retenido, paga en https://otra.test/pago",
-        "  paquetix.test.\nSu envio esta retenido, paga en https://otra.test/pago",
-        "www.paquetix.test: su envio esta retenido, paga en https://otra.test/pago",
+        "paquetix.test: su envio sale hoy, paga en https://otra.test/pago",
+        "paquetix.test\nSu envio sale hoy, paga en https://otra.test/pago",
+        "  paquetix.test.\nSu envio sale hoy, paga en https://otra.test/pago",
+        "www.paquetix.test: su envio sale hoy, paga en https://otra.test/pago",
     ] {
         let report = check(text, &lists);
         let shown = text
@@ -1057,8 +1074,8 @@ fn sender_form_whole_line_refusals() {
 #[test]
 fn sender_form_in_brackets() {
     for text in [
-        "[Paquetix] Su envio esta retenido https://otra.test/x",
-        "(Paquetix) Su envio esta retenido https://otra.test/x",
+        "[Paquetix] Su envio sale hoy https://otra.test/x",
+        "(Paquetix) Su envio sale hoy https://otra.test/x",
         "( Ejemplo ) Su cita https://otra.test/x",
     ] {
         assert_sender(text, true);
@@ -1068,10 +1085,10 @@ fn sender_form_in_brackets() {
 #[test]
 fn sender_form_in_brackets_refusals() {
     for text in [
-        "Hola [Paquetix] su envio esta retenido https://otra.test/x",
-        "[Paquetix envios] Su envio esta retenido https://otra.test/x",
-        "[Paquetix) Su envio esta retenido https://otra.test/x",
-        "{Paquetix} Su envio esta retenido https://otra.test/x",
+        "Hola [Paquetix] su envio sale hoy https://otra.test/x",
+        "[Paquetix envios] Su envio sale hoy https://otra.test/x",
+        "[Paquetix) Su envio sale hoy https://otra.test/x",
+        "{Paquetix} Su envio sale hoy https://otra.test/x",
     ] {
         assert_sender(text, false);
     }
@@ -1082,7 +1099,7 @@ fn sender_form_in_brackets_refusals() {
 #[test]
 fn spaced_dash_is_not_a_sender_form() {
     for text in [
-        "Paquetix - multa pendiente de pago. Evite el recargo https://otra.test/x",
+        "Paquetix - nueva tarifa de envio. Consulte https://otra.test/x",
         "Paquetix \u{2013} su envio https://otra.test/x",
         "Paquetix  \u{2014}  su envio https://otra.test/x",
         "Ejemplo - Norte: horarios de la linea https://otra.test/x",
@@ -1229,4 +1246,246 @@ fn own_brand_of_an_official_item_counts_only_if_named_elsewhere() {
         let report = check_default(text);
         assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
     }
+}
+
+// --- asks_action (Task 10b commit 3, director §93.1) --------------------------------------------
+
+/// The `asks_action` part of the item on `host`, if any.
+fn ask(report: &CheckReport, host: &str) -> Option<String> {
+    item(report, host)
+        .signals
+        .iter()
+        .find(|s| s.code == SignalCode::AsksAction)
+        .map(|s| s.part.clone())
+}
+
+#[test]
+fn asks_action_delivery_pair_in_one_sentence() {
+    for text in [
+        "Su paquete tiene una incidencia https://otra.test/x",
+        "SU ENVÍO ESTÁ RETENIDO: https://otra.test/x",
+        "Entrega pendiente por falta de datos, complete en https://otra.test/x",
+        "Pedido con direccion incompleta https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert_eq!(
+            ask(&report, "otra.test").as_deref(),
+            Some("delivery"),
+            "{text}"
+        );
+        assert_eq!(report.level, Level::Caution, "{text}");
+    }
+}
+
+#[test]
+fn asks_action_each_class_has_its_case() {
+    for (text, class) in [
+        ("Su tarjeta sanitaria caduca hoy", "health_card"),
+        ("Renueve ya su tarjeta sanitaria", "health_card"),
+        ("Su paquete esta retenido en aduanas", "delivery"),
+        ("Su cuenta ha sido bloqueada", "account"),
+        ("Acceso no autorizado a su banca", "account"),
+        ("Tiene una multa pendiente", "money"),
+        ("Su reembolso esta listo para tramitar", "money"),
+        ("Sanción: abone el importe", "money"),
+    ] {
+        let report = check_default(&format!("{text} https://otra.test/x"));
+        assert_eq!(ask(&report, "otra.test").as_deref(), Some(class), "{text}");
+    }
+}
+
+#[test]
+fn asks_action_words_in_different_sentences_are_silent() {
+    for sep in [". ", "! ", "? ", " ¿", " ¡", "\n"] {
+        let text = format!("Su paquete ya salio{sep}Hubo una incidencia https://otra.test/x");
+        let report = check_default(&text);
+        assert_eq!(ask(&report, "otra.test"), None, "{text:?}");
+        assert!(message_codes(&report).is_empty(), "{text:?}");
+    }
+    // Words inside a link are masked: never a pair.
+    let report = check_default("Mira https://otra.test/paquete-incidencia");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    // A multi-word word in a row only.
+    let report = check_default("Su paquete: falta un dato de los datos https://otra.test/x");
+    assert_eq!(ask(&report, "otra.test"), None);
+}
+
+#[test]
+fn asks_action_never_without_a_link() {
+    let report = check_default("Su paquete tiene una incidencia, llame a su oficina.");
+    assert!(report.items.is_empty());
+    assert_eq!(report.level, Level::Empty);
+    let report = check_default("Su paquete tiene una incidencia, escriba a ayuda@otra.test");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+#[test]
+fn asks_action_silent_when_every_link_is_official_of_a_named_brand() {
+    for text in [
+        "Paquetix: su paquete tiene una incidencia https://paquetix.test/x",
+        "Paquetix\nSu envio esta retenido, mire https://www.paquetix.test/x y paquetix.test",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+    }
+    // A link official only of the brand it names itself still asks (§108.1).
+    let report = check_default("Su paquete tiene una incidencia https://paquetix.test/x");
+    assert_eq!(ask(&report, "paquetix.test").as_deref(), Some("delivery"));
+    // Only the links that are not official get it.
+    let report = check_default(
+        "Paquetix: su paquete tiene una incidencia https://paquetix.test/x o https://otra.test/y",
+    );
+    assert_eq!(ask(&report, "paquetix.test"), None);
+    assert_eq!(ask(&report, "otra.test").as_deref(), Some("delivery"));
+}
+
+#[test]
+fn urgency_words_alone_are_not_a_signal() {
+    for text in [
+        "Urgente: entre ya https://otra.test/x",
+        "Último aviso, entre ya https://otra.test/x",
+        "Tiene 24 horas, entre ya https://otra.test/x",
+        "URGENTE ÚLTIMO AVISO 24 HORAS https://otra.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        assert_eq!(report.level, Level::NoMatch, "{text}");
+    }
+}
+
+#[test]
+fn asks_action_part_is_the_first_class_in_order() {
+    for (text, class) in [
+        ("Tarjeta sanitaria caducada", "health_card"),
+        ("Multa pendiente. Su paquete esta retenido", "delivery"),
+        ("Su cuenta bloqueada. Multa pendiente", "account"),
+    ] {
+        let report = check_default(&format!("{text} https://otra.test/x"));
+        assert_eq!(ask(&report, "otra.test").as_deref(), Some(class), "{text}");
+    }
+}
+
+#[test]
+fn brand_named_elsewhere_by_ask_alone() {
+    let report = check_default(
+        "Hola, desde Paquetix le avisamos: su paquete esta retenido https://otra.test/x",
+    );
+    let i = item(&report, "otra.test");
+    assert_eq!(part(i, SignalCode::BrandNamedElsewhere), "Paquetix");
+    assert!(has(i, SignalCode::AsksAction));
+    // Without the ask, a name in the middle stays silent.
+    let report = check_default("Hola, desde Paquetix le saludamos https://otra.test/x");
+    assert!(message_codes(&report).is_empty(), "{report:#?}");
+}
+
+// --- §112: the holder's own users'-pages hosts -------------------------------------------------
+
+/// Two invented holders, each with its users'-pages hosts as homonyms, those hosts exact
+/// user-content entries of the hosting list.
+const MARCAS_PAGINAS: &str = r#"{"version":1,"brands":[{"id":"pagix","tokens":["pagix"],"domains":["pagix.test"],"homonyms":["pagame.test"],"names":["Pagix"]},{"id":"mensajix","tokens":["mensajix"],"domains":["mensajix.test"],"homonyms":["mx.test","mensajix-me.test"],"names":["Mensajix"]}]}"#;
+
+fn paginas() -> Data {
+    Data {
+        hosting: kfl(&[
+            ("alojado.test", Suffix),
+            ("pagame.test", Exact),
+            ("mx.test", Exact),
+            ("mensajix-me.test", Exact),
+        ]),
+        ..Data::brands(MARCAS_PAGINAS)
+    }
+}
+
+/// §112.2: holder + its own users'-pages host ⇒ only `user_content_host`.
+#[test]
+fn holder_users_pages_host_gives_only_user_content_host() {
+    let lists = paginas().load();
+    for (text, host) in [
+        (
+            "Pagix: Juan te pide 10 EUR en https://pagame.test/juan",
+            "pagame.test",
+        ),
+        ("Mensajix: unete al canal https://mx.test/canal", "mx.test"),
+        (
+            "Mensajix\nEl grupo: https://mensajix-me.test/grupo",
+            "mensajix-me.test",
+        ),
+    ] {
+        let report = check(text, &lists);
+        let i = item(&report, host);
+        assert!(has(i, SignalCode::UserContentHost), "{text}");
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+    }
+}
+
+/// §112.1: without the hosting list there is no exact match, so the signal comes back.
+#[test]
+fn holder_users_pages_host_without_hosting_list_signals() {
+    let lists = paginas()
+        .without(ListSlot::Hosting, MissingWhy::NotGiven)
+        .load();
+    let report = check(
+        "Pagix: Juan te pide 10 EUR en https://pagame.test/juan",
+        &lists,
+    );
+    let i = item(&report, "pagame.test");
+    assert!(has(i, SignalCode::BrandNamedElsewhere), "{i:?}");
+    assert!(!has(i, SignalCode::UserContentHost));
+}
+
+/// §112.2: per item and per brand.
+#[test]
+fn holder_users_pages_host_withholds_only_its_own_brand_on_its_own_item() {
+    let lists = paginas().load();
+    // A second, foreign link keeps its signal.
+    let report = check(
+        "Pagix: Juan te pide 10 EUR en https://pagame.test/juan o https://otra.test/x",
+        &lists,
+    );
+    assert!(!has(
+        item(&report, "pagame.test"),
+        SignalCode::BrandNamedElsewhere
+    ));
+    assert_eq!(
+        part(item(&report, "otra.test"), SignalCode::BrandNamedElsewhere),
+        "Pagix"
+    );
+    // Another holder's homonym withholds nothing.
+    let report = check("Mensajix: tu codigo en https://pagame.test/x", &lists);
+    assert_eq!(
+        part(
+            item(&report, "pagame.test"),
+            SignalCode::BrandNamedElsewhere
+        ),
+        "Mensajix"
+    );
+    // Two brands named: the other one still gives the signal, with its own name.
+    let report = check("Pagix: Mensajix te espera en https://pagame.test/x", &lists);
+    assert_eq!(
+        part(
+            item(&report, "pagame.test"),
+            SignalCode::BrandNamedElsewhere
+        ),
+        "Mensajix"
+    );
+    // Under the homonym but not the exact entry: no `user_content_host`, the signal stays.
+    let report = check(
+        "Pagix: Juan te pide 10 EUR en https://www.pagame.test/juan",
+        &lists,
+    );
+    let i = item(&report, "www.pagame.test");
+    assert!(!has(i, SignalCode::UserContentHost));
+    assert!(has(i, SignalCode::BrandNamedElsewhere));
+}
+
+/// §112.2: `brand_in_path` stays on these hosts.
+#[test]
+fn holder_users_pages_host_keeps_brand_in_path() {
+    let report = check(
+        "Pagix: verifique en https://pagame.test/pppagix",
+        &paginas().load(),
+    );
+    let i = item(&report, "pagame.test");
+    assert_eq!(part(i, SignalCode::BrandInPath), "pppagix");
+    assert!(!has(i, SignalCode::BrandNamedElsewhere));
 }
