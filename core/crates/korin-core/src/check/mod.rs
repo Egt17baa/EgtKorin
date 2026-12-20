@@ -15,7 +15,10 @@
 //!   [`kps1_from_psl_dat`]).
 //! - [`scripts`]: a coarse script of each character and mixed-script labels ([`script_of`],
 //!   [`is_mixed_script`]).
+//! - [`signals`]: the analyzers, one per family of signals, and what they find ([`Analyzer`],
+//!   [`analyzers`], [`Signal`], [`IssueCode`]).
 //! - [`url`]: the bounded, WHATWG-style URL and host parser ([`parse_url`], [`parse_host`]).
+//! - [`verdict`]: the level aggregator ([`Level`], [`level_of`]).
 
 pub mod confusables;
 pub mod data;
@@ -24,7 +27,9 @@ pub mod limits;
 pub mod lists;
 pub mod psl;
 pub mod scripts;
+pub mod signals;
 pub mod url;
+pub mod verdict;
 
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
@@ -35,6 +40,11 @@ pub use lists::{
 };
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use scripts::{ScriptClass, is_mixed_script, script_of};
+pub use signals::{
+    Analyzer, CheckedItem, Findings, IssueCode, LONG_HOST_BYTES, MANY_SUBDOMAINS_LABELS, Severity,
+    Signal, SignalCode, analyze, analyze_with, analyzers,
+};
 pub use url::{
     DangerousScheme, Host, HostKind, ParsedUrl, Scheme, UrlError, parse_host, parse_url,
 };
+pub use verdict::{Level, level_of};

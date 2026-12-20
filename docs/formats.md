@@ -403,6 +403,137 @@ línea se cuenta desde 1). `TrackingParams::matches(nombre)` compara el nombre y
 nombre exacto y cada prefijo sin distinguir mayúsculas ASCII (`UTM_Source` casa con `utm_*`); un byte
 fuera de ASCII no casa nunca.
 
+## Comprobador: señales y niveles
+
+Cada enlace o dominio que se comprueba es un `check::CheckedItem`: el enlace ya analizado
+(`ParsedUrl`) y su **registrable**, la parte del host que se resalta («a dónde lleva de verdad»):
+`psl.registrable(host)` para un dominio (ninguno si el host es él mismo un sufijo público); **sin PSL,
+el host entero**, y el problema `list_missing:psl` o `list_unreadable:psl`; para una dirección IP, la
+dirección; ninguno si el enlace no tiene host (plan 5c, Tarea 7).
+
+### Analizadores
+
+Un analizador (`check::Analyzer`) lee el elemento y las listas y **solo añade** señales y problemas a
+un `Findings`; nunca lee ni cambia lo que añadió otro, así que uno nuevo se añade a
+`check::analyzers()` sin tocar los demás (diseño 5c §7). El nivel lo decide aparte `level_of`. Corren
+en este orden:
+
+| Analizador | Señales | Lista que necesita |
+|---|---|---|
+| `lists` | `list_phishing`, `list_malware`: `danger().blocking_entries(host)`, las reglas del filtro con nunca bloquear; una señal por lista que bloquea | `phishing`, `malware` |
+| `scheme` | `scheme_dangerous`, `scheme_unknown`, `http` | — |
+| `address` | `ip_host`, `userinfo`, `port`, `long_host`, `many_subdomains` | `psl` (`many_subdomains`) |
+| `letters` | `punycode` (si una etiqueta se escribió `xn--…`), `mixed_script` (una por etiqueta) | — |
+| `brand` | `brand_in_domain`, `confusable_brand` | `brands`, `psl` |
+| `shortener` | `shortener`: `shorteners.matches_normalized(host)` | `shorteners` |
+| `hosting` | `hosting`: `hosting.matches_proper_parent(host)` (solo subdominios); `user_content_host`: `hosting.matches_exact_entry(host)` (el host es una entrada exacta, la sección de sitios exactos de contenido de usuario; §63.5.1) | `hosting` |
+
+- **Una lista ausente nunca calla.** Un analizador que necesita una lista para un dominio y no la
+  tiene añade `list_missing:<hueco>` o `list_unreadable:<hueco>` (según `missing_why`) y no da señal
+  de ella. En particular, sin `phishing` o sin `malware`, `danger().blocking_entry` da `None`, y
+  `lists` añade el problema de cada lista que falta: ese `None` nunca se lee como «no está en la
+  lista». Dos analizadores que necesitan la misma lista dan un solo problema. La lista de
+  parámetros (`params`) solo sirve para limpiar el enlace, que no es un resultado de seguridad: su
+  falta no añade problema aquí (Tarea 8).
+- **Solo dominios.** Las listas se consultan solo para un host de tipo dominio. Una dirección IP da
+  siempre `ip_host` y no consulta ninguna lista, así que tampoco da problemas de listas. Un enlace
+  sin host (`javascript:`, `mailto:`…) da siempre `scheme_dangerous` o `scheme_unknown`.
+- **Nunca bloquear solo cuenta para «Peligro»** (es la lista de permitidos del contexto `danger`): las
+  reglas de marca, acortador y alojamiento corren aunque el host sea o cuelgue de un nombre de nunca
+  bloquear. «Tú permitiste este dominio» (`user_allows`) no cambia ninguna señal ni el nivel.
+- **Umbrales** (plan 5c, «Límites»): `many_subdomains` con **≥ 4** etiquetas a la izquierda del
+  registrable (`MANY_SUBDOMAINS_LABELS`; un host que es él mismo un sufijo público no tiene ninguna;
+  sin PSL no se calcula y queda el problema de la PSL);
+  `long_host` con un host ASCII de **más de 80** bytes (`LONG_HOST_BYTES`). `port` es un puerto
+  explícito que no es el del esquema. `scheme_unknown` es todo esquema que no es `http`, `https` ni
+  uno peligroso, también `ftp`, `ws` y `wss` (cuyo host sí se comprueba).
+- **Marca** (§63.5.6). Para cada marca cuyo dominio oficial no es el host ni lo tiene debajo
+  (`host == d` o `host` acaba en `.d`): `brand_in_domain` si un token es una **etiqueta entera** del
+  host ASCII o una **parte entre guiones** de una etiqueta (`ejemplo.cuenta.test` y
+  `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no); si no, `confusable_brand` si
+  el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
+  (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
+  el de `m` es `rn`). Como mucho una señal por marca. Un dominio oficial que la PSL da por sufijo
+  público (`psl.is_known_suffix`: `co.uk`, `blogspot.com`) **no cuenta**, para que nunca calle la señal
+  en todo lo que cuelga de él; sin PSL no se puede saber, y queda el problema de la PSL (la Tarea 14
+  rechaza además esas entradas en `marcas.json`).
+- **`part`** es el fragmento al que se refiere la señal, a lo sumo **256** bytes
+  (`CheckLimits::part_bytes`), cortado en un límite de carácter: el esquema (`scheme_*`, `http`), el
+  puerto (`port`), el host ASCII (`ip_host`, `punycode`, `long_host`), la etiqueta tal como se muestra
+  (`mixed_script`, `confusable_brand`), la etiqueta ASCII (`brand_in_domain`) o el host tal como se
+  muestra (las demás; en `userinfo`, el host de verdad, el que va tras la última `@`, nunca lo que va
+  antes, que puede llevar una contraseña).
+
+### Señales
+
+La gravedad es fija por código: solo una lista da «Peligro» (diseño 5c §4).
+
+| Código | Gravedad | Qué dice |
+|---|---|---|
+| `list_phishing` | `danger` | el dominio está en la lista de phishing, con las reglas del filtro |
+| `list_malware` | `danger` | el dominio está en la lista de malware, con las reglas del filtro |
+| `scheme_dangerous` | `caution` | `javascript:`, `data:`, `intent:` o `file:` |
+| `scheme_unknown` | `caution` | un esquema que no es `http` ni `https` |
+| `http` | `caution` | `http` sin cifrar |
+| `ip_host` | `caution` | una dirección IP en lugar de un nombre |
+| `userinfo` | `caution` | una `@` antes del host (usuario falso en la dirección) |
+| `port` | `caution` | un puerto raro |
+| `punycode` | `caution` | una etiqueta escrita como `xn--…` |
+| `mixed_script` | `caution` | una etiqueta que mezcla alfabetos |
+| `confusable_brand` | `caution` | el nombre de una marca con letras que se confunden |
+| `brand_in_domain` | `caution` | el nombre de una marca en un dominio que no es suyo |
+| `shortener` | `caution` | un acortador: no se ve a dónde lleva sin abrirlo |
+| `hosting` | `caution` | un subdominio de un alojamiento gratuito o un DNS dinámico |
+| `user_content_host` | `caution` | un sitio donde cualquiera puede publicar páginas |
+| `many_subdomains` | `caution` | muchos subdominios |
+| `long_host` | `caution` | una dirección muy larga |
+| `qr_wifi_open` | `caution` | QR: una red wifi abierta (Tarea 9) |
+| `qr_wifi_weak` | `caution` | QR: una red wifi con WEP (Tarea 9) |
+| `qr_premium_number` | `caution` | QR: un SMS o una llamada a un número de tarificación especial (Tarea 9) |
+
+### Problemas
+
+Un problema deja incompleta la comprobación, o un elemento de ella.
+
+| Código | Qué dice |
+|---|---|
+| `list_missing:phishing` | no se dio la lista `phishing` (igual para cada hueco: `list_missing:<hueco>`) |
+| `list_missing:malware` | no se dio la lista `malware` |
+| `list_missing:shorteners` | no se dio la lista de acortadores |
+| `list_missing:hosting` | no se dio la lista de alojamientos |
+| `list_missing:psl` | no se dio la PSL |
+| `list_missing:brands` | no se dio `marcas.json` |
+| `list_missing:params` | no se dio la lista de parámetros (no lo añade ningún analizador) |
+| `list_unreadable:phishing` | la lista `phishing` no se pudo leer o no valida (igual para cada hueco: `list_unreadable:<hueco>`) |
+| `list_unreadable:malware` | la lista `malware` no se pudo leer o no valida |
+| `list_unreadable:shorteners` | la lista de acortadores no se pudo leer o no valida |
+| `list_unreadable:hosting` | la lista de alojamientos no se pudo leer o no valida |
+| `list_unreadable:psl` | la PSL no se pudo leer o no valida |
+| `list_unreadable:brands` | `marcas.json` no se pudo leer o no valida |
+| `list_unreadable:params` | la lista de parámetros no se pudo leer o no valida (no lo añade ningún analizador) |
+| `too_many_items` | más enlaces o dominios que el límite: solo se comprobaron los primeros |
+| `link_too_long` | un enlace más largo que el límite |
+| `bad_host` | un host que el URL Standard acepta pero que no es un nombre DNS |
+| `unparsable` | un enlace que un navegador no abriría |
+| `time_limit` | se acabó el plazo |
+| `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
+
+### Niveles
+
+`check::level_of(señales, problemas, elementos)`, la primera regla que se cumple:
+
+| Código | Nivel | Regla |
+|---|---|---|
+| `danger` | Peligro | alguna señal `danger` |
+| `caution` | Precaución | alguna señal `caution` |
+| `unchecked` | No se pudo comprobar del todo | algún problema |
+| `empty` | No hay enlaces que comprobar | ningún elemento |
+| `nomatch` | Sin coincidencias | si no |
+
+**Invariante:** un problema sin señal es `unchecked`, nunca `nomatch`: ningún resultado desconocido,
+antiguo, incompleto o no verificable se convierte en un resultado de seguridad positivo. Una señal
+sigue contando aunque haya problemas (una `caution` con una lista ausente es `caution`).
+
 ## Manifiesto firmado
 
 `manifest.json` describe las listas publicadas; `manifest.sig` son los 64 bytes crudos de una firma
