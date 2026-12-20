@@ -118,7 +118,7 @@ class BundledLists(
                 native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath)
             }
             val withheld = signed.info.withheld
-            keepWithheldCopies(active, withheld, stage, native)
+            keepWithheldCopies(active, withheld, stage, native, publicKeys)
             val named =
                 signed.info.lists
                     .map { it.kind }
@@ -209,13 +209,12 @@ private object ManifestInfoJson {
         raw: Any?,
         lists: List<ListInfo>,
     ): Set<String> {
-        val withheld =
-            (raw as? List<*>)
-                .orEmpty()
-                .map { it as? String ?: throw JsonException("withheld") }
-                .filter { it in ListFileNames.KINDS }
-                .toSet()
-        if (lists.any { it.kind in withheld }) throw JsonException("a kind both listed and withheld")
+        // As SignedManifest (FP-7 fix round 1, m-2): names only, each once, never also listed.
+        val names = (raw as? List<*>).orEmpty().map { it as? String ?: throw JsonException("withheld") }
+        val withheld = names.filter { it in ListFileNames.KINDS }.toSet()
+        val notList = raw != null && raw !is List<*>
+        val bad = notList || names.toSet().size != names.size || lists.any { it.kind in withheld }
+        if (bad) throw JsonException("withheld: not a list of names, a kind twice, or both listed and withheld")
         return withheld
     }
 

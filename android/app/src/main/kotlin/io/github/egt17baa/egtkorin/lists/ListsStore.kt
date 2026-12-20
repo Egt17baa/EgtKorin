@@ -23,9 +23,8 @@ data class ActiveLists(
     val generatedAtUnix: Long,
     /**
      * Kind to its verified file: `ads`, `trackers`, `phishing`, `malware`, `hashes` and the [CAUTION_KINDS]
-     * `shorteners`, `hosting` and `psl`; the kinds the signed manifest names (never one this version does not
-     * know: [ListFileNames.KINDS]), plus, for a kind the manifest [withheld], the copy the previous generation had
-     * (FP-7: «a device that already has one keeps the copy it downloaded»).
+     * `shorteners`, `hosting` and `psl`; only the kinds this generation's signed manifest names (never one this
+     * version does not know: [ListFileNames.KINDS]), so only lists of [generatedAtUnix]. Never a [kept] copy.
      */
     val files: Map<String, File>,
     /**
@@ -40,7 +39,21 @@ data class ActiveLists(
      * known. [FileListsStore] always gives it: from the pointer, or none for a pointer written before FP-7.
      */
     val withheld: Set<String>? = null,
+    /**
+     * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for a kind in [withheld], the
+     * copy an earlier generation had, kept with the signed manifest that named it and verified against it with the
+     * keys of now at every switch (fix round 1, I-1). Not a list of [generatedAtUnix]: only the DNS filter and the
+     * link checker read it, and both count its kind as missing. The app and file modules never do (fix round 1,
+     * C-1): for them a withheld `hashes` list is missing, as before FP-7.
+     */
+    val kept: Map<String, File> = emptyMap(),
 )
+
+/**
+ * The lists the DNS filter and the link checker load: [ActiveLists.files] and the [ActiveLists.kept] copies (FP-7).
+ * Only those two read the kept copies, and both count a withheld kind as missing. Never for the app or file modules.
+ */
+fun ActiveLists.withKept(): Map<String, File> = files + kept
 
 /**
  * Called after the active lists changed: a new generation was installed, or none is left (the lists of a
@@ -80,7 +93,8 @@ interface ListsStore {
      * [named] and [withheld] (FP-7) are the kinds the signed manifest names in its lists and in `withheld`, kept in
      * the pointer for [ActiveLists]: [named] null means the kinds of the lists in [stage] (for callers that install
      * a manifest without `withheld`). A list in [stage] must be of a kind in one of them: a kind in [withheld] only
-     * for the copy the previous generation had (FP-7). The two never share a kind.
+     * for the copy the previous generation had (FP-7), and then with the signed manifest that named it,
+     * [ListFileNames.keptManifest] and [ListFileNames.keptSignature] (fix round 1, I-1). The two never share a kind.
      */
     fun commit(
         stage: File,
@@ -162,6 +176,21 @@ internal object ListFileNames {
     const val MANIFEST = "manifest.json"
     const val SIGNATURE = "manifest.sig"
     private const val PREFIX_HEX = 16
+    private val KEPT = Regex("^kept-([a-z]+)\\.manifest\\.(json|sig)$")
+
+    /** FP-7 fix round 1, I-1: the signed manifest that named the copy kept for withheld [kind]. */
+    fun keptManifest(kind: String): String = "kept-$kind.$MANIFEST"
+
+    /** The signature of [keptManifest]. */
+    fun keptSignature(kind: String): String = "kept-$kind.$SIGNATURE"
+
+    /** The kind of [keptManifest] or [keptSignature] file [name], or null if it is neither. */
+    fun keptKindOf(name: String): String? =
+        KEPT
+            .matchEntire(name)
+            ?.groupValues
+            ?.get(1)
+            ?.takeIf { it in KINDS }
 
     /** The kind of list file [name], or null if [name] is not a list file name of a known kind. */
     fun kindOf(name: String): String? {
@@ -192,12 +221,24 @@ class FileListsStore(
         val pointer = (readPointer() as? PointerRead.Ok)?.pointer ?: return null
         val dir = File(root, pointer.generation)
         // decode() admits only list names with a kind, so orEmpty() never applies.
-        val files = pointer.lists.associateBy({ ListFileNames.kindOf(it).orEmpty() }, { File(dir, it) })
+        val all = pointer.lists.associateBy({ ListFileNames.kindOf(it).orEmpty() }, { File(dir, it) })
         // A pointer written before FP-7 has no record: its manifest named exactly its lists and withheld none.
-        val named = pointer.named ?: files.keys
+        val named = pointer.named ?: all.keys
         val withheld = pointer.withheld.orEmpty()
-        val present = files.values.all { it.isFile }
-        return if (present) ActiveLists(pointer.generatedAtUnix, files, named, withheld) else null
+        // FP-7 fix round 1, C-1: a withheld kind's kept copy is never one of the generation's lists.
+        val (kept, files) = all.entries.partition { it.key in withheld }
+        val present = all.values.all { it.isFile }
+        return if (present) {
+            ActiveLists(
+                pointer.generatedAtUnix,
+                files.associate { it.toPair() },
+                named,
+                withheld,
+                kept.associate { it.toPair() },
+            )
+        } else {
+            null
+        }
     }
 
     override fun installedGeneratedAtUnix(): Long? = pointerOrNull()?.generatedAtUnix
@@ -281,8 +322,9 @@ class FileListsStore(
         withheld: Set<String>,
     ) {
         val names = checkedStage(stage)
-        val lists = names.filter { it != ListFileNames.MANIFEST && it != ListFileNames.SIGNATURE }
+        val lists = names.filter { ListFileNames.kindOf(it) != null }
         val scope = Scope.of(lists, named, withheld)
+        checkKept(names, lists, scope.withheld)
         names.forEach { syncFile(File(stage, it)) }
         val generation = File(root, GEN_PREFIX + token())
         move(stage, generation)
@@ -319,6 +361,21 @@ class FileListsStore(
                 kinds.all { it in named || it in withheld }
     }
 
+    /**
+     * FP-7 fix round 1, I-1: every list of a [withheld] kind comes with the signed manifest and signature that named
+     * it, and there is no such file for any other kind. Refused ([IOException]) otherwise.
+     */
+    private fun checkKept(
+        names: List<String>,
+        lists: List<String>,
+        withheld: Set<String>,
+    ) {
+        val keptKinds = lists.mapNotNull { ListFileNames.kindOf(it) }.filter { it in withheld }.toSet()
+        val signed = keptKinds.flatMap { listOf(ListFileNames.keptManifest(it), ListFileNames.keptSignature(it)) }
+        val extra = names.filter { ListFileNames.keptKindOf(it) != null }
+        if (extra.toSet() != signed.toSet()) fail("a kept list without the signed manifest that named it")
+    }
+
     /** The names in [stage], which must be one of ours and hold exactly what [commit] documents. */
     private fun checkedStage(stage: File): List<String> {
         val ours = stage.parentFile?.canonicalFile == root.canonicalFile && stage.name.startsWith(STAGE_PREFIX)
@@ -327,6 +384,7 @@ class FileListsStore(
         val kinds =
             names
                 .filter { it != ListFileNames.MANIFEST && it != ListFileNames.SIGNATURE }
+                .filter { ListFileNames.keptKindOf(it) == null }
                 .map { ListFileNames.kindOf(it) ?: fail("unexpected file in stage: $it") }
         if (kinds.toSet().size != kinds.size) fail("two lists of the same kind in stage")
         if (ListFileNames.MANIFEST !in names || ListFileNames.SIGNATURE !in names) fail("stage without manifest")

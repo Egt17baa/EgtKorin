@@ -431,6 +431,24 @@ class LinkCheckerTest {
         assertFalse("absent_by_manifest" in sent(null))
     }
 
+    /**
+     * FP-7 and fix round 1, C-1: the copy kept for a withheld kind ([ActiveLists.kept]) is sent, so its «Peligro» still
+     * shows, and the kind is `list_missing` whatever the engine says: never complete, never «Sin coincidencias».
+     */
+    @Test
+    fun kept_copy_of_a_withheld_kind_is_sent_and_still_missing() {
+        val withoutMalware = ALL_KINDS - "malware"
+        val kept = File("/data/lists/gen-1/malware.kfl")
+        val active =
+            lists(withoutMalware, named = withoutMalware.toSet(), withheld = setOf("malware"))
+                .copy(kept = mapOf("malware" to kept))
+        val native = FakeCheckNative()
+        val outcome = outcome(runBlocking { checker(native, active = { active }).checkText("x.test") })
+        assertEquals(kept.path, paths(config(native.configs.single()))["malware"])
+        assertTrue("list_missing:malware" in outcome.issues)
+        assertFalse(outcome.level == CheckLevel.NO_MATCH)
+    }
+
     @Test
     fun absent_malware_is_not_reported_missing_by_the_app() {
         val withoutMalware = ALL_KINDS - "malware"

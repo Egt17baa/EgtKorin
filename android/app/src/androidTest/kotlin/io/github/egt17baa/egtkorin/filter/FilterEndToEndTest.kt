@@ -321,7 +321,9 @@ class FilterEndToEndTest {
             START_TIMEOUT_MS,
             diagnose = {
                 val wanted = expected?.let { "expected missing=[] noList=$it" } ?: NO_GENERATION
-                "$wanted (bundled manifest: expected noList=$bundled)\n${diagnostics()}"
+                // FP-7 fix round 1, m-5: a withheld kind is missing, so the wait cannot end while one is installed.
+                val withheld = graph.listsStore.active()?.withheld
+                "$wanted (bundled manifest: expected noList=$bundled; installed withheld=$withheld)\n${diagnostics()}"
             },
         ) {
             expected = installedKinds()?.let(::expectedNoList)
@@ -375,7 +377,8 @@ class FilterEndToEndTest {
     }
 
     private fun generationDir(active: ActiveLists): File? =
-        active.files.values
+        (active.files + active.kept)
+            .values
             .firstOrNull()
             ?.parentFile
 
@@ -459,8 +462,9 @@ class FilterEndToEndTest {
 
         /**
          * The categories the filter reports in `noList` (FP-7) when the signed manifest names the kinds [named],
-         * withholds none and every category is switched on (the default): those whose kind ([EngineConfig.kindOf], the
-         * product's mapping) is not named. Fails unless that is within [TOLERATED_MISSING]: an unnamed `ads`,
+         * withholds none (a withheld kind is missing: the diagnosis of the wait shows the installed `withheld`) and
+         * every category is switched on (the default): those whose kind ([EngineConfig.kindOf], the product's mapping)
+         * is not named. Fails unless that is within [TOLERATED_MISSING]: an unnamed `ads`,
          * `trackers` or `phishing` list is never waited for.
          */
         fun expectedNoList(named: Set<String>): Set<FilterCategory> {

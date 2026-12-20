@@ -105,6 +105,8 @@ import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.ListsUpdater
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
 import io.github.egt17baa.egtkorin.lists.UpdateScheduler
+import io.github.egt17baa.egtkorin.lists.hashesFile
+import io.github.egt17baa.egtkorin.lists.hashesListAt
 import io.github.egt17baa.egtkorin.settings.DataStoreSettingsRepository
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
@@ -322,7 +324,7 @@ class AppGraph(
     val appScanner: AppScanner by lazy {
         AppScanner(
             apps = installedApps,
-            engine = NativeScanEngine(native, trackerSignatures) { listsStore.active()?.files?.get(HASHES_LIST) },
+            engine = NativeScanEngine(native, trackerSignatures) { listsStore.active().hashesFile() },
             trackers = IsolatedTrackerAnalyzer(analyzer, native) { trackerIds },
             budgets = { AppBudget(clock = SystemClock::elapsedRealtime) },
             results = db.appScans(),
@@ -330,7 +332,7 @@ class AppGraph(
             settings = settings,
             cursor = scanCursor,
             root = androidRootSignals(appContext),
-            hashesListAt = { listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix },
+            hashesListAt = { listsStore.active().hashesListAt() },
             alerts = appAlerts,
             clock = System::currentTimeMillis,
             selfPackage = appContext.packageName,
@@ -365,8 +367,7 @@ class AppGraph(
             hashesPath = {
                 listsStore
                     .active()
-                    ?.files
-                    ?.get(HASHES_LIST)
+                    .hashesFile()
                     ?.takeIf { it.isFile }
                     ?.absolutePath
             },
@@ -469,7 +470,7 @@ class AppGraph(
      */
     fun knownMatchSources(): Flow<HashSources> = listsUpdater.installs.map { installedHashSources(listsStore.active()) }
 
-    private fun hashesListAt(): Long? = listsStore.active()?.takeIf { HASHES_LIST in it.files }?.generatedAtUnix
+    private fun hashesListAt(): Long? = listsStore.active().hashesListAt()
 
     /**
      * Who watches the files (Plan 5b Task 19, spec §5.4): the one [WatchCoordinator]. It is started by the app's open
@@ -1017,7 +1018,6 @@ class AppGraph(
 
         /** How long the boot receiver waits for the file watch's decision (`goAsync` allows about 10 s). */
         const val BOOT_DECISION_MS = 8_000L
-        const val HASHES_LIST = "hashes"
         const val SETTINGS_FILE = "settings"
         const val SCAN_CURSOR_FILE = "app_scan"
         const val FULL_SCAN_CURSOR_FILE = "file_scan"

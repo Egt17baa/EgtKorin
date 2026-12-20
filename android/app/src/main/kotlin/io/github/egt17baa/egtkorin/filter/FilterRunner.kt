@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsStore
 import io.github.egt17baa.egtkorin.lists.OnListsChanged
+import io.github.egt17baa.egtkorin.lists.withKept
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -339,7 +340,7 @@ class FilterRunner(
         val lists = inputs.lists
         val current =
             lists
-                ?.files
+                ?.withKept()
                 ?.values
                 .orEmpty()
                 .toSet()
@@ -349,7 +350,9 @@ class FilterRunner(
         return if (lists == null || (unusable.isEmpty() && deferred.isEmpty())) {
             inputs
         } else {
-            inputs.copy(lists = lists.copy(files = lists.files.filterValues { it !in unusable && it !in deferred }))
+            val loads = { file: File -> file !in unusable && file !in deferred }
+            val usable = lists.copy(files = lists.files.filterValues(loads), kept = lists.kept.filterValues(loads))
+            inputs.copy(lists = usable)
         }
     }
 
@@ -370,7 +373,7 @@ class FilterRunner(
 
     /** The filter category lists of [inputs], as (kind, file). */
     private fun filterLists(inputs: FilterInputs): List<Pair<String, File>> {
-        val files = inputs.lists?.files.orEmpty()
+        val files = inputs.lists?.withKept().orEmpty()
         return FilterCategory.entries.mapNotNull { c ->
             val kind = EngineConfig.kindOf(c)
             files[kind]?.let { kind to it }

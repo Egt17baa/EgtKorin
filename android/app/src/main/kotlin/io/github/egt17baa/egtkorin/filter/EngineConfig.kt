@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.data.DomainNames
 import io.github.egt17baa.egtkorin.lists.ActiveLists
+import io.github.egt17baa.egtkorin.lists.withKept
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.Upstream
@@ -203,7 +204,7 @@ object EngineConfig {
             )
             append("},\"paused\":").append(inputs.isPaused(nowMs))
             append(",\"lists\":[")
-            val files = inputs.lists?.files.orEmpty()
+            val files = inputs.lists?.withKept().orEmpty() // FP-7: a kept copy filters too; its kind stays missing
             val lists =
                 FilterCategory.entries.mapNotNull { c ->
                     val path = files[kindOf(c)]?.absolutePath

@@ -154,10 +154,14 @@ class EngineConfigTest {
             assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(i))
             assertTrue(FilterCategory.MALWARE in EngineConfig.missing(i))
         }
-        // A withheld kind whose kept copy is installed is still missing (decisions-7 §70.3: a fault, never scope).
-        val kept = files + ("malware" to File("/data/lists/gen-0/malware-0123456789abcdef.kfl"))
-        val keptCopy = inputs(lists = ActiveLists(1_796_000_000L, kept, kinds, setOf("malware")))
+        // A withheld kind whose kept copy is installed is still missing (decisions-7 §70.3: a fault, never scope), and
+        // the copy still filters (FP-7 fix round 1, C-1: it is kept apart, in ActiveLists.kept).
+        val copy = File("/data/lists/gen-0/malware-0123456789abcdef.kfl")
+        val keptLists = ActiveLists(1_796_000_000L, files, kinds, setOf("malware"), mapOf("malware" to copy))
+        val keptCopy = inputs(lists = keptLists)
         assertTrue(FilterCategory.MALWARE in EngineConfig.missing(keptCopy))
+        assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(keptCopy))
+        assertTrue(EngineConfig.json(keptCopy, now).contains(copy.path))
         assertEquals(emptySet<FilterCategory>(), EngineConfig.noList(inputs(lists = null)))
     }
 

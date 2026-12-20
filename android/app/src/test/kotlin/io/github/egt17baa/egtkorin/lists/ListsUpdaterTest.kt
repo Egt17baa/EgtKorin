@@ -195,23 +195,130 @@ class ListsUpdaterTest {
 
         val active = checkNotNull(store.active())
         assertEquals(release2.generatedAtUnix, active.generatedAtUnix)
-        assertEquals(setOf("ads", "malware"), active.files.keys)
-        assertArrayEquals(malware1.bytes, active.files.getValue("malware").readBytes())
-        assertEquals(malware1.file, active.files.getValue("malware").name)
+        // Fix round 1, C-1: the copy is kept apart, never one of the generation's lists.
+        assertEquals(setOf("ads"), active.files.keys)
+        assertEquals(setOf("malware"), active.kept.keys)
+        assertArrayEquals(malware1.bytes, active.kept.getValue("malware").readBytes())
+        assertEquals(malware1.file, active.kept.getValue("malware").name)
         assertEquals(setOf("ads"), active.named)
         assertEquals(setOf("malware"), active.withheld)
         assertFalse(server.requests.any { it.endsWith(malware1.file) })
+        // Fix round 1, I-1: with the signed manifest that named it.
+        val dir = active.kept.getValue("malware").parentFile
+        assertArrayEquals(release1.manifest, File(dir, "kept-malware.manifest.json").readBytes())
         // Kept again by the next publication that still withholds it; dropped by one that names a new list.
         val release3 = TestRelease("2026-12-06T06:00:00Z", listOf(ads2), signer, withheld = listOf("malware"))
         publish(release3)
         assertEquals(UpdateResult.Updated(release3.generatedAtUnix), runBlocking { updater().runOnce() })
-        assertArrayEquals(malware1.bytes, checkNotNull(store.active()).files.getValue("malware").readBytes())
+        assertArrayEquals(malware1.bytes, checkNotNull(store.active()).kept.getValue("malware").readBytes())
         val malware2 = testList("malware", "malware two")
         val release4 = TestRelease("2026-12-06T07:00:00Z", listOf(ads2, malware2), signer)
         publish(release4)
         assertEquals(UpdateResult.Updated(release4.generatedAtUnix), runBlocking { updater().runOnce() })
         assertActiveIs(release4)
         assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
+    }
+
+    /**
+     * FP-7 fix round 1, C-1 (Invariant 1): a kept copy of a withheld `hashes` list is never the installed hash list.
+     * The app and file modules ([hashSources], [hashesListAt] and [hashesFile], what `AppGraph` gives them) see no
+     * `hashes` list, as before FP-7, and say so: never «Protección activa», never «sin coincidencias» against an old
+     * list dated as today's.
+     */
+    @Test
+    fun withheld_hashes_is_never_current_for_apps_or_files() {
+        val hashes1 = testList("hashes", "hashes one")
+        val first = TestRelease("2026-12-05T00:00:00Z", listOf(ads1, hashes1), signer)
+        publish(first)
+        assertEquals(UpdateResult.Updated(first.generatedAtUnix), runBlocking { updater().runOnce() })
+        assertEquals(first.generatedAtUnix, hashSources(store.active()).listAt)
+        val release2 = TestRelease("2026-12-06T00:00:00Z", listOf(ads1), signer, withheld = listOf("hashes"))
+        publish(release2)
+
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+
+        val active = checkNotNull(store.active())
+        assertFalse("hashes" in active.files)
+        assertNull(active.hashesFile())
+        assertNull(active.hashesListAt())
+        assertNull(hashSources(active).listAt)
+        assertEquals(emptyList<String>(), knownMatchSources(active))
+    }
+
+    // FP-7 fix round 1, I-1: a kept copy travels with the signed manifest that named it and is verified against it,
+    // with the keys of now, at every switch; one that does not verify is dropped and its kind stays a fault.
+
+    /** Installs [release1], then a release that withholds `malware`; returns the kept copy. */
+    private fun keepMalware(): File {
+        installFirst()
+        val ads2 = listOf(testList("ads", "ads two"))
+        val release2 = TestRelease("2026-12-06T00:00:00Z", ads2, signer, withheld = listOf("malware"))
+        publish(release2)
+        assertEquals(UpdateResult.Updated(release2.generatedAtUnix), runBlocking { updater().runOnce() })
+        return checkNotNull(store.active()).kept.getValue("malware")
+    }
+
+    /** Publishes and installs a third release that still withholds `malware`; returns the active lists. */
+    private fun withholdAgain(): ActiveLists {
+        val ads3 = listOf(testList("ads", "ads three"))
+        val release3 = TestRelease("2026-12-06T06:00:00Z", ads3, signer, withheld = listOf("malware"))
+        publish(release3)
+        engine.checkedHashes.clear()
+        assertEquals(UpdateResult.Updated(release3.generatedAtUnix), runBlocking { updater().runOnce() })
+        val active = checkNotNull(store.active())
+        assertEquals(release3.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse("malware" in active.files)
+        return active
+    }
+
+    private fun assertDropped(active: ActiveLists) {
+        assertEquals(emptyMap<String, File>(), active.kept)
+        val names = checkNotNull(active.files.values.first().parentFile).list().orEmpty().toList()
+        assertFalse(names.toString(), names.any { it.startsWith("malware-") || it.startsWith("kept-") })
+    }
+
+    @Test
+    fun second_withholding_verifies_the_copy_against_its_kept_manifest() {
+        keepMalware()
+        val active = withholdAgain()
+        val copy = active.kept.getValue("malware")
+        assertArrayEquals(malware1.bytes, copy.readBytes())
+        assertArrayEquals(release1.manifest, File(copy.parentFile, "kept-malware.manifest.json").readBytes())
+        assertArrayEquals(release1.sig, File(copy.parentFile, "kept-malware.manifest.sig").readBytes())
+        assertTrue(malware1.sha256 in engine.checkedHashes) // its signed size and hash, checked again
+    }
+
+    @Test
+    fun tampered_kept_manifest_drops_the_copy() {
+        val copy = keepMalware()
+        val manifest = File(copy.parentFile, "kept-malware.manifest.json")
+        manifest.writeText(manifest.readText().replace(malware1.sha256, ads1.sha256))
+        assertDropped(withholdAgain())
+    }
+
+    @Test
+    fun tampered_kept_signature_drops_the_copy() {
+        val copy = keepMalware()
+        val sig = File(copy.parentFile, "kept-malware.manifest.sig")
+        sig.writeBytes(sig.readBytes().also { it[0] = (it[0] + 1).toByte() })
+        assertDropped(withholdAgain())
+    }
+
+    @Test
+    fun altered_kept_copy_of_the_same_size_is_dropped() {
+        val copy = keepMalware()
+        val bytes = copy.readBytes()
+        bytes[bytes.size - 1] = (bytes.last() + 1).toByte()
+        copy.writeBytes(bytes)
+        assertDropped(withholdAgain())
+    }
+
+    @Test
+    fun kept_copy_without_its_manifest_is_not_carried() {
+        val copy = keepMalware()
+        File(copy.parentFile, "kept-malware.manifest.json").delete()
+        assertDropped(withholdAgain())
     }
 
     /** FP-7: with nothing to keep, a withheld kind has no file; one the manifest simply does not name is not kept. */
@@ -935,6 +1042,56 @@ class ListsUpdaterTest {
         assertEquals(UpdateResult.UpToDate, result)
         assertActiveIs(release1)
         assertEquals(ListsKeys.fingerprint(both), store.verifiedWithKeys())
+    }
+
+    /** Accepts a manifest signed by [signer] or by [other]: a key set with both keys. */
+    private class TwoSignerEngine(
+        signer: TestSigner,
+        other: TestSigner,
+        keys: List<String>,
+    ) : FakeEngine(signer, keys) {
+        private val second = FakeEngine(other, keys)
+
+        override fun nativeVerifyManifest(
+            publicKeysHex: Array<String>,
+            sig: ByteArray,
+            manifest: ByteArray,
+        ): String =
+            try {
+                super.nativeVerifyManifest(publicKeysHex, sig, manifest)
+            } catch (_: KorinException) {
+                second.nativeVerifyManifest(publicKeysHex, sig, manifest)
+            }
+    }
+
+    /**
+     * FP-7 fix round 1, I-1: after a key change, a kept copy whose manifest was signed by the revoked key is dropped;
+     * the generation the new key signed stays, with its floor, and the kind stays withheld (a fault).
+     */
+    @Test
+    fun key_change_drops_a_kept_copy_signed_by_the_revoked_key() {
+        val newSigner = TestSigner()
+        val both = oldKeys + newKeys
+        publish(release1)
+        runBlocking { updaterWith(TwoSignerEngine(signer, newSigner, both), both).runOnce() }
+        val ads2 = listOf(testList("ads", "ads two"))
+        val release2 = TestRelease("2026-12-06T00:00:00Z", ads2, newSigner, withheld = listOf("malware"))
+        publish(release2)
+        assertEquals(
+            UpdateResult.Updated(release2.generatedAtUnix),
+            runBlocking { updaterWith(TwoSignerEngine(signer, newSigner, both), both).runOnce() },
+        )
+        assertEquals(setOf("malware"), checkNotNull(store.active()).kept.keys)
+
+        val result = runBlocking { updaterWith(FakeEngine(newSigner, newKeys), newKeys).runOnce() }
+
+        assertEquals(UpdateResult.UpToDate, result)
+        val active = checkNotNull(store.active())
+        assertEquals(release2.generatedAtUnix, active.generatedAtUnix)
+        assertEquals(emptyMap<String, File>(), active.kept)
+        assertEquals(setOf("malware"), active.withheld)
+        assertEquals(ListsKeys.fingerprint(newKeys), store.verifiedWithKeys())
+        assertEquals(release2.generatedAtUnix, store.installedGeneratedAtUnix())
     }
 
     @Test

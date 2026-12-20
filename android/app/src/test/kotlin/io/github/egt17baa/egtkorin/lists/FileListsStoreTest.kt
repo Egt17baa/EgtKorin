@@ -186,9 +186,13 @@ class FileListsStoreTest {
     @Test
     fun pointer_records_named_and_withheld() {
         val malware = testList("malware", "kept")
-        store.commit(staged(ads, malware), 100, KEYS, named = setOf("ads", "phishing"), withheld = setOf("malware"))
+        val stage = withKeptManifest(staged(ads, malware), "malware")
+        store.commit(stage, 100, KEYS, named = setOf("ads", "phishing"), withheld = setOf("malware"))
         val active = checkNotNull(store.active())
-        assertEquals(setOf("ads", "malware"), active.files.keys)
+        // FP-7 fix round 1, C-1: the kept copy is never one of the generation's lists.
+        assertEquals(setOf("ads"), active.files.keys)
+        assertEquals(setOf("malware"), active.kept.keys)
+        assertEquals(malware.file, active.kept.getValue("malware").name)
         assertEquals(setOf("ads", "phishing"), active.named)
         assertEquals(setOf("malware"), active.withheld)
         assertEquals(active, FileListsStore(root).active())
@@ -198,6 +202,35 @@ class FileListsStoreTest {
         store.commit(staged(ads), 200, KEYS)
         assertEquals(setOf("ads"), checkNotNull(store.active()).named)
         assertEquals(emptySet<String>(), checkNotNull(store.active()).withheld)
+    }
+
+    /**
+     * FP-7 fix round 1, I-1: a kept copy is committed only with the signed manifest and signature that named it, and
+     * such a manifest only for a withheld kind with its copy.
+     */
+    @Test
+    fun commit_refuses_a_kept_copy_without_its_signed_manifest() {
+        store.commit(staged(ads), 100, KEYS)
+        val malware = testList("malware", "kept")
+        val noManifest = staged(ads, malware)
+        assertThrows(IOException::class.java) { store.commit(noManifest, 200, KEYS, setOf("ads"), setOf("malware")) }
+        val noSignature = withKeptManifest(staged(ads, malware), "malware")
+        File(noSignature, "kept-malware.manifest.sig").delete()
+        assertThrows(IOException::class.java) { store.commit(noSignature, 200, KEYS, setOf("ads"), setOf("malware")) }
+        val withoutCopy = withKeptManifest(staged(ads), "malware")
+        assertThrows(IOException::class.java) { store.commit(withoutCopy, 200, KEYS, setOf("ads"), setOf("malware")) }
+        val named = withKeptManifest(staged(ads), "ads")
+        assertThrows(IOException::class.java) { store.commit(named, 200, KEYS, setOf("ads"), emptySet()) }
+        assertEquals(100L, store.installedGeneratedAtUnix())
+    }
+
+    private fun withKeptManifest(
+        stage: File,
+        kind: String,
+    ): File {
+        File(stage, "kept-$kind.manifest.json").writeText("{}")
+        File(stage, "kept-$kind.manifest.sig").writeBytes(ByteArray(64))
+        return stage
     }
 
     /** FP-7: a list of a kind the manifest neither names nor withholds, or a kind in both, is never committed. */

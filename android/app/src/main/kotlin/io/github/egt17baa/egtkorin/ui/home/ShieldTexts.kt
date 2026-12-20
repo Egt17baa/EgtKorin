@@ -37,8 +37,9 @@ internal fun shieldTitle(shield: Shield): Int =
 
 /**
  * The reasons under the title: why the phone is (not) protected and what to do. On a filtering shield ([Shield.Protected]
- * or [Shield.Partial]) it always adds, after them, the line «Sin lista disponible: …» for each category the installed
- * manifest names no list for (FP-7, Q4) and the scope of the phishing list ([R.string.lists_phishing_scope], §94.4).
+ * or [Shield.Partial], and [Shield.Threat] while the filter is on: FP-7 fix round 1, m-1) it always adds, after them,
+ * the line «Sin lista disponible: …» for each category the installed manifest names no list for (FP-7, Q4) and the
+ * scope of the phishing list ([R.string.lists_phishing_scope], §94.4).
  */
 @Composable
 internal fun shieldDetails(state: HomeState): List<String> {
@@ -53,10 +54,7 @@ internal fun shieldDetails(state: HomeState): List<String> {
             }
 
             is Shield.Threat -> {
-                listOfNotNull(
-                    shield.apps.takeIf { it > 0 }?.let { stringResource(R.string.apps_shield_threat_detail, it) },
-                    shield.files.takeIf { it > 0 }?.let { stringResource(R.string.files_shield_threat_detail, it) },
-                )
+                threatDetails(shield, state.filter as? FilterState.Active)
             }
 
             is Shield.Paused -> {
@@ -89,6 +87,17 @@ private fun simpleDetail(shield: Shield): Int =
         Shield.Retrying -> R.string.shield_detail_retrying
         else -> R.string.shield_detail_retry // Fallback; the other shields have their own details
     }
+
+/** What was found and, while the filter is on ([filter]), what its lists cover ([scopeDetails]; fix round 1, m-1). */
+@Composable
+private fun threatDetails(
+    shield: Shield.Threat,
+    filter: FilterState.Active?,
+): List<String> =
+    listOfNotNull(
+        shield.apps.takeIf { it > 0 }?.let { stringResource(R.string.apps_shield_threat_detail, it) },
+        shield.files.takeIf { it > 0 }?.let { stringResource(R.string.files_shield_threat_detail, it) },
+    ) + (filter?.let { scopeDetails(it.noList) } ?: emptyList())
 
 /**
  * What the installed lists cover, said on every filtering shield: «Sin lista disponible: Webs de malware» for each

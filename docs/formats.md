@@ -1282,10 +1282,18 @@ el JSON.
   `check_notice_covers.py` y la app: `nativeVerifyManifest` la devuelve y `SignedManifest.kt` la lee,
   Tarea FP-7). **En la app** (Tarea FP-7): un tipo retenido es un fallo, nunca alcance (el escudo queda
   parcial y la tarjeta nunca dice «Activo»; el comprobador lo cuenta como `list_missing:<tipo>`), y si
-  la generación activa tenía una lista de ese tipo, la nueva generación **conserva esa copia** (el mismo
-  fichero, ya verificado contra el manifiesto firmado con el que se instaló) y el filtro la sigue usando:
-  «a device that already has one keeps the copy it downloaded» (T-WITHHELD-1). La copia conservada
-  solo se pierde si el puntero se reconstruye desde el disco (su manifiesto firmado no la nombra); `publish_lists.py` nunca borra un fichero de un tipo retenido.
+  la generación activa tenía una lista de ese tipo, la nueva generación **conserva esa copia** y el
+  filtro DNS y el comprobador la siguen usando: «a device that already has one keeps the copy it
+  downloaded» (T-WITHHELD-1). La copia va aparte de las listas de la generación (`ActiveLists.kept`,
+  nunca `files`): los módulos de apps y de archivos no la leen, y para ellos un `hashes` retenido falta,
+  como antes de FP-7. Junto a la copia se guardan el manifiesto y la firma que la nombraron
+  (`kept-<tipo>.manifest.json` y `kept-<tipo>.manifest.sig` en el directorio de la generación). En cada
+  traspaso, en la reconstrucción del puntero y tras un cambio de claves se vuelven a comprobar con las
+  claves actuales: la firma de ese manifiesto, su entrada del tipo con el nombre de la copia, y el tamaño
+  y el SHA-256 firmados de la copia; en el traspaso, además, el motor la vuelve a cargar. Si algo no
+  verifica, la copia se descarta (fallo cerrado: el tipo sigue siendo un fallo). `publish_lists.py` borra
+  de la release viva los ficheros de un tipo retenido y su copia de fuentes (§ Publicación, paso 5;
+  decisiones-7 §115.1 (b)): la copia conservada solo existe en el móvil.
 
 ### Claves
 

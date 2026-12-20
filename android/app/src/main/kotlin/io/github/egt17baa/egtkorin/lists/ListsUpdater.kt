@@ -376,7 +376,7 @@ class ListsUpdater(
         for (list in manifest.lists) {
             engine { native.nativeValidateListFile(list.kind, File(stage, list.file).absolutePath) }
         }
-        local { keepWithheldCopies(active, manifest.withheld, stage, native) }
+        local { keepWithheldCopies(active, manifest.withheld, stage, native, publicKeys) }
     }
 
     /** Links (or copies) an active file into the stage if it still has the signed size and hash. */
@@ -422,48 +422,107 @@ class ListsUpdater(
 private fun abort(reason: UpdateFailure): Nothing = throw UpdateAbort(reason)
 
 /**
- * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for each kind in [withheld] that
- * the [active] generation has a file for, that same file (hard-linked, or copied) goes into [stage] under its own name,
- * so the new generation keeps it and the filter goes on using it. It was verified against the signed manifest it was
- * installed with; the engine loads it once more here, and a copy that no longer loads is left out (the kind then has
- * no file, a fault as before). The kind stays withheld: a fault on every screen, never scope and never «Activo».
- * Throws [IOException] if the stage cannot be written, and the engine's [KorinException] if it failed for a reason that
- * is not a verdict on the list (Task 26's rule): the caller then installs nothing.
+ * FP-7 (T-WITHHELD-1, «a device that already has one keeps the copy it downloaded»): for each kind in [withheld] the
+ * [active] generation has a file for, named by its own signed manifest ([ActiveLists.files]) or kept already
+ * ([ActiveLists.kept]), that file goes into [stage] under its own name (hard-linked, or copied), together with the
+ * signed manifest and signature that named it as [ListFileNames.keptManifest] and [ListFileNames.keptSignature].
+ *
+ * Fix round 1, I-1: the copy is then verified in [stage] as if it were new: that manifest's signature with
+ * [publicKeys] (the keys of now), its entry for the kind with the copy's name, and the copy's signed size and SHA-256;
+ * then the engine loads it. A copy that fails any of these is dropped with its manifest (fail closed: the kind then
+ * has no file, a fault as before). The kind stays withheld: a fault on every screen, never scope and never «Activo».
+ * Throws [IOException] if the stage cannot be written or a check could not run (storage), and the engine's
+ * [KorinException] if the load failed for a reason that is not a verdict on the list (Task 26's rule): the caller then
+ * installs nothing.
  */
 internal fun keepWithheldCopies(
     active: ActiveLists?,
     withheld: Set<String>,
     stage: File,
     native: KorinNativeApi,
+    publicKeys: List<String>,
 ) {
-    val kept =
-        withheld.mapNotNull { kind ->
-            active
-                ?.files
-                ?.get(kind)
-                ?.takeIf { it.isFile && ListFileNames.kindOf(it.name) == kind }
-                ?.let { kind to it }
-        }
-    for ((kind, source) in kept) {
-        val dest = File(stage, source.name)
-        try {
-            Files.createLink(dest.toPath(), source.toPath())
-        } catch (_: UnsupportedOperationException) {
-            source.copyTo(dest)
-        } catch (_: IOException) {
-            source.copyTo(dest)
-        }
-        val loads =
-            try {
-                native.nativeValidateListFile(kind, dest.absolutePath)
-                true
-            } catch (e: KorinException) {
-                if (!e.kind.judgesInput) throw e // not a verdict on the list: the run fails, nothing changes
-                false
-            }
-        if (!loads && !dest.delete()) throw IOException("cannot drop a kept list that does not load")
+    for ((kind, source) in keptSources(active, withheld)) {
+        val dest = File(stage, source.list.name)
+        val manifest = File(stage, ListFileNames.keptManifest(kind))
+        val sig = File(stage, ListFileNames.keptSignature(kind))
+        linkOrCopy(source.list, dest)
+        source.manifest.copyTo(manifest)
+        source.signature.copyTo(sig)
+        val keep = keptCopyVerifies(native, publicKeys, kind, dest) && loads(native, kind, dest)
+        val dropped = keep || listOf(dest, manifest, sig).all(File::delete)
+        if (!dropped) throw IOException("cannot drop a kept list that does not verify")
     }
 }
+
+/** A list to keep, and the signed manifest and signature that named it. */
+private class KeptSource(
+    val list: File,
+    val manifest: File,
+    val signature: File,
+)
+
+/**
+ * The [withheld] kinds [active] has a file for, each with the manifest that named it: the generation's own for a list
+ * it names, the kept one for a copy it kept. A kind without all three files is not kept.
+ */
+private fun keptSources(
+    active: ActiveLists?,
+    withheld: Set<String>,
+): List<Pair<String, KeptSource>> =
+    withheld.mapNotNull { kind ->
+        val named = active?.files?.get(kind)
+        val kept = active?.kept?.get(kind)
+        val source =
+            when {
+                named != null -> {
+                    val dir = named.parentFile
+                    KeptSource(named, File(dir, ListFileNames.MANIFEST), File(dir, ListFileNames.SIGNATURE))
+                }
+
+                kept != null -> {
+                    val dir = kept.parentFile
+                    KeptSource(
+                        kept,
+                        File(dir, ListFileNames.keptManifest(kind)),
+                        File(dir, ListFileNames.keptSignature(kind)),
+                    )
+                }
+
+                else -> {
+                    null
+                }
+            }
+        val present = source?.let { listOf(it.list, it.manifest, it.signature).all(File::isFile) } == true
+        if (present && ListFileNames.kindOf(source.list.name) == kind) kind to source else null
+    }
+
+private fun linkOrCopy(
+    source: File,
+    dest: File,
+) {
+    try {
+        Files.createLink(dest.toPath(), source.toPath())
+    } catch (_: UnsupportedOperationException) {
+        source.copyTo(dest)
+    } catch (_: IOException) {
+        source.copyTo(dest)
+    }
+}
+
+/** Whether the engine loads [file] as [kind]; rethrows a failure that is not a verdict on the list. */
+private fun loads(
+    native: KorinNativeApi,
+    kind: String,
+    file: File,
+): Boolean =
+    try {
+        native.nativeValidateListFile(kind, file.absolutePath)
+        true
+    } catch (e: KorinException) {
+        if (!e.kind.judgesInput) throw e // not a verdict on the list: the run fails, nothing changes
+        false
+    }
 
 private inline fun <T> network(block: () -> T): T =
     try {

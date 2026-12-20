@@ -150,6 +150,28 @@ class HomeScreenTest {
         rule.onAllNodesWithText(noListLine()).assertCountEquals(1)
     }
 
+    /**
+     * FP-7 fix round 1, m-1 (L.2: the line on Home «siempre que falte»): with a threat found and the filter on, the
+     * detail still carries «Sin lista disponible: Webs de malware» and the phishing list's scope (§94.4, C1).
+     */
+    @Test
+    fun threat_with_the_filter_on_carries_the_line_and_the_phishing_scope() {
+        show(state(filterFor(withoutMalware), apps = PROTECTING.copy(knownMalware = 2)))
+        rule.onNodeWithText(str(R.string.apps_shield_threat_detail, 2)).assertExists()
+        rule.onAllNodesWithText(noListLine()).assertCountEquals(1)
+        rule.onNodeWithText(str(R.string.lists_phishing_scope)).assertExists()
+        rule.onNodeWithText(str(R.string.shield_protected)).assertDoesNotExist()
+    }
+
+    /** m-1: with the filter off, a threat says nothing about the lists the filter would load. */
+    @Test
+    fun threat_with_the_filter_off_has_no_filter_lines() {
+        show(state(FilterState.Off, apps = PROTECTING.copy(knownMalware = 2)))
+        rule.onNodeWithText(str(R.string.apps_shield_threat_detail, 2)).assertExists()
+        rule.onNodeWithText(noListLine()).assertDoesNotExist()
+        rule.onNodeWithText(str(R.string.lists_phishing_scope)).assertDoesNotExist()
+    }
+
     private fun assertPartialWithoutTheLine(filter: FilterState.Active) {
         show(state(filter))
         rule.onNodeWithText(str(R.string.shield_partial)).assertExists()

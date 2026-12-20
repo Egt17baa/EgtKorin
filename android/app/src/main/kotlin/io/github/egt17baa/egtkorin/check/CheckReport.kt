@@ -95,7 +95,7 @@ sealed interface CheckResult {
 fun CheckResult.Done.listsForSources(installed: ActiveLists?): ActiveLists? {
     val checked = lists ?: return null
     val sameDate = installed != null && checked.generatedAtUnix == installed.generatedAtUnix
-    val same = sameDate && checked.files == installed?.files
+    val same = sameDate && checked.files == installed?.files && checked.kept == installed?.kept
     return checked.takeIf { same }
 }
 

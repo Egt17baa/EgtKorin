@@ -104,7 +104,7 @@ internal class TestRelease(
  * be the ones passed), the same info JSON, exact size and SHA-256, and a list that "loads" only if it
  * starts with its format's magic (`KFL2`, or `KHS1` for hashes).
  */
-internal class FakeEngine(
+internal open class FakeEngine(
     private val signer: TestSigner,
     private val expectedKeys: List<String> = ListsKeys.PUBLIC_KEYS_HEX,
 ) : NoFilterNative() {

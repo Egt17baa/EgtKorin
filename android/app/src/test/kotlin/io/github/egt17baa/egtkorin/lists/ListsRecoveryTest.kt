@@ -117,6 +117,47 @@ class ListsRecoveryTest {
         assertThrows(IOException::class.java) { store.installedGeneratedAtUnix() }
     }
 
+    /**
+     * FP-7 fix round 1, I-1: a rebuilt pointer takes back a kept copy only if it verifies against the signed manifest
+     * kept with it; otherwise it is left out (fail closed) and the kind stays withheld.
+     */
+    private fun keepMalwareThenCorrupt(): File {
+        installFirst()
+        val ads2 = listOf(testList("ads", "ads two"))
+        val withheld = TestRelease("2026-12-06T00:00:00Z", ads2, signer, withheld = listOf("malware"))
+        publish(withheld)
+        assertEquals(UpdateResult.Updated(withheld.generatedAtUnix), runBlocking { updater().runOnce() })
+        val copy = checkNotNull(store.active()).kept.getValue("malware")
+        corruptPointer("truncated")
+        return copy
+    }
+
+    @Test
+    fun recovery_takes_back_a_kept_copy_that_verifies() {
+        val copy = keepMalwareThenCorrupt()
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+
+        val active = checkNotNull(store.active())
+        assertEquals(mapOf("malware" to copy), active.kept)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse("malware" in active.files)
+    }
+
+    @Test
+    fun recovery_leaves_out_a_kept_copy_that_does_not_verify() {
+        val copy = keepMalwareThenCorrupt()
+        val sig = File(copy.parentFile, "kept-malware.manifest.sig")
+        sig.writeBytes(sig.readBytes().also { it[0] = (it[0] + 1).toByte() })
+
+        assertEquals(UpdateResult.UpToDate, runBlocking { updater().runOnce() })
+
+        val active = checkNotNull(store.active())
+        assertEquals(emptyMap<String, File>(), active.kept)
+        assertEquals(setOf("malware"), active.withheld)
+        assertFalse("malware" in active.files)
+    }
+
     @Test
     fun truncated_pointer_is_rebuilt_from_the_newest_generation_that_verifies() {
         twoGenerations()

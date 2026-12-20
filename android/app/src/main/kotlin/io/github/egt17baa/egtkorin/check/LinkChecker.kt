@@ -14,6 +14,7 @@ import io.github.egt17baa.egtkorin.filter.jsonArray
 import io.github.egt17baa.egtkorin.filter.jsonString
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.readBounded
+import io.github.egt17baa.egtkorin.lists.withKept
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.ui.ListsAge
@@ -205,10 +206,11 @@ internal class CheckConfig private constructor(
          * yet, nothing installed) is a missing list, never scope.
          */
         fun absentByManifest(active: ActiveLists?): Boolean {
-            val named = active?.named
-            val withheld = active?.withheld
+            if (active == null) return false
+            val named = active.named
+            val withheld = active.withheld
             return named != null && withheld != null && MALWARE !in named && MALWARE !in withheld &&
-                active?.files?.get(MALWARE) == null
+                active.files[MALWARE] == null
         }
 
         /**
@@ -231,7 +233,7 @@ internal class CheckConfig private constructor(
             brands: String?,
             params: String?,
         ): CheckConfig {
-            val files = active?.files.orEmpty()
+            val files = active?.withKept().orEmpty()
             val absent = absentByManifest(active)
             // FP-7: a kind the channel withheld is a fault even while the copy the phone kept is sent (its «Peligro»
             // still shows): never complete, never «Sin coincidencias».

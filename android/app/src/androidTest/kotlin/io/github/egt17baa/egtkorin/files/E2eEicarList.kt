@@ -92,7 +92,7 @@ class E2eEicarList(
     }
 
     private companion object {
-        /** The kind of the hashes list (AppGraph's `HASHES_LIST`, private there). */
+        /** The kind of the hashes list (`HASHES_KIND`, read through `hashesFile`). */
         const val HASHES = "hashes"
         const val TOKEN_BYTES = 8
         const val PREFIX_HEX = 16

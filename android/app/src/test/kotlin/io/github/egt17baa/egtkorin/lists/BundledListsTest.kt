@@ -8,6 +8,7 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -236,6 +237,19 @@ class BundledListsTest {
         assertEquals(expected, state)
         assertEquals(Triple(KEY, 64, 2), native.verifiedWith)
         assertEquals(listOf(Triple(SHA_A, 5L, 5)), native.checked)
+    }
+
+    /** FP-7 fix round 1, m-2: the snapshot reads `withheld` as [SignedManifest] does: names only, each once. */
+    @Test
+    fun withheld_is_read_like_the_signed_manifest() {
+        fun verify(withheld: String): SnapshotState {
+            val json = MANIFEST_INFO.dropLast(1) + ""","withheld":$withheld}"""
+            return bundled(fullAssets(), FakeNative(manifestJson = json)).verify()
+        }
+        assertEquals(setOf("malware"), (verify("""["malware","later"]""") as SnapshotState.Verified).withheld)
+        for (bad in listOf("""["malware","malware"]""", """["ads"]""", """[7]""", """"malware"""")) {
+            assertFalse(bad, verify(bad) is SnapshotState.Verified)
+        }
     }
 
     @Test

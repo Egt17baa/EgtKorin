@@ -42,6 +42,16 @@ fun manifestSources(
     }
 }
 
+/**
+ * The installed `hashes` list the app and file modules match with: only a list the installed generation's signed
+ * manifest names ([ActiveLists.files]), never the copy kept for a withheld kind ([ActiveLists.kept]; FP-7 fix round 1,
+ * C-1, Invariant 1). Null: no hash list, and the modules say so.
+ */
+fun ActiveLists?.hashesFile(): File? = this?.files?.get(HASHES_KIND)
+
+/** The `generated_at` of [hashesFile]'s generation: the date a hash match is made with. Null without one. */
+fun ActiveLists?.hashesListAt(): Long? = this?.takeIf { HASHES_KIND in it.files }?.generatedAtUnix
+
 /** The sources a known match names: [manifestSources] of the installed `hashes` list. */
 fun knownMatchSources(installed: ActiveLists?): List<String> = manifestSources(installed, HASHES_KIND)
 
@@ -65,8 +75,10 @@ data class HashSources(
 }
 
 /** [HashSources] of the installed generation [installed]. Reads a file: off the main thread. */
-fun hashSources(installed: ActiveLists?): HashSources =
-    HashSources(installed?.takeIf { HASHES_KIND in it.files }?.generatedAtUnix, knownMatchSources(installed))
+fun hashSources(installed: ActiveLists?): HashSources {
+    val listAt = installed.hashesListAt()
+    return HashSources(listAt, knownMatchSources(installed))
+}
 
 /**
  * [names] as one phrase, the way lane L §4.11 joins them: «, » between them and, before the last one, «y» in Spanish

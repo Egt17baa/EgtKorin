@@ -75,9 +75,11 @@ internal fun ListsStore.recoverPointer(
         best != null && best.manifest.generatedAtUnix >= floor -> {
             val manifest = best.manifest
             val keys = ListsKeys.fingerprint(publicKeys)
-            // FP-7: the signed manifest says what it names and withholds. A copy kept for a withheld kind is not
-            // named by it and cannot be verified here: it is left out (that kind stays a fault).
-            val files = manifest.lists.map { it.file }
+            // FP-7: the signed manifest says what it names and withholds. A copy kept for a withheld kind comes back
+            // only if it verifies against the signed manifest kept with it (fix round 1, I-1); otherwise it is left
+            // out, fail closed: that kind stays a fault.
+            val kept = manifest.withheld.mapNotNull { keptCopyIn(native, publicKeys, best.dir, it, read) }
+            val files = manifest.lists.map { it.file } + kept.map { it.name }
             repoint(best.dir, manifest.generatedAtUnix, files, keys, manifest.named, manifest.withheld)
             PointerRecovery.Repointed(manifest.generatedAtUnix)
         }
@@ -86,6 +88,47 @@ internal fun ListsStore.recoverPointer(
             PointerRecovery.Blocked(floor)
         }
     }
+}
+
+/**
+ * The copy kept in [dir] for withheld [kind] if it verifies ([keptCopyVerifies]); null if there is none, it does not,
+ * or it could not be checked now (then it is left out: fail closed).
+ */
+private fun keptCopyIn(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    dir: File,
+    kind: String,
+    read: (File, Int) -> ByteArray,
+): File? {
+    val copy = dir.listFiles().orEmpty().singleOrNull { ListFileNames.kindOf(it.name) == kind } ?: return null
+    return try {
+        copy.takeIf { keptCopyVerifies(native, publicKeys, kind, it, read) }
+    } catch (_: IOException) {
+        null
+    }
+}
+
+/**
+ * FP-7 fix round 1, I-1: whether [file], the copy kept for withheld [kind], is still the list a signed manifest named:
+ * the [ListFileNames.keptManifest] and [ListFileNames.keptSignature] next to it verify with [publicKeys] (the keys of
+ * now), name a [kind] list called [file]'s name, and [file] has its signed size and SHA-256. False on any verdict
+ * against them (a bad or missing signature, another key, another file, other bytes); throws [IOException] if a file
+ * cannot be read or the engine failed for a reason that is not a verdict.
+ */
+internal fun keptCopyVerifies(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    kind: String,
+    file: File,
+    read: (File, Int) -> ByteArray = ::readFileBounded,
+): Boolean {
+    val manifestFile = File(file.parentFile, ListFileNames.keptManifest(kind))
+    val sigFile = File(file.parentFile, ListFileNames.keptSignature(kind))
+    val manifest = verifiedManifest(native, publicKeys, manifestFile, sigFile, read)
+    val list = manifest?.lists?.singleOrNull { it.kind == kind && it.file == file.name }
+    val fits = list != null && file.isFile && file.length() == list.size && list.size <= MAX_LIST_BYTES
+    return fits && native.checks(list, file)
 }
 
 /**
@@ -116,8 +159,20 @@ fun ActiveLists.stillVerifies(
             ?.map { it.file }
             ?.toSet()
     val sameGeneration = checked?.manifest?.generatedAtUnix == generatedAtUnix
-    return checked?.intact == true && sameGeneration && names == files.values.map { it.name }.toSet()
+    val whole = checked?.intact == true && sameGeneration && names == files.values.map { it.name }.toSet()
+    // FP-7 fix round 1, I-1: a kept copy is trusted only while it verifies against the manifest kept with it.
+    return whole && keptStillVerify(native, publicKeys)
 }
+
+private fun ActiveLists.keptStillVerify(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+): Boolean =
+    try {
+        kept.all { (kind, file) -> keptCopyVerifies(native, publicKeys, kind, file) }
+    } catch (_: IOException) {
+        false
+    }
 
 /** A generation whose signed manifest verifies; [intact]: every list it names verifies too. */
 private class CheckedGeneration(
@@ -136,7 +191,14 @@ private fun checkedGeneration(
     dir: File,
     read: (File, Int) -> ByteArray,
 ): CheckedGeneration? {
-    val manifest = verifiedManifest(native, publicKeys, dir, read) ?: return null
+    val manifest =
+        verifiedManifest(
+            native,
+            publicKeys,
+            File(dir, ListFileNames.MANIFEST),
+            File(dir, ListFileNames.SIGNATURE),
+            read,
+        ) ?: return null
     val intact =
         manifest.lists.all { list ->
             val file = File(dir, list.file)
@@ -147,20 +209,19 @@ private fun checkedGeneration(
 }
 
 /**
- * [dir]'s manifest if it is there and its signature verifies with [publicKeys]; null if not. Only a refusal of the
- * manifest itself ([KorinErrorKind.judgesInput]: content or a limit) is a bad signature. Any other failure (storage,
- * memory, a panic, a bad argument, an unknown code) says nothing about the generation: it is thrown as an
+ * [manifestFile] if it is there and its signature [sigFile] verifies with [publicKeys]; null if not. Only a refusal of
+ * the manifest itself ([KorinErrorKind.judgesInput]: content or a limit) is a bad signature. Any other failure
+ * (storage, memory, a panic, a bad argument, an unknown code) says nothing about the generation: it is thrown as an
  * [IOException], the recovery is then inconclusive, and the store, its generations and its floor stay untouched
  * (Task 8 review; Task 26 fix round 1, I1).
  */
 private fun verifiedManifest(
     native: KorinNativeApi,
     publicKeys: List<String>,
-    dir: File,
+    manifestFile: File,
+    sigFile: File,
     read: (File, Int) -> ByteArray,
 ): SignedManifest? {
-    val manifestFile = File(dir, ListFileNames.MANIFEST)
-    val sigFile = File(dir, ListFileNames.SIGNATURE)
     val complete = manifestFile.isFile && sigFile.isFile && manifestFile.length() <= MAX_MANIFEST_BYTES
     if (!complete || sigFile.length() != SIGNATURE_BYTES.toLong()) return null
     return try {

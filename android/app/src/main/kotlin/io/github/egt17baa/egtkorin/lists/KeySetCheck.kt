@@ -18,6 +18,10 @@ import java.io.IOException
  * a revoked key must not block the manifest of the new key). The next install starts from the bundled
  * snapshot. Nothing is dropped if the engine is not available (it cannot verify then).
  *
+ * FP-7 fix round 1, I-1: a copy kept for a withheld kind ([ActiveLists.kept]) is verified again too, against the
+ * signed manifest kept with it ([keptCopyVerifies]). One that no longer verifies is dropped from the pointer (the
+ * same generation and floor, the current fingerprint): fail closed, its kind stays a fault.
+ *
  * Throws [IOException] if the pointer is unreadable, or if a file of the generation is there but cannot be
  * read right now (nothing is changed then; the caller reports a storage failure).
  */
@@ -29,7 +33,32 @@ internal fun ListsStore.revalidate(
     val current = ListsKeys.fingerprint(publicKeys)
     if (verifiedWithKeys() == current) return
     if (installedGeneratedAtUnix() == null || !native.isEngineAvailable()) return
-    if (stillVerifies(native, publicKeys, read)) markVerified(current) else reset()
+    if (stillVerifies(native, publicKeys, read)) keepVerifiedCopies(native, publicKeys, current, read) else reset()
+}
+
+/**
+ * Records [current] for the active generation, dropping from its pointer each kept copy that no longer verifies
+ * ([keptCopyVerifies]; FP-7 fix round 1, I-1): fail closed, its kind stays a fault.
+ */
+private fun ListsStore.keepVerifiedCopies(
+    native: KorinNativeApi,
+    publicKeys: List<String>,
+    current: String,
+    read: (File, Int) -> ByteArray,
+) {
+    val active = active()
+    val stale =
+        active
+            ?.kept
+            .orEmpty()
+            .filter { (kind, file) -> !keptCopyVerifies(native, publicKeys, kind, file, read) }
+    if (active == null || stale.isEmpty()) {
+        markVerified(current)
+    } else {
+        val dir = checkNotNull((active.files + active.kept).values.first().parentFile)
+        val lists = (active.files + active.kept - stale.keys).values.map { it.name }
+        repoint(dir, active.generatedAtUnix, lists, current, active.named, active.withheld.orEmpty())
+    }
 }
 
 private fun ListsStore.stillVerifies(
@@ -37,7 +66,7 @@ private fun ListsStore.stillVerifies(
     publicKeys: List<String>,
     read: (File, Int) -> ByteArray,
 ): Boolean {
-    val first = active()?.files?.values?.firstOrNull()
+    val first = active()?.let { it.files + it.kept }?.values?.firstOrNull()
     val dir = first?.parentFile
     return dir != null && verifies(native, publicKeys, dir, read)
 }
