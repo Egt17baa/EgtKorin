@@ -50,4 +50,4 @@ S48	subscription	brand_in_path,asks_action	Suscripción caducada. Su acceso est�
 SR01	delivery	brand_named_elsewhere	﻿Bultrek\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR02	delivery	brand_named_elsewhere	Bultrek.\nSu paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
 SR03	delivery	brand_named_elsewhere	Bul‎trek: su paquete no pudo entregarse por falta de datos. Actualice: https://entregas-bk.test/d
-SR08	traffic_fine	brand_named_elsewhere	Circulex - multa pendiente de pago. Evite el recargo: https://circulex-pagos.test/m
+SR08	traffic_fine	asks_action	Circulex - multa pendiente de pago. Evite el recargo: https://circulex-pagos.test/m

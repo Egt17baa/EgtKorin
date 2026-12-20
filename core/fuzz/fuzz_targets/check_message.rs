@@ -6,7 +6,8 @@
 //! `parse_brands` accepts, otherwise the whole input is the message and the brands are two
 //! invented ones. `check_text` never panics; the item spans are in order, without overlapping, on
 //! character boundaries and inside the text; a message signal is only on a link or domain item
-//! (never an e-mail), never on a host official of a brand the message names (review m-4),
+//! (never an e-mail), never on a host official of a brand the message names for that item
+//! (review m-4, director §108.1),
 //! at most one of each code per item; every `part` within `part_bytes`.
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -76,13 +77,15 @@ fuzz_target!(|data: &[u8]| {
         Instant::now() + Duration::from_secs(3600),
         &limits,
     );
-    for item in &report.items {
+    for (index, item) in report.items.iter().enumerate() {
+        // The message as this item reads it, without the name it gives itself (§108.1).
+        let own = msg.for_item(index);
         for code in MESSAGE_CODES {
             let n = item.signals.iter().filter(|s| s.code == code).count();
             assert!(n <= 1, "{code:?} twice");
             if n == 1 {
                 assert!(matches!(item.source, ItemSource::Link | ItemSource::Domain));
-                assert!(!msg.named_brands().is_empty() || code == SignalCode::BrandInPath);
+                assert!(!own.named_brands().is_empty() || code == SignalCode::BrandInPath);
             }
         }
         assert!(
@@ -91,7 +94,7 @@ fuzz_target!(|data: &[u8]| {
                 .all(|s| s.part.len() <= limits.part_bytes)
         );
         if let Some(host) = &item.host
-            && msg.is_official_of_named(host, &lists)
+            && own.is_official_of_named(host, &lists)
         {
             assert!(
                 !item.signals.iter().any(|s| MESSAGE_CODES.contains(&s.code)),

@@ -291,9 +291,12 @@ fn official_link_of_a_named_brand_is_silent() {
     // Official of another brand named in the message also counts as official.
     let report = check_default("Paquetix\nPaga en Ejemplo https://ejemplo.test/x");
     assert!(message_codes(&report).is_empty(), "{report:#?}");
-    // And an official link names its own brand (§105.1), so it is never «elsewhere».
+    // But not the official domain of a brand that only the link itself names (§108.1).
     let report = check_default("Paquetix\nPaga en https://ejemplo.test/x");
-    assert!(message_codes(&report).is_empty(), "{report:#?}");
+    assert!(has(
+        item(&report, "ejemplo.test"),
+        SignalCode::BrandNamedElsewhere
+    ));
 }
 
 #[test]
@@ -868,8 +871,10 @@ fn official_domain_beside_a_shortener_link_names_the_brand() {
 fn only_official_items_give_nothing() {
     for text in [
         "paquetix.test: su envio https://paquetix.test/s/1 y https://www.paquetix.test/x",
-        "Paquetix: mira paquetix.test y ejemplo.test",
-        "ejemplo.test\nTu cita en https://ejemplo.test/citas y en paquetix.test",
+        "Paquetix: mira paquetix.test",
+        "ejemplo.test\nTu cita en https://ejemplo.test/citas",
+        "paquetix.test: hola",
+        "Hola https://ejemplo.test/x",
     ] {
         let report = check_default(text);
         assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
@@ -1072,25 +1077,16 @@ fn sender_form_in_brackets_refusals() {
     }
 }
 
-/// §106.2, at the very start followed by a spaced dash: `names` names only.
+/// §108.2: a name followed by a spaced dash is not a sender form (a shared headline is
+/// ordinary).
 #[test]
-fn sender_form_spaced_dash() {
+fn spaced_dash_is_not_a_sender_form() {
     for text in [
         "Paquetix - multa pendiente de pago. Evite el recargo https://otra.test/x",
         "Paquetix \u{2013} su envio https://otra.test/x",
         "Paquetix  \u{2014}  su envio https://otra.test/x",
-    ] {
-        assert_sender(text, true);
-    }
-}
-
-#[test]
-fn sender_form_spaced_dash_refusals() {
-    for text in [
-        // A `names_cased` name: a route, not a sender.
         "Ejemplo - Norte: horarios de la linea https://otra.test/x",
         "Paquetix-envios su paquete https://otra.test/x",
-        "Paquetix -envios su paquete https://otra.test/x",
         "Hola Paquetix - su paquete https://otra.test/x",
     ] {
         assert_sender(text, false);
@@ -1171,4 +1167,66 @@ fn email_span_covers_its_whole_local_part() {
         &limits,
     );
     assert!(msg.named_brands().is_empty(), "{msg:?}");
+}
+
+/// §108.1: an item's own brand counts as named, for that item's silence, only if the text or
+/// another item names it; an official item still names its brand for the other items and never
+/// signals itself.
+#[test]
+fn own_brand_of_an_official_item_counts_only_if_named_elsewhere() {
+    // N1 and N2: another brand's sender; the official link of a brand only it names.
+    let report = check_default("Paquetix\nPaga en https://ejemplo.test/x");
+    assert_eq!(
+        part(
+            item(&report, "ejemplo.test"),
+            SignalCode::BrandNamedElsewhere
+        ),
+        "Paquetix"
+    );
+    let report = check_default("Paquetix: https://www.ejemplo.test/redir?u=https://malo.test");
+    assert!(has(
+        item(&report, "www.ejemplo.test"),
+        SignalCode::BrandNamedElsewhere
+    ));
+    // «<official>: hola» alone, or one official link alone: nothing.
+    for text in [
+        "ejemplo.test: hola",
+        "https://ejemplo.test/x",
+        "ejemplo.test\nhola",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+        let lists = Data::default().load();
+        let msg = message_context(text, &lists, &CheckLimits::default());
+        assert_eq!(msg.named_brands(), [1], "{text}");
+        assert!(msg.for_item(0).named_brands().is_empty(), "{text}");
+    }
+    // «<official A>: … <official B>»: the signal on B, with A as the part; none on A.
+    let report = check_default("paquetix.test: su cita en https://ejemplo.test/x");
+    assert_eq!(
+        part(
+            item(&report, "ejemplo.test"),
+            SignalCode::BrandNamedElsewhere
+        ),
+        "paquetix.test"
+    );
+    let a = report
+        .items
+        .iter()
+        .find(|i| i.host_unicode.as_deref() == Some("paquetix.test"))
+        .expect("item A");
+    assert!(
+        a.signals
+            .iter()
+            .all(|s| s.code != SignalCode::BrandNamedElsewhere),
+        "{a:?}"
+    );
+    // Named by the text, or by another item of the same brand: silent.
+    for text in [
+        "Ejemplo: tu cita https://ejemplo.test/x",
+        "ejemplo.test: tu cita https://www.ejemplo.test/x",
+    ] {
+        let report = check_default(text);
+        assert!(message_codes(&report).is_empty(), "{text}: {report:#?}");
+    }
 }

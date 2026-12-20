@@ -186,12 +186,14 @@ fn run(
     let mut timed_out = false;
     let mut items = Vec::with_capacity(extracted.items.len());
     let mut signals = Vec::new();
-    for raw in extracted.items {
+    for (index, raw) in extracted.items.into_iter().enumerate() {
         timed_out = timed_out || Instant::now() >= deadline;
         let (item, all) = if timed_out {
             (unchecked(&raw, IssueCode::TimeLimit, limits), Vec::new())
         } else {
-            check_item(&raw, lists, limits, msg)
+            // Each item reads the message without the name it gives itself (director §108.1).
+            let own = msg.map(|m| m.for_item(index));
+            check_item(&raw, lists, limits, own.as_ref())
         };
         signals.extend(all);
         items.push(item);

@@ -551,15 +551,17 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
   los `domains` de una marca o cuelga de él (nunca sus `homonyms`), y que no está en `shorteners` ni
   en `hosting`, nombra esa marca; su nombre tal como está escrito es el elemento (sin la puntuación
   final). Así «booking.com: …» o «entra en <dominio oficial>» junto a un enlace acortado nombran la
-  marca. Un elemento así es oficial de la marca que nombra, así que él mismo nunca da
-  `brand_named_elsewhere`.
-- **Posición de remitente (§106.2, §105.2).** En la primera línea con algo (ya tapada), recortada de
+  marca **para los demás elementos**. Para el propio elemento no cuenta (§108.1): su marca solo
+  cuenta como nombrada, para callarlo a él, si también la nombra el texto u otro elemento. Así un
+  elemento nunca se avisa a sí mismo («<oficial>: hola» no da nada), pero «Bultrek\nPaga en
+  <oficial de otra marca>» o una redirección abierta en un dominio oficial bajo el remitente de otra
+  marca sí dan `brand_named_elsewhere`; en «<oficial A>: … <oficial B>» la señal va sobre B.
+  `MessageContext::for_item(i)` es el mensaje tal como lo lee el elemento `i`.
+- **Posición de remitente (§106.2, §108.2, §105.2).** En la primera línea con algo (ya tapada), recortada de
   espacios y de los caracteres que no se ven (un BOM o un `U+200B` delante no cuentan; revisión I-1),
   el nombre está en una de estas formas:
   - **toda la línea**, con o sin un `.`, `!` o `:` final («Bultrek», «Bultrek.»);
   - **entre corchetes o paréntesis al principio**: «[Bultrek] …», «(Bultrek) …»;
-  - **al principio y seguido de un guion con espacio a cada lado** (` - `, ` – `, ` — `): solo nombres
-    de `names`, nunca de `names_cased` («Santander - Bilbao: horarios» es una ruta);
   - **antes del primer `:`**, con como mucho 4 palabras antes de él: un nombre de `names` que abre la
     línea o que solo tiene delante palabras de la lista cerrada `aviso`, `avisos`, `info`,
     `informacion`, `notificacion`, `alerta`, `mensaje`, `comunicado`, `de`, `del` (comparadas
@@ -567,9 +569,11 @@ como mucho una señal de cada código. Ninguna es `danger` y ninguna combinació
     Bultrek:» no); un nombre de `names_cased` solo si es **todo** el texto antes del `:` («Correos:»
     sí; «Correos electrónicos:», «Aviso de Correos:» no).
 
-  Un elemento oficial está en posición de remitente si es toda la primera línea con algo (del texto
-  sin tapar) o si la abre y lo siguiente tras él es `:`.
-- **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada o cuelga
+  Un nombre seguido de un guion con espacios («Bultrek - …») **no** es una forma de remitente (§108.2:
+  un titular compartido es corriente). Un elemento oficial está en posición de remitente si es toda
+  la primera línea con algo (del texto sin tapar) o si la abre y lo siguiente tras él es `:`.
+- **Oficial de una marca nombrada:** el host es uno de los `domains` de una marca nombrada para ese
+  elemento (por el texto o por otro elemento: §108.1) o cuelga
   de él (nunca sus `homonyms`) y no está en `shorteners` (`matches_normalized`) ni en `hosting`
   (`matches_proper_parent` o `matches_exact_entry`). Si falta una de esas dos listas, ningún host es
   oficial (y el elemento lleva el problema de la lista).
