@@ -60,6 +60,13 @@
 //!   that [`PublicSuffixes::is_known_suffix`] knows, with at least one label before it. Without a
 //!   PSL they are not searched, and [`Extracted::bare_domains_searched`] says so: an empty result
 //!   then never means «no domains».
+//! - **A sentence-final dot with no space after it** glues the next word to a name as its last
+//!   label (`visita evil.example.Gracias`, `evil.example。gracias`). With a PSL, when the last
+//!   label of a bare name, an e-mail domain or the host of an `http`/`www.` link is not a known
+//!   suffix and the name before its last dot has one, that shorter name is an item too: the bare
+//!   domain or e-mail domain `evil.example`, and for `https://evil.example.Gracias/x` the link
+//!   `https://evil.example` beside the link as written. One label only. Without a PSL nothing is
+//!   added, and [`Extracted::bare_domains_searched`] is `false`.
 //! - **Scripts written without spaces** (Han, Hiragana, Katakana, Hangul, Bopomofo, Thai, Lao,
 //!   Khmer, Myanmar): such a character is a boundary before `www.` and the dangerous schemes, and a
 //!   name ends where it touches a letter or digit of another script directly or across `。`/`｡`.
@@ -137,7 +144,7 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         if let Some(prefix) = link_prefix(rest, prev) {
-            let (end, last) = take_link(text, i, &prefix, limits, &mut ahead, &mut out);
+            let (end, last) = take_link(text, i, &prefix, psl, limits, &mut ahead, &mut out);
             prev = last;
             i = end;
         } else if is_label_char(c) {
@@ -256,6 +263,8 @@ struct Ahead {
     /// The end of the last host written with its path after a read-on `@`, and that `@`.
     piece_until: usize,
     piece_at: Option<usize>,
+    /// The end of the uncut host part whose reading without its last label was last tried.
+    shorter_uncut_for: Option<usize>,
 }
 
 /// The last `@` of a stretch of text, and whether its host was already written as an item.
@@ -398,6 +407,7 @@ fn take_link(
     text: &str,
     start: usize,
     prefix: &Prefix,
+    psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
     ahead: &mut Ahead,
     out: &mut Collector,
@@ -450,13 +460,28 @@ fn take_link(
     if whole && let Some(link) = trim_link(raw, prefix.len) {
         out.push(as_written(kind, link), ItemSource::Link);
     }
+    // `https://evil.example.Gracias`: the leading name without a glued last word.
+    let before_name = match kind {
+        PrefixKind::Www => "http://",
+        _ => raw.get(..prefix.len).unwrap_or_default(),
+    };
+    let name = raw.get(name_from..name_end).unwrap_or_default();
+    push_host_without_last_label(before_name, name, psl, out);
     let uncut_len = ahead.uncut_end(text, start).saturating_sub(start);
     // A script written without spaces cut the link inside its host part.
     let cut_in_host = len < uncut_len && len <= separator;
     if uncut_len <= separator {
         // `https://paypal.com"@evil.example/`, `」@`, `：443@`, chained (`"@b"@`, `"@"@`): whatever
         // ended the uncut link inside its host part, a browser given the whole text reads on.
-        push_read_on_host(text, start + uncut_len, plain_scheme, secure, ahead, out);
+        push_read_on_host(
+            text,
+            start + uncut_len,
+            plain_scheme,
+            secure,
+            psl,
+            ahead,
+            out,
+        );
     }
     if plain_host {
         if cut_in_host {
@@ -478,6 +503,19 @@ fn take_link(
             };
             if let Some(link) = link.filter(|l| l.len() > prefix.len) {
                 out.push(as_written(kind, link), ItemSource::Link);
+                // The uncut host without a glued last word, once per end of an uncut host part:
+                // the links that share that end share the registrable domain of that reading.
+                let uncut_host_end = start + uncut_len.min(separator);
+                if ahead.shorter_uncut_for.replace(uncut_host_end) == Some(uncut_host_end) {
+                    return (start + len, raw.chars().next_back());
+                }
+                match link.rsplit_once('@') {
+                    Some((_, host)) => push_host_without_last_label(plain_scheme, host, psl, out),
+                    None => {
+                        let name = link.get(name_from..).unwrap_or_default();
+                        push_host_without_last_label(before_name, name, psl, out);
+                    }
+                }
             }
         }
         return (start + len, raw.chars().next_back());
@@ -501,8 +539,12 @@ fn take_link(
         let first = ahead.host_at.first_for_scheme(at, secure);
         if whole {
             ahead.host_at.written = [true; 2];
+            if first {
+                let host = text.get(at + 1..host_part_end).unwrap_or_default();
+                push_host_without_last_label(plain_scheme, host, psl, out);
+            }
         } else if first {
-            push_host_after(text, at, host_part_end, plain_scheme, out);
+            push_host_after(text, at, host_part_end, plain_scheme, psl, out);
         }
     }
     // And for the uncut link, when a script written without spaces cut it inside its host part:
@@ -512,7 +554,7 @@ fn take_link(
         && let Some(at) = ahead.uncut_host_at.find(text, name_end_at, uncut_host_end)
         && ahead.uncut_host_at.first_for_scheme(at, secure)
     {
-        push_host_after(text, at, uncut_host_end, plain_scheme, out);
+        push_host_after(text, at, uncut_host_end, plain_scheme, psl, out);
     }
     // What follows the leading name is read again as text: a link, a domain or an e-mail in the
     // rest of the host part is an item too.
@@ -521,13 +563,58 @@ fn take_link(
 }
 
 /// Pushes the host after the `@` at `text[at]`, up to `end`, as a link with `plain_scheme`.
-fn push_host_after(text: &str, at: usize, end: usize, plain_scheme: &str, out: &mut Collector) {
-    if let Some(host) = text.get(at + 1..end).and_then(|piece| trim_link(piece, 0)) {
+fn push_host_after(
+    text: &str,
+    at: usize,
+    end: usize,
+    plain_scheme: &str,
+    psl: Option<&PublicSuffixes>,
+    out: &mut Collector,
+) {
+    let piece = text.get(at + 1..end).unwrap_or_default();
+    if let Some(host) = trim_link(piece, 0) {
         out.push(
             Cow::Owned(format!("{plain_scheme}{host}")),
             ItemSource::Link,
         );
+        push_host_without_last_label(plain_scheme, piece, psl, out);
     }
+}
+
+/// `https://evil.example.Gracias`, `www.evil.example。gracias`: a sentence-final dot with no space
+/// after it glues the next word to the host as a last label. With a PSL, when the leading name of
+/// `host_part` does not end in a known suffix but the name before its last dot does, that shorter
+/// name is a link item too, written after `before`. One step, and each suffix search is bounded,
+/// so the work is linear in the name.
+fn push_host_without_last_label(
+    before: &str,
+    host_part: &str,
+    psl: Option<&PublicSuffixes>,
+    out: &mut Collector,
+) {
+    let Some(psl) = psl else { return };
+    let name = host_part
+        .get(..leading_name_end(host_part, 0, host_part.len()))
+        .unwrap_or_default()
+        .trim_end_matches(is_dot);
+    let Some(shorter) = name
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| is_dot(c))
+        .and_then(|(dot, _)| name.get(..dot))
+        .map(|shorter| shorter.trim_end_matches(is_dot))
+    else {
+        return;
+    };
+    if is_shorter_name(&normalize_dots(name), &normalize_dots(shorter), psl) {
+        out.push(Cow::Owned(format!("{before}{shorter}")), ItemSource::Link);
+    }
+}
+
+/// `name` (dots written `.`) does not end in a known suffix, and `shorter`, the name before its
+/// last dot, has a dot and does: `shorter` is the name, and the last label of `name` a glued word.
+fn is_shorter_name(name: &str, shorter: &str, psl: &PublicSuffixes) -> bool {
+    shorter.contains('.') && !has_known_suffix(name, psl) && has_known_suffix(shorter, psl)
 }
 
 /// A link item as written; a `www.` link gets `http://` before it.
@@ -546,6 +633,7 @@ fn push_read_on_host(
     from: usize,
     plain_scheme: &str,
     secure: bool,
+    psl: Option<&PublicSuffixes>,
     ahead: &mut Ahead,
     out: &mut Collector,
 ) {
@@ -574,6 +662,7 @@ fn push_read_on_host(
             Cow::Owned(format!("{plain_scheme}{body}")),
             ItemSource::Link,
         );
+        push_host_without_last_label(plain_scheme, piece, psl, out);
     }
 }
 
@@ -766,11 +855,19 @@ fn push_bare_domains(run: &str, local_part: bool, psl: &PublicSuffixes, out: &mu
 }
 
 /// Pushes one part of a run (between two or more dots) as a bare domain, without its outer dots,
-/// if it has a known suffix.
+/// if it has a known suffix; if it has none but the name before its last dot has one, that name.
 fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
     let name = part.trim_matches('.');
-    if name.contains('.') && has_known_suffix(name, psl) {
+    if !name.contains('.') {
+        return;
+    }
+    if has_known_suffix(name, psl) {
         out.push(Cow::Owned(name.to_string()), ItemSource::Domain);
+    } else if let Some((shorter, _)) = name.rsplit_once('.')
+        && is_shorter_name(name, shorter, psl)
+    {
+        // `evil.example.Gracias`: a sentence-final dot with no space glued the next word on.
+        out.push(Cow::Owned(shorter.to_string()), ItemSource::Domain);
     }
 }
 
@@ -783,24 +880,30 @@ fn push_email_domain(run: &str, psl: Option<&PublicSuffixes>, out: &mut Collecto
     let name = parts.next().unwrap_or_default().trim_end_matches('.');
     let known = psl.map(|psl| has_known_suffix(name, psl));
     let tld_rule = known == Some(false) && name.rsplit('.').next().is_some_and(looks_like_tld);
-    if name.contains('.') && (psl.is_none() || known == Some(true) || tld_rule) {
+    let kept = name.contains('.') && (psl.is_none() || known == Some(true) || tld_rule);
+    if kept {
         out.push(Cow::Owned(name.to_string()), ItemSource::Email);
-        // `a@evil.example。gracias`: the word after the last full stop may be text, not a label.
-        // Also the name before it, when only the TLD-looking rule kept the name or its last dot is
-        // `。`/`｡`, and (with a PSL) when that name has a known suffix.
-        let ideographic_last = run
-            .chars()
-            .take(name.chars().count())
-            .filter(|&c| is_dot(c))
-            .last()
-            .is_some_and(is_ideographic_stop);
-        if (tld_rule || ideographic_last)
-            && let Some((cut, _)) = name.rsplit_once('.')
-            && cut.contains('.')
-            && psl.is_none_or(|psl| has_known_suffix(cut, psl))
-        {
-            out.push(Cow::Owned(cut.to_string()), ItemSource::Email);
+    }
+    // `a@evil.example。gracias`, `a@evil.example.Gracias`: the word after the last full stop may be
+    // text, not a label. Also the name before it: with a PSL, when the name has no known suffix
+    // and the shorter one has; without one, when the last dot is `。`/`｡`.
+    let ideographic_last = run
+        .chars()
+        .take(name.chars().count())
+        .filter(|&c| is_dot(c))
+        .last()
+        .is_some_and(is_ideographic_stop);
+    if let Some((cut, _)) = name.rsplit_once('.')
+        && cut.contains('.')
+        && match psl {
+            Some(psl) => {
+                is_shorter_name(name, cut, psl)
+                    || (kept && ideographic_last && has_known_suffix(cut, psl))
+            }
+            None => kept && ideographic_last,
         }
+    {
+        out.push(Cow::Owned(cut.to_string()), ItemSource::Email);
     }
     if let Some(psl) = psl {
         for part in parts {

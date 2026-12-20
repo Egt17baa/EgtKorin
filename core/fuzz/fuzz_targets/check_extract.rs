@@ -7,7 +7,7 @@
 //! a domain or e-mail item has a dot and no full stop other than `.`; a link is at most
 //! `link_bytes` bytes or `parse_url` refuses it as `TooLong`, and a domain or e-mail item is at most
 //! 4 096 bytes or `parse_host` refuses it as `TooLong` (Task 10 reports both); the items found
-//! with a PSL include every link and e-mail found without one, in order.
+//! with a PSL include every link found without one (a PSL only adds links).
 //!
 //! Nothing found in one part of a text hides what is in another (the false clean of review R4-1):
 //! the text is split in two at a point the input chooses, and joined again by a space and by a
@@ -57,16 +57,16 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     assert!(without.items.iter().all(|i| i.source != ItemSource::Domain));
-    // Links do not depend on the PSL: when neither result is cut, they are the same, in order.
+    // A PSL only adds links (the reading of a host without a glued last word): when neither result
+    // is cut, every link found without one is found with one. (Not in the same order: an added
+    // link can come before the same link written out later in the text.)
     if with.more == 0 && without.more == 0 {
-        let links = |e: &korin_core::check::Extracted| -> Vec<String> {
-            e.items
-                .iter()
-                .filter(|i| i.source == ItemSource::Link)
-                .map(|i| i.text.clone())
-                .collect()
-        };
-        assert_eq!(links(&with), links(&without));
+        for link in without.items.iter().filter(|i| i.source == ItemSource::Link) {
+            assert!(
+                with.items.contains(link),
+                "{link:?} is found without a PSL but not with one"
+            );
+        }
     }
     // Split at a character boundary chosen by the first byte.
     let cut = text.len() * usize::from(data.first().copied().unwrap_or(0)) / 256;

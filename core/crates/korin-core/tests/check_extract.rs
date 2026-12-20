@@ -802,6 +802,13 @@ fn text_of_64_kib_runs_under_200_ms() {
         format!("{}\"@x", "https://a,".repeat(limits.text_bytes / 10 - 1)),
         "https://a\"\n".repeat(limits.text_bytes / 11) + "x@y.z",
         "a..b@".repeat(limits.text_bytes / 5),
+        // Names whose last label is not a known suffix (the shorter reading is tried).
+        "a.com.zz ".repeat(limits.text_bytes / 9),
+        "www.a.com.zz,".repeat(limits.text_bytes / 13),
+        "https://a.com.zz\"@b.com.zz ".repeat(limits.text_bytes / 27),
+        format!("https://{}zz", "a.".repeat(limits.text_bytes / 2 - 8)),
+        format!("{}zz", "ж.".repeat(n - 8)),
+        "x@a.com.zz1 ".repeat(limits.text_bytes / 12),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);
@@ -952,7 +959,10 @@ fn host_after_the_last_at_has_a_plain_scheme() {
 //       registrable domain as one under the PSL; or
 //   (b) excused because `more > 0` (the result says it is incomplete); or
 //   (c) a bare name (or an e-mail domain without a known suffix) that the rules only search with
-//       a PSL, when `bare_domains_searched == false` or its suffix is not known; or
+//       a PSL, when `bare_domains_searched == false` or its suffix is not known. With a PSL, a
+//       name whose last label is not a known suffix does not get away whole: the name before its
+//       last dot must be covered when that one has a known suffix (`evil.example.Gracias` names
+//       `evil.example`; review R5-1), and this holds for the hosts of links too; or
 //   (d) part of the text of a link item that has no host to analyse (a dangerous scheme, or a
 //       link `parse_url` refuses), which the caller reports as dangerous or as not checkable,
 //       never as clean.
@@ -1392,38 +1402,52 @@ fn assert_hosts_covered(text: &str, psl: Option<&PublicSuffixes>, got: &Extracte
             checked += 1;
             continue;
         }
-        let required = match (want.kind, psl) {
+        // With a PSL, a name whose last label is not a known suffix may be a name and a glued
+        // word (`evil.example.Gracias`): the name before its last dot is a host too, if that one
+        // has a known suffix.
+        let shorter = psl.and_then(|psl| {
+            let (head, _) = want.name.rsplit_once('.')?;
+            // (Not when the «word» is a link prefix glued to the name: a browser's host after an
+            // `@` runs through `https` up to the colon, and `evil.example.中国https` is then the
+            // name `evil.example.中国` and a link, which the extractor reads as such.)
+            let glued_link = want.name.ends_with("http") || want.name.ends_with("https");
+            (head.contains('.')
+                && !glued_link
+                && !known_suffix(&want.name, psl)
+                && known_suffix(head, psl))
+            .then(|| head.to_string())
+        });
+        let whole = match (want.kind, psl) {
             (RefKind::Link, _) | (RefKind::Email, None) => true,
             (RefKind::Bare, None) => false,
             (RefKind::Email | RefKind::Bare, Some(psl)) => known_suffix(&want.name, psl),
             (RefKind::Scheme, _) => unreachable!("handled above"),
         };
-        if !required {
-            continue;
-        }
-        let keys = host_keys(&want.name);
-        let same = keys.iter().any(|key| {
-            item_keys
-                .iter()
-                .any(|item| item == key || item.ends_with(&format!(".{key}")))
-        });
-        let same_registrable = psl.is_some_and(|psl| {
-            keys.iter().filter_map(|key| psl.registrable(key)).any(|r| {
+        for name in whole.then(|| want.name.clone()).into_iter().chain(shorter) {
+            let keys = host_keys(&name);
+            let same = keys.iter().any(|key| {
                 item_keys
                     .iter()
-                    .any(|item| psl.registrable(item) == Some(r))
-            })
-        });
-        let inside_hostless = hostless.iter().any(|h| h.contains(&want.name));
-        assert!(
-            same || same_registrable || inside_hostless,
-            "host {:?} ({:?}) lost in {text:?} (psl: {}): {:?}",
-            want.name,
-            want.kind,
-            psl.is_some(),
-            got.items
-        );
-        checked += 1;
+                    .any(|item| item == key || item.ends_with(&format!(".{key}")))
+            });
+            let same_registrable = psl.is_some_and(|psl| {
+                keys.iter().filter_map(|key| psl.registrable(key)).any(|r| {
+                    item_keys
+                        .iter()
+                        .any(|item| psl.registrable(item) == Some(r))
+                })
+            });
+            let inside_hostless = hostless.iter().any(|h| h.contains(&name));
+            assert!(
+                same || same_registrable || inside_hostless,
+                "host {name:?} ({:?}, from {:?}) lost in {text:?} (psl: {}): {:?}",
+                want.kind,
+                want.name,
+                psl.is_some(),
+                got.items
+            );
+            checked += 1;
+        }
     }
     checked
 }
@@ -1626,6 +1650,13 @@ const REVIEW_PROBES: &[&str] = &[
     "https://paypal.com\"@evil.example\"x.example@good.example",
     "https://x.example @usuario",
     "https://paypal.com @evil.example/",
+    // Round 5.
+    "visita evil.example.Gracias",
+    "evil.example。gracias",
+    "Entra en www.evil.example.Gracias por todo",
+    "https://evil.example.Gracias",
+    "https://paypal.com%40evil.example/",
+    "زورواwww.evil.example",
 ];
 
 /// The property holds for every probe string of the reviews, and the reference finds hosts to
@@ -1685,11 +1716,63 @@ const TARGETS: &[&str] = &[
     "data:,x",
     "factura.pdf",
     "palabra",
+    "evil.example.Gracias",
+    "www.evil.example.Gracias",
+    "https://evil.co.uk.Gracias/x",
+    "a@evil.example.Gracias1",
 ];
 const GLUE: &[&str] = &[
-    "\"", "'", "<", ">", "«", "»", "“", "”", "@", "@", "@", "\n", "\r\n", "\t", " ", ",", ",", ".",
-    "..", ";", ":", ":443", "/", "?", "#", "\\", "(", ")", "[", "]", "](", "!", "-", "。", "．",
-    "，", "、", "「", "」", "（", "）", "：", "【", "访问", "登录", "中国", "查看", "から", "々",
+    "\"",
+    "'",
+    "<",
+    ">",
+    "«",
+    "»",
+    "“",
+    "”",
+    "@",
+    "@",
+    "@",
+    "\n",
+    "\r\n",
+    "\t",
+    " ",
+    ",",
+    ",",
+    ".",
+    "..",
+    ";",
+    ":",
+    ":443",
+    "/",
+    "?",
+    "#",
+    "\\",
+    "(",
+    ")",
+    "[",
+    "]",
+    "](",
+    "!",
+    "-",
+    "。",
+    "．",
+    ".Gracias",
+    "。gracias",
+    "，",
+    "、",
+    "「",
+    "」",
+    "（",
+    "）",
+    "：",
+    "【",
+    "访问",
+    "登录",
+    "中国",
+    "查看",
+    "から",
+    "々",
     "한국",
 ];
 
@@ -1845,4 +1928,57 @@ fn leading_name_of_a_host_part_is_a_link_and_the_rest_is_read_again() {
         "{:?}",
         got.items
     );
+}
+
+/// R5-1: a sentence-final dot with no space after it does not hide the domain. With a PSL, when
+/// the last label of a name is not a known suffix, the name before its last dot is an item too if
+/// it has a known suffix; the item as written is kept.
+#[test]
+fn sentence_final_dot_without_a_space_keeps_the_domain() {
+    assert_eq!(
+        run("visita evil.example.Gracias").items,
+        vec![domain("evil.example")]
+    );
+    assert_eq!(
+        run("evil.example。gracias").items,
+        vec![domain("evil.example")]
+    );
+    assert_eq!(
+        run("Entra en www.evil.example.Gracias por todo").items,
+        vec![
+            link("http://www.evil.example.Gracias"),
+            link("http://www.evil.example")
+        ]
+    );
+    assert_eq!(
+        run("https://evil.example.Gracias").items,
+        vec![
+            link("https://evil.example.Gracias"),
+            link("https://evil.example")
+        ]
+    );
+    // With a path, a port, an e-mail, and after an `@` in a cut host part.
+    assert_eq!(
+        run("https://evil.co.uk.Gracias:8080/x?y").items,
+        vec![
+            link("https://evil.co.uk.Gracias:8080/x?y"),
+            link("https://evil.co.uk")
+        ]
+    );
+    assert_eq!(
+        run("a@evil.example.Gracias1").items,
+        vec![email("evil.example")]
+    );
+    let got = run("https://paypal.com\"@evil.example.Gracias/");
+    assert!(has_link_host(&got, "evil.example"), "{:?}", got.items);
+    // Not when the shorter name has no known suffix, or the whole name has one.
+    assert!(run("factura.pdf informe.final.pdf").items.is_empty());
+    assert_eq!(
+        run("https://x.example/ ejemplo.co.uk").items,
+        vec![link("https://x.example/"), domain("ejemplo.co.uk")]
+    );
+    // Without a PSL nothing changes: bare names are not searched, and the result says so.
+    let without = run_without_psl("visita evil.example.Gracias y https://evil.example.Gracias");
+    assert_eq!(without.items, vec![link("https://evil.example.Gracias")]);
+    assert!(!without.bare_domains_searched);
 }
