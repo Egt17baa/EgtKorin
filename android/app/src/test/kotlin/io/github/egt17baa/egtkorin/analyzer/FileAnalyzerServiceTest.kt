@@ -2,9 +2,12 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.analyzer
 
+import android.app.Application
 import android.content.Intent
 import android.os.ParcelFileDescriptor
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.NoContext
+import io.github.egt17baa.egtkorin.attached
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.NoFilterNative
 import org.junit.After
@@ -33,7 +36,7 @@ class FileAnalyzerServiceTest {
     @After
     fun cleanUp() {
         files.forEach { it.delete() }
-        EgtKorinApplication.analyzerProcessCheck = ::isAnalyzerProcess
+        EgtKorinApplication.processNameCheck = Application::getProcessName
     }
 
     private fun pfd(): ParcelFileDescriptor {
@@ -345,21 +348,23 @@ class FileAnalyzerServiceTest {
     @Test
     fun `application_does_nothing_in_the_isolated_process - and the graph cannot be built there`() {
         var asked = 0
-        EgtKorinApplication.analyzerProcessCheck = {
+        EgtKorinApplication.processNameCheck = {
             asked++
-            true
+            "io.github.egt17baa.egtkorin:analyzer:io.github.egt17baa.egtkorin.analyzer.FileAnalyzerService"
         }
-        // Never attached to a context: any start-up work (the graph, WorkManager, Room, assets, the alert sweep of a
-        // later task) needs one, or the graph, and would throw here. So onCreate returning normally means it did
-        // nothing; a task that adds start-up work keeps this test green only by leaving the isolated process out.
-        val app = EgtKorinApplication()
-        assertEquals(null, app.baseContext)
+        // Attached to a context that answers only the package name (Plan 5c Task 21b): any start-up work (the graph,
+        // WorkManager, Room, assets, the alert sweep) needs more, and would be recorded or throw here. So onCreate
+        // returning normally with nothing used means it did nothing; a task that adds start-up work keeps this test
+        // green only by leaving every process but the main one out.
+        val context = NoContext()
+        val app = attached(context)
 
         app.onCreate()
 
         assertEquals("onCreate asked which process it is in", 1, asked)
+        assertEquals(emptyList<String>(), context.used)
         val e = assertThrows(IllegalStateException::class.java) { app.graph }
-        assertEquals("no app graph in the isolated analyzer process", e.message)
+        assertEquals("no app graph outside the app's main process", e.message)
     }
 
     @Test

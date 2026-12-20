@@ -13,7 +13,9 @@ both generated, committed, copied into the APK by the Gradle task `copyNotice` a
 - android: LICENSES/third-party-android.txt, from the report of the licensee Gradle task for the release variant
   (android/app/build/reports/licensee/androidRelease/artifacts.json). Apache-2.0 artifacts get the text of
   LICENSES/Apache-2.0.txt; any other licence needs the upstream licence file, with its copyright line, in
-  android/third-party-notices/<groupId>__<artifactId>.txt.
+  android/third-party-notices/<groupId>__<artifactId>.txt. A licence licensee leaves unidentified fails, except
+  the exact (artifact, licence name, URL) rows reviewed in REVIEWED_UNIDENTIFIED, each matching the licensee
+  allowDependency of android/app/build.gradle.kts.
 
 `--check` fails (exit 1) if a licence text is missing or empty, if a library has no licence text, or if the committed
 file is not exactly what the current input generates (then regenerate it with `--write`). Standard library only.
@@ -33,6 +35,15 @@ OWN_CRATE = re.compile(r"^korin-")
 # A line of three or more '-' right after a non-blank line is a section title for the app's parser (Notice.kt).
 _RULE = re.compile(r"^-{3,}$")
 _MAX_INPUT = 16 << 20
+# Licences licensee reports as unknown, reviewed by hand: (group, artifact, version) -> (name, url, SPDX identifier).
+# zxing-android-embedded 4.3.0 (Plan 5c Task 21b, step 0 report): its POM says Apache-2.0 with a URL to its COPYING.
+REVIEWED_UNIDENTIFIED = {
+    ("com.journeyapps", "zxing-android-embedded", "4.3.0"): (
+        "The Apache License, Version 2.0",
+        "https://github.com/journeyapps/zxing-android-embedded/blob/master/COPYING",
+        "Apache-2.0",
+    ),
+}
 
 
 class LicenceError(Exception):
@@ -114,9 +125,13 @@ def render_android(artifacts, apache_text, notices_dir):
     apache_users, others = [], []
     for a in artifacts:
         coord = "%s:%s %s" % (a.get("groupId"), a.get("artifactId"), a.get("version"))
-        if a.get("unknownLicenses"):
-            raise LicenceError("%s: licence not identified by licensee" % coord)
         ids = sorted({x.get("identifier") for x in a.get("spdxLicenses") or []})
+        if a.get("unknownLicenses"):
+            reviewed = REVIEWED_UNIDENTIFIED.get((a.get("groupId"), a.get("artifactId"), a.get("version")))
+            got = [(x.get("name"), x.get("url")) for x in a["unknownLicenses"]]
+            if reviewed is None or ids or got != [reviewed[:2]]:
+                raise LicenceError("%s: licence not identified by licensee" % coord)
+            ids = [reviewed[2]]
         if not ids:
             raise LicenceError("%s: no licence" % coord)
         if "Apache-2.0" in ids:

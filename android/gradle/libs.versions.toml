@@ -29,6 +29,10 @@ work = "2.12.0"
 # Plan 5c Task 21 (C4, decisions-7 §64.2): 3.5.4 (2025-11-11), pinned by hash. Apache-2.0, no transitive dependency.
 # Only `core`: the QR of an image is read in the isolated `:analyzer`, never in the app's process.
 zxing = "3.5.4"
+# Plan 5c Task 21b (amendment 71, approved by the owner; decisions-7 §87, §92.1): 4.3.0 (2021-10), pinned by hash.
+# Apache-2.0, no native library. The live camera QR scan, only in its own `:scan` process; its POM asks for core 3.4.1,
+# which the `strictly` constraint in app/build.gradle.kts holds at the Task 21 pin above.
+zxingEmbedded = "4.3.0"
 
 [libraries]
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -51,6 +55,7 @@ androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref =
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingEmbedded" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -90,6 +90,22 @@ class AndroidTest(unittest.TestCase):
         with self.assertRaisesRegex(tpl.LicenceError, "not identified"):
             tpl.render_android([artifact("g", "x", "1", [], unknown=[{"name": "?", "url": "u"}])], "A", self.dir)
 
+    def test_a_reviewed_unidentified_licence_is_apache_only_exactly_as_reviewed(self):
+        # Plan 5c Task 21b: zxing-android-embedded 4.3.0 names Apache-2.0 with a URL licensee does not identify.
+        coord = ("com.journeyapps", "zxing-android-embedded", "4.3.0")
+        unknown = [{"name": "The Apache License, Version 2.0",
+                    "url": "https://github.com/journeyapps/zxing-android-embedded/blob/master/COPYING"}]
+        text = tpl.render_android([artifact(*coord, [], unknown=unknown)], "APACHE TEXT", self.dir)
+        self.assertIn("- com.journeyapps:zxing-android-embedded 4.3.0", text)
+        self.assertIn("APACHE TEXT", text)
+        for changed in (("com.journeyapps", "zxing-android-embedded", "4.3.1"), ("com.example", coord[1], coord[2])):
+            with self.assertRaisesRegex(tpl.LicenceError, "not identified"):
+                tpl.render_android([artifact(*changed, [], unknown=unknown)], "A", self.dir)
+        for other in ([{"name": "GPL", "url": unknown[0]["url"]}], unknown + [{"name": "?", "url": "u"}],
+                      [{"name": unknown[0]["name"], "url": "https://example.com/COPYING"}]):
+            with self.assertRaisesRegex(tpl.LicenceError, "not identified"):
+                tpl.render_android([artifact(*coord, [], unknown=other)], "A", self.dir)
+
     def test_an_artifact_without_licence_fails(self):
         with self.assertRaisesRegex(tpl.LicenceError, "no licence"):
             tpl.render_android([artifact("g", "x", "1", [])], "A", self.dir)

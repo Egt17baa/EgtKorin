@@ -612,6 +612,42 @@ class IsolatedName(unittest.TestCase):
         self.assertVerdict(ef.RED, run([line(2, "I am_proc_died: [0,%s,%s,0,19]" % (self.PID, self.NAME))]))
 
 
+class ScanProcess(unittest.TestCase):
+    """The live camera capture runs in its own `<package>:scan` process (Plan 5c Task 21b, amendment 71): not isolated,
+    so Android names it `<package>:scan`, and its faults are the app's own, labelled `scan`."""
+    NAME = PKG + ":scan"
+    PID = "5520"
+
+    def assertVerdict(self, want, result):
+        verdict, report = result
+        self.assertEqual(want, verdict, "\n".join(report))
+
+    def start(self, n=0):
+        return line(n, "I ActivityManager: Start proc %s:%s/u0a77 for next-top-activity {%s/%s.scan.zxing."
+                    "ScanCaptureActivity}" % (self.PID, self.NAME, PKG, PKG))
+
+    def test_scan_process_faults_are_labelled_scan(self):
+        self.assertEqual("scan", ef.Patterns(PKG).label(self.NAME))
+        self.assertIn(self.NAME, ef.own_names(ef.Patterns(PKG), {}))
+        verdict, report = run([self.start()] + native_crash(self.PID, self.NAME, 10))
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process scan: signal fault undeclared", "\n".join(report))
+        # Its cut name, with no start line on record, is still ours (red whatever the pid).
+        verdict, report = run([line(1, "F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid 6400 (x), pid 6400 (%s)"
+                                    % self.NAME[-15:])])
+        self.assertEqual(ef.RED, verdict, "\n".join(report))
+        self.assertIn("process scan: signal fault undeclared", "\n".join(report))
+
+    def test_declared_kill_of_the_scan_process_is_green(self):
+        added = [self.start(), declare("scan", 1, "kill", 5), died(self.PID, self.NAME, 95)]
+        self.assertVerdict(ef.GREEN, run(added))
+        self.assertVerdict(ef.RED, run([self.start(), died(self.PID, self.NAME, 95)]))
+
+    def test_scan_fault_is_not_the_analyzers(self):
+        added = [self.start(), declare("analyzer", 1, n=5)] + native_crash(self.PID, self.NAME, 10)
+        self.assertVerdict(ef.RED, run(added))
+
+
 class Buffers(unittest.TestCase):
     API_26 = ("main: ring buffer is 16Mb (2Mb consumed), max entry is 5120b, max payload is 4068b\n"
               "system: ring buffer is 16Mb (1Mb consumed), max entry is 5120b, max payload is 4068b\n")

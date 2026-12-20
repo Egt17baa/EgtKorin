@@ -181,6 +181,14 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime)
     implementation(libs.zxing.core) // QR of an image, read only in the isolated :analyzer (Plan 5c Task 21)
+    // The live camera QR scan, only in the :scan process (Plan 5c Task 21b); no androidx.fragment (see proguard-rules).
+    implementation(libs.zxing.embedded)
+    constraints {
+        implementation("com.google.zxing:core") {
+            version { strictly(libs.versions.zxing.get()) }
+            because("zxing-android-embedded 4.3.0 asks for core 3.4.1; the image and the camera read with the C4 pin")
+        }
+    }
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -751,4 +759,10 @@ licensee {
     allow("Zlib")
     allow("0BSD")
     allow("Unicode-3.0")
+    // Plan 5c Task 21b: the POM's licence is «The Apache License, Version 2.0», with a URL to the project's COPYING
+    // file that licensee does not identify. Apache-2.0 (step 0 report: the POM, and the Apache-2.0 headers in the
+    // AAR's manifest and layout). Only this exact version; never allowUrl, which would accept any artifact there.
+    allowDependency("com.journeyapps", "zxing-android-embedded", "4.3.0") {
+        because("Apache-2.0: the POM points at its COPYING file by URL only (Plan 5c Task 21b, step 0)")
+    }
 }

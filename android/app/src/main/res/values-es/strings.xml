@@ -556,4 +556,14 @@
     <string name="apps_capability_unknown_notification_access">EgtKorin no pudo leer si esta app tiene activado el acceso a tus notificaciones.</string>
     <string name="apps_capability_unknown_device_admin">EgtKorin no pudo leer si esta app es administradora del dispositivo.</string>
     <string name="apps_tracker_step_stopped">El análisis de rastreadores se ha parado. Se volverá a intentar en la siguiente pasada.</string>
+    <!-- Plan 5c Task 21b: the camera texts, byte for byte as counsel read them (textos-lane-L, L.1). -->
+    <string name="check_qr_scan">Escanear QR</string>
+    <string name="check_qr_scan_prompt">Pon el código QR dentro del recuadro</string>
+    <string name="check_camera_rationale">Para leer un código QR con la cámara, EgtKorin necesita permiso para usarla. Solo la abre cuando tocas «Escanear QR» y mientras ves la pantalla de captura. Lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía. Si prefieres no dar el permiso, puedes elegir una imagen con el código.</string>
+    <string name="check_camera_rationale_continue">Continuar</string>
+    <string name="check_camera_rationale_not_now">Ahora no</string>
+    <string name="check_qr_no_camera_permission">Sin permiso para usar la cámara no se puede escanear. Puedes elegir una imagen con el código (una captura o una foto). Si cambias de idea, puedes dar el permiso en los ajustes de Android.</string>
+    <string name="check_qr_camera_failed">No se ha podido abrir la cámara. Puedes elegir una imagen con el código (una captura o una foto).</string>
+    <string name="check_qr_not_read">No se ha leído ningún código.</string>
+    <string name="check_camera_privacy">EgtKorin solo usa la cámara cuando tocas «Escanear QR» y mientras ves la pantalla de captura. Lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía.</string>
 </resources>

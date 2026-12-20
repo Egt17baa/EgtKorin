@@ -33,19 +33,26 @@ uses-permission: name='android.permission.REQUEST_DELETE_PACKAGES'
 uses-permission: name='android.permission.WAKE_LOCK'
 uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'
 uses-permission: name='io.github.egt17baa.egtkorin.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+uses-permission: name='android.permission.CAMERA'
 """
+CAMERA_LINE = "uses-permission: name='android.permission.CAMERA'"
+SCAN_ACTIVITY = PKG + ".scan.zxing.ScanCaptureActivity"
+ANALYZER_SERVICE = PKG + ".analyzer.FileAnalyzerService"
+CAMERA_FEATURES = ("android.hardware.camera", "android.hardware.camera.autofocus", "android.hardware.camera.any")
 
 
 def s(name, value):
     return '            A: %s%s(0x01010003)="%s" (Raw: "%s")' % (NS, name, value, value)
 
 
-def component(tag, name, exported=None, permission=None, intent_filter=False, filters=None):
+def component(tag, name, exported=None, permission=None, intent_filter=False, filters=None, attrs=()):
     lines = ["          E: %s (line=1)" % tag, s("name", name)]
     if permission is not None:
         lines.append(s("permission", permission))
     if exported is not None:
         lines.append("            A: %sexported(0x01010010)=%s" % (NS, exported))
+    for k, v in attrs:  # (name, raw value as aapt2 prints it)
+        lines.append("            A: %s%s(0x01010011)=%s" % (NS, k, v))
     for actions, categories, data in (filters or ()):
         lines.append("              E: intent-filter (line=2)")
         for tag_, values in (("action", actions), ("category", categories)):
@@ -64,15 +71,44 @@ def component(tag, name, exported=None, permission=None, intent_filter=False, fi
 LAUNCHER = (["android.intent.action.MAIN"], ["android.intent.category.LAUNCHER"], None)
 
 
-def tree(allow_backup="false", extra=()):
+def q(value):
+    """A string value as aapt2 prints it."""
+    return '"%s" (Raw: "%s")' % (value, value)
+
+
+def feature(name, required="false"):
+    lines = ["      E: uses-feature (line=7)"]
+    if name is not None:
+        lines.append(s("name", name).replace("            ", "        "))
+    if required is not None:
+        lines.append("        A: %srequired(0x0101028e)=%s" % (NS, required))
+    return lines
+
+
+def scan_activity(process=":scan", exported="false", extra_attrs=(), intent_filter=False):
+    attrs = [("process", q(process))] if process is not None else []
+    attrs += [("excludeFromRecents", "true"), ("stateNotNeeded", "true")] + list(extra_attrs)
+    return component("activity", SCAN_ACTIVITY, exported, intent_filter=intent_filter, attrs=attrs)
+
+
+def analyzer_service(process=":analyzer", isolated="true"):
+    attrs = [("process", q(process))] if process is not None else []
+    if isolated is not None:
+        attrs.append(("isolatedProcess", isolated))
+    return component("service", ANALYZER_SERVICE, "false", attrs=attrs)
+
+
+def tree(allow_backup="false", extra=(), features=CAMERA_FEATURES, scan=True, analyzer=True):
     lines = [
         "N: android=http://schemas.android.com/apk/res/android (line=2)",
         "  E: manifest (line=2)",
         '    A: package="%s" (Raw: "%s")' % (PKG, PKG),
         "      E: uses-permission (line=5)",
         s("name", "android.permission.INTERNET").replace("            ", "        "),
-        "      E: application (line=13)",
     ]
+    for f in features:
+        lines += feature(f)
+    lines.append("      E: application (line=13)")
     if allow_backup is not None:
         lines.append("        A: %sallowBackup(0x01010280)=%s" % (NS, allow_backup))
     lines += component("activity", PKG + ".MainActivity", "true", filters=[LAUNCHER])
@@ -85,6 +121,10 @@ def tree(allow_backup="false", extra=()):
     lines += component("receiver", "androidx.work.impl.diagnostics.DiagnosticsReceiver", "true",
                        "android.permission.DUMP", filters=[(["androidx.work.diagnostics.REQUEST_DIAGNOSTICS"], [], None)])
     lines += component("receiver", "androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver")
+    if scan:
+        lines += scan_activity()
+    if analyzer:
+        lines += analyzer_service()
     for e in extra:
         lines += e
     return "\n".join(lines) + "\n"
@@ -139,6 +179,17 @@ class PermissionsTest(unittest.TestCase):
             errors = cm.compare_permissions(cm.normalised_permissions(dump, PKG), expected)
             self.assertEqual(len(errors), 1, errors)
             self.assertIn("%s_EXTERNAL_STORAGE" % legacy, errors[0])
+
+    def test_camera_is_pinned_on_purpose(self):
+        # Plan 5c Task 21b (amendment 71): the live QR scan. Taking CAMERA out of the APK or out of the file is red.
+        expected = self.expected()
+        self.assertIn(CAMERA_LINE, expected)
+        without = cm.normalised_permissions(PERMISSIONS.replace(CAMERA_LINE + "\n", ""), PKG)
+        self.assertEqual(cm.compare_permissions(without, expected),
+                         ["expected permission missing from the APK: " + CAMERA_LINE])
+        actual = cm.normalised_permissions(PERMISSIONS, PKG)
+        self.assertEqual(cm.compare_permissions(actual, [e for e in expected if e != CAMERA_LINE]),
+                         ["permission not in the expected list: " + CAMERA_LINE])
 
     def test_comments_and_blank_lines_are_ignored(self):
         self.assertEqual(cm.expected_lines("# c\n\n  a  \n#d\nb\n"), ["a", "b"])
@@ -282,6 +333,82 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("not a literal boolean", errors[0])
 
 
+class ScanManifestTest(unittest.TestCase):
+    """Plan 5c Task 21b (amendment 71, director decisions-7 §87.2 and §92.3): the camera capture in its own `:scan`
+    process, the processes pinned, the camera features never required and pinned exactly."""
+
+    def errors_with(self, needle, t):
+        errors = check(t)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(needle, errors[0])
+
+    def test_capture_activity_is_not_exported_and_runs_in_scan(self):
+        self.assertEqual(check(tree()), [])
+        self.assertEqual(check(tree().replace('=":scan" (Raw: ":scan")', '="%s:scan" (Raw: "%s:scan")' % (PKG, PKG))),
+                         [], "the process written with the package is the same process")
+        errors = check(tree(scan=False, extra=[scan_activity(exported="true")]))
+        self.assertEqual(len(errors), 2, errors)  # not explicitly false, and exported without review
+        self.assertTrue(all("exported" in e for e in errors), errors)
+        self.errors_with("android:exported", tree(scan=False, extra=[scan_activity(exported=None)]))
+        self.errors_with("intent filter", tree(scan=False, extra=[scan_activity(intent_filter=True)]))
+        self.errors_with("process", tree(scan=False, extra=[scan_activity(process=None)]))
+        self.errors_with("runs in :analyzer", tree(scan=False, extra=[scan_activity(process=":analyzer")]))
+        self.errors_with("excludeFromRecents", tree(scan=False, extra=[component(
+            "activity", SCAN_ACTIVITY, "false", attrs=[("process", q(":scan"))])]))
+        self.errors_with("absent", tree(scan=False))
+        # Another app's process with the same suffix is not ours.
+        self.errors_with("process", tree(scan=False, extra=[scan_activity(process="com.example:scan")]))
+
+    def test_scan_process_holds_only_the_capture_activity(self):
+        for tag in ("service", "receiver", "provider", "activity"):
+            extra = component(tag, PKG + ".Other", "false", attrs=[("process", q(":scan"))])
+            self.errors_with(":scan", tree(extra=[extra]))
+        extra = component("service", PKG + ".Other", "false", attrs=[("process", q(":analyzer")),
+                                                                     ("isolatedProcess", "true")])
+        self.errors_with(":analyzer", tree(extra=[extra]))
+        self.errors_with("isolatedProcess", tree(analyzer=False, extra=[analyzer_service(isolated="false")]))
+        self.errors_with("isolatedProcess", tree(analyzer=False, extra=[analyzer_service(isolated=None)]))
+        self.errors_with("runs in :scan", tree(analyzer=False, extra=[analyzer_service(process=":scan")]))
+        self.errors_with(":other", tree(extra=[component("service", PKG + ".Other", "false",
+                                                         attrs=[("process", q(":other"))])]))
+        self.errors_with("absent", tree(analyzer=False))
+        app = tree().replace("      E: application (line=13)\n",
+                             "      E: application (line=13)\n        A: %sprocess(0x01010011)=%s\n" % (NS, q(":x")))
+        self.assertTrue([e for e in check(app) if "<application>" in e], check(app))
+
+    def test_no_camera_foreground_service_type(self):
+        fgs = "androidx.work.impl.foreground.SystemForegroundService"
+        for raw in ("(type 0x11)0x40", "(type 0x11)0x40000041", q("camera"), q("dataSync|camera")):
+            extra = component("service", fgs, "false", attrs=[("foregroundServiceType", raw)])
+            self.errors_with("camera", tree(extra=[extra]))
+        for raw in ("(type 0x11)0x40000000", "(type 0x11)0x1", q("specialUse")):
+            extra = component("service", fgs, "false", attrs=[("foregroundServiceType", raw)])
+            self.assertEqual(check(tree(extra=[extra])), [], raw)
+
+    def test_camera_features_are_never_required(self):
+        for f in CAMERA_FEATURES:
+            others = [x for x in CAMERA_FEATURES if x != f]
+            for required in ("true", None, "(type 0x12)0xffffffff"):
+                t = tree(features=others, extra=())
+                t = t.replace("      E: application (line=13)\n",
+                              "\n".join(feature(f, required)) + "\n      E: application (line=13)\n")
+                self.errors_with("required", t)
+
+    def test_uses_feature_set_is_pinned_exactly(self):
+        for f in ("android.hardware.camera.front", "android.hardware.camera.flash", "android.hardware.wifi",
+                  "android.hardware.screen.landscape"):
+            self.errors_with(f, tree(features=CAMERA_FEATURES + (f,)))
+        self.errors_with("android.hardware.camera.any", tree(features=CAMERA_FEATURES[:2]))
+        glES = tree().replace("      E: application (line=13)\n",
+                              "      E: uses-feature (line=7)\n        A: %sglEsVersion(0x01010281)=(type 0x11)0x20000\n"
+                              "      E: application (line=13)\n" % NS)
+        self.errors_with("uses-feature", glES)
+
+    def test_library_capture_activity_absent_from_apk(self):
+        extra = component("activity", "com.journeyapps.barcodescanner.CaptureActivity", "false")
+        self.errors_with("com.journeyapps.barcodescanner.CaptureActivity", tree(extra=[extra]))
+
+
 class MainTest(unittest.TestCase):
     def fake_aapt2(self, d, permissions, xmltree, fail=False):
         (d / "perm.txt").write_text(permissions, encoding="utf-8")
@@ -308,10 +435,10 @@ class MainTest(unittest.TestCase):
         self.assertIn("ok app.apk", r.stdout)
 
     def test_fails_on_permission_and_manifest_problems_together(self):
-        r = self.run_main(PERMISSIONS + "uses-permission: name='android.permission.CAMERA'\n",
+        r = self.run_main(PERMISSIONS + "uses-permission: name='android.permission.RECORD_AUDIO'\n",
                           tree(allow_backup="true"))
         self.assertEqual(r.returncode, 1)
-        self.assertIn("CAMERA", r.stderr)
+        self.assertIn("RECORD_AUDIO", r.stderr)
         self.assertIn("allowBackup", r.stderr)
 
     def test_fails_when_aapt2_fails(self):

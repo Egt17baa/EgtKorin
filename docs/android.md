@@ -626,6 +626,7 @@ revise y se añada aquí con su motivo.
 | `QUERY_ALL_PACKAGES` | app | Antivirus de apps (Plan 5a): en Android 11+ es la única forma de ver todas las apps instaladas para analizarlas (y los gestores de root de `RootSignals`). La APK se publica solo en GitHub, no en Google Play, cuya política restringe este permiso. La lista de apps, sus hashes y los resultados **no salen del móvil** (spec Plan 5a §3); la política de privacidad lo dirá (Plan 6). |
 | `REQUEST_DELETE_PACKAGES` | app | «Desinstalar» en la ficha de una app (Plan 5a, tarea 12; desde la Tarea 29, nunca desde un aviso): con targetSdk ≥ 28, `ACTION_DELETE` no abre nada sin él. Solo permite abrir el diálogo de desinstalación del sistema; nada se desinstala sin que el usuario lo confirme ahí. |
 | `MANAGE_EXTERNAL_STORAGE` | app | «Acceso a todos los archivos» del antimalware de archivos (Plan 5b, spec §5.9; tarea 21): vigilar Descargas (y las carpetas de documentos de mensajería de `WatchedFolders.MESSAGING` que existan), el análisis completo y mover a la cuarentena (y devolver lo que se restaura). El módulo llega apagado; el permiso se pide solo después de que el usuario lo encienda, con `files_access_explainer` delante (dictamen 2026-12-11, C3), en la pantalla del sistema `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` resuelta a una app del sistema (CRY-017). Sin él solo quedan «Analizar archivo» y «Compartir con EgtKorin». Se lee al abrir la app, al arrancar cada servicio y en cada pasada (`StorageAccessMonitor`); retirado, se para la vigilancia sin notificación. Android 14+ (2026-12-11): **no** se piden `READ_`/`WRITE_EXTERNAL_STORAGE` (ni con `maxSdkVersion="29"`) ni se declara `requestLegacyExternalStorage`; lo fijan `ManifestTest` y `test_check_apk_manifest.py`. `tools:ignore="ScopedStorage"`: la APK no va a Google Play. Ningún archivo, nombre ni resultado sale del móvil. |
+| `CAMERA` | app (y `zxing-android-embedded`) | El QR con la cámara del comprobador (Plan 5c, enmienda 71): se pide solo al tocar «Escanear QR»; lo usa solo la actividad de captura, en el proceso `:scan`; lo que ve la cámara se usa en memoria para leer el código y no se guarda ni se envía. Los `uses-feature` de cámara son no obligatorios: un móvil sin cámara instala la app y no ve el botón. Texto de privacidad (`check_camera_privacy`, leído por el abogado): «EgtKorin solo usa la cámara cuando tocas «Escanear QR» y mientras ves la pantalla de captura. Lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía.» |
 | `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | AndroidX Core | Permiso `signature` propio de la app (se declara y se usa) para receptores dinámicos no exportados. |
 
 El mismo script exige `android:allowBackup="false"` y que ningún componente (actividad, servicio, receptor,
@@ -641,6 +642,26 @@ proveedor) esté exportado, salvo esta lista revisada, cada uno con su permiso e
 siempre activa»), ni `BootReceiver` (las difusiones de arranque son protegidas y llegan igual) ni
 `NotificationActionReceiver`. Un componente sin `android:exported` cuenta como exportado si tiene
 `intent-filter`.
+
+**Procesos (Plan 5c, Tarea 21b).** La app corre en tres procesos, y el mismo script los fija: un `android:process`
+distinto de estos, o un componente de más en uno de ellos, hace fallar la CI.
+
+- El principal (el paquete): todo lo demás, el grafo de la app, la base de datos, los servicios y el motor.
+  `EgtKorinApplication` solo arranca algo en el proceso que se llama exactamente como el paquete
+  (`Application.getProcessName()`); en cualquier otro no hace nada y el grafo no se puede construir
+  (`EgtKorinApplicationTest`).
+- `:analyzer`: solo `FileAnalyzerService`, aislado (`isolatedProcess`): lee archivos e imágenes hostiles (QR de una
+  imagen, Tarea 21) sin permisos, sin red y sin los datos de la app.
+- `:scan`: solo `ScanCaptureActivity`, la captura del QR con la cámara; no exportada, sin `intent-filter`, fuera de
+  Recientes y con la ventana en `FLAG_SECURE`. Ni base de datos, ni servicios, ni motor: matarlo no toca la protección.
+  Abre la cámara en `onResume` y la suelta en `onPause`; devuelve al proceso principal solo el texto y el nombre del
+  formato. Lo prueban `ScanCaptureActivityTest`, `LiveDecoderTest` y `test_check_apk_manifest.py`; la apertura y el
+  cierre de la cámara de verdad, las filas con cámara del emulador (Tarea 24).
+
+El conjunto de `uses-feature` también está fijado: exactamente `android.hardware.camera`,
+`android.hardware.camera.autofocus` y `android.hardware.camera.any`, los tres `required="false"` (con `CAMERA`, Android
+supondría obligatorios los dos primeros si no se declararan); los otros cuatro del AAR se quitan con
+`tools:node="remove"`, igual que su `CaptureActivity`, que no puede estar en la APK.
 
 **Intents del sistema (CRY-017).** Todo intent implícito del sistema (`ACTION_DELETE`, los ajustes que abre la ficha
 de una app, los ajustes de notificaciones y «Acceso a todos los archivos») pasa por `SystemIntents.resolve`:
@@ -665,7 +686,9 @@ en el sistema; y «Compartir con EgtKorin» (`ui.files.ShareActivity`, Plan 5b t
 concedieron (nunca `file://` ni otro esquema, ni los proveedores de la propia app), como mucho 20 (el resto solo se
 cuenta), de solo lectura y con los plazos del motor, enseña ella misma el resultado de una sola vez, no reenvía el
 intent ni abre nada, no toma permisos persistentes y no cambia ajustes, listas, resultados ni el estado de la
-protección. Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
+protección. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
+Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,
 restaure o borre archivos ocurre sin que el usuario actúe en las pantallas de EgtKorin. Dos guardas de CI lo imponen:
 `scripts/check_apk_manifest.py` falla si la APK exporta un componente (explícitamente o por un `intent-filter`) que no
@@ -1253,8 +1276,9 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
   de 60 s (`cost_warns` en `scripts/e2e_faults.py`; decisiones del director 6, §17): un porcentaje alto de un paso de
   menos de un segundo son unos segundos fijos, ya aceptados, y un aviso que salta en cada ejecución se acaba
   ignorando.
-- **Fallos:** de los procesos de la propia app, el paquete (`main`) y `:analyzer` (`analyzer`; en Android 14+ el
-  sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual), de cuatro tipos:
+- **Fallos:** de los procesos de la propia app, el paquete (`main`), `:analyzer` (`analyzer`; en Android 14+ el
+  sistema lo nombra `<paquete>:analyzer:<clase del servicio>`, que cuenta igual) y `:scan` (`scan`, la captura de la
+  cámara de la Tarea 21b), de cuatro tipos:
   `crash` (Java), `signal` (señal fatal, tombstone, informe de debuggerd), `anr` y `kill` (una instancia de proceso que
   murió sin ninguno de los otros tres, sin que la matara ActivityManager —`Killing <pid>:` o `am_kill`, como al
   desenlazar un proceso aislado o al terminar `am instrument`— y sin rastro del matador por falta de memoria: así acaba

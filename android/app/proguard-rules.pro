@@ -14,3 +14,9 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+
+# zxing-android-embedded 4.3.0 (Plan 5c Task 21b, decisions-7 §92.3): only its IntentIntegrator, which EgtKorin never
+# uses, names these two androidx.fragment classes, and the app has no androidx.fragment dependency (the owner did not
+# approve one). Exactly these two classes; no -keep of the library.
+-dontwarn androidx.fragment.app.Fragment
+-dontwarn androidx.fragment.app.FragmentActivity

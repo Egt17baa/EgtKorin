@@ -10,7 +10,8 @@ log streamed for the whole job (`--stream FILE --start N --end M`: the complete 
 steps' windows follow each other, so the lines written between two steps are read too). Then:
 
 - a **fault** is a fault of one of the app's own processes, the package itself (`main`) or `<package>:<suffix>`
-  (`analyzer`; on Android 14+ the isolated one is named `<package>:analyzer:<service class>`), of one of four kinds:
+  (`analyzer`; on Android 14+ the isolated one is named `<package>:analyzer:<service class>`; and `scan`, the camera
+  capture of Plan 5c Task 21b, `<package>:scan`), of one of four kinds:
   `crash` (a Java crash), `signal` (a fatal signal, tombstone or debuggerd report), `anr`, and `kill` (Task 7): a
   process instance that died with none of the other three, no kill by ActivityManager (`Killing <pid>:` or `am_kill`)
   and no low-memory kill evidence, which is how a process that kills itself (`Process.killProcess`) or is killed by its
@@ -18,7 +19,7 @@ steps' windows follow each other, so the lines written between two steps are rea
   e2e target app) or the image's own crash loops never count. Faults are counted per process and kind as the number of
   process instances (pids) that faulted;
 - a test that faults a process on purpose declares it first in the EgtKorinE2E log
-  (`e2e-declared-fault process=<main|analyzer> kind=<crash|signal|anr|kill> count=<n> what=<text>`). Per process
+  (`e2e-declared-fault process=<main|analyzer|scan> kind=<crash|signal|anr|kill> count=<n> what=<text>`). Per process
   and kind, every fault found must come **after** a declaration with a count left (n-3, o-2), and every declared
   count must be used: an undeclared fault, a fault of another kind or process, a fault before its declaration, and
   a declared fault that did not happen are all red. A declaration may carry `min=<m>` (director decisions-7 §44.2:
@@ -168,8 +169,9 @@ def app_pids(p, lines):
 
 
 # The app's process names besides the package itself (the isolated analyzer: `<package>:analyzer` before Android 14,
-# `<package>:analyzer:<package>.analyzer.FileAnalyzerService` from it, push run 48739766636).
-OWN_SUFFIXES = (":analyzer", ":analyzer:{package}.analyzer.FileAnalyzerService")
+# `<package>:analyzer:<package>.analyzer.FileAnalyzerService` from it, push run 48739766636; the camera capture of
+# Plan 5c Task 21b, not isolated: `<package>:scan`).
+OWN_SUFFIXES = (":analyzer", ":analyzer:{package}.analyzer.FileAnalyzerService", ":scan")
 # A cut name shorter than this is not told apart from another process's.
 MIN_TAIL = 8
 OURS, FOREIGN = "ours", "foreign"

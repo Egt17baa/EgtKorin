@@ -50,7 +50,9 @@ EgtKorin analiza en tu móvil y su titular no recibe ningún dato tuyo: la app n
 archivo, nombre, ruta, hash, resultado ni lista de apps. Solo se conecta a internet para dos cosas: descargar sus
 listas desde GitHub y, si activas el filtro de webs, reenviar las consultas DNS que no bloquea al DNS de salida que
 elijas en Ajustes. Si no lo cambias, es Quad9. También usa Quad9 si eliges el de tu operador y tu red no ofrece uno
-que funcione, y te lo avisa en Ajustes. Esas consultas salen sin cifrar. El antimalware de archivos llega apagado.
+que funcione, y te lo avisa en Ajustes. Esas consultas salen sin cifrar. EgtKorin solo usa la cámara cuando tocas
+«Escanear QR» y mientras ves la pantalla de captura. Lo que ve la cámara se usa en memoria para leer el código; no se
+guarda ni se envía. El antimalware de archivos llega apagado.
 Si lo activas, pide el permiso de Android «Acceso a todos los archivos» y lo usa solo para leer tus archivos; para
 mover a su cuarentena un archivo que coincida con la lista de malware conocido (o uno con riesgo, si tú se lo
 pides); y para devolver a su carpeta lo que restaures de lo que movió desde tus carpetas. De cada archivo que revisa

@@ -3,25 +3,26 @@
 package io.github.egt17baa.egtkorin
 
 import android.app.Application
-import io.github.egt17baa.egtkorin.analyzer.isAnalyzerProcess
 import io.github.egt17baa.egtkorin.apps.SweepReason
 
 /**
- * Holds the process's single [AppGraph]. The same class also starts the isolated `:analyzer` process
- * (`FileAnalyzerService`): there it does nothing at all (no graph, no WorkManager, no sweep), and the graph cannot be
- * built, so nothing of the app's data or services can be reached from the process that reads hostile files.
+ * Holds the main process's single [AppGraph]. The same class also starts the app's other processes: the isolated
+ * `:analyzer` (`FileAnalyzerService`, which reads hostile files) and `:scan` (the camera capture of Plan 5c Task 21b,
+ * same UID, not isolated). There, and in any process added later, it does nothing at all (no graph, no WorkManager,
+ * no alert sweep, no quarantine recovery, no test hooks), and the graph cannot be built: only the process named
+ * exactly as the package is the app (director decisions-7 §87.2.1, in the positive).
  */
 class EgtKorinApplication : Application() {
-    private val inAnalyzer: Boolean by lazy { analyzerProcessCheck() }
+    private val inMainProcess: Boolean by lazy { processNameCheck() == packageName }
 
     val graph: AppGraph by lazy {
-        check(!inAnalyzer) { "no app graph in the isolated analyzer process" }
+        check(inMainProcess) { "no app graph outside the app's main process" }
         AppGraph(this)
     }
 
     override fun onCreate() {
         super.onCreate()
-        if (inAnalyzer) return
+        if (!inMainProcess) return
         TestHooks.install(this)
         // The app's own process: the alerts a dying process stored but did not post (Plan 5b §5.2), in the background.
         graph.sweepAlerts(SweepReason.APP_START)
@@ -30,8 +31,8 @@ class EgtKorinApplication : Application() {
     }
 
     internal companion object {
-        /** Whether this process is the isolated analyzer; replaced only by tests. */
+        /** This process's name (`<package>`, `<package>:analyzer…`, `<package>:scan`); replaced only by tests. */
         @Volatile
-        internal var analyzerProcessCheck: () -> Boolean = ::isAnalyzerProcess
+        internal var processNameCheck: () -> String = Application::getProcessName
     }
 }

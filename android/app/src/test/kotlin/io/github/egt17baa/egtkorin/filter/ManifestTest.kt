@@ -49,6 +49,7 @@ class ManifestTest {
                 "android.permission.QUERY_ALL_PACKAGES", // Plan 5a: the installed-app scan
                 "android.permission.REQUEST_DELETE_PACKAGES", // Plan 5a: the system uninstall dialog
                 "android.permission.MANAGE_EXTERNAL_STORAGE", // Plan 5b: «Acceso a todos los archivos»
+                "android.permission.CAMERA", // Plan 5c Task 21b: the live QR scan, only in :scan
             ),
             permissions,
         )
