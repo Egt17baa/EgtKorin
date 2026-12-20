@@ -117,7 +117,7 @@ pub fn value(bytes: &[u8]) -> serde_json::Result<serde_json::Value> {
 }
 
 /// A [`serde_json::Value`] whose objects have no repeated key.
-struct Unique(serde_json::Value);
+pub(crate) struct Unique(pub(crate) serde_json::Value);
 
 impl<'de> serde::Deserialize<'de> for Unique {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {

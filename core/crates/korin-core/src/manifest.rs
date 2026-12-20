@@ -18,10 +18,11 @@ pub const MANIFEST_SIGNING_CONTEXT: &[u8] = b"EgtKorin manifest v1\0";
 
 /// Signed manifest describing the published lists.
 ///
-/// Read only through [`verify_manifest`] or [`validate_manifest_json`]: an entry whose `kind` this
-/// version does not know is checked like any other, then left out of [`Manifest::lists`] and
-/// counted in [`Manifest::ignored`] (forward compatibility: a newer channel can add a kind
-/// without breaking older apps, which never install it).
+/// Read only through [`verify_manifest`] or [`validate_manifest_json`]: an entry whose `kind` is
+/// a string this version does not know is ignored whole (any other fields, nothing required, no
+/// part in any rule but strict JSON), left out of [`Manifest::lists`] and counted in
+/// [`Manifest::ignored`] (forward compatibility, director §99.4: a newer channel can add a kind,
+/// with new fields, without breaking older apps, which never read nor install it).
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct Manifest {
@@ -34,7 +35,7 @@ pub struct Manifest {
     pub generated_at: String,
     /// Published lists of a known kind.
     pub lists: Vec<ListEntry>,
-    /// Entries of a kind this version does not know: valid, but never a list (not written).
+    /// Entries of a kind this version does not know: a count only, never a list (not written).
     #[serde(skip)]
     pub ignored: usize,
 }
@@ -149,51 +150,44 @@ crate::strict_json!(serialize SourceInfo);
 struct RawManifest {
     format: u32,
     generated_at: String,
-    lists: Vec<RawEntry>,
+    lists: Vec<RawItem>,
 }
 
-/// A [`ListEntry`] whose kind may be one this version does not know.
-#[derive(Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
-struct RawEntry {
-    id: String,
-    kind: RawKind,
-    file: String,
-    sha256: String,
-    size: u64,
-    sources: Vec<SourceInfo>,
-}
-
-/// The `kind` string of an entry: a [`ListKind`], or any other string.
-enum RawKind {
-    Known(ListKind),
+/// One element of `lists`: an entry of a known kind (strict [`ListEntry`]), or one whose `kind`
+/// is a string this version does not know, ignored whole (director §99.4: any other fields,
+/// nothing else required, never read). Either way the element is a JSON object with no repeated
+/// key (at any depth) and a string `kind`.
+enum RawItem {
+    Known(ListEntry),
     Unknown,
 }
 
-impl<'de> Deserialize<'de> for RawKind {
+impl<'de> Deserialize<'de> for RawItem {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl serde::de::Visitor<'_> for V {
-            type Value = RawKind;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON string")
-            }
-
-            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<RawKind, E> {
-                // The inherent function of `#[serde(remote = "Self")]`: exact names only.
-                Ok(
-                    ListKind::deserialize(serde::de::value::StrDeserializer::<E>::new(s))
-                        .map_or(RawKind::Unknown, RawKind::Known),
-                )
-            }
+        use serde::de::Error as _;
+        let crate::strict_json::Unique(value) = crate::strict_json::Unique::deserialize(d)?;
+        let serde_json::Value::Object(obj) = &value else {
+            return Err(D::Error::custom("a list must be a JSON object"));
+        };
+        let Some(serde_json::Value::String(kind)) = obj.get("kind") else {
+            return Err(D::Error::custom("a list needs a string \"kind\""));
+        };
+        // The inherent function of `#[serde(remote = "Self")]`: exact names only.
+        let known = ListKind::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(kind))
+        .is_ok();
+        if !known {
+            return Ok(RawItem::Unknown);
         }
-        d.deserialize_str(V)
+        // The strict `Deserialize` of `ListEntry` (`strict_json!(object ...)`).
+        <ListEntry as Deserialize>::deserialize(value)
+            .map(RawItem::Known)
+            .map_err(D::Error::custom)
     }
 }
 
 crate::strict_json!(object RawManifest);
-crate::strict_json!(object RawEntry);
 
 /// Why a manifest was rejected.
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -286,32 +280,26 @@ pub fn verify_manifest(
 pub fn validate_manifest_json(manifest_bytes: &[u8]) -> Result<Manifest, ManifestError> {
     let raw: RawManifest =
         serde_json::from_slice(manifest_bytes).map_err(|e| ManifestError::Json(e.to_string()))?;
-    validate(&raw)?;
     let mut ignored = 0;
     let lists = raw
         .lists
         .into_iter()
-        .filter_map(|l| match l.kind {
-            RawKind::Known(kind) => Some(ListEntry {
-                id: l.id,
-                kind,
-                file: l.file,
-                sha256: l.sha256,
-                size: l.size,
-                sources: l.sources,
-            }),
-            RawKind::Unknown => {
+        .filter_map(|item| match item {
+            RawItem::Known(entry) => Some(entry),
+            RawItem::Unknown => {
                 ignored += 1;
                 None
             }
         })
         .collect();
-    Ok(Manifest {
+    let manifest = Manifest {
         format: raw.format,
         generated_at: raw.generated_at,
         lists,
         ignored,
-    })
+    };
+    validate(&manifest)?;
+    Ok(manifest)
 }
 
 impl Manifest {
@@ -382,8 +370,9 @@ fn valid_file_name(f: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// The rules of every entry, known kind or not.
-fn validate(m: &RawManifest) -> Result<(), ManifestError> {
+/// The rules of the manifest and of its entries of a known kind (an ignored entry takes no part,
+/// not even in the uniqueness of ids and files).
+fn validate(m: &Manifest) -> Result<(), ManifestError> {
     if m.format != 1 {
         return Err(ManifestError::Invalid("unsupported format"));
     }

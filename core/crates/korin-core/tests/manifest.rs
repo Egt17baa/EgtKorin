@@ -441,7 +441,7 @@ fn lists_manifest(entries: &[(&str, &str, &str)]) -> Vec<u8> {
 
 /// Forward compatibility (plan 5c Task 11): a kind this version does not know neither breaks the
 /// signature nor the manifest. Its entry is counted in `ignored` and is not in `lists`, so it is
-/// never installed; the entry still follows every rule of the format.
+/// never installed.
 #[test]
 fn manifest_with_unknown_kind_verifies_and_ignores_it() {
     let m = lists_manifest(&[
@@ -476,19 +476,15 @@ fn manifest_with_unknown_kind_verifies_and_ignores_it() {
         0
     );
 
-    // An ignored entry is still checked: file name, hash, ids and files unique.
-    let invalid = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Invalid(_)));
-    assert!(invalid(lists_manifest(&[("f", r#""future""#, "../x")])));
-    assert!(invalid(lists_manifest(&[("", r#""future""#, "f.bin")])));
-    assert!(invalid(lists_manifest(&[
-        ("a", r#""ads""#, "a.kfl"),
-        ("a", r#""future""#, "f.bin"),
-    ])));
-    assert!(invalid(lists_manifest(&[
-        ("a", r#""ads""#, "a.kfl"),
-        ("f", r#""future""#, "a.kfl"),
-    ])));
-    // The kind is still a string, and the entry has no other field.
+    // An ignored entry is not checked beyond strict JSON and a string `kind` (director §99.4;
+    // the tests below): no rule of the format applies to it.
+    for m in [
+        lists_manifest(&[("f", r#""future""#, "../x")]),
+        lists_manifest(&[("", r#""future""#, "f.bin")]),
+    ] {
+        assert_eq!(verify_signed(&m).expect("verifies").ignored, 1);
+    }
+    // The kind is still a string.
     let json = |m: Vec<u8>| matches!(verify_signed(&m), Err(ManifestError::Json(_)));
     assert!(json(lists_manifest(&[("f", "1", "f.bin")])));
     assert!(json(lists_manifest(&[(
@@ -497,10 +493,6 @@ fn manifest_with_unknown_kind_verifies_and_ignores_it() {
         "f.bin"
     )])));
     assert!(json(lists_manifest(&[("f", "null", "f.bin")])));
-    let extra = format!(
-        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{{"id":"f","kind":"future","file":"f.bin","sha256":"{SHA}","size":1,"sources":[],"x":1}}]}}"#
-    );
-    assert!(json(extra.into_bytes()));
 }
 
 /// The committed seeds of the `manifest_verify` fuzz target are manifests that verify, with the
@@ -524,4 +516,136 @@ fn manifest_verify_fuzz_seeds_verify() {
         assert!(kinds.contains(&k), "no seed with {k:?}");
     }
     assert!(ignored > 0, "no seed with an unknown kind");
+}
+
+/// A manifest whose `lists` is the given raw JSON entries.
+fn raw_lists(entries: &[&str]) -> Vec<u8> {
+    format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{}]}}"#,
+        entries.join(",")
+    )
+    .into_bytes()
+}
+
+fn known(id: &str, file: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","kind":"ads","file":"{file}","sha256":"{SHA}","size":12,"sources":[]}}"#
+    )
+}
+
+/// Director §99.4, the V1 compatibility contract: an entry of an unknown string kind is ignored
+/// whole, whatever other fields it has.
+#[test]
+fn unknown_kind_entry_with_extra_fields_is_ignored() {
+    let m = raw_lists(&[
+        &known("ads", "ads.kfl"),
+        r#"{"id":"f","kind":"future","file":"f.bin","sha256":"x","size":-1,"sources":{},"mirrors":["https://e.org"],"weight":1.5,"meta":{"a":[null,true]}}"#,
+    ]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!((v.lists.len(), v.ignored), (1, 1));
+    assert_eq!(v.lists[0].id, "ads");
+}
+
+#[test]
+fn unknown_kind_entry_without_file_or_sha_is_ignored() {
+    let m = raw_lists(&[
+        &known("ads", "ads.kfl"),
+        r#"{"kind":"future"}"#,
+        r#"{"kind":"later","id":""}"#,
+    ]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!((v.lists.len(), v.ignored), (1, 2));
+    // Only unknown entries: valid, nothing to install.
+    let v = verify_signed(&raw_lists(&[r#"{"kind":"future"}"#])).expect("verifies");
+    assert_eq!((v.lists.len(), v.ignored), (0, 1));
+}
+
+#[test]
+fn unknown_kind_entry_does_not_collide_with_known_ids_or_files() {
+    let m = raw_lists(&[
+        &known("ads", "ads.kfl"),
+        &format!(
+            r#"{{"id":"ads","kind":"future","file":"ads.kfl","sha256":"{SHA}","size":12,"sources":[]}}"#
+        ),
+        r#"{"id":"ads","kind":"future","file":"../ads.kfl"}"#,
+    ]);
+    let v = verify_signed(&m).expect("verifies");
+    assert_eq!((v.lists.len(), v.ignored), (1, 2));
+    // Two known entries still collide.
+    assert!(matches!(
+        verify_signed(&raw_lists(&[
+            &known("ads", "ads.kfl"),
+            &known("ads", "b.kfl")
+        ])),
+        Err(ManifestError::Invalid(_))
+    ));
+}
+
+#[test]
+fn known_kind_entry_with_extra_field_is_refused() {
+    for kind in ["ads", "shorteners", "hosting", "psl", "hashes"] {
+        let e = format!(
+            r#"{{"id":"a","kind":"{kind}","file":"a.kfl","sha256":"{SHA}","size":12,"sources":[],"mirrors":[]}}"#
+        );
+        assert!(
+            matches!(
+                verify_signed(&raw_lists(&[&e])),
+                Err(ManifestError::Json(_))
+            ),
+            "{kind}"
+        );
+    }
+    // A known kind still needs every field.
+    let e = r#"{"id":"a","kind":"ads","file":"a.kfl"}"#;
+    assert!(matches!(
+        verify_signed(&raw_lists(&[e])),
+        Err(ManifestError::Json(_))
+    ));
+}
+
+#[test]
+fn top_level_unknown_field_is_refused() {
+    let m = format!(
+        r#"{{"format":1,"generated_at":"2026-12-04T00:00:00Z","lists":[{}],"mirrors":[]}}"#,
+        known("ads", "ads.kfl")
+    );
+    assert!(matches!(
+        verify_signed(m.as_bytes()),
+        Err(ManifestError::Json(_))
+    ));
+    // `kind` missing, or not a string, is refused too.
+    for e in [
+        r#"{"id":"f"}"#,
+        r#"{"kind":1}"#,
+        r#"{"kind":null}"#,
+        r#"{"kind":["future"]}"#,
+        r#""future""#,
+        "[]",
+    ] {
+        assert!(
+            matches!(verify_signed(&raw_lists(&[e])), Err(ManifestError::Json(_))),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_key_inside_unknown_entry_is_refused() {
+    for e in [
+        r#"{"kind":"future","x":1,"x":2}"#,
+        r#"{"kind":"future","meta":{"a":1,"a":1}}"#,
+        r#"{"kind":"future","kind":"later"}"#,
+        r#"{"kind":"future","kind":"ads"}"#,
+        r#"{"kind":"future","n":1e400}"#,
+    ] {
+        let m = raw_lists(&[&known("ads", "ads.kfl"), e]);
+        assert!(
+            matches!(verify_signed(&m), Err(ManifestError::Json(_))),
+            "{e}"
+        );
+        assert!(
+            matches!(validate_manifest_json(&m), Err(ManifestError::Json(_))),
+            "{e}"
+        );
+    }
 }

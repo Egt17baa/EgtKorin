@@ -979,7 +979,7 @@ el JSON.
    "sources":[{"name":"…","url":"https://…","license":"…"}]}]}
 ```
 
-- Campos desconocidos: error. El manifiesto, cada lista y cada fuente son objetos JSON (un array
+- Campos desconocidos: error (salvo dentro de una lista de tipo desconocido, abajo). El manifiesto, cada lista y cada fuente son objetos JSON (un array
   con los valores de los campos es un error) y `kind` es una cadena (`{"ads":null}` es un error).
   `format` = 1. `generated_at` exactamente `YYYY-MM-DDTHH:MM:SSZ` (UTC);
   el cliente rechaza un manifiesto que no sea más reciente que el instalado (anti-rollback).
@@ -987,13 +987,20 @@ el JSON.
   de «Precaución» del comprobador (Plan 5c, Tarea 11): `shorteners` y `hosting` (KFL2) y `psl` (KPS1).
   Los de «Precaución» no bloquean nada: nunca pasan por la lista de nunca bloquear ni entran en la
   configuración del filtro DNS.
-- **Tipo desconocido (compatibilidad hacia delante).** Una lista cuyo `kind` es otra cadena no invalida
-  ni la firma ni el manifiesto: se comprueba con las mismas reglas que las demás (los mismos campos y
-  ninguno más, `id`, `file`, `sha256`, unicidad) y después se aparta: no figura en las listas del
-  manifiesto leído y se cuenta en `ignored` (`Manifest::ignored`, `"ignored"` de `nativeVerifyManifest`).
-  La app no la descarga ni la instala, y nunca cuenta como lista instalada (invariante 1). `korin
-  manifest check` la rechaza: el canal solo firma tipos que conoce. Un `kind` que no es una cadena
-  sigue siendo un error.
+- **Tipo desconocido: contrato de compatibilidad de la V1** (director §99.4). Una lista cuyo `kind` es
+  una cadena que esta versión no conoce no invalida ni la firma ni el manifiesto: se **ignora entera**.
+  Puede ser cualquier objeto JSON con cualquier campo; no se le exige nada salvo `kind`; no se lee,
+  no se descarga ni se muestra, y **no** cuenta en la unicidad de `id` y `file` de las listas
+  conocidas. Solo se cuenta en `ignored` (`Manifest::ignored`, `"ignored"` de `nativeVerifyManifest`),
+  que es un recuento y nada más: la app no la instala y nunca cuenta como lista instalada; una lista
+  ignorada nunca puede dar un resultado positivo (invariante 1). **No cambia:** JSON estricto en todo el
+  documento, también dentro de la lista ignorada (claves repetidas, números fuera de rango, BOM…); las
+  listas de tipo conocido, estrictas (los campos de arriba y ninguno más); los campos de primer nivel,
+  estrictos (un campo nuevo ahí podría cambiar lo que significan las listas conocidas); `kind` ausente
+  o que no es una cadena, error. Así un canal posterior puede añadir un tipo, con campos nuevos, sin
+  que las apps de la V1 dejen de actualizar las listas que conocen. `korin manifest check` rechaza
+  `ignored > 0`: quien publica conoce cada tipo que firma, y una errata en un `kind` se detecta antes
+  de firmar, nunca llega a un móvil como una lista que falta en silencio.
 - `id` no vacío y único; `file` único, 1–128 caracteres de `[A-Za-z0-9._-]`, sin `.` inicial (sin
   rutas); `sha256` y `size` del fichero, que el cliente comprueba al descargarlo.
 

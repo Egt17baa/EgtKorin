@@ -3262,3 +3262,51 @@ fn hosting_source_entries_are_never_exact() {
     }
     assert_eq!(set.kind_counts(), (0, 4));
 }
+
+/// Director §99.2, one case each way through the checker itself: with the built `hosting` list, a
+/// subdomain of a source entry gives `hosting`; the entry itself gives neither `hosting` nor
+/// `user_content_host`; only an own exact site gives `user_content_host`.
+#[test]
+fn hosting_source_entry_signals_only_for_its_subdomains() {
+    use korin_core::check::{
+        CheckLimits, CheckLists, CheckListsInput, ListInput, SignalCode, check_text,
+    };
+    let mut f = BuildFixture::new("hosting-signals");
+    f.source("free", "hosting", "domains", "blogspot.com\n");
+    let exact = f.file("alojamientos-exactos.txt", "sites.google.com\n");
+    let exact_arg = format!("hosting={exact}");
+    assert_ok(&f.run(&["--own-exact", &exact_arg]));
+    let hosting = f.list_bytes("hosting");
+    let psl = b"KPS1\ncom\n";
+    let lists = CheckLists::load(CheckListsInput {
+        phishing: ListInput::NotGiven,
+        malware: ListInput::NotGiven,
+        shorteners: ListInput::NotGiven,
+        hosting: ListInput::Bytes(&hosting),
+        psl: ListInput::Bytes(psl),
+        brands: ListInput::NotGiven,
+        params: ListInput::NotGiven,
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    });
+    let signals = |url: &str| -> Vec<SignalCode> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let r = check_text(&lists, url, deadline, &CheckLimits::default());
+        let it = r
+            .items
+            .iter()
+            .find(|i| i.text == url)
+            .unwrap_or_else(|| panic!("no item {url}: {r:#?}"));
+        it.signals.iter().map(|s| s.code).collect()
+    };
+    let sub = signals("https://x.blogspot.com/");
+    assert!(sub.contains(&SignalCode::Hosting), "{sub:?}");
+    assert!(!sub.contains(&SignalCode::UserContentHost), "{sub:?}");
+    let entry = signals("https://blogspot.com/");
+    assert!(
+        !entry.contains(&SignalCode::Hosting) && !entry.contains(&SignalCode::UserContentHost),
+        "{entry:?}"
+    );
+    let site = signals("https://sites.google.com/");
+    assert!(site.contains(&SignalCode::UserContentHost), "{site:?}");
+}
