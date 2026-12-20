@@ -406,6 +406,22 @@ class ListLicencesTests(Base):
         self.assertEqual(code, 1, err)
         self.assertNothingWritten()
 
+    def test_refuse_copyleft_fails_the_build_while_the_apk_release_does_not_attach_sources(self):
+        # Review 13 m-r1-1: until the APK release attaches the source assets (R-145, Task 25 Step 4), a copyleft list
+        # in the APK would make «su fuente se adjunta» false; the Gradle build passes --refuse-copyleft.
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE})
+        code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal), "--refuse-copyleft")
+        self.assertEqual(code, 1)
+        self.assertIn("R-145", err)
+        self.assertIn("trackers", err)
+        self.assertNothingWritten()
+        self.assertFalse(self.legal.exists())
+        make_kinds_release(self.rel, KLISTS, licences_doc(), {BUNDLE_NAME: BUNDLE}, kind_licences={})
+        (self.rel / "list-licences.json").unlink()
+        code, err = self.cli("--from", str(self.rel), "--legal-out", str(self.legal), "--refuse-copyleft")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listing(), sorted(["manifest.json", "manifest.sig", *KLISTS]))
+
     def test_without_list_licences_the_legal_dir_is_empty(self):
         # Only when every list of the snapshot is permissive: nothing has to be attached.
         make_kinds_release(self.rel, KLISTS, kind_licences={})

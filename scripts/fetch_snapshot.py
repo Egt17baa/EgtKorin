@@ -401,6 +401,12 @@ def run(args):
             get(name, dest, size, exact=size)
             if _sha256(dest) != sha:
                 raise SnapshotError("%s: sha256 does not match manifest" % name)
+        if args.refuse_copyleft:
+            copyleft = sorted(k for k, (_, _, src) in _expected_licences(doc).items() if src is not None)
+            if copyleft:
+                raise SnapshotError("copyleft list(s) %s: the APK release does not attach their source assets yet "
+                                    "(R-145, Plan 5c Task 25 Step 4), so the APK cannot bundle them; nothing "
+                                    "written" % ", ".join(copyleft))
         legal = []
         if legal_out is not None:
             legal_dir = work / "legal"
@@ -451,6 +457,9 @@ def main(argv=None):
     pin.add_argument("--write-lock", help="after every check passes, record the verified manifest in this lock file")
     p.add_argument("--legal-out", help="also write list-licences.json and the source assets of the snapshot's "
                    "copyleft lists, checked, to this directory (next to the snapshot, never inside it)")
+    p.add_argument("--refuse-copyleft", action="store_true",
+                   help="fail if a list of the snapshot is copyleft: the APK release does not attach their source "
+                        "assets yet (R-145, Plan 5c Task 25 Step 4)")
     p.add_argument("--base-url", help=argparse.SUPPRESS)  # tests only: http is accepted for 127.0.0.1
     args = p.parse_args(argv)
     if not REPO_RE.match(args.repo):
