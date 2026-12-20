@@ -534,5 +534,120 @@ class FalsePositiveRunbook(unittest.TestCase):
                       "motivo;", flat(legal_section("## 4. ")))
 
 
+GATE = ROOT / "docs" / "release-gate.toml"
+README = ROOT / "README.md"
+
+
+def gate_item(item_id):
+    """The item of docs/release-gate.toml with this id, which must be required by release_gate.py and still open."""
+    import tomllib
+    import release_gate
+    items = [it for it in tomllib.loads(GATE.read_text(encoding="utf-8"))["item"] if it["id"] == item_id]
+    if len(items) != 1:
+        raise AssertionError("%s: %d items" % (item_id, len(items)))
+    if item_id not in release_gate.REQUIRED_IDS:
+        raise AssertionError("%s is not in REQUIRED_IDS" % item_id)
+    return items[0]
+
+
+class ReleaseGateV1(unittest.TestCase):
+    """Plan 5c Task FP-6 Step 5 (decisions-7 §64.6, §66.3.1, §88.1, §88.4, §120.1): the V1 gate of the
+    false-positive control, seven items, the fork-workflow setting and one open question, each open until met."""
+
+    def item(self, item_id, *needles):
+        it = gate_item(item_id)
+        self.assertIs(it["closed"], False, item_id)
+        self.assertEqual(it["evidence"], "", item_id)
+        for n in needles:
+            self.assertIn(n, it["what"], item_id)
+        return it
+
+    def test_release_gate_has_false_positive_control_item(self):
+        self.item("FP6-CONTROL", "lists-dry-run.yml", "SIN --popularity-pending", "0 en la puerta de salida")
+
+    def test_release_gate_has_lists_yml_enable_item(self):
+        self.item("FP6-LISTS-YML", "lists.yml sigue desactivado", "contiene el control", "tras el merge del PR de la V1",
+                  "0 en la puerta de salida y en los canarios")
+
+    def test_release_gate_has_fork_workflow_approval_item(self):
+        self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks")
+
+    def test_release_gate_has_first_report_exercise_item(self):
+        self.item("FP6-FIRST-REPORT", "aviso de prueba", "lo contesta y lo cierra solo", "T7", "cerrado y bloqueado")
+
+    def test_release_gate_has_formal_route_test_message_item(self):
+        self.item("FP6-FORMAL-ROUTE", "mensaje de prueba a FORMAL_ROUTE", "el titular dice que lo vio")
+
+    def test_release_gate_has_monthly_review_start_item(self):
+        self.item("FP6-MONTHLY-REVIEW", "revisión mensual sin el titular", "sesión del proyecto programada",
+                  "vigilante de FP-5b", "reclamación formal", "registro")
+
+    def test_release_gate_has_ci_output_tests_item(self):
+        self.item("FP6-CI-OUTPUT-TESTS", "no_upload_artifact_path_holds_fp_report_or_dumps",
+                  "ci_output_of_fp_control_names_no_domain", "cabeza de la V1")
+
+    def test_release_gate_has_withdrawal_note_needs_fp7_item(self):
+        self.item("FP6-WITHDRAWAL-NOTE", "«la app indica que no tiene lista de dominios de malware»",
+                  "MALWARE_WITHDRAWAL_NOTE", "category_without_a_list_is_not_shown_as_protecting")
+
+    def test_release_gate_has_shrink_floor_open_question(self):
+        self.item("FP6-SHRINK-FLOOR", "Pregunta abierta", "merma y de suelo", "sin --previous", "el director la cierre")
+
+    def test_gate_item_self_test(self):
+        with self.assertRaises(AssertionError):
+            gate_item("FP6-NO-SUCH-ITEM")
+
+
+FP_SECTION_NEEDLES = (
+    # Method and order of the rules (§64.6), rule 1b included.
+    "Entero en la compilación del canal", "no da nada", "fallo cerrado", "| 1 |", "| 1b |", "| 2 |", "| 3 |",
+    "| 4 |", "| 5 |", "| 6 |", "| 7 |",
+    # The values written in data/sources.json and how fp_alarm was obtained (§120.4).
+    "262 148", "`max_growth` **0,5**", "`max_removed_top10k` **10**", "`max_removed_share` **0,006**",
+    "máx(10; 2 × medido + 5)", "máx(0,005; 2 × medido, redondeado al alza a la milésima)",
+    # The dry run, in totals.
+    "**130 972**", "**380**", "regla 5: 374", "**0,29 %**", "**0** problemas",
+    # The five sources out of V1 and their cost; malware without any source (R-137; amendment 70).
+    "`shadowwhisperer-malware`", "`shadowwhisperer-scam`", "`infinitytec-scams`", "`durablenapkin-scam`", "`nocoin`",
+    "**41 000**", "El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de dominios de malware",
+    # R-133, said as it is (§69.2), and the accepted cost of rule 5 on cert-polska.
+    "Lo que ningún control quita", "**CrUX no ve 46, y a 39 no los quita ninguna regla**",
+    "**Lo que impide que se repita lo del 2026-12-20 es que las fuentes de voluntarios están fuera, la regla 6 y la "
+    "medición antes de admitir, no la regla 5.**",
+    "unas 60 a 100 entradas de 131 162",
+    # The C0.2.b basis of each danger source.
+    "**Base de C0.2.b de cada fuente de peligro**", "`via: channel`",
+)
+
+
+class FalsePositiveControlDoc(unittest.TestCase):
+    """Plan 5c Task FP-6 Step 2: fuentes-de-datos.md §10.9 and the README."""
+
+    def setUp(self):
+        self.section = legal_section("### 10.9 ")
+        self.flat = flat(self.section)
+
+    def test_section_says_what_fp6_must_say(self):
+        missing = [n for n in FP_SECTION_NEEDLES if flat(n) not in self.flat]
+        self.assertEqual(missing, [])
+
+    def test_section_never_says_rule_5_prevents_a_repeat(self):
+        # §69.2: no document may say that rule 5 is what keeps the 2026-12-20 defect from returning.
+        for bad in ("gracias a la regla 5", "la regla 5 impide", "la regla 5 evita"):
+            self.assertNotIn(bad, self.flat.lower())
+
+    def test_section_names_no_domain(self):
+        # Totals only (R-143, §75.3): every backticked token with a dot is a file of the repository.
+        tokens = [t for t in re.findall(r"`([^`]*)`", self.section) if "." in t]
+        self.assertEqual([t for t in tokens if not re.search(r"\.(md|txt|json|toml|tsv|yml|py)$", t)], [])
+        self.assertIsNone(re.search(r"\b[a-z0-9-]+\.(com|net|org|pl|io|dev|app|es)\b", self.section))
+
+    def test_readme_says_v1_has_no_malware_domain_list(self):
+        text = flat(README.read_text(encoding="utf-8"))
+        self.assertIn("**La V1 no tiene lista de dominios de malware.**", text)
+        self.assertIn("El análisis de archivos y de apps no cambia.", text)
+        self.assertNotIn("lista mínima", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -522,8 +522,48 @@ class SourcesJson(unittest.TestCase):
         cert = next(s for s in self.doc["sources"] if s["id"] == "cert-polska")
         self.assertEqual(cert["confidence"], "confirmed")
         self.assertEqual(cert["c02b_basis"]["via"], "channel")
-        self.assertEqual(cert["c02b_basis"]["ref"], "decisions-7 §66.2; FP-0")
-        self.assertEqual(cert["c02b_basis"]["measured"], "fp0-medicion.md §2–§4 (totales)")
+        self.assertEqual(cert["c02b_basis"]["ref"],
+                         "fuentes-de-datos.md §10.9 (totales); decisions-7 §66.2, §120.4; FP-0")
+        self.assertEqual(cert["c02b_basis"]["measured"],
+                         "fp0-medicion.md §2–§4 (totales); fp0b-crux.md; FP-6 Paso 3, CrUX 2026-11 (totales)")
+
+    def test_every_danger_source_has_c02b_basis_and_confidence(self):
+        # Plan 5c Task FP-6 Step 1 (decisions-7 §64.3, §120.4): on the real data/sources.json, every danger source
+        # has its confidence and a complete c02b_basis that is no longer FP-2's provisional one: its ref points to
+        # the public totals of fuentes-de-datos.md §10.9 (which exists), not only to private files.
+        import fetch_sources
+        danger = [s for s in self.doc["sources"] if s["kind"] in fetch_sources.DANGER_KINDS]
+        self.assertTrue(danger)
+        public = legal_section("### 10.9 ")
+        self.assertIn("Control de falsos positivos", public.splitlines()[0])
+        for s in danger:
+            self.assertIn(s.get("confidence"), ("confirmed", "community"), s["id"])
+            basis = s.get("c02b_basis")
+            self.assertIsInstance(basis, dict, s["id"])
+            self.assertEqual(set(basis), fetch_sources.C02B_FIELDS, s["id"])
+            self.assertTrue(all(isinstance(basis[k], str) and basis[k] for k in basis), s["id"])
+            self.assertNotEqual(basis["ref"], "decisions-7 §66.2; FP-0", s["id"])  # FP-2's provisional basis
+            self.assertTrue(basis["ref"].startswith("fuentes-de-datos.md §10.9"), s["id"])
+            self.assertEqual(basis["definition_sha256"], fetch_sources.definition_sha256(s), s["id"])
+            # Each danger source is named in the public section with its values.
+            self.assertIn("`%s`" % s["id"], public, s["id"])
+            self.assertIn("fp_alarm", s, s["id"])
+            self.assertIn("growth_alarm", s, s["id"])
+
+    def test_cert_polska_alarms_are_the_directors_values(self):
+        # Director §120.4: growth_alarm cert-polska / 262 148 (2 × 131 074) / 0.5; fp_alarm from the Step 3 dry run
+        # with CrUX 2026-11: 1 removed among the first 10 000 and 380 of 130 972 removed (0.29 %), so
+        # max_removed_top10k = max(10, 2 × 1 + 5) and max_removed_share = max(0.005, ceil_thousandth(2 × 0.0029)).
+        import math
+        cert = next(s for s in self.doc["sources"] if s["id"] == "cert-polska")
+        self.assertEqual(cert["growth_alarm"], {"group": "cert-polska", "max_entries": 2 * 131074, "max_growth": 0.5})
+        top10k, removed, entries = 1, 380, 130972
+        self.assertLessEqual(top10k, 5)  # over 5: back to the director, nothing written
+        self.assertLessEqual(removed / entries, 0.005)
+        share = max(0.005, math.ceil(2 * removed / entries * 1000) / 1000)
+        self.assertEqual(cert["fp_alarm"], {"max_removed_top10k": max(10, 2 * top10k + 5),
+                                            "max_removed_share": share})
+        self.assertEqual(cert["fp_alarm"], {"max_removed_top10k": 10, "max_removed_share": 0.006})
 
     def test_every_group_c_source_has_growth_alarm(self):
         # Plan 5c Task FP-3 (decisions-7 §64.3, §65.3.1; amendment 70): every foreign source of group (c) has a

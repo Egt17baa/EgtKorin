@@ -32,6 +32,15 @@ se publican: quien mantiene el proyecto los ve con una ejecución local,
 --check-out <fichero temporal> --details`. Para recibir los avisos: en GitHub, **Watch** → **Custom** → **Issues** en
 este repositorio (las ejecuciones en rojo se notifican además a quien mantiene el proyecto).
 
+## Listas de webs peligrosas: qué hay en la V1
+
+- **La V1 no tiene lista de dominios de malware.** El filtro de webs y el comprobador de enlaces usan en la V1 una
+  sola lista de peligro, la de phishing, y la app no muestra la categoría de webs de malware como protegida. El
+  análisis de archivos y de apps no cambia.
+- Antes de publicar, cada lista de peligro pasa por un control de falsos positivos que quita, entre otras, las
+  entradas que coinciden con webs muy visitadas, con sufijos públicos o con instituciones. El método, sus cifras y sus
+  límites están en el §10.9 de [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md).
+
 ## Límites conocidos del antivirus de apps
 
 **Origen de las apps: qué comprueba EgtKorin y qué no.** Cuando puede, EgtKorin comprueba qué

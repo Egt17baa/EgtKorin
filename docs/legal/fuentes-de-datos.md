@@ -1564,6 +1564,94 @@ La revisión de la Tarea 19 confirma que cada fuente de cada lista incluida en l
   al *release* de la app (Plan 5c, tarea 25, paso 4; Plan 6). Sin eso, `licenses_list_with_source` diría algo falso y
   faltaría la fuente que exigen GPLv3 §6(d) y MPL-2.0 §3.2(a). El *release* de listas ya adjunta la suya.
 
+### 10.9 Control de falsos positivos (Plan 5c, tarea FP-6)
+
+Método completo del control que anuncia el §10.1, sus valores por fuente y sus límites. Todas las cifras son
+**totales**; ninguna valora un dominio concreto y los nombres medidos no se publican.
+
+**Dónde corre.** Entero en la compilación del canal de listas (`korin lists build` y `scripts/`). La app y su motor no
+cambian: el filtro de webs y el comprobador de enlaces leen las mismas listas ya limpias, y la instantánea de listas
+del APK sale de la misma compilación. Se aplica a **toda** fuente de peligro (tipos `phishing` y `malware`), antigua
+o nueva. Una entrada quitada **no da nada**: ni alarma ni «Precaución»; solo queda en el informe de la compilación.
+Toda comprobación es de **fallo cerrado**: si algo falla, no se publica nada y los móviles conservan las listas
+anteriores. Lo que la CI imprime o resume son totales y códigos de regla; el informe por nombre solo existe en una
+ejecución local y nunca se sube.
+
+**Reglas, en este orden.** Cada entrada sale por la primera regla que la alcanza. Coste medido en la medición FP-0
+del 2026-12-20 sobre las siete fuentes de peligro activas aquel día (173 120 entradas; referencia de popularidad,
+Tranco fuera de línea, §10.6) y, para la regla 5, con CrUX (§10.2):
+
+| Regla | Qué quita | Coste en cobertura (totales) |
+|---|---|---|
+| 1 | Sufijos públicos (PSL), dominios de las plataformas de `hosting` y de `data/plataformas-multiusuario.txt` (fichero solo de compilación, nunca de la app), y reglas de sufijo sobre ellos | 14 de 173 120 (0,01 %); 0 en `cert-polska` |
+| 1b | Entradas que son una dirección IP (las direcciones se reasignan); se quitan y se cuentan | no medida aparte en FP-0; 0 en el ensayo de hoy |
+| 2 | *Hosts* exactos de contenido de usuarios (`data/alojamientos-exactos.txt`) | 0 en las fuentes activas |
+| 3 | Nombres de «nunca bloquear» y dominios oficiales de marcas (`data/marcas.json`), con sus subdominios | 0 en las fuentes activas (la parte de marcas no se midió en FP-0); 0 en el ensayo de hoy |
+| 4 | Sufijos restringidos de instituciones (`data/sufijos-restringidos.txt`) | 11 de 173 120; 6 en `cert-polska` |
+| 5 | Popularidad: un nombre de la cadena hasta el dominio registrable dentro del primer 1 000 000 de CrUX | con Tranco, 3 034 de 173 120 (1,75 %), entre el 0,5 % y el 25 % según la fuente; en `cert-polska` con CrUX, ver abajo |
+| 6 | Naturaleza de la fuente (`confidence`): una entrada de una fuente `community` solo entra si otra fuente independiente, no retenida, la lista; `heuristic` nunca entra en una lista DNS | en las fuentes de voluntarios dejaría entre el 0,3 % y el 6,5 % de cada una (entre el 93,5 % y el 99,7 % de sus entradas sin corroborar); 0 en una fuente `confirmed` |
+| 7 | Las líneas de `data/falsos-positivos.txt` (retiradas propias, §10.4), con sus subdominios | 0 líneas hoy |
+
+En las fuentes de anuncios, rastreo y acortadores (grupo c de C0.2) no se aplica la regla 5 (sus entradas son
+populares por naturaleza: cortaría más de un tercio); se quitan los sufijos públicos y las plataformas, y los
+dominios oficiales de marcas, y tienen alarma de crecimiento.
+
+**Alarmas, por fuente.** Una alarma **retiene** la fuente en esa compilación (no entra nada de ella) hasta su
+revisión:
+- `fp_alarm` (fuentes de peligro): más entradas quitadas entre los 10 000 primeros de la lista de popularidad que
+  `max_removed_top10k`, o una parte quitada mayor que `max_removed_share`;
+- más de 3 reglas de sufijo de una fuente sobre un sufijo público, una plataforma o un nombre popular en una misma
+  compilación;
+- `growth_alarm`: las fuentes de un grupo juntas pasan de `max_entries` entradas, o de `1 + max_growth` veces las
+  que tenían en la publicación anterior.
+
+Un tipo de peligro nunca se publica vacío ni mermado por retenciones: por debajo de su suelo, una retención por
+permiso o por caducidad deja el tipo fuera (nombrado en el campo `withheld` del manifiesto), y una retención por
+sospecha sobre los datos de hoy hace fallar la compilación.
+
+**Valores de la V1 por fuente de peligro** (decisión del director del 2026-12-20, en `data/sources.json`):
+
+| Fuente | `confidence` | `growth_alarm` | `fp_alarm` |
+|---|---|---|---|
+| `cert-polska` | `confirmed` | grupo propio; `max_entries` **262 148** (el doble de las 131 074 entradas del 2026-12-20); `max_growth` **0,5** | `max_removed_top10k` **10**; `max_removed_share` **0,006** |
+
+Los dos valores de `fp_alarm` salen del ensayo con datos reales (tarea FP-6, paso 3) con esta fórmula:
+`max_removed_top10k` = máx(10; 2 × medido + 5) y `max_removed_share` = máx(0,005; 2 × medido, redondeado al alza a
+la milésima).
+
+**Ensayo con datos reales (2026-12-20).** CrUX del mes 2026-11 (999 999 orígenes válidos, 13 de 13 canarios), PSL
+y `cert-polska` del día, con las mismas opciones de compilación que el flujo de las listas, sin
+`--popularity-pending` y solo con las fuentes que intervienen (la de peligro, la PSL y CrUX):
+- `cert-polska`: **130 972** entradas; quitadas **380** (regla 4: 6; regla 5: 374), es decir, el **0,29 %**;
+  **1** de ellas entre los 10 000 primeros. Publica 130 592.
+- Puerta de salida sobre las listas compiladas, con el mismo fichero y el mismo corte: **0** problemas.
+- Coste de la regla 5 en `cert-polska`: el aceptado por el director era de unas 60 a 100 entradas de 131 162,
+  calculado con un fichero de plataformas multiusuario de unas 135 líneas sin revisar. El fichero de la V1 solo
+  tiene las líneas con prueba, y el ensayo mide **374**. Casi todas son subdominios de clientes de plataformas de
+  alojamiento compartido que ese fichero todavía no recoge.
+
+**Base de C0.2.b de cada fuente de peligro** (campo `c02b_basis` de `data/sources.json`):
+- `cert-polska`: vía 2 de C0.2.b (el canal aplica la resta de populares: `via: channel`), 2026-12-20. Mediciones:
+  FP-0 (503 coincidencias entre los 100 000 primeros, 0 legítimas; §10.5), FP-0b (la misma lista contra CrUX) y el
+  ensayo de arriba. `definition_sha256` fija la definición medida; si cambian la URL, el formato, el tipo o las
+  alarmas sin una medición nueva, una prueba falla.
+
+**Fuentes fuera de la V1 y lo que cuesta.** Quedan fuera de la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
+`infinitytec-scams`, `durablenapkin-scam` y `nocoin`, por el criterio del §1.5 (precisión antes que cobertura): unos
+**41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312). Tampoco entran en la V1, sin que eso valore la fuente,
+`et-open-phishing`, `ublock-badware`, `netapi-compromised` y las tres secciones `adguard-*-firstparty`. El tipo
+`phishing` conserva solo `cert-polska`. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
+dominios de malware**. El análisis de archivos y de apps no cambia.
+
+**Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
+confirmada, o dos listas que comparten el mismo error, o una entrada vieja de una lista sin fechas (dominio caducado
+y vuelto a registrar por alguien legítimo). Además, quien pueda inflar el puesto de su web en la lista de popularidad
+se libra del aviso. CrUX solo ve webs: de los 90 nombres legítimos que encontró FP-0, **CrUX no ve 46, y a 39 no los
+quita ninguna regla** (nombres de operadoras y de infraestructura, servidores de API, plataformas, webs pequeñas). La
+regla 5 protege webs conocidas y nada más. **Lo que impide que se repita lo del 2026-12-20 es que las fuentes de
+voluntarios están fuera, la regla 6 y la medición antes de admitir, no la regla 5.** Para lo que se escapa queda el
+canal de avisos y la retirada del §4.2 y del §10.4.
+
 ## 11. Fuentes del Plan 5c
 
 Fichas de las fuentes aprobadas por el titular el 2026-12-10 (dictamen
