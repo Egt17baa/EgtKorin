@@ -1288,7 +1288,7 @@ MUST_HAVE_BRANDS = ("correos", "seur", "mrw", "dhl", "bbva", "santander", "caixa
 MUST_HAVE_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "t.ly",
                         "tr.ee")
 # The limits of korin-core check::limits and check::data, copied.
-MAX_BRANDS_JSON_BYTES, MAX_BRANDS, MAX_BRAND_TOKENS, MAX_BRAND_DOMAINS, MAX_BRAND_ID_BYTES = 256 * 1024, 500, 32, 64, 64
+MAX_BRANDS_JSON_BYTES, MAX_BRANDS, MAX_BRAND_TOKENS, MAX_BRAND_DOMAINS, MAX_BRAND_ID_BYTES = 256 * 1024, 500, 32, 256, 64
 MIN_BRAND_TOKEN_CHARS, MAX_LABEL_BYTES = 3, 63
 MAX_BRAND_NAMES, MAX_BRAND_NAME_BYTES, MAX_BRAND_NAME_WORDS, MIN_BRAND_NAME_CHARS = 16, 64, 4, 3
 MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64

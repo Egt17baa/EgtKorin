@@ -500,11 +500,12 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
   como parte entera (etiqueta entera o parte entre guiones del host; en una ruta, pieza o parte
   exacta), **nunca** por `skeleton` ni por parecido (`MIN_LOOKALIKE_TOKEN_CHARS` = 4, director §100.2:
   `ejm-entrega.test` sí; `aejm.test`, `ejmx.test` y `ejrn.test` no);
-- `domains`: de 1 a **64** (`MAX_BRAND_DOMAINS`), distintos, cada uno ya normalizado
+- `domains`: de 1 a **256** (`MAX_BRAND_DOMAINS`, director §128.2: cabe la lista de webs de país que publica
+  un titular; el tope de bytes del fichero acota el total), distintos, cada uno ya normalizado
   (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
   bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`);
 - `homonyms` (opcional, director §100.3): dominios de **otro titular con el mismo nombre** (la web de
-  un ayuntamiento que se llama como un banco). Las reglas y el tope de `domains` (de 0 a **64**,
+  un ayuntamiento que se llama como un banco). Las reglas y el tope de `domains` (de 0 a **256**,
   distintos, normalizados, al menos dos etiquetas), y ninguno puede estar también en `domains` de la
   misma marca (`BadHomonym`). En un host que es uno de ellos o cuelga de él, **esa** marca no da
   `brand_in_domain` ni `confusable_brand`. Un homónimo **nunca es oficial**: no calla las señales de

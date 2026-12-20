@@ -73,9 +73,10 @@ pub const MAX_BRANDS: usize = 500;
 /// Tokens of one brand. Not a number of the plan: it bounds the work of the brand analyzer per
 /// link (500 brands × 32 tokens) whatever the file holds.
 pub const MAX_BRAND_TOKENS: usize = 32;
-/// Official domains of one brand. Not a number of the plan, for the same reason as
-/// [`MAX_BRAND_TOKENS`].
-pub const MAX_BRAND_DOMAINS: usize = 64;
+/// Official domains of one brand, and homonyms of one brand. Not a number of the plan, for the
+/// same reason as [`MAX_BRAND_TOKENS`]; [`MAX_BRANDS_JSON_BYTES`] bounds the whole file. 256 holds
+/// a holder's own published list of its country sites (director §128.2, R-156).
+pub const MAX_BRAND_DOMAINS: usize = 256;
 /// Bytes of a brand id.
 pub const MAX_BRAND_ID_BYTES: usize = 64;
 /// Characters of a brand token, at least (plan 5c, «Límites»: a shorter token is too common a word

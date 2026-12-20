@@ -1311,3 +1311,42 @@ fn check_data_fuzz_seeds_are_valid() {
     let p = parse_tracking_params(params).expect("the params seed loads");
     assert!(p.matches("utm_source") && p.matches("fbclid"));
 }
+
+/// Director §128.2 (R-156): a brand holds up to 256 official domains and up to 256 homonyms (a
+/// holder's own published list of country sites fits); 257 are refused. The numbers are written
+/// out, so a change of the constant fails here.
+#[test]
+fn brand_domains_and_homonyms_cap_is_256() {
+    assert_eq!(MAX_BRAND_DOMAINS, 256);
+    let names = |prefix: &str, n: usize| -> Vec<String> {
+        (0..n).map(|i| format!("{prefix}{i}.test")).collect()
+    };
+    let at = names("d", 256);
+    let refs: Vec<&str> = at.iter().map(String::as_str).collect();
+    assert_eq!(
+        parse_brands(&brands_json(&brand("ejemplo", &["ejemplo"], &refs)))
+            .expect("256 domains are accepted")[0]
+            .domains
+            .len(),
+        256
+    );
+    let over = names("d", 257);
+    let refs: Vec<&str> = over.iter().map(String::as_str).collect();
+    assert_eq!(
+        parse_brands(&brands_json(&brand("ejemplo", &["ejemplo"], &refs))).err(),
+        Some(CheckDataError::BadDomain { brand: 0 })
+    );
+
+    let at = serde_json::to_string(&names("h", 256)).expect("json");
+    assert_eq!(
+        parse_brands(&brand_homonyms(&at)).expect("256 homonyms are accepted")[0]
+            .homonyms
+            .len(),
+        256
+    );
+    let over = serde_json::to_string(&names("h", 257)).expect("json");
+    assert_eq!(
+        parse_brands(&brand_homonyms(&over)).err(),
+        Some(CheckDataError::BadHomonym { brand: 0 })
+    );
+}
