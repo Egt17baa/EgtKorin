@@ -1367,7 +1367,7 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
 - **Base C0.2.b de las fuentes que dependen de la resta:** «resta del canal (reglas 1 a 7), lista CrUX, fecha», en
   el campo `confidence` y la base de su entrada de `data/sources.json`.
 - **Coste aceptado:** los sitios de estafa que de verdad tienen muchas visitas también están en CrUX y dejan de
-  alarmar. La ficha formal de CrUX como entrada `kind: "exclude"` la escribe la tarea FP-2 del Plan 5c con estas
+  alarmar. La ficha formal de CrUX como entrada `kind: "popularity"` (un tipo propio que nunca se publica) la escribe la tarea FP-2 del Plan 5c con estas
   condiciones enteras.
 
 ### 10.3 Apps de monitorización
@@ -1756,7 +1756,7 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   licencia propio (§10.2).
 - **Entrada de `data/sources.json`:** `kind: "popularity"`, un tipo propio que nunca se compila, nunca se publica y
   nunca va al manifiesto (no `kind: "exclude"`, que resta una fuente de otra; así lo pide la tarea FP-2 del Plan 5c,
-  paso 6, y así se lee la última frase del §10.2); `format: "crux-csv"`; `url`: la carpeta
+  paso 6, y así lo dice la última frase del §10.2); `format: "crux-csv"`; `url`: la carpeta
   `https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/`; `archive: null` (el `.gz` lo
   descomprime la descarga); `max_bytes`: 128 MiB, comprimido y descomprimido; `attribution_url`: la página de
   metodología.
