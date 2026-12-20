@@ -2244,10 +2244,24 @@ ET.
   BSD-3; al activar `et-open-phishing` esta tarea **adapta la comprobación** (una excepción nominativa para ese texto,
   con su prueba `et_licence_typo_is_accepted_only_for_et`) **sin alterar el texto de ET** en `NOTICE`. `cross_check_sources.py` sobre
   `et-open-phishing`: un cruce no vacío va al director antes de seguir. **Enmienda 65:** `et-open-phishing` es una
-  fuente de peligro nueva: espera a FP-2 Paso 6 (Q1 «Sí»), **a la línea del abogado sobre Tranco** (enmienda 66,
-  §69.2, §70.4: no entra con una medición solo de CrUX) y a su medición
-  `cross_check_sources.py --measure et-open-phishing` con cada coincidencia de nombre propio entre los 100 000 primeros
+  fuente de peligro nueva: espera a FP-2 Paso 6 (Q1 «Sí») y a su medición
+  `cross_check_sources.py --measure et-open-phishing` con CrUX y con Tranco como segunda referencia (§69.2, §70.4:
+  no entra con una medición solo de CrUX), con cada coincidencia de nombre propio entre los 100 000 primeros
   revisada una a una; el informe va a la ficha (fecha y resultado) y su ruta a `c02b_basis.measured` (§66.3.4).
+  **La línea del abogado sobre Tranco ya está dada (director §73.2, §77): sí, con cinco condiciones**
+  (`fuentes-de-datos.md` §10):
+  a) solo en local, en la máquina de quien mide; nunca en GitHub Actions, en el repositorio, en un artefacto ni en
+     una publicación;
+  b) no se publica ni se sube la lista Tranco ni ningún extracto o subconjunto: **lo que se escriba en el
+     repositorio (la ficha, `c02b_basis.measured` o cualquier otro fichero) da solo totales y la conclusión, nunca
+     un nombre que coincida con Tranco**; antes de cualquier *push*, revisar que ningún fichero de la medición
+     lleve nombres de Tranco;
+  c) copia temporal: se anota el identificador permanente de la lista Tranco usada y se borra el fichero al
+     terminar la medición;
+  d) solo como referencia adicional para decidir, nunca como regla del producto ni del canal: ninguna entrada sale
+     ni entra en las listas publicadas por estar o no en Tranco; la compilación sigue usando solo CrUX;
+  e) uso no comercial; si EgtKorin empieza a tener ingresos, se revisa esta condición antes de la siguiente
+     medición.
 - [ ] **Paso 3: Añadir** las entradas.
 - [ ] **Paso 4: Verificar** scripts y, en CI, `lists.yml` en modo de prueba con las 23 fuentes: verde, licencias por
   lista correctas y asset de fuente de `shorteners` (CC-BY-SA) y `psl` (MPL).
