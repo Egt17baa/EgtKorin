@@ -7,14 +7,16 @@ decisions-7 §63.5.4, §64.3, §64.6, §65.2 (iii), §66.3 points 2, 3, 4 and 6,
 - `gate`: a SECOND implementation, in Python and without `korin-cli` (decision (b)), of the public suffix algorithm
   and of rules 1, 1b, 2 to 5 and 7 of `docs/formats.md` («Control de falsos positivos»), run on the final entries of
   each danger kind that `korin lists build --dump-entries <dir>` writes. Any entry a rule still matches, any canary
-  in a danger list, and any shortener of MUST_HAVE_SHORTENERS missing from the compiled `shorteners` list make it
-  exit 1: the job fails and nothing is published. What it prints is the kind, the rule and the first 12 hex of the
-  name's SHA-256 (R-143: a truncated hash is not anonymity, but no reader or search engine finds a name in the
-  project's output); a missing shortener is printed by name (a shortener is not a name of the control). With
-  `--popularity-pending` rule 5 is not checked, and the output says so. It also fails closed on a missing dump
-  (review of FP-4, I-2): `--manifest` is the build's manifest.json, and every danger kind, `shorteners` and `hosting`
-  it publishes must have its dump, and no dump may be of a kind it does not publish; a kind of its `withheld` has no
-  dump and is not a fault.
+  in a danger list, any shortener of MUST_HAVE_SHORTENERS missing from the compiled `shorteners` list, and any entry
+  of the published `ads` or `trackers` list that is a protected name or a suffix over one (`protected_hits`,
+  director's decision §123, D3) make it exit 1: the job fails and nothing is published. What it prints is the kind,
+  the rule (for `ads` and `trackers`, the protected set) and the first 12 hex of the name's SHA-256 (R-143: a
+  truncated hash is not anonymity, but no reader or search engine finds a name in the project's output); a missing
+  shortener is printed by name (a shortener is not a name of the control). With `--popularity-pending` rule 5 is
+  not checked, and the output says so. It also fails closed on a missing dump (review of FP-4, I-2): `--manifest` is
+  the build's manifest.json, and every danger kind, `shorteners`, `hosting`, `ads` and `trackers` it publishes must
+  have its dump, and no dump may be of a kind it does not publish; a kind of its `withheld` has no dump and is not a
+  fault.
 - The gate's platforms (review of FP-4, M-4): the suffix entries of the dumped `hosting` list, with the tenancy file.
   They come from korin's output, not from the control's own set (`FpData.hosting`, the hosting sources and the own
   suffix entries less `--caution-exclude`, held sources and `h3`), because the gate reads no upstream download: it
@@ -54,8 +56,11 @@ REGRESSION_FILE = TESTDATA / "fp0_regression.tsv"
 REGRESSION_HEADER = "name\texpected_rule\tcrux_2026_11"
 
 DANGER_KINDS = ("phishing", "malware")
-# The kinds `korin lists build --dump-entries` writes: the danger kinds, and the two caution kinds the gate reads.
-DUMPED_KINDS = DANGER_KINDS + ("shorteners", "hosting")
+# Director's decision §123 (D3): the kinds whose published entries must not cross the protected names.
+CROSSED_KINDS = ("ads", "trackers")
+# The kinds `korin lists build --dump-entries` writes: the danger kinds, the two caution kinds the gate reads, and
+# the kinds it crosses with the protected names.
+DUMPED_KINDS = DANGER_KINDS + ("shorteners", "hosting") + CROSSED_KINDS
 PROTECTED_SETS = ("never-block", "brand-official", "app-and-system")
 
 # Hosts the app and the system must always reach (§64.3). Each one is in data/never-block.txt, itself or under a
@@ -466,6 +471,24 @@ def output_gate(dump_dir, psl_dat, hosting, never_block, brand_official, exact_u
     return out
 
 
+def protected_hits(dump_dir, never_block, brand_official, app_and_system=APP_AND_SYSTEM_HOSTS):
+    """[(kind, name, set)]: every final entry of `ads` or `trackers` (director's decision §123, D3) that is a protected
+    name (never-block, a brand's official domain, APP_AND_SYSTEM_HOSTS), or a suffix entry over one, which would block
+    it. An entry under a protected name blocks only itself and is no hit: the build's subtraction is the normal one."""
+    sets = (("never-block", set(never_block)), ("brand-official", set(brand_official)),
+            ("app-and-system", set(app_and_system)))
+    over = {label: {p for n in names for p in proper_parents(n)} for label, names in sets}
+    out = []
+    for kind in CROSSED_KINDS:
+        path = Path(dump_dir) / ("%s.txt" % kind)
+        if not path.exists():
+            continue
+        for name, suffix in read_dump(path):
+            out.extend((kind, name, label) for label, names in sets
+                       if name in names or (suffix and name in over[label]))
+    return out
+
+
 def canaries(day_popularity, canary_file=CANARIES_FILE, regression_file=REGRESSION_FILE, registrable=None):
     """fp_canaries.txt ∪ the names of fp0_regression.tsv present in that day's popularity file: a host of it, or,
     with `registrable` (Rules.registrable), the registrable domain of a host, as rule 5 reads it (review of FP-4,
@@ -663,6 +686,9 @@ def gate_main(a, out):
                         ctx["brand_official"]).registrable
     for kind, name in canary_hits(dump, canaries(popularity, a.canaries, a.regression, registrable)):
         out("gate-hit %s rule=canary sha256=%s" % (kind, sha12(name)))
+        failed += 1
+    for kind, name, label in protected_hits(dump, ctx["never_block"], ctx["brand_official"]):
+        out("gate-hit %s rule=%s sha256=%s" % (kind, label, sha12(name)))
         failed += 1
     compiled = {n for n, _ in read_dump(shorteners_path)} if shorteners_path.exists() else set()
     for name in must_have_shorteners_missing(compiled):

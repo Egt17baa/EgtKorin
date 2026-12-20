@@ -2650,10 +2650,16 @@ struct Built {
     dump: Option<String>,
 }
 
-/// The kinds `--dump-entries` writes: the danger kinds (the gate's rules) and the two caution
-/// kinds the gate reads (`shorteners`: the must-have shorteners; `hosting`: the platform apexes).
+/// The kinds `--dump-entries` writes: the danger kinds (the gate's rules), the two caution
+/// kinds the gate reads (`shorteners`: the must-have shorteners; `hosting`: the platform apexes),
+/// and `ads` and `trackers` (director's decision §123, D3: the gate checks that no entry is a
+/// protected name or a suffix over one).
 fn dumped(kind: ListKind) -> bool {
-    is_danger(kind) || matches!(kind, ListKind::Shorteners | ListKind::Hosting)
+    is_danger(kind)
+        || matches!(
+            kind,
+            ListKind::Shorteners | ListKind::Hosting | ListKind::Ads | ListKind::Trackers
+        )
 }
 
 /// Sorted text, one entry per line: `||name^` for a suffix entry, the name for an exact one.

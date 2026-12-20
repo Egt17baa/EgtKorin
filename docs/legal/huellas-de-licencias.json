@@ -55,6 +55,84 @@
         "by": "counsel, lote 5c final (2026-12-20), punto 1"
       }
     ],
+    "easylist": [
+      {
+        "url": "https://easylist.to/pages/licence.html",
+        "extract": {
+          "start": "<p><strong>EasyList Repository Licences</strong></p>",
+          "end": "material.</p>"
+        },
+        "sha256": "2aced58348c009376bc2df654162ff535240b2c7521e6f0a8360b4e722d13a62",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "easyprivacy": [
+      {
+        "url": "https://easylist.to/pages/licence.html",
+        "extract": {
+          "start": "<p><strong>EasyList Repository Licences</strong></p>",
+          "end": "material.</p>"
+        },
+        "sha256": "2aced58348c009376bc2df654162ff535240b2c7521e6f0a8360b4e722d13a62",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-base-adservers": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
+        "extract": "whole",
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-mobile-adservers": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
+        "extract": "whole",
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-spanish-adservers": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
+        "extract": "whole",
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-tracking-servers": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
+        "extract": "whole",
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "adguard-mobile-tracking": [
+      {
+        "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/LICENSE",
+        "extract": "whole",
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
+    "notrack-trackers": [
+      {
+        "url": "https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/LICENSE",
+        "extract": "whole",
+        "sha256": "89efe162747b957c10b9ec97c96a8a9857b1d8bd1e5678312eb7b99987b8217c",
+        "approved": null,
+        "by": "pending: counsel"
+      }
+    ],
     "cert-polska": [
       {
         "url": "https://cert.pl/en/warning-list/",

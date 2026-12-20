@@ -1761,11 +1761,16 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   (revisión de FP-3, I-2), ni para el control ni para esta guarda.
 - **Volcado para la puerta de salida (`--dump-entries`, plan 5c Tarea FP-4)**: directorio que **nunca** puede
   estar dentro de `--out` (error 1, la misma comprobación que `--fp-report`). Con la compilación correcta, escribe
-  `<tipo>.txt` de cada tipo de peligro (`phishing`, `malware`) y de `shorteners` y `hosting` compilados: las entradas
-  finales en texto ordenado, una por línea, `||nombre^` si es de sufijo y el nombre si es exacta. Solo lo lee
-  `scripts/cross_check_sources.py gate`, la segunda implementación en Python de la PSL y de las reglas 1, 1b, 2–5 y
-  7 (más los canarios y los acortadores imprescindibles); la CI nunca lo sube ni lo imprime (R-143). No es el
-  `entries-<tipo>.txt` de la Tarea 13 (la lista final de un tipo copyleft como fuente adjunta).
+  `<tipo>.txt` de cada tipo de peligro (`phishing`, `malware`), de `shorteners` y `hosting` y de `ads` y `trackers`
+  compilados: las entradas finales en texto ordenado, una por línea, `||nombre^` si es de sufijo y el nombre si es
+  exacta. Solo lo lee `scripts/cross_check_sources.py gate`, la segunda implementación en Python de la PSL y de las
+  reglas 1, 1b, 2–5 y 7 (más los canarios y los acortadores imprescindibles). En `ads` y `trackers` (decisión del
+  director §123, D3) la compilación aplica solo la resta normal (las reglas c1 y c3 y nunca bloquear), y la puerta
+  falla si una entrada es un nombre de nunca bloquear, un dominio oficial de `marcas.json` o uno de
+  `APP_AND_SYSTEM_HOSTS`, o una entrada de sufijo por encima de uno de ellos (lo bloquearía): línea
+  `gate-hit <tipo> rule=<conjunto> sha256=<12 hex>`, con `never-block`, `brand-official` o `app-and-system`. Un
+  nombre por debajo de uno protegido no es fallo: solo se bloquea a sí mismo. La CI nunca lo sube ni lo imprime
+  (R-143). No es el `entries-<tipo>.txt` de la Tarea 13 (la lista final de un tipo copyleft como fuente adjunta).
 - **Informe de quitadas (`--fp-report`)**: fichero TSV que **nunca** puede estar dentro de `--out` (error 1;
   se comprueba con los enlaces simbólicos resueltos)
   y que la CI no escribe ni sube (R-143; solo en una compilación local): una fila

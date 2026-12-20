@@ -104,6 +104,145 @@
       }
     },
     {
+      "id": "easylist",
+      "kind": "ads",
+      "format": "adblock",
+      "url": "https://easylist.to/easylist/easylist.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "EasyList",
+      "license": "GPL-3.0-or-later",
+      "legal": "docs/legal/fuentes-de-datos.md#easylist",
+      "attribution_url": "https://easylist.to/",
+      "growth_alarm": {
+        "group": "easylist",
+        "max_entries": 99246,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "easyprivacy",
+      "kind": "trackers",
+      "format": "adblock",
+      "url": "https://easylist.to/easylist/easyprivacy.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 16777216,
+      "name": "EasyPrivacy",
+      "license": "GPL-3.0-or-later",
+      "legal": "docs/legal/fuentes-de-datos.md#easyprivacy",
+      "attribution_url": "https://easylist.to/",
+      "growth_alarm": {
+        "group": "easyprivacy",
+        "max_entries": 87400,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "adguard-base-adservers",
+      "kind": "ads",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "AdGuard Filters (Base, adservers)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-base-adservers",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 8648,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "adguard-mobile-adservers",
+      "kind": "ads",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "AdGuard Filters (Mobile, adservers)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-mobile-adservers",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 8648,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "adguard-spanish-adservers",
+      "kind": "ads",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "AdGuard Filters (Spanish/Portuguese, adservers)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-spanish-adservers",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 8648,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "adguard-tracking-servers",
+      "kind": "trackers",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "AdGuard Filters (Tracking Protection, tracking servers)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-tracking-servers",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 8648,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "adguard-mobile-tracking",
+      "kind": "trackers",
+      "format": "adblock",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 1048576,
+      "name": "AdGuard Filters (Tracking Protection, mobile)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#adguard-mobile-tracking",
+      "growth_alarm": {
+        "group": "adguard",
+        "max_entries": 8648,
+        "max_growth": 0.5
+      }
+    },
+    {
+      "id": "notrack-trackers",
+      "kind": "trackers",
+      "format": "domains",
+      "url": "https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt",
+      "archive": null,
+      "auth": null,
+      "max_bytes": 4194304,
+      "name": "NoTrack Tracker Blocklist (QuidsUp)",
+      "license": "GPL-3.0-only",
+      "legal": "docs/legal/fuentes-de-datos.md#notrack-trackers",
+      "attribution_url": "https://gitlab.com/quidsup/notrack-blocklists",
+      "growth_alarm": {
+        "group": "notrack-trackers",
+        "max_entries": 30418,
+        "max_growth": 0.5
+      }
+    },
+    {
       "id": "cert-polska",
       "kind": "phishing",
       "format": "domains",

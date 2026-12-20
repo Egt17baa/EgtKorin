@@ -6006,7 +6006,7 @@ fn fp5c_override_on_foreign_hosting_apex_is_refused() {
 }
 
 /// Plan 5c Task FP-4: `--dump-entries <dir>` writes the final entries of each danger kind, of `shorteners` and of
-/// `hosting` as sorted text (`||name^` for a suffix entry), for the exit gate only; never inside `--out`.
+/// `hosting` (and of `ads` and `trackers`, §123) as sorted text (`||name^` for a suffix entry), for the exit gate only; never inside `--out`.
 #[test]
 fn dump_entries_writes_final_lists_outside_out() {
     let mut f = BuildFixture::new("fp4-dump");
@@ -6039,13 +6039,22 @@ fn dump_entries_writes_final_lists_outside_out() {
         std::fs::read_to_string(dumps.join("shorteners.txt")).unwrap(),
         "corto.test\n"
     );
+    // Director's decision §123 (D3): ads and trackers too, after never-block, for the gate's cross with the
+    // protected names.
+    assert_eq!(
+        std::fs::read_to_string(dumps.join("ads.txt")).unwrap(),
+        "anuncio.test\n"
+    );
     // Only those kinds; nothing of it on stdout.
     let mut names: Vec<String> = std::fs::read_dir(&dumps)
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["malware.txt", "phishing.txt", "shorteners.txt"]);
+    assert_eq!(
+        names,
+        ["ads.txt", "malware.txt", "phishing.txt", "shorteners.txt"]
+    );
     assert!(!out.contains("alfa.test"), "{out}");
     // Inside --out: refused before anything is built.
     let inside = f.out().join("dump");

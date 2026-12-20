@@ -47,6 +47,9 @@ APPROVED = {
     "crux-top-1m",
     # Plan 5c Task 15: the caution sources of the link checker (fuentes-de-datos.md §11; §10.5, §10.9).
     "shadowwhisperer-urlshortener", "shadowwhisperer-dynamic", "shadowwhisperer-free", "peterdavehello-shorteners",
+    # Plan 5c Task 17 (§11; amendment 70, D2: the five AdGuard server sections only).
+    "easylist", "easyprivacy", "adguard-base-adservers", "adguard-mobile-adservers", "adguard-spanish-adservers",
+    "adguard-tracking-servers", "adguard-mobile-tracking", "notrack-trackers",
 }
 # Plan 5c Task 15: the sources of the link checker's caution kinds and of its public suffix list, by kind. Nothing
 # else is in these kinds (a danger source is never a caution one, and the reverse).
@@ -72,7 +75,39 @@ OUT_OF_V1_SOURCES = {
     # Amendment 70, D2: the three AdGuard first-party sections (Plan 5c Task 15).
     "adguard-base-adservers-firstparty", "adguard-spanish-adservers-firstparty",
     "adguard-tracking-servers-firstparty",
+    # Plan 5c Task 17 (director §123): they keep their card; not measured in the V1 / not in the V1.
+    "jcoscia-evasive-ads", "perflyst-smarttv",
 }
+# Plan 5c Task 17: the ads and trackers sources of §11: id -> (kind, format, manifest name, licence, attribution_url,
+# valid entries the build counted on 2026-12-20, or None for the AdGuard sections, whose cap is the group's).
+TASK17_SOURCES = {
+    "easylist": ("ads", "adblock", "EasyList", "GPL-3.0-or-later", "https://easylist.to/", 49623),
+    "easyprivacy": ("trackers", "adblock", "EasyPrivacy", "GPL-3.0-or-later", "https://easylist.to/", 43700),
+    "adguard-base-adservers": ("ads", "adblock", "AdGuard Filters (Base, adservers)", "GPL-3.0-only", None, None),
+    "adguard-mobile-adservers": ("ads", "adblock", "AdGuard Filters (Mobile, adservers)", "GPL-3.0-only", None, None),
+    "adguard-spanish-adservers": ("ads", "adblock", "AdGuard Filters (Spanish/Portuguese, adservers)", "GPL-3.0-only",
+                                  None, None),
+    "adguard-tracking-servers": ("trackers", "adblock", "AdGuard Filters (Tracking Protection, tracking servers)",
+                                 "GPL-3.0-only", None, None),
+    "adguard-mobile-tracking": ("trackers", "adblock", "AdGuard Filters (Tracking Protection, mobile)", "GPL-3.0-only",
+                                None, None),
+    "notrack-trackers": ("trackers", "domains", "NoTrack Tracker Blocklist (QuidsUp)", "GPL-3.0-only",
+                         "https://gitlab.com/quidsup/notrack-blocklists", 15209),
+}
+# Amendment 70, D2: the five AdGuard server sections and their kinds.
+ADGUARD_SERVER_SECTIONS = {
+    "adguard-base-adservers": "ads", "adguard-mobile-adservers": "ads", "adguard-spanish-adservers": "ads",
+    "adguard-tracking-servers": "trackers", "adguard-mobile-tracking": "trackers",
+}
+# The director's cap (§122, §123): (valid entries, skipped lines, filtered rules) of each section as `korin lists
+# build` counts them (`source <id> entries=<n> skipped=<m> filtered=<k>`; since §123 only a malformed line is
+# skipped), 2026-12-20; and the group's max_entries the director set, 2 × their sum.
+ADGUARD_SECTION_COUNTS = {
+    "adguard-base-adservers": (708, 0, 619), "adguard-mobile-adservers": (893, 0, 87),
+    "adguard-spanish-adservers": (50, 0, 91), "adguard-tracking-servers": (1547, 0, 2798),
+    "adguard-mobile-tracking": (1126, 0, 211),
+}
+ADGUARD_MAX_ENTRIES = 8648
 # Sources that list servers or websites of monitoring apps: never in a danger kind (fuentes-de-datos.md §10.3).
 MONITORING_SOURCES = {"echap-stalkerware-domains", "echap-stalkerware-websites"}
 DANGER_KINDS = {"phishing", "malware"}
@@ -85,6 +120,8 @@ OUT_OF_V1_ATTRIBUTIONS = (
     "Snota418", "Copyright (c) 2022 Snota418",
     "NoCoin", "adblock-nocoin-list", "Copyright (c) 2017 Hosh",
     "uBlock", "uAssets",
+    # Plan 5c Task 17 (director §123): not in the V1.
+    "evasive-ads-blocklist", "jcoscia", "SmartTV",
 )
 # Every CI check identifies Echap by this URL prefix, never by its name (credit removal, director S4).
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
@@ -650,6 +687,67 @@ class SourcesJson(unittest.TestCase):
         ids = {s["id"] for s in self.doc["sources"]}
         self.assertNotIn("et-open-phishing", ids)
         self.assertNotIn("et-open-phishing", APPROVED)
+
+    def test_ads_tracker_sources_present_with_fichas(self):
+        # Plan 5c Task 17: the ads and trackers sources of §11, each as its card says (kind, format, manifest name,
+        # licence, attribution page), with the growth alarm of group (c): its own group at 2 × the valid entries the
+        # build counted on 2026-12-20 (the AdGuard sections share the group "adguard": test below).
+        by_id = {s["id"]: s for s in self.doc["sources"]}
+        for sid, (kind, fmt, name, licence, attribution, measured) in TASK17_SOURCES.items():
+            s = by_id.get(sid)
+            self.assertIsNotNone(s, sid)
+            self.assertEqual((s["kind"], s["format"], s["name"], s["license"]), (kind, fmt, name, licence), sid)
+            self.assertEqual(s.get("attribution_url"), attribution, sid)
+            self.assertEqual(s["legal"], "docs/legal/fuentes-de-datos.md#" + sid, sid)
+            card = flat(legal_section("### %s\n" % sid))
+            self.assertIn(s["url"], card, sid)
+            self.assertIn('`name: "%s"`' % name, card, sid)
+            self.assertIn('`license: "%s"`' % licence, card, sid)
+            self.assertIn("**admitida con condiciones**", card, sid)
+            self.assertEqual(s["growth_alarm"]["max_growth"], 0.5, sid)
+            if measured is not None:
+                self.assertEqual(s["growth_alarm"], {"group": sid, "max_entries": 2 * measured, "max_growth": 0.5})
+            self.assertIn(s["kind"], ("ads", "trackers"), sid)
+
+    def test_jcoscia_and_smarttv_out_of_v1_keep_their_card(self):
+        # Director §123 (D4, D5): out of the V1, each with its card and only its one public phrase, no reason given.
+        text = LEGAL.read_text(encoding="utf-8")
+        for sid, phrase in (("jcoscia-evasive-ads", "sin medición en la V1"), ("perflyst-smarttv", "no entra en la V1")):
+            self.assertIn(sid, OUT_OF_V1_SOURCES)
+            self.assertNotIn(sid, {s["id"] for s in self.doc["sources"]})
+            card = flat(legal_section("### %s\n" % sid))
+            self.assertIn("**2026-12-20: %s.**" % phrase, card)
+            row = next(l for l in text.splitlines() if l.startswith("| [`%s`]" % sid))
+            self.assertTrue(row.endswith("| **%s** (2026-12-20) |" % phrase), sid)
+            self.assertIn("| `%s` | **%s** | — |" % (sid, phrase), text)
+
+    def test_adguard_five_server_sections_only(self):
+        # Amendment 70, D2: the five server sections, only in ads and trackers and in the group "adguard"; none of
+        # the *_firstparty sections. The cap is the director's (§122, §123): 8648, 2 × the sum of the five sections'
+        # valid entries as the build counts them, +50 %; a section with 0, a skipped share over 5 % (malformed lines
+        # only) or a sum over 150 000 sends it back to the director.
+        adguard = {s["id"]: s for s in self.doc["sources"]
+                   if s["id"].startswith("adguard-") and s["id"] != "adguard-cname-trackers"}
+        self.assertEqual(set(adguard), set(ADGUARD_SERVER_SECTIONS))
+        for s in self.doc["sources"]:
+            self.assertNotIn("firstparty", s["id"])
+            self.assertNotIn("firstparty", s["url"])
+        counts = ADGUARD_SECTION_COUNTS
+        self.assertEqual(set(counts), set(ADGUARD_SERVER_SECTIONS))
+        for sid, (entries, skipped, _filtered) in counts.items():
+            self.assertGreater(entries, 0, sid)
+            # The filtered rules ($, path, regex, @@, IP, wildcard) never enter the share (§123).
+            self.assertLessEqual(skipped, 0.05 * (entries + skipped), sid)
+        total = sum(e for e, _, _ in counts.values())
+        self.assertLessEqual(total, 150_000)
+        self.assertEqual(ADGUARD_MAX_ENTRIES, 2 * total)
+        cap = {"group": "adguard", "max_entries": ADGUARD_MAX_ENTRIES, "max_growth": 0.5}
+        for sid, kind in ADGUARD_SERVER_SECTIONS.items():
+            s = adguard[sid]
+            self.assertEqual((s["kind"], s["format"], s["license"]), (kind, "adblock", "GPL-3.0-only"), sid)
+            self.assertTrue(s["url"].startswith(
+                "https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/"), sid)
+            self.assertEqual(s["growth_alarm"], cap, sid)
 
     def test_watchware_line_in_the_legal_register_is_counsels_literal(self):
         # Counsel's T-WATCHWARE (textos-FP-3 §3), literal, right after «Apps de monitorización (2026-12-20)».

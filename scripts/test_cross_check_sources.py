@@ -181,7 +181,7 @@ def write_manifest(path, published=("phishing", "shorteners", "hosting"), withhe
 
 
 def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, regression=None,
-                 skip_dumps=()):
+                 skip_dumps=(), extra_dumps=None):
     inputs = Path(d, "in")
     inputs.mkdir(exist_ok=True)
     write_inputs(inputs)
@@ -193,6 +193,8 @@ def run_gate_cli(d, entries, pending=False, popularity=None, shorteners=None, re
                         ("shorteners", ccs.MUST_HAVE_SHORTENERS if shorteners is None else shorteners)):
         if kind not in skip_dumps:
             dump(dump_dir, kind, lines)
+    for kind, lines in (extra_dumps or {}).items():
+        dump(dump_dir, kind, lines)
     if not Path(d, "manifest.json").exists():
         write_manifest(Path(d, "manifest.json"))
     argv = ["gate", "--dump", str(dump_dir), "--manifest", str(Path(d, "manifest.json")), "--psl",
@@ -473,6 +475,65 @@ class Cross(unittest.TestCase):
                         {"protegido.test"}, {"marca.test"}, ())
         self.assertEqual(got, [("a", "login.marca.test", "brand-official"),
                                ("b", "x.y.protegido.test", "never-block")])
+
+
+class AdsAndTrackersCross(unittest.TestCase):
+    """Director's decision §123 (D3): the build applies the normal subtraction (never-block), and the exit gate checks
+    that the published ads and trackers lists do not cross never-block, the brands' official domains or
+    APP_AND_SYSTEM_HOSTS: no entry is one of those names, and no suffix entry is over one (it would block it)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def hits(self, kind, lines):
+        dump(self.dir, kind, lines)
+        return ccs.protected_hits(self.dir, {"protegido.test"}, {"marca.test"}, ccs.APP_AND_SYSTEM_HOSTS)
+
+    def test_ads_and_trackers_are_dumped_and_crossed(self):
+        self.assertEqual(ccs.CROSSED_KINDS, ("ads", "trackers"))
+        self.assertTrue(set(ccs.CROSSED_KINDS) <= set(ccs.DUMPED_KINDS))
+        self.assertEqual(sorted(self.hits("ads", ["protegido.test", "anuncio.test"])),
+                         [("ads", "protegido.test", "never-block")])
+        self.assertEqual(sorted(self.hits("trackers", ["marca.test", "time.android.com"])),
+                         [("ads", "protegido.test", "never-block"),
+                          ("trackers", "marca.test", "brand-official"),
+                          ("trackers", "time.android.com", "app-and-system")])
+
+    def test_no_new_suffix_rule_covers_a_protected_name(self):
+        # A suffix rule over a protected name would block it: a hit, whichever set it is in. One under it, or an
+        # exact entry above it, blocks only names that are not protected: no hit.
+        got = self.hits("trackers", ["||test^", "||android.com^", "||marca.test^", "||x.protegido.test^",
+                                     "||rastreo.test^", "githubusercontent.com"])
+        self.assertEqual(sorted(got), [("trackers", "android.com", "app-and-system"),
+                                       ("trackers", "marca.test", "brand-official"),
+                                       ("trackers", "test", "brand-official"),
+                                       ("trackers", "test", "never-block")])
+        Path(self.dir, "trackers.txt").unlink()
+        self.assertEqual(self.hits("ads", ["||x.marca.test^", "y.protegido.test", "||anuncio.test^"]), [])
+
+    def test_ads_or_trackers_crossing_a_protected_name_fails_the_gate(self):
+        write_manifest(Path(self.dir, "manifest.json"), ("phishing", "shorteners", "hosting", "ads", "trackers"))
+        ok = {"ads": ["||x.marca.test^", "anuncio.test"], "trackers": ["||rastreo.test^"]}
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, extra_dumps=ok)
+        self.assertEqual(rc, 0, out)
+        bad = {"ads": ["anuncio.test", "||marca.test^"], "trackers": ["||protegido.test^", "github.com"]}
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, extra_dumps=bad)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-hit ads rule=brand-official sha256=%s" % ccs.sha12("marca.test"), out)
+        self.assertIn("gate-hit trackers rule=never-block sha256=%s" % ccs.sha12("protegido.test"), out)
+        self.assertIn("gate-hit trackers rule=app-and-system sha256=%s" % ccs.sha12("github.com"), out)
+        for name in ("marca", "protegido", "github"):
+            self.assertNotIn(name, out)  # R-143: kind, set and truncated SHA-256, never the name
+        self.assertIn("gate failed problems=3", out)
+        # A published ads or trackers list without its dump fails closed.
+        Path(self.dir, "dump", "trackers.txt").unlink()
+        rc, out = run_gate_cli(self.dir, ["estafa.test"], pending=True, extra_dumps={"ads": ok["ads"]})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("gate-dump missing trackers", out)
 
 
 class Measure(unittest.TestCase):

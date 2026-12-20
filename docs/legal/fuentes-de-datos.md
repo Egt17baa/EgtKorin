@@ -159,8 +159,8 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`adguard-tracking-servers-firstparty`](#adguard-tracking-servers-firstparty) | AdGuard Filters (Tracking Protection, tracking servers first-party) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers_firstparty.txt` | adblock | GPL-3.0-only | libre, sin registro | **fuera de la V1** (2026-12-20, decisión del titular) |
 | [`adguard-mobile-tracking`](#adguard-mobile-tracking) | AdGuard Filters (Tracking Protection, mobile) | trackers | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` | adblock | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (§11, `adguard-filters`) |
 | [`notrack-trackers`](#notrack-trackers) | NoTrack Tracker Blocklist (QuidsUp) | trackers | `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt` | domains (comentario por línea) | GPL-3.0-only | libre, sin registro | **admitida con condiciones** (2026-12-11) |
-| [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **admitida con condiciones** (2026-12-11) |
-| [`perflyst-smarttv`](#perflyst-smarttv) | Perflyst PiHoleBlocklist (SmartTV) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt` | domains | MIT | libre, sin registro | **admitida con condiciones** (2026-12-11) |
+| [`jcoscia-evasive-ads`](#jcoscia-evasive-ads) | evasive-ads-blocklist (jcoscia, Adcash) | ads | `https://codeberg.org/jcoscia/evasive-ads-blocklist/raw/branch/main/adcash.txt` | domains | CC0-1.0 | libre, sin registro | **sin medición en la V1** (2026-12-20) |
+| [`perflyst-smarttv`](#perflyst-smarttv) | Perflyst PiHoleBlocklist (SmartTV) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt` | domains | MIT | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`unicode-confusables`](#unicode-confusables) | Unicode confusables.txt (UTS #39) | — | `https://www.unicode.org/Public/security/latest/confusables.txt` (versión fijada, ver ficha) | — | Unicode-3.0 (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-09); dato del motor, no del canal |
 | [`scamsniffer-domains`](#scamsniffer-domains) | ScamSniffer scam-database | — | — | — | GPL-3.0 | — | **fuera de la V1** (2026-12-20) |
 | [`netapi-compromised`](#netapi-compromised) | NetAPI (dominios comprometidos) | — | — | — | CC-BY-4.0 | — | **fuera definitivamente** (titular, 2026-12-20) |
@@ -687,6 +687,14 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 | `peterdavehello-shorteners` | shorteners | domains | null | null | CC-BY-SA-4.0 | `https://raw.githubusercontent.com/PeterDaveHello/url-shorteners/master/list` |
 | `shadowwhisperer-dynamic` | hosting | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic` |
 | `shadowwhisperer-free` | hosting | domains | null | null | Unlicense | `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Free` |
+| `easylist` | ads | adblock | null | null | GPL-3.0-or-later | `https://easylist.to/easylist/easylist.txt` |
+| `easyprivacy` | trackers | adblock | null | null | GPL-3.0-or-later | `https://easylist.to/easylist/easyprivacy.txt` |
+| `adguard-base-adservers` | ads | adblock | null | null | GPL-3.0-only | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/BaseFilter/sections/adservers.txt` |
+| `adguard-mobile-adservers` | ads | adblock | null | null | GPL-3.0-only | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/MobileFilter/sections/adservers.txt` |
+| `adguard-spanish-adservers` | ads | adblock | null | null | GPL-3.0-only | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpanishFilter/sections/adservers.txt` |
+| `adguard-tracking-servers` | trackers | adblock | null | null | GPL-3.0-only | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/tracking_servers.txt` |
+| `adguard-mobile-tracking` | trackers | adblock | null | null | GPL-3.0-only | `https://raw.githubusercontent.com/AdguardTeam/AdguardFilters/master/SpywareFilter/sections/mobile.txt` |
+| `notrack-trackers` | trackers | domains | null | null | GPL-3.0-only | `https://gitlab.com/quidsup/notrack-blocklists/-/raw/master/notrack-blocklist.txt` |
 
 *[2026-12-20: `durablenapkin-scam`, `infinitytec-scams`, `shadowwhisperer-scam` y `nocoin` quedan **fuera de la V1**
 y `echap-stalkerware-domains` **fuera de toda lista** (§10.5). La tarea FP-R del Plan 5c quitó sus filas de esta tabla
@@ -1449,7 +1457,9 @@ medidos no se publican.
 | `adguard-*` (cinco secciones de servidores) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c). Las tres secciones `*_firstparty` quedan fuera de la V1 (titular). |
 | `ublock-badware` | **fuera de la V1** | Admisión por revisión propia; categoría retirada. |
 | `echap-stalkerware-websites` | **no activable** | Unos 1 971 elementos en el YAML (medición aproximada, sin aislar `websites`), con nombres del primer tramo de popularidad; además, §10.3.1. |
-| `easylist`, `easyprivacy`, `jcoscia-evasive-ads`, `notrack-trackers`, `perflyst-smarttv` | se activan con C0.2.c | Grupo c. |
+| `easylist`, `easyprivacy`, `notrack-trackers` | se activan con C0.2.c | Grupo c. |
+| `jcoscia-evasive-ads` | **sin medición en la V1** | — |
+| `perflyst-smarttv` | **no entra en la V1** | — |
 | `peterdavehello-shorteners`, `shadowwhisperer-urlshortener` | se activan con C0.2.c | Acortadores, «Precaución» sin texto de estafa: el texto («es un acortador de enlaces») es cierto y neutro. |
 | `publicsuffix-list`, `zscaler-iocs` | no aplica | No es lista de bloqueo; no contiene dominios. |
 | `cert-polska` | **`confirmed`; se mantiene** | FP-0: 503 coincidencias entre los 100 000 primeros, 0 legítimas; entradas fechadas, caducan a unos seis meses. |
@@ -1673,7 +1683,8 @@ sus datos: las reglas quitan también entradas correctas para no arriesgar un fa
 no marcar webs por error sobre la cobertura), no entran en la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
 `infinitytec-scams`, `durablenapkin-scam` y `nocoin`: unos **41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312).
 Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
-dominios de malware**. El análisis de archivos y de apps no cambia.
+dominios de malware**. El análisis de archivos y de apps no cambia. Tampoco entran `jcoscia-evasive-ads` (sin medición en la V1) ni
+`perflyst-smarttv` (no entra en la V1).
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
 confirmada, o dos listas que comparten el mismo error, o una entrada vieja de una lista sin fechas (dominio caducado
@@ -2323,7 +2334,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Retirada:** la general.
 - **Atribución.** Manifiesto: `name: "evasive-ads-blocklist (jcoscia, Adcash)"`, `license: "CC0-1.0"`. `NOTICE`:
   `- evasive-ads-blocklist, adcash.txt, by jcoscia (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://codeberg.org/jcoscia/evasive-ads-blocklist`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11).
+- **Veredicto:** **admitida con condiciones** (2026-12-11). **2026-12-20: sin medición en la V1.**
 
 ### perflyst-smarttv
 
@@ -2340,7 +2351,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Retirada:** la general.
 - **Atribución.** Manifiesto: `name: "Perflyst PiHoleBlocklist (SmartTV)"`, `license: "MIT"`. `NOTICE`:
   `- Perflyst PiHoleBlocklist: SmartTV.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist`.
-- **Veredicto:** **admitida con condiciones** (2026-12-11).
+- **Veredicto:** **admitida con condiciones** (2026-12-11). **2026-12-20: no entra en la V1.**
 
 ### scamsniffer-domains
 

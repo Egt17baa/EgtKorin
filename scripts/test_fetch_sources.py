@@ -348,7 +348,8 @@ class LoadSources(Base):
 
     def test_real_data_file(self):
         sources = fs.load_sources(ROOT / "data" / "sources.json")
-        self.assertEqual(len(sources), 16)  # Plan 5c Task 15: two shortener and two hosting sources
+        # Plan 5c Task 15: +4 shortener and hosting sources; Task 17: +8 ads and trackers sources.
+        self.assertEqual(len(sources), 24)
         by_id = {s.id: s for s in sources}
         # Plan 5c FP-1: the PSL of the false-positive control, from publicsuffix.org only.
         self.assertEqual(by_id["publicsuffix-list"].url, fs.PSL_URL)

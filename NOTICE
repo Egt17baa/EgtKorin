@@ -192,13 +192,11 @@ Data sources approved for Plan 5c (each attribution applies from the first list 
   No cooperation, partnership or endorsement by AdGuard Software Ltd is implied.
 - NoTrack Tracker Blocklist, by QuidsUp (GPL-3.0; modified by EgtKorin: domains only, company labels removed) - https://gitlab.com/quidsup/notrack-blocklists
   The GPL-licensed lists above are published under the GNU GPL version 3 only (LICENSE), with their Corresponding Source attached to the release.
-- evasive-ads-blocklist, adcash.txt, by jcoscia (CC0-1.0, public domain dedication; attribution given as a courtesy) - https://codeberg.org/jcoscia/evasive-ads-blocklist
-- Perflyst PiHoleBlocklist: SmartTV.txt (MIT) - Copyright (c) 2018 Perflyst - https://github.com/Perflyst/PiHoleBlocklist
 - Zscaler ThreatLabz IOCs, SHA-256 hashes from the .txt files (MIT) - Copyright (c) 2022 Zscaler ThreatLabz - https://github.com/threatlabz/iocs
   No cooperation, partnership or endorsement by Zscaler is implied.
 
-MIT permission notice, applicable to the two MIT-licensed sources above
-(Copyright (c) 2018 Perflyst; Copyright (c) 2022 Zscaler ThreatLabz):
+MIT permission notice, applicable to the MIT-licensed source above
+(Copyright (c) 2022 Zscaler ThreatLabz):
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
