@@ -264,7 +264,7 @@ jobs:
           echo "PREVIOUS_DIR=$files" >> "$GITHUB_ENV"
       # --upstream-out (Plan 5c Task FP-2): the upstream date of each danger source, for the stale-source hold and for
       # source-counts.json; GITHUB_TOKEN goes only to api.github.com (the commits API), never printed. --holds-out
-      # (Plan 5c Task FP-3): every hold of the fetch (stale, no_date, exclude_unreadable), one <id>:<reason> per line,
+      # (Plan 5c Task FP-3): every hold of the fetch (stale, stale_unknown, exclude_unreadable), one <id>:<reason> per line,
       # passed to the build as --hold.
       - name: fetch sources
         env:

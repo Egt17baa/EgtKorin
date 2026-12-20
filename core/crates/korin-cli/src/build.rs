@@ -228,14 +228,14 @@ const CLI_HOLD_REASONS: [&str; 6] = [
     "gone",
     "unverified",
     "stale",
-    "no_date",
+    "stale_unknown",
     "exclude_unreadable",
 ];
 
 /// The class of a hold reason (amendment 67, decisions-7 §72.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldClass {
-    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `no_date`): a kind it
+    /// Permission or decay (`licence`, `gone`, `unverified`, `stale`, `stale_unknown`): a kind it
     /// takes under its floor is withheld.
     Permission,
     /// Suspicion about today's data (`alarm`, `growth`, `suffix_rules`, `exclude_unreadable`):
@@ -245,7 +245,7 @@ pub enum HoldClass {
 
 pub fn hold_class(reason: &str) -> HoldClass {
     match reason {
-        "licence" | "gone" | "unverified" | "stale" | "no_date" => HoldClass::Permission,
+        "licence" | "gone" | "unverified" | "stale" | "stale_unknown" => HoldClass::Permission,
         _ => HoldClass::Suspicion,
     }
 }

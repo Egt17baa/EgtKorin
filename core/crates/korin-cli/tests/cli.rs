@@ -4625,7 +4625,12 @@ fn held_source_is_not_built() {
     let names: Vec<&str> = phishing.sources.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Source p1", "Source p3"]);
     // A hold names a source of the file, once, with a known reason.
+    // Review of FP-3, m-1: a source with no possible date is held as `stale_unknown` (the plan's
+    // name, which Task 18 reads), a permission hold like the others.
+    let out = assert_ok(&f.run(&["--hold", "p2:stale_unknown"]));
+    assert_eq!(lines_with(&out, "held "), ["held p2 stale_unknown"]);
     for bad in [
+        "p2:no_date",
         "nadie:licence",
         "p2:alarm",
         "p2:",

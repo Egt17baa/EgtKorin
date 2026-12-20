@@ -828,7 +828,7 @@ class PublishTests(unittest.TestCase):
         # Plan 5c Task FP-3: the notes name every held source with its reason, every withheld kind, and a growth
         # alarm without previous counts; ids, kinds and reasons only (R-143).
         doc = json.loads((self.dir / "manifest.json").read_bytes())
-        reasons = ("licence", "gone", "unverified", "stale", "no_date", "exclude_unreadable", "alarm", "growth",
+        reasons = ("licence", "gone", "unverified", "stale", "stale_unknown", "exclude_unreadable", "alarm", "growth",
                    "suffix_rules")
         report = "".join("held s-%s %s\n" % (r.replace("_", "-"), r) for r in reasons)
         report += "kind_withheld trackers held=s-licence entries=0 floor=4\ngrowth-baseline none\n" + REPORT

@@ -1286,7 +1286,7 @@ de la cabecera `Last-Modified`. Si la consulta falla, vale la fecha que anotó l
 día (`FUTURE_MARGIN_DAYS`, por las zonas horarias) no se cree: cuenta como consulta fallida, y una fecha futura en
 el `source-counts.json` anterior se descarta. Solo una fuente cuyo host no tiene
 API y cuya respuesta no trae `Last-Modified` es `"no_date"`. Se **retiene** (`holds()`) una fuente sin cambios en
-origen durante más de 180 días (`STALE_SOURCE_DAYS`) o fechada en el futuro (`stale`), y una `"no_date"`; hasta que la Tarea FP-3 pase las
+origen durante más de 180 días (`STALE_SOURCE_DAYS`) o fechada en el futuro (`stale`), y una `"no_date"` (`stale_unknown`); hasta que la Tarea FP-3 pase las
 retenciones a `korin lists build --hold`, una fuente retenida hace salir la descarga con 1 (no se compila nada).
 `lists.yml` copia el fichero a `<out>/upstream.json` y `scripts/publish_lists.py` lo publica como
 `source-counts.json` (`{"version":1,"sources":{"<id>":{"upstream_changed_at":…}}}`), que la ejecución siguiente
@@ -1314,7 +1314,7 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   [--min-ratio <0..1, por defecto 0.5>] [--hashes-allow <file>] \
   [--source-min-ratio <0..1, por defecto 0.5>] [--source-min-entries <n, por defecto 1>] \
   [--max-excluded-ratio <0..1, por defecto 0.2>] [--max-skipped-ratio <0..1, por defecto 0.5>] \
-  [--hold <id>:<licence|gone|unverified|stale|no_date|exclude_unreadable>]... \
+  [--hold <id>:<licence|gone|unverified|stale|stale_unknown|exclude_unreadable>]... \
   [--fp-report <file fuera de --out>] [--previous-counts <source-counts.json>]
 ```
 
@@ -1541,8 +1541,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   buscar colisiones contra la lista de mañana antes de que se compile.
 - **Retenciones y suelo por tipo** (Plan 5c, Tarea FP-3; decisiones-7 §63.3, §64.6, §72.2). Una fuente
   **retenida** no se lee ni se compila, no corrobora nada y no figura en el manifiesto. Motivos:
-  - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `no_date` (los dos últimos los da
-    `fetch_sources.py`);
+  - de **permiso** (`--hold`): `licence`, `gone`, `unverified`, `stale`, `stale_unknown` (los dos últimos los da
+    `fetch_sources.py`; `stale_unknown` es una fuente sin fecha posible, `"no_date"`);
   - de **sospecha** sobre los datos de hoy: `exclude_unreadable` (`--hold`) y los que pone la propia
     compilación: `alarm` (`fp_alarm`), `suffix_rules` (más de 3 entradas de sufijo de una fuente de peligro
     quitadas por la regla 1 o la 5) y `growth` (`growth_alarm`).

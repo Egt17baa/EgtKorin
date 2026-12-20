@@ -12,7 +12,8 @@ With --upstream-out (plan 5c Task FP-2; decisions-7 §64.6, §65.4) it also writ
 else the Last-Modified header; when that lookup fails, the date --previous-counts (the previous release's
 source-counts.json) recorded; with neither, exit 1 (nothing is built). A date after today plus
 FUTURE_MARGIN_DAYS is never trusted (a failed lookup; dropped from --previous-counts). A source with no API and no Last-Modified
-is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days, or "no_date", is held (holds()).
+is "no_date". A source unchanged for more than STALE_SOURCE_DAYS days ("stale"), or "no_date" ("stale_unknown"), is
+held (holds()).
 
 A hashes-csv source with exclude_apps (plan 5c Task FP-3; decisions-7 §65.1 point 2) also gets <out>/<id>.apps: the
 app names read from its names_from file (Echap's watchware.yaml) by a fixed line reader (read_watchware_names), one
@@ -429,8 +430,8 @@ def upstream_changed_at(entry, fetch, previous, today):
 
 
 def holds(sources, fetched, today):
-    """id -> "stale" | "no_date" for every danger source held today: unchanged upstream for more than
-    STALE_SOURCE_DAYS days or dated in the future ("stale"), or without any possible date (decisions-7 §64.6; §65.4). `fetched`: id -> date or
+    """id -> "stale" | "stale_unknown" for every danger source held today: unchanged upstream for more than
+    STALE_SOURCE_DAYS days or dated in the future ("stale"), or without any possible date ("stale_unknown", the plan's name; decisions-7 §64.6; §65.4). `fetched`: id -> date or
     "no_date" (upstream_changed_at, never None: a source without a date fails the build first). Consumed by Task
     FP-3's `korin lists build --hold`."""
     out = {}
@@ -440,7 +441,7 @@ def holds(sources, fetched, today):
         sid = entry["id"]
         day = fetched.get(sid)
         if day == "no_date":
-            out[sid] = "no_date"
+            out[sid] = "stale_unknown"
         elif day is None or _future(day, today) or (today - day).days > STALE_SOURCE_DAYS:
             out[sid] = "stale"
     return out

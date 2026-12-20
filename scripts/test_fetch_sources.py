@@ -686,17 +686,18 @@ class UpstreamDates(unittest.TestCase):
         plain = danger()
         fetch = self.answering({plain["url"]: ({"Content-Type": "text/plain"}, b"")})
         self.assertEqual(fs.upstream_changed_at(plain, fetch, {}, self.TODAY), "no_date")
-        self.assertEqual(fs.holds([plain], {"p": "no_date"}, self.TODAY), {"p": "no_date"})
+        # Review of FP-3, m-1: the hold's reason is the plan's `stale_unknown` (the date stays "no_date").
+        self.assertEqual(fs.holds([plain], {"p": "no_date"}, self.TODAY), {"p": "stale_unknown"})
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "sources.json"
             src.write_text(json.dumps({"version": 1, "sources": [plain]}))
             out = Path(d) / "upstream.json"
             with self.assertRaises(fs.FetchError) as cm:
                 fs.write_upstream(src, out, None, fetch, self.TODAY)
-            self.assertIn("held: p no_date", str(cm.exception))
-            # Plan 5c Task FP-3: with --holds-out the hold goes to the build (--hold p:no_date).
+            self.assertIn("held: p stale_unknown", str(cm.exception))
+            # Plan 5c Task FP-3: with --holds-out the hold goes to the build (--hold p:stale_unknown).
             self.assertEqual(fs.write_upstream(src, out, None, fetch, self.TODAY, held_ok=True),
-                             ({"p": "no_date"}, {"p": "no_date"}))
+                             ({"p": "no_date"}, {"p": "stale_unknown"}))
             self.assertEqual(json.loads(out.read_text()), {"version": 1, "upstream_changed_at": {"p": "no_date"},
                                                              "url": {"p": plain["url"]}})
 
