@@ -226,6 +226,8 @@ lista fija de nombres.
 - `fp_report_where` es la frase de la ronda 3, §5.1, sin cambios. Va después de `check_rectify`. «Puedes permitir
   este dominio» sigue siendo cierto aunque la pantalla del comprobador no tenga botón «Permitir»: se hace en el
   filtro, en «Excepciones».
+  **Sustituida** por el texto del abogado de 2026-12-20 para los avisos de phishing y malware, que es el que se
+  muestra y el que lleva este Anexo: `docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md`.
 - `check_allowed_by_user` dice que el usuario permitió el dominio en el filtro sin bajar el nivel del resultado.
 
 ## 6. «Copiar enlace limpio» junto a «Precaución»
@@ -424,7 +426,7 @@ igual en las dos partes. Las celdas no llevan espacios al principio ni al final.
 | `check_list_sources_date_only` | Listas del %1$s | Lists of %1$s |
 | `check_allowed_by_user` | Tú permitiste este dominio en el filtro, así que el filtro no lo bloquea. El resultado de esta comprobación no cambia. | You allowed this domain in the filter, so the filter does not block it. The result of this check does not change. |
 | `check_rectify` | Este resultado repite el dato de una lista de terceros; EgtKorin no ha valorado la web. Si la fuente retira el dominio, EgtKorin deja de incluirlo en la siguiente publicación de sus listas. | This result repeats the data of a third-party list; EgtKorin has not assessed the website. If the source removes the domain, EgtKorin stops including it in the next publication of its lists. |
-| `fp_report_where` | ¿Crees que es un error? Puedes permitir este dominio. Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá de qué fuente viene y dónde pedir la corrección. | Think this is a mistake? You can allow this domain. If you open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you which source it comes from and where to ask for a correction. |
+| `fp_report_where` | ¿Crees que es un error? Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá lo que consta en las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección. | Think this is a mistake? If you open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you what the published lists show and, when possible, which sources it comes from and where to ask for a correction. |
 | `check_copy_clean_link` | Copiar enlace limpio | Copy clean link |
 | `check_clean_explainer` | Copia el enlace sin sus parámetros de rastreo (%1$s). Quitarlos no hace el enlace más fiable ni cambia el resultado. | Copies the link without its tracking parameters (%1$s). Removing them does not make the link more trustworthy or change the result. |
 | `check_copied` | Enlace copiado | Link copied |

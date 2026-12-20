@@ -89,7 +89,7 @@ class FilterNotificationsTest {
             listOf(
                 "Blocked because it is in one of EgtKorin's lists: evil.example (app: Browser)",
                 "List sources: CERT Polska and Example Feed · lists of ${Formats.date(GENERATED_AT)}",
-                context.getString(R.string.danger_not_allowable),
+                NOT_ALLOWABLE_THEN_REPORT_WHERE,
             ),
             lines,
         )
@@ -133,7 +133,7 @@ class FilterNotificationsTest {
         assertEquals(
             listOf(
                 "Blocked because it is in one of EgtKorin's lists: old.example",
-                context.getString(R.string.danger_not_allowable),
+                NOT_ALLOWABLE_THEN_REPORT_WHERE,
             ),
             old.lines(),
         )
@@ -423,6 +423,27 @@ class FilterNotificationsTest {
         assertTrue(old, old.contains(context.getString(R.string.fp_report_where)))
     }
 
+    /**
+     * Counsel's text of 2026-12-20 (docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md): a phishing or
+     * malware alert, which cannot allow its domain, never says it can, in either language.
+     */
+    @Test
+    fun `no danger alert says the domain can be allowed`() {
+        for (qualifiers in listOf("en", "es")) {
+            RuntimeEnvironment.setQualifiers(qualifiers)
+            val localized = FilterNotifications(context, DangerLedger(), activeDangerIds = null)
+            for (category in listOf(FilterCategory.PHISHING, FilterCategory.MALWARE)) {
+                manager.cancelAll()
+                localized.danger("evil.example", category, "Browser")
+                val text = dangerChildren().single().text()
+                assertFalse(text, text.contains("Puedes permitir") || text.contains("You can allow"))
+            }
+            localized.notAllowable(0x1234, "old.example")
+            val old = shadowOf(manager).getNotification(0x1234).text()
+            assertFalse(old, old.contains("Puedes permitir") || old.contains("You can allow"))
+        }
+    }
+
     /** The address is plain text: no link in the notice, and tapping it opens the app, never the blocked name. */
     @Test
     fun `report address is not a link to the blocked name`() {
@@ -444,5 +465,12 @@ class FilterNotificationsTest {
         const val PHISHING_FILE = "phishing-fedcba9876543210.kfl"
         const val GENERATED_AT = 1_797_984_000L
         const val HEX = 64
+
+        /** The alert's last line: why it cannot be allowed from here, then counsel's text of 2026-12-20 (English). */
+        const val NOT_ALLOWABLE_THEN_REPORT_WHERE =
+            "It can't be allowed from here: it is on a phishing or malware list. Think this is a mistake? If you " +
+                "open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you what the " +
+                "published lists show and, when possible, which sources it comes from and where to ask for a " +
+                "correction."
     }
 }

@@ -57,7 +57,7 @@
     <string name="danger_not_allowable">No se puede permitir desde aquí: está en una lista de phishing o malware.</string>
     <string name="danger_summary">Webs bloqueadas porque figuran en una lista de EgtKorin: %1$s</string>
     <!-- Plan 5c Task FP-5a: counsel's round 3, §5.1, literal. Text only: the app sends nothing. -->
-    <string name="fp_report_where">¿Crees que es un error? Puedes permitir este dominio. Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá de qué fuente viene y dónde pedir la corrección.</string>
+    <string name="fp_report_where">¿Crees que es un error? Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá lo que consta en las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección.</string>
 
     <!-- Controles de la protección, registro, excepciones y ajustes (Plan 4, tarea 10). -->
     <string name="shield_off">Protección desactivada</string>

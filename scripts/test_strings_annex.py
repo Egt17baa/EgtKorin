@@ -16,6 +16,8 @@ OPINION = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-del-compro
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
 SPANISH = RES / "values-es" / "strings.xml"
 ENGLISH = RES / "values" / "strings.xml"
+# Counsel's text of 2026-12-20 for `fp_report_where` (alerts of phishing and malware, which cannot be allowed there).
+REPORT_WHERE = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-fp-report-where-no-permitibles.md"
 
 ANNEX_HEADING = "## Anexo A"
 # One row of an Annex table: | `key` | Spanish | English |
@@ -172,6 +174,31 @@ class Annex(unittest.TestCase):
 
     def test_every_key_of_a_covered_family_has_its_row(self):
         self.assertEqual(unread(self.rows, self.spanish, self.english), [])
+
+
+def quoted(text, head):
+    """The first quote after `head` (a line «**ES:**» or «**EN:**»), its lines joined by one space."""
+    part, quote = text[text.index(head) + len(head):], []
+    for line in part.splitlines():
+        if line.startswith(">"):
+            quote.append(line[2:] if line.startswith("> ") else "")
+        elif quote and line.strip():
+            break
+    return " ".join(" ".join(quote).split())
+
+
+class ReportWhere(unittest.TestCase):
+    """`fp_report_where` is counsel's text of 2026-12-20, word for word, and its Annex row says the same."""
+
+    def test_report_where_is_counsels_text(self):
+        text = REPORT_WHERE.read_text(encoding="utf-8")
+        spanish = strings(SPANISH.read_text(encoding="utf-8"))
+        english = strings(ENGLISH.read_text(encoding="utf-8"))
+        self.assertEqual(spanish["fp_report_where"], quoted(text, "**ES:**"))
+        self.assertEqual(english["fp_report_where"], quoted(text, "**EN:**"))
+        for value in (spanish["fp_report_where"], english["fp_report_where"]):
+            self.assertNotIn("permitir", value.lower())
+            self.assertNotIn("allow", value.lower())
 
 
 if __name__ == "__main__":
