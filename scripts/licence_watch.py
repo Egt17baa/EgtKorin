@@ -23,7 +23,7 @@ Subcommands:
   file fetch_sources.py wrote; never printed nor uploaded) and writes the new state to --check-out. On a publishing
   run (--publish true) a fingerprint still waiting for counsel's approval, or counsel's issue title still pending,
   fails the run.
-- watch (licence-watch.yml, weekly): the same check and state; exit 2 when a source needs review (changed, gone or
+- watch (licence-watch.yml, twice a week): the same check and state; exit 2 when a source needs review (changed, gone or
   held); a network failure within the days is a warning (exit 0).
 - issue: the title and body of the watch's issue. It names no source (director §119 (a)): the details are only in a
   local run with --details.
@@ -64,13 +64,14 @@ REASON_CHANGED = "licence"
 REASON_GONE = "gone"
 REASON_UNVERIFIED = "unverified"
 GONE_STATUSES = (404, 410)
-# The title of the watch's issue: counsel has not written it yet (Plan 5c Task 18). Until then the issue step fails
-# (the red run is the signal) rather than publish a text counsel has not read, and no publishing run goes on (m-1).
-ISSUE_TITLE = None
+# The title of the watch's issue: counsel's text (lote 5c final, point 2.1). Were it None again, the issue step would
+# fail (the red run is the signal) rather than publish a text counsel has not read, and no publishing run goes on (m-1).
+ISSUE_TITLE = "Data sources check needs review"
 ISSUE_TITLE_PENDING = "the issue title is counsel's text and is still pending; no issue written"
-# The body of the watch's issue: no id, no count, no reason (director §119 (a)).
-ISSUE_BODY = ("The weekly check of the data sources needs a review by the maintainers. The details are not "
-              "published: they are only shown by a local run (see README.md).\n")
+# The body of the watch's issue: no id, no count, no reason (director §119 (a)); counsel's text (lote 5c final, 2.2).
+ISSUE_BODY = ("The scheduled check of the data sources needs a review by the maintainers. This issue names no source "
+              "and gives no reason, and it is not an assessment of any source, of its maintainers or of its data. The "
+              "details are not published: they are only shown by a local run (see README.md).\n")
 PENDING_BY = "pending: counsel"
 
 

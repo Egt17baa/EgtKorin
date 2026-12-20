@@ -29,6 +29,8 @@ WORDS_OF_A_REASON = ("licence", "license", "gone", "unverified", "changed", "404
 CACHE_RESTORE = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
 CACHE_SAVE = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0"
 STATE_KEY = "licence-state-"
+# Counsel's approval of the initial fingerprints (lote 5c final, point 1).
+APPROVED_BY = "counsel, lote 5c final (2026-12-20), punto 1"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -156,7 +158,7 @@ class Fixed(unittest.TestCase):
         rows = prints["crux-top-1m"]
         self.assertEqual([(r["url"], r["extract"], r["approved"], r["by"]) for r in rows],
                          [("https://developer.chrome.com/docs/crux/methodology",
-                           {"start": "CrUX datasets by Google are licensed under", "end": "</p>"}, None, lw.PENDING_BY)])
+                           {"start": "CrUX datasets by Google are licensed under", "end": "</p>"}, "2026-12-20", APPROVED_BY)])
         page = (b'<h2 id="license">License</h2>\n\n<p>CrUX datasets by Google are licensed under a <a href="https://'
                 b'creativecommons.org/licenses/by/4.0/">Creative Commons Attribution 4.0 International License</a>.</p>'
                 b'\n<p>Except as otherwise noted</p>')
@@ -164,7 +166,9 @@ class Fixed(unittest.TestCase):
 
         def unreachable(url):
             raise lw.Unreachable()
-        sub = {"crux-top-1m": rows}
+        # The approval of 2026-12-20 is newer than these last good checks and would count as one (module docstring);
+        # dated before them, the days of grace are those of the last good check alone.
+        sub = {"crux-top-1m": [dict(r, approved="2026-11-01") for r in rows]}
         day = datetime.timedelta(days=1)
         for state, held in (({"crux-top-1m": TODAY - 14 * day}, {}),
                             ({"crux-top-1m": TODAY - 15 * day}, {"crux-top-1m": lw.REASON_UNVERIFIED}),
@@ -221,19 +225,25 @@ class Fixed(unittest.TestCase):
     def test_issue_names_no_source(self):
         # Director §119 (a): the weekly issue names no source (no id, no count, no reason); the details are only in a
         # local run with --details.
-        with self.assertRaises(lw.WatchError):  # counsel's title is pending: no issue text at all
-            lw.issue_text()
-        with mock.patch.object(lw, "ISSUE_TITLE", "TITLE"):
-            title, body = lw.issue_text()
-            self.assertEqual(title, "TITLE")
-            self.assertEqual(body, lw.ISSUE_BODY)
-            self.assertIn("local run", body)
-            self.assertIsNone(re.search(r"\d", body))
-            ids = lw.source_ids((ROOT / "data" / "sources.json").read_bytes())
-            for sid in ids:
-                self.assertNotIn(sid, body)
-            for word in WORDS_OF_A_REASON:
-                self.assertNotIn(word, body.lower())
+        with mock.patch.object(lw, "ISSUE_TITLE", None):  # a pending title: no issue text at all
+            with self.assertRaises(lw.WatchError):
+                lw.issue_text()
+        # Counsel's texts (lote 5c final, points 2.1 and 2.2): no colon nor quotes in the title (exact in:title search).
+        self.assertEqual(lw.ISSUE_TITLE, "Data sources check needs review")
+        self.assertEqual(lw.ISSUE_BODY, "The scheduled check of the data sources needs a review by the maintainers. "
+                         "This issue names no source and gives no reason, and it is not an assessment of any source, "
+                         "of its maintainers or of its data. The details are not published: they are only shown by a "
+                         "local run (see README.md).\n")
+        title, body = lw.issue_text()
+        self.assertEqual(title, lw.ISSUE_TITLE)
+        self.assertEqual(body, lw.ISSUE_BODY)
+        self.assertIn("local run", body)
+        self.assertIsNone(re.search(r"\d", body))
+        ids = lw.source_ids((ROOT / "data" / "sources.json").read_bytes())
+        for sid in ids:
+            self.assertNotIn(sid, body)
+        for word in WORDS_OF_A_REASON:
+            self.assertNotIn(word, body.lower())
 
     def test_weekly_workflow_prints_no_reason(self):
         text = (ROOT / ".github" / "workflows" / "licence-watch.yml").read_text(encoding="utf-8")
@@ -501,13 +511,12 @@ class Watch(Base):
         # m-1: while counsel's issue title is pending, no publishing run goes on (its holds would reach the lists with
         # no issue at all); a run that does not publish is not stopped.
         self.write_inputs()
-        self.assertIsNone(lw.ISSUE_TITLE)
-        self.assertEqual(self.gate(publish="false")[0], 0)
-        code, out, err, holds = self.gate(publish="true")
-        self.assertEqual(code, 1)
-        self.assertIn("issue title", err)
-        with mock.patch.object(lw, "ISSUE_TITLE", "TITLE"):
-            self.assertEqual(self.gate(publish="true")[0], 0)
+        with mock.patch.object(lw, "ISSUE_TITLE", None):
+            self.assertEqual(self.gate(publish="false")[0], 0)
+            code, out, err, holds = self.gate(publish="true")
+            self.assertEqual(code, 1)
+            self.assertIn("issue title", err)
+        self.assertEqual(self.gate(publish="true")[0], 0)
 
     def test_ci_output_names_no_source_nor_reason(self):
         self.server.routes["/a/LICENSE"] = (404, b"")

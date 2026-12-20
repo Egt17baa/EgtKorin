@@ -24,7 +24,7 @@ Fuentes de las listas que piden atribución en este README (las demás, con su l
 
 - Echap stalkerware-indicators (CC BY 4.0), modificada; ver `NOTICE`.
 
-Los documentos de licencia de las fuentes se comprueban cada semana (flujo `licence-watch` de GitHub Actions;
+Los documentos de licencia de las fuentes se comprueban dos veces por semana (flujo `licence-watch` de GitHub Actions;
 detalles en el §4.3 de [fuentes-de-datos.md](docs/legal/fuentes-de-datos.md)). Cuando algo necesita revisión, esa
 ejecución sale en rojo y abre o actualiza una incidencia del repositorio que no nombra ninguna fuente. Los detalles no
 se publican: quien mantiene el proyecto los ve con una ejecución local,

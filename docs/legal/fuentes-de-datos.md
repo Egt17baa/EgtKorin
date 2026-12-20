@@ -575,6 +575,14 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
      ilegible, con JSON que no valida o con una fecha posterior a hoy hace que cada fuente cuente como nunca
      comprobada, sin días de gracia: si ese día la comprobación falla tras tres intentos, la fuente se retiene ese día.
      Cada ejecución dice, solo como total, cuántas fuentes estaban nunca comprobadas al empezar.
+     Condiciones de la caché (dictamen del lote 5c final, 2026-12-20, punto 2.3): (1) antes de habilitar `lists.yml`,
+     el ajuste de GitHub para los flujos de propuestas de cambio desde forks de colaboradores externos exige la
+     aprobación para todos («Require approval for all outside collaborators», la opción más estricta) y se comprueba
+     por la API: es el elemento `FP6-FORK-APPROVAL` de la puerta de la V1 ([`docs/release-gate.toml`](../release-gate.toml));
+     (2) quien mantiene el proyecto no aprueba la ejecución de una propuesta de cambio ajena que toque
+     `.github/workflows/` o `scripts/` sin haber leído esos cambios; (3) la caché no guarda nada más que esa fecha por
+     fuente: ni motivos, ni ids de retención, ni informes, y ningún flujo de `pull_request` restaura ni guarda la clave
+     (lo fija una prueba).
    - **Suelo por tipo (§63.3.1).** Ninguna retención publica un tipo vacío o mermado: por debajo de su suelo, o con
      todas sus fuentes retenidas, el tipo no se publica y la app dice que falta esa lista, nunca «Sin coincidencias».
    - **Qué es público.** Las notas de la versión, el registro y el resumen de Actions de la compilación nombran cada
