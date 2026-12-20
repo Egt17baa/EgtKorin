@@ -1362,6 +1362,11 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
      `https://github.com/zakird/crux-top-lists/tree/main/data/global`, en Actions y sin clave. El informe de la
      compilación anota el SHA-256 del fichero y el mes del dato.
   2. **Nunca en el repositorio, en un artefacto ni en una publicación.** Como mucho, en la caché de Actions.
+     *[Precisión del 2026-12-20: se admiten solo, como vectores de prueba del código fuente, resultados sueltos sobre
+     nombres elegidos por el proyecto (si estaban en CrUX de un mes, o qué regla los quitó con él), sin puesto ni tramo y
+     sin pasar de 150 nombres en total; hoy, `scripts/testdata/popularidad-canarios.txt` y la columna `crux_2026_11` de
+     `scripts/testdata/fp0_regression.tsv`. Es una parte no sustancial (art. 8.1 Directiva 96/9/CE; art. 134.1 TRLPI) y
+     lleva la atribución de `NOTICE`. Nunca el fichero de CrUX, ni una parte con puestos o tramos.]*
   3. **Normalización (requisito de la regla 5).** De cada origen se toma el *host*: sin esquema ni puerto, en
      minúsculas, en punycode y sin punto final. Al conjunto se añaden el *host* y su dominio registrable, según la
      PSL completa (secciones ICANN y privada) más la lista `hosting`. Así, el origen `https://www.example.org`
@@ -1378,7 +1383,7 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
      en la compilación, Plan 5c, tarea FP-2) y en la cabecera del informe: «Chrome UX Report (CrUX) by Google,
      licensed under CC BY 4.0 (https://developer.chrome.com/docs/crux/), top 1M origins via
      https://github.com/zakird/crux-top-lists; used only to exclude popular sites from EgtKorin's danger lists;
-     not redistributed».
+     the dataset itself is not redistributed».
   7. **Revisión semestral** de la línea de licencia de la página de metodología de Google, con el vigilante de
      licencias. Si durante 14 días no puede comprobarse, la regla 5 no se desactiva: la compilación falla cerrada.
   8. **Sin vía de escape:** ni lista de «mantener pese a la popularidad» ni opción para saltarse la regla 5.
@@ -1880,7 +1885,8 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   «Popularidad»).
 - **Nunca en el repositorio, en un artefacto ni en una publicación (condición 2):** el fichero vive solo en la
   carpeta temporal de la ejecución, fuera de las carpetas que se suben; tampoco va a la caché de Actions. Lo que la
-  ejecución imprime son totales (filas, mes, SHA-256), nunca una fila.
+  ejecución imprime son totales (filas, mes, SHA-256), nunca una fila. Salvo los vectores de prueba de la precisión
+  de la condición 2 (§10.2).
 - **Canarios (condición 5):** `scripts/testdata/popularidad-canarios.txt`, elegidos entre los nombres que la
   medición FP-0b encontró en CrUX de 2026-11 (de «nunca bloquear» y de la muestra de marcas; nunca servidores de
   API), con su porqué en la cabecera.
