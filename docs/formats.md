@@ -1431,7 +1431,14 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     encima de `<etiqueta>.<cc>`; si la PSL no lista `<etiqueta>.<cc>`, `R(E)` es ese mismo nombre, que es un
     dominio de alguien como cualquier otro, y la entrada se queda: `x.edu.zz` con una PSL sin `edu.zz`); (5) un
     nombre de la cadena es popular (abajo); (6) la fuente es `community` y ninguna otra fuente de peligro
-    independiente y no retenida lista la entrada (abajo); (7) `E` es o está bajo un nombre de `--false-positives`.
+    independiente y no retenida lista la entrada (abajo); (7) `E` es o está bajo un nombre de `--false-positives`, o `E` es una entrada de sufijo padre de uno
+    (decisiones-7 §116, como la regla 3; en el `--fp-report`, regla 7 y, en `matched`, el nombre retirado que cubre).
+    **Coste de esa quita:** mientras la línea siga en pie, el padre y todo lo que cuelga de él dejan de bloquearse.
+    Es una pérdida de cobertura («Sin coincidencias» con su límite al lado), nunca una afirmación de que el sitio
+    es seguro; ese padre está dentro del mismo dominio registrable que el nombre retirado (una línea sobre un
+    sufijo público, una plataforma o un nombre protegido ya se rechaza, y una entrada sobre uno ya se quita). Solo
+    las entradas de **sufijo** que cubren el nombre: una entrada exacta sobre el padre o sobre un hermano se queda.
+    Levantar la línea, si la reclamación no tenía fundamento, lo decide el proyecto, nunca la compilación.
   - **Popularidad (regla 5; Tarea FP-2; director §64.6, §65.2, §66.2, §69.2, §69.5).** Solo en los tipos de
     peligro, **nunca** en `ads`, `trackers` ni `shorteners` (les quitaría un 36 %). Entrada: o los siete
     `--popularity*` o `--popularity-pending`; ninguno, los dos o uno de los siete solo es error 1 (la regla 5 no
@@ -1570,12 +1577,15 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
 - **Recuentos de la regla 7** (Plan 5c, Tarea FP-5c; enmienda 73, decisiones-7 §95.4 y §96.1.2–3). Una línea
   de `data/falsos-positivos.txt` vale contra **toda** fuente, presente o futura, y **no caduca**. Si una fuente de
   peligro de la compilación (no retenida) que **no** está en el cuarto campo de la línea lista su nombre —una
-  entrada que es el nombre, que está bajo él, o una entrada de sufijo por encima de él—, la línea se mantiene y la
-  compilación lo cuenta. Tres líneas, después de las de las retenciones y antes de las de popularidad, solo
+  entrada que es el nombre o que está bajo él—, la línea se mantiene y la compilación lo cuenta. Una entrada de
+  sufijo por encima del nombre (que la regla 7 quita, decisiones-7 §116) se cuenta **venga de la fuente que
+  venga**, esté o no en el cuarto campo. Una fuente retenida no cuenta ese día, así que una retención corta la
+  racha de `retirada_relisted_since`. Tres líneas, después de las de las retenciones y antes de las de popularidad, solo
   totales y una fecha, **nunca** un nombre (R-143; los nombres solo en la sección
   `name\tretirada_relisted_by` del `--fp-report` local):
   - `retirada_lines <n>`: líneas de `data/falsos-positivos.txt`;
-  - `retirada_relisted <n>`: nombres de esas líneas que alguna fuente nueva para ellos lista hoy;
+  - `retirada_relisted <n>`: nombres de esas líneas que alguna fuente nueva para ellos lista hoy, o que una
+    entrada de sufijo de cualquier fuente cubre;
   - `retirada_relisted_since <AAAA-MM-DD>|none`: con `retirada_relisted` > 0, el primer día de la racha actual de
     compilaciones con total > 0, sin cortes: el `retirada_relisted_since` de `--previous-counts` si su
     `retirada_relisted` era > 0 y la fecha es real y no posterior a hoy; si no (racha nueva, recuentos anteriores

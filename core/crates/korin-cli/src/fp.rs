@@ -151,6 +151,9 @@ pub struct FpContext {
     popular: Popular,
     /// Proper parents of official brand domains (group (c)).
     brand_parents: HashSet<String>,
+    /// Proper parent of a rule-7 name → the first such name (decisions-7 §116: a suffix entry on
+    /// it covers a withdrawn name and is removed under rule 7).
+    rule7_parents: HashMap<String, String>,
 }
 
 fn parents_of<'a>(names: impl Iterator<Item = &'a String>) -> HashSet<String> {
@@ -170,11 +173,25 @@ impl FpContext {
         let protected_parents =
             parents_of(data.never_block.iter().chain(data.brand_official.iter()));
         let brand_parents = parents_of(data.brand_official.iter());
+        let mut rule7_parents: HashMap<String, String> = HashMap::new();
+        for line in data.false_positives.keys() {
+            for p in proper_parents(line) {
+                rule7_parents
+                    .entry(p.to_owned())
+                    .and_modify(|first| {
+                        if line < first {
+                            first.clone_from(line);
+                        }
+                    })
+                    .or_insert_with(|| line.clone());
+            }
+        }
         FpContext {
             psl,
             data,
             protected_parents,
             brand_parents,
+            rule7_parents,
             popular: Popular::default(),
         }
     }
@@ -349,6 +366,13 @@ pub fn danger_removal(
         .find(|n| ctx.data.false_positives.contains_key(*n))
     {
         return removal(FpRule::FalsePositive, fp, chain_rank);
+    }
+    // Decisions-7 §116: a suffix entry above a withdrawn name would block it again; it goes too
+    // (the parent stops being blocked while the line stands). An exact entry on the parent stays.
+    if *kind == MatchKind::Suffix
+        && let Some(line) = ctx.rule7_parents.get(name)
+    {
+        return removal(FpRule::FalsePositive, line, chain_rank);
     }
     None
 }
@@ -638,9 +662,10 @@ pub fn check_rule7_names(data: &FpData) -> Result<(), String> {
     Ok(())
 }
 
-/// The names of rule 7 that a source outside the line's fourth field lists today (amendment 73,
-/// §95.4: the line holds, and the build counts it). A source lists a line's name when one of its
-/// entries is that name, is under it, or is a suffix entry above it. `sources` are the danger
+/// The names of rule 7 that a source lists today (amendment 73, §95.4: the line holds, and the
+/// build counts it). A source outside the line's fourth field lists a line's name when one of its
+/// entries is that name or is under it; any source, fourth field or not, lists it with a suffix
+/// entry above it (decisions-7 §116: rule 7 removes that entry too). `sources` are the danger
 /// sources the control ran on today (`(id, entries)`). Name → the ids that re-list it: the names
 /// go only to the local report (R-143); the build's output carries the total.
 pub fn rule7_relisted(
@@ -663,8 +688,10 @@ pub fn rule7_relisted(
                 }
             }
         }
+        // Decisions-7 §116: a suffix entry above a line's name is counted whatever its source,
+        // fourth field or not (rule 7 removes it; the weekly look decides on the line).
         for line in lines.keys() {
-            if new_for(line) && proper_parents(line).any(|p| suffixes.contains(p)) {
+            if proper_parents(line).any(|p| suffixes.contains(p)) {
                 out.entry(line.clone())
                     .or_default()
                     .insert((*id).to_owned());
@@ -1672,6 +1699,44 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn suffix_entry_above_a_rule7_name_is_removed_under_rule7() {
+        // §116: a suffix entry that covers a withdrawn name is removed, as rule 3 removes one above
+        // a protected name; an exact entry on the parent or a sibling, or a suffix on a sibling,
+        // stays.
+        let c = ctx(|d| d.false_positives = rule7(&[("login.empresa.test", &["cert-polska"])]));
+        let r = danger_removal(&c, &suffix("empresa.test"), None).unwrap();
+        assert_eq!(
+            (r.rule, r.matched.as_str()),
+            (FpRule::FalsePositive, "login.empresa.test")
+        );
+        for kept in [
+            exact("empresa.test"),
+            exact("otra.empresa.test"),
+            suffix("otra.empresa.test"),
+        ] {
+            assert_eq!(danger_rule(&c, &kept, None), None, "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn suffix_above_a_rule7_name_is_counted_from_any_source() {
+        // §116: a suffix entry above the name is counted whether or not its source is in the
+        // line's fourth field; an exact entry on the parent or a sibling is not.
+        let lines = rule7(&[("login.empresa.test", &["cert-polska"])]);
+        let above = [suffix("empresa.test")];
+        for id in ["cert-polska", "nueva"] {
+            let got = rule7_relisted(&lines, &[(id, &above[..])]);
+            assert_eq!(
+                got.keys().collect::<Vec<_>>(),
+                ["login.empresa.test"],
+                "{id}"
+            );
+        }
+        let exacts = [exact("empresa.test"), exact("otra.empresa.test")];
+        assert!(rule7_relisted(&lines, &[("nueva", &exacts[..])]).is_empty());
     }
 
     #[test]

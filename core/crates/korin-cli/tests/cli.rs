@@ -5571,3 +5571,97 @@ fn fp5c_relisted_since_is_carried_while_total_is_positive() {
     let out = assert_ok(&f.run(&["--previous-counts", path]));
     assert_eq!(since(&out), "retirada_relisted_since none");
 }
+
+// ---------------------------------------------------------------------------
+// Decisions-7 §116 (review FP-5c, I-1): a suffix entry that covers a withdrawn name is removed
+// under rule 7, from any source, and counted; exact entries on the parent or a sibling stay.
+// ---------------------------------------------------------------------------
+
+const WITHDRAWN_LOGIN: &str = "login.empresa.test\t2026-12-01\tretirada:2026-12-01-1\tcert";
+
+fn withdrawn_suffix_build(name: &str, sources: &[(&str, &str, &str)]) -> (BuildFixture, String) {
+    let mut f = BuildFixture::new(name);
+    for (id, format, text) in sources {
+        f.source(id, "phishing", format, text);
+    }
+    rule7_file(&f, &[WITHDRAWN_LOGIN]);
+    let out = assert_ok(&f.run(&[]));
+    (f, out)
+}
+
+fn assert_suffix_above_removed_and_counted(f: &BuildFixture, out: &str) {
+    let set = f.domain_set("phishing");
+    assert!(!set.matches("login.empresa.test"), "{out}");
+    assert!(!set.matches("empresa.test"), "{out}");
+    assert!(set.matches("estafa.test"), "{out}");
+    assert!(
+        retirada_lines(out).contains(&"retirada_relisted 1"),
+        "{out}"
+    );
+}
+
+#[test]
+fn fp5c_suffix_above_withdrawn_name_from_fourth_field_source_is_removed_and_counted() {
+    let (f, out) = withdrawn_suffix_build(
+        "fp5c-116-fourth",
+        &[("cert", "adblock", "||empresa.test^\n||estafa.test^\n")],
+    );
+    assert_suffix_above_removed_and_counted(&f, &out);
+}
+
+#[test]
+fn fp5c_suffix_above_withdrawn_name_from_new_source_is_removed_and_counted() {
+    let (f, out) = withdrawn_suffix_build(
+        "fp5c-116-new",
+        &[
+            ("cert", "domains", "estafa.test\n"),
+            ("nueva", "adblock", "||empresa.test^\n"),
+        ],
+    );
+    assert_suffix_above_removed_and_counted(&f, &out);
+}
+
+#[test]
+fn fp5c_exact_parent_and_sibling_of_withdrawn_name_stay() {
+    let (f, out) = withdrawn_suffix_build(
+        "fp5c-116-exact",
+        &[(
+            "cert",
+            "domains",
+            "empresa.test\notra.empresa.test\nestafa.test\n",
+        )],
+    );
+    let set = f.domain_set("phishing");
+    assert!(
+        set.matches("empresa.test") && set.matches("otra.empresa.test"),
+        "{out}"
+    );
+    assert!(
+        retirada_lines(&out).contains(&"retirada_relisted 0"),
+        "{out}"
+    );
+}
+
+#[test]
+fn fp5c_suffix_above_withdrawn_name_is_in_the_report_under_rule7() {
+    let mut f = BuildFixture::new("fp5c-116-report");
+    f.source(
+        "cert",
+        "phishing",
+        "adblock",
+        "||empresa.test^\n||estafa.test^\n",
+    );
+    rule7_file(&f, &[WITHDRAWN_LOGIN]);
+    let report = f.dir.join("fp-local").join("fp-report.tsv");
+    let res = f.run(&["--fp-report", report.to_str().unwrap()]);
+    let out = assert_ok(&res);
+    let tsv = std::fs::read_to_string(&report).unwrap();
+    assert!(
+        tsv.contains("\ncert\tempresa.test\t7\t\tlogin.empresa.test\n"),
+        "{tsv}"
+    );
+    // R-143: the withdrawn name stays out of the public output.
+    for public in [out.as_str(), &stderr_of(&res)] {
+        assert!(!public.contains("empresa.test"), "{public}");
+    }
+}
