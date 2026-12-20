@@ -84,6 +84,16 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/tracker-timing.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/tracker-timing.log" \
             || { echo "::error::detect_100_sigs_65535_names_under_50ms did not run (no test matched the name)"; exit 1; }
+      # Wall-clock guard of check::extract (one pass over 64 KiB, 2 000 candidates and hostile shapes):
+      # ignored in debug builds; the step requires the one test to have run and passed.
+      - name: link extraction timing (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_extract -- --ignored --exact text_of_64_kib_runs_under_200_ms \
+            2>&1 | tee "$RUNNER_TEMP/extract-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/extract-timing.log" \
+            || { echo "::error::text_of_64_kib_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the
@@ -291,15 +301,16 @@ jobs:
           fi
           FUZZ_SECONDS=$((10#$FUZZ_SECONDS))
           cd core/fuzz
-          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables; do
+          for t in dns_parse dns_engine list_parse kfl_load axml dex zip_walk file_analyze name_rules manifest_verify hash_lines hash_csv jni_verify_manifest jni_check_list_file jni_filter_config jni_scan_app analysis_result tunnel_packet forwarder_ops tracker_db build_sources check_url psl_load check_confusables check_extract; do
             case "$t" in
               # The committed seeds (forwarder_ops: cap_crossing_ops, checked by tunnel_props.rs; hash_csv: a
               # quoted "x",SHA256 header and an Echap-shaped CRLF file; tracker_db: the top-level array of
               # long-fuzz run 50164668136, checked by trackers.rs; zip_walk and file_analyze: the ZIP64 size near
               # u64::MAX, checked by file_scan.rs; psl_load: a KPS1 with every rule form and a .dat with both
-              # sections, checked by check_psl.rs) as a second corpus directory;
+              # sections, checked by check_psl.rs; check_extract: every wrapped link form and item source in
+              # one text, checked by check_extract.rs) as a second corpus directory;
               # libFuzzer writes to the first, which must exist.
-              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load)
+              forwarder_ops|hash_csv|tracker_db|zip_walk|file_analyze|psl_load|check_extract)
                 mkdir -p "corpus/$t"
                 cargo "+$NIGHTLY" fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time="$FUZZ_SECONDS" ;;
               *) cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS" ;;

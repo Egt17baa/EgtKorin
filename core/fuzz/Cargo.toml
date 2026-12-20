@@ -190,3 +190,10 @@ path = "fuzz_targets/check_confusables.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "check_extract"
+path = "fuzz_targets/check_extract.rs"
+test = false
+doc = false
+bench = false

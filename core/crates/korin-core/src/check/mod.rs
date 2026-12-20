@@ -4,6 +4,8 @@
 //! checks: everything here works on the text it is given.
 //!
 //! - [`confusables`]: confusable skeletons from Unicode's `confusables.txt` ([`skeleton`]).
+//! - [`extract`](mod@extract): links, bare domains and e-mail domains in a text ([`extract()`],
+//!   [`Extracted`]).
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`psl`]: the Public Suffix List in the KPS1 format ([`PublicSuffixes`],
 //!   [`kps1_from_psl_dat`]).
@@ -12,12 +14,14 @@
 //! - [`url`]: the bounded, WHATWG-style URL and host parser ([`parse_url`], [`parse_host`]).
 
 pub mod confusables;
+pub mod extract;
 pub mod limits;
 pub mod psl;
 pub mod scripts;
 pub mod url;
 
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
+pub use extract::{Extracted, ItemSource, RawItem, extract};
 pub use limits::CheckLimits;
 pub use psl::{PslError, PublicSuffixes, kps1_from_psl_dat};
 pub use scripts::{ScriptClass, is_mixed_script, script_of};

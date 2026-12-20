@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! `check::extract`: links, bare domains and e-mail domains found in a shared text, with the item
+//! limit counted, never cut silently. Every name here is fabricated or reserved.
+use korin_core::check::{
+    CheckLimits, Extracted, ItemSource, PublicSuffixes, RawItem, extract, parse_url,
+};
+
+/// A test KPS1, sorted by bytes. `pdf` is not in it; `xn--p1ai` is `рф`.
+const TEST_KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
+
+fn psl() -> PublicSuffixes {
+    PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
+}
+
+fn run(text: &str) -> Extracted {
+    extract(text, Some(&psl()), &CheckLimits::default())
+}
+
+fn item(text: &str, source: ItemSource) -> RawItem {
+    RawItem {
+        text: text.to_string(),
+        source,
+    }
+}
+
+fn link(text: &str) -> RawItem {
+    item(text, ItemSource::Link)
+}
+
+fn domain(text: &str) -> RawItem {
+    item(text, ItemSource::Domain)
+}
+
+fn email(text: &str) -> RawItem {
+    item(text, ItemSource::Email)
+}
+
+fn host_of(link: &str) -> String {
+    let url = parse_url(link, &CheckLimits::default()).expect("the link parses");
+    url.host.expect("the link has a host").ascii
+}
+
+/// Review focus 2: links wrapped in the punctuation or markup of a shared mail or chat keep their
+/// bounds, and the real host is never lost.
+#[test]
+fn wrapped_links_keep_their_host() {
+    let cases: &[(&str, &str)] = &[
+        ("mira (https://x.example/a) ya", "https://x.example/a"),
+        ("<https://x.example>", "https://x.example"),
+        ("[texto](https://x.example)", "https://x.example"),
+        ("«https://x.example»", "https://x.example"),
+        ("“https://x.example”", "https://x.example"),
+        ("\"https://x.example\"", "https://x.example"),
+        ("'https://x.example'", "https://x.example"),
+        ("Entra en https://x.example.", "https://x.example"),
+        ("¿Es https://x.example?", "https://x.example"),
+        ("https://x.example/a,b", "https://x.example/a,b"),
+        (
+            "(https://x.example/wiki/A_(b))",
+            "https://x.example/wiki/A_(b)",
+        ),
+        ("[https://x.example/a]", "https://x.example/a"),
+        ("{https://x.example/a}.", "https://x.example/a"),
+        ("https://x.example/a).", "https://x.example/a"),
+        (
+            "<a href=\"https://x.example/p\">pulsa</a>",
+            "https://x.example/p",
+        ),
+    ];
+    for &(text, want) in cases {
+        let got = run(text);
+        assert_eq!(got.items, vec![link(want)], "{text}");
+        assert_eq!(got.more, 0, "{text}");
+        assert_eq!(host_of(&got.items[0].text), "x.example", "{text}");
+    }
+}
+
+/// A Markdown link whose label is itself a link: both hosts are items, so the target behind a
+/// misleading label is never lost.
+#[test]
+fn markdown_link_with_link_label_keeps_both_hosts() {
+    let got = run("[https://banco.example/](https://estafa.example/login)");
+    assert_eq!(
+        got.items,
+        vec![
+            link("https://banco.example/"),
+            link("https://estafa.example/login")
+        ]
+    );
+}
+
+#[test]
+fn www_prefix_is_a_link() {
+    assert_eq!(
+        run("entra en www.ejemplo.com/login.").items,
+        vec![link("http://www.ejemplo.com/login")]
+    );
+    assert_eq!(
+        run("WWW.Ejemplo.com").items,
+        vec![link("http://WWW.Ejemplo.com")]
+    );
+    assert_eq!(host_of("http://WWW.Ejemplo.com"), "www.ejemplo.com");
+    // Inside a longer name, `www.` is a label, not the start of a link.
+    assert_eq!(
+        run("sub.www.ejemplo.com").items,
+        vec![domain("sub.www.ejemplo.com")]
+    );
+    // `www.` alone is not a link.
+    assert!(run("www. y nada").items.is_empty());
+}
+
+#[test]
+fn http_links_ignore_case_and_need_no_word_boundary() {
+    assert_eq!(
+        run("HTTPS://WWW.PayPal.com.ejemplo.test/x").items,
+        vec![link("HTTPS://WWW.PayPal.com.ejemplo.test/x")]
+    );
+    assert_eq!(
+        run("pegadohttps://x.example/a").items,
+        vec![link("https://x.example/a")]
+    );
+}
+
+#[test]
+fn dangerous_schemes_are_items() {
+    for text in [
+        "javascript:alert(1)",
+        "JavaScript:void(0)",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "intent://scan/#Intent;scheme=zxing;end",
+        "file:///sdcard/Download/x.apk",
+    ] {
+        assert_eq!(
+            run(&format!("pulsa {text} ya")).items,
+            vec![link(text)],
+            "{text}"
+        );
+    }
+    assert_eq!(
+        run("(javascript:alert(1))").items,
+        vec![link("javascript:alert(1)")]
+    );
+    // Prose: a scheme word with nothing after it, or inside a longer word, is not a link.
+    for text in [
+        "Metadata:x",
+        "data: 5 GB",
+        "Fichero file: informe",
+        "javascript:",
+    ] {
+        assert!(run(text).items.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn ideographic_full_stop_is_a_dot() {
+    for text in ["ejemplo。com", "ejemplo．com", "ejemplo｡com"] {
+        assert_eq!(run(text).items, vec![domain("ejemplo.com")], "{text}");
+    }
+    // At the end of a link, a full stop of any form is sentence punctuation.
+    assert_eq!(
+        run("请访问 https://x.example/a。").items,
+        vec![link("https://x.example/a")]
+    );
+}
+
+#[test]
+fn email_gives_its_domain() {
+    assert_eq!(
+        run("escribe a soporte@ejemplo.com.").items,
+        vec![email("ejemplo.com")]
+    );
+    // The local part is never a domain of its own.
+    assert_eq!(
+        run("nombre.apellido@correo.ejemplo.es").items,
+        vec![email("correo.ejemplo.es")]
+    );
+    assert_eq!(
+        run("mailto:a+b@ejemplo.com").items,
+        vec![email("ejemplo.com")]
+    );
+    // Without a PSL, e-mails are still found by their shape.
+    let got = extract("soporte@ejemplo.com", None, &CheckLimits::default());
+    assert_eq!(got.items, vec![email("ejemplo.com")]);
+    // An `@` after a space is not an e-mail; with a PSL the name is a bare domain.
+    assert_eq!(run("hola @ejemplo.com").items, vec![domain("ejemplo.com")]);
+    // A name before an `@` that starts no domain is still a bare domain.
+    assert_eq!(run("ejemplo.com@ hola").items, vec![domain("ejemplo.com")]);
+    // `icon@2x.png`: not a known suffix, not a domain.
+    assert!(run("icon@2x.png").items.is_empty());
+}
+
+#[test]
+fn bare_domain_needs_a_known_suffix() {
+    assert_eq!(
+        run("adjunto factura.pdf y ejemplo.co.uk").items,
+        vec![domain("ejemplo.co.uk")]
+    );
+    // A name that is itself a suffix but has a known suffix under one more label is an item:
+    // `github.io` is a host too, and the analysers decide what it is.
+    assert_eq!(run("co.uk").items, vec![domain("co.uk")]);
+    for text in ["uk", "3.14", "v1.2.3", "fin.", "a..b"] {
+        assert!(run(text).items.is_empty(), "{text}");
+    }
+    // A Unicode suffix is compared in its punycode form.
+    assert_eq!(run("пример.рф").items, vec![domain("пример.рф")]);
+    // Ellipsis and sentence dots do not glue words to a name.
+    assert_eq!(
+        run("visita ejemplo.com...luego").items,
+        vec![domain("ejemplo.com")]
+    );
+    assert_eq!(
+        run("Visita Ejemplo.COM.").items,
+        vec![domain("Ejemplo.COM")]
+    );
+    assert_eq!(
+        run("ejemplo.com/login?x=1").items,
+        vec![domain("ejemplo.com")]
+    );
+}
+
+#[test]
+fn without_psl_bare_domains_are_not_searched() {
+    let text = "ejemplo.com y https://x.example";
+    let without = extract(text, None, &CheckLimits::default());
+    assert!(!without.bare_domains_searched);
+    assert_eq!(without.items, vec![link("https://x.example")]);
+    let with = run(text);
+    assert!(with.bare_domains_searched);
+    assert_eq!(
+        with.items,
+        vec![domain("ejemplo.com"), link("https://x.example")]
+    );
+}
+
+/// Review focus 4: 500 links keep the first 20 and count the other 480.
+#[test]
+fn five_hundred_links_keep_twenty_and_count_the_rest() {
+    let text: String = (0..500)
+        .map(|i| format!("https://l{i}.example/ "))
+        .collect();
+    let got = run(&text);
+    assert_eq!(got.items.len(), 20);
+    assert_eq!(got.more, 480);
+    for (i, it) in got.items.iter().enumerate() {
+        assert_eq!(*it, link(&format!("https://l{i}.example/")));
+    }
+}
+
+#[test]
+fn duplicates_count_once() {
+    let got =
+        run("https://x.example/ ejemplo.com https://x.example/ ejemplo.com https://x.example/");
+    assert_eq!(
+        got.items,
+        vec![link("https://x.example/"), domain("ejemplo.com")]
+    );
+    assert_eq!(got.more, 0);
+    // Duplicates past the limit are counted once too.
+    let limits = CheckLimits {
+        items: 1,
+        ..CheckLimits::default()
+    };
+    let got = extract("a.com b.com b.com c.com a.com c.com", Some(&psl()), &limits);
+    assert_eq!(got.items, vec![domain("a.com")]);
+    assert_eq!(got.more, 2);
+}
+
+#[test]
+fn items_are_in_text_order_across_sources() {
+    let got = run("1 javascript:x 2 b@c.es 3 www.d.com 4 e.example 5 https://f.test/");
+    assert_eq!(
+        got.items,
+        vec![
+            link("javascript:x"),
+            email("c.es"),
+            link("http://www.d.com"),
+            domain("e.example"),
+            link("https://f.test/"),
+        ]
+    );
+}
+
+#[test]
+fn empty_and_wordless_text_has_no_items() {
+    for text in ["", " ", "hola, ¿qué tal?", "http://", "https:// "] {
+        let got = run(text);
+        assert!(got.items.is_empty(), "{text}");
+        assert_eq!(got.more, 0);
+        assert!(got.bare_domains_searched);
+    }
+}
+
+/// A code point UTS-46 ignores inside a name does not split it: the item is the whole name, as a
+/// browser would open it.
+#[test]
+fn ignored_code_points_stay_inside_the_name() {
+    assert_eq!(
+        run("pay\u{AD}pal.com").items,
+        vec![domain("pay\u{AD}pal.com")]
+    );
+    assert_eq!(
+        run("ejemplo.co\u{200B}m").items,
+        vec![domain("ejemplo.co\u{200B}m")]
+    );
+}
+
+/// A link over `link_bytes` is kept whole, so the parser refuses it as too long; nothing is cut.
+#[test]
+fn long_link_is_kept_whole() {
+    let limits = CheckLimits::default();
+    let long = format!("https://x.example/{}", "a".repeat(limits.link_bytes));
+    let got = run(&format!("{long} fin"));
+    assert_eq!(got.items, vec![link(&long)]);
+    assert_eq!(
+        parse_url(&got.items[0].text, &limits),
+        Err(korin_core::check::UrlError::TooLong)
+    );
+}
+
+/// Run in CI with `cargo test --release -- --ignored`.
+#[test]
+#[ignore = "timing test: run in release"]
+fn text_of_64_kib_runs_under_200_ms() {
+    let limits = CheckLimits::default();
+    let mut text = String::new();
+    let mut i = 0usize;
+    while text.len() < limits.text_bytes - 64 {
+        let piece = match i % 4 {
+            0 => format!("https://l{i}.example/a?b=c "),
+            1 => format!("d{i}.co.uk "),
+            2 => format!("u{i}@m.es "),
+            _ => format!("p{i}.pdf "),
+        };
+        text.push_str(&piece);
+        i += 1;
+    }
+    assert!(i >= 2000, "{i} candidates");
+    let psl = psl();
+    let start = std::time::Instant::now();
+    let got = extract(&text, Some(&psl), &limits);
+    let took = start.elapsed();
+    assert_eq!(got.items.len(), 20);
+    assert!(got.more > 1000);
+    assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+
+    // Shapes that would be quadratic in a careless scanner.
+    let n = limits.text_bytes / 4;
+    for hostile in [
+        format!("https://x.example/{}", ")".repeat(limits.text_bytes - 32)),
+        "a.".repeat(limits.text_bytes / 2),
+        "\u{AD}a.".repeat(n),
+        "ж.".repeat(n),
+        "a@".repeat(limits.text_bytes / 2),
+        "http".repeat(limits.text_bytes / 4),
+        ".".repeat(limits.text_bytes),
+    ] {
+        let start = std::time::Instant::now();
+        let _ = extract(&hostile, Some(&psl), &limits);
+        let took = start.elapsed();
+        assert!(
+            took < std::time::Duration::from_millis(200),
+            "{took:?} for {:?}",
+            hostile.get(..16)
+        );
+    }
+}
+
+/// The committed fuzz seed of `check_extract` (`core/fuzz/seeds/check_extract/`) stays what it is
+/// meant to be: every wrapped form, source and rule of this file in one text.
+#[test]
+fn check_extract_fuzz_seed_covers_every_source() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/check_extract/wrapped_links_all_sources"
+    );
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text = String::from_utf8(bytes).expect("the seed is UTF-8");
+    let got = extract(&text, Some(&psl()), &CheckLimits::default());
+    assert_eq!(
+        got.items,
+        vec![
+            link("https://x.example/a"),
+            link("https://y.example"),
+            link("https://z.example/p"),
+            link("http://www.w.example/l"),
+            email("ejemplo.com"),
+            domain("ejemplo.co.uk"),
+            domain("пример.рф"),
+            link("https://banco.example/"),
+            link("https://estafa.example/login"),
+            link("javascript:alert(1)"),
+            link("data:text/html,x"),
+            link("intent://scan/#Intent;end"),
+            link("file:///sdcard/x.apk"),
+            link("HTTPS://WWW.PayPal.com.ejemplo.test/x"),
+            link("https://q.example/a"),
+            domain("pay\u{AD}pal.com"),
+        ]
+    );
+    assert_eq!(got.more, 0);
+}
