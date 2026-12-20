@@ -494,7 +494,10 @@ en este orden:
   `ejemplo-login.test` sí; `contraejemplos.test` y `ejemplos.test` no). Nunca se mira la forma
   `xn--…`: el punycode pone las letras ASCII de la etiqueta antes de su último `-`, y `eñjemplo.test`
   (`xn--ejemplo-4za.test`) tendría una parte `ejemplo` que no está en el nombre; una etiqueta ASCII es
-  igual en las dos formas. Si no, `confusable_brand` si
+  igual en las dos formas. Con la PSL, el token solo se compara con las etiquetas del dominio
+  registrable y de sus subdominios, **nunca con las que forman el sufijo público** (`paquetes.com` no
+  casa con un token `com`, `tienda.ejm` no casa con `ejm` si `ejm` es un TLD); sin PSL, o si el host es
+  él mismo un sufijo, se comparan todas. Si no, `confusable_brand` si
   el `skeleton` del token es, con la misma frontera, el `skeleton` de una etiqueta tal como se muestra
   (la etiqueta se pasa por `skeleton` y se parte por `-`; el token también pasa por `skeleton`, porque
   el de `m` es `rn`); un token de 3 caracteres nunca casa así. Como mucho una señal por marca. Un

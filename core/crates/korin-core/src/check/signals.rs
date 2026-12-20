@@ -574,7 +574,9 @@ impl Analyzer for LettersAnalyzer {
 ///   [`MIN_LOOKALIKE_TOKEN_CHARS`] characters is, with the same boundary, the skeleton of a label
 ///   as shown. A 3-character token is never a look-alike (director §100.2).
 ///
-/// At most one signal per brand; the part is the label. A homonym silences only its own brand's
+/// With the PSL, only the labels of the registrable domain and its subdomains are compared, never
+/// those of the public suffix ([`brand_labels`]). At most one signal per brand; the part is the
+/// label. A homonym silences only its own brand's
 /// host signals: it is never official ([`is_official`]). An official domain or a homonym the PSL
 /// calls a public suffix (`co.uk`) is ignored, so it never silences a whole suffix (review M2 of
 /// Task 6); without the PSL that cannot be told, so the missing PSL is reported.
@@ -645,6 +647,22 @@ pub(crate) fn is_homonym(brand: &Brand, host: &str, psl: Option<&PublicSuffixes>
     under_any(host, &brand.homonyms, psl)
 }
 
+/// The labels of `host` as shown that a brand token is compared with: with the PSL, those of the
+/// registrable domain and its subdomains, never the labels that form the public suffix (a token
+/// equal to an open TLD would mark the whole TLD: review m5 of the reader change). Without the
+/// PSL, or when it gives no registrable domain (the host is itself a suffix), every label: a
+/// missing or silent list never gives a cleaner result.
+fn brand_labels<'h>(host: &'h Host, psl: Option<&PublicSuffixes>) -> Vec<&'h str> {
+    let mut labels: Vec<&str> = host.unicode.split('.').collect();
+    if let Some(registrable) = psl.and_then(|p| p.registrable(&host.ascii)) {
+        // The registrable domain is the suffix and one label more; the unicode form has the same
+        // labels as the ASCII one, one by one.
+        let suffix_labels = registrable.split('.').count() - 1;
+        labels.truncate(labels.len().saturating_sub(suffix_labels));
+    }
+    labels
+}
+
 impl Analyzer for BrandAnalyzer {
     fn id(&self) -> &'static str {
         "brand"
@@ -665,7 +683,8 @@ impl Analyzer for BrandAnalyzer {
         // The labels as shown, never the ASCII form: punycode puts a label's ASCII letters before
         // its last `-`, so `xn--ejemplo-4za` (`eñjemplo`) has a part `ejemplo` that is not in the
         // name (review N1). An ASCII label is the same in both forms.
-        let plain = boundary_parts(host.unicode.split('.').map(|l| (l, l)));
+        let labels = brand_labels(host, psl);
+        let plain = boundary_parts(labels.iter().map(|&l| (l, l)));
         // The skeletons of the labels as shown; computed only if a brand needs them.
         let mut look_alikes: Option<HashMap<String, &str>> = None;
         for brand in brands {
@@ -676,9 +695,8 @@ impl Analyzer for BrandAnalyzer {
                 out.signal(SignalCode::BrandInDomain, label);
                 continue;
             }
-            let shown = look_alikes.get_or_insert_with(|| {
-                boundary_parts(host.unicode.split('.').map(|l| (l, skeleton(l))))
-            });
+            let shown = look_alikes
+                .get_or_insert_with(|| boundary_parts(labels.iter().map(|&l| (l, skeleton(l)))));
             if let Some(label) = brand
                 .tokens
                 .iter()

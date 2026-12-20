@@ -903,6 +903,53 @@ fn homonym_is_never_official() {
     );
 }
 
+/// Review m5 of the reader change: with the PSL loaded, a token is compared only with the labels
+/// of the registrable domain and its subdomains, never with those that form the public suffix (a
+/// token equal to an open TLD would otherwise mark the whole TLD). Without the PSL the labels are
+/// all compared, as before: a missing list never gives a cleaner result.
+#[test]
+fn brand_token_never_matches_a_public_suffix_label() {
+    let brands = r#"{"version":1,"brands":[{"id":"ejm","tokens":["ejm","com","blogspot"],"domains":["ejm.test"]},{"id":"paquetix","tokens":["paquetix"],"domains":["paquetix.test"]}]}"#;
+    let lists = with_brands(brands);
+    for link in [
+        "https://www.ejm/",
+        "https://tienda.ejm/",
+        "https://paquetes.com/",
+        "https://otra.blogspot.com/",
+        "https://otra.co.uk/",
+        "https://ejem\u{43c}.ejm/",
+    ] {
+        let f = findings(link, &lists);
+        assert!(
+            !has(&f, SignalCode::BrandInDomain) && !has(&f, SignalCode::ConfusableBrand),
+            "{link}: {f:?}"
+        );
+    }
+    // The same tokens as labels, or parts, of the registrable domain or its subdomains.
+    for (link, label) in [
+        ("https://ejm.tienda.com/", "ejm"),
+        ("https://com-entrega.test/", "com-entrega"),
+        ("https://ejm.otra.blogspot.com/", "ejm"),
+        ("https://blogspot.otra.test/", "blogspot"),
+        ("https://paquetix-entrega.test/", "paquetix-entrega"),
+        ("https://paquetix.co.uk/", "paquetix"),
+    ] {
+        let f = findings(link, &lists);
+        assert_eq!(codes(&f), [SignalCode::BrandInDomain], "{link}: {f:?}");
+        assert_eq!(part(&f, SignalCode::BrandInDomain), label, "{link}");
+    }
+    // Without the PSL the suffix cannot be told: every label is compared, and the PSL is missing.
+    let lists = Data {
+        brands: brands.as_bytes().to_vec(),
+        ..Data::default()
+    }
+    .without(ListSlot::Psl, MissingWhy::NotGiven)
+    .load();
+    let f = findings("https://www.ejm/", &lists);
+    assert!(has(&f, SignalCode::BrandInDomain), "{f:?}");
+    assert!(f.issues.contains(&IssueCode::ListMissing(ListSlot::Psl)));
+}
+
 #[test]
 fn missing_brands_is_an_issue() {
     let lists = Data::default()
