@@ -4888,6 +4888,69 @@ fn missing_previous_counts_applies_only_the_cap() {
     assert!(lines_with(&out, "held ").is_empty(), "{out}");
 }
 
+/// The baseline the next run reads (`source-counts.json`, as `publish_lists.load_source_counts`
+/// writes it from the build's stdout): each `source` line's entries, but a held source keeps
+/// its `held-baseline` (review of FP-3, I-1) and one without it has no entries.
+fn next_counts(out: &str) -> String {
+    let held: Vec<&str> = lines_with(out, "held ")
+        .iter()
+        .map(|l| l.split(' ').nth(1).unwrap())
+        .collect();
+    let mut rows = serde_json::Map::new();
+    for l in lines_with(out, "source ") {
+        let mut p = l.split(' ');
+        let id = p.nth(1).unwrap();
+        let n: u64 = p.next().unwrap()["entries=".len()..].parse().unwrap();
+        if !held.contains(&id) {
+            rows.insert(id.into(), serde_json::json!({ "entries": n }));
+        }
+    }
+    for l in lines_with(out, "held-baseline ") {
+        let mut p = l.split(' ');
+        let id = p.nth(1).unwrap();
+        let n: u64 = p.next().unwrap()["entries=".len()..].parse().unwrap();
+        rows.insert(id.into(), serde_json::json!({ "entries": n }));
+    }
+    serde_json::json!({"version": 1, "sources": rows}).to_string()
+}
+
+#[test]
+fn growth_hold_keeps_the_previous_baseline_for_the_next_day() {
+    let mut f = BuildFixture::new("fp3-growth-two-days");
+    f.source("a1", "ads", "domains", "uno.test\ncinco.test\n")
+        .source("a2", "ads", "domains", "dos.test\ntres.test\ncuatro.test\n");
+    growth(&mut f, "a2", "a2", 100);
+    // Day 1: a2 grew from 1 to 3 (over 1 × 1.5): held, and its baseline stays 1.
+    let day0 = f.file(
+        "day0.json",
+        r#"{"version":1,"sources":{"a1":{"entries":2},"a2":{"entries":1}}}"#,
+    );
+    let out = assert_ok(&f.run(&["--previous-counts", &day0]));
+    assert_eq!(lines_with(&out, "held "), ["held a2 growth"]);
+    assert_eq!(
+        lines_with(&out, "held-baseline "),
+        ["held-baseline a2 entries=1"]
+    );
+    // Day 2, same download: still 3 over 1, still held.
+    let day1 = f.file("day1.json", &next_counts(&out));
+    let out = assert_ok(&f.run(&["--previous-counts", &day1]));
+    assert_eq!(lines_with(&out, "held "), ["held a2 growth"], "{out}");
+    // A `--hold` source (not read, no `source` line) keeps its baseline too; one with none
+    // prints no `held-baseline`.
+    let flat = f.file(
+        "flat.json",
+        r#"{"version":1,"sources":{"a1":{"entries":2},"a2":{"entries":3}}}"#,
+    );
+    let out = assert_ok(&f.run(&["--previous-counts", &flat, "--hold", "a1:licence"]));
+    assert_eq!(lines_with(&out, "held "), ["held a1 licence"], "{out}");
+    assert_eq!(
+        lines_with(&out, "held-baseline "),
+        ["held-baseline a1 entries=2"]
+    );
+    let out = assert_ok(&f.run(&["--hold", "a1:licence"]));
+    assert!(lines_with(&out, "held-baseline ").is_empty(), "{out}");
+}
+
 #[test]
 fn danger_source_over_growth_limit_is_held() {
     let mut f = BuildFixture::new("fp3-growth-danger");

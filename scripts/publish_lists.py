@@ -501,6 +501,7 @@ def make_sources(directory, downloads, sources_path, own, korin_version, commit,
 HOLD_LINE = re.compile(r"held ([a-z0-9-]{1,32}) ([a-z_]{1,32})")
 WITHHELD_LINE = re.compile(r"kind_withheld ([a-z]{1,16}) held=[a-z0-9,-]+ entries=[0-9]+ floor=[0-9]+")
 BUILD_SOURCE_LINE = re.compile(r"source ([a-z0-9-]{1,32}) entries=([0-9]+) skipped=[0-9]+")
+HELD_BASELINE_LINE = re.compile(r"held-baseline ([a-z0-9-]{1,32}) entries=([0-9]+)")
 NO_GROWTH_BASELINE = "growth-baseline none"
 
 
@@ -757,7 +758,7 @@ def load_source_counts(directory, manifest, build_out=None):
     source, or leaves out a danger source the manifest names (r1-m3: a source-counts.json without them would leave
     the next run without its fallback dates). Plan 5c Task FP-3: each source line of `build_out` (the build's report)
     adds that source's "entries", the baseline of the next run's growth alarm (`korin lists build
-    --previous-counts`)."""
+    --previous-counts`); a held source's is its `held-baseline` (its previous count), or none."""
     path = Path(directory) / UPSTREAM
     if not path.exists():
         raise PublishError("%s is missing; nothing published" % UPSTREAM)
@@ -786,8 +787,15 @@ def load_source_counts(directory, manifest, build_out=None):
         raise PublishError("%s has no date for the danger source(s) %s of %s; nothing published"
                            % (UPSTREAM, ", ".join(sorted(map(str, undated))), MANIFEST))
     text = build_out.decode("utf-8", "replace") if isinstance(build_out, bytes) else (build_out or "")
-    for m in map(BUILD_SOURCE_LINE.fullmatch, text.split("\n")):
-        if m:
+    lines = text.split("\n")
+    # Review of FP-3, I-1: a held source keeps its previous count (`held-baseline`), never today's, or the growth
+    # alarm would hold it for one day only; a held source with no previous count gets none.
+    held = {m.group(1) for m in map(HOLD_LINE.fullmatch, lines) if m}
+    for m in map(BUILD_SOURCE_LINE.fullmatch, lines):
+        if m and m.group(1) not in held:
+            rows.setdefault(m.group(1), {})["entries"] = int(m.group(2))
+    for m in map(HELD_BASELINE_LINE.fullmatch, lines):
+        if m and m.group(1) in held:
             rows.setdefault(m.group(1), {})["entries"] = int(m.group(2))
     return (json.dumps({"version": 1, "sources": rows}, indent=2, sort_keys=True) + "\n").encode("utf-8")
 

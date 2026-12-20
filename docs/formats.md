@@ -1560,7 +1560,10 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   de la publicación anterior (`{"version":1,"sources":{"<id>":{"entries":<n>,…}}}`, que `publish_lists.py`
   escribe con las líneas `source` de `build.out`). Ausente o ilegible: solo el tope absoluto, y la salida lo
   dice (`growth-baseline none`; con él, `growth-baseline previous`). Un grupo con alguna fuente sin recuento
-  anterior solo se compara con el tope.
+  anterior solo se compara con el tope. Una fuente **retenida** (por cualquier motivo) conserva su base
+  anterior, nunca el recuento de hoy (revisión de FP-3, I-1): la compilación imprime `held-baseline <id>
+  entries=<n>` con su recuento de `--previous-counts`, y `publish_lists.py` escribe ese en `source-counts.json`
+  (sin recuento anterior, la fuente queda sin `entries`). Así la alarma vuelve a retenerla al día siguiente.
 - **Guarda de alojamiento** (revisión de FP-1, m-4): una entrada de una fuente ajena de `hosting` que es un
   nombre protegido (nunca bloquear u oficial de `marcas.json`) o un padre de uno, y que no es un sufijo
   público, no cuenta como plataforma para el control de falsos positivos (la regla 3 sigue protegiendo sus
@@ -1572,7 +1575,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `source\tentries\tremoved\tremoved_by_rule\tremoved_top10k\tremoved_share`; una línea vacía y las filas
   `source\tapp\tremoved` de `exclude_apps`.
 - **Líneas de las retenciones** (después de las `fp`, solo ids, tipos, motivos y recuentos, nunca un
-  nombre): `fp-guard …`, `held <id> <motivo>` por fuente retenida, `kind_withheld <kind> held=<ids>
+  nombre): `fp-guard …`, `held <id> <motivo>` por fuente retenida, `held-baseline <id> entries=<n>` por fuente retenida con
+  recuento anterior, `kind_withheld <kind> held=<ids>
   entries=<n> floor=<m>` y, si alguna fuente tiene `growth_alarm`, `growth-baseline previous|none`. La CI las
   copia al resumen de la ejecución y `publish_lists.py` las nombra en las notas de la release.
 - **Salida.** `--out` no debe existir (se crea, con sus padres) o debe ser un directorio vacío; si no,

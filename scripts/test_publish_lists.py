@@ -784,6 +784,26 @@ class PublishTests(unittest.TestCase):
             self.assertIn("upstream.json", err)
             self.assertEqual(api.ops(), [])
 
+    def test_held_source_keeps_its_previous_growth_baseline(self):
+        # Review of FP-3, I-1: a held source's entries in source-counts.json are its previous ones (held-baseline),
+        # never today's, or the growth alarm would hold it for one day only; with no previous ones, none. Day 1:
+        # a2 grows from 1 to 3 and is held; source-counts.json keeps 1, so day 2 (same download) holds it again.
+        (self.dir / "upstream.json").write_text(json.dumps(
+            {"version": 1, "upstream_changed_at": {"cert-polska": "2026-12-20"}, "url": {"cert-polska": CERT["url"]}}))
+        doc = json.loads((self.dir / "manifest.json").read_bytes())
+        day1 = ("source a1 entries=2 skipped=0\nsource a2 entries=3 skipped=0\nsource a3 entries=7 skipped=0\n"
+                "held a2 growth\nheld a3 alarm\nheld a4 licence\nheld-baseline a2 entries=1\n"
+                "held-baseline a4 entries=9\npublishable true\n")
+        rows = json.loads(pl.load_source_counts(self.dir, doc, day1.encode()))["sources"]
+        self.assertEqual(rows["a1"], {"entries": 2})
+        self.assertEqual(rows["a2"], {"entries": 1})
+        self.assertNotIn("a3", rows)  # held with no previous count: no baseline (only the cap the next day)
+        self.assertEqual(rows["a4"], {"entries": 9})  # --hold: not read, its baseline still carried
+        # A held-baseline of a source that is not held is ignored.
+        rows = json.loads(pl.load_source_counts(
+            self.dir, doc, b"source a1 entries=2 skipped=0\nheld-baseline a1 entries=1\n"))["sources"]
+        self.assertEqual(rows["a1"], {"entries": 2})
+
     def test_publish_lists_accepts_withheld_manifest(self):
         # Plan 5c Task FP-3, amendment 67: a manifest that withholds a kind publishes; the files of a withheld kind
         # are never deleted (the apps keep their previous list of it), those of any other kind as before.

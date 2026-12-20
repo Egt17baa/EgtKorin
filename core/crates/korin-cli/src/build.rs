@@ -3165,6 +3165,16 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             .iter()
             .map(|(id, reason)| format!("held {id} {reason}")),
     );
+    // Review of FP-3, I-1: a held source's baseline for the next run is its previous count, never
+    // today's (`publish_lists.py` writes it into `source-counts.json`), or the growth alarm would
+    // hold it for one day only. Without a previous count it has none, and its group gets only the cap.
+    if let Some(counts) = &previous_counts {
+        hold_lines_head.extend(holds.keys().filter_map(|id| {
+            counts
+                .get(id)
+                .map(|n| format!("held-baseline {id} entries={n}"))
+        }));
+    }
     let mut hold_lines = hold_lines_head;
     let mut withheld = Vec::new();
     for kind in KINDS {
