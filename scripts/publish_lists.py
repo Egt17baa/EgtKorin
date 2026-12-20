@@ -670,6 +670,7 @@ class GitHubApi:
                 with self._opener.open(req, timeout=TIMEOUT) as resp:
                     return resp.status, resp.read()
             except urllib.error.HTTPError as e:
+                e.close()  # an error is a response too: left open, Python warns on stderr
                 if e.code < 500:
                     if e.code == 404 and method == "GET":
                         return 404, b""

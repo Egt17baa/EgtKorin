@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -540,6 +541,37 @@ class Watch(Base):
         self.write_inputs()
         (self.dir / "prints.json").write_text("{}")
         self.assertEqual(self.gate()[0], 1)
+
+
+
+class ErrorBodiesClosed(unittest.TestCase):
+    """An HTTP error response is closed where it is caught, on Gone and on every retry: left to the collector,
+    Python warns about it on stderr, with its status in the text."""
+
+    def fetch_with(self, code):
+        bodies, errors = [], []
+
+        class Opener:
+            def open(self, url, timeout=None):
+                bodies.append(io.BytesIO(b"error page"))
+                # Held here, so the collector cannot close the body for the code under test.
+                errors.append(urllib.error.HTTPError(url, code, "x", {}, bodies[-1]))
+                raise errors[-1]
+
+        fetch = lw.http_fetcher(opener=Opener(), sleep=lambda s: None)
+        with self.assertRaises((lw.Gone, lw.Unreachable)):
+            fetch("https://example.org/licence")
+        return bodies
+
+    def test_gone_closes_the_body(self):
+        bodies = self.fetch_with(404)
+        self.assertEqual(len(bodies), 1)
+        self.assertTrue(bodies[0].closed)
+
+    def test_every_retried_5xx_body_is_closed(self):
+        bodies = self.fetch_with(503)
+        self.assertEqual(len(bodies), lw.ATTEMPTS)
+        self.assertTrue(all(b.closed for b in bodies))
 
 
 if __name__ == "__main__":

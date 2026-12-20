@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1032,6 +1033,39 @@ class Popularity(Base):
         self.assertEqual(code, 1)
         self.assertFalse(out.exists() and any(out.iterdir()))
         self.assertIsNone(env)
+
+
+
+class ErrorBodiesClosed(unittest.TestCase):
+    """An HTTP error response is closed where it is caught, on a 4xx and on every retried 5xx: left to the
+    collector, Python warns about it on stderr, with its status in the text."""
+
+    def download_with(self, code):
+        bodies, errors = [], []
+
+        class Opener:
+            def open(self, url, timeout=None):
+                bodies.append(io.BytesIO(b"error page"))
+                # Held here, so the collector cannot close the body for the code under test.
+                errors.append(urllib.error.HTTPError(url, code, "x", {}, bodies[-1]))
+                raise errors[-1]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = fs.Source("s", "https://example.org/list", None, None, 100)
+            with self.assertRaises(fs.FetchError):
+                fs._download(source, Opener(), Path(tmp) / "out", lambda s: None, time.monotonic() + 60,
+                             time.monotonic)
+        return bodies
+
+    def test_4xx_closes_the_body(self):
+        bodies = self.download_with(404)
+        self.assertEqual(len(bodies), 1)
+        self.assertTrue(bodies[0].closed)
+
+    def test_every_retried_5xx_body_is_closed(self):
+        bodies = self.download_with(503)
+        self.assertEqual(len(bodies), fs.ATTEMPTS)
+        self.assertTrue(all(b.closed for b in bodies))
 
 
 if __name__ == "__main__":

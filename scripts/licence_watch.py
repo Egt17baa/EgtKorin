@@ -300,6 +300,7 @@ def http_fetcher(opener=None, sleep=time.sleep, attempts=ATTEMPTS, allow_insecur
                     raise Unreachable()
                 return body
             except urllib.error.HTTPError as e:
+                e.close()  # an error is a response too: left open, Python warns on stderr
                 if e.code in GONE_STATUSES:
                     raise Gone()
             except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError,

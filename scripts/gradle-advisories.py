@@ -361,6 +361,7 @@ def http_transport(method, url, body=None, tries=3):
             with urllib.request.urlopen(req, timeout=60) as r:
                 return parse_json(r.read())
         except urllib.error.HTTPError as e:
+            e.close()  # an error is a response too: left open, Python warns on stderr
             last = "HTTP %d" % e.code
             if e.code < 500 and e.code != 429:
                 break

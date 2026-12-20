@@ -95,6 +95,7 @@ class HttpApi:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
                 status, body = resp.status, resp.read()
         except urllib.error.HTTPError as e:
+            e.close()  # an error is a response too: left open, Python warns on stderr
             raise GateError("%s: HTTP status %d" % (label, e.code)) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise GateError("%s: network error (%s)" % (label, type(e).__name__)) from None

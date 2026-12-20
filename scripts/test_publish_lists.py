@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1858,6 +1859,46 @@ class HttpTests(unittest.TestCase):
         req = urllib.request.Request("https://api.github.com/x", headers={"Authorization": "Bearer t"})
         new = h.redirect_request(req, None, 302, "Found", {}, "https://objects.example/y")
         self.assertIsNone(new.get_header("Authorization"))
+
+
+
+class ErrorBodiesClosed(unittest.TestCase):
+    """An HTTP error response is closed where it is caught, on a 404, another 4xx and every retried 5xx: left to
+    the collector, Python warns about it on stderr, with its status in the text."""
+
+    def request_with(self, code, method="GET"):
+        bodies, errors = [], []
+
+        class Opener:
+            def open(self, req, timeout=None):
+                bodies.append(io.BytesIO(b"error page"))
+                # Held here, so the collector cannot close the body for the code under test.
+                errors.append(urllib.error.HTTPError(req.full_url, code, "x", {}, bodies[-1]))
+                raise errors[-1]
+
+        api = pl.GitHubApi("o/r", "t", sleep=lambda s: None, api_base="https://api.example",
+                           upload_base="https://uploads.example")
+        api._opener = Opener()
+        try:
+            api._request(method, "https://api.example/repos/o/r/x")
+        except pl.ApiError:
+            pass
+        return bodies
+
+    def test_get_404_closes_the_body(self):
+        bodies = self.request_with(404)
+        self.assertEqual(len(bodies), 1)
+        self.assertTrue(bodies[0].closed)
+
+    def test_other_4xx_closes_the_body(self):
+        bodies = self.request_with(403, "POST")
+        self.assertEqual(len(bodies), 1)
+        self.assertTrue(bodies[0].closed)
+
+    def test_every_retried_5xx_body_is_closed(self):
+        bodies = self.request_with(503)
+        self.assertEqual(len(bodies), pl.ATTEMPTS)
+        self.assertTrue(all(b.closed for b in bodies))
 
 
 if __name__ == "__main__":

@@ -108,6 +108,7 @@ def _download(opener, url, dest, limit, exact=None):
     except SnapshotError:
         raise
     except urllib.error.HTTPError as e:
+        e.close()  # an error is a response too: left open, Python warns on stderr
         if e.code == 404:
             raise NotFound("%s: download failed (HTTP 404)" % dest.name)
         raise SnapshotError("%s: download failed (%s)" % (dest.name, type(e).__name__))

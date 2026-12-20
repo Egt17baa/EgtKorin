@@ -694,6 +694,7 @@ def _download(source, opener, dest, sleep, deadline_at, clock, headers=None):
         except FetchError:
             raise
         except urllib.error.HTTPError as e:
+            e.close()  # an error is a response too: left open, Python warns on stderr
             if e.code < 500:
                 raise FetchError("HTTP status %d" % e.code)
             reason = "HTTP status %d" % e.code
