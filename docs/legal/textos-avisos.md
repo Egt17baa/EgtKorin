@@ -3,11 +3,13 @@
 # Textos fijos del canal de avisos de falsos positivos
 
 Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la
-tercera ronda de C0.2, §4.3 (`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`), con la vía formal puesta. R0 a R5,
-R9′ y R10: textos del abogado para la revisión mensual y los vigilantes (R2 sin la última frase de su segunda
-viñeta, enmienda 73). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`,
-`<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`, `<ultima>`) por datos propios y añade a T1 a T9 la
-línea «Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.».
+tercera ronda de C0.2, §4.3 (`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`), con la vía formal puesta. T6m y T8m:
+texto del abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`,
+director §114.1). R0 a R5, R9′ y R10: textos del abogado para la revisión mensual y los vigilantes (R2 sin la última
+frase de su segunda viñeta, enmienda 73). El flujo solo sustituye los marcadores (`<dominio>`, `<lista>`, `<fuente>`,
+`<via-fuente>`, `<fuentes>`, `<fecha>`, `<numero>`, `<fecha-hoy>`, `<n>`, `<m>`, `<numeros>`, `<ultima>`) por datos
+propios y añade a T1 a T9 (T6m y T8m incluidos) la línea «Respuesta automática de EgtKorin.» / «Automatic reply from
+EgtKorin.».
 
 ## T1 · `malformed`
 
@@ -106,6 +108,42 @@ línea «Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.
 > - The automatic process will check again each time the lists are published, for at most 14 days, and will post
 >   the result here.
 
+## T6m · `listed_facts_multi`
+
+**Español:**
+
+> Según las listas publicadas por EgtKorin el `<fecha>`, `<dominio>` figura en la lista de `<lista>`. En esa
+> publicación, la lista de `<lista>` se forma con las fuentes siguientes, y al menos una de ellas lo incluye. EgtKorin
+> no ha valorado esta web ni indica cuál de esas fuentes lo incluye: muestra el dato de la lista.
+>
+> `<fuentes>`
+>
+> - **Para pedir la corrección en origen:** la vía de cada fuente está junto a su nombre. Cuando ninguna de ellas lo
+>   incluya, EgtKorin lo deja de incluir en la siguiente publicación de sus listas.
+> - **Un aviso aquí no retira el dominio por sí solo.** Un dominio sale de las listas por reglas fijas que se
+>   aplican solas (por ejemplo, si es una web conocida y muy visitada) o cuando ninguna de sus fuentes lo incluye.
+> - Mientras tanto, quien use EgtKorin puede pulsar «Permitir este dominio».
+> - El proceso automático volverá a comprobarlo cada vez que se publiquen las listas, durante un máximo de 14 días,
+>   y te dirá el resultado aquí.
+
+**English:**
+
+> According to the lists published by EgtKorin on `<fecha>`, `<dominio>` is in the `<lista>` list. In that
+> publication, the `<lista>` list is formed from the following sources, and at least one of them includes it.
+> EgtKorin has not assessed this website and does not say which of those sources includes it: it shows the list's
+> data.
+>
+> `<fuentes>`
+>
+> - **To ask for a correction at the source:** each source's route is next to its name. When none of them includes
+>   it, EgtKorin stops including it in the next publication of its lists.
+> - **A report here does not remove the domain by itself.** A domain leaves the lists through fixed rules that
+>   apply by themselves (for example, if it is a well-known, much-visited website) or when none of its sources
+>   includes it.
+> - In the meantime, anyone using EgtKorin can tap "Allow this domain".
+> - The automatic process will check again each time the lists are published, for at most 14 days, and will post
+>   the result here.
+
 ## T7 · `left_lists`
 
 **Español:**
@@ -137,6 +175,38 @@ línea «Respuesta automática de EgtKorin.» / «Automatic reply from EgtKorin.
 > still in the `<lista>` list because the source **`<fuente>`** includes it. EgtKorin has not assessed this website.
 >
 > - To ask for a correction at the source: `<via-fuente>`.
+> - The domain is noted for the periodic review of the lists.
+> - Anyone using EgtKorin can tap "Allow this domain".
+> - If you hold the domain and want to make a formal complaint: seguridad.egt17baa@gmail.com.
+
+## T8m · `still_listed_closed_multi`
+
+**Español:**
+
+> Han terminado las comprobaciones automáticas de este aviso. En la última publicación consultada, del `<fecha>`,
+> `<dominio>` sigue figurando en la lista de `<lista>`. En esa publicación, la lista de `<lista>` se forma con las
+> fuentes siguientes, y al menos una de ellas lo incluye. EgtKorin no ha valorado esta web ni indica cuál de esas
+> fuentes lo incluye.
+>
+> `<fuentes>`
+>
+> - Para pedir la corrección en origen: la vía de cada fuente está junto a su nombre. EgtKorin lo deja de incluir
+>   cuando ninguna de ellas lo incluya.
+> - El dominio queda anotado para la revisión periódica de las listas.
+> - Quien use EgtKorin puede pulsar «Permitir este dominio».
+> - Si eres titular del dominio y quieres presentar una reclamación formal: seguridad.egt17baa@gmail.com.
+
+**English:**
+
+> The automatic checks for this report have ended. In the last publication checked, of `<fecha>`, `<dominio>` is
+> still in the `<lista>` list. In that publication, the `<lista>` list is formed from the following sources, and at
+> least one of them includes it. EgtKorin has not assessed this website and does not say which of those sources
+> includes it.
+>
+> `<fuentes>`
+>
+> - To ask for a correction at the source: each source's route is next to its name. EgtKorin stops including it
+>   when none of them includes it.
 > - The domain is noted for the periodic review of the lists.
 > - Anyone using EgtKorin can tap "Allow this domain".
 > - If you hold the domain and want to make a formal complaint: seguridad.egt17baa@gmail.com.

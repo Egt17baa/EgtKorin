@@ -47,8 +47,10 @@ FORMAL_ROUTE = "seguridad.egt17baa@gmail.com"
 # T1..T9 of counsel's round 3, §4.3, in order; the texts themselves are read from docs/legal/textos-avisos.md.
 TEXTS = ("malformed", "duplicate", "over_limit", "add_request", "not_listed", "listed_facts", "left_lists",
          "still_listed_closed", "lists_unreadable")
-# T9's closing paragraph and counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
-OTHER_TEXTS = ("lists_unreadable_closed", "tracking_title", "tracking_body", "relation", "relation_empty",
+# T6m and T8m (counsel's text for a kind formed from several sources, director §114.1), T9's closing paragraph and
+# counsel's texts for the monthly relation and the watchdogs (R0 to R5, R9′, R10).
+OTHER_TEXTS = ("listed_facts_multi", "still_listed_closed_multi", "lists_unreadable_closed", "tracking_title",
+               "tracking_body", "relation", "relation_empty",
                "relation_unreadable", "watchdog", "watchdog_relisted", "watchdog_relisted_unreadable")
 CLOSING = {"es": "Respuesta automática de EgtKorin.", "en": "Automatic reply from EgtKorin."}  # rule 4.1.5
 
@@ -84,6 +86,14 @@ TICK = ("Entiendo que este aviso es público, que la respuesta es automática y 
 # The lists a report is looked up in, in this order, and `<lista>` for each (rule 4.1.1's fixed table).
 LIST_NAMES = {"phishing": ("phishing", "phishing"), "malware": ("malware", "malware"),
               "ads": ("anuncios", "ads"), "trackers": ("rastreadores", "trackers")}
+# Danger kinds name the one source that lists a name; a second source in them needs the publication to say which
+# source lists each name (director §114.1, condition (A)): until then, a danger kind with several sources is T9.
+DANGER_KINDS = ("phishing", "malware")
+# The project's own list of a kind, as `korin lists build` writes it in the manifest (docs/formats.md): known by
+# this fixed URL, never by a name. In `<fuentes>` it is counsel's fixed line, with no route.
+OWN_URL = "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/%s.txt"
+OWN_LINE = {"es": "- **lista del propio proyecto**: se tiene en cuenta en la revisión periódica de las listas",
+            "en": "- **the project's own list**: taken into account in the periodic review of the lists"}
 # The published «Precaución» lists of the link checker (docs/formats.md): a name in them is in a published list, so
 # it is never «no figura»; there is no text yet to say it is in one, so the answer is T9 (review FP-5b, I1).
 CAUTION_KINDS = ("shorteners", "hosting")
@@ -434,10 +444,11 @@ def vias_from_sources(doc):
 
 
 def lookup(release, name, vias):
-    """[(kind, listed name, source name, via)] for every blocking list of the publication that lists `name`; [] only
-    if the publication can tell that no list holds it; UNKNOWN otherwise: a withheld kind (amendment 67: the source
-    may still list it), a name only in a «Precaución» list, or a listing kind with more than one source (which of
-    them lists the name is not known)."""
+    """[(kind, listed name, sources)] for every blocking list of the publication that lists `name`; `sources` is
+    every source the manifest names for the kind, in its order, each [name, via] or None for the project's own
+    list (one source: T6/T8; several: T6m/T8m). [] only if the publication can tell that no list holds it; UNKNOWN
+    otherwise: a withheld kind (amendment 67: the source may still list it), a name only in a «Precaución» list, a
+    danger kind with several sources (which of them lists the name is not known: §114.1 (A)), or none."""
     found = []
     for kind in LIST_NAMES:
         if kind not in release.lists:
@@ -445,10 +456,13 @@ def lookup(release, name, vias):
         data, sources = release.lists[kind]
         listed = kfl_listed_name(data, name)
         if listed:
-            if len(sources) != 1:  # decision (j): exact with one source; which of several lists it is not known
+            if not sources or (len(sources) > 1 and kind in DANGER_KINDS):
                 return UNKNOWN
-            (s, u), = sources
-            found.append((kind, listed, s, vias.get(s) or via_for(u)))
+            if len(sources) == 1:
+                named = [[s, vias.get(s) or via_for(u)] for s, u in sources]
+            else:
+                named = [None if u == OWN_URL % kind else [s, vias.get(s) or via_for(u)] for s, u in sources]
+            found.append((kind, listed, named))
     if not found and (release.withheld or any(kfl_listed_name(release.lists[k][0], name)
                                               for k in CAUTION_KINDS if k in release.lists)):
         return UNKNOWN
@@ -474,7 +488,8 @@ def load_texts(path=TEXTS_FILE):
 
 
 _TEXTS = None
-PLACEHOLDER = re.compile(r"<(dominio|lista|fuente|via-fuente|fecha|numero|fecha-hoy|n|m|numeros|ultima|via-formal)>")
+PLACEHOLDER = re.compile(
+    r"<(dominio|lista|fuentes|fuente|via-fuente|fecha|numero|fecha-hoy|n|m|numeros|ultima|via-formal)>")
 
 
 def text(tid, lang):
@@ -515,19 +530,30 @@ def read_marker(comment):
 
 def reply(tid, values, pairs=(), state=None):
     """A T text: Spanish, its automatic line, English, its automatic line (rules 4.1.5 and 4.1.7). With pairs, the
-    text is repeated for each list (rule 4.1.3), each with its one source."""
+    text is repeated for each list (rule 4.1.3): with its one source, or, formed from several, as T6m/T8m with
+    every source of the manifest in `<fuentes>` (director §114.1)."""
     out = [] if state is None else [marker(state)]
     for lang in ("es", "en"):
         rows = pairs or [None]
         for pair in rows:
-            v = dict(values)
+            v, t = dict(values), tid
             if pair is not None:
-                kind, listed, source, via = pair
-                v.update({"dominio": "`%s`" % listed, "lista": LIST_NAMES[kind][0 if lang == "es" else 1],
-                          "fuente": source, "via-fuente": via})
-            out.append(fill(text(tid, lang), v))
+                kind, listed, sources = pair
+                v.update({"dominio": "`%s`" % listed, "lista": LIST_NAMES[kind][0 if lang == "es" else 1]})
+                if len(sources) == 1:
+                    v.update({"fuente": sources[0][0], "via-fuente": sources[0][1]})
+                else:
+                    t = tid + "_multi"
+                    v["fuentes"] = "\n".join(OWN_LINE[lang] if s is None else "- **%s**: %s" % (s[0], s[1])
+                                             for s in sources)
+            out.append(fill(text(t, lang), v))
         out.append(CLOSING[lang])
     return "\n\n".join(out) + "\n"
+
+
+def _multi(tid, pairs):
+    """The text id an action is known by: T6m/T8m's when a list in it is formed from several sources."""
+    return tid + "_multi" if any(len(p[2]) > 1 for p in pairs) else tid
 
 
 def _title(name=None):
@@ -571,7 +597,8 @@ def triage(report, release, vias, others, now):
         return _closed(n, "not_listed", reply("not_listed", dict(base, fecha=release.date),
                                               state={"name": name, "state": "closed"}), _title(name))
     state = {"name": name, "state": "listed", "date": release.date, "pairs": [list(p) for p in pairs]}
-    return Action(n, "listed_facts", reply("listed_facts", {"fecha": release.date}, pairs, state), title=_title(name))
+    return Action(n, _multi("listed_facts", pairs), reply("listed_facts", {"fecha": release.date}, pairs, state),
+                  title=_title(name))
 
 
 def _own_records(comments):
@@ -595,7 +622,8 @@ def daily_look(issue, comments, release, vias, now):
             return None
         if last["state"] == "listed" and last.get("pairs") and last.get("date"):
             pairs = [tuple(p) for p in last["pairs"]]
-            return _closed(n, "still_listed_closed", reply("still_listed_closed", {"fecha": last["date"]}, pairs, done),
+            return _closed(n, _multi("still_listed_closed", pairs),
+                           reply("still_listed_closed", {"fecha": last["date"]}, pairs, done),
                            labels=(LABEL_STILL,))
         return _closed(n, "lists_unreadable_closed", reply("lists_unreadable_closed", {}, state=done))
     base = {"dominio": "`%s`" % name, "fecha": release.date}
@@ -603,11 +631,12 @@ def daily_look(issue, comments, release, vias, now):
         tid = "not_listed" if last["state"] == "pending" else "left_lists"
         return _closed(n, tid, reply(tid, base, state=done))
     if expired:
-        return _closed(n, "still_listed_closed", reply("still_listed_closed", {"fecha": release.date}, pairs, done),
+        return _closed(n, _multi("still_listed_closed", pairs),
+                       reply("still_listed_closed", {"fecha": release.date}, pairs, done),
                        labels=(LABEL_STILL,))
     if last["state"] == "pending":
         state = {"name": name, "state": "listed", "date": release.date, "pairs": [list(p) for p in pairs]}
-        return Action(n, "listed_facts", reply("listed_facts", {"fecha": release.date}, pairs, state))
+        return Action(n, _multi("listed_facts", pairs), reply("listed_facts", {"fecha": release.date}, pairs, state))
     return None
 
 

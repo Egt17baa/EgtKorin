@@ -23,6 +23,7 @@ import fp_triage as fp  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "fp-triage.yml"
 ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+MULTI = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t6m-t8m.md"
 VECTORS = Path(__file__).resolve().parent / "testdata" / "kfl2_lookup.tsv"
 NOW = datetime.datetime(2026, 12, 20, 6, 0, tzinfo=datetime.timezone.utc)
 KEY = bytes(range(16))
@@ -416,25 +417,6 @@ class Unreadable(unittest.TestCase):
         a = fp.triage(report("anuncio.test"), self.withheld(), VIAS, [], NOW)
         self.assertEqual(a.text_id, "listed_facts")
 
-    def multi(self):
-        two = {"ads": [("Fuente A", "https://a.test/x"), ("Fuente B", "https://b.test/y")]}
-        return release(lists={"ads": [("anuncio.test", False)], "phishing": [("listado.test", False)]}, sources=two)
-
-    def test_multi_source_kind_never_attributes_to_a_source_that_may_not_list_it(self):
-        a = fp.triage(report("anuncio.test"), self.multi(), VIAS, [], NOW)
-        self.assertEqual(a.text_id, "lists_unreadable")
-        for source in ("Fuente A", "Fuente B", "a.test", "b.test"):
-            self.assertNotIn(source, a.comment)
-        self.assertEqual(fp.triage(report("listado.test"), self.multi(), VIAS, [], NOW).text_id, "listed_facts")
-        first = fp.triage(report("anuncio.test"), release(lists={"ads": [("anuncio.test", False)]}), VIAS, [], NOW)
-        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": first.comment}]
-        self.assertIsNone(fp.daily_look(issue, comments, self.multi(), VIAS, NOW + datetime.timedelta(days=3)))
-        end = fp.daily_look(issue, comments, self.multi(), VIAS, NOW + datetime.timedelta(days=14))
-        for source in ("Fuente A", "Fuente B"):
-            self.assertNotIn(source, end.comment)
-        r = fp.monthly_relation([{"number": 12, "name": "anuncio.test"}], self.multi(), NOW)
-        self.assertEqual((r.still, r.actions), ([12], []))
-
     def caution(self, phishing=(("listado.test", False),)):
         return release(lists={"phishing": list(phishing), "shorteners": [("corto.test", False)],
                               "hosting": [("aloja.test", True), ("exacto.aloja2.test", False)]})
@@ -484,6 +466,96 @@ class Unreadable(unittest.TestCase):
         self.assertIsNone(release(counts={"version": 1, "sources": {}}).counts)
         self.assertIsNone(release(counts={"version": 1, "sources": {}, "retirada_relisted": -1, "retirada_lines": 0,
                                           "retirada_relisted_since": None}).counts)
+
+
+OWN = ("EgtKorin", "https://github.com/Egt17baa/EgtKorin/blob/main/data/lists/ads.txt")
+ADS_SOURCES = [("Fuente A", "https://a.test/x"), OWN, ("Fuente B", "https://github.com/b-org/b-lists/raw/x.txt")]
+BLOCK_ES = ("- **Fuente A**: https://a.test/\n"
+            "- **lista del propio proyecto**: se tiene en cuenta en la revisión periódica de las listas\n"
+            "- **Fuente B**: https://github.com/b-org/b-lists/issues")
+BLOCK_EN = ("- **Fuente A**: https://a.test/\n"
+            "- **the project's own list**: taken into account in the periodic review of the lists\n"
+            "- **Fuente B**: https://github.com/b-org/b-lists/issues")
+
+
+class Multi(unittest.TestCase):
+    """Counsel's T6m and T8m (director §114.1): a kind formed from several sources."""
+
+    def ads(self, sources=ADS_SOURCES):
+        return release(lists={"ads": [("propio.test", False), ("tercero.test", False)],
+                              "phishing": [("listado.test", False)]}, sources={"ads": sources})
+
+    def test_multi_source_kind_never_attributes_to_a_source_that_may_not_list_it(self):
+        a = fp.triage(report("tercero.test"), self.ads(), VIAS, [], NOW)
+        self.assertEqual(a.text_id, "listed_facts_multi")
+        self.assertFalse(a.close)
+        for claim in ("porque lo incluye la fuente", "because the source", "Si la fuente lo retira"):
+            self.assertNotIn(claim, a.comment)
+        self.assertIn("y al menos una de ellas lo incluye", " ".join(a.comment.split()))
+        self.assertIn(BLOCK_ES, a.comment)
+        self.assertIn(BLOCK_EN, a.comment)
+        issue, comments = {"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": a.comment}]
+        self.assertIsNone(fp.daily_look(issue, comments, self.ads(), VIAS, NOW + datetime.timedelta(days=3)))
+        end = fp.daily_look(issue, comments, self.ads(), VIAS, NOW + datetime.timedelta(days=14))
+        self.assertEqual(end.text_id, "still_listed_closed_multi")
+        self.assertEqual(end.add_labels, (fp.LABEL_STILL,))
+        self.assertNotIn("porque lo incluye la fuente", end.comment)
+        self.assertIn(BLOCK_ES, end.comment)
+        self.assertIn("sigue figurando en la lista de anuncios", " ".join(end.comment.split()))
+        r = fp.monthly_relation([{"number": 12, "name": "tercero.test"}], self.ads(), NOW)
+        self.assertEqual((r.still, r.actions), ([12], []))
+
+    def test_name_only_in_the_own_list_gets_the_same_sources_block(self):
+        own = fp.triage(report("propio.test"), self.ads(), VIAS, [], NOW)
+        third = fp.triage(report("tercero.test"), self.ads(), VIAS, [], NOW)
+        self.assertEqual(own.text_id, "listed_facts_multi")
+        self.assertEqual(own.comment.replace("propio.test", "N"), third.comment.replace("tercero.test", "N"))
+        self.assertNotIn(OWN[1], own.comment)
+        self.assertNotIn("**EgtKorin**", own.comment)
+
+    def test_own_list_is_known_by_its_manifest_url_never_by_a_name(self):
+        named = [("Fuente A", "https://a.test/x"), ("lista del propio proyecto", "https://c.test/own"),
+                 ("EgtKorin", "https://d.test/y")]
+        a = fp.triage(report("tercero.test"), self.ads(named), VIAS, [], NOW)
+        self.assertNotIn("revisión periódica de las listas\n", a.comment.split("Para pedir")[0])
+        self.assertIn("- **lista del propio proyecto**: https://c.test/", a.comment)
+        self.assertIn("- **EgtKorin**: https://d.test/", a.comment)
+
+    def test_a_source_held_out_of_the_publication_is_not_named(self):
+        vias = dict(VIAS, **{"Fuente C": "https://c.test/issues"})
+        a = fp.triage(report("tercero.test"), self.ads(), vias, [], NOW)
+        self.assertNotIn("Fuente C", a.comment)
+        self.assertNotIn("c.test", a.comment)
+
+    def test_a_danger_kind_never_uses_the_multi_source_texts(self):
+        two = [(SOURCE, "https://hole.cert.pl/x"), ("Otra", "https://otra.test/x")]
+        for kind in ("phishing", "malware"):
+            rel = release(lists={kind: [("listado.test", False)]}, sources={kind: two})
+            a = fp.triage(report(), rel, VIAS, [], NOW)
+            self.assertEqual(a.text_id, "lists_unreadable", kind)
+            first = fp.triage(report(), release(), VIAS, [], NOW)
+            end = fp.daily_look({"number": 7, "created_at": NOW}, [{"author": fp.BOT, "body": first.comment}], rel,
+                                VIAS, NOW + datetime.timedelta(days=14))
+            self.assertEqual(end.text_id, "still_listed_closed", kind)
+            self.assertNotIn("Otra", end.comment)
+
+    def test_multi_texts_match_counsels_text(self):
+        text = MULTI.read_text(encoding="utf-8")
+        texts = fp.load_texts()
+        for tid in ("listed_facts_multi", "still_listed_closed_multi"):
+            section = text[text.index("`%s`" % tid):]
+            section = section[:section.index("\n## ", 1)] if "\n## " in section else section
+            for lang, head in (("es", "**Español:**"), ("en", "**English:**")):
+                part = section[section.index(head) + len(head):]
+                quote, started = [], False
+                for line in part.splitlines():
+                    if line.startswith(">"):
+                        quote.append(line[2:] if line.startswith("> ") else "")
+                        started = True
+                    elif started and line.strip():
+                        break
+                self.assertEqual(" ".join(texts[tid][lang].split()), " ".join(" ".join(quote).split()),
+                                 (tid, lang))
 
 
 class Texts(unittest.TestCase):
