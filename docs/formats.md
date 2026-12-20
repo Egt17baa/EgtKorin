@@ -586,8 +586,8 @@ lo que sale pasa antes por la redacción del wifi (abajo).
 | Código (`qr.kind`) | Empieza por | Campos | Señales | `text_for_links` |
 |---|---|---|---|---|
 | `url` | `http://`, `https://`, sin espacios después | — | — | el enlace |
-| `wifi` | `WIFI:` | `ssid`, `security` (si hay `T`), `hidden` (si hay `H`) | `qr_wifi_open` (`T:nopass`, `T` vacío o sin `T`), `qr_wifi_weak` (`T:WEP`); `part` es el SSID | el SSID y lo que va tras el `;;` final |
-| `contact` | `MECARD:`, primera línea `BEGIN:VCARD` | `name`, `tel`, `email`, `url` | `qr_premium_number` por cada teléfono | sus URL y correos |
+| `wifi` | `WIFI:` | `ssid`, `security` (si hay `T`), `hidden` (si hay `H`) | `qr_wifi_open` (`T:nopass`, `T` vacío o sin `T`), `qr_wifi_weak` (`T:WEP`); `part` es el SSID | el SSID, los valores de WPA2-Enterprise y WPA3 y lo que va tras el `;;` final |
+| `contact` | `MECARD:`, primera línea `BEGIN:VCARD` | `name`, `tel`, `email`, `url` | `qr_premium_number` por cada teléfono (sin `part` si el teléfono se descartó como posible contraseña) | sus URL y correos |
 | `sms` | `SMSTO:`, `MMSTO:`, `sms:`, `mms:` | `number`, `message` | `qr_premium_number` | el mensaje |
 | `tel` | `tel:` | `number` | `qr_premium_number` | — |
 | `email` | `mailto:` | `to`, `subject` | — | direcciones, asunto y cuerpo |
@@ -606,39 +606,67 @@ lo que sale pasa antes por la redacción del wifi (abajo).
 - **Wifi.** Segmentos `CLAVE:VALOR` separados por `;`, con `\` que escapa el carácter siguiente
   (`\;`, `\,`, `\:`, `\\`), hasta el primer segmento vacío (el `;;` final); lo que va después sigue
   siendo un wifi y va a `text_for_links`. Las claves (sin distinguir mayúsculas) son `S`, `T`, `P`, `H`
-  y las de WPA2-Enterprise y WPA3 (`E`, `A`, `I`, `PH2`, `R`, `K`), que se leen y se descartan; cada
-  una una vez. Hace falta un `S` no vacío. Un `;` escapado es parte del valor: `S:red\;P:x` es un SSID
-  que escribió el autor, no una clave `P` (la redacción quita igualmente su `P:x`). Un `WIFI:` mal
-  formado (sin `S`, una clave repetida o desconocida, un segmento sin `:`) es `text`, y su
-  `text_for_links` son solo sus segmentos **iniciales** de clave exactamente `S`, `T` o `H`: el primero
-  de cualquier otra clase lo acaba (una clave casi `P`, como `\P:`, `XP:`, `PASS:` o `P=`, puede
-  llevar una contraseña).
+  y las de WPA2-Enterprise y WPA3 (`E`, `A`, `I`, `PH2`, `R`, `K`), que no son campos pero van a
+  `text_for_links` (ninguna es una contraseña, y un enlace en ellas se comprueba como cualquier
+  otro); cada una una vez. Hace falta un `S` no vacío. Un `;` escapado es parte del valor:
+  `S:red\;P:x` es un SSID que escribió el autor, no una clave `P` (la redacción quita igualmente su
+  `P:x`, y el SSID queda `red;`). Un `WIFI:` sin ningún segmento de una de esas claves antes del `;;`
+  (las claves sin distinguir mayúsculas y sin los caracteres que la redacción ignora; `Wifi: gratis…`)
+  no es un wifi: es `text`, entero y redactado. Uno con alguno pero mal formado (sin `S`, una clave
+  repetida o desconocida, un segmento sin `:`) es `text`, y su `text_for_links` son solo sus segmentos
+  **iniciales** de clave exactamente `S`, `T` o `H`: el primero de cualquier otra clase lo acaba (una
+  clave casi `P`, como `\P:`, `XP:`, `PASS:` o `P=`, puede llevar una contraseña).
 - **La contraseña de un wifi nunca se devuelve**, la lleve la forma que la lleve: ni en campos, ni en
-  señales, ni en `text_for_links`, ni en la salida `Debug`, ni en un error. Cada valor que sale pasa
-  por una redacción. Si el contenido, o el propio valor, tiene una **marca `WIFI`** (`wifi:` sin
-  distinguir mayúsculas, con espacios, barras invertidas o caracteres invisibles en medio, detrás de
-  cualquier palabra; un salto de línea sí la corta), cada **clave `P`** (una `p` y un `:`, con esos
-  mismos caracteres en medio) pierde su segmento, hasta el siguiente `;` sin escapar o el final. Un
-  `p://` que no empieza segmento es el esquema de un enlace (`http://`), no una clave. Con la marca,
-  también se descarta el valor que un analizador separó de su clave: una propiedad vCard cuya cabecera
-  acaba en `p` (`URL;P:secreto`) y el valor de un parámetro de query cuyo nombre tiene una clave `P`
-  (`P:=secreto`). Esto estrecha el «entero va a `text_for_links`» del plan para `text` (enmienda de la
-  Tarea 9): se acepta quitar de más, como un SSID `AP:Office` que se muestra `A`; una contraseña, no.
+  señales, ni en `text_for_links`, ni en la salida `Debug`, ni en un error. Si el contenido tiene una
+  **marca `WIFI`** (`wifi:` sin distinguir mayúsculas, con espacios, barras invertidas o caracteres
+  invisibles en medio, detrás de cualquier palabra; un salto de línea sí la corta; en un vCard, en sus
+  líneas ya desplegadas), cada **clave `P`** pierde su segmento, hasta el `;` que lo acaba o el final:
+  - Una clave `P` es una `p` y un `:` (sin distinguir mayúsculas, con esos mismos caracteres en medio)
+    que **empieza segmento**: al principio del valor o justo tras un `;`, un `:` o un salto de línea
+    (así `\P:` y `P\:` tras un `;` son claves). Una `P` mayúscula pegada a su `:` es clave **en
+    cualquier sitio** (`XP:`, `AP:Office`), como la encuentra ZXing, que busca el texto `P:` en
+    cualquier parte. Una `p:` minúscula dentro de una palabra (`help:`, `shop:`) no lo es.
+  - No son claves: la información de usuario y el puerto de un enlace `http://` o `https://`
+    (`https://wifi:p:@host`, `HTTPS://EVIL.SHOP:443`), porque son del enlace; ni una `P:` seguida de
+    `//` que no empieza segmento (`HTTP://`; así `XP://…` se queda entero: una contraseña que empiece
+    por `//` en esa posición se muestra, y se acepta).
+  - **El corte se hace en cada valor tal como lo tiene el analizador de su forma, antes de quitar sus
+    escapes**, para que un `;` escapado siga dentro de la contraseña: en los segmentos de `WIFI:` y
+    MECARD, en cada línea de un vCard y de un pago SEPA, en el mensaje de `SMSTO:`, en el enlace de un
+    `url` y en el contenido de un `text`, el segmento acaba en el siguiente `;` sin escapar (con un
+    número par de `\` delante); en un URI (`sms:`, `tel:`, `mailto:`, `geo:`, `bitcoin:`,
+    `ethereum:`), que se redacta entero antes de partirlo por `?`, `&` y `=` y de descodificarlo, y en
+    un valor vCard, que se desescapa después, acaba en el siguiente `;` sin `\` (ni `%5C`) justo
+    delante, porque `\\;` o `%5C;` serían un `;` escapado una vez descodificados. Luego cada valor que
+    sale, ya descodificado, se redacta otra vez (con una marca también en los valores descodificados,
+    como un `WIFI%3A`).
+  - En un vCard con la marca, se descarta el valor de una propiedad cuya cabecera acaba en una clave
+    `P` cuyo `:` tomó el vCard como suyo: su último parámetro es `p` tras su `=` (`URL;X=P:secreto`)
+    o, sin `=`, acaba en `p` (`URL;P:secreto`, `URL;XP:secreto`). Un valor de parámetro que solo acaba
+    en `p`, como el tipo de teléfono `TYPE=voip`, no lo es, y un teléfono de tarificación adicional
+    descartado así da igualmente `qr_premium_number`, sin `part`. En un query ya descodificado, se
+    descarta el valor cuyo nombre tiene una clave `P` (`xP%3A=secreto`).
+  - Esto estrecha el «entero va a `text_for_links`» del plan para `text` (enmienda de la Tarea 9): se
+    acepta quitar de más, como un SSID `AP:Office` que se muestra `A` o un texto con marca que dice
+    `SHOP: https://…`; una contraseña, no.
 - **Un enlace escondido en la contraseña nunca da un resultado limpio** (enmienda 71, §89). Todo lo
   que se quita por poder ser una contraseña (el `P` de un wifi, cada segmento redactado, los segmentos
   descartados de un `WIFI:` mal formado y lo que va tras su `;;`, los valores separados de su clave
-  `P`) se pasa, sin devolverlo nunca, por `check::extract` con la misma PSL y los mismos límites. Si
-  encuentra algo (un enlace, un dominio o un correo), `issues` lleva el problema
-  `wifi_password_holds_address`, sin contenido: con él, `level_of` da `unchecked` (o `caution` si hay
-  una señal de precaución, o `danger` si hay una de peligro), nunca `nomatch`. Sin PSL, una palabra con
-  forma de dominio (etiquetas unidas por puntos, la última de dos o más letras) lo da también: una
-  contraseña como `casa.pepe` cuenta, del lado seguro. `classify_qr` recibe la PSL
+  `P`, y los segmentos de clave `P` de cada línea del contenido que ningún valor ha conservado tal
+  cual en `text_for_links`) se pasa, tal cual, desescapado y descodificado, sin devolverlo nunca, por
+  `check::extract` con la misma PSL y los mismos límites. Si encuentra algo (un enlace, un dominio o
+  un correo), `issues` lleva el problema `wifi_password_holds_address`, sin contenido: con él,
+  `level_of` da `unchecked` (o `caution` si hay una señal de precaución, o `danger` si hay una de
+  peligro), nunca `nomatch`. Sin PSL, una palabra con forma de dominio (etiquetas unidas por puntos,
+  también los ideográficos y de ancho completo `。`, `｡` y `．`, la última de dos o más letras) lo da
+  también: una contraseña como `casa.pepe` cuenta, del lado seguro. `classify_qr` recibe la PSL
   (`classify_qr(contenido, psl, límites)`) y `QrSummary` lleva `issues` (como mucho ese problema).
 - **Contactos.** Solo nombre, teléfonos, correos y URL. MECARD: `N`, `TEL`, `EMAIL`, `URL`, con los
   escapes del wifi. vCard: líneas desplegadas (una línea que empieza por espacio o tabulador sigue a
   la anterior), sin grupo (`item1.`) ni parámetros; `FN` o, si no hay, los componentes no vacíos de
   `N` unidos por espacios; `TEL` sin `tel:`; hace falta una línea `END:VCARD`. Sin ninguno de los
-  cuatro datos es `text`.
+  cuatro datos (ni un teléfono de tarificación adicional descartado como posible contraseña) es
+  `text`.
 - **Números.** Se quitan los separadores visuales (espacio, `-`, `.`, `(`, `)`) y los parámetros tras
   `;`; queda un `+` opcional y de 1 a 20 cifras, o no es un número y el contenido es `text` (`*` y
   `#` incluidos). `qr_premium_number` solo para los números españoles de tarificación adicional que

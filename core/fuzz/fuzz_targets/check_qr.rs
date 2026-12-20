@@ -6,16 +6,24 @@
 //! field and signal part within `part_bytes`; signals unique, at most `signals_per_item`, QR
 //! signals only and only on their kinds; a `Text` has no field or signal; the text for links is
 //! never longer than the content. And the same text around a wifi password segment (`P:` and
-//! its near misses), first, after the text, or after a `WIFI` marker (spaces and invisible
-//! characters included) embedded in any form: the password appears nowhere in the summary's
-//! `Debug` output; and a password holding a link (one that starts its own segment) raises
-//! `wifi_password_holds_address`, so the level is never `nomatch`.
+//! its near misses; plain, and with an escaped `;` in the middle), first, after the text, or after
+//! a `WIFI` marker (spaces and invisible characters included) embedded in any form, with and
+//! without a PSL: no byte of the password appears in the summary's `Debug` output; a password
+//! holding a link raises `wifi_password_holds_address`, so the level is never `nomatch`; a
+//! premium-rate phone in a vCard that mentions wifi keeps its signal; and a link whose user info
+//! looks like a wifi key stays whole in the text for links.
 use korin_core::check::{
-    CheckLimits, IssueCode, Level, QrError, QrKind, SignalCode, classify_qr, level_of,
+    CheckLimits, IssueCode, Level, PublicSuffixes, QrError, QrKind, SignalCode, classify_qr,
+    level_of,
 };
 use libfuzzer_sys::fuzz_target;
 
 const SENTINEL: &str = "Qx7SENTINELpw";
+/// The sentinel with an escaped `;` in the middle, and its two halves.
+const ESCAPED: &str = r"Qx7SEN\;TINELpw";
+const HALVES: [&str; 2] = ["Qx7SEN", "TINELpw"];
+const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
+const LINK: &str = "https://wifi:p:@evil.example:8080/login";
 
 fn check(payload: &str, limits: &CheckLimits) {
     let Ok(s) = classify_qr(payload, None, limits) else {
@@ -46,22 +54,26 @@ fn check(payload: &str, limits: &CheckLimits) {
         assert!(s.fields.is_empty() && s.signals.is_empty());
     }
     if s.kind == QrKind::Url {
-        assert!(payload.contains(s.text_for_links.as_str()));
+        // The link, unless a wifi password segment was cut out of it.
+        let head = s.text_for_links.get(..4).unwrap_or_default();
+        assert!(head.eq_ignore_ascii_case("http"));
         assert!(!s.text_for_links.chars().any(char::is_whitespace));
     }
     assert!(s.text_for_links.len() <= payload.len());
     assert!(s.issues.is_empty() || s.issues == [IssueCode::WifiPasswordHoldsAddress]);
 }
 
-fn no_password(payload: &str) {
-    let s = classify_qr(payload, None, &CheckLimits::default()).expect("within the limit");
+fn no_password(payload: &str, psl: Option<&PublicSuffixes>) {
+    let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
     let debug = format!("{s:?}");
-    assert!(!debug.contains(SENTINEL), "{payload:?} leaked: {debug}");
+    for half in HALVES {
+        assert!(!debug.contains(half), "{payload:?} leaked: {debug}");
+    }
 }
 
 /// A password that is a link: never shown, and never a clean result.
-fn hidden_link(payload: &str) {
-    let s = classify_qr(payload, None, &CheckLimits::default()).expect("within the limit");
+fn hidden_link(payload: &str, psl: Option<&PublicSuffixes>) {
+    let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
     let debug = format!("{s:?}");
     assert!(!debug.contains(SENTINEL), "{payload:?} leaked: {debug}");
     assert_eq!(
@@ -91,38 +103,46 @@ fuzz_target!(|data: &[u8]| {
         .chars()
         .filter(|&c| c != '\\' && !c.is_whitespace())
         .collect();
-    if text.len() > 1000 || bare.contains(SENTINEL) {
+    if text.len() > 1000 || HALVES.iter().any(|h| bare.contains(h)) {
         return;
     }
+    let psl = PublicSuffixes::from_kps1(KPS1.as_bytes()).expect("the fuzz KPS1 loads");
     let pick = |i: usize, options: &[&'static str]| {
         let b = data.get(i).copied().unwrap_or_default();
         options[usize::from(b) % options.len()]
     };
+    let with_psl = data.get(4).is_some_and(|b| b % 2 == 1);
+    let psl = with_psl.then_some(&psl);
     let key = pick(
         0,
         &["P:", "p:", "\\P:", "P\\:", "XP:", " P :", "\u{200b}P:"],
     );
-    no_password(&format!("WIFI:{key}{SENTINEL};{text}"));
+    // A `P` right before its `:` is a key anywhere; any other spelling only where a segment starts.
+    let glue = if key.contains("P:") { "" } else { ";" };
+    let secret = if data.get(5).is_some_and(|b| b % 2 == 1) {
+        ESCAPED
+    } else {
+        SENTINEL
+    };
+    no_password(&format!("WIFI:{key}{secret};{text}"), psl);
     let before = text.trim_end_matches('\\');
-    no_password(&format!("WIFI:{before};{key}{SENTINEL};{before}"));
-    no_password(&format!("WIFI:{before};{key}{SENTINEL}"));
+    no_password(&format!("WIFI:{before};{key}{secret};{before}"), psl);
+    no_password(&format!("WIFI:{before};{key}{secret}"), psl);
 
     // A `WIFI` marker embedded in any form, the password segment somewhere after it.
-    let prefix = pick(
-        1,
-        &[
-            "",
-            "MECARD:N:x;URL:",
-            "BEGIN:VCARD\nURL:",
-            "SMSTO:600111222:",
-            "sms:600111222?body=",
-            "mailto:a@b.example?subject=",
-            "geo:1,2?q=",
-            "bitcoin:bc1q?label=",
-            "https://a.example/?",
-            "Wifi del bar: ",
-        ],
-    );
+    let (prefix, suffix) = [
+        ("", ""),
+        ("MECARD:N:x;URL:", ""),
+        ("BEGIN:VCARD\nURL:", ""),
+        ("BEGIN:VCARD\nURL:", "\nEND:VCARD"),
+        ("SMSTO:600111222:", ""),
+        ("sms:600111222?body=", ""),
+        ("mailto:a@b.example?subject=", ""),
+        ("geo:1,2?q=", ""),
+        ("bitcoin:bc1q?label=", ""),
+        ("https://a.example/?", ""),
+        ("Wifi del bar: ", ""),
+    ][usize::from(data.get(1).copied().unwrap_or_default()) % 11];
     let marker = pick(
         2,
         &[
@@ -135,6 +155,13 @@ fuzz_target!(|data: &[u8]| {
             "Wi\u{feff}Fi\u{2060}:",
         ],
     );
+    // In a vCard the password stays in the URL's line: a line of its own is another property,
+    // whose head follows the vCard's rules (`TYPE=voip` is no key).
+    let text = if prefix.starts_with("BEGIN:VCARD") {
+        text.replace(['\n', '\r'], " ")
+    } else {
+        text
+    };
     let cut = data.get(3).map_or(0, |&b| usize::from(b));
     let mut at = cut.min(text.len());
     while !text.is_char_boundary(at) {
@@ -142,9 +169,54 @@ fuzz_target!(|data: &[u8]| {
     }
     let (a, b) = text.split_at(at);
     let b = b.trim_end_matches('\\');
-    no_password(&format!("{prefix}{a}{marker}{b};{key}{SENTINEL};{a}"));
-    hidden_link(&format!(
-        "{prefix}{a}{marker}{b};{key}https://{SENTINEL}.example/x;{a}"
-    ));
-    no_password(&format!("{prefix}{marker}{b}{key}{SENTINEL}"));
+    no_password(
+        &format!("{prefix}{a}{marker}{b};{key}{secret};{a}{suffix}"),
+        psl,
+    );
+    hidden_link(
+        &format!("{prefix}{a}{marker}{b};{key}https://{SENTINEL}.example/x;{a}{suffix}"),
+        psl,
+    );
+    no_password(
+        &format!("{prefix}{marker}{b}{glue}{key}{secret}{suffix}"),
+        psl,
+    );
+
+    // No lost signal: a premium-rate phone in a vCard that mentions wifi.
+    let line = |t: &str| t.replace(['\n', '\r'], " ");
+    let param = pick(
+        6,
+        &[
+            "TYPE=voip",
+            "TYPE=VOIP",
+            "TYPE=cell,voip",
+            "VOIP",
+            "P",
+            "CELL",
+        ],
+    );
+    let card = format!(
+        "BEGIN:VCARD\nNOTE:{}{marker}{}\nTEL;{param}:+34806123456\nEND:VCARD",
+        line(a),
+        line(b)
+    );
+    let s = classify_qr(&card, psl, &CheckLimits::default()).expect("within the limit");
+    assert_eq!(s.kind, QrKind::Contact, "{card:?}");
+    assert!(
+        s.signals
+            .iter()
+            .any(|x| x.code == SignalCode::QrPremiumNumber),
+        "{card:?}: {s:?}"
+    );
+
+    // No link hidden: a link whose user info looks like a wifi key, after a text with no key.
+    let plain = |t: &str| -> String {
+        t.chars()
+            .filter(|c| !matches!(c, 'p' | 'P' | '\\'))
+            .collect()
+    };
+    let note = format!("Mira {}{marker}{}; {LINK}", plain(a), plain(b));
+    let s = classify_qr(&note, psl, &CheckLimits::default()).expect("within the limit");
+    assert!(s.text_for_links.contains(LINK), "{note:?}: {s:?}");
+    assert!(s.issues.is_empty(), "{note:?}: {s:?}");
 });

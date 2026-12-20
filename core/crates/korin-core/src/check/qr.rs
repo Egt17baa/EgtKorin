@@ -23,14 +23,19 @@
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:
 //!
-//! - A `WIFI:` content that does not read as a wifi is a text whose links are only its leading `S`,
-//!   `T` and `H` segments; the first segment of any other kind ends it.
-//! - Every value that leaves [`classify_qr`] goes through one redaction pass ([`redact`]): when
-//!   the content, or the value itself, holds a `WIFI` marker (`wifi:` in any letter case, with
-//!   spaces, backslashes and invisible characters anywhere in it, after any words), each `P` key
-//!   (a `p` and a `:`, the same characters ignored between them) loses its segment, up to the next
-//!   unescaped `;` or the end. This narrows the plan's «Text: whole content to the links» (plan 5c
-//!   amendment of Task 9, fix round 1): removing too much is accepted, a password is not.
+//! - A `WIFI:` content with a segment of a wifi key but that does not read as a wifi is a text
+//!   whose links are only its leading `S`, `T` and `H` segments; the first segment of any other
+//!   kind ends it. One with no segment of a wifi key (`Wifi: gratis…`) is a plain text.
+//! - When the content holds a `WIFI` marker (`wifi:` in any letter case, with spaces, backslashes
+//!   and invisible characters anywhere in it, after any words), each `P` key ([`redact`]) loses
+//!   its segment, up to the `;` that ends it or the end. The cut is made on each value as its
+//!   form's parser has it, before that parser unescapes or decodes it, so an escaped `;` stays
+//!   inside the password; and once more on every value that leaves [`classify_qr`]. This narrows
+//!   the plan's «Text: whole content to the links» (plan 5c amendment of Task 9, fix round 1):
+//!   removing too much is accepted, a password is not.
+//! - The redaction never takes a link's user info or port for a key, never a vCard phone type
+//!   (`TYPE=voip`) and never a premium-rate signal: a phone number dropped as a possible password
+//!   still raises it, with no part.
 //! - What is left out because it may be a password is still searched with [`extract`]: a link, a
 //!   domain or an e-mail address in it raises [`IssueCode::WifiPasswordHoldsAddress`], with no
 //!   content, so that the level is never «Sin coincidencias» (plan 5c amendment 71, §89).
@@ -44,6 +49,7 @@ use super::extract::extract;
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
+use std::borrow::Cow;
 
 /// Values of one repeated key ([`QrSummary::fields`]) at most: the phones, e-mails and URLs of a
 /// contact, the numbers of an SMS, the addresses of an e-mail. The rest are not shown, but still
@@ -70,8 +76,8 @@ const PREMIUM_RANGES: [(&str, usize); 5] =
     [("803", 9), ("806", 9), ("807", 9), ("905", 9), ("118", 5)];
 
 /// Keys of a `WIFI:` content: `S` (SSID), `T` (security), `P` (password), `H` (hidden), and the
-/// WPA2-Enterprise and WPA3 ones (`E`, `A`, `I`, `PH2`, `R`, `K`), which are read and dropped. Any
-/// other key makes the content malformed.
+/// WPA2-Enterprise and WPA3 ones (`E`, `A`, `I`, `PH2`, `R`, `K`), which are no fields but go to
+/// the links. Any other key makes the content malformed.
 const WIFI_KEYS: [&str; 10] = ["S", "T", "P", "H", "E", "A", "I", "PH2", "R", "K"];
 
 /// What a QR code holds.
@@ -174,12 +180,12 @@ pub fn classify_qr(
         return Err(QrError::TooLarge);
     }
     let body = payload.trim().trim_start_matches('\u{feff}').trim_start();
-    let mut out = Out::new(limits);
+    let mut out = Out::new(limits, has_wifi_marker(payload));
     let read = if let Some(rest) = strip_prefix_ci(body, "WIFI:") {
-        if wifi(rest, &mut out) {
-            Some(QrKind::Wifi)
-        } else {
-            return Ok(out.finish(QrKind::Text, payload, psl));
+        match wifi(rest, &mut out) {
+            WifiRead::Wifi => Some(QrKind::Wifi),
+            WifiRead::Malformed => return Ok(out.finish(QrKind::Text, payload, psl)),
+            WifiRead::NotWifi => None,
         }
     } else if let Some(rest) = strip_prefix_ci(body, "MECARD:") {
         mecard(rest, &mut out).map(|()| QrKind::Contact)
@@ -209,38 +215,46 @@ pub fn classify_qr(
         || strip_prefix_ci(body, "https://").is_some())
         && !body.chars().any(char::is_whitespace)
     {
-        out.link(body);
+        let link = out.clean(body, End::Exact);
+        out.link(&link);
         Some(QrKind::Url)
     } else {
         None
     };
-    let kind = read.unwrap_or_else(|| {
-        let hidden = std::mem::take(&mut out.hidden);
-        out = Out::new(limits);
-        out.hidden = hidden;
-        out.link(payload);
+    let kind = if let Some(kind) = read {
+        kind
+    } else {
+        // What a reader collected before it gave up is dropped, but not what it hid.
+        let mut text = Out::new(limits, out.armed);
+        text.hidden = std::mem::take(&mut out.hidden);
+        let link = text.clean(payload, End::Exact);
+        text.link(&link);
+        out = text;
         QrKind::Text
-    });
+    };
     Ok(out.finish(kind, payload, psl))
 }
 
-/// What a reader collects, as read: fields, signals and the parts for the links. [`Out::finish`]
-/// redacts, cuts and bounds them.
+/// What a reader collects, as read: fields, signals and the parts for the links, each already
+/// redacted as its form's parser has it ([`Out::clean`]). [`Out::finish`] redacts them once more,
+/// cuts and bounds them.
 struct Out<'l> {
     limits: &'l CheckLimits,
+    /// Whether the content holds a `WIFI` marker: then [`Out::clean`] cuts every `P` key.
+    armed: bool,
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
-    /// Each part, and whether it always goes through the redaction as if after a `WIFI` marker.
-    links: Vec<(String, bool)>,
+    links: Vec<String>,
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
 }
 
 impl<'l> Out<'l> {
-    fn new(limits: &'l CheckLimits) -> Self {
+    fn new(limits: &'l CheckLimits, armed: bool) -> Self {
         Out {
             limits,
+            armed,
             fields: Vec::new(),
             signals: Vec::new(),
             links: Vec::new(),
@@ -248,11 +262,25 @@ impl<'l> Out<'l> {
         }
     }
 
-    /// Something left out because it may be a wifi password.
+    /// Something left out because it may be a wifi password, as written: it is searched as it
+    /// is, unescaped and percent-decoded.
     fn hide(&mut self, text: &str) {
-        if !text.is_empty() {
-            self.hidden.push(text.to_string());
+        hide_into(&mut self.hidden, text);
+    }
+
+    /// `raw`, a value as its form's parser has it before unescaping or decoding it, without the
+    /// segment of each `P` key when the content holds a `WIFI` marker ([`redact`], ending each
+    /// segment as `end` says). What is cut is hidden.
+    fn clean<'s>(&mut self, raw: &'s str, end: End) -> Cow<'s, str> {
+        if !self.armed {
+            return Cow::Borrowed(raw);
         }
+        let mut removed = Vec::new();
+        let kept = redact(raw, end, &mut removed);
+        for piece in &removed {
+            self.hide(piece);
+        }
+        kept
     }
 
     fn field(&mut self, key: &'static str, value: &str) {
@@ -273,14 +301,7 @@ impl<'l> Out<'l> {
     /// A part of the content for the links. Empty parts are dropped.
     fn link(&mut self, text: &str) {
         if !text.is_empty() {
-            self.links.push((text.to_string(), false));
-        }
-    }
-
-    /// A part of a `WIFI:` content for the links: every `P` key in it is redacted.
-    fn link_armed(&mut self, text: &str) {
-        if !text.is_empty() {
-            self.links.push((text.to_string(), true));
+            self.links.push(text.to_string());
         }
     }
 
@@ -292,45 +313,39 @@ impl<'l> Out<'l> {
         }
     }
 
-    /// The summary: every value redacted ([`redact`]), then cut to `part_bytes`; the signals
-    /// once each and at most `signals_per_item`; the links joined by line breaks; and
-    /// [`IssueCode::WifiPasswordHoldsAddress`] when anything left out as a possible password holds
-    /// a link, a domain or an e-mail address ([`holds_address`]), so that a link hidden in a
-    /// password never makes the result look clean.
+    /// The summary: every value redacted once more ([`redact`], as it leaves, after its form's
+    /// escapes), then cut to `part_bytes`; the signals once each and at most `signals_per_item`;
+    /// the links joined by line breaks; and [`IssueCode::WifiPasswordHoldsAddress`] when anything
+    /// left out as a possible password holds a link, a domain or an e-mail address
+    /// ([`holds_address`]), so that a link hidden in a password never makes the result look clean.
     ///
-    /// When the content or any of its values holds a `WIFI` marker (a wifi always does), every
-    /// value is redacted throughout, wherever the marker is: the parse may have split the wifi
-    /// text into several values, and a substring reader (ZXing's) finds a `P:` anywhere. An SSID
-    /// such as `AP:Office` is then shown as `A`: removing too much is accepted, a password is not.
-    /// The content itself is redacted the same way, only to collect what is left out: a password
-    /// segment that no parsed value kept is searched too.
+    /// When the content or any of its values holds a `WIFI` marker (a percent-encoded one shows
+    /// only once decoded), every value is redacted, wherever the marker is: the parse may have
+    /// split the wifi text into several values. Each line of the content is redacted the same way,
+    /// only to collect what is left out: a password segment that no parsed value kept (a MECARD
+    /// segment with no key) is searched too, unless the text for links holds it as it is.
     fn finish(mut self, kind: QrKind, payload: &str, psl: Option<&PublicSuffixes>) -> QrSummary {
         let part = self.limits.part_bytes;
-        let mode = if has_wifi_marker(payload)
+        let armed = self.armed
+            || has_wifi_marker(payload)
             || self.fields.iter().any(|(_, v)| has_wifi_marker(v))
-            || self.links.iter().any(|(v, _)| has_wifi_marker(v))
-        {
-            Redact::Armed
-        } else {
-            Redact::Marker
-        };
+            || self.links.iter().any(|v| has_wifi_marker(v));
         let mut hidden = std::mem::take(&mut self.hidden);
-        if mode == Redact::Armed {
-            let mut raw = Vec::new();
-            let _ = redact(payload, Redact::Armed, &mut raw);
-            for piece in raw {
-                hidden.push(unescape(&piece));
-                hidden.push(piece);
+        let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
+            if armed {
+                redact(v, End::Exact, hidden).into_owned()
+            } else {
+                v.to_string()
             }
-        }
+        };
         let fields = self
             .fields
             .iter()
-            .map(|(k, v)| (*k, cut(&redact(v, mode, &mut hidden), part).to_string()))
+            .map(|(k, v)| (*k, cut(&scrub(v, &mut hidden), part).to_string()))
             .collect();
         let mut signals: Vec<Signal> = Vec::new();
         for (code, raw) in &self.signals {
-            let signal = Signal::new(*code, cut(&redact(raw, mode, &mut hidden), part));
+            let signal = Signal::new(*code, cut(&scrub(raw, &mut hidden), part));
             if signals.len() < self.limits.signals_per_item && !signals.contains(&signal) {
                 signals.push(signal);
             }
@@ -338,12 +353,26 @@ impl<'l> Out<'l> {
         let links: Vec<String> = self
             .links
             .iter()
-            .map(|(v, armed)| {
-                let mode = if *armed { Redact::Armed } else { mode };
-                redact(v, mode, &mut hidden).into_owned()
-            })
+            .map(|v| scrub(v, &mut hidden))
             .filter(|v| !v.is_empty())
             .collect();
+        let text_for_links = links.join("\n");
+        if armed {
+            let mut raw = Vec::new();
+            for line in payload.lines() {
+                let _ = redact(line, End::Wide, &mut raw);
+            }
+            for piece in &raw {
+                let mut variants = Vec::new();
+                hide_into(&mut variants, piece);
+                // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already.
+                hidden.extend(
+                    variants
+                        .into_iter()
+                        .filter(|v| !text_for_links.contains(v.as_str())),
+                );
+            }
+        }
         let issues = if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
             vec![IssueCode::WifiPasswordHoldsAddress]
         } else {
@@ -353,16 +382,26 @@ impl<'l> Out<'l> {
             kind,
             fields,
             signals,
-            text_for_links: links.join("\n"),
+            text_for_links,
             issues,
         }
     }
 }
 
+/// Appends to `hidden` a possible password as written, unescaped and percent-decoded.
+fn hide_into(hidden: &mut Vec<String>, text: &str) {
+    if !text.is_empty() {
+        hidden.push(text.to_string());
+        hidden.push(unescape(text));
+        hidden.push(percent_decode(text));
+    }
+}
+
 /// Whether `text`, a possible wifi password that is never shown, holds a link, a bare domain or
 /// an e-mail address: what [`extract`] finds in it with the same PSL and limits, or, without a
-/// PSL (no bare domain can be told), a word shaped like a domain (labels joined by dots, the last
-/// one of two or more letters). The safe side: a password like `casa.pepe` raises it too.
+/// PSL (no bare domain can be told), a word shaped like a domain (labels joined by dots, the
+/// ideographic and full-width ones included, the last one of two or more letters). The safe side:
+/// a password like `casa.pepe` raises it too.
 fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
     let found = extract(text, psl, limits);
     if !found.items.is_empty() || found.more > 0 {
@@ -371,7 +410,14 @@ fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits)
     if psl.is_some() {
         return false;
     }
-    let visible: String = text.chars().filter(|&c| !is_skipped(c)).collect();
+    let visible: String = text
+        .chars()
+        .filter(|&c| !is_skipped(c))
+        .map(|c| match c {
+            '\u{3002}' | '\u{ff0e}' | '\u{ff61}' => '.',
+            c => c,
+        })
+        .collect();
     visible
         .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '.'))
         .any(|word| {
@@ -386,13 +432,38 @@ fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits)
 
 // --- Redaction of wifi passwords --------------------------------------------------------------
 
-/// Where [`redact`] looks for a `P` key, besides after a `WIFI` marker in the value itself.
+/// Where a password segment ends: at the first `;` after its key that…
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Redact {
-    /// Nowhere else.
-    Marker,
-    /// Anywhere.
-    Armed,
+enum End {
+    /// … is not escaped (an even number of `\` right before it): the value is read as it is, or
+    /// its parser has already split it at such a `;` (a `WIFI:` or MECARD segment).
+    Exact,
+    /// … has no `\` (nor `%5C`) right before it: the value's parser unescapes or decodes it
+    /// after this (a vCard value, a URI), and `\\;` or `%5C;` would then be an escaped `;`.
+    Wide,
+}
+
+impl End {
+    /// The byte offset of the `;` that ends a segment, at or after `from`.
+    fn find(self, s: &str, from: usize) -> Option<usize> {
+        match self {
+            End::Exact => next_unescaped(s, from, ';'),
+            End::Wide => {
+                let bytes = s.as_bytes();
+                s.get(from..)?
+                    .match_indices(';')
+                    .map(|(i, _)| from + i)
+                    .find(|&i| {
+                        let backslash = i.checked_sub(1).and_then(|k| bytes.get(k)) == Some(&b'\\');
+                        let percent = i
+                            .checked_sub(3)
+                            .and_then(|k| bytes.get(k..i))
+                            .is_some_and(|b| b.eq_ignore_ascii_case(b"%5c"));
+                        !backslash && !percent
+                    })
+            }
+        }
+    }
 }
 
 /// Skipped when looking for a `WIFI` marker or a `P` key: white space and control characters but
@@ -453,43 +524,102 @@ fn has_wifi_marker(s: &str) -> bool {
     marker_end(&skeleton(s)).is_some()
 }
 
-/// Whether `s` holds a `P` key anywhere (a `p` and a `:`, skipped characters between them).
+/// Whether `s` holds a `P` key ([`redact`]).
 fn has_p_key(s: &str) -> bool {
-    skeleton(s)
-        .windows(2)
-        .any(|w| matches!(w, [(_, 'p'), (_, ':')]))
+    matches!(redact(s, End::Exact, &mut Vec::new()), Cow::Owned(_))
 }
 
-/// Whether `s` ends with the `p` of a `P` key whose `:` a parser took as its own separator (a
-/// vCard property's `:`).
-fn ends_with_p(s: &str) -> bool {
-    skeleton(s).last().is_some_and(|&(_, c)| c == 'p')
+/// Whether a vCard property's head ends with the `P` of a key whose `:` the vCard took as the
+/// property's own (`URL;P:secret`): its last parameter, ignoring the characters [`is_skipped`]
+/// ignores, is `p` after its `=` (`X=P`), or, with no `=`, ends with `p` (`P`, `\P`, `XP`). A
+/// parameter value that merely ends in `p`, like the phone type `TYPE=voip`, is no key.
+fn head_ends_with_p_key(head: &str) -> bool {
+    let last = head.rsplit(';').next().unwrap_or_default();
+    let last: String = skeleton(last).into_iter().map(|(_, c)| c).collect();
+    match last.rsplit_once('=') {
+        Some((_, value)) => value == "p",
+        None => last.ends_with('p'),
+    }
 }
 
-/// `s` without the segment of each `P` key that `mode`, or a `WIFI` marker in `s`, puts in reach:
-/// from the `p` to the next unescaped `;` (kept) or the end. A `p:` followed by `//` that does not
-/// start a segment is a link's scheme (`http://`), not a key. Each removed value (what follows the
-/// key's `:`) is appended to `removed`.
-fn redact<'s>(s: &'s str, mode: Redact, removed: &mut Vec<String>) -> std::borrow::Cow<'s, str> {
+/// The authorities of the `http://` and `https://` links in `s` (ASCII letter case ignored): the
+/// byte offsets of their start, of the end of their user info (the last `@`; the start if there
+/// is none) and of their end (the first `/`, `?`, `#`, `\`, `;`, white space or the end).
+fn link_authorities(s: &str) -> Vec<(usize, usize, usize)> {
+    // ASCII lower-casing keeps every byte offset.
+    let lower = s.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for scheme in ["http://", "https://"] {
+        for (i, _) in lower.match_indices(scheme) {
+            let start = i + scheme.len();
+            let rest = s.get(start..).unwrap_or_default();
+            let len = rest
+                .find(|c: char| matches!(c, '/' | '?' | '#' | '\\' | ';') || c.is_whitespace())
+                .unwrap_or(rest.len());
+            let user_end = rest
+                .get(..len)
+                .and_then(|a| a.rfind('@'))
+                .map_or(start, |at| start + at);
+            found.push((start, user_end, start + len));
+        }
+    }
+    found
+}
+
+/// Whether the `p` at byte `p` and the `:` at byte `colon` of `s` belong to a link's authority:
+/// the `p` is in its user info (`https://wifi:p:@host`), or the `:` starts its port
+/// (`https://evil.shop:443`). A link's own user info and port are not a wifi password.
+fn in_link_authority(
+    authorities: &[(usize, usize, usize)],
+    s: &str,
+    p: usize,
+    colon: usize,
+) -> bool {
+    authorities.iter().any(|&(start, user_end, end)| {
+        (start..user_end).contains(&p)
+            || ((start..end).contains(&p)
+                && colon < end
+                && s.get(colon + 1..end)
+                    .is_some_and(|port| port.bytes().all(|b| b.is_ascii_digit())))
+    })
+}
+
+/// `s` without the segment of each `P` key in it: from the `p` to the `;` that ends the segment
+/// (kept), as `end` says, or the end of `s`. Each removed value (what follows the key's `:`) is
+/// appended to `removed`.
+///
+/// A `P` key is a `p` and a `:`, with only characters that [`is_skipped`] ignores between them,
+/// letter case ignored, that starts a segment: first in `s`, or right after a `;`, a `:` or a line
+/// break (those characters ignored too, so `\P:` and `P\:` after a `;` are keys). An upper-case
+/// `P` right before a `:` is a key anywhere (`XP:`, `AP:Office`), as ZXing's reader, which looks
+/// for the text `P:` anywhere, finds it; but not when `//` follows and it starts no segment
+/// (`HTTP://`, and so `XP://…`: a password that starts with `//` there is kept), nor when it is in
+/// a link's authority ([`in_link_authority`]). A lower-case `p:` inside a word (`help:`, `shop:`)
+/// is no key.
+fn redact<'s>(s: &'s str, end: End, removed: &mut Vec<String>) -> Cow<'s, str> {
     let sk = skeleton(s);
-    let marker = marker_end(&sk);
+    let authorities = link_authorities(s);
     let ch = |j: usize| sk.get(j).map(|&(_, c)| c);
+    let at = |j: usize| sk.get(j).map_or(s.len(), |&(i, _)| i);
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     let mut j = 0;
     while j + 1 < sk.len() {
-        let after_marker = marker.is_some_and(|m| j >= m);
         if ch(j) == Some('p') && ch(j + 1) == Some(':') {
-            let segment_start = j == 0 || ch(j - 1) == Some(';') || marker == Some(j);
+            let (p, colon) = (at(j), at(j + 1));
+            let segment_start = j
+                .checked_sub(1)
+                .is_none_or(|k| matches!(ch(k), Some(';' | ':' | '\n' | '\r')));
+            let literal = s.get(p..).is_some_and(|rest| rest.starts_with("P:"));
             let scheme = ch(j + 2) == Some('/') && ch(j + 3) == Some('/');
-            let in_reach = mode == Redact::Armed || after_marker;
-            if in_reach && (segment_start || !scheme) {
-                let from = sk.get(j).map_or(s.len(), |&(i, _)| i);
-                let colon_end = sk.get(j + 1).map_or(s.len(), |&(i, _)| i + 1);
-                let to = next_unescaped(s, colon_end, ';').unwrap_or(s.len());
+            if (segment_start || (literal && !scheme))
+                && !in_link_authority(&authorities, s, p, colon)
+            {
+                let colon_end = colon + 1;
+                let to = end.find(s, colon_end).unwrap_or(s.len());
                 if let Some(value) = s.get(colon_end..to).filter(|v| !v.is_empty()) {
                     removed.push(value.to_string());
                 }
-                cuts.push((from, to));
+                cuts.push((p, to));
                 while sk.get(j).is_some_and(|&(i, _)| i < to) {
                     j += 1;
                 }
@@ -499,16 +629,16 @@ fn redact<'s>(s: &'s str, mode: Redact, removed: &mut Vec<String>) -> std::borro
         j += 1;
     }
     if cuts.is_empty() {
-        return std::borrow::Cow::Borrowed(s);
+        return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());
-    let mut at = 0;
+    let mut kept_from = 0;
     for (from, to) in cuts {
-        out.push_str(s.get(at..from).unwrap_or_default());
-        at = to;
+        out.push_str(s.get(kept_from..from).unwrap_or_default());
+        kept_from = to;
     }
-    out.push_str(s.get(at..).unwrap_or_default());
-    std::borrow::Cow::Owned(out)
+    out.push_str(s.get(kept_from..).unwrap_or_default());
+    Cow::Owned(out)
 }
 
 /// The byte offset of the first `sep` at or after `from` that is not escaped by a `\`.
@@ -528,15 +658,27 @@ fn next_unescaped(s: &str, from: usize, sep: char) -> Option<usize> {
 
 // --- Wifi -------------------------------------------------------------------------------------
 
+/// What [`wifi`] made of a `WIFI:` content.
+enum WifiRead {
+    /// A wifi.
+    Wifi,
+    /// A content with a segment of a wifi key that does not read as a wifi: a text, whose links
+    /// [`wifi`] has left in the output.
+    Malformed,
+    /// A content with no segment of a wifi key before its end (`Wifi: gratis…`): a plain text,
+    /// nothing left in the output.
+    NotWifi,
+}
+
 /// `WIFI:` (the ZXing format): `KEY:VALUE` segments separated by `;`, with `\` escaping the next
 /// character, up to the first empty segment (the `;;` that ends it). `S` is required and not
 /// empty; a key is one of [`WIFI_KEYS`] and appears once. An escaped `;` is part of a value, so
-/// `S:net\;P:x` is an SSID the author wrote, not a `P` key, and the content is a wifi (the output
-/// still drops its `P:` part, [`Out::finish`]). What follows the end goes to the links, redacted
-/// as wifi text. The password is only searched for an address ([`Out::hide`]). A malformed content
-/// (`false`) leaves in `out` its leading `S`, `T` and `H` segments for the links, and hides the
-/// rest.
-fn wifi(rest: &str, out: &mut Out<'_>) -> bool {
+/// `S:net\;P:x` is an SSID the author wrote, not a `P` key, and the content is a wifi (the SSID
+/// still loses its `P:` part, [`Out::clean`], before it is unescaped). The password is only
+/// searched for an address ([`Out::hide`]); the WPA2-Enterprise and WPA3 values go to the links.
+/// What follows the end goes to the links, redacted as wifi text. A malformed content leaves in
+/// `out` its leading `S`, `T` and `H` segments for the links, and hides the rest.
+fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
     let ranges = split_ranges(rest, ';');
     let end = ranges
         .iter()
@@ -551,10 +693,17 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> bool {
         .get(end)
         .and_then(|&(a, _)| rest.get(a + 1..))
         .unwrap_or_default();
+    if !body
+        .iter()
+        .any(|segment| split_key(segment).is_some_and(|(key, _)| is_wifi_key(key)))
+    {
+        return WifiRead::NotWifi;
+    }
     let mut seen: Vec<String> = Vec::new();
     let mut ssid = None;
     let mut security = None;
     let mut hidden = None;
+    let mut enterprise: Vec<String> = Vec::new();
     let mut malformed = false;
     for segment in &body {
         let Some((key, value)) = split_key(segment) else {
@@ -566,12 +715,16 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> bool {
             malformed = true;
             break;
         }
-        match key.as_str() {
-            "S" => ssid = Some(unescape(value)),
-            "T" => security = Some(unescape(value)),
-            "H" => hidden = Some(unescape(value)),
-            "P" => out.hide(&unescape(value)),
-            _ => {}
+        if key == "P" {
+            out.hide(value);
+        } else {
+            let value = unescape(&out.clean(value, End::Exact));
+            match key.as_str() {
+                "S" => ssid = Some(value),
+                "T" => security = Some(value),
+                "H" => hidden = Some(value),
+                _ => enterprise.push(value),
+            }
         }
         seen.push(key);
     }
@@ -579,13 +732,16 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> bool {
         Some(ssid) if !malformed && !ssid.is_empty() => ssid,
         _ => {
             let kept = wifi_fallback(&body);
-            let text: Vec<String> = kept.iter().map(|s| unescape(s)).collect();
-            out.link_armed(&text.join("\n"));
+            let text: Vec<String> = kept
+                .iter()
+                .map(|segment| unescape(&out.clean(segment, End::Exact)))
+                .collect();
+            out.link(&text.join("\n"));
             for segment in body.iter().skip(kept.len()) {
-                out.hide(&unescape(segment));
+                out.hide(segment);
             }
             out.hide(tail);
-            return false;
+            return WifiRead::Malformed;
         }
     };
     out.field("ssid", &ssid);
@@ -604,8 +760,19 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> bool {
     if let Some(h) = hidden {
         out.field("hidden", &h);
     }
-    out.link_armed(tail);
-    true
+    for value in &enterprise {
+        out.link(value);
+    }
+    let tail = out.clean(tail, End::Exact);
+    out.link(&tail);
+    WifiRead::Wifi
+}
+
+/// Whether `key`, ignoring the characters [`is_skipped`] ignores and letter case, is one of
+/// [`WIFI_KEYS`] (` P `, `\P` count: the content is then a wifi, malformed).
+fn is_wifi_key(key: &str) -> bool {
+    let key: String = skeleton(key).into_iter().map(|(_, c)| c).collect();
+    WIFI_KEYS.iter().any(|k| k.eq_ignore_ascii_case(&key))
 }
 
 /// What a malformed `WIFI:` content keeps for the links: its leading segments whose key is exactly
@@ -630,15 +797,19 @@ struct Contact {
     tels: Vec<String>,
     emails: Vec<String>,
     urls: Vec<String>,
+    /// A premium-rate phone number was dropped as a possible wifi password: its signal is still
+    /// raised, with no part.
+    hidden_premium: bool,
 }
 
 impl Contact {
-    /// Writes the contact out, or `None` when it has nothing of the four.
+    /// Writes the contact out, or `None` when it has nothing of the four and no signal.
     fn emit(self, out: &mut Out<'_>) -> Option<()> {
         if self.name.is_none()
             && self.tels.is_empty()
             && self.emails.is_empty()
             && self.urls.is_empty()
+            && !self.hidden_premium
         {
             return None;
         }
@@ -650,6 +821,9 @@ impl Contact {
                 Some(n) => out.phone("tel", &n),
                 None => out.repeated("tel", tel),
             }
+        }
+        if self.hidden_premium {
+            out.signal(SignalCode::QrPremiumNumber, "");
         }
         for email in &self.emails {
             out.repeated("email", email);
@@ -678,7 +852,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
         let Some((key, value)) = split_key(segment) else {
             continue;
         };
-        let value = unescape(value);
+        let value = unescape(&out.clean(value, End::Exact));
         match key.to_ascii_uppercase().as_str() {
             "N" if contact.name.is_none() && !value.trim().is_empty() => {
                 contact.name = Some(value.trim().to_string());
@@ -695,7 +869,9 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// A vCard (2.1, 3.0 or 4.0): lines unfolded (a line starting with a space or a tab continues the
 /// one before), a group prefix (`item1.`) and parameters (`;TYPE=…`) dropped. `FN`, else `N` (its
 /// non-empty components joined by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are
-/// read. Without an `END:VCARD` line it is malformed.
+/// read. Without an `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines
+/// unfolded), a property whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a
+/// premium-rate `TEL` still raises its signal), and each value is redacted before it is unescaped.
 fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     let mut lines: Vec<String> = Vec::new();
     for raw in body.split('\n') {
@@ -711,29 +887,39 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     {
         return None;
     }
-    // A `P` key whose `:` is the property's own (`URL;P:secret`) leaves its password as the value.
-    let armed = has_wifi_marker(body);
+    // A marker split by a fold shows only in the unfolded line.
+    out.armed = out.armed || lines.iter().any(|l| has_wifi_marker(l));
     let mut contact = Contact::default();
     let mut n_name = None;
     for line in &lines {
         let Some((head, value)) = line.split_once(':') else {
             continue;
         };
-        if armed && ends_with_p(head) {
+        let name = head.split(';').next().unwrap_or_default();
+        let name = name
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        if out.armed && head_ends_with_p_key(head) {
             out.hide(value);
+            if name == "TEL" {
+                let v = vcard_unescape(value);
+                let v = strip_prefix_ci(v.trim(), "tel:").unwrap_or(v.trim());
+                contact.hidden_premium |= normalize_number(v).is_some_and(|n| is_premium(&n));
+            }
             continue;
         }
-        let name = head.split(';').next().unwrap_or_default();
-        let name = name.rsplit('.').next().unwrap_or_default();
-        match name.to_ascii_uppercase().as_str() {
+        let value = out.clean(value, End::Wide);
+        match name.as_str() {
             "FN" if contact.name.is_none() => {
-                let v = vcard_unescape(value);
+                let v = vcard_unescape(&value);
                 if !v.trim().is_empty() {
                     contact.name = Some(v.trim().to_string());
                 }
             }
             "N" if n_name.is_none() => {
-                let parts: Vec<String> = split_unescaped(value, ';')
+                let parts: Vec<String> = split_unescaped(&value, ';')
                     .into_iter()
                     .map(|p| vcard_unescape(p).trim().to_string())
                     .filter(|p| !p.is_empty())
@@ -743,14 +929,14 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
                 }
             }
             "TEL" => {
-                let v = vcard_unescape(value);
+                let v = vcard_unescape(&value);
                 let v = strip_prefix_ci(v.trim(), "tel:")
                     .unwrap_or(v.trim())
                     .to_string();
                 Contact::add(&mut contact.tels, &v);
             }
-            "EMAIL" => Contact::add(&mut contact.emails, &vcard_unescape(value)),
-            "URL" => Contact::add(&mut contact.urls, &vcard_unescape(value)),
+            "EMAIL" => Contact::add(&mut contact.emails, &vcard_unescape(&value)),
+            "URL" => Contact::add(&mut contact.urls, &vcard_unescape(&value)),
             _ => {}
         }
     }
@@ -780,8 +966,10 @@ fn vcard_unescape(s: &str) -> String {
 
 // --- SMS and phone numbers --------------------------------------------------------------------
 
-/// `SMSTO:number:message` (also `MMSTO:`). The message is optional.
+/// `SMSTO:number:message` (also `MMSTO:`). The message is optional. Redacted as written.
 fn smsto(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Exact);
+    let rest: &str = &cleaned;
     let (number, message) = match rest.split_once(':') {
         Some((n, m)) => (n, Some(m)),
         None => (rest, None),
@@ -796,8 +984,11 @@ fn smsto(rest: &str, out: &mut Out<'_>) -> Option<()> {
 }
 
 /// `sms:number[,number…][?body=…]` (RFC 5724; also `mms:`). Each number may carry `;` parameters,
-/// which are dropped. Every number must read as one.
+/// which are dropped. Every number must read as one. A URI is redacted whole before it is split
+/// and decoded ([`End::Wide`]): its `?`, `&` and `=` end no password.
 fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Wide);
+    let rest: &str = &cleaned;
     let (recipients, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut numbers = Vec::new();
     for recipient in recipients.split(',') {
@@ -816,6 +1007,8 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
 
 /// `tel:number[;parameters]` (RFC 3966).
 fn tel(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Wide);
+    let rest: &str = &cleaned;
     let number = rest.split(';').next().unwrap_or_default();
     let number = normalize_number(&percent_decode(number))?;
     out.phone("number", &number);
@@ -865,6 +1058,8 @@ fn is_premium(number: &str) -> bool {
 /// `mailto:address[,address…][?to=…&subject=…&body=…]` (RFC 6068). At least one address, and
 /// every address has an `@`.
 fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Wide);
+    let rest: &str = &cleaned;
     let (addresses, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut to: Vec<String> = Vec::new();
     let mut add = |list: &str| {
@@ -902,6 +1097,8 @@ fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// Each coordinate is `-?digits[.digits]`; the latitude is within ±90 and the longitude within
 /// ±180.
 fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Wide);
+    let rest: &str = &cleaned;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let coordinates = path.split(';').next().unwrap_or_default();
     let parts: Vec<&str> = coordinates.split(',').collect();
@@ -937,6 +1134,8 @@ fn is_decimal(s: &str) -> bool {
 /// `bitcoin:address[?…]` (BIP 21): the address, ASCII letters and digits only. The query's values
 /// (a label, a message, a payment request URL) go to the links, never to the fields.
 fn bitcoin(rest: &str, out: &mut Out<'_>) -> Option<()> {
+    let cleaned = out.clean(rest, End::Wide);
+    let rest: &str = &cleaned;
     let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
     if address.is_empty()
         || address.len() > 128
@@ -953,7 +1152,8 @@ fn bitcoin(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// `ethereum:[pay-]target[@chain][/function][?…]` (EIP-681). The recipient is the target, or the
 /// `address` parameter of a `transfer` (an ERC-20 token's target is its contract).
 fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
-    let rest = rest.strip_prefix("pay-").unwrap_or(rest);
+    let cleaned = out.clean(rest, End::Wide);
+    let rest = cleaned.strip_prefix("pay-").unwrap_or(&cleaned);
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let end = path.find(['@', '/']).unwrap_or(path.len());
     let target = path.get(..end)?;
@@ -981,13 +1181,14 @@ fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// capture for the initiation of a SEPA credit transfer»): lines `BCD`, version `001` or `002`,
 /// character set, `SCT` or `INST`, BIC, the recipient's name (not empty), the IBAN (letters and
 /// digits, at most 34), then amount, purpose, reference, text and information. The text and the
-/// information go to the links.
+/// information go to the links. Each line is redacted on its own.
 fn sepa(body: &str, out: &mut Out<'_>) -> Option<()> {
-    let lines: Vec<&str> = body
+    let lines: Vec<String> = body
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .map(|l| out.clean(l, End::Exact).into_owned())
         .collect();
-    let line = |i: usize| lines.get(i).copied();
+    let line = |i: usize| lines.get(i).map(String::as_str);
     if !matches!(line(1)?, "001" | "002") || !matches!(line(3)?, "SCT" | "INST") {
         return None;
     }
@@ -1103,9 +1304,9 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Every value of a query, percent-decoded, for the links. When the query holds a `WIFI` marker, a
-/// value whose name holds a `P` key (`P:=secret`, `xP%3A=secret`) is dropped: the `=` split its
-/// password off the key.
+/// Every value of a query, percent-decoded, for the links. When the query, once decoded, holds a
+/// `WIFI` marker, a value whose decoded name holds a `P` key (`xP%3A=secret`) is dropped: the `=`
+/// split its password off the key. (A key written as it is, `P:=secret`, was cut before.)
 fn query_links(query: &str, out: &mut Out<'_>) {
     let pairs: Vec<(String, String)> = params(query)
         .map(|(k, v)| (percent_decode(k), percent_decode(v)))

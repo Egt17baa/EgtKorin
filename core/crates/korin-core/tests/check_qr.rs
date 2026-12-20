@@ -233,15 +233,22 @@ fn wifi_wpa_has_no_signal_and_hidden_is_a_field() {
     assert_eq!(s.text_for_links, "Casa");
 }
 
+/// The WPA2-Enterprise and WPA3 values (`E A I PH2 R K`) are no fields, but they go to the links:
+/// none is a password, and a link there is analyzed like any other.
 #[test]
-fn wifi_eap_keys_are_ignored() {
+fn wifi_eap_values_go_to_links() {
     let s = qr("WIFI:T:WPA2-EAP;S:Uni;E:PEAP;PH2:MSCHAPV2;A:anon;I:alumno;P:pw-eap-1;;");
     assert_eq!(s.kind, QrKind::Wifi);
     assert_eq!(
         s.fields.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
         vec!["ssid", "security"]
     );
+    assert_eq!(s.text_for_links, "Uni\nPEAP\nMSCHAPV2\nanon\nalumno");
     assert_no_secret(&s, "pw-eap-1");
+    let s = qr("WIFI:S:n;T:WPA2-EAP;I:https://evil.example/login;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert!(s.text_for_links.contains("https://evil.example/login"));
+    assert!(s.issues.is_empty());
 }
 
 #[test]
@@ -450,6 +457,28 @@ fn repeated_fields_are_capped() {
     );
     // Every URL still goes to the links.
     assert!(s.text_for_links.contains("https://s19.example"));
+}
+
+/// Plan Step 1: the first five values of a repeated key are kept, in order; the sixth is not.
+#[test]
+fn repeated_qr_fields_keep_every_value() {
+    let mut card = String::from("BEGIN:VCARD\nFN:x\n");
+    for i in 1..=6 {
+        card.push_str(&format!("TEL:+3460000000{i}\n"));
+    }
+    card.push_str("END:VCARD");
+    let s = qr(&card);
+    assert_eq!(s.kind, QrKind::Contact);
+    assert_eq!(
+        all(&s, "tel"),
+        vec![
+            "+34600000001",
+            "+34600000002",
+            "+34600000003",
+            "+34600000004",
+            "+34600000005"
+        ]
+    );
 }
 
 // --- E-mail, geo, payments, URL ---------------------------------------------------------------
@@ -758,7 +787,7 @@ fn malformed_wifi_fallback_keeps_only_leading_s_t_h() {
 
 /// M3: what comes after the `;;` that ends a wifi leaves it a wifi, and goes to the links.
 #[test]
-fn content_after_wifi_terminator_goes_to_links() {
+fn text_after_wifi_terminator_stays_wifi_and_goes_to_links() {
     let s = qr("WIFI:S:n;T:WPA;P:pw-zz9;;https://evil.example");
     assert_eq!(s.kind, QrKind::Wifi);
     assert_eq!(field(&s, "ssid"), Some("n"));
@@ -796,6 +825,147 @@ fn p_key_inside_ssid_is_cut() {
     );
 }
 
+// --- Fix round 2 -------------------------------------------------------------------------------
+
+/// C1R: an escaped `;` inside an embedded password is part of the password: the cut follows the
+/// escapes of the text as its parser reads it, before any unescaping, so no part of it leaves.
+#[test]
+fn escaped_semicolon_in_embedded_password_never_leaks() {
+    let s = qr(r"MECARD:N:x;URL:WIFI\:S\:n\;T\:WPA\;P\:se\;cret.example\;\;;;");
+    assert_eq!(all(&s, "url"), vec!["WIFI:S:n;T:WPA;"]);
+    assert_no_secret(&s, "cret.example");
+    let s = qr("BEGIN:VCARD\nFN:x\nURL:WIFI:S:n;T:WPA;P:se\\;cret.example;;\nEND:VCARD");
+    assert_eq!(all(&s, "url"), vec!["WIFI:S:n;T:WPA;;;"]);
+    assert_no_secret(&s, "cret.example");
+    let s = qr(r"WIFI:S:net\;P:se\;cret.example;T:WPA;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(field(&s, "ssid"), Some("net;"));
+    assert_no_secret(&s, "cret.example");
+    let s = qr(r"WIFI:S:net;T:WPA;H:true\;P:se\;cret.example;;");
+    assert_eq!(s.kind, QrKind::Wifi);
+    assert_eq!(field(&s, "hidden"), Some("true;"));
+    assert_no_secret(&s, "cret.example");
+    for payload in [
+        // A `\` the vCard (or a percent-escape) turns into the escape of the `;` after it.
+        "BEGIN:VCARD\nFN:x\nURL:WIFI:S:n;P:a\\\\;cret.example;;\nEND:VCARD",
+        "sms:600111222?body=WIFI:S:n;P:a%5C;cret.example;;",
+        // A query split by `&` inside the password.
+        "bitcoin:bc1q?label=WIFI:S:n;P:a&x=cret.example;;",
+        "mailto:a@b.example?subject=WIFI:S:n;P:a&body=cret.example;;",
+        // Plain text and an SMS message.
+        "Wifi del bar: WIFI:S:n;T:WPA;P:se\\;cret.example;;",
+        "SMSTO:600111222:WIFI:S:n;P:se\\;cret.example;;",
+    ] {
+        assert_no_secret(&qr(payload), "cret.example");
+    }
+}
+
+/// I2: a mention of wifi never drops a phone number: `TYPE=voip` is a phone type, not a `P`
+/// key. A number dropped as a possible password still gives its premium-rate signal, with no
+/// part.
+#[test]
+fn premium_tel_in_vcard_survives_a_wifi_mention() {
+    for param in ["TYPE=voip", "TYPE=VOIP", "TYPE=cell,voip"] {
+        let card = format!(
+            "BEGIN:VCARD\nFN:x\nNOTE:Our wifi: ask staff\nTEL;{param}:+34806123456\nEND:VCARD"
+        );
+        let s = qr(&card);
+        assert_eq!(s.kind, QrKind::Contact, "{card}");
+        assert_eq!(all(&s, "tel"), vec!["+34806123456"], "{card}");
+        assert_eq!(codes(&s), vec![SignalCode::QrPremiumNumber], "{card}");
+        assert_ne!(level_of(&s.signals, &s.issues, 0), Level::Empty);
+    }
+    for card in [
+        "BEGIN:VCARD\nFN:x\nNOTE:wifi:S:n\nTEL;P:+34806123456\nEND:VCARD",
+        // Nothing else in the card: still a contact, with the signal.
+        "BEGIN:VCARD\nNOTE:wifi:S:n\nTEL;VOIP:+34806123456\nEND:VCARD",
+    ] {
+        let s = qr(card);
+        assert_eq!(s.kind, QrKind::Contact, "{card}");
+        assert!(all(&s, "tel").is_empty(), "{card}");
+        assert_eq!(
+            s.signals,
+            vec![Signal::new(SignalCode::QrPremiumNumber, "")]
+        );
+        assert_no_secret(&s, "806123456");
+    }
+}
+
+/// I3: a link the user can open is never removed as if it were a wifi password: the user info
+/// or the port of a link is the link's, and text that merely starts with «Wifi:» is text.
+#[test]
+fn wifi_text_never_hides_a_link() {
+    for (payload, kind, link) in [
+        (
+            "https://wifi:p:@evil.example/login",
+            QrKind::Url,
+            "https://wifi:p:@evil.example/login",
+        ),
+        (
+            "Mira https://wifi:p:@evil.example/login",
+            QrKind::Text,
+            "https://wifi:p:@evil.example/login",
+        ),
+        (
+            "Wifi: gratis. help: https://evil.example/login",
+            QrKind::Text,
+            "https://evil.example/login",
+        ),
+        (
+            "Wifi: … https://evil.example",
+            QrKind::Text,
+            "https://evil.example",
+        ),
+        (
+            "WIFI: gratis en https://evil.example/login",
+            QrKind::Text,
+            "https://evil.example/login",
+        ),
+        (
+            "Red wifi: S:Bar; T:WPA; HTTPS://EVIL.SHOP:443/login",
+            QrKind::Text,
+            "HTTPS://EVIL.SHOP:443/login",
+        ),
+    ] {
+        let s = qr(payload);
+        assert_eq!(s.kind, kind, "{payload}");
+        assert!(
+            s.text_for_links.contains(link),
+            "{payload}: {:?}",
+            s.text_for_links
+        );
+        assert!(s.issues.is_empty(), "{payload}");
+    }
+    let s = qr("BEGIN:VCARD\nFN:x\nNOTE:wifi: ask\nURL:https://evil.shop:8443/login\nEND:VCARD");
+    assert_eq!(all(&s, "url"), vec!["https://evil.shop:8443/login"]);
+    // A parameter value ending in `p` is no key, and the link it heads is not searched twice.
+    let s = qr(
+        "BEGIN:VCARD\nFN:x\nNOTE:wifi: ask\nURL;TYPE=VOIP:https://evil.example/login\nEND:VCARD",
+    );
+    assert_eq!(all(&s, "url"), vec!["https://evil.example/login"]);
+    assert!(s.issues.is_empty());
+    // Still a password when it starts its own segment, wherever the link is.
+    let s = qr("Wifi del bar: WIFI:S:n;T:WPA;P:https://u:p@evil.example/login;;");
+    assert_no_secret(&s, "evil.example");
+    assert_eq!(s.issues, vec![IssueCode::WifiPasswordHoldsAddress]);
+}
+
+/// M1: without a PSL, the ideographic dots separate labels too.
+#[test]
+fn ideographic_dots_shape_a_domain_without_psl() {
+    for payload in [
+        "WIFI:S:n;T:WPA;P:evil\u{3002}example;;",
+        "WIFI:S:n;T:WPA;P:evil\u{ff61}example;;",
+        "WIFI:S:n;T:WPA;P:evil\u{ff0e}example;;",
+    ] {
+        assert_eq!(
+            qr(payload).issues,
+            vec![IssueCode::WifiPasswordHoldsAddress],
+            "{payload}"
+        );
+    }
+}
+
 // --- Fuzz seeds -------------------------------------------------------------------------------
 
 /// The committed fuzz seeds of `check_qr` (`core/fuzz/seeds/check_qr/`) stay what they are meant
@@ -825,6 +995,9 @@ fn check_qr_fuzz_seeds_classify() {
 // --- Properties -------------------------------------------------------------------------------
 
 const SENTINEL: &str = "Qx7SENTINELpw";
+/// The sentinel with an escaped `;` in the middle, and its two halves.
+const ESCAPED: &str = r"Qx7SEN\;TINELpw";
+const HALVES: [&str; 2] = ["Qx7SEN", "TINELpw"];
 
 const PREFIXES: [&str; 16] = [
     "",
@@ -887,10 +1060,17 @@ proptest! {
         b in "[a-z;:&?=%@,./\\\n ]{0,30}",
         key in prop::sample::select(vec!["P:", "p:", "\\P:", "P\\:", "XP:", " P :", "\u{200b}P:"]),
         c in "[a-z;:&?=%@,./\\\n ]{0,30}",
+        escaped in any::<bool>(),
     ) {
-        let payload = format!("{prefix}{a}{marker}{b}{key}{SENTINEL};{c}");
+        // A `P` and its `:` with nothing between them is a key anywhere; any other spelling only
+        // where a segment starts.
+        let sep = if key.contains("P:") { "" } else { ";" };
+        let secret = if escaped { ESCAPED } else { SENTINEL };
+        let payload = format!("{prefix}{a}{marker}{b}{sep}{key}{secret};{c}");
         let s = classify_qr(&payload, None, &CheckLimits::default()).expect("within the limit");
-        assert_no_secret(&s, SENTINEL);
+        for half in HALVES {
+            assert_no_secret(&s, half);
+        }
     }
 
     /// A wifi-like text with a password segment, well formed or not: the password never appears.
