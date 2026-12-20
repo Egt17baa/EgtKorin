@@ -10,9 +10,16 @@ Hoy el antiphishing de EgtKorin (Plan 4) solo actúa cuando el móvil ya intenta
 filtro DNS bloquea el dominio si está en una lista. No hay forma de **preguntar antes de pulsar**.
 
 El usuario decidió (2026-12-09) que la v1 tenga un **comprobador**. Con él, cualquiera puede pegar,
-escribir o compartir un enlace o un mensaje del que duda, o elegir la foto o la captura de un QR
-sospechoso. EgtKorin lo analiza **dentro del móvil**, con las fuentes del proyecto, y dice qué
-nivel de peligro ve y por qué.
+escribir o compartir un enlace o un mensaje del que duda, elegir la foto o la captura de un QR
+sospechoso o **escanear el QR con la cámara** (enmienda del 2026-12-20, abajo). EgtKorin lo analiza
+**dentro del móvil**, con las fuentes del proyecto, y dice qué nivel de peligro ve y por qué.
+
+**Enmienda del 2026-12-20 (decisión del titular del 2026-12-20; dictamen del director `decisions-7.md` §87;
+enmienda 71 del plan).** El titular cambia la decisión del 2026-12-09 sobre la cámara y aprueba la dependencia que
+eso necesita; sus palabras están en el §10. Desde ahora el comprobador lee también un QR **con la cámara en directo**, y pide el permiso de cámara **solo
+cuando el usuario toca «Escanear QR»**. La lectura desde una foto o una captura sigue igual. Cómo se hace, en
+qué proceso y con qué pruebas está en el §13.5. Lo que este documento decía antes se conserva donde se cambia,
+con la fecha.
 
 El usuario pide tres cosas:
 
@@ -29,7 +36,9 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
    - pegar o escribir texto (un enlace o un mensaje entero);
    - **compartir** texto o un enlace desde otra app a EgtKorin;
    - **«Comprobar con EgtKorin»** en el menú del sistema que aparece al seleccionar texto;
-   - elegir **una imagen** (foto o captura) que contenga un QR, con el selector del sistema.
+   - elegir **una imagen** (foto o captura) que contenga un QR, con el selector del sistema;
+   - **escanear un QR con la cámara** en directo, con el permiso pedido solo al tocar «Escanear QR»
+     (enmienda del 2026-12-20, §13.5).
 2. **Extracción**: sacar del texto los enlaces y dominios, hasta **20** por comprobación. Si hay
    más, se dice que se han analizado los 20 primeros.
 3. **Análisis local**, sin red y **sin abrir nunca el enlace**:
@@ -70,8 +79,10 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - **No consulta servicios externos** (Safe Browsing, VirusTotal, etc.): telemetría cero.
 - **No juzga el tono** de un mensaje («urgente», «tu cuenta se bloqueará»). Con reglas sencillas
   daría falsos avisos. Queda para un analizador futuro.
-- **No lee la cámara en directo**: el usuario eligió (2026-12-09) leer el QR solo desde una foto o
-  una captura, sin permiso de cámara.
+- **No usa la cámara por su cuenta**: la cámara se abre solo cuando el usuario toca «Escanear QR», solo para
+  leer ese QR y solo mientras se ve la pantalla de captura; nunca en segundo plano (§13.5). *Hasta el 2026-12-20
+  decía: «No lee la cámara en directo: el usuario eligió (2026-12-09) leer el QR solo desde una foto o una captura,
+  sin permiso de cámara». Lo cambió la decisión del titular del 2026-12-20 (§10).*
 - **No lee notificaciones, SMS ni correos** por su cuenta: solo analiza lo que el usuario le da.
 - No bloquea nada por sí mismo. El bloqueo sigue siendo cosa del filtro DNS.
 
@@ -85,10 +96,15 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   «Coincidencia con malware conocido» en el Plan 5a.
 - Afirmar que una marca está implicada. La señal de marca dice «el dominio contiene el nombre de
   una marca conocida pero no es uno de sus dominios conocidos».
-- Guardar lo analizado: no hay historial, ni copia del texto, ni de la imagen.
+- Guardar lo analizado: no hay historial, ni copia del texto, ni de la imagen, ni de lo que ve la cámara.
 - Ofrecer un botón «Abrir enlace».
 - Que un texto o una imagen hostiles cuelguen la app, agoten la memoria o tarden sin límite.
-- Pedir permisos nuevos peligrosos: no hay cámara, ni almacenamiento, ni internet nuevo para esto.
+- Pedir permisos nuevos peligrosos más allá de la cámara, que se pide solo al tocar «Escanear QR» (§13.5): ni
+  almacenamiento ni internet nuevo para esto. Que un fallo de la cámara o de su biblioteca tire el filtro DNS o la
+  vigilancia en tiempo real.
+
+  **Enmienda del 2026-12-20** (decisión del titular del 2026-12-20, §10). *Hasta ese día este punto decía: «Pedir permisos nuevos peligrosos: no hay cámara, ni almacenamiento, ni
+  internet nuevo para esto».*
 
 ## 5. Seguridad («lo más seguro posible»)
 
@@ -100,9 +116,11 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   - extracción de enlaces;
   - análisis del contenido del QR, una vez leído.
 
-  La única excepción es **leer el QR de la imagen**, que hace ZXing (Java, Apache-2.0), elegida
-  por el usuario (§10). Lo que ZXing devuelve se trata como texto no fiable y pasa por el motor
-  como cualquier otra entrada. Fuera de eso, Kotlin solo mueve bytes y pinta el resultado.
+  Las únicas excepciones son **leer el QR de la imagen**, que hace ZXing (Java, Apache-2.0), elegida
+  por el usuario (§10), y, desde el 2026-12-20, **leer el QR de la cámara**, que hace la misma ZXing a
+  través de `zxing-android-embedded` en un proceso propio (§13.5). Lo que ZXing devuelve, por las dos
+  vías, se trata como texto no fiable y pasa por el motor como cualquier otra entrada. Fuera de eso,
+  Kotlin solo mueve bytes y pinta el resultado.
 - **Límites duros**, que el motor comprueba aunque Kotlin ya los aplique:
   - texto de entrada: como mucho 64 KiB;
   - como mucho 20 enlaces;
@@ -184,9 +202,11 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   - campo de texto;
   - «Pegar»;
   - «Elegir imagen con QR»;
+  - «Escanear QR», solo si el móvil tiene cámara (enmienda del 2026-12-20, §13.5);
   - resultado con nivel, motivos, dominio real y límite honesto.
 - Actividad de entrada para `ACTION_SEND` (`text/plain` e `image/*`) y `ACTION_PROCESS_TEXT`.
 - Selector de imágenes del sistema (Photo Picker), sin permisos.
+- Actividad de captura de la cámara, no exportada, en su propio proceso `:scan` (§13.5).
 - Textos en español y en inglés, revisados por el abogado.
 
 ## 8. Restricciones
@@ -194,14 +214,24 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - **Dependencias**: las directas solo pueden ser Apache-2.0 o MIT. Aprobadas por el usuario
   (2026-12-09):
   - **ZXing** `com.google.zxing:core` (Apache-2.0), para leer el QR de la imagen. Va con la versión
-    fijada y en la vigilancia de vulnerabilidades. Solo se usa el módulo `core`: sin la app de
-    ZXing y sin dependencias de cámara.
+    fijada y en la vigilancia de vulnerabilidades. Para la imagen solo se usa el módulo `core`, sin la
+    app de ZXing; la cámara va por la dependencia siguiente, nunca en el proceso aislado.
   - El crate **`idna`** (MIT o Apache-2.0, de servo/rust-url), para IDNA/UTS-46. Sus dependencias
     indirectas con licencia Unicode-3.0 están permitidas como indirectas; `cargo-deny` lo comprueba.
 
+  Aprobada por el titular el 2026-12-20 (decisión del titular del 2026-12-20, §10):
+  - **`com.journeyapps:zxing-android-embedded` 4.3.0** (Apache-2.0), para leer el QR con la cámara (§13.5). Es la
+    última versión publicada (2021-10-25) y OSV no le conoce vulnerabilidades (comprobado el 2026-12-20). Va fijada
+    por hash; su `com.google.zxing:core` transitivo (3.4.1) se fuerza a la versión fijada de ZXing de arriba, y las
+    dos entran en la vigilancia de vulnerabilidades. Riesgo dicho tal cual: la biblioteca no tiene versiones nuevas
+    desde 2021.
+
+  *Hasta el 2026-12-20 el primer punto decía «sin la app de ZXing y sin dependencias de cámara».*
+
   Cualquier otra dependencia nueva necesita la aprobación del usuario.
 - **Datos**: se aplican los criterios de `docs/legal/fuentes-de-datos.md`.
-- Sin permisos nuevos.
+- **Un solo permiso nuevo, la cámara** (decisión del titular del 2026-12-20, §10): se pide al tocar «Escanear QR» y lo usa solo el proceso `:scan`
+  (§13.5); nada de almacenamiento ni de red nueva. *Hasta ese día decía «Sin permisos nuevos».*
 - No debe cambiar el comportamiento del filtro DNS.
 - Commits sin líneas de atribución. Los commits ya subidos no se tocan.
 
@@ -214,8 +244,16 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
      concepto de antiphishing;
   3. solo como entrada de compartir, sin pantalla propia: no sirve para escribir o pegar.
 - **Lectura del QR**:
-  1. desde una foto o una captura, sin permisos; es lo **elegido por el usuario**;
-  2. también con la cámara en directo: más cómodo, pero añade el permiso de cámara.
+  1. desde una foto o una captura, sin permisos; fue lo **elegido por el usuario** el 2026-12-09, y sigue;
+  2. también con la cámara en directo: más cómodo, pero añade el permiso de cámara. **Elegido por el titular el
+     2026-12-20**, además de la opción 1 (decisión del titular del 2026-12-20, §10). El coste del permiso se acota con un proceso propio y una sola puerta (§13.5).
+- **Dónde se lee el QR de la cámara** (dictamen del director, `decisions-7.md` §87.1):
+  1. en el proceso aislado `:analyzer`: no puede, un proceso aislado no tiene permisos, así que no tiene cámara; y
+     el motivo por el que las imágenes van allí (un fichero hostil que leen los códecs nativos del sistema) no vale
+     para los fotogramas de la cámara, que son luminancia en bruto de la propia cámara, leída por ZXing (Java);
+  2. en el proceso principal: descartado, porque allí viven el filtro DNS y la vigilancia en tiempo real, y un
+     cierre, un cuelgue o una falta de memoria de una biblioteca de cámara de 2021 no puede tirar la protección;
+  3. en un proceso propio, `:scan`, que solo contiene la actividad de captura y devuelve un texto: **elegido**.
 - **Dónde se analiza**:
   1. en el motor Rust; es lo **elegido**, porque es lo más seguro: el código tiene límites y
      fuzzing, y se reutiliza el `DomainSet`;
@@ -231,7 +269,8 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 
 - El comprobador entra en la **v1**, antes del PR a main.
 - Tiene que ser lo más seguro posible y con un límite honesto.
-- QR **solo por foto o captura**, sin cámara en directo («en principio»).
+- QR por foto o captura. *El 2026-12-09 decía: «QR **solo por foto o captura**, sin cámara en directo («en
+  principio»)». Lo cambió el titular el 2026-12-20 (abajo).*
 - Debe quedar preparado para otros analizadores más adelante.
 - Búsqueda exhaustiva de más listas de phishing que cuadren con el proyecto.
 - Aprobó el resumen de entradas, análisis, resultado y privacidad («Está bien»).
@@ -240,6 +279,13 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
 - **Confusables**: excepción nominativa Unicode-3.0 **solo** para la tabla oficial
   `confusables.txt` del Consorcio Unicode, revisada por el abogado y anotada en
   `docs/legal/fuentes-de-datos.md`. Hay que copiar el aviso de licencia y fijar la versión.
+
+**Decidido por el titular el 2026-12-20** (enmienda; el detalle en el §13.5), literal:
+- Decisión del titular del 2026-12-20, leer el QR con la cámara pidiendo permiso al usuario: el QR también se lee con la cámara en
+  directo, y el permiso se pide solo al tocar «Escanear QR»; si se niega, se elige una imagen;
+- «Sí, añádela»: aprueba la dependencia `com.journeyapps:zxing-android-embedded`;
+- «La última versión de zxing-android-embedded sin vulnerabilidades»: la 4.3.0, la última publicada, sin
+  vulnerabilidades conocidas en OSV el 2026-12-20, con su `core` forzado a la versión fijada de ZXing.
 
 ## 11. Decisiones mías (revisables)
 
@@ -372,3 +418,62 @@ El usuario aprobó la propuesta «sanitizador pre-clic» en tres partes:
    accesibilidad (es lo que hacen las apps espía).
 3. **V3:** una IA que juzgue el enlace. Lo que diga cuenta como «desconocido», nunca como positivo, y nunca
    visita el enlace.
+
+### 13.5 Lectura del QR con la cámara (decisión del titular del 2026-12-20; dictamen del director `decisions-7.md` §87)
+
+Decisión del titular del 2026-12-20 (sus palabras, en el §10): el QR también se lee con la cámara, con el permiso
+pedido al usuario, y con la dependencia `zxing-android-embedded` en su última versión sin vulnerabilidades conocidas.
+Cambia la decisión del 2026-12-09 (§3, §4, §8, §9, §10).
+
+**Dónde.** La lectura en directo vive en un proceso propio, `:scan`: un proceso ordinario de la app (mismo
+usuario de Android, así que tiene el permiso de cámara) que contiene **solo** la actividad de captura y devuelve
+**un solo texto** por el resultado de la actividad. Ni el proceso aislado `:analyzer` (no tiene permisos y en él
+siguen las imágenes) ni el proceso principal (filtro DNS y vigilancia en tiempo real) tocan la cámara. Si la
+biblioteca no puede funcionar así, se vuelve al director; quien implementa no la pasa al proceso principal por su
+cuenta.
+
+**Lo que tiene que cumplir** (cada punto con su prueba, en el plan):
+
+1. **Solo el proceso principal construye la app**, dicho en positivo (nombre del proceso = nombre del paquete):
+   `:scan` no abre ninguna base de datos ni arranca ninguna pasada, trabajo, actualizador o servicio.
+2. **Matar `:scan` a mitad de una lectura** deja el filtro y la vigilancia en marcha, y la pantalla sin resultado.
+3. **Una sola puerta estrecha:** una interfaz propia (`LiveQrScan`) con seis resultados posibles (texto leído,
+   cancelado, sin permiso, sin cámara, error de cámara, demasiado grande); la biblioteca solo se importa en su
+   paquete, para poder cambiarla. La actividad de captura **no está exportada** y solo la arranca el toque en el
+   botón de la pantalla, nunca un «compartir» ni «Comprobar con EgtKorin».
+4. **Lo leído es texto no fiable y nada más:** como mucho 4 096 bytes UTF-8 (el límite de la vía de la imagen,
+   comprobado otra vez en el proceso principal; más es «demasiado grande», nunca un texto recortado), y después la
+   misma entrada al motor, el mismo análisis del contenido del QR y la misma pantalla de resultado. No se abre, no se
+   une a una red y no se llama a nada. El resultado siempre enseña el contenido leído.
+5. **Invariante 1:** cancelar, no tener permiso, no tener cámara, un error de cámara y un contenido demasiado
+   grande dan «no se ha leído», nunca un resultado y nunca algo que se lea como «Sin coincidencias».
+6. **La misma lectura que la de la imagen:** solo `QR_CODE`; códigos normales **e** invertidos; una prueba de
+   paridad da los mismos códigos fabricados a las dos vías. Solo se decodifica dentro del recuadro.
+   **Límite aceptado:** con dos códigos dentro del recuadro la cámara lee uno; la vía de la imagen dice «varios».
+7. **No se guarda nada:** sin pitido, sin imagen del código guardada, ningún fotograma escrito ni enviado, sin
+   servicio en primer plano de tipo cámara; la cámara vive solo mientras se ve la pantalla de captura.
+8. **El permiso, según la decisión del titular del 2026-12-20:** se pide al tocar, desde la pantalla del proceso principal, con los textos
+   propios de la app; el botón solo existe si el móvil tiene cámara (`android.hardware.camera.any`, no obligatoria);
+   si se niega, se niega para siempre o la cámara falla, la pantalla lo dice y ofrece elegir una imagen.
+9. **La vía de la imagen no cambia:** sigue solo en `:analyzer` y nunca se decodifica en otro sitio.
+
+**La dependencia.** `com.journeyapps:zxing-android-embedded` **4.3.0**, fijada por hash; su
+`com.google.zxing:core` transitivo (3.4.1) se fuerza a la versión fijada por C4 (3.5.4; la 3.6.0 solo por la regla
+de C4), y la pareja la prueba la prueba de paridad. **Antes de escribir código**, una comprobación previa con
+informe al director: qué dependencias resuelve de verdad (lo que no sea `core` ni un `androidx.*` que ya esté se
+para y va al director: el titular aprobó esta pieza, no otras); el manifiesto de la biblioteca (el manifiesto
+final gana **solo** el permiso de cámara, `uses-feature` todos no obligatorios y una actividad, en `:scan`, no
+exportada; lo demás se quita); ninguna biblioteca nativa (páginas de 16 KB); su licencia y su aviso (Apache-2.0: los
+textos de licencias de terceros, la pantalla «Licencias» y `NOTICE`). Las dos piezas entran en la vigilancia de
+vulnerabilidades, y la puerta de la V1 vuelve a mirar OSV para las dos en la cabeza de la V1.
+
+**Qué lo prueba y qué no.** El emulador prueba el permiso concedido, negado y negado para siempre, el móvil sin
+cámara, que la actividad corre en `:scan` y la muerte del punto 2. La decodificación se prueba con fotogramas
+fabricados y la prueba de paridad. **El camino óptico solo se prueba en un móvil real** (la lista manual D1: un QR
+de enlace fabricado y uno de wifi leídos en directo, y la caída a elegir imagen al negar el permiso); hasta entonces
+se dice que no está probado.
+
+**Textos.** El abogado lee los textos del permiso, las dos frases de la caída a elegir imagen y una frase de
+privacidad: lo que ve la cámara se usa en memoria para leer el código; no se guarda ni se envía. Para el Plan 6, las
+declaraciones de datos de la tienda. El antivirus de apps de EgtKorin sigue señalando el uso de la cámara en otras
+apps y se deja fuera a sí mismo; no cambia, pero la lista de límites lo dice.

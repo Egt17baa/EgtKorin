@@ -6,7 +6,7 @@
 > método permanente, con director). Pasos con casillas (`- [ ]`).
 
 **Objetivo:** que cualquiera pueda pegar, escribir, compartir o seleccionar un enlace o un mensaje, o elegir la imagen
-de un QR, y EgtKorin le diga dentro del móvil, sin red y sin abrir nunca el enlace, si coincide con una lista de
+de un QR o escanearlo con la cámara, y EgtKorin le diga dentro del móvil, sin red y sin abrir nunca el enlace, si coincide con una lista de
 phishing o de malware («Peligro»), si tiene señales de engaño («Precaución») o si no hay coincidencias, con el dominio
 real resaltado, el límite honesto siempre a la vista y una copia del enlace sin rastreadores; y ampliar el canal de
 listas con las fuentes aprobadas (licencia por lista, oferta de fuente, lectores nuevos y vigilante de licencias).
@@ -15,16 +15,20 @@ listas con las fuentes aprobadas (licencia por lista, oferta de fuente, lectores
 Suffix List, confusables, extracción, analizadores, agregador, limpieza y contenido del QR), con límites, plazo y un
 objetivo de fuzz por analizador. Cada comprobación abre un contexto nativo con las listas instaladas en ese momento,
 comprueba y lo cierra (nada viejo se reutiliza). La imagen del QR se decodifica en el proceso aislado `:analyzer` del
-5b (códecs del sistema + ZXing), que devuelve solo el texto leído, no fiable. Kotlin mueve bytes, aplica la edad de
+5b (códecs del sistema + ZXing), que devuelve solo el texto leído, no fiable. **Enmienda 71:** el QR de la cámara se
+lee en un proceso propio, `:scan` (ordinario, con el permiso de cámara y **solo** la actividad de captura de
+`zxing-android-embedded`), que devuelve un solo texto por el resultado de la actividad a través de la puerta
+`LiveQrScan`; ni `:analyzer` ni el proceso principal tocan la cámara (Tarea 21b). Kotlin mueve bytes, aplica la edad de
 las listas y pinta; nada se guarda. Las listas de «Precaución» llegan por el canal firmado como tres tipos nuevos
 (`shorteners`, `hosting`, `psl`) que el filtro DNS nunca carga.
 
 **Tecnología:** Rust 1.100.1 (`korin-core`, `korin-jni`, `korin-cli`, `core/fuzz`), Kotlin 2.5 + Compose, AGP 9.5.3
-(AIDL), GitHub Actions, Python 3.12 (biblioteca estándar). **Dos dependencias nuevas, ya aprobadas por el usuario el
-2026-12-09:** el crate `idna` y `com.google.zxing:core`. Ninguna otra.
+(AIDL), GitHub Actions, Python 3.12 (biblioteca estándar). **Tres dependencias nuevas:** el crate `idna` y
+`com.google.zxing:core`, aprobadas por el usuario el 2026-12-09, y `com.journeyapps:zxing-android-embedded` **4.3.0**,
+aprobada por decisión del titular del 2026-12-20 (enmienda 71, Tarea 21b). Ninguna otra.
 
 **Spec:** `docs/superpowers/specs/2026-12-09-plan-5c-comprobador-de-phishing-design.md` (la autoridad; §13.4, el
-sanitizador, la aprobó el titular el 2026-12-18), que concreta la spec v1 (§5, §8.3). Fuentes:
+sanitizador, la aprobó el titular el 2026-12-18; §13.5, el QR con la cámara, el 2026-12-20), que concreta la spec v1 (§5, §8.3). Fuentes:
 `docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` (ShadowWhisperer UrlShortener, Dynamic y Free;
 ET; Wikidata) y `docs/legal/dictamenes/2026-12-11-ampliacion-de-fuentes.md` (las trece, con su decisión del titular
 del 2026-12-11; condiciones C0 y §3.x). Reglas de datos: `docs/legal/fuentes-de-datos.md`. Invariante y lista
@@ -144,6 +148,42 @@ rama, antes de FP-R); el commit 1 de la Tarea 1b saca del árbol el dictamen del
 todos los dictámenes publicados; las fuentes de `hosting` llevan `growth_alarm`.
 Las Notas al director dicen dónde quedó cada punto.
 
+**Enmienda 71 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §87 (el QR con la cámara en directo),
+§82.2 (dos condiciones de la Tarea 0e), §85 (la pasada del §76 más ancha), §86.3 (qué significa `fuzz-smoke`) y §88
+(primera ejecución de la Tarea 0e aceptada; puerta Rust local; m2 de FP-R). Decisiones del titular del 2026-12-20,
+literales:
+- Decisión del titular del 2026-12-20, leer el QR con la cámara pidiendo permiso al usuario (revoca el «solo foto o captura, sin
+  cámara» del 2026-12-09: spec §3, §4, §8, §9, §10; línea de Permisos de las Restricciones globales, Tarea 21 Paso 3);
+- sobre la dependencia `com.journeyapps:zxing-android-embedded`: «Sí, añádela»;
+- «La última versión de zxing-android-embedded sin vulnerabilidades» (comprobado el 2026-12-20: la 4.3.0, de
+  2021-10-25, es la última de Maven Central; OSV no conoce ninguna vulnerabilidad de ella ni de `com.google.zxing:core`;
+  su POM trae `core` 3.4.1, que se **fuerza** al pin de C4).
+
+Resultado: **nueva Tarea 21b** (después de la 21 y antes de la 22; implementa Opus, esfuerzo alto; revisa Opus,
+esfuerzo alto): la lectura en directo vive en un proceso propio, `:scan`, con las nueve condiciones del §87.2, cada
+una con su prueba; la dependencia fijada por hash, su `core` forzado al pin de C4 y una **comprobación previa con
+informe al director antes de escribir código**; `check_apk_manifest` fija `CAMERA` a propósito. Cambian además la
+línea de Permisos de las Restricciones globales, la Tarea 19 (textos del permiso, dos frases de caída y una de
+privacidad), la Tarea 21 Paso 3, la Tarea 22 (botón «Escanear QR» y permiso al tocar), la Tarea 23 (una prueba), la
+Tarea 24 (cámara en el emulador y qué filas la tienen) y la Tarea 25 (puerta de la V1, D1, lista R). **Pliegues:**
+las dos condiciones del §82.2 quedan **registradas y hechas** en la Tarea 0e, cuya primera ejecución aceptó el
+director (§88.1: R-146 cerrado); la pasada del §76 de la Tarea 25 Paso 3 cubre todo `docs/`, `README.md` y `NOTICE`
+(§85.4); **`fuzz-smoke` solo corre con el disparo manual de `core`, nunca en un push** (`core.yml:267`; §86.3,
+R-150), y todo paso o fila del plan que lo nombra se lee así; la **regla m2** (§88.4) entra en FP-7 y en FP-6 Paso 5;
+la **puerta Rust local** (§88.2) entra en las Restricciones globales; la pregunta abierta de la merma y el suelo sin
+`--previous` (§88.1) entra en la lista de FP-6; y la subida que lleve FP-R lee las líneas por fuente de la prueba en
+seco (§88.1). **Dos decisiones del coordinador en la revisión de la Tarea 9** (`review-t9.md`): la contraseña wifi
+(`P`) se quita de **toda** la salida de `classify_qr`, en cualquier forma que lleve una marca `WIFI` (Tarea 9), y
+`fields` puede repetir claves, así que el JSON de la Tarea 10 escribe listas y la Tarea 20 lee
+`Map<String, List<String>>`. El diff de esta enmienda va al director antes del merge; las Tareas 9 a 20 no esperan.
+**Correcciones del director, §89 (aprobada con tres):** (1) la spec y el plan públicos no describen la otra app del
+titular: sus palabras quedan solo en este bloque (y en el §10 de la spec), en lo demás «decisión del titular del
+2026-12-20», y el material de referencia va al prompt privado de la Tarea 21b (la puerta se llama `LiveQrScan`); (2)
+una contraseña wifi quitada que contiene una dirección da el problema sin contenido `wifi_password_holds_address` y el
+resultado nunca es el limpio (Tareas 9, 10, 19, 20, 22); (3) cámara por fila: 34, 35 y 37.2 `emulated`, 37.0
+`virtualscene`, 36 `none`, en su propio commit (Tarea 24 Paso 0b). Decisiones (s)–(w) confirmadas; (x) aceptada.
+Las Notas al director dicen dónde quedó cada punto.
+
 ## Restricciones globales (Global Constraints)
 
 - **Invariante 1 (titular, 2026-12-17), literal:** «Ningún resultado desconocido, antiguo, incompleto o no
@@ -168,7 +208,10 @@ Las Notas al director dicen dónde quedó cada punto.
 - **Nada se guarda:** ni Room, ni DataStore, ni ficheros, ni `SavedStateHandle`/`rememberSaveable` con lo analizado,
   ni logs (el texto, el QR y los dominios nunca van a `safeLog` ni a una excepción), ni el portapapeles salvo el toque
   en «Copiar enlace limpio» (con `ClipDescription.EXTRA_IS_SENSITIVE = true`). Tras una muerte del proceso la pantalla
-  abre vacía.
+  abre vacía. **Cámara (enmienda 71, §87.2.7):** sin pitido, sin imagen del código guardada, ningún fotograma escrito
+  ni enviado, la ventana de captura con `FLAG_SECURE` y fuera de Recientes (la miniatura de Recientes sería un
+  fotograma en disco), ningún servicio en primer plano de tipo `camera`; la cámara vive solo mientras se ve la
+  actividad de captura (Tarea 21b).
 - **Textos (spec §4, §11 bis.3):** niveles «Peligro», «Precaución», «Sin coincidencias», más «No se pudo comprobar del
   todo» y «No hay enlaces que comprobar». Solo una lista da «Peligro», dicho como «coincide con una lista de…», nunca
   como afirmación propia. Ningún texto `check_*` dice `virus`, `malicioso/malicious`, `limpio/clean`, `seguro/safe`,
@@ -184,12 +227,17 @@ Las Notas al director dicen dónde quedó cada punto.
   ≤ **1 000** líneas; KPS1 ≤ **2 MiB** y ≤ **50 000** reglas; ≤ **4** contextos de comprobación abiertos. Plazo:
   **3 000 ms** por comprobación en el motor (la app espera 3 000 + 2 000 ms). Imagen: fichero ≤ **32 MiB**,
   decodificada a ≤ **2 048 × 2 048** en la propia lectura; QR: **10 000 ms** en `:analyzer` (la app espera eso más
-  `ANALYZER_MARGIN_MS` y después desenlaza, como en el 5b). Umbrales: `many_subdomains` con **≥ 4** etiquetas a la
+  `ANALYZER_MARGIN_MS` y después desenlaza, como en el 5b). **QR de la cámara (enmienda 71, §87.2.4):** el texto
+  leído ≤ **4 096** bytes UTF-8, comprobado otra vez en el proceso principal al recibirlo; más ⇒ `TooLarge` («no se ha
+  leído»), **nunca** un texto recortado que se analice (Tarea 21b). Umbrales: `many_subdomains` con **≥ 4** etiquetas a la
   izquierda del dominio registrable; `long_host` con host ASCII de **> 80** bytes; un token de marca tiene **≥ 4**
   caracteres.
 - **Licencias de código:** directas solo Apache-2.0 o MIT; indirectas, además, BSD-2/3, ISC, Zlib, 0BSD o Unicode-3.0.
-  Aprobadas: `idna` (Tarea 2) y `com.google.zxing:core` (Tarea 21), versión fijada y en la vigilancia de
-  vulnerabilidades. **No aprobados y prohibidos sin decisión del usuario:** `url`, `publicsuffix`/`psl`/`addr` (además
+  Aprobadas: `idna` (Tarea 2), `com.google.zxing:core` (Tarea 21) y, por decisión del titular del 2026-12-20 (
+  enmienda 71), `com.journeyapps:zxing-android-embedded` **4.3.0** (Tarea 21b), cada una con versión fijada por hash y
+  en la vigilancia de vulnerabilidades (`dependencies.yml`, que lee `verification-metadata.xml`). El `core` 3.4.1 que
+  trae el POM de 4.3.0 se **fuerza** al pin de C4 (`strictly`, Tarea 21b); ninguna otra pieza que resuelva esa
+  dependencia entra sin pasar por el director (§87.3). **No aprobados y prohibidos sin decisión del usuario:** `url`, `publicsuffix`/`psl`/`addr` (además
   el dictamen §4.4 exige uno nominativo: datos MPL dentro de un crate), `unicode-normalization`, `unicode-script`,
   `regex`, cualquier crate YAML, `hickory-dns` (es de la V2), cualquier canario o SIEM local. Usar un crate indirecto
   (p. ej. `icu_*`) directamente lo convierte en directo: prohibido. Una candidata se anota «necesita aprobación del
@@ -203,9 +251,17 @@ Las Notas al director dicen dónde quedó cada punto.
 - **El filtro DNS no cambia de comportamiento:** las pruebas de `dns_engine`, `filter`, `tunnel` y los objetivos de
   fuzz `dns_engine`/`kfl_load` pasan sin tocarlos; lo que el 5c añade a `DomainSet` y `DnsEngine` son métodos nuevos o
   envoltorios de la lógica existente.
-- **Permisos:** ninguno nuevo (ni cámara, ni almacenamiento, ni red nueva). **Componentes exportados:** solo los de
+- **Permisos (enmienda 71, §87; sustituye a «ninguno nuevo (ni cámara, ni almacenamiento, ni red nueva)»):** uno
+  nuevo, **`CAMERA`**, que pide la pantalla del proceso principal **solo al tocar «Escanear QR»**, con los textos
+  propios de la Tarea 19 (decisión del titular del 2026-12-20), y que usa solo
+  `ScanCaptureActivity` en el proceso `:scan` (Tarea 21b); `uses-feature` de `android.hardware.camera`,
+  `android.hardware.camera.autofocus` y `android.hardware.camera.any` declarados todos `required="false"` (sin
+  ellos, `CAMERA` implica una cámara obligatoria); ni almacenamiento ni red nueva. `android/expected-permissions.txt`
+  gana la línea de `CAMERA` a propósito (Tarea 21b). **Procesos:** el principal (todo el grafo de la app), `:analyzer`
+  (aislado, solo `FileAnalyzerService`) y `:scan` (solo `ScanCaptureActivity`); ningún otro, y ningún otro componente
+  en `:scan` (Tarea 21b, `check_apk_manifest.py`). **Componentes exportados:** solo los de
   `android/expected-exported.txt`; el 5c añade una línea (`ProcessTextActivity`, Tarea 23) y cambia la de
-  `ShareActivity` solo si cambian sus filtros. Un intent que llega es hostil: sin acción automática, sin reenviar, sin
+  `ShareActivity` solo si cambian sus filtros; `ScanCaptureActivity` **no** está exportada y no entra en esa lista. Un intent que llega es hostil: sin acción automática, sin reenviar, sin
   `setResult` con texto, sin URI que no sea `content://` con permiso temporal.
 - `unsafe` **solo** en `core/crates/korin-jni`, con `// SAFETY:`; `#![forbid(unsafe_code)]` sigue en `korin-core` y
   `korin-cli`. **Ningún pánico cruza JNI** (`entry`, `ThrowKorinAndDefault`). **Nada bloquea el hilo principal**
@@ -306,13 +362,30 @@ Las Notas al director dicen dónde quedó cada punto.
 - **Verificación Rust:** `cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings &&
   cargo test --all-features && cargo test`, `cargo deny check` (también `--manifest-path core/fuzz/Cargo.toml`) y, si se
   toca `korin-jni`, `cargo test -p korin-jni --features jvm-test`. Cada objetivo de fuzz nuevo entra en
-  `core/fuzz/Cargo.toml` **y** en el bucle de `fuzz-smoke` de `.github/workflows/core.yml`.
+  `core/fuzz/Cargo.toml` **y** en el bucle de `fuzz-smoke` de `.github/workflows/core.yml` (la lista se escribe a
+  mano). **Puerta Rust local (enmienda 71, §88.2; todo prompt de una tarea Rust la lleva), además de lo anterior:** la
+  comprobación con los ganchos de prueba (`cd core && cargo check --locked --all-targets -p korin-core -p korin-jni
+  --features test-hooks`, `core.yml:74-75`), los dos cronómetros en release (`detect_100_sigs_65535_names_under_50ms`
+  y `text_of_64_kib_runs_under_200_ms`, `core.yml:79-95`, cada uno con «1 passed»), las licencias directas
+  (`python3 scripts/check_direct_licenses.py`), `cd core/fuzz && RUSTFLAGS='--cfg fuzzing' cargo +$NIGHTLY check --locked
+  --bins` y `cd core/fuzz && cargo +$NIGHTLY fmt --check` (el nightly fechado de `core.yml`). **Una tarea que toca un
+  `Cargo.toml` o un fichero de bloqueo** corre además en local `cargo deny check` y los textos de licencias de
+  terceros (`core.yml:169-178`), **o su informe dice que no pudo**. Lo demás queda solo para la CI (un `core` rojo
+  cuesta una subida de retraso, no una matriz; `core.yml` no cambia).
+- **`fuzz-smoke` (enmienda 71, §86.3, R-150):** **nunca corre en un push** (`core.yml:267`, `if: github.event_name !=
+  'push'`); solo con el disparo manual de `core` (`workflow_dispatch`, `fuzz_seconds`, por defecto 60), el programado
+  y una PR. **Toda fila o paso de este plan que dice «`fuzz-smoke` verde» significa una ejecución manual de `core` en
+  esa cabeza**, leída así: cada objetivo de fuzz del 5c aparece como corrido (`check_url`, `psl_load`,
+  `check_confusables`, `check_extract`, `check_data`, `check_clean`, `check_qr` y los que se añadan); **defecto = un
+  cierre, un plazo vencido, una falta de memoria o un objetivo que falta**; el trabajo `advisories` de esa ejecución
+  da sus ids (los de R-139 son conocidos; uno nuevo no). Ningún paso puede dar `fuzz-smoke` por visto en un push.
 - **Verificación Kotlin:** sin Gradle local (Maven Central responde 429). En local: `kotlinc` + JUnit contra
   `android.jar`, ktlint 1.8.0 y detekt 1.23.8 (scripts en el scratchpad). En CI: `./gradlew :app:assembleDebug
   :app:assembleRelease :app:testDebugUnitTest :app:lintDebug detekt ktlintCheck :app:licensee`, Robolectric y los
   emuladores. El informe separa lo verificado en local de lo que queda para CI. Si se tocan permisos, manifiesto,
   `data/` o `scripts/`: `python3 -m unittest discover -s scripts`.
-- Checks obligatorios con el mismo nombre: `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible`,
+- Checks obligatorios con el mismo nombre (los del conjunto de reglas de `main`; en la rama, `fuzz-smoke` es la
+  ejecución manual de arriba): `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible`,
   `emulator (34, google_apis)`, `emulator (37.0, google_apis)`, `emulator (37.2, google_apis_ps16k)`. minSdk 34,
   targetSdk 37. Distribución por GitHub, compatible con F-Droid.
 - **Cinco versiones de emulador (§63.5.5):** toda prueba de emulador de este plan y toda lista de comprobación del
@@ -370,6 +443,13 @@ Entradas que la spec no nombra y que más morderán a quien use el comprobador; 
    una lista nombrada que no carga, o retenida por el canal, nunca se confunde con «sin lista» (enmienda 66, §70.3). →
    FP-7, `category_without_a_list_is_not_shown_as_protecting`, `kind_named_but_unreadable_is_a_fault_not_scope`,
    `withheld_kind_is_a_fault_not_scope`.
+9. **La cámara cambia entre el toque y la lectura** (enmienda 71: otra app tiene la cámara abierta; el permiso se
+   retira en Ajustes con la pantalla de captura abierta o entre la concesión y la apertura; el móvil se gira o se
+   bloquea a mitad; `:scan` muere por falta de memoria): nunca un resultado, nunca un cierre del proceso principal,
+   nunca un diálogo de permiso pedido desde `:scan`, y la pantalla ofrece elegir una imagen. → Tarea 21b,
+   `capture_without_permission_returns_no_permission_without_asking`, `camera_error_maps_to_camera_error_never_text`;
+   Tarea 22, `camera_error_falls_back_to_picker`; Tarea 24, `camera_held_by_another_app_falls_back_to_picker`,
+   `killing_scan_process_mid_scan_keeps_protection_up`.
 
 ## Notas al director: cómo quedó cada una (dictamen `decisions-7.md` §63, 2026-12-19; titular O2 y órdenes del 2026-12-20; dictámenes §64, §65, §66, §68.2, §69 y §70)
 
@@ -613,6 +693,80 @@ paso «en CI» de prueba de listas, orden, Plan de subidas, FP-6 Paso 5; (6) dic
 Tarea 1b commit 1; (7) pasada del §76 por personas y proyectos → Tarea 25 Paso 3; (8) → Tarea 15, FP-3. §81.5
 (`main`, «Sí, así» del titular; el parche del coordinador): fuera de este plan.
 
+**Dictamen §87 (enmienda 71, el QR con la cámara)** y su sitio:
+- **Decisión del titular del 2026-12-20** (sus palabras, solo en el bloque «Enmienda 71» de la cabecera y en el §10
+  de la spec) → cabecera, spec §1, §3, §4, §8, §9, §10 y §13.5 (historia conservada).
+- **§87.1** `:scan` (ni `:analyzer` ni el principal; si la biblioteca no puede, vuelve al director) → Tarea 21b,
+  Arquitectura, Restricciones globales (Procesos).
+- **§87.2**, cada condición con sus pruebas (los nombres, en la Tarea 21b y donde se dice):
+  (1) solo el principal construye el grafo → Tarea 21b `graph_is_built_only_in_the_main_process`,
+  `scan_process_starts_nothing_on_create`; Tarea 24 `scan_process_holds_nothing_of_the_graph`;
+  (2) matar `:scan` → Tarea 24 `killing_scan_process_mid_scan_keeps_protection_up`;
+  (3) puerta estrecha → Tarea 21b `journeyapps_imported_only_in_the_scan_zxing_package`,
+  `scan_capture_activity_named_only_in_its_package`, `capture_activity_is_not_exported_and_runs_in_scan`; Tarea 22
+  `live_scan_is_launched_only_by_the_scan_button`; Tarea 23 `no_system_entry_starts_live_scan`;
+  (4) texto no fiable, 4 096 bytes, la misma vía → Tarea 21b `live_payload_over_4096_bytes_is_too_large_never_cut`;
+  Tarea 22 `live_text_goes_to_check_qr_like_image_text`, `live_result_shows_the_content_read`,
+  `no_open_link_action_anywhere`;
+  (5) Invariante 1 → Tarea 21b `every_result_code_maps_to_exactly_one_live_result`; Tarea 22
+  `every_non_text_live_result_is_not_read_never_a_result`;
+  (6) la misma lectura → Tarea 21b `live_options_are_qr_only_mixed_scan`, `live_decoder_reads_normal_and_inverted`,
+  `live_decoder_reads_only_inside_the_frame`, `live_and_image_paths_read_the_same_codes`; límite de dos códigos →
+  Tarea 25 Paso 4 (lista R);
+  (7) nada se guarda → Tarea 21b `live_scan_asks_for_no_image_and_no_beep`, `result_image_path_is_ignored`,
+  `capture_window_is_secure_and_not_in_recents`, `no_camera_foreground_service_type`; Tarea 24
+  `live_scan_leaves_no_file_behind`, `camera_is_released_when_capture_leaves_the_screen`;
+  (8) permiso al tocar, botón solo con cámara, caída a imagen → Tarea 21b
+  `capture_without_permission_returns_no_permission_without_asking`, `camera_features_are_never_required`; Tarea 22
+  `scan_button_absent_without_camera_feature`, `scan_tap_asks_camera_permission_before_the_scanner`,
+  `denied_permission_falls_back_to_picker`, `permanently_denied_falls_back_without_asking_again`,
+  `camera_error_falls_back_to_picker`; Tarea 24 `camera_granted_reaches_the_capture_screen_in_scan`,
+  `camera_denied_falls_back_to_picker`, `camera_denied_for_good_falls_back_to_picker`,
+  `no_camera_row_never_gives_a_result`;
+  (9) la vía de la imagen no cambia → Tarea 21b `zxing_imported_only_in_analyzer_and_scan_zxing`, las pruebas de la
+  Tarea 21 sin tocar y verdes, y ningún cambio bajo `analyzer/` en el diff de la 21b.
+- **§87.3** dependencia fijada por hash, `core` forzado, comprobación previa al director, `check_apk_manifest`,
+  vigilancia y puerta de OSV → Tarea 21b Paso 0 y Pasos 1–4, Tarea 25 Paso 4 (`release-gate.toml`).
+- **§87.4** emulador (qué filas tienen cámara), fotogramas fabricados, un intento con la escena virtual, D1 →
+  Tarea 24 Pasos 0b y 1c, Tarea 21b, Tarea 25 Paso 4.
+- **§87.5** textos (Tarea 19), `docs/android.md` y `README.md` (Tarea 21b Paso 3b, con las frases que cambian), toda
+  frase «no pide cámara» del repositorio (la enmienda 71 cambia las de la spec y del plan; no hay otra en
+  `docs/`, `README.md`, `NOTICE` ni en los textos de la app: búsqueda del 2026-12-20, la repite el revisor de la 21b),
+  Plan 6 (declaraciones de datos de la tienda) → Tarea 25 Paso 4; antivirus de apps que se deja fuera
+  (`apps/AppScanner.kt:380, :538`) → lista R, Tarea 25 Paso 4.
+- **Fuera de este plan:** el pliegue al director del diff de la enmienda (lo lleva el coordinador).
+
+**Dictámenes §82.2, §85, §86.3 y §88 (pliegues de la enmienda 71)** y su sitio: §82.2 (sin `upload-artifact`; «como
+`lists.yml`» = todo paso y bandera) → **Tarea 0e, registrado y hecho**; §85.4 → Tarea 25 Paso 3; §85.1–§85.3 (el commit
+de `progress.md`, hecho en 4ade6ba) → ninguna tarea; §86.3 → Restricciones globales (`fuzz-smoke`), Plan de subidas,
+Tarea 25 Paso 1; §86.4 → fuera del plan (lo lleva el coordinador); §88.1 → Tarea 0e (R-146 cerrado), FP-R Paso 4 y
+Plan de subidas (líneas por fuente), FP-6 Paso 5 (pregunta abierta de la merma y el suelo); §88.2 → Restricciones
+globales (puerta Rust local); §88.3 → ninguna (m5 aceptado); §88.4 → FP-7 y FP-6 Paso 5 (regla m2). **Revisión de
+la Tarea 9 (decisiones del coordinador, `review-t9.md`):** contraseña wifi en toda la salida → Tarea 9
+(`wifi_password_redacted_in_every_form`, `text_after_wifi_terminator_stays_wifi_and_goes_to_links`); campos repetidos
+→ Tareas 9, 10 y 20 (`repeated_qr_fields_keep_every_value` en cada una).
+
+**Decisiones del planificador en la enmienda 71, para el director:** (s) **`TooLarge` y no recorte:** el §87.2.4 dice
+«cut at 4 096 bytes»; el plan lo lee como el límite de la vía de la imagen (`payload_over_4096_bytes_is_too_large`):
+más de 4 096 bytes ⇒ `TooLarge`, nunca un texto recortado y analizado (un QR recortado podría perder justo el
+dominio y salir «Sin coincidencias», Invariante 1). (t) **Caída a la imagen sin abrir el selector solo:** la pantalla dice
+la frase de caída y deja a la vista «Elegir imagen con QR»; no abre el selector por sí misma (ninguna acción
+automática). (u) **Tres `uses-feature`**, no solo `camera.any`: sin declarar `android.hardware.camera` y `.autofocus` como no obligatorias, `CAMERA` las implica obligatorias y un
+móvil sin cámara no podría instalar la APK desde una tienda que filtre. (v) **`FLAG_SECURE` y fuera de Recientes** en
+la actividad de captura, por el §87.2.7. (w) **El permiso lo comprueba también `:scan`**
+antes de abrir la cámara: sin él devuelve `NoPermission` sin pedirlo (la biblioteca lo pediría desde `:scan`, contra
+el §87.2.8). (x) **Error de cámara distinguible** con un `CaptureManager` propio que sustituye el diálogo de la
+biblioteca; si la 4.3.0 no lo permite (Paso 0 lo dice), el error llega como `Cancelled` («no se ha leído», sin frase
+de caída) y se anota. (y) **Cámara en el emulador** fijada por fila con una clave de matriz (Tarea 24 Paso 0b); **corregida
+por el §89.4:** 34, 35 y 37.2 `emulated` (34 y 35 llevan la puerta del §61.1), 37.0 `virtualscene` (el intento del
+§87.4), 36 `none` (la fila sin cámara); la opción entra en **su propio commit**. (z) **§89.3 (contraseña wifi que
+parece una dirección):** la «señal sin contenido» es un problema nuevo del motor, `IssueCode::WifiPasswordHoldsAddress`
+(código `wifi_password_holds_address`, sin `part` ni texto): un problema hace `complete` falso y el nivel nunca es
+`NoMatch` (`Unchecked`, «No se pudo comprobar del todo»; con una «Precaución», `CAUTION_INCOMPLETE`; «Peligro» sigue
+«Peligro»), que es el nivel existente que dice «no comprobado del todo». Tareas 9, 10, 19, 20 (R-04) y 22.
+**Confirmadas por el director (§89.1):** (s), (t), (u), (v), (w); (x) aceptada tal cual (si el gancho de la 4.3.0 no
+existe, el informe del Paso 0 lo dice y el director decide qué afirma `camera_held_by_another_app…`).
+
 **Qué espera a quién (enmienda 66; FP-2, FP-3, Tarea 16 y 0c ya no esperan a los cambios del §72):**
 
 | Espera | Qué | Lo demás de la tarea |
@@ -625,6 +779,9 @@ Tarea 1b commit 1; (7) pasada del §76 por personas y proyectos → Tarea 25 Pas
 | **Abogado** (§80.2.6) | la definición de «reclamación formal» (FP-5d) | el resto de FP-5d no espera |
 | **Director** | valores de FP-6 (alarmas con FP-0b; tope del grupo `adguard` para cinco secciones); las adiciones registrables a nunca bloquear (FP-4); una segunda compilación del APK para `old_lists_never_show_no_match_end_to_end` si hiciera falta (Tarea 24) | — |
 | **Titular** | elemento de la puerta de la V1: dice que vio el mensaje de prueba (FP-6 Paso 5) | — |
+| **Director, comprobación previa de la dependencia** (enmienda 71, §87.3) | todo el código de la Tarea 21b (su Paso 0 va antes y se para) | el resto del plan no espera |
+| **Director, diff de la enmienda 71** | el merge de la enmienda | las Tareas 9 a 20 no esperan |
+| **Abogado** (Tarea 19, enmienda 71) | la **subida** de los textos del permiso, las dos frases de caída y la de privacidad (`README.md`) | el commit local no espera |
 
 Q1, Q2, Q3, Q4, P1 y la ronda 3 del abogado ya no esperan: contestadas o cerradas (arriba).
 
@@ -661,7 +818,8 @@ esperando lo que dice la tabla, FP-6 Pasos 1–4 (valores del director tras FP-0
 a FP-4. **Enmienda 70 (§80.4; sustituye a lo anterior donde choque):** hechas 0, 0b, 0c, 0d, 0d-bis y 1; siguen
 abiertas 2–10 y 21, y la **Tarea 1b** puede empezar ya (su commit 1 va en la siguiente subida); **FP-R es la
 siguiente tarea de datos**, y FP-R, 11–18, FP-1 a FP-6, 19 y 23b esperan al merge de esta enmienda. **§81:** la
-Tarea 0e va antes de FP-R.
+Tarea 0e va antes de FP-R. **Enmienda 71:** la Tarea 0e está hecha (a3f5f79..03f7dff) y su primera ejecución
+aceptada (§88.1, R-146 cerrado); la **21b** va entre la 21 y la 22 y su Paso 0 espera la palabra del director.
 
 ---
 
@@ -788,6 +946,26 @@ ninguna, y los pasos «`lists.yml --dry-run` en CI» del plan no pueden correr t
 primero). Reactivar `lists.yml` volvería a armar la publicación diaria de `main` sin el control: **no**. Va **antes de
 FP-R**. Implementa el controlador o un implementador de CI (opus, medium). Skills: `desarrollo-movil-senior`.
 
+**Estado (enmienda 71): hecha** (a3f5f79, 77bfd97, 678cdb9, 03f7dff) y **su primera ejecución aceptada** (ejecución
+50617163431 en 87ea57d: un *push* arranca `lists-dry-run.yml` con `lists.yml` desactivado, sus pasos son los de la
+prueba en seco de `lists.yml`, **0 artefactos**, el registro no imprime ningún dominio; §88.1, **R-146 cerrado**).
+**Las dos condiciones del §82.2, registradas y hechas** (estaban en el prompt de la tarea y las comprobó su revisor;
+ningún trabajo nuevo):
+1. **`lists-dry-run.yml` no tiene ningún paso `upload-artifact`**, y una prueba estática lo dice:
+   `test_dry_run_workflow_uploads_no_artifact` (`scripts/test_lists_workflow.py:404`, a3f5f79; prohíbe además
+   `upload-pages-artifact`, subidas a una release, `actions/cache` y toda acción). La prueba del Paso 1 solo prohibía
+   `fp-report` y volcados; un `out/` subido sería publicar una lista de peligro sin control (R-143). **Defecto (para
+   el revisor, al leer el registro de la primera ejecución): un dominio de una fuente de peligro impreso**; leído por
+   el director en la ejecución de arriba: ninguno.
+2. **«Compila como `lists.yml`» significa todo paso que la compilación de `lists.yml` corre en una prueba en seco**
+   («check data files» a «NOTICE covers the built lists», la firma de usar y tirar y la publicación en seco; así
+   también el paso Echap, la puerta de FP-4 cuando llegue y las banderas, como `--popularity-pending`: hoy no está
+   en ninguno de los dos; mientras exista, está en los dos, y sale de ambos en FP-2 Paso 6), no solo los de compilar: lo fija
+   `test_dry_run_workflow_builds_like_lists_yml` (`:429`, paso a paso, con las únicas diferencias en `OVERRIDES` y los
+   pasos que faltan solo los de `NOT_IN_A_DRY_RUN`, `:21-27`) con `REQUIRED_DRY_STEPS` (`:184-186`), y
+   `test_dry_run_workflow_settings_match_lists_yml` (`:455`, 77bfd97) para lo que rodea a los pasos. **Defecto: un
+   paso o una bandera que la prueba en seco de `lists.yml` tiene y `lists-dry-run.yml` no.**
+
 **Ficheros:** crear `.github/workflows/lists-dry-run.yml`; el fichero de pasos compartido si se elige esa vía (p. ej.
 `.github/actions/lists-build/action.yml`, acción compuesta local) y `.github/workflows/lists.yml` para usarlo; pruebas
 en `scripts/test_lists_workflow.py` (o la prueba de flujos existente).
@@ -805,7 +983,8 @@ en `scripts/test_lists_workflow.py` (o la prueba de flujos existente).
 - [ ] **Paso 3: Comprobar [pista del director]** que un fichero de pasos compartido sigue corriendo con `lists.yml`
   desactivado: lo prueba la primera subida; si no, los pasos de compilación pasan a un tercer fichero que no dependa
   de `lists.yml`.
-- [ ] **Paso 4: Primera ejecución**, verde o roja leída, **antes** de que el Paso 4 de FP-R se apoye en ella. Desde
+- [x] **Paso 4: Primera ejecución**, verde o roja leída, **antes** de que el Paso 4 de FP-R se apoye en ella (hecho:
+  50617163431, §88.1). Desde
   aquí, todo paso del plan que dice «`lists.yml --dry-run` en CI» se lee como **«`lists-dry-run.yml` en CI»**; en el
   PR de la V1, la prueba de que «el control corrió en la cabeza de la V1» sale de este flujo.
 - [ ] **Paso 5: Commit** `ci(lists): dry-run-only lists workflow for the working branch (no secrets, no publish)`.
@@ -1435,9 +1614,11 @@ Limpiar nunca toca el nivel (el informe lo lleva aparte).
 ```rust
 pub enum QrKind { Url, Wifi, Contact, Sms, Tel, Email, Geo, Payment, Text }   // code(): snake_case
 pub struct QrSummary { pub kind: QrKind, pub fields: Vec<(&'static str, String)> /* each value ≤ part_bytes */,
-                       pub signals: Vec<Signal>, pub text_for_links: String }
+                       pub signals: Vec<Signal>, pub issues: Vec<IssueCode> /* enmienda 71, §89.3 */,
+                       pub text_for_links: String }
 pub enum QrError { TooLarge }
-pub fn classify_qr(payload: &str, limits: &CheckLimits) -> Result<QrSummary, QrError>
+pub fn classify_qr(payload: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Result<QrSummary, QrError>
+// IssueCode (T7) gains WifiPasswordHoldsAddress, code() "wifi_password_holds_address": no part, no content
 ```
 Formas: `WIFI:` (campos `S`, `T`, `H` con escapes `\;` `\,` `\:` `\\`; **la contraseña `P` nunca se devuelve**;
 `T:nopass` o sin `T` ⇒ `QrWifiOpen`; `T:WEP` ⇒ `QrWifiWeak`), `MECARD:` y `BEGIN:VCARD` (`Contact`; solo nombre,
@@ -1445,11 +1626,35 @@ teléfonos, correos y URL; sus URL y dominios van a `text_for_links`), `SMSTO:`/
 `QrPremiumNumber` solo para números españoles de tarificación adicional conocidos sin red: `803`, `806`, `807`, `905`
 y `118xx`, con prefijo `+34` o `0034` opcional; la fuente, el plan de numeración de la CNMC, con URL y fecha en un
 comentario), `mailto:` (`Email`), `geo:` (`Geo`), `bitcoin:`, `ethereum:` y el QR SEPA `BCD` (`Payment`: solo dice
-qué es y el destinatario), `http(s)://` (`Url`); cualquier otra cosa es `Text` y entera va a `text_for_links`.
+qué es y el destinatario), `http(s)://` (`Url`); cualquier otra cosa es `Text` y entera va a `text_for_links`,
+**sin el segmento `P` de cualquier marca `WIFI`** (enmienda 71, decisión del coordinador en la revisión de la Tarea 9,
+`review-t9.md`).
+**La contraseña wifi, en toda la salida (enmienda 71):** la regla de `P` cubre **toda** la salida de `classify_qr`
+(`fields`, `signals[].part` y `text_for_links`) sea cual sea la forma que lleve una marca `WIFI` (campos de vCard o
+MECARD, cuerpo de un SMS, `mailto:`, `geo:`, `Text`): de cada valor se quita el segmento `P`. Lo que va detrás del `;;`
+de un `WIFI:` válido sigue siendo `Wifi`, y esa cola va a `text_for_links` (también sin `P`). **Campos repetidos:**
+`fields` puede repetir clave (`tel`, `email`, `url`, `number`, `to`; hasta **5** valores por clave, en su orden).
+**Una contraseña quitada no es un escondite (§89.3; una regla para toda forma, también el `WIFI:` de primer
+nivel):** cada valor `P` quitado se pasa, **sin devolverlo**, por `extract` (T5) con la misma `psl`; si da algún
+elemento (enlace, dominio o correo), o si `bare_domains_searched` es falso y el valor tiene la forma
+`etiqueta(.etiqueta)+` (sin PSL no se sabe: lado seguro), `issues` gana **`IssueCode::WifiPasswordHoldsAddress`** una
+vez, sin `part` y sin texto. Un problema deja la comprobación incompleta, así que el resultado **nunca** es el limpio:
+`Unchecked` («No se pudo comprobar del todo»), o `CAUTION_INCOMPLETE` si hay una «Precaución»; «Peligro» sigue
+«Peligro» (decisión (z)). Una contraseña real con forma de dirección da ese aviso: dirección segura y raro. La
+contraseña sigue sin devolverse nunca; el objetivo de fuzz `check_qr` mantiene «`P` nunca en la salida».
 
 - [ ] **Paso 1: Pruebas que fallan:** `wifi_open_network_is_caution`, `wifi_password_never_returned`,
   `wifi_escapes_are_read`, `premium_806_with_plus34_is_caution`, `ordinary_mobile_number_is_not_premium`,
-  `vcard_urls_go_to_links`, `sepa_payment_names_recipient`, `over_4096_bytes_is_too_large`, `plain_text_is_text`.
+  `vcard_urls_go_to_links`, `sepa_payment_names_recipient`, `over_4096_bytes_is_too_large`, `plain_text_is_text`;
+  enmienda 71: `wifi_password_redacted_in_every_form` (una marca `WIFI:…;P:secreto;;` dentro de un campo de vCard, de
+  MECARD, del cuerpo de un SMS, de un `mailto:`, de un `geo:` y de un `Text`: «secreto» no aparece en ningún `fields`,
+  `signals[].part` ni `text_for_links`), `text_after_wifi_terminator_stays_wifi_and_goes_to_links` (la cola tras `;;`
+  llega a `text_for_links`, sin `P`, y el tipo sigue `Wifi`), `repeated_qr_fields_keep_every_value` (cinco `TEL` en
+  una vCard ⇒ cinco valores de `tel` en orden; el sexto no entra); §89.3: `link_hidden_in_wifi_password_is_never_clean`
+  (`WIFI:S:net;T:WPA;P:https://evil.example/login;;` dentro de un `Text`, de un campo de vCard, de MECARD, del cuerpo
+  de un SMS, de un `mailto:`, de un `geo:` y como `WIFI:` de primer nivel: `issues == [WifiPasswordHoldsAddress]`,
+  «evil.example» en ninguna parte de la salida; y por `check_qr` (T10) el nivel nunca es `nomatch`; un `P` sin forma de
+  dirección ⇒ sin el problema).
 - [ ] **Paso 2: Verlas fallar:** `cargo test -p korin-core --test check_qr`.
 - [ ] **Paso 3: Implementar.** Fuzz `check_qr`.
 - [ ] **Paso 4: Verificar** las puertas Rust.
@@ -1491,13 +1696,17 @@ fun nativeCheckClose(check: Long)
 `configJson`: `{"lists":{"phishing":p,"malware":p,"shorteners":p,"hosting":p,"psl":p},"brands":"<texto>"|null,
 "params":"<texto>"|null,"allow":[{"domain":…,"categories":[…]}],"never_block":["…"]}` (rutas absolutas o `null`,
 `deny_unknown_fields`); una lista que no carga se registra en `missing`, no hace fallar la apertura. Informe:
-`{"version":1,"level":…,"complete":b,"issues":[…],"more":n,"qr":null|{"kind":…,"fields":{…}},"items":[{"text":…,
+`{"version":1,"level":…,"complete":b,"issues":[…],"more":n,"qr":null|{"kind":…,"fields":{"<clave>":["…",…]}},"items":[{"text":…,
 "source":"link|domain|email","level":…,"host":…|null,"host_unicode":…|null,"registrable":…|null,"signals":[{"code":…,
 "severity":…,"part":…}],"issues":[…],"allowed_by_user":b,"clean":{"status":"cleaned|unchanged|not_cleaned|not_applicable",
 "url":…|null,"removed":[…]}}]}`. `complete` es `issues` (global y de cada elemento) vacío. El plazo se mira antes de
 cada elemento; los que quedan van con `TimeLimit` y se cuentan. Errores (kinds del 5b): texto > 65 536 bytes o QR >
 4 096 ⇒ `limit`; `budgetMs` fuera de 1..=600 000 ⇒ `limit`; asa desconocida ⇒ `argument`; configuración mala ⇒
-`content`. **CORE-P06:** los `_ => ErrorKind::Content` sobre enums exhaustivos de `api.rs` pasan a `match`
+`content`. **`issues` de un QR (enmienda 71, §89.3):** los `QrSummary.issues` van a los `issues` globales del informe con su
+código (`wifi_password_holds_address`), sin parte ni texto; entran en la tabla de códigos de `docs/formats.md` (R-04).
+**`qr.fields` (enmienda 71):** un objeto cuyas claves son las de `QrSummary.fields` y cuyos valores son
+**listas** de cadenas, en su orden (una clave puede repetirse hasta 5 veces, Tarea 9); nunca una cadena suelta.
+**CORE-P06:** los `_ => ErrorKind::Content` sobre enums exhaustivos de `api.rs` pasan a `match`
 exhaustivos. **CORE-P08:** nota en la doc de `PartialEq<str>` de `ApiError`. **CORE-P09:** `allow has more than
 10000 entries` sale como `limit`.
 **Plazo y apertura (§63.5.3):** el plazo de **3 000 ms** del motor **no** incluye `check_open`: el `deadline` se fija al
@@ -1514,7 +1723,11 @@ cierre; la apertura con listas de tamaño real tiene su propia cota (≤ 2 000 m
   esquema, nada más), `qr_wifi_report_has_no_password`, `five_contexts_is_limit`, `close_twice_is_ok`,
   `panic_in_check_becomes_internal_exception` (JVM, `--features jvm-test`),
   `lone_surrogate_text_is_an_error_not_a_panic` (JVM: cadena Java con un sustituto suelto), `allow_over_10000_is_limit`
-  (CORE-P09), `codes_match_formats_md`, `deadline_starts_after_open` (una apertura lenta de prueba no consume el plazo de la comprobación).
+  (CORE-P09), `codes_match_formats_md`, `deadline_starts_after_open` (una apertura lenta de prueba no consume el plazo de la comprobación),
+  `repeated_qr_fields_keep_every_value` (enmienda 71: una vCard con dos `tel` y dos `email` ⇒ `"tel":[a,b]`,
+  `"email":[c,d]` en el JSON, en orden), `wifi_password_address_is_a_report_issue` (§89.3: el informe lleva
+  `"issues":["wifi_password_holds_address"]`, `complete` falso, nivel distinto de `nomatch`, y el JSON entero no
+  contiene el valor de `P`).
 - [ ] **Paso 2: Verlas fallar:** `cargo test -p korin-core --test check_run` y `cargo test -p korin-jni`.
 - [ ] **Paso 3: Implementar.** Fuzz `jni_check` (configuración + texto a través de `api::check_*`).
 - [ ] **Paso 4: Verificar** las puertas Rust y `cargo test -p korin-jni --features jvm-test`.
@@ -1849,7 +2062,11 @@ es la misma.
   `norwegianlist` gana «**Veredicto (2026-12-20):** sale con `durablenapkin-scam` (FP-R); sin fuente de la que
   restar, no tiene uso.».
 - [ ] **Paso 4: Verificar** scripts; `lists-dry-run.yml` en CI (Tarea 0e, su primera ejecución ya hecha):
-  `phishing` solo con `cert-polska`, sin `malware`.
+  `phishing` solo con `cert-polska`, sin `malware`. **Enmienda 71 (§88.1):** el informe de la subida que lleve FP-R da
+  la ejecución de `lists-dry-run.yml` con sus **líneas por fuente y por tipo**; **defecto = una línea de una fuente
+  fuera de la V1 (`OUT_OF_V1_SOURCES`) o una línea de `malware`.** (La primera ejecución, en 87ea57d, antes de FP-R,
+  compiló `malware` con 1 241 entradas de dos fuentes fuera de la V1, sin guardarlas en ningún sitio; tras FP-R eso es
+  defecto.)
 - [ ] **Paso 5: Commit** `feat(lists): five volunteer danger sources out of V1, Echap domains out of malware, Echap
   step for hashes only`.
 
@@ -2507,7 +2724,8 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
   ninguna fuente nueva de peligro** (Tarea 15 `et-open-phishing`; `ublock-badware` está fuera de la V1); el director
   da también el tope del grupo `adguard` para cinco secciones (Tarea 17).
 - [ ] **Paso 4: Commit** `docs(legal): false-positive control method, per-source values and V1 gate`.
-- [ ] **Paso 5: puerta de la V1** en `release-gate.toml`, seis elementos abiertos hasta cumplirse:
+- [ ] **Paso 5: puerta de la V1** en `release-gate.toml`, siete elementos abiertos hasta cumplirse y una pregunta
+  abierta (enmienda 71 añade (7) y la pregunta):
   (1) el control corre en la cabeza de la V1 **sin** `--popularity-pending` (la prueba sale de `lists-dry-run.yml`,
   Tarea 0e, §81.3.5) y el informe del ensayo da **0** en la puerta de salida; (2) **`lists.yml` sigue desactivado hasta que el commit que lo reactiva contiene el
   control** (§66.3.1; titular: «También quiero que no vuelva a pasar esto»): el titular lo activa solo tras el merge
@@ -2518,10 +2736,19 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
   la revisión mensual sin el titular (§80.5):** una sesión del proyecto programada, aprobada una vez por el titular
   en el PR de la V1, o el aviso del vigilante de FP-5b si no corre; (6) **las dos pruebas de R-143**
   (`no_upload_artifact_path_holds_fp_report_or_dumps`, `ci_output_of_fp_control_names_no_domain`) en verde en la
-  cabeza de la V1. (Paquetes de fuente en cada release del APK, R-145: Tarea 25 Paso 4.) Pruebas
+  cabeza de la V1; (7) **regla m2 (§88.4):** **ninguna publicación lleva la frase de la nota de retirada «la app
+  indica que no tiene lista de dominios de malware»** (`MALWARE_WITHDRAWAL_NOTE`, 7c845c3) desde una cabeza en la que
+  la prueba de FP-7 `category_without_a_list_is_not_shown_as_protecting` no esté en verde (la frase solo es cierta con
+  FP-7 en la app); el director lo comprueba **antes de dar su palabra para cualquier publicación manual**, también
+  antes de la V1. Hoy no puede publicarse: las listas solo salen de `main`, `main` no tiene esa nota y `lists.yml` está
+  desactivado. **Pregunta abierta (§88.1):** ninguna prueba en seco ejercita las comprobaciones de merma y de suelo
+  contra la última publicación (la prueba en seco compila **sin `--previous`**: el manifiesto publicado no tiene un
+  `build.out` utilizable), así que la primera publicación real tras la V1 es su primera ejecución; queda escrita en la
+  lista hasta que el director la cierre. (Paquetes de fuente en cada release del APK, R-145: Tarea 25 Paso 4.) Pruebas
   `release_gate_has_lists_yml_enable_item`, `release_gate_has_first_report_exercise_item`,
-  `release_gate_has_formal_route_test_message_item`, `release_gate_has_monthly_review_start_item` y
-  `release_gate_has_ci_output_tests_item`.
+  `release_gate_has_formal_route_test_message_item`, `release_gate_has_monthly_review_start_item`,
+  `release_gate_has_ci_output_tests_item`; enmienda 71: `release_gate_has_withdrawal_note_needs_fp7_item` (el
+  elemento nombra la frase y la prueba de FP-7) y `release_gate_has_shrink_floor_open_question`.
 
 ---
 
@@ -2598,6 +2825,12 @@ available: %1$s»**, decisión (k) del §69.4, no «en esta versión»); motor:
 - [ ] **Paso 4: Verificar** las puertas Rust y Kotlin local (también `compileDebugAndroidTestKotlin` si hay Gradle en
   la CI); CI (Robolectric y `FilterEndToEndTest` en las cinco versiones).
 - [ ] **Paso 5: Commit** `fix(app): a list the installed manifest does not name is said on screen, never protected`.
+
+**Regla m2 (enmienda 71, §88.4):** la nota de retirada de FP-R (`MALWARE_WITHDRAWAL_NOTE`) dice «la app indica que no
+tiene lista de dominios de malware», que solo es cierto cuando esta tarea está en la app. **Ninguna publicación lleva
+esa frase desde una cabeza en la que `category_without_a_list_is_not_shown_as_protecting` no esté en verde**; es un
+elemento de la puerta de la V1 (FP-6 Paso 5, (7)) y una comprobación del director antes de cualquier publicación
+manual. El informe de esta tarea da la ejecución de CI en la que esa prueba pasa (Robolectric) con su cabeza.
 
 ---
 
@@ -2827,6 +3060,16 @@ decisión (o) de las Notas). Esta lectura cubre también la definición de recla
 la forma neutra `retirada:<AAAA-MM-DD>-<n>` de las líneas por reclamación formal (FP-5c, §81.3.3),
 los textos de la revisión mensual (el del vigilante, FP-5b; el manual, FP-5d), el §4.8 nuevo y la cita de ley de M-17
 (Tarea 1b), y las dos formas de las frases de la Tarea 23b.
+**Añadido por la enmienda 71 (§87.5):** los textos de la cámara, que el abogado lee: `check_qr_scan` («Escanear
+QR»), `check_qr_scan_prompt` (la línea de la pantalla de captura: dónde poner el código),
+`check_camera_rationale` (solo cuando Android pide explicar antes de volver a preguntar), las **dos frases de caída**
+`check_qr_no_camera_permission` y `check_qr_camera_failed` (la idea: sin permiso de cámara, o si la cámara no se
+abre, que el usuario elija una imagen con el código; la redacción es del abogado), `check_qr_not_read` (cancelado, sin cámara o demasiado grande: «no se ha leído», nunca un nivel) y **una
+frase de privacidad**, `check_camera_privacy` (lo que ve la cámara se usa en memoria para leer el código; no se
+guarda ni se envía), que va también, tal cual, a «Privacidad» de `README.md` (Tarea 21b Paso 3b). Para el Plan 6
+queda una fila: las declaraciones de datos de la tienda (Tarea 25 Paso 4).
+**Añadido por el §89.3:** `check_issue_wifi_password_holds_address` (la idea: «este código lleva una contraseña de wifi
+que parece contener una dirección; EgtKorin no la muestra y no la ha comprobado»), que entra en `every_code_has_a_text`.
 **Textos por tipo (§63.1 nota 3):** un texto de `check_signal_list_phishing`/`check_signal_list_malware` cierto para
 todas las fuentes de su tipo; el abogado comprueba en su dictamen, fuente por fuente, que el texto del tipo **y los
 textos existentes del filtro** (`danger_title_phishing`, `danger_title_malware`, `danger_summary`,
@@ -2840,7 +3083,9 @@ cita del dictamen; **en la duda, `false`** (solo en «Sin coincidencias»).
   Restricciones globales; solo `check_copy_clean_link` exenta), `every_code_has_a_text` (contra las listas de códigos
   del motor, copiadas en la prueba desde `docs/formats.md`), `every_check_string_in_both_languages`,
   `honest_limit_present`, `caution_incomplete_heading_says_not_fully_checked` (el valor en español contiene «No se pudo
-  comprobar del todo»), `user_content_host_text_present`.
+  comprobar del todo»), `user_content_host_text_present`; enmienda 71: `camera_texts_present_in_both_languages` (las
+  siete claves de la cámara) y `camera_fallback_texts_offer_an_image` (las dos frases de caída nombran elegir una
+  imagen).
 - [ ] **Paso 2: Verla fallar.**
 - [ ] **Paso 3: El abogado redacta** y deja su dictamen; los textos se escriben tal cual.
 - [ ] **Paso 4: Verificar** JUnit local y en CI.
@@ -2868,7 +3113,7 @@ data class CheckSignal(val code: String, val severity: Severity, val part: Strin
 data class CheckedLink(val text: String, val level: CheckLevel, val hostAscii: String?, val hostUnicode: String?,
     val registrable: String?, val signals: List<CheckSignal>, val issues: List<String>, val allowedByUser: Boolean,
     val cleanUrl: String?, val cleanRemoved: List<String>, val cleanStatus: String)
-data class QrInfo(val kind: String, val fields: Map<String, String>)
+data class QrInfo(val kind: String, val fields: Map<String, List<String>>)   // enmienda 71: values in order (T10)
 data class CheckOutcome(val level: CheckLevel, val complete: Boolean, val issues: List<String>, val more: Int,
     val links: List<CheckedLink>, val qr: QrInfo?, val notes: List<String>)   // notes: enmienda 66, «no_list:malware»
 sealed interface CheckResult {
@@ -2911,7 +3156,11 @@ pantalla (Tarea 22) pinta solo `CheckHeading`, nunca `CheckLevel` directamente.
   (cada `ListsAgeState` distinta de `CURRENT`), `caution_at_deadline_is_caution_incomplete` (`time_limit`),
   `caution_over_item_limit_is_caution_incomplete` (`too_many_items`), `caution_link_with_own_issue_is_incomplete_per_link`,
   `danger_from_incomplete_check_stays_danger`, `complete_caution_is_plain_caution`; enmienda 66:
-  `absent_malware_is_sent_as_absent_only_when_not_named_nor_withheld`, `unknown_note_counts_as_issue`.
+  `absent_malware_is_sent_as_absent_only_when_not_named_nor_withheld`, `unknown_note_counts_as_issue`; enmienda 71:
+  `repeated_qr_fields_keep_every_value` (`"fields":{"tel":["1","2"]}` ⇒ `QrInfo.fields["tel"] == listOf("1", "2")`;
+  un valor de `fields` que no es una lista de cadenas ⇒ `UNCHECKED`, como todo JSON que no se lee),
+  `wifi_password_address_issue_is_never_no_match` (§89.3: un informe con ese problema ⇒ `complete == false`, encabezado
+  `UNCHECKED` o `CAUTION_INCOMPLETE`, nunca `NO_MATCH`; el código está en `every_engine_code_has_a_kotlin_mapping`).
 - [ ] **Paso 2: Verlas fallar** (JUnit local con un doble de `KorinNativeApi`).
 - [ ] **Paso 3: Implementar.**
 - [ ] **Paso 4: Verificar** Kotlin local; CI.
@@ -3021,10 +3270,190 @@ formato, así que esa prueba pasa a usar `ANALYZER_REPLY_VERSION` y `reply.rs` n
   `analyzer_protocol_2_keeps_analyzer_version_4` (JVM: `nativeAnalyzerVersion() == 4` y `ANALYZER_PROTOCOL == 2`),
   `reply_version_stays_1` (`ANALYZER_REPLY_VERSION == 1` y el motor sigue aceptando `"v":1`).
 - [ ] **Paso 2: Verlas fallar.**
-- [ ] **Paso 3: Implementar**; ZXing solo en `implementation` del módulo `app`, sin ninguna clase de red ni de cámara.
+- [ ] **Paso 3: Implementar**; ZXing solo en `implementation` del módulo `app`, sin ninguna clase de red; en
+  `:analyzer` (`QrImageDecoder`) ninguna clase de cámara. **Enmienda 71 (§87):** la cámara existe en la app, pero solo
+  en el proceso `:scan` y solo por la Tarea 21b; esta vía de la imagen no la conoce, no cambia con ella y sigue siendo
+  la única que decodifica una imagen (`analyzer_unavailable_never_decodes_in_app`). La versión de `core` que fija esta
+  tarea (C4) es la que la 21b fuerza sobre el `core` transitivo de `zxing-android-embedded`. *(Hasta la enmienda 71
+  decía «sin ninguna clase de red ni de cámara».)*
 - [ ] **Paso 4: Verificar** Kotlin local; en CI, licensee, verificación de dependencias (`verification-metadata.xml`
   con el hash de 3.5.4) y `reproducible`.
 - [ ] **Paso 5: Commit** `feat(android): read QR images in the isolated analyzer with ZXing core`.
+
+---
+
+### Task 21b: El QR con la cámara, en su propio proceso `:scan` (enmienda 71)
+
+**Por qué:** decisión del titular del 2026-12-20 (sus palabras, en el bloque «Enmienda 71» de la cabecera).
+Dictamen del director `decisions-7.md` §87 (vinculante entero; esta tarea lo lleva) y §89. **Spec:** §13.5 (y §1, §3,
+§4, §8, §9, §10 enmendados). Material de referencia que no se publica: el prompt privado de la tarea (nunca en el
+repositorio). **Implementa Opus, esfuerzo alto; revisa Opus, esfuerzo alto.**
+Después de la Tarea 21 y antes de la 22. Skills: `desarrollo-movil-senior`, `seguridad-criptografia-movil`,
+`auditoria-seguridad-movil` (el revisor).
+
+**Ficheros:** `android/gradle/libs.versions.toml` (`zxingEmbedded = "4.3.0"`, módulo
+`com.journeyapps:zxing-android-embedded`), `android/app/build.gradle.kts` (`implementation(libs.zxing.embedded)` y
+una restricción `strictly` de `com.google.zxing:core` a la versión de la Tarea 21), `android/gradle/verification-metadata.xml`
+(hashes del AAR, del POM y del `.module` si existe), `android/app/src/main/AndroidManifest.xml`,
+`android/expected-permissions.txt` (línea `uses-permission: name='android.permission.CAMERA'`),
+`android/app/src/main/kotlin/io/github/egt17baa/egtkorin/EgtKorinApplication.kt`; crear
+`…/scan/LiveQrScan.kt` (la puerta; **sin** ningún import de `com.journeyapps` ni de `com.google.zxing`) y
+`…/scan/zxing/{ZxingLiveQrScan.kt,ScanCaptureActivity.kt,ScanCaptureManager.kt}` (el **único** paquete que importa
+`com.journeyapps`); `scripts/check_apk_manifest.py`, `scripts/test_check_apk_manifest.py`, crear
+`scripts/test_scan_door.py`; `scripts/e2e_faults.py` y su prueba (`:scan`, etiqueta `scan`);
+`LICENSES/third-party-android.txt` (regenerado con `scripts/third_party_licenses.py android`), `NOTICE` (`:96`, la
+línea de bibliotecas de la APK gana ZXing Android Embedded con su URL), `docs/android.md`, `README.md`; pruebas
+`android/app/src/test/kotlin/io/github/egt17baa/egtkorin/EgtKorinApplicationTest.kt` (crear; o junto a
+`analyzer/FileAnalyzerServiceTest.kt`, que ya cambia `analyzerProcessCheck`), `…/test/…/scan/LiveQrResultTest.kt`,
+`…/test/…/scan/zxing/{ZxingLiveQrScanTest.kt,LiveDecoderTest.kt,ScanCaptureActivityTest.kt}` (Robolectric).
+**Nada** bajo `analyzer/` cambia (condición 9).
+
+**Interfaces:**
+- Consumes: `QrImageDecoder` y su pin de `core` (T21; solo en la prueba de paridad, por su API de prueba);
+  `LinkChecker.checkQr` (T20) lo usa la Tarea 22, no esta.
+- Produces:
+```kotlin
+// scan/LiveQrScan.kt — the narrow door; no com.journeyapps, no com.google.zxing import
+sealed interface LiveQrResult {
+    data class Text(val payload: String) : LiveQrResult      // ≤ LIVE_QR_MAX_BYTES UTF-8, untrusted
+    data object Cancelled : LiveQrResult
+    data object NoPermission : LiveQrResult
+    data object NoCamera : LiveQrResult
+    data object CameraError : LiveQrResult
+    data object TooLarge : LiveQrResult
+}
+const val LIVE_QR_MAX_BYTES = 4_096                           // the image path's limit, applied again here
+interface LiveQrScan { val contract: ActivityResultContract<Unit, LiveQrResult> }
+fun liveQrResultOf(resultCode: Int, contents: String?, formatName: String?, missingPermission: Boolean): LiveQrResult
+// scan/zxing/
+class ZxingLiveQrScan : LiveQrScan                      // wraps ScanContract + ScanOptions
+class ScanCaptureActivity : CaptureActivity() {               // android:process=":scan", exported=false
+    companion object { const val RESULT_NO_PERMISSION: Int; const val RESULT_NO_CAMERA: Int; const val RESULT_CAMERA_ERROR: Int }
+}                                                             // RESULT_FIRST_USER + 1, + 2, + 3
+```
+`liveQrResultOf` (pura, en la JVM): `RESULT_NO_PERMISSION` o `missingPermission` ⇒ `NoPermission`; `RESULT_NO_CAMERA`
+⇒ `NoCamera`; `RESULT_CAMERA_ERROR` ⇒ `CameraError`; `RESULT_OK` con `contents` no nulo y `formatName == "QR_CODE"`
+⇒ `Text` si sus bytes UTF-8 son ≤ 4 096, si no `TooLarge` (**nunca** un texto recortado: decisión (s)); `RESULT_OK`
+con otro formato o sin texto ⇒ `CameraError`; `RESULT_CANCELED` y cualquier otro código ⇒ `Cancelled`. Una ruta de
+imagen en el resultado (`SCAN_RESULT_IMAGE_PATH`) se ignora siempre.
+`ZxingLiveQrScan.contract`: `createIntent` con `ScanOptions` = `setDesiredBarcodeFormats(QR_CODE)`,
+`setBeepEnabled(false)`, `setBarcodeImageEnabled(false)`, `setOrientationLocked(true)`, prompt `check_qr_scan_prompt`,
+`addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)` (normal e invertido), `setCaptureActivity(ScanCaptureActivity)`,
+sin `setTimeout`; el recuadro (`framing rect`) por defecto de la biblioteca, que recorta el fotograma antes de
+decodificar; `parseResult` = `liveQrResultOf(...)` con lo que trae `ScanIntentResult`.
+`ScanCaptureActivity`: `FLAG_SECURE` antes de `super.onCreate`,
+`filterTouchesWhenObscured`; **antes** de que la biblioteca abra la cámara: sin `CAMERA` concedido ⇒
+`RESULT_NO_PERMISSION` y `finish()` **sin pedirlo** (decisión (w)); sin ninguna cámara (`CameraManager.cameraIdList`
+vacío) ⇒ `RESULT_NO_CAMERA`; un `ScanCaptureManager` (subclase de `CaptureManager`) sustituye el diálogo de error de
+la biblioteca por `RESULT_CAMERA_ERROR` y `finish()` (decisión (x); si la 4.3.0 no lo permite, el Paso 0 lo dice y el
+error queda como `Cancelled`). La cámara se abre en `onResume` y se suelta en `onPause` (comportamiento de
+`CaptureManager`, que la prueba de emulador comprueba).
+**Manifiesto:** `<uses-permission android:name="android.permission.CAMERA" />`; `<uses-feature>` de
+`android.hardware.camera`, `android.hardware.camera.autofocus` y `android.hardware.camera.any`, los tres
+`android:required="false"` (decisión (u)); `ScanCaptureActivity` con `android:process=":scan"`, `exported="false"`, sin
+`intent-filter`, `excludeFromRecents="true"`, `stateNotNeeded="true"`, `screenOrientation="fullSensor"`, tema
+`@style/zxing_CaptureTheme`, y un comentario como los del 5b («la única actividad de `:scan`; la arranca solo el
+botón de la pantalla del comprobador»); la `com.journeyapps.barcodescanner.CaptureActivity` que trae el AAR y todo
+`uses-feature` suyo con `required` distinto de `false` se quitan con `tools:node="remove"` (lo que el Paso 0 encuentre).
+**Solo el proceso principal (§87.2.1, en positivo):** `EgtKorinApplication` sustituye `inAnalyzer`
+(`EgtKorinApplication.kt:15, :18, :24`) por `inMainProcess = processNameCheck() == packageName` (con
+`Application.getProcessName()`; minSdk 34): en cualquier otro proceso (`:analyzer`, `:analyzer:<clase>`, `:scan` o
+uno nuevo) `onCreate` vuelve sin hacer nada (ni `TestHooks.install`, ni `sweepAlerts`, ni `recoverQuarantine`) y `graph`
+lanza. Hoy `:scan` (mismo UID, no aislado) construiría el grafo y lanzaría la pasada de alertas y la recuperación de la
+cuarentena (`:25-29`): es el riesgo real de un segundo proceso. `analyzerProcessCheck` y su uso en
+`FileAnalyzerServiceTest` pasan a `processNameCheck`.
+
+- [ ] **Paso 0: Comprobación previa, antes de cualquier código; informe al director y parar (§87.3).** Sin Gradle
+  local: bajar de Maven Central el POM, el `.module` (si existe) y el AAR de 4.3.0, con su SHA-256 (también el
+  `.sha1`/`.md5` publicados). Informe: (a) **las dependencias que declara** (POM y `.module`; el coordinador dio
+  `core` 3.4.1): **cualquier cosa que no sea `com.google.zxing:core` ni un `androidx.*` que ya esté en el grafo de la
+  release se para y va al director** (el titular aprobó esta pieza, no otras); (b) el `AndroidManifest.xml` del AAR,
+  entero (permisos, `uses-feature` y su `required`, actividades, `screenOrientation`, proveedores), y qué se quita;
+  (c) **ninguna biblioteca nativa** (`jni/` ausente del AAR; páginas de 16 KB); (d) licencia del POM y todo
+  `LICENSE`/`NOTICE` del AAR (Apache-2.0); (e) **[pista del director, de memoria]** usa la API antigua
+  `android.hardware.Camera` (las clases de `classes.jar` lo dicen); (f) que `CaptureManager` deja sustituir el diálogo
+  de error (`displayFrameworkBugMessageAndExit` u otro punto, con su visibilidad) y que `Intents.Scan.MIXED_SCAN` y
+  `ScanOptions.setBarcodeImageEnabled` existen; (g) OSV de las dos piezas el día del informe. **Si la biblioteca no
+  puede devolver un texto por el resultado de una actividad en otro proceso, vuelve al director; no se pasa al
+  proceso principal** (§87.1).
+- [ ] **Paso 1: Pruebas que fallan** (cada condición del §87.2 con la suya; Robolectric salvo las de `scripts/`):
+  - (1) `graph_is_built_only_in_the_main_process` (con el nombre del proceso `<paquete>:scan`,
+    `<paquete>:analyzer` y `<paquete>:analyzer:<paquete>.analyzer.FileAnalyzerService`, `graph` lanza; con
+    `<paquete>`, no), `scan_process_starts_nothing_on_create` (en `<paquete>:scan`, `onCreate` no instala
+    `TestHooks`, no lanza `sweepAlerts` ni `recoverQuarantine`, no crea la base de datos: `getDatabasePath` sin
+    ficheros nuevos).
+  - (3) `journeyapps_imported_only_in_the_scan_zxing_package` (`scripts/test_scan_door.py`: recorre
+    `android/app/src/main/kotlin`; un `import com.journeyapps` fuera de `scan/zxing/` es rojo),
+    `scan_capture_activity_named_only_in_its_package` (ningún fichero de `android/app/src/main` fuera de `scan/zxing/` y
+    del manifiesto nombra `ScanCaptureActivity`; el resto de la app solo conoce `LiveQrScan` y crea un
+    `ZxingLiveQrScan`; las pruebas pueden nombrarla), `capture_activity_is_not_exported_and_runs_in_scan` (`check_apk_manifest.py`, sobre el
+    `xmltree` de la APK: la única actividad con `android:process` es `ScanCaptureActivity`, en `:scan`, no
+    exportada, sin `intent-filter`), `scan_process_holds_only_the_capture_activity` (ningún servicio, receptor ni
+    proveedor en `:scan`; en `:analyzer` solo `FileAnalyzerService`, aislado; ningún otro valor de `android:process`).
+  - (4) `live_payload_over_4096_bytes_is_too_large_never_cut` (4 096 bytes ⇒ `Text` igual; 4 097 ⇒ `TooLarge`; un
+    carácter de 3 bytes que cruza el límite ⇒ `TooLarge`, nunca un `Text` más corto).
+  - (5) `every_result_code_maps_to_exactly_one_live_result` (tabla: cada código de resultado × contenido nulo o no ×
+    formato × `missingPermission` ⇒ un solo `LiveQrResult`; ninguno distinto de `Text` lleva texto),
+    `camera_error_maps_to_camera_error_never_text`.
+  - (6) `live_options_are_qr_only_mixed_scan` (extras del intent: `SCAN_FORMATS == "QR_CODE"`, `SCAN_TYPE ==
+    MIXED_SCAN`, el componente es `ScanCaptureActivity`), `live_decoder_reads_normal_and_inverted` (fotogramas NV21
+    fabricados con `QRCodeWriter`, normal e invertido, dados al decodificador de la biblioteca con los mismos
+    ajustes que el intent: `DefaultDecoderFactory` con `QR_CODE` y `MIXED_SCAN`, alternando fotogramas),
+    `live_decoder_reads_only_inside_the_frame` (el QR fuera del recorte del fotograma ⇒ nada),
+    `live_and_image_paths_read_the_same_codes` (**paridad**: los mismos códigos fabricados —enlace, texto UTF-8 de
+    varios bytes, wifi, 4 096 bytes, invertido— dan el mismo texto por `QrImageDecoder` (T21) y por el decodificador
+    en directo; prueba también que la pareja biblioteca + `core` forzado lee), `zxing_core_resolved_only_at_the_c4_pin`
+    (`scripts/test_scan_door.py`: en `verification-metadata.xml`, `com.google.zxing:core` solo con la versión de C4,
+    nunca 3.4.1; `com.journeyapps:zxing-android-embedded` solo 4.3.0).
+  - (7) `live_scan_asks_for_no_image_and_no_beep` (extras: `BEEP_ENABLED == false`, `BARCODE_IMAGE_ENABLED == false`),
+    `result_image_path_is_ignored` (un resultado con `SCAN_RESULT_IMAGE_PATH` da el mismo `LiveQrResult` que sin él;
+    `LiveQrResult` no tiene campo de imagen), `capture_window_is_secure_and_not_in_recents` (`FLAG_SECURE` en la
+    ventana; `excludeFromRecents` en el manifiesto), `no_camera_foreground_service_type` (`check_apk_manifest.py`:
+    ningún `foregroundServiceType` contiene `camera`).
+  - (8) `capture_without_permission_returns_no_permission_without_asking` (`ScanCaptureActivity` sin `CAMERA` ⇒
+    `RESULT_NO_PERMISSION`, terminada, y `ShadowActivity.lastRequestedPermission` nulo),
+    `capture_without_any_camera_returns_no_camera`, `camera_features_are_never_required`
+    (`check_apk_manifest.py`: con `CAMERA` en la APK, cada uno de `android.hardware.camera`,
+    `android.hardware.camera.autofocus` y `android.hardware.camera.any` está declarado `required="false"`, y ningún
+    `uses-feature` de la APK es obligatorio), `camera_is_pinned_on_purpose` (quitar la línea de `CAMERA` de la APK falsa
+    o del fichero esperado es rojo).
+  - (9) `zxing_imported_only_in_analyzer_and_scan_zxing` (`scripts/test_scan_door.py`: `import com.google.zxing` solo en
+    `analyzer/` y `scan/zxing/`); las pruebas de la Tarea 21 **sin tocar** y verdes.
+  - `check_apk_manifest`: `test_fails_on_permission_and_manifest_problems_together`
+    (`scripts/test_check_apk_manifest.py:310-315`) deja de usar `CAMERA`, que ahora está fijado, y pasa a
+    `android.permission.RECORD_AUDIO` (un permiso que EgtKorin nunca tiene).
+  - `e2e_faults`: `scan_process_faults_are_labelled_scan` (una línea de cierre de `<paquete>:scan` se etiqueta
+    `scan`; una muerte declarada `e2e-declared-fault process=scan kind=kill` se acepta).
+- [ ] **Paso 2: Verlas fallar** (JUnit/Robolectric local con `kotlinc` donde se pueda; `python3 -m unittest discover -s
+  scripts`); las de Robolectric que necesitan el AAR, en CI.
+- [ ] **Paso 3: Implementar** lo de Interfaces. `scripts/check_apk_manifest.py`: los procesos y componentes fijados
+  (arriba), los `uses-feature` de cámara no obligatorios, ningún tipo `camera` de servicio en primer plano.
+- [ ] **Paso 3b: Documentos, en este commit** (las frases que cambian):
+  - `docs/android.md`, «Permisos» (`:609-634`): la frase «La APK final … lleva exactamente estos permisos» sigue; la
+    tabla gana la fila `CAMERA` | app (y `zxing-android-embedded`) | «El QR con la cámara del comprobador (Plan 5c,
+    enmienda 71): se pide solo al tocar «Escanear QR»; lo usa solo la actividad de captura, en el proceso `:scan`; lo
+    que ve la cámara se usa en memoria para leer el código y no se guarda ni se envía. Los `uses-feature` de cámara son
+    no obligatorios: un móvil sin cámara instala la app y no ve el botón.» (con el texto de privacidad del abogado,
+    Tarea 19); un párrafo nuevo **«Procesos»** tras la tabla de componentes: el principal (todo), `:analyzer` (aislado,
+    archivos e imágenes) y `:scan` (solo la captura; ni base de datos, ni servicios, ni motor; matarlo no toca la
+    protección), con lo que lo prueba (Tarea 24).
+  - `docs/android.md`, «Seguridad: sin puerta de gestión» (`:658-680`): tras «Desde fuera solo se pueden abrir … de
+    sus pantallas», una frase: la actividad de captura de la cámara **no** está exportada, solo la abre el botón
+    «Escanear QR» y devuelve un texto que pasa por el comprobador como cualquier otro.
+  - `docs/android.md`, «Fallos» (`:1256-1257`): «de los procesos de la propia app, el paquete (`main`) y `:analyzer`
+    (`analyzer`; …)» pasa a nombrar también `:scan` (`scan`).
+  - `README.md`, «Privacidad» (`:47-60`): tras «Solo se conecta a internet para dos cosas: …», la frase de privacidad
+    del abogado (`check_camera_privacy`, Tarea 19) sobre la cámara: se pide solo al tocar «Escanear QR», y lo que ve
+    se usa en memoria para leer el código, sin guardarse ni enviarse. La lista de lo que «la app no envía» no cambia.
+  - Búsqueda final, en el informe: `grep -rni 'cámara\|camera'` en `docs/`, `README.md`, `NOTICE` y
+    `android/app/src/main/res/`: ninguna frase dice que EgtKorin no pide la cámara o que el QR solo se lee de una
+    imagen (las de la spec y del plan ya las cambió la enmienda 71). **Defecto: una que quede.**
+- [ ] **Paso 4: Verificar** Kotlin local, ktlint y detekt; `python3 -m unittest discover -s scripts`; en CI, licensee
+  (Apache-2.0), verificación de dependencias (`verification-metadata.xml` con los hashes de 4.3.0, sin 3.4.1),
+  `check_apk_manifest.py` sobre las dos APK, `reproducible` y las pruebas de Robolectric. **El informe da el delta de
+  dependencias resuelto en CI** (las entradas nuevas de `verification-metadata.xml`): solo
+  `com.journeyapps:zxing-android-embedded:4.3.0`; otra cosa se para y va al director.
+- [ ] **Paso 5: Commit** `feat(android): live camera QR scan in its own :scan process behind a narrow door`.
 
 ---
 
@@ -3039,10 +3468,11 @@ CheckTexts.kt}`; tests `android/app/src/test/kotlin/io/github/egt17baa/egtkorin/
 CheckViewModelTest.kt}`.
 
 **Interfaces:**
-- Consumes: `LinkChecker` (T20), `QrReader` (T21), textos (T19).
+- Consumes: `LinkChecker` (T20), `QrReader` (T21), `LiveQrScan`/`LiveQrResult` (T21b), textos (T19).
 - Produces: `Route.Check`; `@Composable fun CheckScreen(state: CheckUiState, actions: CheckActions)`;
   `class CheckViewModel(checker: LinkChecker, qr: QrReader) : ViewModel` con `fun checkText(text: String)`,
-  `fun checkImage(uri: Uri)`, `fun copyClean(link: CheckedLink)`; `CheckUiState` solo en memoria (sin
+  `fun checkImage(uri: Uri)`, `fun copyClean(link: CheckedLink)`, **enmienda 71:** `fun onLiveScan(result:
+  LiveQrResult)` y `fun onCameraPermission(granted: Boolean, askAgainAllowed: Boolean)`; `CheckUiState` solo en memoria (sin
   `SavedStateHandle`); `object CheckTexts { const val COPY_CLEAN_ON_CAUTION: Boolean /* counsel's ruling, Task 19;
   false in doubt */; fun showsCopyClean(outcome: CheckOutcome, link: CheckedLink): Boolean }`.
 
@@ -3058,6 +3488,17 @@ nota 7):** solo en enlaces `cleaned` cuya comprobación **propia** es completa (
 encabezado es `NO_MATCH`, o `CAUTION` (completa) **solo si** `CheckTexts.COPY_CLEAN_ON_CAUTION` (dictamen de la Tarea
 19; por defecto `false`). Nunca en `DANGER`, `UNCHECKED`, `CAUTION_INCOMPLETE` ni en un enlace con problemas. Nunca un
 botón «Abrir enlace» ni un texto pulsable con el enlace analizado.
+**«Escanear QR» (enmienda 71, §87.2.3, §87.2.4, §87.2.5, §87.2.8):** el botón existe solo si
+`PackageManager.hasSystemFeature(FEATURE_CAMERA_ANY)`. Al tocarlo, la pantalla (proceso principal) comprueba `CAMERA`:
+concedido ⇒ lanza `LiveQrScan.contract`; no concedido ⇒ `ActivityResultContracts.RequestPermission()` (el diálogo
+del sistema, según la decisión del titular del 2026-12-20; `check_camera_rationale` solo si Android pide explicar), y
+con la concesión lanza el escáner. Negado, negado para siempre (`shouldShowRequestPermissionRationale` falso tras la
+negativa: no se vuelve a preguntar en bucle), `NoPermission` o `CameraError` ⇒ la frase de caída
+(`check_qr_no_camera_permission` o `check_qr_camera_failed`) y «Elegir imagen con QR» a la vista; **no** se abre el
+selector solo (decisión (t)). `LiveQrResult.Text(p)` ⇒ `checker.checkQr(p)`, **la misma** llamada y el mismo estado
+de resultado que `QrRead.Text(p)`, y el resultado enseña siempre el contenido leído (texto, nunca pulsable);
+`Cancelled`, `NoCamera`, `TooLarge` ⇒ `check_qr_not_read` (o el texto de «demasiado grande» de la Tarea 21), **nunca**
+un nivel ni nada que se lea como «Sin coincidencias». El escáner solo se lanza desde el `onClick` de ese botón.
 
 - [ ] **Paso 1: Pruebas que fallan** (Robolectric/Compose): `danger_shows_list_wording_and_rectify`,
   `no_match_always_shows_honest_limit`, `unchecked_names_its_reasons`, `registrable_is_highlighted_in_ascii`,
@@ -3070,7 +3511,21 @@ botón «Abrir enlace» ni un texto pulsable con el enlace analizado.
   `state_is_not_saved` (recrear la actividad con proceso muerto ⇒ pantalla vacía), `nothing_written_to_room_or_files`
   (Room y `filesDir` iguales antes y después); enmienda 66 (§70.3.4): `no_list_note_is_shown_under_every_heading` (con la nota
   `no_list:malware`, la línea «Sin lista disponible: Sitios de malware» está bajo el encabezado de `DANGER`, `CAUTION`,
-  `CAUTION_INCOMPLETE`, `NO_MATCH` y `UNCHECKED`).
+  `CAUTION_INCOMPLETE`, `NO_MATCH` y `UNCHECKED`); **enmienda 71:** `scan_button_absent_without_camera_feature`,
+  `scan_tap_asks_camera_permission_before_the_scanner` (sin permiso: se pide `CAMERA` y no se arranca ninguna
+  actividad; con la concesión, la siguiente actividad arrancada es `ScanCaptureActivity`),
+  `live_scan_is_launched_only_by_the_scan_button` (sin tocar, ningún intent a `ScanCaptureActivity`; ningún otro nodo
+  ni acción lo lanza), `denied_permission_falls_back_to_picker` (frase de caída y botón de imagen visibles, ningún
+  resultado), `permanently_denied_falls_back_without_asking_again` (segunda pulsación tras negar para siempre: no se
+  pide el permiso otra vez; frase de caída), `camera_error_falls_back_to_picker`,
+  `live_text_goes_to_check_qr_like_image_text` (`Text(p)` llama a `checkQr` con `p` exacto y da el mismo
+  `CheckUiState` que `QrRead.Text(p)`), `live_result_shows_the_content_read`,
+  `every_non_text_live_result_is_not_read_never_a_result` (`Cancelled`, `NoPermission`, `NoCamera`, `CameraError`,
+  `TooLarge`: `checkQr` nunca se llama, ningún encabezado de nivel, ningún nodo con «Sin coincidencias»); y
+  `no_open_link_action_anywhere` cubre también un resultado en directo; §89.3: `wifi_password_address_issue_is_shown`
+  (un resultado con `wifi_password_holds_address` enseña la frase de `check_issue_wifi_password_holds_address` entre
+  los motivos del análisis parcial, por la vía de la imagen y por la de la cámara, y ningún nodo contiene la
+  contraseña).
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar** con los componentes de cristal existentes y accesibilidad (objetivos ≥ 48 dp, el nivel
   anunciado por TalkBack).
@@ -3112,7 +3567,11 @@ exportada, `PROCESS_TEXT` con `mimeType="text/plain"`, etiqueta «Comprobar con 
   `files_share_unchanged`, `huge_shared_text_is_refused_off_main_thread` (Punto de revisión 4: 200 KiB ⇒
   `check_too_long`, sin trabajo en el hilo principal: `StrictMode` en la prueba), `hostile_extras_are_nothing`,
   `process_text_never_sets_a_result`, `process_text_reads_charsequence_spans_as_plain_text`,
-  y en `test_check_apk_manifest.py` la línea nueva de `ProcessTextActivity`.
+  y en `test_check_apk_manifest.py` la línea nueva de `ProcessTextActivity`; **enmienda 71 (§87.2.3):**
+  `no_system_entry_starts_live_scan` (`ShareActivity` y `ProcessTextActivity` con texto, una imagen, varios ficheros,
+  extras hostiles y un `EXTRA_PROCESS_TEXT` con `WIFI:`: ninguna arranca `ScanCaptureActivity` ni pide `CAMERA`
+  —`ShadowApplication.nextStartedActivity` y permisos pedidos—; una imagen compartida va a «Leer el QR» de la Tarea
+  21, nunca a la cámara).
 - [ ] **Paso 2: Verlas fallar.**
 - [ ] **Paso 3: Implementar**; `expected-exported.txt` con la línea nueva comentada como las demás (revisión de
   seguridad).
@@ -3157,22 +3616,25 @@ del canal, no del usuario). Textos: Tarea 19.
 
 ### Task 24: Emulador: el comprobador de punta a punta
 
-**Spec:** §4, §5, §11 bis.3; riesgos R-22 (cero red), R-23, R-129, R-130; dictamen §63.4, §63.5.2, §63.5.3, §63.5.5,
-**§68.2** (fusible de 7 días: ninguna dependencia de una publicación, sin reloj falso en el producto). Skills:
+**Spec:** §4, §5, §11 bis.3, **§13.5** (enmienda 71); riesgos R-22 (cero red), R-23, R-129, R-130; dictamen §63.4,
+§63.5.2, §63.5.3, §63.5.5, **§68.2** (fusible de 7 días: ninguna dependencia de una publicación, sin reloj falso en el
+producto), **§87.4**. Skills:
 `desarrollo-movil-senior`, `android-qa-libre:probar-android`.
 
 **Ficheros:** crear `android/app/src/androidTest/kotlin/io/github/egt17baa/egtkorin/check/{CheckEndToEndTest.kt,
-QrEndToEndTest.kt,HostParityTest.kt,CheckCostTest.kt,OldListsEndToEndTest.kt}`,
+QrEndToEndTest.kt,HostParityTest.kt,CheckCostTest.kt,OldListsEndToEndTest.kt,LiveScanEndToEndTest.kt}` (el último,
+enmienda 71),
 `…/androidTest/…/filter/FilterCostTest.kt`, una carpeta de listas de prueba con `phishing-ejemplo.test` y los tres
 tipos nuevos, **generada en la misma ejecución de CI** (§68.2), firmada con la clave de prueba y con `generated_at` =
 la hora de esa ejecución, pasada por `-PlistsSnapshotDir` (la vía **solo de pruebas** del §38.5); **nunca** una carpeta
 comprometida con fecha fija ni la `lists-current` real, y **ningún** reloj falso ni ajuste de «ahora» en el producto
 (haría pasar listas viejas por actuales, Invariante 1); `scripts/make_big_test_lists.py` (+
 `scripts/test_make_big_test_lists.py`), `.github/workflows/android.yml`
-(pasar la carpeta y las listas grandes; las cinco filas de la matriz); `core/crates/korin-core/tests/data/host_corpus.tsv`
+(pasar la carpeta y las listas grandes; las cinco filas de la matriz; enmienda 71: la clave `camera` y el póster
+fabricado del Paso 0b); `core/crates/korin-core/tests/data/host_corpus.tsv`
 (la tabla fija de la Tarea 2, exportada para compartirla).
 
-**Interfaces:** ninguna nueva en el producto (la app no gana WebView ni dependencia). Solo pruebas:
+**Interfaces:** ninguna nueva en el producto (la app no gana WebView ni dependencia; la cámara es de la Tarea 21b). Solo pruebas:
 `make_big_test_lists.py --entries <n> --out <dir>` escribe listas sintéticas (`d<i>.big.test`) de `phishing` y
 `malware`, y `ads`/`trackers` del tamaño de la Tarea 17, compiladas con `korin lists compile` y firmadas con la clave de
 prueba; `n = ceil(1.5 × máx(entries de cada tipo en el manifiesto de la release de listas más reciente y en la ejecución
@@ -3183,6 +3645,21 @@ en seco de la Tarea 17))`, anotado en el informe.
   están al día (`ListsAgeState.CURRENT`), y si no, falla con un mensaje que lo dice
   (`assertTestListsCurrent()` en un ayudante común). **Defecto:** una prueba que pasaría con la instantánea real, o
   que se pone roja solo porque pasaron días.
+- [ ] **Paso 0b: Qué filas tienen cámara (enmienda 71, §87.4).** **Hoy ninguna fila la fija:** las tres arrancadas
+  del emulador (`android.yml:1774-1781`, `:1799`, `:1872`) usan `reactivecircus/android-emulator-runner` v2.38.0 sin
+  `emulator-options` ni perfil de dispositivo, así que si hay cámara depende de los valores por defecto del AVD que
+  crea `avdmanager` [pista, sin comprobar: cámara trasera `emulated`, sin delantera]. El plan no se apoya en eso y la
+  **fija por fila** con una clave de matriz `camera`, solo en la arrancada de la prueba de humo (`:1774-1781`, donde
+  corren las pruebas instrumentadas; las otras dos no cambian), con `emulator-options` = las opciones por defecto de la
+  acción en ese SHA (`-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim`, comprobadas en su
+  `action.yml` y copiadas) más `-camera-back <camera> -camera-front none`. **Por fila (§89.4):** **34, 35 y 37.2 `emulated`**
+  (34 y 35 llevan la puerta del §61.1, así que reciben la opción sencilla); **37.0 `virtualscene`** (con
+  `-virtualscene-poster wall=<png de un QR fabricado>`, para el intento de abajo); **36 `none`** (la fila sin cámara).
+  **La opción de cámara entra en su propio commit** (solo `android.yml`, `ci(android): camera per emulator row`, antes
+  del commit de las pruebas de esta tarea), y su primera matriz se lee contra la anterior: **defecto = una fila que
+  llega a menos comprobaciones, o 34/35 que pierden el pase real de `nonutf8-nd`.** Antes de las pruebas, cada fila imprime `camera=<valor> has_camera_any=<pm has-feature
+  android.hardware.camera.any> devices=<n de dumpsys media.camera>`. **Defecto, al director: una fila con cámara
+  (`devices ≥ 1`) en la que la pantalla de captura no la abre** (la API antigua de cámara en 37.x es una [pista]).
 - [ ] **Paso 1: Pruebas** (en las **cinco** versiones: 34, 35, 36, 37.0 y 37.2): `listed_domain_is_danger_end_to_end`,
   `shared_text_from_another_app_is_checked` (`am start` con `SEND`), `process_text_from_a_text_field`,
   `qr_screenshot_from_picker_is_read`, `hostile_images_never_crash` (enorme, truncada, no imagen, QR > 4 KiB),
@@ -3195,6 +3672,28 @@ en seco de la Tarea 17))`, anotado en el informe.
   (`androidTest/…/files/E2eEicarList.kt`), y un enlace limpio muestra «No se pudo comprobar del todo», nunca «Sin
   coincidencias»; restaura al acabar. Es lo que caza un comprobador cableado a un «al día» constante. **Si no puede
   hacerse sin una segunda compilación del APK, va al director antes de quitarla.**
+- [ ] **Paso 1c: La cámara de punta a punta (enmienda 71, §87.2, §87.4), `LiveScanEndToEndTest`**, con UiAutomator:
+  `camera_granted_reaches_the_capture_screen_in_scan` (`pm grant`; tocar «Escanear QR» ⇒ la actividad de captura
+  arriba y su proceso es `<paquete>:scan`, `ps -A -o PID,NAME`, distinto del principal; en las filas con cámara),
+  `camera_denied_falls_back_to_picker` («No permitir» en el diálogo del sistema ⇒ frase de caída, botón de imagen, sin
+  resultado), `camera_denied_for_good_falls_back_to_picker` (`pm revoke` + `pm set-permission-flags <paquete>
+  android.permission.CAMERA user-fixed`: el toque no enseña diálogo, frase de caída), `no_camera_row_never_gives_a_result`
+  (fila 36: o el botón no está —sin `camera.any`— o el toque acaba en `NoCamera`/`CameraError` con la frase de caída;
+  se anota cuál), `scan_process_holds_nothing_of_the_graph` (con la captura arriba: en `/proc/<pid de :scan>/fd`, leído
+  con `run-as`, ningún fichero bajo `databases/` ni `files/`; `libkorin_jni.so` no está en `/proc/<pid>/maps`;
+  `dumpsys activity services <paquete>` sin ningún servicio en `:scan`; **defecto = algo del grafo vivo en `:scan`**),
+  `killing_scan_process_mid_scan_keeps_protection_up` (filtro activo y vigilancia en marcha; con la captura arriba,
+  `Process.killProcess(<pid de :scan>)` desde la prueba, declarado como `e2e-declared-fault process=scan kind=kill
+  count=1`: el pid del principal no cambia, `FilterState` sigue `Active`, `FileWatchService` sigue en marcha, la VPN
+  sigue arriba, y la pantalla queda sin resultado con `check_qr_not_read`), `camera_held_by_another_app_falls_back_to_picker`
+  (la app de prueba `e2e-writer` o una actividad de prueba abre la cámara antes: `CameraError`, frase de caída, ningún
+  cierre del principal), `live_scan_leaves_no_file_behind` (`cacheDir`, `filesDir` y el almacenamiento compartido de
+  la app iguales antes y después de un escaneo cancelado), `camera_is_released_when_capture_leaves_the_screen` (Inicio
+  con la captura arriba ⇒ en ≤ 2 s `dumpsys media.camera` no lista ningún cliente del paquete), y **un intento, no
+  exigido**, `virtual_scene_qr_attempt` (fila 37.0: el póster fabricado de un enlace `https://phishing-ejemplo.test/`
+  leído en directo da «Peligro»; el resultado se anota `read|not_read` y nunca pone la fila en rojo). La decodificación
+  se prueba con fotogramas fabricados en la Tarea 21b; **el camino óptico solo se prueba en un móvil real** (D1, Tarea
+  25 Paso 4) y hasta entonces se dice «sin probar».
 - [ ] **Paso 2: QR y análisis de archivos en serie (§63.4):** `analyzer_killed_by_qr_next_file_analysis_is_complete`
   (una imagen que mata `:analyzer`, después un archivo de prueba por la cola real: su fila llega a completa con su
   resultado correcto, ninguna fila de archivo se pierde ni queda completa por error: filas de Room antes y después),
@@ -3224,7 +3723,7 @@ en seco de la Tarea 17))`, anotado en el informe.
   va al director con las cifras.
 - [ ] **Paso 5: Ejecutar** en CI (cinco versiones); un rojo se trata con `superpowers:systematic-debugging` antes de
   tocar nada.
-- [ ] **Paso 6: Commit** `test(android): link checker end to end, old lists, host parity, cost with real-size lists`.
+- [ ] **Paso 6: Commit** `test(android): link checker end to end, old lists, host parity, cost with real-size lists, live camera scan`.
 
 ---
 
@@ -3240,19 +3739,26 @@ abogado), `docs/release-gate.toml`, `docs/android.md` («Comprobaciones manuales
 su evidencia), `scripts/test_docs_lists.py`.
 
 - [ ] **Paso 1: Fuzz largo** de los objetivos nuevos (`check_url`, `psl_load`, `check_confusables`, `check_extract`,
-  `check_data`, `check_clean`, `check_qr`, `jni_check`) y de `build_sources` y `manifest_verify` con `fuzz_seconds` 600.
+  `check_data`, `check_clean`, `check_qr`, `jni_check`) y de `build_sources` y `manifest_verify` con `fuzz_seconds` 600:
+  **un disparo manual de `core`** (`workflow_dispatch`) en la cabeza de la tarea, porque `fuzz-smoke` nunca corre en
+  un push (enmienda 71, §86.3); leído con la regla de las Restricciones globales (cada objetivo corrido; defecto = un
+  cierre, un plazo vencido, una falta de memoria o un objetivo que falta) y los ids de `advisories`.
 - [ ] **Paso 2: Tabla del invariante:** cada sitio que produce un positivo (`Level::NoMatch` en `level_of`,
   `CheckReport.complete`, `CheckReportParser`, `CheckHeading` (una «Precaución» incompleta nunca a secas, §63.2), el
   texto «Sin coincidencias» en `CheckScreen`, `CleanOutcome::Cleaned` y la condición de «Copiar enlace limpio», la
   puerta del vigilante, el suelo por tipo con fuentes retenidas (§63.3), el verde de `lists.yml` con fuentes retenidas,
   `UserContentHost` frente a nunca bloquear (§63.5.1), la puerta de salida de FP-4 y `--popularity-pending` nunca
-  publicado (§64.6)) → por qué sus entradas son conocidas, actuales, completas y
+  publicado (§64.6), y, enmienda 71, `liveQrResultOf` y `CheckViewModel.onLiveScan` (un resultado en directo que no es
+  `Text` nunca llega a un nivel), y la regla m2 de la nota de retirada) → por qué sus entradas son conocidas, actuales, completas y
   verificadas → la prueba que lo fija.
 - [ ] **Paso 3: Lectura legal** de todos los textos `check_*`, de las fichas y de `NOTICE`; **antes del PR de la V1
-  (§81.3.7)** el abogado pasa el §76 por **todos** los ficheros de `docs/legal/dictamenes/`, buscando **personas y
-  proyectos** nombrados con un juicio, no solo webs; lo que no pasa sale del árbol como el del 2026-12-06 (fila en la
-  §10.7 y en `unpublished_opinions_are_not_in_the_repository`); la pantalla «Licencias»
-  muestra las atribuciones nuevas.
+  (§81.3.7; ampliado por la enmienda 71, §85.4)** el abogado pasa el §76 por **todo `docs/`** (dictámenes, handoffs,
+  planes y specs, no solo `docs/legal/dictamenes/`), por **`README.md`** y por **`NOTICE`**, buscando **personas,
+  proyectos y servicios** nombrados con un juicio, no solo webs, y también una fuente nombrada junto a un motivo o una
+  palabra de juicio (la forma de `sdd-plan-3/progress.md:102, :105`, ya corregida en 4ade6ba); lo que no pasa sale del
+  árbol (un dictamen, como el del 2026-12-06, con su fila en la §10.7 y en
+  `unpublished_opinions_are_not_in_the_repository`) o se cambia a un puntero a la ficha (cualquier otro fichero); la
+  pantalla «Licencias» muestra las atribuciones nuevas (también ZXing Android Embedded, Tarea 21b).
 - [ ] **Paso 4: Pendientes:** fichero nuevo con una fila por cosa aparcada y su casa; 5C-02 re-comprobado (ninguna fila
   de las tablas de clasificación del 5b nombra el comprobador, o se cierra cada una); `release-gate.toml` gana el
   elemento «la instantánea del APK contiene `shorteners`, `hosting` y `psl`» (abierto hasta la primera publicación
@@ -3262,6 +3768,18 @@ su evidencia), `scripts/test_docs_lists.py`.
   móvil: QR de fotos reales, «Compartir» desde WhatsApp, Gmail y el navegador, «Comprobar con EgtKorin» en Chrome y
   en Mensajes; y **D1 (§64.1): una comprobación cronometrada** de un enlace con las listas reales en el móvil del
   titular (defecto: más de 5 s, o «No se pudo comprobar del todo» con un dominio de prueba que está en la lista).
+  **Enmienda 71 (§87):** D1 gana tres elementos de la cámara en el móvil del titular: **un QR de enlace fabricado leído
+  en directo** (da el resultado de su dominio y enseña el enlace leído), **un QR de wifi fabricado leído en directo**
+  (`Wifi`, sin la contraseña en pantalla) y **la caída al negar el permiso** (frase de caída y «Elegir imagen con QR»);
+  hasta D1 el camino óptico se dice **sin probar** (también en el informe al titular). `release-gate.toml` gana
+  **«OSV vuelto a mirar para `com.journeyapps:zxing-android-embedded` 4.3.0 y `com.google.zxing:core` (el pin de C4)
+  en la cabeza de la V1»** (§87.3; prueba `release_gate_has_camera_dependency_osv_item`). La lista R del 5c (en el
+  fichero de pendientes, «Límites aceptados») gana, dichas tal cual: con dos códigos en el recuadro la cámara lee uno y
+  la imagen dice «varios»; el camino óptico sin probar hasta D1; `zxing-android-embedded` no tiene versiones desde
+  2021 (vigilada por `dependencies.yml`); la API antigua de cámara en 37.x si el Paso 0b de la Tarea 24 la ve; y que el
+  antivirus de apps señala la cámara en otras apps y **se deja fuera a sí mismo** (`apps/AppScanner.kt:380, :538`), así
+  que no dice nada del permiso de cámara de EgtKorin. Los pendientes ganan la fila del Plan 6 «declaraciones de datos de
+  la tienda para la cámara (lo que ve se usa en memoria, no se guarda ni se envía), con el abogado».
   `release-gate.toml` gana también los elementos del control de falsos positivos (FP-6 Paso 5) y, por el **§68.4**,
   «listas publicadas como mucho **6 días** antes de compilar la release» (Plan 6; hoy la compilación no pone edad
   máxima a las listas que mete en el APK). En el informe al titular, en palabras llanas (§63.1 nota 9): «en un móvil
@@ -3278,7 +3796,7 @@ listas F y R (funcionamiento y resistencia) con su evidencia. **Sin menú de ram
 
 **Orden de ejecución y dependencias.** En serie por defecto: 0 → 0b → 0c → 0d → FP-R → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10
 → 11 → 12 → 13 → 14 → FP-1 → FP-2 → FP-3 → FP-4 → FP-5a → FP-5b → FP-5c → FP-5d → FP-6 → FP-7 → 15 → 16 → 17 → 18 →
-19 → 20 → 21 → 22 → 23 → 24 → 25.
+19 → 20 → 21 → 21b → 22 → 23 → 24 → 25.
 **Enmienda 70 (§80.4):** hechas 0, 0b, 0c, 0d, 0d-bis y 1; la **1b** va en el carril de documentos y puede empezar
 ya (su commit 1, en la siguiente subida); **la 0e va antes de FP-R** y su primera ejecución, antes del Paso 4 de FP-R
 (§81.3.5); **FP-R es la siguiente tarea de datos** (tras el merge de esta enmienda);
@@ -3300,7 +3818,9 @@ antes de 13–17, de FP-1 y de **toda** entrada nueva de `data/sources.json`; 3,
 FP-6 Paso 3 antes de la fuente nueva de peligro de 15; FP-1 antes de FP-5c (formato de la regla 7); FP-5a antes
 de 19 y 22 (`fp_report_where`); FP-7 antes de 19 (`shield_detail_no_list`); 17 antes de 24 (tamaño de `ads`/`trackers`);
 7 antes de 19 (códigos fijos); 10, 11, 14 y 19
-antes de 20; 0 antes de 21; 19, 20 y 21 antes de 22; 22 antes de 23; 19 antes de 23b; 15, 23 y 23b antes de 24.
+antes de 20; 0 antes de 21; **enmienda 71:** 19 y 21 antes de 21b (textos de la cámara; pin de `core` y
+`QrImageDecoder` para la paridad), y el Paso 0 de la 21b (informe al director) antes de cualquier código suyo; 19, 20,
+21 y 21b antes de 22; 22 antes de 23; 19 antes de 23b; 15, 21b, 23 y 23b antes de 24.
 
 ## Plan de subidas (§63.6: el menor número de ejecuciones de la matriz)
 
@@ -3313,7 +3833,7 @@ subida que **no** toca `android/`, `core/` ni un activo que la app copia (`data/
 | 1 | merge de `fin4` (Tarea 0b Paso 1), límite 12 (0b Paso 2), o-3 (0b Pasos 3–7), Tareas 0, 2, 3, 4, 5 (solo motor) | sí (la **primera** del 5c) | **`nonutf8-nd` verde desde la CI en 34 o en 35** (§61.1; un rojo reabre R-108); `core` y `fuzz-smoke` verdes; el resto de filas juzgadas como en el 5b (R-126). **Un rojo (§64.1):** se depura con los artefactos de la ejecución y va al director; **ninguna segunda ejecución de la matriz sin su palabra** (5e6f728 y o-3 ven la CI por primera vez) |
 | 2 | Tareas 0c (merge de `main` tras el PR #4), 0d (`EngineSmokeTest`), FP-R, 1, 6–14 (fuentes fuera de la V1, la ronda 3 y la §10 de `fuentes-de-datos.md`, motor, JNI, tipos nuevos, lectores, licencia por lista, datos propios) | sí | `core`, `scripts`, `fuzz-smoke`, `build`, `reproducible` y las cinco versiones (o rojos juzgados) |
 | 3 | Tareas FP-1 a FP-7 (lo que no espera; FP-5a a FP-5d) y 15–18 (control de falsos positivos, fuentes y vigilante: `korin-cli`, `data/`, `scripts/`, flujos) | **sí** (FP-5a y FP-7 tocan `android/`) | `core`, `scripts`, `lists-dry-run.yml` (Tarea 0e) verde con la puerta de salida de FP-4, flujo semanal manual; informe del ensayo de FP-6 al director |
-| 4 | Tareas 19–24 y 23b (textos, app, QR, pantalla, entradas, frase de coincidencia, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host y costes) |
+| 4 | Tareas 19–24, 21b y 23b (textos, app, QR, cámara en `:scan`, pantalla, entradas, frase de coincidencia, emulador) | sí | las cinco versiones con las pruebas de la Tarea 24 (incluidas paridad de host, costes y la cámara: Paso 0b con la línea `camera=… devices=…` de cada fila, Paso 1c; **defecto: una fila con cámara en la que la captura no la abre**); `check_apk_manifest.py` con `CAMERA` fijado; delta de dependencias solo `zxing-android-embedded` 4.3.0 |
 | 5 | Tarea 25 y la ola de correcciones | sí | CI final en las cinco versiones; lista F/R del director |
 
 Una subida solo de documentos entre medias (p. ej. una adenda del abogado suelta) cancela por id su `android`.
@@ -3326,19 +3846,33 @@ Tarea 19). Ninguna subida lleva un artefacto o un registro con nombres del contr
 **§81.3.5:** la Tarea 0e va en la primera subida que la tenga lista, antes de la que lleve FP-R; desde entonces la
 puerta «prueba de listas en seco verde» de las Subidas 2 y 3 la da `lists-dry-run.yml` (`lists.yml` sigue
 desactivado).
+**Enmienda 71 (§86.3, R-150): `fuzz-smoke` en esta tabla es una ejecución manual de `core`**, no la del push: un
+push nunca lo corre (`core.yml:267`). Las puertas «`core` y `fuzz-smoke` verdes» de las Subidas 1 y 2 **no se
+cumplieron** en las subidas ya hechas (ningún objetivo de fuzz del 5c ha tenido humo en la CI); tras la cuarta subida
+(Tareas 6, 7, 8, 0e y de5adfb) va **un disparo manual de `core`** en esa cabeza con `fuzz_seconds` 60, leído con la
+regla de las Restricciones globales, y desde ahí cada subida que toque `core/` lleva el suyo antes de darse por
+verde. `core` de la subida, en cambio, sí corre en el push y tiene que salir verde con **todos** sus pasos corridos
+(§86.2: un rojo temprano esconde el resto del trabajo; se informa qué no corrió). **§88.1:** la subida que lleve FP-R
+da la ejecución de `lists-dry-run.yml` con sus líneas por fuente y por tipo; una línea de una fuente fuera de la V1 o
+una de `malware` es defecto (FP-R Paso 4). **§88.4:** ninguna publicación manual lleva la frase de la nota de retirada
+sin la prueba de FP-7 en verde en su cabeza (FP-6 Paso 5, (7)). **§89.4:** el commit de la cámara por fila
+(Tarea 24 Paso 0b) va solo en su subida o como primer commit de la Subida 4, y su primera matriz se lee contra la
+anterior: una fila que llega a menos comprobaciones, o 34/35 sin el pase real de `nonutf8-nd`, es defecto.
 
 ## Autorrevisión
 
 - **Cobertura:** §2.1 entradas → T22, T23; §2.2 extracción y 20 → T5, T10; §2.3 lista → T6, T7; señales de engaño →
-  T4, T7; QR no enlace → T9; §2.4 niveles, motivos, dominio real → T7, T19, T22; §2.5 límite honesto → T19, T22; §2.6
-  analizadores → T7 (`analyzer_contract_…`); §3 no objetivos → restricciones, T22 (sin abrir), T24 (sin red), T21 (sin
-  cámara); §4 anti-objetivos → restricciones, T19, T22, T24; §5 seguridad → T2–T10 (motor, fuzz), T21 (imagen), T23
+  T4, T7; QR no enlace → T9; QR con la cámara (§2.1, enmienda 71) → T21b, T22; §2.4 niveles, motivos, dominio real → T7, T19, T22; §2.5 límite honesto → T19, T22; §2.6
+  analizadores → T7 (`analyzer_contract_…`); §3 no objetivos → restricciones, T22 (sin abrir), T24 (sin red), T21b y
+  T24 Paso 1c (la cámara solo tras el toque y solo con la captura a la vista; *hasta la enmienda 71: «T21 (sin
+  cámara)»*); §4 anti-objetivos → restricciones, T19, T22, T24; §5 seguridad → T2–T10 (motor, fuzz), T21 (imagen), T23
   (entradas), T20/T22/T24 (sin persistencia); §6 fuentes → T1, T11, T14–T17; §7 Rust → T2–T10, Kotlin → T20–T23; §8
-  dependencias → T0, T2, T21; §10 confusables → T1, T4; §11 bis.1 → T10, T23; §11 bis.2 → T6; §11 bis.3 → T6, T10,
+  dependencias → T0, T2, T21, T21b (Paso 0); §10 confusables → T1, T4; §11 bis.1 → T10, T23; §11 bis.2 → T6; §11 bis.3 → T6, T10,
   T19, T22; §11 bis.4 → T11, T14; §11 bis.5 → T14; §11 bis.6 → T19, T21, T22; §12 → T4 (confusables), T10 (formato),
   T7 (señales), T22 (visual); §13.1 → T1, T11–T17 (menos NetAPI y ScamSniffer, fuera, y la entrada de Echap
   `websites`, Plan (ii));
-  §13.2 → T18 (con la sustitución de O2); §13.3 → T1; §13.4 → T6, T8, T14, T19, T22. Deuda: 5C-01 → T18; 5C-02 → T25;
+  §13.2 → T18 (con la sustitución de O2); §13.3 → T1; §13.4 → T6, T8, T14, T19, T22; §13.5 (enmienda 71) → T19,
+  T21b, T22, T23, T24 (Pasos 0b y 1c), T25 (Pasos 3 y 4). Deuda: 5C-01 → T18; 5C-02 → T25;
   CORE-P06/P08/P09 → T10; CORE-P28 → T11; límite 12 y o-3 (ORD-4405) → T0b. No entra (sin decisión): el dictamen
   opcional de Unit 42 (§13.3) y el punto 2 y 3 de §13.4 (Plan 6/V2 y V3).
 - **Dictamen §63:** notas 1–10 y requisitos A–H, cada uno en la tarea que dicen las Notas al director; R-127 → T1
@@ -3384,10 +3918,22 @@ desactivado).
   `nativeCheck*` (T10) en T20; `CAUTION_KINDS` (T11) en T20; `QrRead` (T21) en T22; `CheckResult`/`CheckOutcome`
   (T20) en T22; `SharedInput` (T23) usa `SharedFiles` existente.
 - **Puntos de revisión:** cada uno con su prueba en la tarea dueña (T2 y T24, T5, T20, T23/T5, T21, T7/T11, FP-1/FP-4,
-  FP-7).
+  FP-7, y el 9, enmienda 71: T21b/T22/T24).
 - **Dictamen §81:** (1) → T1b, Plan de subidas; (2) → FP-R; (3) → FP-1, FP-5c, FP-5d, T19; (4) → Restricciones
   globales, FP-3; (5) → **T0e** (R-146), FP-R, FP-1–FP-4, FP-6, T13, T16, T17, orden, Plan de subidas; (6) → T1b; (7)
   → T25; (8) → T15, FP-3; (p), (q) → T1b.
 - **Tarea 1b (enmienda 70):** solo textos de la columna «Corrección»; el revisor busca la columna «Problema» en el
   diff; `unpublished_opinions_are_not_in_the_repository` con la cuarta revisión.
+- **Dictamen §87 (enmienda 71):** §87.1 → T21b; §87.2 (1)–(9) → las pruebas que nombran las Notas al director, en
+  T21b, T22, T23 y T24; §87.3 → T21b Paso 0 y Paso 4, Restricciones globales (Licencias), T25 Paso 4; §87.4 → T24
+  Pasos 0b y 1c, T21b (fotogramas y paridad), T25 Paso 4 (D1); §87.5 → T19, T21b Paso 3b, T25 Pasos 3 y 4, orden,
+  Plan de subidas. **Pliegues:** §82.2 → T0e (hecho); §85.4 → T25 Paso 3; §86.3 → Restricciones globales, Plan de
+  subidas, T25 Paso 1; §88.1 → T0e, FP-R Paso 4, FP-6 Paso 5, Plan de subidas; §88.2 → Restricciones globales; §88.4 →
+  FP-7, FP-6 Paso 5; revisión de la Tarea 9 (coordinador) → T9 (contraseña wifi en toda la salida; campos repetidos),
+  T10 y T20 (`fields` como listas).
+- **Tipos (enmienda 71):** `IssueCode::WifiPasswordHoldsAddress` (T9, §89.3) en T10, T19, T20, T22; `classify_qr` con
+  `psl` (T9) en T10; `LiveQrResult`/`LiveQrScan`/`LIVE_QR_MAX_BYTES`/`liveQrResultOf` (T21b) en T22;
+  `ScanCaptureActivity` y sus `RESULT_*` (T21b) en T22 (prueba), T23 (prueba), T24; `processNameCheck` (T21b) en
+  `FileAnalyzerServiceTest`; `QrInfo.fields: Map<String, List<String>>` (T20) del JSON de T10 (`"fields"` con listas)
+  y de `QrSummary.fields` (T9, claves repetidas hasta 5).
 - **Proporción:** firmas, reglas, valores y nombres de prueba; ningún cuerpo de función.
