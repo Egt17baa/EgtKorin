@@ -6,8 +6,8 @@ use korin_core::check::{
     CheckLimits, Extracted, ItemSource, PublicSuffixes, RawItem, extract, parse_url,
 };
 
-/// A test KPS1, sorted by bytes. `pdf` is not in it; `xn--p1ai` is `рф`.
-const TEST_KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
+/// A test KPS1, sorted by bytes. `pdf` is not in it; `xn--fiqs8s` is `中国`, `xn--p1ai` is `рф`.
+const TEST_KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--fiqs8s\nxn--p1ai\n";
 
 fn psl() -> PublicSuffixes {
     PublicSuffixes::from_kps1(TEST_KPS1.as_bytes()).expect("the test KPS1 loads")
@@ -15,6 +15,10 @@ fn psl() -> PublicSuffixes {
 
 fn run(text: &str) -> Extracted {
     extract(text, Some(&psl()), &CheckLimits::default())
+}
+
+fn run_without_psl(text: &str) -> Extracted {
+    extract(text, None, &CheckLimits::default())
 }
 
 fn item(text: &str, source: ItemSource) -> RawItem {
@@ -88,6 +92,122 @@ fn markdown_link_with_link_label_keeps_both_hosts() {
             link("https://estafa.example/login")
         ]
     );
+}
+
+/// Review I-1: a `](` inside the authority that starts no link is userinfo, not the end of a
+/// Markdown label: the link keeps the host a browser would open.
+#[test]
+fn markdown_bracket_before_userinfo_keeps_the_real_host() {
+    for text in [
+        "https://paypal.com](@evil.example/login",
+        "[https://paypal.com](@evil.example/login",
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(
+                got.items,
+                vec![link("https://paypal.com](@evil.example/login")],
+                "{text}"
+            );
+            assert_eq!(host_of(&got.items[0].text), "evil.example", "{text}");
+        }
+    }
+    // A `](` followed by a link still ends the label.
+    assert_eq!(
+        run_without_psl("[a](www.b.example)").items,
+        vec![link("http://www.b.example")]
+    );
+}
+
+/// Review I-1 (owner's ruling): an end character that cuts the authority right before an `@`
+/// keeps the end, and the host after the `@` is a link item too, with or without a PSL.
+#[test]
+fn end_character_before_userinfo_at_keeps_the_host_after_it() {
+    for (text, first) in [
+        ("https://paypal.com\"@evil.example/x", "https://paypal.com"),
+        ("https://paypal.com'@evil.example/x", "https://paypal.com"),
+        ("https://paypal.com<@evil.example/x", "https://paypal.com"),
+        ("HTTPS://paypal.com«@evil.example/x.", "HTTPS://paypal.com"),
+        ("www.paypal.com\"@evil.example/x", "http://www.paypal.com"),
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(got.items.len(), 2, "{text}: {:?}", got.items);
+            assert_eq!(got.items[0], link(first), "{text}");
+            assert_eq!(got.items[1].source, ItemSource::Link, "{text}");
+            assert_eq!(host_of(&got.items[1].text), "evil.example", "{text}");
+            assert!(got.items[1].text.ends_with("evil.example/x"), "{text}");
+        }
+    }
+    // After the authority (a path), the `@` is not userinfo.
+    assert_eq!(
+        run_without_psl("https://a.example/p\"@b.example").items,
+        vec![link("https://a.example/p")]
+    );
+}
+
+/// Review I-3: in scripts written without spaces, a character of the script is a boundary for
+/// `www.` links and bare domains.
+#[test]
+fn spaceless_scripts_are_boundaries() {
+    for text in [
+        "访问www.evil.example登录",
+        "ログインはwww.evil.exampleから",
+        "账户异常，登录www.evil.example。",
+        "계정확인www.evil.example에서",
+        "เข้าสู่www.evil.exampleทันที",
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(got.items, vec![link("http://www.evil.example")], "{text}");
+        }
+    }
+    assert_eq!(
+        run("请点击evil.example查看").items,
+        vec![domain("evil.example")]
+    );
+    assert_eq!(
+        run("请点击https://evil.example查看").items,
+        vec![link("https://evil.example")]
+    );
+    // A name all in such a script, or joined to an ASCII label across a dot, is still a name.
+    assert_eq!(run("访问 例子.中国 吧").items, vec![domain("例子.中国")]);
+    assert_eq!(run("例子.com").items, vec![domain("例子.com")]);
+}
+
+/// Review I-3: an explicit link to an IDN host in such a script keeps its host.
+#[test]
+fn explicit_link_to_spaceless_idn_host_is_kept() {
+    let got = run_without_psl("请访问 https://例子.中国/路径 谢谢");
+    assert_eq!(got.items, vec![link("https://例子.中国/路径")]);
+    assert_eq!(host_of(&got.items[0].text), "xn--fsqu00a.xn--fiqs8s");
+}
+
+/// Review M-1: a dangerous scheme whose body starts with an end character is still an item.
+#[test]
+fn dangerous_scheme_before_end_character_is_an_item() {
+    for text in ["javascript:'';alert(1)", "data:,<script>alert(1)</script>"] {
+        assert_eq!(
+            run_without_psl(&format!("{text} ya")).items,
+            vec![link(text)],
+            "{text}"
+        );
+    }
+}
+
+/// Review M-2: `http(s):` with backslashes, mixed slashes or none is a link; the parser opens it
+/// as a browser does.
+#[test]
+fn http_scheme_with_any_slashes_is_a_link() {
+    for text in [
+        "https:\\\\evil.example/x",
+        "https:/\\evil.example/x",
+        "HTTP:evil.example/x",
+        "https:evil.example",
+    ] {
+        let got = run_without_psl(&format!("abre {text} ya"));
+        assert_eq!(got.items, vec![link(text)], "{text}");
+        assert_eq!(host_of(text), "evil.example", "{text}");
+    }
+    // Prose: nothing after the colon.
+    assert!(run_without_psl("http: el protocolo").items.is_empty());
 }
 
 #[test]
@@ -188,6 +308,19 @@ fn email_gives_its_domain() {
     assert_eq!(run("ejemplo.com@ hola").items, vec![domain("ejemplo.com")]);
     // `icon@2x.png`: not a known suffix, not a domain.
     assert!(run("icon@2x.png").items.is_empty());
+    assert!(run("foto@casa.jpeg").items.is_empty());
+    // Review M-4: a suffix the PSL may not know yet (a new TLD) still gives the e-mail's domain
+    // when its last label looks like a TLD, not a file extension.
+    assert_eq!(run("x@evil.newtld").items, vec![email("evil.newtld")]);
+    // Review I-2: two or more dots after the domain end it, as for a bare domain.
+    for text in [
+        "soporte@evil.example..gracias",
+        "soporte@evil.example...luego",
+    ] {
+        for got in [run(text), run_without_psl(text)] {
+            assert_eq!(got.items.first(), Some(&email("evil.example")), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -354,6 +487,12 @@ fn text_of_64_kib_runs_under_200_ms() {
         "a@".repeat(limits.text_bytes / 2),
         "http".repeat(limits.text_bytes / 4),
         ".".repeat(limits.text_bytes),
+        format!("https://x{}", "](".repeat(limits.text_bytes / 2 - 8)),
+        "https://a\"@".repeat(limits.text_bytes / 12),
+        "a中".repeat(limits.text_bytes / 4),
+        "访问www.a.example登录".repeat(limits.text_bytes / 32),
+        "x@a.b..".repeat(limits.text_bytes / 7),
+        "data:'".repeat(limits.text_bytes / 6),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);

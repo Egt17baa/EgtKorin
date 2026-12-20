@@ -5,9 +5,13 @@
 //! never a panic; at most `CheckLimits::items` items (20), distinct; `more` is zero unless the
 //! items are full; without a PSL there is no `Domain` item and `bare_domains_searched` is false;
 //! a domain or e-mail item has a dot and no full stop other than `.`; a link is at most
-//! `link_bytes` bytes or `parse_url` refuses it as `TooLong` (Task 10 reports it); the items found
+//! `link_bytes` bytes or `parse_url` refuses it as `TooLong`, and a domain or e-mail item is at most
+//! 4 096 bytes or `parse_host` refuses it as `TooLong` (Task 10 reports both); the items found
 //! with a PSL include every link and e-mail found without one, in order.
-use korin_core::check::{CheckLimits, ItemSource, PublicSuffixes, UrlError, extract, parse_url};
+use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
+use korin_core::check::{
+    CheckLimits, ItemSource, PublicSuffixes, UrlError, extract, parse_host, parse_url,
+};
 use libfuzzer_sys::fuzz_target;
 
 const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
@@ -39,6 +43,9 @@ fuzz_target!(|data: &[u8]| {
                     assert!(item.text.contains('.'));
                     assert!(!item.text.contains(['\u{3002}', '\u{FF0E}', '\u{FF61}']));
                     assert!(!item.text.starts_with('.') && !item.text.ends_with('.'));
+                    if item.text.len() > MAX_HOST_INPUT_BYTES {
+                        assert_eq!(parse_host(&item.text).err(), Some(UrlError::TooLong));
+                    }
                 }
             }
         }

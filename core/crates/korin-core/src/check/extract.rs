@@ -4,28 +4,44 @@
 //! the text, no regular expressions; the work is linear in the text.
 //!
 //! Fixed rules:
-//! - A **link** starts at `http://` or `https://` (any letter case, also inside a word), or, after
-//!   a character that cannot be part of a name, at `www.` (taken as `http://www.…`) or at one of the
-//!   dangerous schemes `javascript:`, `data:`, `intent:`, `file:` (any letter case). It ends at
-//!   Unicode white space, at one of `<>"'«»“”`, at a `]` followed by `(` (a Markdown link whose label
-//!   is itself a link, so the target behind it is not swallowed), or at the end of the text. Then
-//!   `.,;:!?` and the full stops `。．｡` are removed from its end, and so is a `)`, `]` or `}` with
-//!   no partner inside the link, until neither applies. A link with nothing after its prefix is not
-//!   an item.
-//! - An **e-mail** `local@domain` gives its domain ([`ItemSource::Email`]). The local part is never
-//!   a domain of its own.
+//! - A **link** starts at `http:` or `https:` followed by any number of `/` or `\` (any letter
+//!   case; inside a word only with at least one slash), or, after a character that cannot be part of
+//!   a name, at `www.` (taken as `http://www.…`) or at one of the dangerous schemes `javascript:`,
+//!   `data:`, `intent:`, `file:` (any letter case). It ends at Unicode white space, at one of
+//!   `<>"'«»“”`, at a `]` followed by `(` and a link prefix (a Markdown link whose label is itself
+//!   a link, so the target behind it is not swallowed), at a character of a script written without
+//!   spaces right after a letter or digit of another script (see below), or at the end of the text.
+//!   Then `.,;:!?` and the full stops `。．｡` are removed from its end, and so is a `)`, `]` or `}`
+//!   with no partner inside the link, until neither applies. A link with nothing after its prefix
+//!   is not an item, except a dangerous scheme whose body starts with an end character: it runs to
+//!   the next white space instead.
+//! - When an end character other than white space cuts an `http`/`www.` link inside its authority
+//!   (no `/`, `?`, `#` or `\` yet) and the next character is `@`, what follows the `@` up to the
+//!   next end character is the host a browser may open: it is a link item too, written with the
+//!   link's scheme, with or without a PSL.
+//! - An **e-mail** `local@domain` gives its domain ([`ItemSource::Email`]), up to two or more dots
+//!   in a row. The local part is never a domain of its own. With a PSL, the domain needs a known
+//!   suffix, or a last label that looks like a top-level domain (letters only, at least two, not a
+//!   common file extension), so that a TLD newer than the PSL is still reported.
 //! - A **bare domain** ([`ItemSource::Domain`]) is `label(.label)+` whose last labels form a suffix
 //!   that [`PublicSuffixes::is_known_suffix`] knows, with at least one label before it. Without a
 //!   PSL they are not searched, and [`Extracted::bare_domains_searched`] says so: an empty result
-//!   then never means «no domains». With a PSL, an e-mail's domain needs a known suffix too.
+//!   then never means «no domains».
+//! - **Scripts written without spaces** (Han, Hiragana, Katakana, Hangul, Bopomofo, Thai, Lao,
+//!   Khmer, Myanmar): such a character is a boundary before `www.` and the dangerous schemes, and a
+//!   name ends where it touches a letter or digit of another script directly or across `。`/`｡`.
+//!   Across `.` or `．` the two stay one name (`例子.com`). So `访问www.evil.example登录` gives
+//!   `http://www.evil.example`, and `请点击evil.example查看` gives `evil.example`; a bare name that
+//!   mixes such a script and another one without a dot between them is split.
 //! - The full stops `。．｡` count as `.`; in a domain or e-mail item they are written as `.`. A
 //!   link is kept as written: [`crate::check::parse_url`] maps them.
 //! - Two equal items count once. The first [`CheckLimits::items`] distinct items are kept in text
 //!   order; the distinct items after them are counted in [`Extracted::more`], never dropped
 //!   silently.
 //!
-//! An item is not checked here against [`CheckLimits::link_bytes`]: a longer link is kept whole
-//! and [`crate::check::parse_url`] refuses it as [`crate::check::UrlError::TooLong`].
+//! An item is not checked here against [`CheckLimits::link_bytes`] or the name limits: a longer
+//! link is kept whole and [`crate::check::parse_url`] refuses it as
+//! [`crate::check::UrlError::TooLong`], and so does [`parse_host`] for a name over its input limit.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -65,8 +81,15 @@ pub struct Extracted {
     pub bare_domains_searched: bool,
 }
 
-const HTTP_PREFIXES: [&str; 2] = ["http://", "https://"];
+const HTTP_SCHEMES: [&str; 2] = ["http:", "https:"];
 const WORD_PREFIXES: [&str; 4] = ["javascript:", "data:", "intent:", "file:"];
+/// Last labels that are file extensions far more often than top-level domains (an e-mail-shaped
+/// `icon@2x.png` is a file name). A real TLD among them is still kept when the PSL knows it.
+const FILE_EXTENSIONS: [&str; 36] = [
+    "apk", "avi", "bmp", "css", "csv", "doc", "docx", "exe", "gif", "gz", "heic", "htm", "html",
+    "ico", "jpeg", "jpg", "js", "json", "mov", "mp3", "mp4", "odt", "pdf", "png", "ppt", "pptx",
+    "rar", "svg", "tar", "txt", "wav", "webp", "xls", "xlsx", "xml", "zip",
+];
 
 /// Finds the links, bare domains and e-mail domains of `text` (see the module documentation).
 #[must_use]
@@ -82,17 +105,8 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         if let Some(prefix) = link_prefix(rest, prev) {
-            let end = i + link_len(rest);
-            let raw = text.get(i..end).unwrap_or_default();
-            if let Some(link) = trim_link(raw, prefix.len) {
-                let link = if prefix.www {
-                    Cow::Owned(format!("http://{link}"))
-                } else {
-                    Cow::Borrowed(link)
-                };
-                out.push(link, ItemSource::Link);
-            }
-            prev = raw.chars().next_back();
+            let (end, last) = take_link(text, i, &prefix, &mut out);
+            prev = last;
             i = end;
         } else if is_label_char(c) {
             let end = i + run_len(rest);
@@ -100,7 +114,9 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
             // A run before an e-mail's `@` is a local part, never a domain.
             let local_part = text.get(end..).is_some_and(starts_email_domain);
             if let (Some(psl), false) = (psl, local_part) {
-                bare_domains(run, psl, &mut out);
+                for part in normalize_dots(run).split("..") {
+                    push_bare_domain(part, psl, &mut out);
+                }
             }
             prev = run.chars().next_back();
             i = end;
@@ -108,9 +124,7 @@ pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -
             let start = i + 1;
             let end = start + text.get(start..).map_or(0, run_len);
             let run = text.get(start..end).unwrap_or_default();
-            if let Some(name) = email_domain(run, psl) {
-                out.push(Cow::Owned(name), ItemSource::Email);
-            }
+            push_email_domain(run, psl, &mut out);
             prev = run.chars().next_back();
             i = end;
         } else {
@@ -149,39 +163,118 @@ impl Collector {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrefixKind {
+    /// `http:` or `https:` and its slashes.
+    Http,
+    /// `www.`: the item is written with `http://` before it.
+    Www,
+    /// A dangerous scheme.
+    Word,
+}
+
 struct Prefix {
     /// Bytes of the prefix, which a link must go beyond.
     len: usize,
-    /// `www.`: the item is written with `http://` before it.
-    www: bool,
+    kind: PrefixKind,
+}
+
+/// Takes the link that starts at `text[start..]` (it starts with `prefix`), and the host after a
+/// cut authority (see the module documentation). Returns where the scan goes on and the character
+/// before that point.
+fn take_link(
+    text: &str,
+    start: usize,
+    prefix: &Prefix,
+    out: &mut Collector,
+) -> (usize, Option<char>) {
+    let rest = text.get(start..).unwrap_or_default();
+    let mut len = link_len(rest);
+    let mut link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
+    let next = rest.get(len..).and_then(|r| r.chars().next());
+    let cut_by = next.filter(|&c| is_end_char(c) && !c.is_whitespace());
+    if link.is_none() && prefix.kind == PrefixKind::Word && cut_by.is_some() {
+        // `javascript:'';…`: the scheme is the signal, so the body runs to the next white space.
+        len = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        link = trim_link(rest.get(..len).unwrap_or_default(), prefix.len);
+    }
+    let raw = rest.get(..len).unwrap_or_default();
+    let scheme = match prefix.kind {
+        PrefixKind::Www => "http://",
+        _ => raw.get(..prefix.len).unwrap_or_default(),
+    };
+    if let Some(link) = link {
+        let link = match prefix.kind {
+            PrefixKind::Www => Cow::Owned(format!("{scheme}{link}")),
+            _ => Cow::Borrowed(link),
+        };
+        out.push(link, ItemSource::Link);
+    }
+    let mut end = start + len;
+    let mut last = raw.chars().next_back();
+    let authority = raw.get(prefix.len..).unwrap_or_default();
+    if let Some(cut) = cut_by
+        && prefix.kind != PrefixKind::Word
+        && !authority.contains(['/', '?', '#', '\\'])
+        && rest
+            .get(len + cut.len_utf8()..)
+            .is_some_and(|r| r.starts_with('@'))
+    {
+        // `https://paypal.com"@evil.example/`: a browser given the whole text opens `evil.example`.
+        let host_start = end + cut.len_utf8() + 1;
+        let after = text.get(host_start..).unwrap_or_default();
+        let host_raw = after.get(..link_len(after)).unwrap_or_default();
+        if let Some(body) = trim_link(host_raw, 0) {
+            out.push(Cow::Owned(format!("{scheme}{body}")), ItemSource::Link);
+        }
+        if !host_raw.is_empty() {
+            end = host_start + host_raw.len();
+            last = host_raw.chars().next_back();
+        }
+    }
+    (end, last)
 }
 
 /// The link prefix that starts `rest`, if any. `prev` is the character before `rest`.
 fn link_prefix(rest: &str, prev: Option<char>) -> Option<Prefix> {
-    if let Some(len) = http_prefix_len(rest) {
-        return Some(Prefix { len, www: false });
+    let boundary =
+        prev.is_none_or(|p| !((is_label_char(p) && !is_spaceless(p)) || matches!(p, '.' | '．')));
+    if let Some(len) = http_prefix_len(rest, boundary) {
+        return Some(Prefix {
+            len,
+            kind: PrefixKind::Http,
+        });
     }
-    if prev.is_some_and(|p| is_label_char(p) || is_dot(p)) {
+    if !boundary {
         return None;
     }
     if starts_with_ignore_case(rest, "www.") {
-        return Some(Prefix { len: 4, www: true });
+        return Some(Prefix {
+            len: 4,
+            kind: PrefixKind::Www,
+        });
     }
     WORD_PREFIXES
         .iter()
         .find(|p| starts_with_ignore_case(rest, p))
         .map(|p| Prefix {
             len: p.len(),
-            www: false,
+            kind: PrefixKind::Word,
         })
 }
 
-/// Bytes of the `http://` or `https://` (any letter case) that starts `rest`, if one does.
-fn http_prefix_len(rest: &str) -> Option<usize> {
-    HTTP_PREFIXES
+/// Bytes of the `http:` or `https:` (any letter case) and the `/` or `\` after it that start
+/// `rest`, if they do. Without a slash, only when `bare` (at a word boundary).
+fn http_prefix_len(rest: &str, bare: bool) -> Option<usize> {
+    let scheme = HTTP_SCHEMES
         .iter()
-        .find(|p| starts_with_ignore_case(rest, p))
-        .map(|p| p.len())
+        .find(|p| starts_with_ignore_case(rest, p))?;
+    let slashes = rest
+        .bytes()
+        .skip(scheme.len())
+        .take_while(|&b| b == b'/' || b == b'\\')
+        .count();
+    (slashes > 0 || bare).then_some(scheme.len() + slashes)
 }
 
 fn starts_with_ignore_case(rest: &str, prefix: &str) -> bool {
@@ -190,16 +283,26 @@ fn starts_with_ignore_case(rest: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
+/// An end character of a link: Unicode white space or one of `<>"'«»“”`.
+fn is_end_char(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '«' | '»' | '“' | '”')
+}
+
 /// Bytes of the link that starts `rest`, before trimming.
 fn link_len(rest: &str) -> usize {
-    let mut chars = rest.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        let markdown = c == ']' && chars.peek().is_some_and(|&(_, n)| n == '(');
-        if c.is_whitespace()
-            || matches!(c, '<' | '>' | '"' | '\'' | '«' | '»' | '“' | '”')
-            || markdown
-        {
+    // The last character was a letter or digit of a script written with spaces (or `。` after one).
+    let mut spaced_tail = false;
+    for (at, c) in rest.char_indices() {
+        let markdown = c == ']'
+            && rest
+                .get(at + 1..)
+                .and_then(|r| r.strip_prefix('('))
+                .is_some_and(|r| link_prefix(r, Some('(')).is_some());
+        if is_end_char(c) || markdown || (spaced_tail && is_spaceless(c)) {
             return at;
+        }
+        if !is_ideographic_stop(c) {
+            spaced_tail = is_label_char(c) && !is_spaceless(c);
         }
     }
     rest.len()
@@ -238,42 +341,78 @@ fn trim_link(raw: &str, prefix_len: usize) -> Option<&str> {
     (link.len() > prefix_len).then_some(link)
 }
 
-/// Bytes of the run of label characters and dots that starts `rest`. It stops before an
-/// `http://` or `https://` inside it, which starts a link.
+/// Bytes of the run of label characters and dots that starts `rest`. It stops before an `http:`
+/// or `https:` and a slash inside it, which starts a link, and where a script written without
+/// spaces touches another one directly or across `。`/`｡`.
 fn run_len(rest: &str) -> usize {
+    let mut last_spaceless: Option<bool> = None;
+    let mut dot = false;
+    let mut stop = false;
     for (at, c) in rest.char_indices() {
-        if !(is_label_char(c) || is_dot(c)) {
+        if is_dot(c) {
+            dot = true;
+            stop |= is_ideographic_stop(c);
+            continue;
+        }
+        if !is_label_char(c) {
             return at;
         }
-        if at > 0 && matches!(c, 'h' | 'H') && rest.get(at..).and_then(http_prefix_len).is_some() {
+        if at > 0
+            && matches!(c, 'h' | 'H')
+            && rest
+                .get(at..)
+                .and_then(|r| http_prefix_len(r, false))
+                .is_some()
+        {
             return at;
         }
+        let spaceless = is_spaceless(c);
+        if last_spaceless.is_some_and(|last| last != spaceless) && (!dot || stop) {
+            return at;
+        }
+        last_spaceless = Some(spaceless);
+        dot = false;
+        stop = false;
     }
     rest.len()
 }
 
-/// Pushes the bare domains of a run: its parts between two or more dots, without their outer
-/// dots, that have a known suffix.
-fn bare_domains(run: &str, psl: &PublicSuffixes, out: &mut Collector) {
+/// Pushes one part of a run (between two or more dots) as a bare domain, without its outer dots,
+/// if it has a known suffix.
+fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
+    let name = part.trim_matches('.');
+    if name.contains('.') && has_known_suffix(name, psl) {
+        out.push(Cow::Owned(name.to_string()), ItemSource::Domain);
+    }
+}
+
+/// Pushes the domain of an e-mail, from the run after its `@`: its part before two or more dots,
+/// without its trailing dots, with at least two labels, and with a PSL a known suffix or a last
+/// label that looks like a TLD. With a PSL, the parts after it are bare domain candidates.
+fn push_email_domain(run: &str, psl: Option<&PublicSuffixes>, out: &mut Collector) {
     let run = normalize_dots(run);
-    for part in run.split("..") {
-        let name = part.trim_matches('.');
-        if name.contains('.') && has_known_suffix(name, psl) {
-            out.push(Cow::Borrowed(name), ItemSource::Domain);
+    let mut parts = run.split("..");
+    let name = parts.next().unwrap_or_default().trim_end_matches('.');
+    let valid = name.contains('.')
+        && psl.is_none_or(|psl| {
+            has_known_suffix(name, psl) || name.rsplit('.').next().is_some_and(looks_like_tld)
+        });
+    if valid {
+        out.push(Cow::Owned(name.to_string()), ItemSource::Email);
+    }
+    if let Some(psl) = psl {
+        for part in parts {
+            push_bare_domain(part, psl, out);
         }
     }
 }
 
-/// The domain of an e-mail, from the run after its `@`: without its trailing dots, with at least
-/// two labels, none empty, and with a PSL a known suffix.
-fn email_domain(run: &str, psl: Option<&PublicSuffixes>) -> Option<String> {
-    let run = normalize_dots(run);
-    let name = run.trim_end_matches('.');
-    let valid = name.contains('.')
-        && !name.contains("..")
-        && !name.starts_with('.')
-        && psl.is_none_or(|psl| has_known_suffix(name, psl));
-    valid.then(|| name.to_string())
+/// A last label that may be a top-level domain the PSL does not know yet: letters only, at least
+/// two, and not one of [`FILE_EXTENSIONS`].
+fn looks_like_tld(label: &str) -> bool {
+    label.chars().nth(1).is_some()
+        && label.chars().all(char::is_alphabetic)
+        && !FILE_EXTENSIONS.contains(&label.to_ascii_lowercase().as_str())
 }
 
 /// `name` (labels separated by `.`, none empty) ends in a suffix the PSL knows, with at least one
@@ -401,4 +540,40 @@ fn starts_email_domain(rest: &str) -> bool {
 /// A character that can end the local part of an e-mail address.
 fn is_local_char(c: char) -> bool {
     is_label_char(c) || "!#$%&*+-/=?^_`{|}~.".contains(c)
+}
+
+/// `。` U+3002 and `｡` U+FF61: sentence full stops of scripts written without spaces.
+fn is_ideographic_stop(c: char) -> bool {
+    matches!(c, '\u{3002}' | '\u{FF61}')
+}
+
+/// A character of a script written without spaces between words: Han, Hiragana, Katakana,
+/// Hangul, Bopomofo, Thai, Lao, Khmer, Myanmar (their blocks, marks included).
+fn is_spaceless(c: char) -> bool {
+    matches!(c,
+        '\u{0E00}'..='\u{0EFF}'          // Thai, Lao
+        | '\u{1000}'..='\u{109F}'        // Myanmar
+        | '\u{1100}'..='\u{11FF}'        // Hangul Jamo
+        | '\u{1780}'..='\u{17FF}'        // Khmer
+        | '\u{19E0}'..='\u{19FF}'        // Khmer symbols
+        | '\u{2E80}'..='\u{2FDF}'        // CJK radicals
+        | '\u{3005}'..='\u{3007}'
+        | '\u{3021}'..='\u{3029}'
+        | '\u{3031}'..='\u{3035}'
+        | '\u{3038}'..='\u{303C}'
+        | '\u{3040}'..='\u{30FF}'        // Hiragana, Katakana
+        | '\u{3100}'..='\u{312F}'        // Bopomofo
+        | '\u{3130}'..='\u{318F}'        // Hangul compatibility Jamo
+        | '\u{31A0}'..='\u{31BF}'        // Bopomofo extended
+        | '\u{31F0}'..='\u{31FF}'        // Katakana extensions
+        | '\u{3400}'..='\u{4DBF}'        // CJK extension A
+        | '\u{4E00}'..='\u{9FFF}'        // CJK unified ideographs
+        | '\u{A960}'..='\u{A97F}'        // Hangul Jamo extended A
+        | '\u{A9E0}'..='\u{A9FF}'        // Myanmar extended B
+        | '\u{AA60}'..='\u{AA7F}'        // Myanmar extended A
+        | '\u{AC00}'..='\u{D7FF}'        // Hangul syllables, Jamo extended B
+        | '\u{F900}'..='\u{FAFF}'        // CJK compatibility ideographs
+        | '\u{FF66}'..='\u{FFDC}'        // half-width Katakana and Hangul
+        | '\u{1B000}'..='\u{1B16F}'      // Kana supplement and extended
+        | '\u{20000}'..='\u{3FFFF}') // CJK extensions B and later
 }
