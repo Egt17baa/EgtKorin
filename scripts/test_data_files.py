@@ -1131,9 +1131,10 @@ FP_FILES = ("sufijos-restringidos.txt", "falsos-positivos.txt", "plataformas-mul
 DATE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
 SOURCE_ID = re.compile(r"^[a-z0-9-]{1,32}$")
 # NOTICE's sentence on the project's own data (amendment 70, M-11): the patterns it names.
-OWN_DATA_PATTERNS = ("data/lists/*.txt", "data/*.txt", "data/marcas.json", "data/trackers.json")
-OWN_DATA_SENTENCE = ("The project's own data files (data/lists/*.txt, data/*.txt, data/marcas.json and data/trackers.json, "
-                     "all written by the project) are licensed under the Apache License, Version 2.0")
+OWN_DATA_PATTERNS = ("data/lists/*.txt", "data/*.txt", "data/marcas.json", "data/trackers.json", "data/sources.json")
+OWN_DATA_SENTENCE = ("The project's own data files (data/lists/*.txt, data/*.txt, data/marcas.json, data/trackers.json "
+                     "and data/sources.json, all written by the project) are licensed under the Apache License, "
+                     "Version 2.0")
 
 
 def data_lines(path):
@@ -1290,8 +1291,8 @@ class FalsePositiveControlData(unittest.TestCase):
         files = subprocess.run(["git", "ls-files", "data"], cwd=ROOT, capture_output=True, text=True,
                                check=True).stdout.split()
         files += ["data/" + n for n in FP_FILES]  # also before they are committed
-        # sources.json (the build's configuration) and keys/ (public keys) are not data the lists are made of.
-        own = {f for f in files if f != "data/sources.json" and not f.startswith("data/keys/")}
+        # keys/ holds public keys, which a program generates: they are not a work, so NOTICE does not license them.
+        own = {f for f in files if not f.startswith("data/keys/")}
         self.assertTrue(own)
         for f in sorted(own):
             self.assertTrue(any(fnmatch.fnmatchcase(f, p) and (p != "data/*.txt" or f.count("/") == 1)
