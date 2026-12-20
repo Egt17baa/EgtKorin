@@ -44,10 +44,18 @@
    en un mensaje; sin logotipos, colores ni descripciones. Las marcas se nombran solo para decir qué marca puede
    suplantarse (uso referencial, art. 37.1.c) y 37.2 de la Ley 17/2001); ninguna marca ha participado en esta lista
    ni la respalda.
-5. **Nombres (`names`, `names_cased`):** un nombre que también es una palabra corriente o un lugar va solo en
-   `names_cased` (casa solo escrito con mayúscula inicial); un nombre de cuatro letras o menos va solo en
-   `names_cased` y en mayúsculas.
-6. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
+5. **Nombres (`names`, `names_cased`):** un nombre que, plegado, es una palabra corriente o un lugar
+   (`scripts/testdata/palabras_corrientes.txt`, `scripts/testdata/lugares.txt`) va solo en `names_cased`, escrito
+   como se escribe normalmente (`Correos`, `Santander`), y casa solo escrito así; en mayúsculas solo las siglas que
+   también son palabras (`ING`). Con su segunda palabra es libre y va en `names` («Banco Santander»). Los demás nombres
+   van en `names`, se escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre
+   plegado.
+6. **Homónimos (`homonyms`):** un dominio de **otro titular con el mismo nombre** que una marca (un ayuntamiento, un
+   periódico o el servicio postal de otro país). Se comprueba en la web de ese otro titular como un dominio oficial, y
+   su fila dice solo qué se vio. Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
+   oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de
+   nadie.
+7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
    versión siguiente.
 
 ## Marcas (`data/marcas.json`)
@@ -63,6 +71,9 @@
 | `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html (comprobado de nuevo en la ronda de revisión) |
 | `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España») |
+| `gls` | `gls-group.com` | <https://gls-group.com/> | 2026-12-20 | página de inicio servida por el dominio, título «GLS: Parcels to people.» |
+| `gls` | `gls-spain.es` | <https://www.gls-spain.es/es/> | 2026-12-20 | redirige a gls-group.com/ES/es/index/, título «GLS» |
+| `gls` | `gls-group.eu` | <https://www.gls-group.eu/> | 2026-12-20 | redirige a gls-group.eu, título «GLS: Parcels to people.» |
 | `fedex` | `fedex.com` | <https://www.fedex.com/global/choose-location.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `amazon` | `amazon.es` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
 | `amazon` | `amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | página «Global Selling \| Sell on Amazon» servida por sell.amazon.com, con «© 2026, Amazon.com Services LLC» |
@@ -72,6 +83,8 @@
 | `amazon` | `amazon.co.uk` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com («© 2026, Amazon.com Services LLC») lista sus tiendas: «Amazon.co.uk Amazon.de Amazon.es Amazon.fr Amazon.it» |
 | `shein` | `shein.com` | <https://www.shein.com/> | 2026-12-20 | redirige a us.shein.com, tienda con la marca en el título |
 | `temu` | `temu.com` | <https://www.temu.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `ebay` | `ebay.es` | <https://www.ebay.es/help/home> | 2026-12-20 | página de ayuda servida por el dominio, título «Atención al cliente de eBay», pie «Copyright © 1995-2026 eBay Inc. Todos los derechos reservados.» |
+| `ebay` | `ebay.com` | <https://pages.ebay.com/securitycenter/> | 2026-12-20 | página servida por pages.ebay.com, título «eBay Security Center - Homepage \| eBay.com» (el inicio de www.ebay.com pide verificación anti-bots) |
 | `wallapop` | `wallapop.com` | <https://www.wallapop.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `vinted` | `vinted.es` | <https://www.vinted.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `vinted` | `vinted.com` | <https://www.vinted.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -96,6 +109,9 @@
 | `openbank` | `openbank.es` | <https://www.openbank.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `openbank` | `openbank.com` | <https://openbank.com/> | 2026-12-20 | redirige a www.openbank.us |
 | `openbank` | `openbank.us` | <https://www.openbank.us/> | 2026-12-20 | página de inicio, título «Online Banking \| Openbank by Santander» |
+| `ing` | `ing.es` | <https://www.ing.es/> | 2026-12-20 | página de inicio servida por el dominio, título «ING ▷ Banco Online sin Comisiones \| do your thing» |
+| `ing` | `ingdirect.es` | <https://www.ingdirect.es/> | 2026-12-20 | redirige a www.ing.es |
+| `ing` | `ing.com` | <https://www.ing.com/> | 2026-12-20 | redirige a ing.com, título «ING global company website \| ING» |
 | `cajamar` | `cajamar.es` | <https://www.cajamar.es/es/comun/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `cajamar` | `cajamar.com` | <https://cajamar.com/> | 2026-12-20 | redirige a www.cajamar.es/es/comun/ |
 | `bizum` | `bizum.com` | <https://bizum.com/es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -134,6 +150,20 @@
 | `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
+
+## Homónimos (`homonyms` de `data/marcas.json`)
+
+Dominios de otro titular con el mismo nombre que una marca (punto 6 del método). La fila dice solo qué se vio.
+
+| Marca (`id`) | Homónimo | Página consultada | Fecha | Qué muestra |
+|---|---|---|---|---|
+| `correos` | `correos.cl` | <https://www.correos.cl/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Home - Correos», con «Correos de Chile» en la descripción |
+| `correos` | `correos.go.cr` | <https://correos.go.cr/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Inicio \| Correos de Costa Rica» |
+| `correos` | `correos.gob.gt` | <https://www.correos.gob.gt/> | 2026-12-20 | otro titular con el mismo nombre: redirige a correos.gob.gt, título «CORREOS GUATEMALA – CORREOS GUATEMALA» |
+| `santander` | `santander.es` | <https://www.santander.es/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Portal Ayuntamiento Santander» |
+| `sabadell` | `sabadell.cat` | <https://www.sabadell.cat/> | 2026-12-20 | otro titular con el mismo nombre: redirige a web.sabadell.cat, título «Ajuntament de Sabadell \| Inici» |
+| `telegram` | `telegram.hr` | <https://www.telegram.hr/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Telegram - najnovije vijesti, komentari, eseji i analize» |
+| `telegram` | `telegram.com` | <https://www.telegram.com/.well-known/security.txt> | 2026-12-20 | otro titular con el mismo nombre, verificación indirecta: el inicio da «Access Restricted» desde aquí; el `security.txt` del dominio dice «Contact: https://www.gannett.com/responsible-disclosure-program/» |
 
 ## Acortadores (`data/acortadores.txt`)
 

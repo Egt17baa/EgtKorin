@@ -66,3 +66,50 @@ fn no_official_brand_domain_raises_a_brand_signal() {
         wrong.join("\n")
     );
 }
+
+#[test]
+fn no_homonym_raises_a_signal_of_its_brand() {
+    let lists = CheckLists::load(CheckListsInput {
+        phishing: ListInput::NotGiven,
+        malware: ListInput::NotGiven,
+        shorteners: ListInput::NotGiven,
+        hosting: ListInput::NotGiven,
+        psl: ListInput::NotGiven,
+        brands: ListInput::Bytes(BRANDS.as_bytes()),
+        params: ListInput::NotGiven,
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    });
+    let brands = parse_brands(BRANDS).expect("parses");
+    let homonyms: Vec<_> = brands
+        .iter()
+        .flat_map(|b| b.homonyms.iter().map(move |h| (b, h)))
+        .collect();
+    assert!(homonyms.len() >= 5, "{} homonyms", homonyms.len());
+    let mut wrong = Vec::new();
+    for (brand, homonym) in homonyms {
+        for link in [
+            format!("https://{homonym}/"),
+            format!("https://www.{homonym}/"),
+        ] {
+            let url = parse_url(&link, &CheckLimits::default()).expect("parses");
+            let found = analyze(&CheckedItem::new(url, &lists), &lists);
+            for s in &found.signals {
+                if matches!(
+                    s.code,
+                    SignalCode::BrandInDomain | SignalCode::ConfusableBrand
+                ) {
+                    wrong.push(format!(
+                        "{} ({homonym}): {link} -> {:?} {}",
+                        brand.id, s.code, s.part
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "brand signals on homonyms:\n{}",
+        wrong.join("\n")
+    );
+}

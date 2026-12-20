@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# Common words, one per line, in lowercase without accents, that are also the name of an entity in data/marcas.json,
+# or could be. A name of marcas.json that folds to one of them goes in names_cased, as people write it (director §100.2, §105.2;
+# scripts/test_data_files.py, test_common_word_names_only_in_names_cased). A forcing function, not a proof: counsel
+# still reads the names. Words of Spanish and of the languages people in Spain read in their messages.
+correos
+hacienda
+trafico
+metro
+empleo
+renta
+once
+dia
+ing
+ups
+booking
+outlook
+apple
+telegram
+orange
+la caixa
+caixa
+iberia

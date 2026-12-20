@@ -908,6 +908,15 @@ MAX_PARAMS_BYTES, MAX_PARAMS_LINES, MAX_PARAM_BYTES = 64 * 1024, 1000, 64
 CAUTION_KINDS = ("shorteners", "hosting")
 # Words that name a service, not a brand (director §101): never a brand token on its own, or every
 # `<word>-<anything>` host of any business would raise brand_in_domain. Compound tokens (`bookingcom`) are fine.
+# Director §100.2: the only tokens of 3 characters (each matches only as an exact whole part); `ups` and `ing` are
+# parts of ordinary names and stay out. A new one is the director's call.
+THREE_LETTER_TOKENS = ("dhl", "mrw", "gls")
+# Forcing lists of Task 14 (director §96.2 (c), §100.2): common words and places, lowercase without accents. A name
+# that folds to one of them goes in names_cased, as people write it (with a second word it is free, in names); in
+# capitals only the acronyms that are also words (director §105.2).
+COMMON_WORDS = ROOT / "scripts" / "testdata" / "palabras_corrientes.txt"
+PLACES = ROOT / "scripts" / "testdata" / "lugares.txt"
+ACRONYM_WORDS = ("ing", "ups", "once", "dia")
 SERVICE_LABELS = ("booking", "outlook", "mail", "drive", "pay", "login", "account", "cloud", "office", "store", "shop",
                   "maps")
 
@@ -1301,6 +1310,57 @@ class CheckerOwnData(unittest.TestCase):
         for b in self.brands():
             for t in b["tokens"]:
                 self.assertNotIn(t, SERVICE_LABELS, b["id"])
+
+    def test_three_letter_tokens_are_the_ruled_ones(self):
+        for b in self.brands():
+            for t in b["tokens"]:
+                if len(t) == 3:
+                    self.assertIn(t, THREE_LETTER_TOKENS, b["id"])
+        tokens = {t for b in self.brands() for t in b["tokens"]}
+        for t in THREE_LETTER_TOKENS:
+            self.assertIn(t, tokens)
+        for t in ("ups", "ing"):
+            self.assertNotIn(t, tokens)
+
+    def test_common_word_names_only_in_names_cased(self):
+        words = set()
+        for path in (COMMON_WORDS, PLACES):
+            entries = [w for _, w in domains(path)]
+            self.assertTrue(entries, path)
+            for w in entries:
+                self.assertRegex(w, r"^[a-z]+( [a-z]+)*$", path.name)
+            words |= {fold_for_match(w) for w in entries}
+        acronyms = {fold_for_match(w) for w in ACRONYM_WORDS}
+        self.assertLessEqual(acronyms, words)
+        for b in self.brands():
+            for n in b.get("names", []):
+                self.assertNotIn(fold_for_match(n), words, "%s: %r is a common word or a place: names_cased"
+                                 % (b["id"], n))
+            for n in b.get("names_cased", []):
+                if fold_for_match(n) in acronyms:
+                    self.assertEqual(n, n.upper(), "%s: %r, an acronym that is also a word, is written in capitals"
+                                     % (b["id"], n))
+        # Director §105.2: a common word or a place is written as people write it («Correos: su envío…»), never
+        # all in capitals; the engine, not the data, keeps «Correos electrónicos: …» from counting as a sender.
+        cased = {n for b in self.brands() for n in b.get("names_cased", [])}
+        for n in ("Correos", "Santander", "Sabadell", "Booking", "Apple", "ING"):
+            self.assertIn(n, cased)
+        for n in ("CORREOS", "SANTANDER", "SABADELL", "BOOKING", "APPLE"):
+            self.assertNotIn(n, cased)
+
+    def test_every_homonym_has_a_checked_page_as_another_holder(self):
+        rows = {}
+        for cells in register_rows("Homónimos"):
+            self.assertEqual(len(cells), 5, cells)
+            bid, domain, url, date, what = cells
+            self.assertNotIn((bid, domain), rows, "listed twice")
+            rows[(bid, domain)] = url
+            assert_checked(self, url, date, domain)
+            self.assertIn("otro titular con el mismo nombre", what, domain)
+        self.assertEqual(set(rows), {(b["id"], h) for b in self.brands() for h in b.get("homonyms", [])})
+        # The reader's sentence for the field, once, in the method.
+        self.assertIn("otro titular con el mismo nombre", flat(CHECKER_REGISTER.read_text(encoding="utf-8")).split(
+            "## Marcas")[0])
 
     def test_register_states_the_method(self):
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
