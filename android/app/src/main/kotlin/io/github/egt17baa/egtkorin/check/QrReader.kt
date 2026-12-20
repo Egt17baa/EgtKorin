@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.check
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import io.github.egt17baa.egtkorin.analyzer.AnalyzerOutcome
+import io.github.egt17baa.egtkorin.analyzer.QrAnalyzer
+import io.github.egt17baa.egtkorin.analyzer.QrCall
+import io.github.egt17baa.egtkorin.analyzer.QrReply
+import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.safeLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+
+/** What reading the QR of an image gave (Plan 5c Task 21). Only [Text] carries data, and it is untrusted. */
+sealed interface QrRead {
+    /** One code, whose text ([payload], at most 4 096 bytes of UTF-8) goes to the engine like any other input. */
+    data class Text(
+        val payload: String,
+    ) : QrRead
+
+    /** No QR code in the image. */
+    data object NoCode : QrRead
+
+    /** [count] different codes (2 or more): never guessed which one is meant. */
+    data class Several(
+        val count: Int,
+    ) : QrRead
+
+    /** The image could not be read (or the analyzer's reply was not valid): «No se ha podido leer el QR». */
+    data object Unreadable : QrRead
+
+    /** The image is over 32 MiB, or the code's text over 4 096 bytes. */
+    data object TooLarge : QrRead
+
+    /** The analyzer did not finish within the budget. */
+    data object TimedOut : QrRead
+
+    /** The isolated analyzer could not be used; the image is **never** decoded in the app instead. */
+    data object Unavailable : QrRead
+
+    /** Waited [io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS] behind a file analysis (§63.4). */
+    data object Busy : QrRead
+}
+
+/** The budget of one QR read in `:analyzer` (C3: both passes inside it). */
+const val QR_BUDGET_MS = 10_000L
+
+/** The most another app's provider may take to open the image (its own threads, [ProviderGate]). */
+const val QR_OPEN_BUDGET_MS = 10_000L
+
+/**
+ * Reads the QR of an image picked or shared by the user (Plan 5c Task 21; spec §5). The app only opens it, read-only,
+ * and hands the descriptor to the isolated analyzer ([QrAnalyzer]), which decodes it; the app never decodes an image
+ * itself, not even when the analyzer is unavailable.
+ *
+ * - Only `content://` with an authority, never one of this app's own providers ([isOwnProvider]: never read with
+ *   EgtKorin's own rights for someone else).
+ * - The provider is opened on [ProviderGate]'s own threads within [QR_OPEN_BUDGET_MS]: a provider that never answers is
+ *   abandoned, never waited for.
+ * - The analyzer's reply is untrusted: [QrReplyParser].
+ */
+class QrReader internal constructor(
+    private val analyzer: QrAnalyzer,
+    private val open: suspend (Uri) -> ParcelFileDescriptor,
+    private val isOwnProvider: (Uri) -> Boolean,
+) {
+    constructor(
+        analyzer: QrAnalyzer,
+        resolver: ContentResolver,
+        gate: ProviderGate,
+        isOwnProvider: (Uri) -> Boolean,
+    ) : this(
+        analyzer,
+        { uri ->
+            gate.call(QR_OPEN_BUDGET_MS, discard = { pfd: ParcelFileDescriptor -> pfd.close() }) { signal ->
+                resolver.openFileDescriptor(uri, "r", signal) ?: throw FileNotFoundException("no descriptor")
+            }
+        },
+        isOwnProvider,
+    )
+
+    /** The QR of the image at [uri]; never throws for what the provider, the image or the analyzer does. */
+    suspend fun read(uri: Uri): QrRead {
+        val fd = if (readable(uri)) opened(uri) else null
+        val call = fd?.use { analyzer.decodeQr(it, QR_BUDGET_MS) } ?: return QrRead.Unreadable
+        return when (call) {
+            QrCall.Busy -> {
+                QrRead.Busy
+            }
+
+            is QrCall.Done -> {
+                when (val outcome = call.outcome) {
+                    is AnalyzerOutcome.Reply -> QrReplyParser.parse(outcome.bytes)
+
+                    AnalyzerOutcome.TimedOut -> QrRead.TimedOut
+
+                    AnalyzerOutcome.Died -> QrRead.Unreadable
+
+                    // The image killed the analyzer: it was not read.
+                    AnalyzerOutcome.Unavailable -> QrRead.Unavailable
+                }
+            }
+        }
+    }
+
+    /** `content://` with an authority, and not one of this app's own providers. */
+    private fun readable(uri: Uri): Boolean {
+        val content = uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrEmpty()
+        val own = content && isOwnProvider(uri)
+        if (own) safeLog("qr: refused, one of this app's own providers")
+        return content && !own
+    }
+
+    /** The image opened read-only, or null (logged, never with the URI) if its provider failed or was too slow. */
+    @Suppress("TooGenericExceptionCaught") // A provider may throw anything: then the image is not readable.
+    private suspend fun opened(uri: Uri): ParcelFileDescriptor? =
+        try {
+            open(uri)
+        } catch (e: TimeoutCancellationException) {
+            safeLog("qr: the provider did not open the image in time", e)
+            null
+        } catch (e: CancellationException) {
+            throw e // The caller's own cancellation, never «unreadable».
+        } catch (e: IOException) {
+            safeLog("qr: the provider did not open the image", e)
+            null
+        } catch (e: RuntimeException) {
+            safeLog("qr: the provider refused the image", e)
+            null
+        }
+}
+
+/**
+ * Validates the analyzer's reply to `decodeQr` (see [QrReply]); it is untrusted. An unknown status, a length that
+ * does not match its status, a count below 2, a text that is empty, over 4 096 bytes or not valid UTF-8 ⇒
+ * [QrRead.Unreadable].
+ */
+object QrReplyParser {
+    fun parse(reply: ByteArray): QrRead {
+        if (reply.isEmpty()) return QrRead.Unreadable
+        val status = reply[0]
+        return when (status) {
+            QrReply.TEXT -> text(reply)
+            QrReply.SEVERAL -> several(reply)
+            else -> STATUS_ONLY[status]?.takeIf { reply.size == 1 } ?: QrRead.Unreadable
+        }
+    }
+
+    /** The statuses that are the whole reply, one byte. */
+    private val STATUS_ONLY: Map<Byte, QrRead> =
+        mapOf(
+            QrReply.NONE to QrRead.NoCode,
+            QrReply.UNREADABLE to QrRead.Unreadable,
+            QrReply.TOO_LARGE to QrRead.TooLarge,
+            QrReply.TIMED_OUT to QrRead.TimedOut,
+        )
+
+    private fun several(reply: ByteArray): QrRead {
+        val count = if (reply.size == 2) reply[1].toInt() and BYTE_MASK else 0
+        return if (count >= 2) QrRead.Several(count) else QrRead.Unreadable
+    }
+
+    private fun text(reply: ByteArray): QrRead {
+        val length = reply.size - 1
+        if (length !in 1..QrReply.MAX_TEXT_BYTES) return QrRead.Unreadable
+        val decoder =
+            Charsets.UTF_8
+                .newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return try {
+            QrRead.Text(decoder.decode(ByteBuffer.wrap(reply, 1, length)).toString())
+        } catch (_: CharacterCodingException) {
+            QrRead.Unreadable
+        }
+    }
+
+    private const val BYTE_MASK = 0xFF
+}
+
+/**
+ * Whether a URI's authority is one of this app's own providers (declared in its manifest, enabled or not): such a URI
+ * is never read for someone else. Fails closed: if Android cannot say, it counts as own. A Binder call: off the main
+ * thread.
+ */
+@Suppress("TooGenericExceptionCaught") // Whatever the package manager throws, the answer is «own» (refused).
+fun ownProviderCheck(context: Context): (Uri) -> Boolean {
+    val packageManager = context.packageManager
+    val own = context.packageName
+    return { uri ->
+        try {
+            val flags = PackageManager.GET_PROVIDERS.toLong() or PackageManager.MATCH_DISABLED_COMPONENTS.toLong()
+            val providers = packageManager.getPackageInfo(own, PackageManager.PackageInfoFlags.of(flags)).providers
+            val authorities = providers.orEmpty().flatMap { it.authority.orEmpty().split(';') }
+            uri.authority.orEmpty() in authorities
+        } catch (e: PackageManager.NameNotFoundException) {
+            safeLog("qr: own providers unknown", e)
+            true
+        } catch (e: RuntimeException) {
+            safeLog("qr: own providers unknown", e)
+            true
+        }
+    }
+}

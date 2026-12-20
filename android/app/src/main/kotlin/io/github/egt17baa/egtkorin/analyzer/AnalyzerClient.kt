@@ -74,7 +74,8 @@ class AnalyzerClient(
     private val connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
     private val isReadOnly: (ParcelFileDescriptor) -> Boolean = ::isReadOnlyDescriptor,
-) : Analyzer {
+) : Analyzer,
+    QrAnalyzer {
     private val mutex = Mutex()
 
     /** The Binder calls' threads: a hung call keeps its thread until the process dies, never the next call's. */
@@ -126,6 +127,47 @@ class AnalyzerClient(
         return call(remainingMs) { service, ms -> service.analyzeAppFiles(array, ms, dexBudgetBytes) }
     }
 
+    override suspend fun decodeQr(
+        fd: ParcelFileDescriptor,
+        budgetMs: Long,
+    ): QrCall = decodeQr(fd, budgetMs, QR_QUEUE_WAIT_MS)
+
+    /**
+     * The QR codes of one image (Plan 5c Task 21, §63.4, decisions-7 §64.2). It waits at most [queueWaitMs] for the
+     * call lock (a file or app analysis in progress holds it); still held ⇒ [QrCall.Busy], without binding. Then one
+     * call as any other, with two differences:
+     *
+     * - **C1:** no outcome of a QR read changes the [UNAVAILABLE_STREAK] count or the pause, in either direction (a
+     *   hostile image read three times must not stop file analysis for ten minutes). During a pause it is
+     *   [AnalyzerOutcome.Unavailable] at once, without binding, and the pause is not extended.
+     * - **C2:** when the read ends, whatever its result, the analyzer is unbound unless another call is waiting for the
+     *   lock ([releaseIfIdle]), so `:analyzer` does not stay alive after a read.
+     */
+    suspend fun decodeQr(
+        fd: ParcelFileDescriptor,
+        budgetMs: Long,
+        queueWaitMs: Long,
+    ): QrCall {
+        val valid = withContext(Dispatchers.IO) { argumentsValid(listOf(fd), budgetMs, 0, isReadOnly) }
+        if (!valid) return QrCall.Done(AnalyzerOutcome.Unavailable)
+        return try {
+            // A lock acquired as the wait times out is given back by `lock` itself (its cancellation contract).
+            val locked = withTimeoutOrNull(queueWaitMs) { mutex.lock() } != null
+            if (!locked) {
+                QrCall.Busy
+            } else {
+                try {
+                    QrCall.Done(callHoldingLock({ budgetMs }, counted = false) { s, ms -> s.decodeQr(fd, ms) })
+                } finally {
+                    mutex.unlock()
+                }
+            }
+        } finally {
+            drainRelease()
+            releaseIfIdle()
+        }
+    }
+
     override fun release() {
         releaseRequested = true
         stopCurrent?.complete(Unit)
@@ -165,30 +207,36 @@ class AnalyzerClient(
         op: (IFileAnalyzer, Long) -> ByteArray,
     ): AnalyzerOutcome =
         try {
-            mutex.withLock {
-                val stop = CompletableDeferred<Unit>()
-                stopCurrent = stop
-                if (releaseRequested) stop.complete(Unit) // A release that came before this call could be stopped.
-                try {
-                    val outcome =
-                        if (stop.isCompleted) AnalyzerOutcome.Unavailable else callLocked(remainingMs, stop, op)
-                    if (outcome is AnalyzerOutcome.Reply) {
-                        unavailableStreak = 0
-                    } else {
-                        disconnect()
-                        if (!stop.isCompleted) count(outcome) // A released call is not the analyzer's failure.
-                    }
-                    outcome
-                } catch (e: CancellationException) {
-                    disconnect()
-                    throw e
-                } finally {
-                    stopCurrent = null
-                }
-            }
+            mutex.withLock { callHoldingLock(remainingMs, counted = true, op) }
         } finally {
             drainRelease()
         }
+
+    /**
+     * One call, the [mutex] held. Only a [counted] call (a file's or an app's, never a QR read's: C1) moves the
+     * [UNAVAILABLE_STREAK] count, and so the pause.
+     */
+    private suspend fun callHoldingLock(
+        remainingMs: () -> Long,
+        counted: Boolean,
+        op: (IFileAnalyzer, Long) -> ByteArray,
+    ): AnalyzerOutcome {
+        val stop = CompletableDeferred<Unit>()
+        stopCurrent = stop
+        if (releaseRequested) stop.complete(Unit) // A release that came before this call could be stopped.
+        try {
+            val outcome = if (stop.isCompleted) AnalyzerOutcome.Unavailable else callLocked(remainingMs, stop, op)
+            if (outcome !is AnalyzerOutcome.Reply) disconnect()
+            // A reply always clears the count; a released call's failure is not the analyzer's.
+            if (counted && (outcome is AnalyzerOutcome.Reply || !stop.isCompleted)) count(outcome)
+            return outcome
+        } catch (e: CancellationException) {
+            disconnect()
+            throw e
+        } finally {
+            stopCurrent = null
+        }
+    }
 
     @Suppress("ReturnCount") // One early exit per outcome reads clearer than nesting.
     private suspend fun callLocked(
@@ -287,7 +335,7 @@ class AnalyzerClient(
     }
 
     private fun count(outcome: AnalyzerOutcome) {
-        if (outcome != AnalyzerOutcome.Unavailable) {
+        if (outcome != AnalyzerOutcome.Unavailable) { // A reply, a death or a timeout: the analyzer was there.
             unavailableStreak = 0
             return
         }
@@ -320,6 +368,31 @@ class AnalyzerClient(
         /** How long the client does not bind after [UNAVAILABLE_STREAK] unavailable outcomes in a row. */
         const val UNAVAILABLE_PAUSE_MS = 10 * 60_000L
     }
+}
+
+/** How long a QR read waits for the call lock (a file analysis in progress) before it is [QrCall.Busy] (§63.4). */
+const val QR_QUEUE_WAIT_MS = 5_000L
+
+/** How a QR read through the analyzer ended: [Done] with the call's outcome, or [Busy] (never bound, nothing read). */
+sealed interface QrCall {
+    data class Done(
+        val outcome: AnalyzerOutcome,
+    ) : QrCall
+
+    /** The call lock stayed held by another analysis for the whole queue wait. */
+    data object Busy : QrCall
+}
+
+/**
+ * The isolated analyzer as a QR read sees it (Plan 5c Task 21): [AnalyzerClient] in the app, a fake in the tests. The
+ * descriptor stays the caller's: it opens it read-only and closes it after the call.
+ */
+interface QrAnalyzer {
+    /** The QR codes of the image [fd], decoded in `:analyzer` within [budgetMs]; the reply is untrusted. */
+    suspend fun decodeQr(
+        fd: ParcelFileDescriptor,
+        budgetMs: Long,
+    ): QrCall
 }
 
 /** What a Binder call gave: its [value], or the [outcome] that replaces it. */

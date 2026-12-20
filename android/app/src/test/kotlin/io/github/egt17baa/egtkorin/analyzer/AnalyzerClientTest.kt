@@ -28,12 +28,14 @@ import java.io.FileDescriptor
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** The app's client of the isolated analyzer, against a fake service: no second process, the same contract. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@Suppress("LargeClass") // One test per rule of the client (Plan 5b §5.1, §5.12; Plan 5c Task 21), with their doubles.
 class AnalyzerClientTest {
     private val files = mutableListOf<File>()
     private val opened = mutableListOf<ParcelFileDescriptor>()
@@ -652,6 +654,218 @@ class AnalyzerClientTest {
             )
         }
 
+    // ---- Plan 5c Task 21: the QR read (C1, C2, §63.4) ----
+
+    /** A client over a service whose file and QR answers the test switches between calls. */
+    private class QrRig(
+        nowMs: () -> Long = { 0L },
+    ) {
+        @Volatile var fileFails = false
+
+        @Volatile var qrAnswer: () -> ByteArray? = { byteArrayOf(1) }
+
+        val binder =
+            FakeBinder {
+                FakeService(
+                    fileAnswer = { if (fileFails) error("analysis failed") else byteArrayOf(9) },
+                    qrAnswer = { qrAnswer() },
+                )
+            }
+        val client = AnalyzerClient(binder, isReadOnly = READ_ONLY, nowMs = nowMs)
+    }
+
+    @Test
+    fun `three_failing_qr_reads_do_not_pause_file_analysis (C1)`() =
+        runBlocking {
+            val rig = QrRig().apply { qrAnswer = { error("the decoder threw") } }
+            val client = rig.client
+            rig.fileFails = true
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) // the file streak is 1
+
+            repeat(3) { assertEquals(QrCall.Done(AnalyzerOutcome.Unavailable), client.decodeQr(pfd(), 10_000)) }
+
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) // 2 if no QR read counted
+            rig.fileFails = false
+            val binds = rig.binder.binds.get()
+            assertTrue("file analysis is not paused", client.analyzeFile(pfd(), 1_000) is AnalyzerOutcome.Reply)
+            assertEquals("it bound to answer", binds + 1, rig.binder.binds.get())
+        }
+
+    @Test
+    fun `qr_read_during_pause_does_not_extend_it (C1) - unavailable at once, without binding`() =
+        runBlocking {
+            var now = 1_000_000L
+            val rig = QrRig { now }
+            val client = rig.client
+            rig.fileFails = true
+            repeat(3) { assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) }
+            val binds = rig.binder.binds.get()
+
+            now += AnalyzerClient.UNAVAILABLE_PAUSE_MS - 1
+            val start = System.nanoTime()
+            assertEquals(QrCall.Done(AnalyzerOutcome.Unavailable), client.decodeQr(pfd(), 10_000))
+            assertTrue("at once", (System.nanoTime() - start) / 1_000_000 < 1_000)
+            assertEquals("no binding during the pause", binds, rig.binder.binds.get())
+
+            now = 1_000_000L + AnalyzerClient.UNAVAILABLE_PAUSE_MS
+            rig.fileFails = false
+            assertTrue("the pause ends when it was due", client.analyzeFile(pfd(), 1_000) is AnalyzerOutcome.Reply)
+        }
+
+    @Test
+    fun `successful_qr_read_does_not_reset_file_streak (C1)`() =
+        runBlocking {
+            val rig = QrRig()
+            val client = rig.client
+            rig.fileFails = true
+            repeat(2) { assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) }
+
+            assertTrue((client.decodeQr(pfd(), 10_000) as QrCall.Done).outcome is AnalyzerOutcome.Reply)
+
+            assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) // the third in a row
+            rig.fileFails = false
+            val binds = rig.binder.binds.get()
+            val paused = client.analyzeFile(pfd(), 1_000)
+            assertSame("three file failures in a row pause", AnalyzerOutcome.Unavailable, paused)
+            assertEquals(binds, rig.binder.binds.get())
+        }
+
+    @Test
+    fun `qr_read_queued_behind_long_file_analysis_is_busy_within_bound (63_4)`() =
+        runBlocking {
+            val inCall = CountDownLatch(1)
+            val hang = CountDownLatch(1)
+            val binder =
+                FakeBinder {
+                    FakeService(fileAnswer = {
+                        inCall.countDown()
+                        hang.await()
+                        byteArrayOf(9)
+                    })
+                }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            try {
+                withContext(Dispatchers.Default) {
+                    val file = async { client.analyzeFile(pfd(), 60_000) }
+                    assertTrue(inCall.await(5, TimeUnit.SECONDS))
+
+                    val start = System.nanoTime()
+                    val qr = client.decodeQr(pfd(), 10_000)
+                    val tookMs = (System.nanoTime() - start) / 1_000_000
+
+                    assertSame(QrCall.Busy, qr)
+                    assertTrue("busy within 5 000 + 1 000 ms, took $tookMs", tookMs in QR_QUEUE_WAIT_MS..6_000L)
+                    assertEquals("never bound for the QR", 1, binder.binds.get())
+                    assertEquals(0, binder.services.single().qrCalls.get())
+                    assertTrue("the file analysis goes on", file.isActive)
+                    hang.countDown()
+                    assertTrue(file.await() is AnalyzerOutcome.Reply)
+                }
+            } finally {
+                hang.countDown()
+            }
+        }
+
+    @Test
+    fun `file_analysis_after_qr_kills_analyzer_is_complete (63_4)`() =
+        runBlocking {
+            val rig = QrRig().apply { qrAnswer = { throw DeadObjectException() } }
+
+            assertEquals(QrCall.Done(AnalyzerOutcome.Died), rig.client.decodeQr(pfd(), 10_000))
+
+            val reply = rig.client.analyzeFile(pfd(), 60_000)
+            assertArrayEquals("the whole reply of the file", byteArrayOf(9), (reply as AnalyzerOutcome.Reply).bytes)
+            assertEquals("bound again for the file", 2, rig.binder.binds.get())
+        }
+
+    @Test
+    fun `busy_qr_does_not_count_towards_unavailable_pause (63_4)`() =
+        runBlocking {
+            val inCall = CountDownLatch(1)
+            val hang = CountDownLatch(1)
+            val hangNext = AtomicBoolean(false)
+            val fileFails = AtomicBoolean(true)
+            val binder =
+                FakeBinder {
+                    FakeService(
+                        fileAnswer = {
+                            if (hangNext.getAndSet(false)) {
+                                inCall.countDown()
+                                hang.await()
+                            }
+                            if (fileFails.get()) error("analysis failed") else byteArrayOf(9)
+                        },
+                        qrAnswer = { error("the decoder threw") },
+                    )
+                }
+            val client = AnalyzerClient(binder, isReadOnly = READ_ONLY)
+            // A QR read that waited for the lock without bound would hang the test: the long call ends within 7 s.
+            val stopper = Thread { if (!hang.await(7, TimeUnit.SECONDS)) hang.countDown() }.apply { start() }
+            try {
+                assertSame(AnalyzerOutcome.Unavailable, client.analyzeFile(pfd(), 1_000)) // streak 1
+                withContext(Dispatchers.Default) {
+                    hangNext.set(true)
+                    val file = async { client.analyzeFile(pfd(), 60_000) } // ends Unavailable: streak 2
+                    assertTrue(inCall.await(5, TimeUnit.SECONDS))
+                    assertSame(QrCall.Busy, client.decodeQr(pfd(), 10_000))
+                    hang.countDown()
+                    assertSame(AnalyzerOutcome.Unavailable, file.await())
+                }
+                fileFails.set(false)
+                val binds = binder.binds.get()
+                val outcome = client.analyzeFile(pfd(), 1_000)
+                assertTrue("two failures, not three: no pause", outcome is AnalyzerOutcome.Reply)
+                assertEquals(binds + 1, binder.binds.get())
+            } finally {
+                hang.countDown()
+                stopper.join()
+            }
+        }
+
+    @Test
+    fun `qr_read_releases_idle_analyzer (C2) - after every outcome, unless a file analysis waits`() =
+        runBlocking {
+            val rig = QrRig()
+            val client = rig.client
+            val answers =
+                listOf<() -> ByteArray?>(
+                    { byteArrayOf(1) }, // a reply
+                    { error("the decoder threw") }, // unavailable
+                    { throw DeadObjectException() }, // died
+                )
+            for ((i, answer) in answers.withIndex()) {
+                rig.qrAnswer = answer
+                client.decodeQr(pfd(), 10_000)
+                assertEquals("read $i: bound once, unbound after", rig.binder.binds.get(), rig.binder.unbinds.get())
+            }
+
+            // A file analysis waiting for the lock when the read ends keeps the binding and uses it.
+            val inCall = CountDownLatch(1)
+            val hang = CountDownLatch(1)
+            rig.qrAnswer = {
+                inCall.countDown()
+                hang.await()
+                byteArrayOf(1)
+            }
+            val bindsBefore = rig.binder.binds.get()
+            val unbindsBefore = rig.binder.unbinds.get()
+            try {
+                withContext(Dispatchers.Default) {
+                    val qr = async { client.decodeQr(pfd(), 10_000) }
+                    assertTrue(inCall.await(5, TimeUnit.SECONDS))
+                    val file = async { client.analyzeFile(pfd(), 60_000) }
+                    Thread.sleep(300) // the file call is now waiting for the lock
+                    hang.countDown()
+                    assertTrue((qr.await() as QrCall.Done).outcome is AnalyzerOutcome.Reply)
+                    assertTrue(file.await() is AnalyzerOutcome.Reply)
+                }
+            } finally {
+                hang.countDown()
+            }
+            assertEquals("the file reused the QR's binding", bindsBefore + 1, rig.binder.binds.get())
+            assertEquals("not unbound under the waiting file", unbindsBefore, rig.binder.unbinds.get())
+        }
+
     @Test
     fun `margin_constants - the client's margin is 15 s and the watchdog adds 15 s more`() {
         assertEquals(15_000L, ANALYZER_MARGIN_MS)
@@ -664,16 +878,18 @@ class AnalyzerClientTest {
 private val READ_ONLY: (ParcelFileDescriptor) -> Boolean = { true }
 
 /**
- * The analyzer service as a test sees it. [answer] serves `analyzeAppFiles` and [fileAnswer] `analyzeFile`; both run
- * on the client's call thread, so they can block it.
+ * The analyzer service as a test sees it. [answer] serves `analyzeAppFiles`, [fileAnswer] `analyzeFile` and [qrAnswer]
+ * `decodeQr`; all run on the client's call thread, so they can block it.
  */
 private class FakeService(
     private val version: Int = ANALYZER_PROTOCOL,
     private val onVersion: () -> Unit = {},
     private val answer: () -> ByteArray? = { byteArrayOf() },
     private val fileAnswer: () -> ByteArray? = { byteArrayOf() },
+    private val qrAnswer: () -> ByteArray? = { byteArrayOf(1) },
 ) : IFileAnalyzer {
     val versionCalls = AtomicInteger()
+    val qrCalls = AtomicInteger()
     val appCalls = AtomicInteger()
     val fileCalls = AtomicInteger()
     val fdCounts: MutableList<Int> = Collections.synchronizedList(mutableListOf())
@@ -703,6 +919,14 @@ private class FakeService(
         fdCounts += fds?.size ?: 0
         appBudgets += budgetMs
         return answer()
+    }
+
+    override fun decodeQr(
+        fd: ParcelFileDescriptor?,
+        budgetMs: Long,
+    ): ByteArray? {
+        qrCalls.incrementAndGet()
+        return qrAnswer()
     }
 
     override fun asBinder(): IBinder = binder

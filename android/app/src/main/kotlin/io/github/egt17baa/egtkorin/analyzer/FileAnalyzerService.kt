@@ -14,6 +14,13 @@ import io.github.egt17baa.egtkorin.core.KorinNativeApi
 import io.github.egt17baa.egtkorin.safeLog
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * The isolated analyzer (spec Plan 5b §4 B, §5.1): declared with `android:isolatedProcess="true"`, in its own process
@@ -73,11 +80,12 @@ internal class AnalyzerEngine(
 
 /**
  * The analyzer's Binder interface. Every call checks, in this order: the caller is this app ([appUid], else
- * [SecurityException]); the arguments (a file: one descriptor; an app: 1 to 64; none null; `budgetMs` 1 to
- * 600 000; `dexBudgetBytes` 0 to 512 MiB; else [IllegalArgumentException]); the engine ([IllegalStateException]).
+ * [SecurityException]); the arguments (a file or an image: one descriptor; an app: 1 to 64; none null; `budgetMs` 1
+ * to 600 000; `dexBudgetBytes` 0 to 512 MiB; else [IllegalArgumentException]); the engine ([IllegalStateException];
+ * an image's QR does not need it, see [decodeQr]).
  * Engine errors come back as [IllegalStateException] too, which Binder carries to the client. The descriptors
- * received are this process's own copies and are closed when the call ends, whatever happens. A call runs under the
- * [watchdog].
+ * received are this process's own copies and are closed when the call ends, whatever happens (an image's when its
+ * decoder ends, see [decodeQr]). A call runs under the [watchdog].
  */
 internal class AnalyzerEndpoint(
     private val native: KorinNativeApi,
@@ -85,6 +93,7 @@ internal class AnalyzerEndpoint(
     private val appUid: Int,
     private val callingUid: () -> Int,
     private val watchdog: AnalyzerWatchdog,
+    private val qr: (ParcelFileDescriptor, Long) -> ByteArray = QrImageDecoder()::decode,
 ) : IFileAnalyzer.Stub() {
     override fun protocolVersion(): Int {
         checkCaller()
@@ -123,6 +132,71 @@ internal class AnalyzerEndpoint(
             }
         }
 
+    /**
+     * The QR codes of one image (Plan 5c Task 21). The caller and the arguments are checked as for a file (refused:
+     * the descriptor is closed at once); after that it never throws for the image. [qr] runs on a thread of its own,
+     * under the [watchdog] for as long as it runs, and owns the descriptor (it closes it when it ends, never while it
+     * may still read it). The answer waits at most [budgetMs]: past that it is [QrReply.TIMED_OUT], and a decoder
+     * still running then is left to the watchdog (or to the client's unbinding, which ends the process).
+     */
+    override fun decodeQr(
+        fd: ParcelFileDescriptor?,
+        budgetMs: Long,
+    ): ByteArray {
+        closingOnRefusal(fd) {
+            checkCaller()
+            require(fd != null) { "need a descriptor" }
+            checkBudget(budgetMs)
+        }
+        val owned = checkNotNull(fd)
+        val task =
+            FutureTask {
+                try {
+                    watchdog.watch(budgetMs) { qr(owned, budgetMs) }
+                } finally {
+                    closeQuietly(owned)
+                }
+            }
+        return try {
+            qrThreads.execute(task)
+            task.get(budgetMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            byteArrayOf(QrReply.TIMED_OUT)
+        } catch (e: ExecutionException) {
+            safeLog("analyzer: qr decoder failed (${e.cause?.javaClass?.simpleName})")
+            byteArrayOf(QrReply.UNREADABLE)
+        } catch (e: RejectedExecutionException) {
+            closeQuietly(owned)
+            safeLog("analyzer: qr decoder not started", e)
+            byteArrayOf(QrReply.UNREADABLE)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            byteArrayOf(QrReply.UNREADABLE)
+        }
+    }
+
+    /** Runs the [checks] of a call; if one throws, [fd] is closed before it propagates. */
+    @Suppress("TooGenericExceptionCaught") // Rethrown as it is: only the descriptor is closed on the way.
+    private inline fun closingOnRefusal(
+        fd: ParcelFileDescriptor?,
+        checks: () -> Unit,
+    ) {
+        try {
+            checks()
+        } catch (e: RuntimeException) {
+            fd?.let(::closeQuietly)
+            throw e
+        }
+    }
+
+    private fun closeQuietly(fd: ParcelFileDescriptor) {
+        try {
+            fd.close()
+        } catch (e: IOException) {
+            safeLog("analyzer: closing a descriptor failed", e)
+        }
+    }
+
     private fun checkCaller() {
         if (callingUid() != appUid) throw SecurityException("caller is not this app")
     }
@@ -157,6 +231,10 @@ internal class AnalyzerEndpoint(
         }
 
     private companion object {
+        /** The QR decoders' threads: one that hangs keeps its own until the watchdog or the unbinding ends it. */
+        val qrThreads: ExecutorService =
+            Executors.newCachedThreadPool { task -> Thread(task, "analyzer-qr").apply { isDaemon = true } }
+
         const val MAX_FDS = 64
         const val MAX_BUDGET_MS = 600_000L
         const val MAX_DEX_BUDGET_BYTES = 512L * 1024 * 1024

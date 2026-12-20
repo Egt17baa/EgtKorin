@@ -439,6 +439,11 @@ class AppTrackerAnalyzerTest : AppScannerFixture() {
             return null
         }
 
+        override fun decodeQr(
+            fd: ParcelFileDescriptor?,
+            budgetMs: Long,
+        ): ByteArray? = null
+
         override fun asBinder(): IBinder = binder
     }
 

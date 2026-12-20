@@ -180,6 +180,7 @@ dependencies {
     ksp(libs.androidx.room.compiler) // build-time only: generates the DAO code, not packaged
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.zxing.core) // QR of an image, read only in the isolated :analyzer (Plan 5c Task 21)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)

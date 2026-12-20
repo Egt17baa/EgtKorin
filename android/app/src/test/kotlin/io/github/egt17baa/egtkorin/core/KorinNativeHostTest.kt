@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.core
 
 import io.github.egt17baa.egtkorin.analyzer.ANALYZER_PROTOCOL
+import io.github.egt17baa.egtkorin.analyzer.ANALYZER_REPLY_VERSION
 import io.github.egt17baa.egtkorin.apps.AppBudget
 import io.github.egt17baa.egtkorin.apps.sha256SelfCheck
 import org.junit.Assert.assertEquals
@@ -186,17 +187,27 @@ class KorinNativeHostTest {
     }
 
     @Test
-    fun analyzer_protocol_is_the_engine_reply_version() {
-        // No getter: the engine accepts a reply of ANALYZER_PROTOCOL and refuses the next one.
+    fun analyzer_protocol_2_keeps_analyzer_version_4() {
+        // Plan 5c Task 21 (§63.4, R-99, R-100): the Binder interface gained decodeQr; the engine's analysis did not
+        // change, so no stored file is read again.
+        assertEquals(2, ANALYZER_PROTOCOL)
+        assertEquals(4, KorinNative.nativeAnalyzerVersion())
+    }
+
+    @Test
+    fun reply_version_stays_1() {
+        // No getter: the engine accepts a reply of ANALYZER_REPLY_VERSION and refuses the next one. It is not
+        // ANALYZER_PROTOCOL (the Binder interface's version), which only matched it by chance until Task 21.
+        assertEquals(1, ANALYZER_REPLY_VERSION)
         val current = KorinNative.nativeAnalyzerVersion()
         val reply =
-            """{"v":$ANALYZER_PROTOCOL,"kind":"app","analyzer":$current,""" +
+            """{"v":$ANALYZER_REPLY_VERSION,"kind":"app","analyzer":$current,""" +
                 """"trackers":[],"issues":[],"dex_bytes":0}"""
         assertEquals(reply, KorinNative.nativeParseAnalysis(reply.toByteArray(), "app"))
-        val next = reply.replace("\"v\":$ANALYZER_PROTOCOL", "\"v\":${ANALYZER_PROTOCOL + 1}").toByteArray()
+        val next = reply.replace("\"v\":$ANALYZER_REPLY_VERSION", "\"v\":${ANALYZER_REPLY_VERSION + 1}").toByteArray()
         try {
             KorinNative.nativeParseAnalysis(next, "app")
-            fail("a reply of protocol ${ANALYZER_PROTOCOL + 1} was accepted")
+            fail("a reply of version ${ANALYZER_REPLY_VERSION + 1} was accepted")
         } catch (e: KorinException) {
             assertEquals("unsupported protocol version", e.message)
         }

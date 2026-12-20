@@ -54,12 +54,14 @@ class FileAnalyzerServiceTest {
         caller: Int = APP_UID,
         trackers: () -> String = { TRACKERS },
         watchdog: AnalyzerWatchdog = AnalyzerWatchdog(kill = { error("no kill in this test") }),
+        qr: (ParcelFileDescriptor, Long) -> ByteArray = { _, _ -> byteArrayOf(QrReply.NONE) },
     ) = AnalyzerEndpoint(
         native = native,
         engine = AnalyzerEngine(native) { ByteArrayInputStream(trackers().toByteArray()) },
         appUid = APP_UID,
         callingUid = { caller },
         watchdog = watchdog,
+        qr = qr,
     )
 
     @Test
@@ -189,6 +191,87 @@ class FileAnalyzerServiceTest {
         assertTrue("the descriptor is closed after the call", fd.isClosed())
         assertEquals("a finished call is never killed", 0, kills)
         assertTrue(native.analyses.isEmpty())
+    }
+
+    @Test
+    fun `qr_decode_reaches_the_decoder - with the descriptor and budget, closed after, never the engine`() {
+        val native = FakeAnalyzerNative()
+        val seen = mutableListOf<Pair<Int, Long>>()
+        val decoder: (ParcelFileDescriptor, Long) -> ByteArray = { fd, budget ->
+            seen += fd.fd to budget
+            byteArrayOf(QrReply.NONE)
+        }
+        val service = endpoint(native, qr = decoder)
+        val fd = pfd()
+        val raw = fd.fd
+
+        assertArrayEquals(byteArrayOf(QrReply.NONE), service.decodeQr(fd, 10_000))
+        assertEquals(listOf(raw to 10_000L), seen)
+        assertTrue("closed once the decoder is done", fd.isClosed())
+        assertTrue(native.fileAnalyses.isEmpty() && native.analyses.isEmpty())
+    }
+
+    @Test
+    fun `qr_decode_checks_caller_and_budget - and closes what it got`() {
+        var calls = 0
+        val decoder: (ParcelFileDescriptor, Long) -> ByteArray = { _, _ -> byteArrayOf(QrReply.NONE).also { calls++ } }
+        val foreign = pfd()
+        val stranger = endpoint(caller = APP_UID + 1, qr = decoder)
+        assertThrows(SecurityException::class.java) { stranger.decodeQr(foreign, 10_000) }
+        assertTrue(foreign.isClosed())
+        for (budget in listOf(0L, -1L, 600_001L)) {
+            val fd = pfd()
+            assertThrows(IllegalArgumentException::class.java) { endpoint(qr = decoder).decodeQr(fd, budget) }
+            assertTrue(fd.isClosed())
+        }
+        assertThrows(IllegalArgumentException::class.java) { endpoint(qr = decoder).decodeQr(null, 10_000) }
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `qr_decode_never_throws_for_the_image - a decoder failure, an out-of-memory, is unreadable`() {
+        val throwing = endpoint(qr = { _, _ -> error("zxing threw") })
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), throwing.decodeQr(pfd(), 10_000))
+        val oom = endpoint(qr = { _, _ -> throw OutOfMemoryError("huge") })
+        assertArrayEquals(byteArrayOf(QrReply.UNREADABLE), oom.decodeQr(pfd(), 10_000))
+    }
+
+    @Test
+    fun `qr_decode_answers_out_of_time_at_its_budget - and the watchdog keeps watching the decoder`() {
+        val now = java.util.concurrent.atomic.AtomicLong()
+        val kills = java.util.concurrent.atomic.AtomicInteger()
+        val watchdog = AnalyzerWatchdog(nowMs = { now.get() }, kill = { kills.incrementAndGet() })
+        val started = java.util.concurrent.CountDownLatch(1)
+        val hang = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(1)
+        val service =
+            endpoint(watchdog = watchdog, qr = { _, _ ->
+                started.countDown()
+                hang.await()
+                done.countDown()
+                byteArrayOf(QrReply.NONE)
+            })
+        val fd = pfd()
+
+        val start = System.nanoTime()
+        val reply = service.decodeQr(fd, 300)
+        val tookMs = (System.nanoTime() - start) / 1_000_000
+
+        assertArrayEquals(byteArrayOf(QrReply.TIMED_OUT), reply)
+        assertTrue("at its budget, took $tookMs ms", tookMs in 300L..5_000L)
+        assertTrue(started.await(1, java.util.concurrent.TimeUnit.SECONDS))
+        assertFalse("the decoder still owns the descriptor", fd.isClosed())
+        now.set(watchdog.limitMs(300))
+        watchdog.check()
+        assertEquals("a decoder still running past the limit kills the process", 1, kills.get())
+
+        hang.countDown()
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!fd.isClosed() && System.nanoTime() < deadline) Thread.sleep(5)
+        assertTrue("closed by the decoder when it ends", fd.isClosed())
+        watchdog.check()
+        assertEquals("a finished decoder is never killed", 1, kills.get())
     }
 
     @Test
