@@ -125,43 +125,53 @@ class CheckerMeasure(unittest.TestCase):
         self.assertIn("went_on", out)
 
 
-class Omitted(unittest.TestCase):
-    """The row without a camera: a case it cannot run is omitted with a reason; not run, or passed, is red."""
+class RecentsThumbnailOnEveryRow(unittest.TestCase):
+    """Both thumbnail cases of the live scan are required and measured on every row, the one without a camera too: its
+    «Escanear QR» is there and asks for the permission. A required case that is skipped or does not run is red."""
+    OPENS, CLOSES = re.compile(r"^ *if "), re.compile(r"^ *fi$")
 
-    def said(self, log):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "log").write_text(log)
-            body = "\n".join([
-                "set -euo pipefail", "sdk=36", "GITHUB_STEP_SUMMARY=%s/summary" % tmp, "touch %s/summary" % tmp,
-                "adb() { cat %s/log; }" % tmp, 'fail_check() { echo "RED $1"; }', function(smoke(), "require_omitted"),
-                "require_omitted ATest a_case", "echo went_on"])
-            done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=True)
-            return done.stdout, (tmp / "summary").read_text()
+    def unconditional(self, script):
+        """The part of [script] on «Escanear QR», without its `if` blocks: what every row runs, its lines joined."""
+        part = script[script.index("camera_state() {"):].replace("\\\n", " ")
+        self.assertEqual(3, len(re.findall(r"^ *e2e_run .*-e e2eCameraPhase ", part, flags=re.M)))
+        part = part[:part.rindex("camera_state ask")]
+        lines, depth = [], 0
+        for line in part.splitlines():
+            depth += bool(self.OPENS.match(line))
+            if depth == 0:
+                lines.append(re.sub(r" +", " ", line.strip()))
+            depth -= bool(self.CLOSES.match(line))
+        self.assertEqual(0, depth)
+        return lines
 
-    def test_omitted_with_a_reason_is_told_and_not_red(self):
-        out, summary = self.said("I EgtKorinE2E: ATest start a_case\nI EgtKorinE2E: ATest omitted a_case: no camera\n")
-        self.assertEqual("::notice::API 36: omitted, not passed: ATest.a_case: no camera\nwent_on\n", out)
-        self.assertEqual("- omitted, API 36: ATest.a_case: no camera\n", summary)
+    def missing(self, script):
+        """The cases that some row does not require, or whose lines it does not measure, right after their phase."""
+        lines, found = self.unconditional(script), []
+        for phase, case in (("ask", "recents_thumbnail_with_something_over_an_entry"),
+                            ("granted", "recents_thumbnail_right_after_the_scan_tap")):
+            runs = [i for i, line in enumerate(lines)
+                    if line.startswith("e2e_run ") and "-e e2eCameraPhase %s " % phase in line]
+            after = lines[runs[0]:runs[0] + 3] if len(runs) == 1 else ["", "", ""]
+            required = after[1].startswith("require_passed LiveScanEndToEndTest ") and case in after[1].split()
+            if not required or not after[2].startswith("checker_measure 'recents_thumbnail case=.*' "):
+                found.append(case)
+        return found
 
-    def test_not_run_no_reason_another_case_and_passed_are_red(self):
-        for log in ("", "ATest start a_case\n", "ATest omitted a_case:\n", "ATest omitted a_case_b: no camera\n",
-                    "ATest passed a_case: x\n", "ATest omitted a_case: no camera\nATest passed a_case: x\n"):
-            with self.subTest(log=log):
-                out, summary = self.said(log)
-                self.assertIn("RED ATest.a_case\n", out)
-                self.assertIn("went_on", out)
-                self.assertEqual("", summary)
+    def test_every_row_requires_and_measures_both(self):
+        self.assertEqual([], self.missing(smoke()))
 
-    def test_only_the_row_without_a_camera_omits_and_the_others_require_the_case(self):
-        case = "recents_thumbnail_with_something_over_an_entry"
-        calls = re.findall(r"^ *require_omitted (\S+) (.*)$", smoke(), flags=re.M)
-        self.assertEqual([("LiveScanEndToEndTest", case)], calls)
-        without = smoke().split('if [ "$MATRIX_CAMERA" = "none" ]; then\n')
-        self.assertEqual(2, len(without))
-        self.assertIn("require_omitted", without[1].split("else\n")[0])
-        asked = smoke().split('if [ "$MATRIX_CAMERA" != "none" ]; then\n')[1]
-        self.assertRegex(asked, r"^(?:.*\n){1,5} *require_passed LiveScanEndToEndTest [a-z_]+ \\\n *" + case)
+    def test_one_left_out_on_some_row_is_seen(self):
+        after = '          if [ "$MATRIX_CAMERA" = "none" ]; then\n'
+        for case, start in (("recents_thumbnail_with_something_over_an_entry", "camera_state ask\n"),
+                            ("recents_thumbnail_right_after_the_scan_tap", "camera_state granted\n")):
+            with self.subTest(case=case):
+                script = smoke()
+                self.assertEqual([case], self.missing(script.replace(case, "another_case")))
+                at = script.index(start, script.index("camera_state() {"))
+                line = script.index(case, at)
+                end = script.index("\n", script.index("checker_measure", line)) + 1
+                only = script[:at] + after.lstrip() + script[at:end] + "fi\n" + script[end:]
+                self.assertEqual([case], self.missing(only))
 
 
 if __name__ == "__main__":

@@ -149,6 +149,15 @@ internal class CheckUi(
     }
 
     /**
+     * Clicks the clickable node that holds [node], and nothing else: no wait after it, and no tap by its place if it
+     * refuses. Whether it took it: the app has then run the click to its end.
+     */
+    fun clickNow(node: ScreenNode): Boolean =
+        generateSequence(node.info) { it.parent }
+            .firstOrNull { it.isClickable }
+            ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    /**
      * Gives [node] the accessibility focus, as TalkBack does before a person opens its actions: only then does Android
      * put the apps that take a selection among the actions of a text field (`TextView.sendAccessibilityEventInternal`).
      * A view takes that focus only while touch exploration is on (`View.requestAccessibilityFocus`), so it is asked for

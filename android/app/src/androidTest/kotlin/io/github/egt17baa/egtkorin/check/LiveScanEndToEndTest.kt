@@ -9,6 +9,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.EgtKorinApplication
@@ -111,11 +112,10 @@ class LiveScanEndToEndTest {
      * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry), and
      * of the app's own task with that dialog over its checker. Logged (`recents_thumbnail case=…`) with a control of
      * its own; a «yes» goes to the director and is not decided or fixed here, and an «unread» fails. On the row without
-     * a camera it is logged as omitted, which CI requires there.
+     * a camera too: it has `camera.any`, so the button is there and asks; without the dialog it fails.
      */
     @Test
     fun recents_thumbnail_with_something_over_an_entry() {
-        if (camera() == NO_CAMERA) omitted("the row without a camera never asks for its permission")
         phase(ASK)
         val looks = LinkedHashMap<String, ThumbnailLook>()
         val control = ForeignApp.controlLook(ui)
@@ -138,6 +138,23 @@ class LiveScanEndToEndTest {
             }
         RecentsThumbnail.report(control, looks)
         passed("measured ${looks.keys}")
+    }
+
+    /**
+     * Home right after the tap on «Escanear QR» with the permission given, over a shared text: the capture is on top of
+     * the task and has no window yet. So that this is certain and not a race, `:scan` is started by an earlier scan and
+     * then stopped (SIGSTOP) until the image is read: it cannot make a window. Android draws no starting window for a
+     * process that runs, so nothing else hides the entry either. Logged and judged as the case above; a run where the
+     * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread».
+     */
+    @Test
+    fun recents_thumbnail_right_after_the_scan_tap() {
+        phase(GRANTED)
+        val look = homeRightAfterTheScanTap()
+        // After it: opening the other app again also clears the task the capture was left in.
+        val control = ForeignApp.controlLook(ui)
+        RecentsThumbnail.report(control, mapOf("home_after_the_scan_tap_over_share" to look))
+        passed("measured with :scan stopped")
     }
 
     // ---- the row without a camera ----
@@ -411,12 +428,6 @@ class LiveScanEndToEndTest {
         assumeTrue("CI's run `-e $PHASE_ARGUMENT $wanted` only", now == wanted)
     }
 
-    /** Ends the test as omitted because of [why], never as passed: CI tells it from one that did not run. */
-    private fun omitted(why: String) {
-        E2e.log("$TEST omitted ${testName.methodName}: $why (API ${Build.VERSION.SDK_INT})")
-        assumeTrue(why, false)
-    }
-
     private fun camera(): String = argument("e2eCamera", "the camera of this emulator")
 
     /** The checker opened, «Escanear QR» tapped with the permission granted, and the capture on top: `:scan`'s pid. */
@@ -471,10 +482,12 @@ class LiveScanEndToEndTest {
 
     /** A share of another app checked, [cover] put over it, and the thumbnail of its task against that screen. */
     private fun overAShare(cover: () -> Unit): ThumbnailLook =
-        somethingOver(ShareActivity::class.java.simpleName, cover) {
-            ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
-            ui.awaitAnswer()
-        }
+        somethingOver(SHARE, cover, ::openAShare)
+
+    private fun openAShare() {
+        ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
+        ui.awaitAnswer()
+    }
 
     /** The checker opened in [activity] with an answer ([open]), [cover] put over it, and its task's thumbnail. */
     private fun somethingOver(
@@ -485,19 +498,75 @@ class LiveScanEndToEndTest {
         var frame: RecentsThumbnail.Frame? = null
         ui.flow("something over $activity") {
             open()
-            val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
-            // The answer was read to its end: back up, where the buttons are.
-            ui.toTop()
-            buttons.forEach { button -> ui.find("the button «$button»") { it.text == button } }
-            // Both on screen at once, or [cover] would scroll it after its picture was taken.
-            if (ui.nodes().mapNotNull { it.text }.containsAll(buttons)) {
-                frame = RecentsThumbnail.frame(ui)
-                cover()
-            }
+            frame = frameWithButtons()
+            if (frame != null) cover()
         }
-        val before = frame ?: return ThumbnailLook(null, "why=buttons_not_together")
+        val before = frame ?: return ThumbnailLook(null, BUTTONS_APART)
         return RecentsThumbnail.take(RecentsThumbnail.taskOf(activity), before)
     }
+
+    /** The screen as it is with its two buttons on it at once, or null: a later click would scroll it otherwise. */
+    private fun frameWithButtons(): RecentsThumbnail.Frame? {
+        val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
+        // The answer was read to its end: back up, where the buttons are.
+        ui.toTop()
+        buttons.forEach { button -> ui.find("the button «$button»") { it.text == button } }
+        return if (ui.nodes().mapNotNull { it.text }.containsAll(buttons)) RecentsThumbnail.frame(ui) else null
+    }
+
+    /** The thumbnail of a share's task, Home pressed at once after the tap, with a `:scan` that cannot go on. */
+    private fun homeRightAfterTheScanTap(): ThumbnailLook {
+        val scan = idleScan()
+        Process.sendSignal(scan, OsConstants.SIGSTOP)
+        try {
+            E2e.waitUntil(":scan stopped", CheckUi.STEP_MS, diagnose = { stateOf(scan) }) { stateOf(scan) == STOPPED }
+            var frame: RecentsThumbnail.Frame? = null
+            var button: ScreenNode? = null
+            ui.flow("a share with its answer") {
+                openAShare()
+                frame = frameWithButtons()
+                button = ui.nodes().firstOrNull { it.text == ui.string(R.string.check_qr_scan) }
+            }
+            val before = frame ?: return ThumbnailLook(null, BUTTONS_APART)
+            val task = RecentsThumbnail.taskOf(SHARE)
+            var tapped = false
+            val look = RecentsThumbnail.take(task, before) { tapped = button?.let(ui::clickNow) == true }
+            val over = RecentsThumbnail.taskOf(CAPTURE)
+            val state = stateOf(scan)
+            val heldBack = tapped && over == task && state == STOPPED
+            val why = "why=capture_not_held_back tapped=$tapped task=$task capture_in=$over scan=$state"
+            return if (heldBack) look else ThumbnailLook(null, "$why ($look)")
+        } finally {
+            Process.sendSignal(scan, OsConstants.SIGCONT)
+        }
+    }
+
+    /** `:scan` alive with nothing to do, after a scan that was left (or ended by itself without a camera): its pid. */
+    private fun idleScan(): Int {
+        ui.flow("a first scan") {
+            ui.openChecker()
+            ui.click(R.string.check_qr_scan)
+            if (camera() != NO_CAMERA) {
+                E2e.waitUntil("the capture on top", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
+                    CAPTURE in E2e.resumedActivities()
+                }
+                E2e.shell("input keyevent KEYCODE_BACK")
+            }
+            ui.awaitAnswer()
+        }
+        // Its end needs `:scan`, and the only capture in a task must be the next one.
+        E2e.waitUntil("the first capture gone", CheckUi.STEP_MS) { RecentsThumbnail.taskOf(CAPTURE) == null }
+        return scanPids().single()
+    }
+
+    /** The state letter `ps` gives of process [pid]: [STOPPED] by a signal; empty or a header if there is none. */
+    private fun stateOf(pid: Int): String =
+        E2e
+            .shell("ps -o S -p $pid")
+            .trim()
+            .lines()
+            .last()
+            .trim()
 
     private fun protects(): Boolean {
         val watch = graph.fileWatch
@@ -570,6 +639,11 @@ class LiveScanEndToEndTest {
         const val ENGINE = "libkorin_jni.so"
         val HOLDER_IN_A_TASK = Regex("Hist +#\\d+: .*CameraHolderActivity")
         const val CAPTURE = "ScanCaptureActivity"
+        const val BUTTONS_APART = "why=buttons_not_together"
+
+        /** The letter of `ps` for a process stopped by a signal. */
+        const val STOPPED = "T"
+        val SHARE: String = ShareActivity::class.java.simpleName
 
         /** With its package, as `dumpsys` writes it: other apps have a `MainActivity` too. */
         const val MAIN = "io.github.egt17baa.egtkorin/.MainActivity"

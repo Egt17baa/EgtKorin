@@ -44,17 +44,20 @@ internal object RecentsThumbnail {
 
     /**
      * Home, and the thumbnail Android writes of task [task] because of it, compared with [frame]. The file of an
-     * earlier case is removed first (the cases share a task), so only a new one is read.
+     * earlier case is removed first (the cases share a task), so only a new one is read. [rightBefore] is the last thing
+     * done before Home, for a case that must not leave time between the two.
      */
     fun take(
         task: Int?,
         frame: Frame,
+        rightBefore: () -> Unit = {},
     ): ThumbnailLook {
         if (task == null) return unread("why=no_task")
         val file = "$FOLDER/$task.jpg"
         E2e.shellWithErrors("su 0 rm -f $file")
         val listing = E2e.shellWithErrors("su 0 ls -a $FOLDER").lines().map(String::trim)
         val before = held()
+        rightBefore()
         E2e.shell("input keyevent KEYCODE_HOME")
         return when {
             // `-a` lists the folder itself: without it the folder was not read.
