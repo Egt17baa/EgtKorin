@@ -1185,17 +1185,16 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         }
         let value = out.clean(value, End::Wide);
-        let encoded = is_encoded(parameters, &value);
-        if encoded && BINARY.contains(&name.as_str()) {
-            continue;
-        }
-        if encoded {
-            // It is searched as it is written, and nobody can say what it reads as.
-            out.doubt(IssueCode::Unparsable);
-        }
         if !is_word(parameters) {
             let parameters = out.clean(parameters, End::Wide);
             out.link(&vcard_unescape(&parameters));
+        }
+        if is_encoded(parameters, &value) {
+            if BINARY.contains(&name.as_str()) && is_base64(&value) {
+                continue;
+            }
+            // It is searched as it is written, and nobody can say what it reads as.
+            out.doubt(IssueCode::Unparsable);
         }
         match name.as_str() {
             "BEGIN" | "END" | "VERSION" if is_structure(&value) => {}
@@ -1268,6 +1267,14 @@ fn is_encoded(parameters: &str, value: &str) -> bool {
                 .any(|e| encoding.eq_ignore_ascii_case(e))
     });
     named || strip_prefix_ci(value.trim(), "data:").is_some()
+}
+
+/// `value` is base64 and nothing else, after its `data:…,`: no address can be written in it.
+fn is_base64(value: &str) -> bool {
+    let value = value.trim();
+    let data = strip_prefix_ci(value, "data:").unwrap_or(value);
+    data.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"+/=;,- ".contains(&b))
 }
 
 /// The value of a `BEGIN`, `END` or `VERSION` line of a vCard.

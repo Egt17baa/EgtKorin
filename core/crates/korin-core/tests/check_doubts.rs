@@ -582,6 +582,7 @@ fn every_value_of_a_qr_code_is_read() {
         vcard("ADR;LABEL=\"phish.test\":;;Calle"),
         vcard("VERSION:phish.test"),
         vcard("LOGO;VALUE=uri:https://phish.test/a.png"),
+        vcard("PHOTO;X=\"phish.test\";ENCODING=b:cGhpc2g="),
         vcard("phish.test"),
         "BEGIN:VCARD\nNOTE:phish.test\nEND:VCARD".to_string(),
         format!("sms:600111222?body=Hola&x={escaped}"),
@@ -611,6 +612,7 @@ fn every_value_of_a_qr_code_is_read() {
         "NOTE;CHARSET=UTF-8;ENCODING=quoted-printable:Hola=20Ana=\nmal",
         "NOTE;ENCODING=b:cGhpc2gudGVzdA==",
         "URL;BASE64:cGhpc2gudGVzdA==",
+        "PHOTO;ENCODING=b:https://phi=73h.test/a.png",
         "NOTE:data:text/plain;base64,cGhpc2gudGVzdA==",
     ] {
         let r = qr(&listed, &vcard(encoded));
