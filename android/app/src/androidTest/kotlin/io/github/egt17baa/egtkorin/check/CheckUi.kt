@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.check
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.filter.E2e
+import io.github.egt17baa.egtkorin.ui.check.CheckTexts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+
+/** One node of the active window, as an accessibility service reads it. */
+internal class ScreenNode(
+    val info: AccessibilityNodeInfo,
+) {
+    val text: String? = info.text?.toString()
+    val description: String? = info.contentDescription?.toString()
+    val id: String = info.viewIdResourceName.orEmpty()
+    val bounds: Rect = Rect().also(info::getBoundsInScreen)
+}
+
+/**
+ * The checker's screen driven as a person does, through the accessibility tree (Plan 5c Task 24): the app opened, the
+ * card tapped, the text typed, the button tapped, and what is on screen read from top to bottom. [test] names the test
+ * for the guard on another package's «isn't responding» dialog ([E2e.ForeignAnrGuard]).
+ */
+@Suppress("TooManyFunctions") // One small step of a person's each.
+internal class CheckUi(
+    test: String,
+) {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val automation = instrumentation.uiAutomation
+    val context = checkNotNull(instrumentation.targetContext)
+    private val opened = mutableListOf<Activity>()
+    private val anr = E2e.ForeignAnrGuard(test)
+
+    init {
+        // The permission dialog's buttons and the photo picker are found by their view ids first.
+        val service = automation.serviceInfo
+        service.flags = service.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        automation.serviceInfo = service
+    }
+
+    fun string(
+        id: Int,
+        vararg args: Any,
+    ): String = context.getString(id, *args)
+
+    /** Runs [block] (a whole flow from an opened screen, so it may run twice) under the guard. */
+    fun <T> flow(
+        what: String,
+        block: () -> T,
+    ): T = anr.step(what) { block() }
+
+    /** For the pass line: the dialog dismissed in this test, if any. */
+    fun note(): String = anr.note()
+
+    /** The app opened from the start and its card «Comprobar enlace, mensaje o QR» tapped. */
+    fun openChecker() {
+        E2e.wakeAndUnlock()
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        opened += instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(flags))
+        instrumentation.waitForIdleSync()
+        click("the checker's card") { it.text?.startsWith(string(R.string.check_title)) == true }
+        find("the checker's text field") { it.info.isEditable }
+    }
+
+    /** Types [text] in the field and taps «Comprobar»; the texts of the screen with its answer. */
+    fun check(text: String): List<String> {
+        val arguments = Bundle()
+        arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        val field = find("the checker's text field") { it.info.isEditable }
+        assertTrue("text typed", field.info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments))
+        E2e.waitUntil("the text in the field", STEP_MS) { nodes().any { it.info.isEditable && it.text == text } }
+        click(R.string.check_run)
+        return awaitAnswer()
+    }
+
+    fun click(id: Int) = click(string(id)) { it.text == string(id) }
+
+    /** Scrolls to the node [wanted] matches and clicks it (or the clickable one that holds it). */
+    fun click(
+        what: String,
+        wanted: (ScreenNode) -> Boolean,
+    ) {
+        val found = find(what, wanted = wanted)
+        var target: AccessibilityNodeInfo? = found.info
+        while (target != null && !target.isClickable) target = target.parent
+        val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        if (!clicked) E2e.shell("input tap ${found.bounds.centerX()} ${found.bounds.centerY()}")
+        SystemClock.sleep(SETTLE_MS)
+    }
+
+    /** The first node [wanted] matches, scrolling down for it; fails with what is on screen after [timeoutMs]. */
+    fun find(
+        what: String,
+        timeoutMs: Long = STEP_MS,
+        wanted: (ScreenNode) -> Boolean,
+    ): ScreenNode {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (true) {
+            nodes().firstOrNull(wanted)?.let { return it }
+            if (SystemClock.elapsedRealtime() > deadline) fail("no $what on screen:\n${diagnostics()}")
+            if (!scroll(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                toTop()
+                SystemClock.sleep(POLL_MS)
+            }
+        }
+    }
+
+    /** Whether [id]'s text is anywhere on the screen, scrolled through. */
+    fun shows(id: Int): Boolean = string(id) in texts()
+
+    /** Waits for the check's end (a heading, a refusal or «no se ha leído»); every text of the screen, in order. */
+    fun awaitAnswer(timeoutMs: Long = ANSWER_MS): List<String> {
+        val ends = (HEADINGS + NOT_A_RESULT).map { string(it) }.toSet()
+        var all = emptyList<String>()
+        E2e.waitUntil("an answer of the checker", timeoutMs, pollMs = POLL_MS, diagnose = ::diagnostics) {
+            all = texts()
+            all.any { it in ends }
+        }
+        return all
+    }
+
+    /** The one heading among [texts] (the result's and its links': the first is the result's). */
+    fun heading(texts: List<String>): String? {
+        val headings = HEADINGS.map { string(it) }.toSet()
+        return texts.firstOrNull { it in headings }
+    }
+
+    /** [texts] end in the sentence [id] and hold no level at all: never a result (Invariant 1). */
+    fun assertNoResult(
+        texts: List<String>,
+        id: Int,
+    ) {
+        assertEquals("no level without a check", null, heading(texts))
+        assertTrue("«${string(id)}» on screen", string(id) in texts)
+    }
+
+    fun assertHeading(
+        id: Int,
+        texts: List<String>,
+    ) = assertEquals("the result's heading", string(id), heading(texts))
+
+    /** The first sentence of a signal in [texts], with [part] where a sentence names one. */
+    fun firstSignal(
+        texts: List<String>,
+        part: String,
+    ): String? {
+        val sentences = SIGNALS.map { string(it, CheckTexts.untrusted(part)) }.toSet()
+        return texts.firstOrNull { it in sentences }
+    }
+
+    /** Every text of the screen from top to bottom, each once, scrolled through. */
+    fun texts(): List<String> {
+        toTop()
+        val all = LinkedHashSet<String>()
+        var pages = 0
+        do {
+            nodes().filterNot { it.info.isEditable }.mapNotNullTo(all) { it.text }
+        } while (pages++ < MAX_PAGES && scroll(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+        return all.toList()
+    }
+
+    /** The visible nodes of the active window, parents before children, as TalkBack goes through them. */
+    fun nodes(): List<ScreenNode> {
+        val found = mutableListOf<ScreenNode>()
+        val stack = ArrayDeque(listOfNotNull(automation.rootInActiveWindow))
+        while (stack.isNotEmpty() && found.size < MAX_NODES) {
+            val node = stack.removeLast()
+            if (node.isVisibleToUser) found += ScreenNode(node)
+            for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let(stack::addLast)
+        }
+        return found
+    }
+
+    fun toTop() {
+        var pages = 0
+        while (pages < MAX_PAGES && scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) pages++
+    }
+
+    /** Scrolls the tallest scrollable of the window (the text field may be one too); false at its end. */
+    private fun scroll(action: Int): Boolean {
+        val area =
+            nodes()
+                .filter { it.info.isScrollable && !it.info.isEditable }
+                .maxByOrNull { it.bounds.height() }
+        val scrolled = area?.info?.performAction(action) == true
+        if (scrolled) SystemClock.sleep(SCROLL_MS)
+        return scrolled
+    }
+
+    /** Taps the system's permission button whose view id ends in one of [ids], or whose text matches [text]. */
+    fun answerPermission(
+        ids: List<String>,
+        text: Regex,
+    ) = click("the permission dialog's button") { node ->
+        ids.any { node.id.endsWith("/$it") } || node.text?.let(text::matches) == true
+    }
+
+    /** Whether the system's permission dialog is the active window within [timeoutMs]. */
+    fun permissionDialogShown(timeoutMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (activePackage().endsWith("permissioncontroller")) return true
+            SystemClock.sleep(POLL_MS)
+        }
+        return false
+    }
+
+    fun activePackage(): String =
+        automation.rootInActiveWindow
+            ?.packageName
+            ?.toString()
+            .orEmpty()
+
+    /** What is on screen, for a failure. The tests' own texts are made up; no list's names are shown by the checker. */
+    fun diagnostics(): String {
+        val shown = nodes().mapNotNull { it.text ?: it.description }.take(MAX_SHOWN).joinToString(" | ")
+        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\nwindow ${activePackage()}: $shown"
+    }
+
+    /** Remembers [activity] to finish it with the rest. */
+    fun track(activity: Activity) {
+        opened += activity
+    }
+
+    fun close() {
+        instrumentation.runOnMainSync { opened.forEach { it.finish() } }
+        opened.clear()
+    }
+
+    companion object {
+        const val STEP_MS = 30_000L
+
+        /** A QR read ends within 40 s and a check within 5 s (their own bounds). */
+        const val ANSWER_MS = 60_000L
+        const val SETTLE_MS = 700L
+        private const val SCROLL_MS = 350L
+        private const val POLL_MS = 250L
+        private const val MAX_NODES = 2_000
+        private const val MAX_PAGES = 30
+        private const val MAX_SHOWN = 60
+
+        val HEADINGS =
+            listOf(
+                R.string.check_level_danger,
+                R.string.check_level_caution,
+                R.string.check_level_caution_incomplete,
+                R.string.check_level_no_match,
+                R.string.check_level_unchecked,
+                R.string.check_level_nothing_found,
+            )
+
+        /** The screen's sentences for a check that did not run or an image or camera that gave no text. */
+        val NOT_A_RESULT =
+            listOf(
+                R.string.check_too_long,
+                R.string.check_refused_engine_unavailable,
+                R.string.check_refused_timed_out,
+                R.string.check_refused_failed,
+                R.string.check_qr_no_code,
+                R.string.check_qr_unreadable,
+                R.string.check_qr_too_large,
+                R.string.check_qr_timed_out,
+                R.string.check_qr_unavailable,
+                R.string.check_qr_busy,
+                R.string.check_qr_not_read,
+                R.string.check_qr_camera_failed,
+                R.string.check_qr_no_camera_permission,
+            )
+
+        /** Every sentence of a signal the app has (`check_signal_…`). */
+        private val SIGNALS =
+            R.string::class.java.fields
+                .filter { it.name.startsWith("check_signal_") }
+                .map { it.getInt(null) }
+    }
+}

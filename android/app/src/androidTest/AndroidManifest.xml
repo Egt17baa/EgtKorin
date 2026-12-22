@@ -7,10 +7,36 @@
      each emulator that the system registers it from this APK (docs/android.md, «Pruebas en el emulador»).
      forceUriPermissions (CI cycle 3): the provider is exported without a permission, so without it the system does
      not record a grant to a package that can read it anyway, and the share's checkUriPermission, which reads
-     recorded grants only, says no. MediaStore sets it for the same reason. -->
+     recorded grants only, says no. MediaStore sets it for the same reason.
+     Plan 5c Task 24: two activities of «another app» for the link checker's tests. ForeignAppActivity selects its own
+     text and sends it to the app as a browser does (PROCESS_TEXT, SEND), so the app's screen lands in its task;
+     CameraHolderActivity opens the camera and keeps it. CAMERA is for the second one, granted by the test. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- The text selection menu lists only the apps it can see. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application>
+        <activity
+            android:name="io.github.egt17baa.egtkorin.check.ForeignAppActivity"
+            android:exported="true"
+            android:taskAffinity="io.github.egt17baa.egtkorin.test.foreign"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <activity
+            android:name="io.github.egt17baa.egtkorin.check.CameraHolderActivity"
+            android:exported="true"
+            android:taskAffinity="io.github.egt17baa.egtkorin.test.camera"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
         <provider
             android:name="io.github.egt17baa.egtkorin.files.TestDocumentsProvider"
             android:authorities="io.github.egt17baa.egtkorin.test.documents"

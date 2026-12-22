@@ -103,6 +103,35 @@ class ServeOneTest(unittest.TestCase):
         self.assertEqual(ok.sent[0][0], st.build_reply(q))
 
 
+class SeenTest(unittest.TestCase):
+    """`checker_makes_no_dns_query` (Plan 5c Task 24) rests on this: a name asked is seen, one not asked is not."""
+
+    def ask(self, seen, name, qtype=st.TYPE_A):
+        reply = st.build_reply(st.query(name, qtype), seen)
+        return reply[3] & 0xF, struct.unpack("!H", reply[6:8])[0], reply
+
+    def test_only_a_name_asked_before_is_seen(self):
+        seen = set()
+        probe = "seen-%s.e2e.test" % st.name_hash("unico-1.example")
+        self.assertEqual((st.NXDOMAIN, 0), self.ask(seen, probe)[:2])
+        self.assertEqual(st.REFUSED, self.ask(seen, "Unico-1.example")[0])
+        rcode, count, reply = self.ask(seen, probe)
+        self.assertEqual((st.NOERROR, 1), (rcode, count))
+        self.assertTrue(reply.endswith(st.SEEN_V4))
+        other = "seen-%s.e2e.test" % st.name_hash("unico-2.example")
+        self.assertEqual(st.NXDOMAIN, self.ask(seen, other)[0])
+
+    def test_names_are_kept_only_as_digits_of_their_hash(self):
+        seen = set()
+        self.ask(seen, "unico-1.example")
+        self.assertEqual({st.name_hash("unico-1.example")}, seen)
+        self.assertRegex(next(iter(seen)), "^[0-9a-f]{32}$")
+
+    def test_a_full_memory_never_says_not_seen(self):
+        full = {str(i) for i in range(st.SEEN_MAX)}
+        self.assertEqual(st.REFUSED, self.ask(full, "seen-%s.e2e.test" % st.name_hash("x.example"))[0])
+
+
 class ServeTest(unittest.TestCase):
     def test_probe_against_a_running_stub(self):
         port = 20000 + (int(time.time() * 1000) % 20000)

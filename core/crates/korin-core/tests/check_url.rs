@@ -22,6 +22,49 @@ fn host_ascii(input: &str) -> String {
         .ascii
 }
 
+/// The corpus's mark of a link no browser opens.
+const REJECTED: &str = "!";
+
+/// `host_corpus.tsv`: each link, unescaped, and its host (or [`REJECTED`]).
+fn corpus() -> Vec<(String, String)> {
+    include_str!("data/host_corpus.tsv")
+        .lines()
+        .filter(|line| !line.starts_with("# "))
+        .map(|line| {
+            let (link, want) = line.split_once('\t').expect("two columns");
+            (unescape(link), want.to_owned())
+        })
+        .collect()
+}
+
+/// Undoes the corpus's escapes: `\\`, `\t`, `\n`, `\r` and `\u{HEX}`.
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        out.push(match chars.next() {
+            Some('\\') => '\\',
+            Some('t') => '\t',
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('u') => {
+                assert_eq!(chars.next(), Some('{'), "{text}");
+                let hex: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                u32::from_str_radix(&hex, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .expect("a code point")
+            }
+            other => panic!("unknown escape {other:?} in {text}"),
+        });
+    }
+    out
+}
+
 #[test]
 fn limits_have_the_plan_values() {
     let l = CheckLimits::default();
@@ -41,52 +84,11 @@ fn limits_have_the_plan_values() {
 #[test]
 fn host_matches_whatwg_for_fixed_corpus() {
     // Review point 1: the host a browser would open, not the one read at a glance.
-    let corpus: &[(&str, &str)] = &[
-        // `\` is `/` in http(s): the host ends before it, the rest is the path.
-        ("https://paypal.com\\@ejemplo.test", "paypal.com"),
-        // Userinfo is everything before the last `@` of the authority.
-        ("https://paypal.com@ejemplo.test", "ejemplo.test"),
-        ("https://a@paypal.com@ejemplo.test/x", "ejemplo.test"),
-        ("http://0x7f.1/", "127.0.0.1"),
-        ("http://%70aypal.example/", "paypal.example"),
-        // U+3002 IDEOGRAPHIC FULL STOP is a label separator.
-        ("https://ejemplo.test\u{3002}com", "ejemplo.test.com"),
-        (
-            "https://\u{FF45}\u{FF58}\u{FF41}\u{FF4D}\u{FF50}\u{FF4C}\u{FF45}\u{FF0E}com",
-            "example.com",
-        ),
-        (
-            "HTTPS://WWW.PayPal.com.ejemplo.test",
-            "www.paypal.com.ejemplo.test",
-        ),
-        // Trailing dot: dropped in `ascii`.
-        ("https://x.example./", "x.example"),
-        // Tabs and newlines inside the link are removed; C0 and spaces trimmed at the ends.
-        ("https://x.ex\tam\nple/", "x.example"),
-        ("https://x.ex\r\nample/a", "x.example"),
-        (" \u{1}\thttps://x.example/ \u{0}\n", "x.example"),
-        // Any run of `/` and `\` after a special scheme, or none.
-        ("https:\\\\\\x.example", "x.example"),
-        ("https:x.example", "x.example"),
-        ("https:////x.example/", "x.example"),
-        ("https://x.example?q=1", "x.example"),
-        ("https://x.example#frag", "x.example"),
-        ("https://a:b@c.example:0443/", "c.example"),
-        ("http://0300.0250.1.1", "192.168.1.1"),
-        ("http://4294967295", "255.255.255.255"),
-        ("http://1.2.3.4.", "1.2.3.4"),
-        ("http://1.0x", "1.0.0.0"),
-        ("http://0x", "0.0.0.0"),
-        ("http://[::FFFF:1.2.3.4]/", "[::ffff:102:304]"),
-        ("http://[2001:DB8:0:0:1:0:0:1]/", "[2001:db8::1:0:0:1]"),
-        ("http://[1:0:2:0:3:0:4:0]/", "[1:0:2:0:3:0:4:0]"),
-        ("https://xn--bcher-kva.example", "xn--bcher-kva.example"),
-        ("ws://x.example:80", "x.example"),
-        ("ftp://x.example/", "x.example"),
-        ("HtTp://X.Example", "x.example"),
-        ("https://under_score.example", "under_score.example"),
-    ];
-    for (input, want) in corpus {
+    // tests/data/host_corpus.tsv, shared with HostParityTest (Plan 5c Task 24).
+    let corpus = corpus();
+    let accepted: Vec<_> = corpus.iter().filter(|(_, want)| want != REJECTED).collect();
+    assert_eq!(accepted.len(), 31, "rows with a host in host_corpus.tsv");
+    for (input, want) in accepted {
         assert_eq!(&host_ascii(input), want, "{input:?}");
     }
 
@@ -119,40 +121,10 @@ fn host_matches_whatwg_for_fixed_corpus() {
 
 #[test]
 fn whatwg_failures_are_unparsable() {
-    for input in [
-        "",
-        "   ",
-        "x.example",
-        "//x.example",
-        "1https://x.example",
-        "https://",
-        "https:///",
-        "https://user@/",
-        "https://x.example:65536/",
-        "https://x.example:8a/",
-        "https://x.example:1:2/",
-        "https://exa mple.test/",
-        "https://exa%20mple.test/",
-        "https://x%2fy.example/",
-        "https://x.example%",
-        "https://%zz.example/",
-        "https://%ff.example/",
-        "https://a<b.example/",
-        "http://[::1/",
-        "http://[::1]x/",
-        "http://[1:2:3:4:5:6:7:8:9]/",
-        "http://[::1::]/",
-        "http://[::01.2.3.4]/",
-        "http://[::1.2.3.256]/",
-        "http://[12345::]/",
-        "http://[::%251]/",
-        "http://09.1",
-        "http://1.2.3.4.5",
-        "http://0x100.1.1.1",
-        "http://256.1.1.1",
-        "http://4294967296",
-        "https://\u{FFFD}.example/",
-    ] {
+    let corpus = corpus();
+    let rejected: Vec<_> = corpus.iter().filter(|(_, want)| want == REJECTED).collect();
+    assert_eq!(rejected.len(), 32, "rows without a host in host_corpus.tsv");
+    for (input, _) in rejected {
         assert_eq!(parse(input).err(), Some(UrlError::Unparsable), "{input:?}");
     }
 }

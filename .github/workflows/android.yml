@@ -654,6 +654,23 @@ jobs:
             --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           cargo "+$RUST_VERSION" install cargo-ndk --locked \
             --version "$(sed -n 's/^cargoNdk=//p' android/sdk-versions.properties)"
+      # Plan 5c Task 24 (decisions-7 §38.5, §68.2): the lists of this job's APKs and tests are made here, in this run,
+      # dated now and signed with a throwaway key, so no test depends on a publication or on how many days passed since.
+      # The key replaces the project's only in this job's checkout: its APKs are installed on this emulator and thrown
+      # away (the APKs that leave CI come from the other jobs, with the real key and the published lists). The large
+      # lists (CheckCostTest, FilterCostTest) never enter an APK: they are pushed to the emulator.
+      - name: test lists (made and signed in this run)
+        run: |
+          set -euo pipefail
+          (cd core && cargo "+$RUST_VERSION" build --release --locked -p korin-cli)
+          korin="$PWD/core/target/release/korin"
+          "$korin" keygen --public "$RUNNER_TEMP/e2e-lists.pub" --secret "$RUNNER_TEMP/e2e-lists.key"
+          python3 scripts/make_test_lists.py --korin "$korin" --secret "$RUNNER_TEMP/e2e-lists.key" \
+            --out "$RUNNER_TEMP/e2e-lists"
+          python3 scripts/make_big_test_lists.py --korin "$korin" --secret "$RUNNER_TEMP/e2e-lists.key" \
+            --entries 636906 --out "$RUNNER_TEMP/e2e-big-lists"
+          rm "$RUNNER_TEMP/e2e-lists.key"
+          cp "$RUNNER_TEMP/e2e-lists.pub" data/keys/lists.pub
       # Director decisions-7 §26.3 (R-108): first the debug APK made not debuggable (CheckJNI off, as in what ships),
       # kept aside for the real-time matrix's non-UTF-8 name probe; then the debug APK and its test APK as always.
       - name: build debug APK and instrumented test APK
@@ -661,10 +678,11 @@ jobs:
         run: |
           set -euo pipefail
           cd android
-          ./gradlew --no-daemon --offline :app:assembleDebug -Pegtkorin.e2eNotDebuggable=true
+          lists=(-PlistsSnapshotDir="$RUNNER_TEMP/e2e-lists")
+          ./gradlew --no-daemon --offline :app:assembleDebug -Pegtkorin.e2eNotDebuggable=true "${lists[@]}"
           mkdir -p "$RUNNER_TEMP/not-debuggable"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/not-debuggable/app-debug.apk"
-          ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew --no-daemon --offline :app:assembleDebug :app:assembleDebugAndroidTest "${lists[@]}"
       # Plan 5a Task 16: the fabricated target of AppScanEndToEndTest (pinned SDK, throwaway key). It is installed
       # on the emulator only; it never enters the app's APK.
       - name: build e2e target APK
@@ -764,6 +782,15 @@ jobs:
           # R15: the real-time proof matrix runs in its own step (scripts/realtime_matrix.sh: a fresh boot, a clean
           # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
           matrix_test="$pkg.files.RealtimeMatrixTest"
+          # Plan 5c Task 24: the link checker's tests run in their own steps, with their own arguments.
+          check_test="$pkg.check.CheckEndToEndTest"
+          qr_test="$pkg.check.QrEndToEndTest"
+          old_lists_test="$pkg.check.OldListsEndToEndTest"
+          parity_test="$pkg.check.HostParityTest"
+          check_cost_test="$pkg.check.CheckCostTest"
+          filter_cost_test="$pkg.filter.FilterCostTest"
+          live_scan_test="$pkg.check.LiveScanEndToEndTest"
+          checker_tests="$check_test,$qr_test,$old_lists_test,$parity_test,$check_cost_test,$filter_cost_test,$live_scan_test"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
           # Plan 5c Task 24 (decisions-7 §87.4): the camera this row was started with, and what the image makes of it.
           camera_any="$(adb shell pm has-feature android.hardware.camera.any 2>/dev/null | tr -d '\r' || true)"
@@ -1265,7 +1292,8 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test,$matrix_test" "$runner" 2>&1 || true)"
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test,$matrix_test,$checker_tests" \
+            "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
@@ -1408,6 +1436,86 @@ jobs:
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "full file pass on API $sdk: $({ grep -oE '(files_per_second|cursor_write_ms)=[0-9.]+|unlisted=[a-z]+' \
             <<<"$logged" || true; } | tr '\n' ' ')"
+          # Plan 5c Task 24: the link checker end to end. The lists are the ones this run made (the test key is given to
+          # the tests, which check it before any «Sin coincidencias»); the large ones and the host corpus are pushed.
+          lists_key="$(tr -d '\r\n' < data/keys/lists.pub)"
+          big_on_device=/data/local/tmp/egtkorin-big-lists
+          corpus_on_device=/data/local/tmp/egtkorin-host-corpus.tsv
+          adb shell rm -rf "$big_on_device"
+          adb push "$RUNNER_TEMP/e2e-big-lists" "$big_on_device"
+          adb push core/crates/korin-core/tests/data/host_corpus.tsv "$corpus_on_device"
+          # The lines of the last run that match $1, in the log and in the job summary; a warning for each that goes to
+          # the director ($2, a pattern). Measurements: none of them decides the step.
+          checker_measure() {
+            local lines bad
+            lines="$({ adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE "$1" || true; })"
+            [ -n "$lines" ] || return 0
+            while IFS= read -r line; do echo "- link checker, API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done <<<"$lines"
+            bad="$({ grep -E "$2" <<<"$lines" || true; } | { grep -v 'case=control' || true; })"
+            [ -z "$bad" ] || echo "::warning::API $sdk, to the director: ${bad//$'\n'/; }"
+          }
+          e2e_run "link checker end to end (Plan 5c Task 24)" "$check_test" -e e2eListsKey "$lists_key" \
+            -e e2eStubResolver 10.0.2.2
+          require_passed CheckEndToEndTest listed_domain_is_danger_end_to_end shared_text_from_another_app_is_checked \
+            process_text_from_a_text_field sms_golden_shows_caution_with_the_pattern_first checker_makes_no_dns_query \
+            nothing_persisted_after_check memory_of_one_check_is_bounded screen_reads_in_order_with_named_controls \
+            recents_thumbnail_after_an_entry
+          checker_measure 'recents_thumbnail case=.*|peak_kib=.*|platform_lookups=[a-z0-9]+' 'shows_text=yes'
+          e2e_run "QR of an image end to end (Plan 5c Task 24)" "$qr_test" -e e2eListsKey "$lists_key"
+          require_passed QrEndToEndTest qr_screenshot_from_picker_is_read hostile_images_never_crash \
+            analyzer_killed_mid_qr_is_unreadable_not_a_crash analyzer_killed_by_qr_next_file_analysis_is_complete \
+            qr_behind_file_analysis_is_busy_within_bound analyzer_peak_memory_during_qr_decode_is_bounded
+          checker_measure 'analyzer memory .*|busy_ms=[0-9]+' 'nothing is marked here'
+          e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
+          require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
+          e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
+          require_passed HostParityTest engine_host_equals_chromium_url_parser
+          checker_measure 'HostParityTest (seed|counts|different).*' 'different'
+          e2e_run "cost of a check with large lists (Plan 5c Task 24)" "$check_cost_test" -e e2eBigLists "$big_on_device"
+          require_passed CheckCostTest open_and_one_check_with_big_lists_are_bounded
+          checker_measure 'CheckCostTest (cost|peak_mib).*' 'to_director=yes'
+          e2e_run "cost of the filter's load with large lists (Plan 5c Task 24)" "$filter_cost_test" \
+            -e e2eBigLists "$big_on_device" -e e2eStubResolver 10.0.2.2
+          require_passed FilterCostTest filter_load_with_enlarged_ads_and_trackers_is_bounded
+          checker_measure 'FilterCostTest (cost|peak_mib).*' 'to_director=yes'
+          adb shell rm -rf "$big_on_device" "$corpus_on_device"
+          # «Escanear QR» (§87.4). A change of CAMERA ends the app's process, so each state of the permission is a run of
+          # its own: never asked, refused for good (user-fixed), granted. The row without a camera has only the last.
+          camera_permission=android.permission.CAMERA
+          camera_state() {
+            adb shell pm revoke "$pkg" "$camera_permission" || true
+            adb shell pm clear-permission-flags "$pkg" "$camera_permission" user-set user-fixed || true
+            case "$1" in
+              fixed) adb shell pm set-permission-flags "$pkg" "$camera_permission" user-fixed || true ;;
+              granted) adb shell pm grant "$pkg" "$camera_permission" || true ;;
+            esac
+          }
+          if [ "$MATRIX_CAMERA" != "none" ]; then
+            camera_state ask
+            e2e_run "camera permission refused (Plan 5c Task 24)" "$live_scan_test" -e e2eCameraPhase ask \
+              -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
+            require_passed LiveScanEndToEndTest camera_denied_falls_back_to_picker \
+              recents_thumbnail_with_something_over_an_entry
+            checker_measure 'recents_thumbnail case=.*' 'shows_text=yes'
+            camera_state fixed
+            e2e_run "camera permission refused for good (Plan 5c Task 24)" "$live_scan_test" -e e2eCameraPhase fixed \
+              -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
+            require_passed LiveScanEndToEndTest camera_denied_for_good_falls_back_to_picker
+          fi
+          camera_state granted
+          e2e_run "live camera scan (Plan 5c Task 24)" "$live_scan_test" -e e2eCameraPhase granted \
+            -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
+          if [ "$MATRIX_CAMERA" = "none" ]; then
+            require_passed LiveScanEndToEndTest no_camera_row_never_gives_a_result
+          else
+            require_passed LiveScanEndToEndTest camera_granted_reaches_the_capture_screen_in_scan \
+              scan_process_holds_nothing_of_the_graph killing_scan_process_mid_scan_keeps_protection_up \
+              camera_held_by_another_app_falls_back_to_picker live_scan_leaves_no_file_behind \
+              camera_is_released_when_capture_leaves_the_screen
+          fi
+          checker_measure 'virtual_scene_qr=[a-z_]+|has_camera_any=.*|held_outcome=[a-z_]+|released_ms=[0-9]+' \
+            'taken_from_the_other_app'
+          camera_state ask
           # Director decisions 6 §11, §14, §16 (I2; re-reviews of 27+28 N1, N6, N7, N8): a FULL app scan started or
           # replaced while the app is in the back and the filter off. Driven from here, outside any instrumentation (an
           # instrumented process may start a foreground service from the background because the shell started it):

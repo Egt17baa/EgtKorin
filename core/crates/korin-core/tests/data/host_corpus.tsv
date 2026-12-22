@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+# The fixed host corpus (Plan 5c Tasks 2 and 24): link <TAB> the host a WHATWG browser opens (no final dot), or ! if it
+# opens none. Read by core/crates/korin-core/tests/check_url.rs and by HostParityTest on the emulator (against
+# Chromium's own parser). Escapes in the link: \\ \t \n \r and \u{HEX}. Fabricated names (*.example, *.test), except
+# the decoy text paypal.com.
+https://paypal.com\\@ejemplo.test	paypal.com
+https://paypal.com@ejemplo.test	ejemplo.test
+https://a@paypal.com@ejemplo.test/x	ejemplo.test
+http://0x7f.1/	127.0.0.1
+http://%70aypal.example/	paypal.example
+https://ejemplo.test\u{3002}com	ejemplo.test.com
+https://\u{FF45}\u{FF58}\u{FF41}\u{FF4D}\u{FF50}\u{FF4C}\u{FF45}\u{FF0E}com	example.com
+HTTPS://WWW.PayPal.com.ejemplo.test	www.paypal.com.ejemplo.test
+https://x.example./	x.example
+https://x.ex\tam\nple/	x.example
+https://x.ex\r\nample/a	x.example
+\u{20}\u{1}\thttps://x.example/\u{20}\u{0}\n	x.example
+https:\\\\\\x.example	x.example
+https:x.example	x.example
+https:////x.example/	x.example
+https://x.example?q=1	x.example
+https://x.example#frag	x.example
+https://a:b@c.example:0443/	c.example
+http://0300.0250.1.1	192.168.1.1
+http://4294967295	255.255.255.255
+http://1.2.3.4.	1.2.3.4
+http://1.0x	1.0.0.0
+http://0x	0.0.0.0
+http://[::FFFF:1.2.3.4]/	[::ffff:102:304]
+http://[2001:DB8:0:0:1:0:0:1]/	[2001:db8::1:0:0:1]
+http://[1:0:2:0:3:0:4:0]/	[1:0:2:0:3:0:4:0]
+https://xn--bcher-kva.example	xn--bcher-kva.example
+ws://x.example:80	x.example
+ftp://x.example/	x.example
+HtTp://X.Example	x.example
+https://under_score.example	under_score.example
+	!
+\u{20}\u{20}\u{20}	!
+x.example	!
+//x.example	!
+1https://x.example	!
+https://	!
+https:///	!
+https://user@/	!
+https://x.example:65536/	!
+https://x.example:8a/	!
+https://x.example:1:2/	!
+https://exa\u{20}mple.test/	!
+https://exa%20mple.test/	!
+https://x%2fy.example/	!
+https://x.example%	!
+https://%zz.example/	!
+https://%ff.example/	!
+https://a<b.example/	!
+http://[::1/	!
+http://[::1]x/	!
+http://[1:2:3:4:5:6:7:8:9]/	!
+http://[::1::]/	!
+http://[::01.2.3.4]/	!
+http://[::1.2.3.256]/	!
+http://[12345::]/	!
+http://[::%251]/	!
+http://09.1	!
+http://1.2.3.4.5	!
+http://0x100.1.1.1	!
+http://256.1.1.1	!
+http://4294967296	!
+https://\u{FFFD}.example/	!

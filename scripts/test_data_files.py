@@ -1944,6 +1944,24 @@ def check_tenancy_text(text):
     return apexes
 
 
+class SmsGolden(unittest.TestCase):
+    """The owner's message as one template in two languages (Plan 5c Task 24, amendment 73)."""
+
+    def test_golden_sms_is_identical_everywhere(self):
+        """The template CheckEndToEndTest.kt fills is, byte for byte, core's sms_golden.txt (which the Rust tests
+        include), and it names no real brand: the brand comes from marcas.json when the test runs (§95.1)."""
+        golden = (ROOT / "core" / "crates" / "korin-core" / "tests" / "data" / "sms_golden.txt").read_text("utf-8")
+        kotlin = (ROOT / "android" / "app" / "src" / "androidTest" / "kotlin" / "io" / "github" / "egt17baa"
+                  / "egtkorin" / "check" / "CheckEndToEndTest.kt").read_text("utf-8")
+        constant = re.search(r'const val SMS_GOLDEN =((?:\s*"[^"$]*"\s*\+?)+)\n', kotlin)
+        self.assertIsNotNone(constant, "SMS_GOLDEN is one constant of plain strings")
+        text = "".join(re.findall(r'"([^"]*)"', constant.group(1))).replace("\\n", "\n")
+        self.assertNotIn("\\", text)
+        self.assertEqual(golden.encode("utf-8"), text.encode("utf-8"))
+        self.assertEqual(1, golden.count("{marca}"))
+        self.assertEqual(1, golden.count("{parecido}"))
+
+
 class FalsePositiveControlData(unittest.TestCase):
     """Plan 5c Task FP-1: the own files of the false-positive control of the channel build."""
 

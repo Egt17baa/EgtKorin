@@ -151,7 +151,9 @@ El APK lleva una copia de las listas de la release `lists-current`, verificada a
 - Compilación sin red: `./gradlew :app:assembleDebug -PlistsSnapshotDir=<carpeta>` ejecuta
   `fetch_snapshot.py --from <carpeta>`, con las mismas comprobaciones, sobre una carpeta local (por ejemplo,
   una descarga previa). Una ruta relativa se interpreta respecto al directorio del proyecto raíz de Gradle
-  (`android/`), no respecto al directorio desde el que se lanzó el demonio. La CI usa siempre la release real.
+  (`android/`), no respecto al directorio desde el que se lanzó el demonio. La CI usa la release real en todos los jobs
+  salvo `emulator`, que fabrica sus listas en la misma ejecución («Comprobador de enlaces de punta a punta»); ninguna APK
+  de ese job sale de él.
 - Las claves públicas del manifiesto llegan a la app como el campo `BuildConfig.LISTS_PUBLIC_KEYS_HEX`, que Gradle
   calcula (`listsPublicKeysHex` en `app/build.gradle.kts`) a partir de todos los `data/keys/*.pub` y que lee
   `ListsKeys.PUBLIC_KEYS_HEX` (de 1 a 8, ordenados por nombre;
@@ -3050,6 +3052,27 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 
   El check obligatorio **build** también compila `:app:assemblePrueba` en su paso de reproducibilidad de
   `verification-metadata.xml`, para detectar si el tipo `prueba` llegara a necesitar algún artefacto de Maven nuevo.
+
+### Comprobador de enlaces de punta a punta (Plan 5c, tarea 24)
+
+- **Listas de prueba.** El job `emulator` crea una clave efímera, y con ella `scripts/make_test_lists.py` firma una
+  carpeta fechada en ese momento (`phishing-ejemplo.test`, `corto.test`…), que entra en la APK por
+  `-PlistsSnapshotDir`; `data/keys/lists.pub` se sustituye solo en la copia de trabajo de ese job. Ninguna prueba depende
+  así de una publicación ni de los días pasados, y la app no tiene reloj falso. Lo que afirma «Sin coincidencias» llama
+  antes a `assertTestListsCurrent()` (`E2eCheckLists.kt`), que exige la clave de prueba (`-e e2eListsKey <hex>`) y listas
+  al día. La lista de sufijos de prueba se añade en el dispositivo: la compilación rechaza datos copyleft (R-145).
+- **Listas grandes.** `scripts/make_big_test_lists.py --entries 636906` (1,5 × la mayor lista real) escribe listas
+  sintéticas que se copian al emulador (`-e e2eBigLists <carpeta>`) para `CheckCostTest` y `FilterCostTest`. Una cota
+  superada no se afloja: va al director, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).
+- **Clases** (`app/src/androidTest/.../check/`): `CheckEndToEndTest` (campo, compartir, `PROCESS_TEXT`, nada guardado,
+  ninguna consulta DNS, orden y nombres para TalkBack), `QrEndToEndTest` (imágenes hostiles, `:analyzer` muerto, memoria),
+  `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
+  `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija) y `LiveScanEndToEndTest`.
+- **Cámara.** La clave `camera` de la matriz fija la cámara trasera de cada fila (`none` en la 36). Cambiar el permiso
+  mata el proceso de la app, así que hay una ejecución por estado: `-e e2eCameraPhase ask|fixed|granted`. Leer un QR a
+  través de la lente solo se prueba en un móvil real; `virtual_scene_qr_attempt` (37.0) es un intento que nunca da rojo.
+- **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el texto
+  comprobado. Es una medida para el director: sale como aviso y nunca da rojo.
 
 ### Caché de dependencias en CI
 
