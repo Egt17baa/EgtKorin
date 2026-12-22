@@ -1202,9 +1202,10 @@ Siempre estas claves, en este orden, y ninguna más:
     `off.test`, e `IVA21%tienda.test`, `tienda.test`. La cifra de un escape (`%B8%80x.test`) no cuenta. Sin
     PSL no se buscan nombres sueltos.
   - **El sufijo.** Un nombre suelto necesita un sufijo de la PSL para ser un elemento. Tras un esquema o
-    `www.` no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y una palabra con punto
-    sin sufijo conocido (`Hola.Gracias`, `phish.invalid`) se busca, tal como está escrita, en las listas de
-    peligro: sin coincidencia no dice nada.
+    `www.` no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y un nombre suelto
+    sin sufijo conocido (`Hola.Gracias`, `phish.invalid`), también disfrazado o cortado por un salto de
+    línea, se busca en las listas de peligro entero, sin los signos de alrededor y por los trozos entre dos
+    signos: sin coincidencia no dice nada.
   - **Tras la primera `/`, `?` o `#`** de una dirección sin esquema, un escape no dice nada de su host:
     `tienda.example/buscar?q=camisa%20roja` da lo mismo que con `https://`. Lo escrito ahí se lee ya
     descodificado (`?u=https%3A%2F%2Fsocio.test` da `socio.test`), y un nombre de una lista de peligro se

@@ -421,6 +421,9 @@ impl Joined {
                 }
                 out.quiet = host.is_none();
                 out.add_readings(stretch, found, link, ItemSource::Domain);
+                if !any_suffix && !breaks.is_empty() {
+                    out.look_for_parts(stretch);
+                }
             }
             at = range.end;
         }
@@ -607,6 +610,7 @@ impl Scan {
             }
             start += part.len();
         }
+        out.ask_plain();
         self.doubts.add(out.all_doubts());
         self.asked.append(&mut out.asked);
     }
@@ -1093,6 +1097,16 @@ impl Collector {
         std::mem::take(&mut self.doubts)
     }
 
+    /// Looks for the names of `stretch` that may have a suffix that nobody knows: whole, without the
+    /// signs around it, and each part between two signs.
+    fn look_for_parts(&mut self, stretch: &str) {
+        let sign = |c: char| !is_label_char(c) && !is_dot(c) && c != '%';
+        let whole = [stretch, stretch.trim_matches(sign)];
+        for name in whole.into_iter().chain(stretch.split(sign)) {
+            self.look_for(name);
+        }
+    }
+
     /// Looks for `name` in the lists, and nothing more.
     fn look_for(&mut self, name: &str) {
         let name = name.trim_matches(is_dot);
@@ -1169,13 +1183,7 @@ impl Collector {
         let found = readings(stretch, &[], local, in_link, psl, &mut self.budget);
         self.add_readings(stretch, found, link, source);
         if !in_link && !local {
-            // With a suffix that nobody knows: whole, without the signs around it, and each part
-            // between two signs.
-            let sign = |c: char| !is_label_char(c) && !is_dot(c) && c != '%';
-            let whole = [stretch, stretch.trim_matches(sign)];
-            for name in whole.into_iter().chain(stretch.split(sign)) {
-                self.look_for(name);
-            }
+            self.look_for_parts(stretch);
         }
         // Across a symbol or a change of script too: the runs of the scan end there.
         if let Some(name) = hidden_dot_name(stretch, psl, &mut self.budget)

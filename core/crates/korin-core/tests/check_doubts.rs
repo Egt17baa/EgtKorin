@@ -311,6 +311,13 @@ fn a_name_needs_no_known_suffix() {
             true,
         ),
         ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
+        ("phish.invalid", "phi\nsh.invalid", Danger, true),
+        (
+            "phish.invalid",
+            "Entra en phi\nsh.invalid hoy",
+            Danger,
+            true,
+        ),
         ("xn--acme-o47j.invalid", "ana@acme看.invalid", Danger, true),
         (
             "phish.invalid",
