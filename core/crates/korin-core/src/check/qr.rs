@@ -597,7 +597,8 @@ fn holds_address(
     let is_odd_name = |name: &str| parse_host(name).is_ok_and(|host| is_listed(&host.ascii));
     if !found.items.is_empty()
         || scan.asked.iter().any(is_name)
-        || scan.gate.odd_names().flatten().any(is_odd_name)
+        || scan.gate.names().flatten().any(is_odd_name)
+    scan.gate.ask(text);
         || (psl.is_some() && !scan.doubts.is_empty())
     {
         return true;

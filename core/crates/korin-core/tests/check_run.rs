@@ -1540,6 +1540,12 @@ fn ordinary_messages_stay_clean() {
         ("Quedamos a las 20:30 en C/ Mayor 5, 2\u{BA}B", Empty),
         ("https://tienda.test/oferta%20verano.", NoMatch),
         ("https://tienda.test:443/a%20b", NoMatch),
+        ("mailto:info@tienda.test?subject=Hola%20Ana", NoMatch),
+        (
+            "Web:tienda.test, de 9.00-14.00 por 12.50\u{20AC}/mes",
+            NoMatch,
+        ),
+        ("El 3.\u{BA} de la lista, v1.2.3 al 5.99%", Empty),
     ];
     for (t, level) in rows {
         let r = text(&lists, t);
@@ -1569,7 +1575,6 @@ fn ordinary_messages_stay_clean() {
         "Te mando factura%202026.zip",
         "Descarga manual%20de%20uso.md",
         "Entra en tienda.test%20 y compra",
-        "mailto:info@tienda.test?subject=Hola%20Ana",
         "Producto\u{AE}.test no es una web",
         "N\u{BA}3.test",
         "Caf\u{E9}Marca\u{2122}.example",

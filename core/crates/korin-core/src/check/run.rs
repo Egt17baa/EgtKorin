@@ -308,9 +308,12 @@ fn run(
             items.push(item);
         }
     }
-    // And every name in a stretch that is not written plainly, only for the danger lists.
+    // And every name that the gate says was not judged, only for the danger lists.
     let mut seen = HashSet::new();
-    for names in scan.gate.odd_names() {
+    if scan.gate.names().flatten().next().is_some() {
+        doubts.note_item(&danger_list_issues(lists));
+    }
+    for names in scan.gate.names() {
         for name in names.filter(|name| seen.insert(name.to_string())) {
             if is_late(&mut doubts) {
                 break;

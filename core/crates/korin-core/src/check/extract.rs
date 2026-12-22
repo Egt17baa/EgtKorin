@@ -1622,6 +1622,10 @@ fn take_link(
         PrefixKind::Www => 0,
         _ => prefix.len,
     };
+        // The link is no web page, but a reader sees the names in it.
+        for part in raw.split("..") {
+            out.look_for_parts(part);
+        }
     let name_end = leading_name_end(raw, name_from, host_end);
     let after_name = raw.get(name_end..host_end).unwrap_or_default();
     let plain_host = after_name.is_empty()

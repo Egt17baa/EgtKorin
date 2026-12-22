@@ -73,6 +73,35 @@ fn in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
 
 // --- Every plain shape of a listed name gives «Peligro» -----------------------------------------
 
+/// Three signs or more in a row, as people write them, and each sign of `signs` four times.
+fn many(signs: &str) -> Vec<String> {
+    let mut out: Vec<String> = signs
+        .chars()
+        .map(|sign| sign.to_string().repeat(4))
+        .collect();
+    let written = [
+        "!!!",
+        "?!\u{2026}",
+        "\u{2026}?!",
+        "...!",
+        "\").,",
+        ")))",
+        "*\").",
+        "((\u{AB}",
+        "***",
+        "\u{BF}\u{A1}\"",
+        "---",
+        "\u{A1}\u{A1}\u{A1}",
+        "(\"'",
+        "\u{2026}\u{2014}(",
+        ":\u{2014}\u{201D}",
+        "..\"",
+    ];
+    let fits = |text: &&&str| text.chars().all(|c| signs.contains(c));
+    out.extend(written.iter().filter(fits).map(|text| text.to_string()));
+    out
+}
+
 /// Nothing, each sign of `signs`, and with `pairs` each two of them.
 fn edges(signs: &str, pairs: bool) -> Vec<String> {
     let one = signs.chars().map(String::from);
@@ -186,6 +215,44 @@ fn plain_shapes_of_a_listed_name(whole: bool) {
         |signs, step| -> Vec<String> { edges(signs, true).into_iter().step_by(step).collect() };
     let step = if whole { 1 } else { 9 };
     add(judge(&exact, &bare, &two(OPEN, step), &two(CLOSE, step)));
+    // With three or more.
+    add(judge(&exact, &bare, &many(OPEN), &edges(CLOSE, false)));
+    add(judge(&exact, &bare, &edges(OPEN, false), &many(CLOSE)));
+    add(judge(&exact, &bare, &many(OPEN), &many(CLOSE)));
+    // After a word and a colon.
+    let words = [
+        "http",
+        "https",
+        "ftp",
+        "mailto",
+        "tel",
+        "javascript",
+        "data",
+        "file",
+        "Web",
+        "tel\u{E9}fono",
+        "a",
+        "intent",
+        "geo",
+        "HTTPS",
+        "www",
+    ];
+    let shapes: Vec<String> = words
+        .iter()
+        .flat_map(|word| {
+            shapes("phish.test")
+                .into_iter()
+                .step_by(step)
+                .map(move |shape| format!("{word}:{shape}"))
+        })
+        .filter(|shape| is_plain_text(shape))
+        .collect();
+    add(judge(
+        &suffix,
+        &shapes,
+        &edges("(\u{BF}\"", false),
+        &edges(".\",", false),
+    ));
     // Every letter, in every place of a name.
     for letter in LETTERS.chars().step_by(if whole { 1 } else { 5 }) {
         for name in [
@@ -424,6 +491,26 @@ fn what_is_plain() {
         "tienda.test/a..b",
         "_hola_",
         "\u{2764}...hola",
+        // Every dot has a digit after it.
+        "12.30h",
+        "v1.2",
+        "(12.5%)",
+        "$1.250,50",
+        "1.5/2.5",
+        "9.30-14.00",
+        "+34.600.111.222",
+        "Total:1.250\u{20AC}",
+        "2.5kg...3.5kg",
+        "1.5\u{BA}",
+        // An ordinal.
+        "3.\u{BA}",
+        "(1.\u{AA}),",
+        "M.\u{AA}",
+        // A word and a colon.
+        "Web:tienda.test",
+        "Tel\u{E9}fono:https://tienda.test/a",
+        "mailto:ana@tienda.test",
+        "Hora:12.30",
     ] {
         assert!(is_plain_text(text), "{text:?}");
     }
@@ -453,13 +540,21 @@ fn what_is_not_plain() {
         "tienda\u{3002}test",
         "tienda\u{2024}test",
         "\u{43C}\u{430}\u{433}.test",
-        "3.\u{BA}",
-        "12.30h",
-        "v1.2",
-        "Web:tienda.test",
         "Info/https://tienda.test",
         "Oferta/tienda.test",
         "1.250/tienda.test",
+        "a%2Ecom/1.5",
+        "1%2E5",
+        "1.5x@2",
+        "x://1.5",
+        "https://1.5h",
+        "3.\u{BA}a",
+        "3.\u{BA}.test",
+        "a.b.\u{BA}",
+        "phish.test1",
+        "Web2:tienda.test",
+        "a:b:tienda.test",
+        "Web: tienda.test:x",
         "a.test,b.test",
         "ftp://tienda.test",
         "market://details?id=com.app",
@@ -523,9 +618,9 @@ fn every_way_in_passes_the_gate() {
         format!("MECARD:N:Ana;NOTE:Entra en {name};;"),
         format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nURL:{name}\nEND:VCARD"),
         format!("SMSTO:600111222:{name}"),
-        format!("WIFI:S:{name};T:WPA;P:clave;;"),
+        format!("MECARD:N:Ana;X-WEB:{name};;"),
         format!("mailto:ana@{name}"),
-        format!("geo:1,2?q={name}"),
+        format!("sms:600111222?x={name}"),
     ];
     let mut ways: Vec<(&str, [CheckReport; 2])> = codes
         .iter()
@@ -544,4 +639,29 @@ fn every_way_in_passes_the_gate() {
             "{way}"
         );
     }
+}
+
+/// Two readers that no other part of the check has: one that drops a break in the text, and one that
+/// looks for names in the path of an address that is written plainly.
+#[test]
+fn a_name_across_a_break_or_in_a_path_is_looked_up() {
+    let listed = lists(&["phish.test"], MatchKind::Exact);
+    for text in [
+        "banco.test/phi\nsh.test",
+        "_phish\n.test_",
+        "phish\r\n.test_ hoy",
+        "Hola _phi\tsh.te\nst_ hoy",
+        "p.ej/_phish.test_",
+        "1.2.3.4/_phish.test_",
+        "Web:(banco.test?_phish.test_)",
+        "https://banco.test/a?phi\r\nsh.test hoy",
+        "banco.test/phish.test",
+        "Web:banco.test#phish.test",
+        "(banco.test:80/a/b?c=phish.test&d=1)",
+    ] {
+        assert_eq!(pasted(&listed, text).level, Level::Danger, "{text:?}");
+        assert_eq!(qr(&listed, text).level, Level::Danger, "{text:?}");
+    }
+    let r = pasted(&listed, "https://banco.test/_phish.test_");
+    assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
 }

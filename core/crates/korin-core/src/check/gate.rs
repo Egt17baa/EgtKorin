@@ -11,18 +11,28 @@
 //!
 //! ```text
 //! stretch = OPEN* piece (run piece)* CLOSE*     run = two or more dots, or "…"
-//! piece   = word | number | address
+//! piece   = [letters ":"] (word | number | address) | figure | ordinal, the last one only at the end
 //! address = [scheme] [user "@"] host [":" port] [("/" | "?" | "#") anything without "://"]
 //! host    = label ("." label)*, the last one only letters or starting with "xn--"
 //!         | four decimal numbers up to 255
 //! label   = letters, digits and hyphens, with no hyphen at its ends
 //! number  = digits ("." digits | "," digits)*, with no scheme and no path
 //! word    = [OPEN*] label [CLOSE*], with no dot, no scheme and no path
+//! figure  = ASCII letters and digits and ".,+-/:()$%€ºª", with no "://", no `%XX` and a digit right
+//!           after every dot
+//! ordinal = label "." ("º" | "ª")
 //! ```
+//!
+//! A name ends in a top-level domain, which starts with a letter after a dot and has more than one:
+//! no name can start in a figure, nor end in an ordinal.
 //!
 //! Without a scheme the host has a dot. After a scheme or `www.` a run of dots is no boundary. The
 //! letters are the ASCII ones and [`LETTERS`]. A stretch longer than the limit of a link is not
 //! plain. What comes after the first `/`, `?` or `#` of an address is not judged.
+//!
+//! Whatever was not judged is looked up in the danger lists, name by name ([`Gate::names`]), and so
+//! is what another reader may see: the text without the tabs and line breaks inside a stretch, and
+//! what comes after the first `/`, `?` or `#` of a plain address with no scheme.
 
 use std::borrow::Cow;
 
@@ -50,7 +60,7 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 pub(crate) struct Gate {
     /// The stretches that are not plain.
     odd: Vec<String>,
-    /// Texts that are not judged, only looked at for names.
+    /// Texts that are not judged, or read in another way, only looked at for names.
     asked: Vec<String>,
     /// The deadline passed before every stretch was judged.
     late: bool,
@@ -59,11 +69,7 @@ pub(crate) struct Gate {
 impl Gate {
     /// Judges `text`, whose links have at most `link_bytes` bytes, until `clock` says to stop.
     pub(crate) fn of(text: &str, link_bytes: usize, clock: &mut Clock) -> Gate {
-        let mut gate = Gate {
-            odd: Vec::new(),
-            asked: Vec::new(),
-            late: false,
-        };
+        let mut gate = Gate::unjudged("");
         for stretch in text.split_whitespace() {
             if clock.step() {
                 gate.late = true;
@@ -71,6 +77,21 @@ impl Gate {
             }
             if !is_plain(stretch, link_bytes) {
                 gate.odd.push(stretch.to_string());
+            } else if let Some((_, path)) = stretch.split_once(['/', '?', '#'])
+                && !stretch.contains("://")
+            {
+                gate.asked.push(path.to_string());
+            }
+        }
+        let is_break = |c| matches!(c, '\t' | '\n' | '\r');
+        for part in text.split(|c: char| c.is_whitespace() && !is_break(c)) {
+            if clock.step() {
+                gate.late = true;
+                break;
+            }
+            let part = part.trim_matches(is_break);
+            if part.contains(is_break) {
+                gate.asked.push(part.replace(is_break, ""));
             }
         }
         gate
@@ -89,9 +110,20 @@ impl Gate {
         self.asked.extend(stretches);
     }
 
+    /// The gate of a text that is not judged.
+    pub(crate) fn unjudged(text: &str) -> Gate {
+        let mut gate = Gate {
+            odd: Vec::new(),
+            asked: Vec::new(),
+            late: false,
+        };
+        gate.ask(text);
+        gate
+    }
+
     /// For each stretch that is not plain, or not judged, the pieces of it that a reader could take
     /// for a name.
-    pub(crate) fn odd_names(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
         let stretches = self.odd.iter().chain(&self.asked);
         stretches.map(|stretch| names_in(stretch))
     }
@@ -146,6 +178,10 @@ fn is_examined(piece: &str) -> bool {
 fn are_pieces(body: &str) -> bool {
     let mut rest = body;
     loop {
+        if is_figure(rest) || is_ordinal(rest) {
+            return true;
+        }
+        rest = without_word(rest);
         let scheme = SCHEMES.iter().find(|s| {
             rest.get(..s.len())
                 .is_some_and(|r| r.eq_ignore_ascii_case(s))
@@ -166,7 +202,7 @@ fn are_pieces(body: &str) -> bool {
             return !path.contains("://") && is_piece(head, scheme.is_some(), !path.is_empty());
         };
         let (head, next) = after.split_at(run);
-        if scheme.is_some() || www || !is_piece(head, false, false) {
+        if scheme.is_some() || www || !(is_piece(head, false, false) || is_figure(head)) {
             return false;
         }
         rest = next.trim_start_matches(['.', '…']);
@@ -194,6 +230,36 @@ fn is_piece(head: &str, scheme: bool, path: bool) -> bool {
         && is_digits(port)
         && port.parse::<u16>().is_ok()
         && (is_name(host) || is_ipv4(host))
+}
+
+/// `text` without the word and the colon it starts with (`Web:`), if it does and it is no scheme.
+fn without_word(text: &str) -> &str {
+    let is_letter = |c: char| c.is_ascii_alphabetic() || LETTERS.contains(c);
+    match text.split_once(':') {
+        Some((word, rest)) if !word.is_empty() && word.chars().all(is_letter) => {
+            if rest.starts_with("//") { text } else { rest }
+        }
+        _ => text,
+    }
+}
+
+/// `text` is written with letters and figures, and a digit after every dot (`12.50€/kg`).
+fn is_figure(text: &str) -> bool {
+    let is_sign = |c: char| c.is_ascii_alphanumeric() || ".,+-/:()$%€ºª".contains(c);
+    let mut parts = text.split('.');
+    let _before = parts.next();
+    text.chars().all(is_sign)
+        && !text.contains("://")
+        && parts.all(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+        && unescaped(text) == text
+}
+
+/// `text` is an ordinal (`3.º`).
+fn is_ordinal(text: &str) -> bool {
+    let label = text.strip_suffix(['º', 'ª']);
+    label
+        .and_then(|t| t.strip_suffix('.'))
+        .is_some_and(is_label)
 }
 
 fn is_digits(text: &str) -> bool {
