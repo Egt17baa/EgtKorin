@@ -311,6 +311,7 @@ fn a_name_needs_no_known_suffix() {
             true,
         ),
         ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
+        ("xn--acme-o47j.invalid", "ana@acme看.invalid", Danger, true),
         (
             "phish.invalid",
             "https://ana@\u{1F449}phish.invalid",
@@ -417,6 +418,7 @@ fn lines_with_whole_names_are_not_one_cut_name() {
             ("", "Oferta/phi\nsh.test", Unchecked, false),
             // Its first label cannot be read, and the sign after it changes its suffix.
             ("", "\u{A70}phish.test\u{2122}", Unchecked, false),
+            ("phish.test", "\u{A70}ac.phish.test\u{2122}", Danger, false),
             ("", "xn--zz--9.phish.test\u{2122}", Unchecked, false),
             // The other half is no name of its own, or the joined one is a name.
             ("", "https://banco.es\ntafa.com", NoMatch, true),

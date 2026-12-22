@@ -1105,19 +1105,20 @@ impl Collector {
     /// up as they are: no bound on how many.
     fn ask_plain(&mut self) {
         for name in std::mem::take(&mut self.plain) {
-            let Ok(host) = parse_host(&name) else {
-                continue;
+            let host = match rejected_host(&name) {
+                Some(RejectedHost::Whole(host)) => host.ascii,
+                // Something that nobody can read, under a name.
+                Some(RejectedHost::Tail(tail)) if tail.contains('.') => tail,
+                _ => continue,
             };
-            if host.kind == HostKind::Domain {
-                self.stretches += 1;
-                self.asked.push(Asked {
-                    raw: reading_item(&name, None, ItemSource::Domain),
-                    host: host.ascii,
-                    whole: false,
-                    quiet: true,
-                    stretch: self.stretches,
-                });
-            }
+            self.stretches += 1;
+            self.asked.push(Asked {
+                raw: reading_item(&name, None, ItemSource::Domain),
+                host,
+                whole: false,
+                quiet: true,
+                stretch: self.stretches,
+            });
         }
     }
 
@@ -1167,7 +1168,7 @@ impl Collector {
             || stretch.match_indices(['w', 'W']).any(|(at, _)| www(at));
         let found = readings(stretch, &[], local, in_link, psl, &mut self.budget);
         self.add_readings(stretch, found, link, source);
-        if !in_link && !local && needs_reading(stretch) {
+        if !in_link && !local {
             // With a suffix that nobody knows: whole, without the signs around it, and each part
             // between two signs.
             let sign = |c: char| !is_label_char(c) && !is_dot(c) && c != '%';
