@@ -49,9 +49,8 @@ se retiene hasta revisarla, con el suelo por tipo del §63.3).
 
 **Enmienda 64 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §64 sobre la enmienda c948d3d, el
 dictamen del abogado sobre C0.2 y cuatro órdenes del titular que **sustituyen a la respuesta O1** («Dejarlas fuera de la
-V1»), literales:
-- «Sí, pídeselo al abogado solo para ScamSniffer, para netapi y Adguard, siempre y cuando sean compatibles con Gplv3
-  only y no vayan a demandarme o cosas así»;
+V1»); la primera, resumida; las otras tres, literales:
+- el titular pidió un dictamen sobre tres fuentes (estado: `docs/legal/fuentes-de-datos.md`; cita retirada de aquí el 2026-12-22);
 - «que el director haga un análisis minucioso, para los webs populares y no tan populares pero que sean legítimas se
   queden fuera, solo las scams, ads maliciosas, phishing, etc entren para que EgtKorin lo analice y salte una alarma»;
 - «Vamos a intentar que no haya falso positivo, lo más veraz posible»;
@@ -105,7 +104,7 @@ revisada (FP-2, Tarea 16; revoca la decisión (e)); el merge de `main` se compru
 su `--stat` (Tarea 0c).
 
 **Enmienda 68 (2026-12-20, vinculante):** dictamen del director `decisions-7.md` §73.3 (enmienda 67 aprobada con tres
-correcciones de una línea): la marca cubre la entrada y su línea (FP-2); las seis webs de desinformación de uBlock no
+correcciones de una línea): la marca cubre la entrada y su línea (FP-2); las seis entradas de esa revisión no
 llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo de la revisión una a una no se sube
 (Tarea 16); y una frase en el manual (FP-5d).
 
@@ -244,8 +243,7 @@ línea ordinaria que vuelve a listar una fuente nueva **se quita** salvo que la 
 reclamación formal se queda y va a su estudio con el abogado); el vigilante de FP-5b gana ese caso con un texto fijo;
 el ensayo de admisión de una fuente lista en local los nombres de la regla 7 que volvería a listar; ningún texto
 público promete los 7 días; límite en la lista R; el texto (d) cambia las referencias de FP-1, así que esta enmienda
-se integra **antes de que empiece FP-1**; (4) **§95.5:** nada entra; `et-open-phishing` se mide primero; el carril S
-cuenta en privado las direcciones de los avisos de INCIBE por mes y cuántas siguen vivas a la semana; el titular **ha
+se integra **antes de que empiece FP-1**; (4) **§95.5:** nada entra; `et-open-phishing` se mide primero; el titular **ha
 decidido pedir a INCIBE autorización escrita** (la redacta el abogado, sale del buzón del proyecto; solo vale escrita y
 cubriendo la redistribución en la lista pública firmada y en la app, y la revocación): pendiente, no bloquea nada.
 **Correcciones 2 del director, §96 (73 aprobada; 72, 73 y sus correcciones se integran juntas antes de FP-1):** (1)
@@ -356,16 +354,15 @@ Las Notas al director dicen dónde quedó cada punto.
   `data/sources.json` antes de que la §10 de `fuentes-de-datos.md` (C0.2 literal del dictamen del 2026-12-20) esté en
   el repositorio (Tarea 1; enmienda 69), y
   ninguna fuente nueva de peligro antes del ensayo con datos reales de FP-6. **ScamSniffer** (`scamsniffer-domains`):
-  **fuera de la V1**, también con el control de falsos positivos (35 entradas entre los 100 000 sitios más visitados y
-  423 retiradas de proyectos legítimos pequeños, dictamen §4.1); sin lector `json-array`. **AdGuard (enmienda 70,
+  **fuera de la V1** (ficha `scamsniffer-domains`); sin lector `json-array`. **AdGuard (enmienda 70,
   D2 «Fuera de la V1»; sustituye al §64.3):** **cinco** secciones de servidores (`adguard-base-adservers`,
   `adguard-mobile-adservers`, `adguard-spanish-adservers`, `adguard-tracking-servers`, `adguard-mobile-tracking`)
   entran, **solo** en `ads` y `trackers`, con el §5.3 del dictamen; las tres `adguard-*-firstparty` quedan **fuera de
   la V1** (`OUT_OF_V1_SOURCES`, Tarea 15). **NetAPI** (`netapi-compromised`): **fuera
   definitivamente** (titular, 2026-12-20: «NetAPI fuera definitivamente»): ni fuente, ni lector, ni tipo del
   comprobador, ni su Top 1M como lista de popularidad; O3 ya no se pregunta. **uBlock badware** (`ublock-badware`):
-  **fuera de la V1** (enmienda 70, D1 «Fuera de la V1»; `OUT_OF_V1_SOURCES`, FP-R); volver exigiría una fuente medida
-  para `malware`, un texto del tipo que atribuya la entrada a la lista y un dictamen. La entrada
+  **fuera de la V1** (enmienda 70, D1 «Fuera de la V1»; `OUT_OF_V1_SOURCES`, FP-R); volver exigiría un dictamen. La
+  entrada
   `echap-stalkerware-websites` la añade el Plan (ii), no el 5c (§63.1 nota 1); allí no se activa sin el control o una
   revisión una a una del campo `websites` exacto, y allí se decide «Riesgo» o `malware`.
 - **C0.2.b mecánico (§64.3):** cada fuente de tipo de peligro (`phishing`, `malware`)
@@ -383,7 +380,7 @@ Las Notas al director dicen dónde quedó cada punto.
   sin secciones de solo subdominios (enmienda 70: `subdomains_only` no se construye).
 - **Fuentes de peligro de la V1 (§66.2, enmienda 65):** `cert-polska` (`phishing`, `confirmed`) es la única que se
   queda. **Fuera de la V1:** `shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`,
-  `durablenapkin-scam` y `nocoin` (unos 41 000 nombres; Q2 del titular puede cambiarlo, y entonces vuelve como otra
+  `durablenapkin-scam` y `nocoin` (Q2 del titular puede cambiarlo, y entonces vuelve como otra
   enmienda). `echap-stalkerware-domains` **sale de `malware`** y de toda lista hasta que exista el tipo neutro «App de
   vigilancia del móvil» (Plan (ii), Q3); una fuente de apps de monitorización nunca va a un tipo de peligro (Tarea
   FP-R). `malware` **no tiene ninguna fuente en la V1** (enmienda 70, D1) y **una categoría sin lista nunca se
@@ -518,7 +515,7 @@ Entradas que la spec no nombra y que más morderán a quien use el comprobador; 
    «Precaución» con «en este sitio cualquiera puede publicar páginas», nunca «Sin coincidencias». → Tarea 7,
    `page_on_user_content_host_is_caution_never_no_match`; Tarea 11, `exact_hosting_entry_survives_never_block_parent`.
 7. **Una web legítima, o un subdominio suyo, dentro de una lista de peligro** (`login.empresa-conocida.com` en una
-   lista comunitaria; `www.ayuntamiento.gob.es` hackeado; `sites.google.com`; `Empresa.COM.`; su forma punycode): la
+   lista comunitaria; `www.ayuntamiento.example`, web legítima; `sites.google.com`; `Empresa.COM.`; su forma punycode): la
    compilación la quita y la anota, y nada de lo publicado la nombra (R-132, §64.6). → FP-1,
    `subdomain_of_single_owner_name_is_removed` y `names_compared_normalised`; FP-4,
    `danger_list_with_a_protected_name_fails_the_build`.
@@ -545,9 +542,9 @@ Las diez notas de la tabla del §63.1, con su resolución y dónde está en el p
    el lector `echap-websites` (Tarea 12) y la ficha (Tarea 1). → Tareas 1, 12, 13, 16.
 2. **C0.2** (§63.1 nota 2, R-127): C0 es común a **las trece** fuentes y su premisa («la resta de dominios populares
    que ya aplica el canal») es falsa. La Tarea 1 empieza con la adenda del abogado que vuelve a dictar C0.2 sobre el
-   hecho cierto; **ninguna fuente nueva entra en `data/sources.json` antes**. **O1 ya no rige:** el titular pidió el
-   dictamen («Sí, pídeselo al abogado solo para ScamSniffer, para netapi y Adguard, siempre y cuando sean compatibles
-   con Gplv3 only y no vayan a demandarme o cosas así»). Dictamen recibido (2026-12-20) y aceptado por el director
+   hecho cierto; **ninguna fuente nueva entra en `data/sources.json` antes**. **O1 ya no rige:** el titular pidió un
+   dictamen sobre tres fuentes (estado: `docs/legal/fuentes-de-datos.md`; cita retirada de aquí el 2026-12-22). Dictamen
+   recibido (2026-12-20) y aceptado por el director
    para todas las fuentes (§64.3): ScamSniffer fuera, AdGuard dentro. **Titular (2026-12-20): «NetAPI fuera
    definitivamente»** (también su Top 1M como lista de popularidad; O3 no se pregunta). → Tarea 1 Paso 0 (el dictamen
    sin cambios), Tareas 15–17, FP-1 a FP-6, Restricciones globales.
@@ -663,7 +660,7 @@ antes).
   (`category_without_a_list_is_not_shown_as_protecting`, con lo que hace hoy la app, `fichero:línea`); regla 1b →
   FP-1 (`ip_literal_entry_is_dropped_and_counted`); fichero de multiinquilino solo de compilación → FP-1
   (`tenant_of_listed_platform_is_its_own_registrable`, `tenancy_file_is_never_an_app_asset`); revisión una a una =
-  confirmación y las 6 webs de desinformación de uBlock: **retiradas por la enmienda 70** (D1, uBlock fuera de la V1;
+  confirmación y las seis entradas de esa revisión: **retiradas por la enmienda 70** (D1, uBlock fuera de la V1;
   FP-2 prueba `one_by_one_basis_is_refused`); regla 5 nunca en `ads`/`trackers` → FP-2
   (`popularity_rule_never_applies_to_ads_or_trackers`); FP-0b → el analista, no es tarea; sus cifras van a FP-6.
 - **§66.3** prevención: (1) → FP-6 Paso 5 (puerta de salida); (2) `recovery_publish_still_runs_the_fp_gate` → FP-4;
@@ -720,7 +717,7 @@ marcas, `review_pending` y `over_reviewed_cap` no se construyen). (4) Tarea 0c P
 `MALWARE_WITHDRAWAL_NOTE` → FP-R Paso 3b.
 
 **Dictamen §73.3 (enmienda 68):** **retirado entero por la enmienda 70** (§80.1, D1); quedan sin sitio la marca, las
-seis webs de desinformación, el anexo y la frase de uBlock del manual (FP-5d).
+seis entradas de esa revisión, el anexo y la frase de uBlock del manual (FP-5d).
 
 **Dictámenes §75.3 y §76 (enmienda 69)** y su sitio: los tres dictámenes no publicados, la ronda 3 byte a byte y
 `fuentes-de-datos.md` §10–§12 → Tarea 1 Paso 0 y Ficheros, cabecera (Spec y Correspondencia); citas del «segundo
@@ -1160,10 +1157,9 @@ enmienda 69) y una ficha por id en la §11, con el
 `adguard-mobile-adservers`, `adguard-spanish-adservers`, `adguard-tracking-servers`, `adguard-mobile-tracking`,
 `adguard-base-adservers-firstparty`, `adguard-spanish-adservers-firstparty`, `adguard-tracking-servers-firstparty`,
 `notrack-trackers`, `jcoscia-evasive-ads`, `perflyst-smarttv`; y `unicode-confusables` (excepción nominativa
-Unicode-3.0, solo `confusables.txt`). `scamsniffer-domains` queda registrada como **«fuera de la V1»** con el porqué
-(dictamen §4.1) y lo que la traería de vuelta (§5.4); `netapi-compromised` como **«fuera definitivamente
-(titular, 2026-12-20: «NetAPI fuera definitivamente»), aunque el abogado la admitía con el §5.2»**, y el dictamen anota
-que su Top 1M tampoco se usa como lista de popularidad; ninguna de las dos con URL de descarga activa ni entrada. Cada
+Unicode-3.0, solo `confusables.txt`). `scamsniffer-domains` queda registrada como **«fuera de la V1»** y
+`netapi-compromised` como **«no se usa»**, tampoco como lista de popularidad; ninguna de las dos con URL de descarga
+activa ni entrada. Cada
 ficha da URL de descarga exacta, URL y fecha de la licencia, `kind`, atribución literal para `NOTICE`, frase de
 modificación, regla de retirada, `attribution_url` cuando el host no es GitHub, y el texto neutro del dictamen.
 
@@ -1199,30 +1195,13 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   una a una con fecha y número (la hace la Tarea 16), retenida por encima de 2 000. `echap-stalkerware-websites`: el
   Plan (ii) no la activa sin el control de falsos positivos o una revisión una a una del campo `websites` exacto, y
   allí se decide «Riesgo» o `malware` (§64.3 (a)).
-  **Enmienda 65 (§66.2, §65.1):** las fichas de `shadowwhisperer-malware`, `shadowwhisperer-scam`,
-  `infinitytec-scams`, `durablenapkin-scam` y `nocoin` pasan a **«fuera de la V1»** con el motivo del §66.2 y **solo
-  los totales** de FP-0 (`.superpowers/director/fp0-medicion.md` §2.2 y §4: coincidencias entre los 100 000 primeros,
-  legítimas, dudosas, corroboración, edad; **la enmienda 66 lo sustituye abajo**: sin «dudosas» y sin cifras en las
-  cuatro que nunca se publicaron); **nunca** su apéndice A ni ningún nombre de él calificado de malicioso
-  (es una estimación). `echap-stalkerware-domains`: «fuera de toda lista hasta el tipo neutro del Plan (ii)», con el
-  regla de las apps de monitorización de la §10 de `fuentes-de-datos.md` (segundo dictamen §5, privado).
-  `echap-stalkerware-hashes`: la regla de *watchware*, Traccar y Bark (FP-3). `cert-polska`:
-  `confirmed`, con los totales de FP-0 (503 coincidencias, 0 legítimas). La ficha de CrUX la escribe FP-2 Paso 6.
-  **Enmienda 66 (§69.3, ronda 3 §6.2):** el veredicto de la ficha `shadowwhisperer-malware` (§3) es, literal (los
-  totales comprobados contra `fp0-medicion.md`: 372, 37 y 99,7 %; si la Tarea 0c ya trajo este texto de `main`, se
-  conserva):
-
-  > - **Veredicto (2026-12-20): retirada.** El 2026-12-20 una medición propia del proyecto (FP-0) comparó los
-  >   dominios de esta lista con listas públicas de las webs más visitadas. De los 372 que aparecían entre las 100 000
-  >   primeras, el proyecto consideró 37 webs conocidas y legítimas; casi todas sus entradas (99,7 %) no las confirma
-  >   ninguna otra fuente, y la lista no fecha sus entradas. Con el criterio del proyecto de evitar falsos positivos,
-  >   la fuente sale de `data/sources.json` y de la V1, y la lista publicada se retiró ese día. La medición no valora
-  >   la lista para otros usos ni ningún dominio concreto.
-
-  Fila de la tabla del §2: veredicto «**retirada** (2026-12-20)». Las fichas de `shadowwhisperer-scam`,
-  `infinitytec-scams`, `durablenapkin-scam` y `nocoin` llevan la línea «fuera de la V1 (2026-12-20) por el criterio
-  de evitar falsos positivos; medición FP-0», **sin cifras por dominio** y sin hablar de «retirada» (nunca se
-  publicaron). Ninguna ficha dice «dudosos» ni nombra un dominio de la medición (§6.1 del abogado).
+  **Enmienda 65 (§66.2, §65.1):** las fichas de `shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`,
+  `durablenapkin-scam` y `nocoin` pasan a «fuera de la V1» con la redacción de `docs/legal/fuentes-de-datos.md` (§3 y
+  §7), sin nombrar ningún dominio. `echap-stalkerware-domains`: «fuera de toda lista», con la regla de las apps de
+  monitorización de la §10 de ese documento. `echap-stalkerware-hashes`: la regla de *watchware*, Traccar y Bark (FP-3).
+  `cert-polska`: `confirmed`, con los totales de FP-0 (503 coincidencias, 0 legítimas). La ficha de CrUX la escribe FP-2
+  Paso 6. **Enmienda 66 (§69.3):** fila de `shadowwhisperer-malware` en la tabla del §2: veredicto «**retirada**
+  (2026-12-20)».
 - [ ] **Paso 2: Excepción de confusables.** Ficha `unicode-confusables`: decisión del usuario del 2026-12-09, solo la
   tabla oficial, versión fijada (la de la Tarea 4), aviso de licencia copiado a `NOTICE` y `LICENSES/Unicode-3.0.txt`.
 - [ ] **Paso 3: Datos propios del 5c.** Una sección con el método de `data/marcas.json`, `data/acortadores.txt`,
@@ -1230,8 +1209,8 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   web del propio titular o fabricante (URL y fecha); Wikidata P856 solo como pista (condiciones (a)–(e)); nada se copia
   de ClearURLs, AdGuard URL Tracking ni otra lista ajena.
 - [ ] **Paso 4: Enmiendas.** §1.1 de `fuentes-de-datos.md` (EasyList levantada el 2026-12-11; AdGuard con la salvedad
-  literal) y los cuatro cambios literales del diseño v1 del dictamen §3.20, con fecha. Ficha de Unit 42: el motivo
-  vigente es el del dictamen §3.10 (calidad, binarios legítimos, posibles datos personales), no «GPL» (spec §13.3).
+  literal) y los cuatro cambios literales del diseño v1 del dictamen §3.20, con fecha. Ficha de Unit 42: se actualiza
+  (texto vigente: su ficha; spec §13.3).
   **§4.4 del segundo dictamen (privado; lo público es este §4.2):** el §4.2 de `fuentes-de-datos.md` deja de mandar una retirada a `data/never-block.txt`;
   la herramienta propia es `data/falsos-positivos.txt` (regla 7, FP-5c), que **no** responde a avisos (§65.3.5), y
   `never-block.txt` queda para hosts del sistema, de la app y de marcas; la plantilla P6-02 y el registro los escribe
@@ -1308,34 +1287,21 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
     gana ese SHA-256 y su título (rojo antes de añadirlo), para que no vuelva. Las menciones en los dos documentos
     viejos de plan y relevo y en el dictamen del 2026-12-10 se quedan como historia, salvo que una prueba pida otra
     cosa. `main` lo recibe con el PR de la V1.
-  - Ficha `phishing-database` (I-5): el punto «Indicio indirecto…» y la frase «el solape sugiere fuentes con
-    condiciones restrictivas y» se sustituyen por:
-    > **Análisis:** el §8.4 condiciona esta fuente a que se confirme que sus orígenes no imponen condiciones
-    > restrictivas. No se puede confirmar, porque los orígenes no se declaran, y una recopilación solo puede licenciar
-    > lo que es suyo (*nemo dat*). [El análisis anterior, que citaba un estudio de terceros, se retira el 2026-12-20:
-    > no era necesario para el veredicto.]
-
-    y en su «Re-verificación (2026-12-06)» se quita «PhishStats (cl. 5) y OpenPhish prohíben redistribuir;».
+  - Ficha `phishing-database` (I-5): se sustituye el análisis por el texto vigente de la ficha.
   - Ficha `adguard-filters`, «Procedencia» (I-5): la frase del riesgo residual pasa a ser «Riesgo residual, común a
     toda lista comunitaria: que una entrada concreta proceda de otra lista sin declararlo; se acepta con retirada
     inmediata ante cualquier reclamación.»
-  - `scamsniffer-domains`, fila del §10.5 y ficha (M-15, D3): se quedan los totales y la última frase pasa a ser «Con
-    el criterio del §1.5 (precisión antes que cobertura), no se admite en la V1.»
-  - Ficha `blocklistproject` (M-15): «**Análisis:** su README declara que sincroniza listas de terceros, entre ellas
-    una excluida por el §8.4; con el criterio del §1.1 (*nemo dat*), no se admite.»
+  - `scamsniffer-domains`, fila del §10.5 y ficha (M-15, D3): texto vigente en la ficha.
+  - Ficha `blocklistproject` (M-15): texto vigente en la ficha.
   - Commit `docs(legal): neutral wording on third-party sources and the 2026-12-06 opinion out of the tree (counsel's
     re-review I-5, M-15; director §81.4)`.
 - [ ] **Paso 2: Commit 2.** Cada punto con el texto de la revisión, literal:
-  - **I-1 (D1):** fila del §2 de `ublock-badware`: veredicto «**fuera de la V1** (2026-12-20)»; al final de su ficha:
-    «**Veredicto (2026-12-20): fuera de la V1.** Por prudencia: su admisión dependía de una revisión propia del
-    proyecto, entrada por entrada, y la categoría `malware` quedó retirada el 2026-12-20. Volver exigiría una fuente
-    medida para esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen.»; fila del §10.5:
-    «`ublock-badware` | **fuera de la V1** | Admisión por revisión propia; categoría retirada.»; se quita del §10.8
-    el texto «Malware (`malware`)». (La línea de uBlock de `NOTICE`: FP-R.)
+  - **I-1 (D1):** fila del §2 de `ublock-badware`: veredicto «**fuera de la V1** (2026-12-20)»; su ficha y su fila del
+    §10.5: texto vigente en la ficha; se quita del §10.8 el texto «Malware (`malware`)». (La línea de uBlock de
+    `NOTICE`: FP-R.)
   - **I-2 (D2):** las tres filas del §2 de las `adguard-*-firstparty` con veredicto «**fuera de la V1** (2026-12-20,
-    decisión del titular)»; al final de cada una de sus tres fichas: «**Veredicto (2026-12-20): fuera de la V1**
-    (decisión del titular). Sus entradas son subdominios de webs de empresas legítimas, y la V1 prioriza no bloquear
-    webs legítimas. Volver exigiría una decisión del titular y un dictamen.»; en la ficha común `adguard-filters`,
+    decisión del titular)»; al final de cada una de sus tres fichas, el veredicto vigente en cada ficha; en la ficha
+    común `adguard-filters`,
     «ocho» → «cinco» (`adguard-base-adservers`, `adguard-mobile-adservers`, `adguard-spanish-adservers`,
     `adguard-tracking-servers`, `adguard-mobile-tracking`), fuera los recuentos de las tres y la condición 2 del
     2026-12-20, y el tope de grupo a la escala de las cinco (unas 4 240 reglas puras el 2026-12-11); en el §10.5:
@@ -1410,8 +1376,7 @@ Implementa el abogado (opus, medium). Skills: `abogado-digital:despacho-digital`
   el §70.1 no los retiene; la Tarea 19 los relee en contexto.
 
 **No es de la Tarea 1b** (el texto que describe código cambia con su código): I-3 y M-6 (FP-R), I-4 y M-9b (Tarea 13),
-M-11 (FP-1), el párrafo del canal de M-13 y el manual de D5 (FP-5d), M-14 (Tarea 19), M-18 (Tarea 23b). **`main`
-conserva las frases viejas de I-5 y M-15 hasta el PR de la V1** (decisión del director pendiente, Notas §80.3).
+M-11 (FP-1), el párrafo del canal de M-13 y el manual de D5 (FP-5d), M-14 (Tarea 19), M-18 (Tarea 23b).
 
 ---
 
@@ -2506,7 +2471,7 @@ pub fn group_c_rule(ctx: &FpContext, src: &SourceSpec, entry: &Entry) -> Option<
 Reglas de peligro: (1) `E` es un sufijo público o el apex de una plataforma de `hosting` o del fichero de
 multiinquilino (`pages.dev`, `web.app`); **(1b) `E` es una dirección IP literal** (IPv4 con puntos, cualquier forma
 que `normalize` acepte con todas las etiquetas numéricas, o IPv6): fuera y contada (las direcciones se reasignan;
-§66.2; uBlock trae `23.109.87.170`); (2) `E` está en `data/alojamientos-exactos.txt` (el comprobador conserva su propia
+§66.2); (2) `E` está en `data/alojamientos-exactos.txt` (el comprobador conserva su propia
 «Precaución» para esos hosts,
 §63.5.1); (3) un nombre de la cadena está en nunca bloquear o es un dominio oficial de `marcas.json` (da a los nombres
 protegidos la cobertura de subdominios que `build.rs:999` no da); una entrada de sufijo padre de un nombre protegido
@@ -2753,8 +2718,8 @@ varias fuentes: las **cinco** de AdGuard (enmienda 70) con el `max_entries` que 
 cinco; unas 4 240 reglas puras el 2026-12-11) y `max_growth` 0,5, dictamen §5.3.5; el resto,
 `max_growth` 0,5 y `max_entries` = 2 × las entradas medidas el día del commit; valores de peligro en FP-6).
 **Reglas de sufijo (§66.3.5):** más de 3 reglas de sufijo de una fuente en una compilación quitadas por la regla 1 o
-la 5 (sufijo público, plataforma o nombre popular) ⇒ alarma de la fuente (retenida, motivo `suffix_rules`): es la
-marca de una lista descuidada. **Hashes de Echap (§65.1 punto 2, hasta que el abogado dictamine su texto):**
+la 5 (sufijo público, plataforma o nombre popular) ⇒ alarma de la fuente (retenida, motivo `suffix_rules`). **Hashes de
+Echap (§65.1 punto 2, hasta que el abogado dictamine su texto):**
 `echap-stalkerware-hashes` gana `"exclude_apps": {"column": "<columna del nombre de la app en samples.csv>",
 "names_from": "<URL de watchware.yaml de Echap>", "names_also": ["Traccar", "Bark"]}`; `fetch_sources.py` baja
 `watchware.yaml` y saca los nombres con un lector de líneas fijo (sin crate ni módulo YAML; el formato se comprueba
@@ -3149,11 +3114,11 @@ hecho. Skills: `abogado-digital:despacho-digital`,
 **Ficheros:** `data/sources.json` (valores del director en las fuentes de peligro que quedan tras FP-R, hoy
 `cert-polska` `confirmed`: `fp_alarm`, `growth_alarm`, `c02b_basis` completo), `docs/legal/fuentes-de-datos.md`
 (sección «Control de falsos positivos»: método, reglas 1, 1b, 2–7 con lo que cuesta cada una en cobertura según FP-0
-**en totales** (nunca su apéndice), las cinco fuentes fuera de la V1 y lo que cuesta (unos 41 000 nombres; `malware`
+**en totales** (nunca su apéndice), las cinco fuentes fuera de la V1 (`malware`
 **sin ninguna fuente** en la V1, R-137, dicho tal cual; enmienda 70), el residuo de R-133 dicho tal cual, la base de C0.2.b de cada fuente de
-peligro; **enmienda 66 (§69.2):** que CrUX no ve 46 de los 90 nombres legítimos de FP-0 y 39 no los quita ninguna
-regla, que **lo que impide que se repita lo del 2026-12-20 es que las fuentes de voluntarios están fuera, la regla 6
-y la medición antes de admitir, no la regla 5** (ningún documento puede decir otra cosa), y el coste aceptado de la
+peligro; **enmienda 66 (§69.2):** que CrUX no ve 46 de los 90 nombres legítimos de FP-0 y 39 no los quita ninguna regla,
+que **la protección principal es medir cada fuente antes de admitirla y la regla 6, no la regla 5** (ningún documento
+puede decir otra cosa), y el coste aceptado de la
 regla 5 en `cert-polska`: unas 60 a 100 entradas de 131 162),
 `README.md` (y el texto de la tienda, Plan 6): la V1 **no tiene lista de dominios de malware**; el análisis de
 archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malware-domain list», no «mínima»),
@@ -3316,15 +3281,12 @@ carriles S y L empiezan ya un **estudio que no bloquea nada** de fuentes de phis
 fichas que ya tiene `fuentes-de-datos.md` y cualquier otra con licencia que permita redistribuir: licencia,
 condiciones, pruebas de falsos positivos por el método de FP-0 y cobertura medida **en privado** contra las direcciones
 de avisos públicos (nunca en el repositorio, R-143). La tabla va al director, que decide en FP-6 (R-154).
-**§95.5 (primera pasada aceptada; nada entra):** hoy ninguna fuente libre con cobertura española probada puede
-redistribuirse; `et-open-phishing` se mide primero y el §64.6 sigue. **INCIBE:** el carril S cuenta **en privado**
-cuántas direcciones traen sus avisos por mes y cuántas siguen vivas una semana después (solo totales, fuera del
-repositorio). El titular **ha decidido pedir a INCIBE autorización escrita**: la petición la redacta el abogado, sale
-del buzón del proyecto y no nombra a ninguna persona salvo que INCIBE lo exija (entonces vuelve al titular); una
-autorización **solo cuenta si es escrita y cubre la redistribución en la lista pública firmada y en la app, y qué
-pasa si se revoca**; con el silencio no entra nada. Pendiente; no bloquea nada. **§96.3: ninguna consulta más
-ahora** (el centro vasco no publica indicadores y CIRCL no se centra en España); se vuelve a mirar solo si INCIBE la
-niega o no contesta en 30 días. La capa española de la V1 son las señales del §93 y `lists_phishing_scope` dice el resto.
+**§95.5 (primera pasada aceptada; nada entra):** `et-open-phishing` se mide primero y el §64.6 sigue. El titular **ha
+decidido pedir a INCIBE autorización escrita**: la petición la redacta el abogado, sale del buzón del proyecto y no
+nombra a ninguna persona salvo que INCIBE lo exija (entonces vuelve al titular); una autorización **solo cuenta si es
+escrita y cubre la redistribución en la lista pública firmada y en la app, y qué pasa si se revoca**; con el silencio no
+entra nada. Pendiente; no bloquea nada. **§96.3: ninguna consulta más ahora**; se vuelve a mirar solo si INCIBE la niega
+o no contesta en 30 días. La capa española de la V1 son las señales del §93 y `lists_phishing_scope` dice el resto.
 **Ensayo de admisión (§95.4):** al admitir una fuente (esta tarea y cualquier otra después), su informe de ensayo
 lista **en local** los nombres de la regla 7 que volvería a listar (`measure`, FP-4), y se miran antes de activarla.
 - [ ] **Paso 2: Ejecutar `korin build` en local** sobre las descargas reales (scratchpad) y anotar `entries`/`skipped`

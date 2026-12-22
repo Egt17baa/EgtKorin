@@ -413,14 +413,9 @@ sus condiciones.
 
 ### 13.3 Unit 42 (2026-12-17)
 
-- La ficha de `unit42-timely-threat-intel` en `docs/legal/fuentes-de-datos.md` dice «rechazada (GPL)». Ese motivo
-  ya no vale tras el paso a GPL-3.0-only; se corrige para dar el motivo vigente del dictamen de ampliación
-  (§3.10): calidad, binarios legítimos y posibles datos personales.
-- Toda fuente GPL-3.0 es admisible por licencia, pero entra solo fuente por fuente, con el visto bueno del
-  abogado y del usuario, mirando además la procedencia, los falsos positivos contra programas legítimos y los
-  datos personales.
-- Opcional en este plan: un nuevo dictamen sobre Unit 42 limitado a los indicadores marcados claramente como
-  maliciosos, con revisión a mano y sin programas legítimos. Solo entra con la aprobación del usuario.
+La ficha de `unit42-timely-threat-intel` se actualiza tras el paso a GPL-3.0-only (texto vigente:
+`docs/legal/fuentes-de-datos.md`, su ficha; motivos retirados de aquí el 2026-12-22). Una fuente GPL-3.0 entra
+solo una a una, con el visto bueno del abogado y del titular.
 
 ### 13.4 Limpieza del enlace antes de abrirlo (decisión del usuario del 2026-12-18)
 
