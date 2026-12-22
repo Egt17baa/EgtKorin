@@ -585,7 +585,12 @@ class ReleaseGateV1(unittest.TestCase):
 
     def test_release_gate_has_lists_never_block_item(self):
         self.item("FP6-LISTS-NEVER-BLOCK", "lists.yml se activa solo sobre una cabeza de main",
-                  "data/never-block.txt", "servicio de contraseñas filtradas (api.pwnedpasswords.com)", "commit 41b069e8")
+                  "data/never-block.txt", "servicio de contraseñas filtradas (api.pwnedpasswords.com)",
+                  "ese cambio llega primero a main")
+
+    def test_release_gate_has_privacy_checker_item(self):
+        self.item("P6-PRIVACY-CHECKER", "docs/legal/privacidad.md", "en español y en inglés",
+                  "la fila del permiso de cámara", "el párrafo del comprobador")
 
     def test_release_gate_has_fork_workflow_approval_item(self):
         it = self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks",

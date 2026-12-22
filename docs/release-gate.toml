@@ -134,7 +134,7 @@ evidence = ""
 
 [[item]]
 id = "FP6-LISTS-NEVER-BLOCK"
-what = "lists.yml se activa solo sobre una cabeza de main cuyo data/never-block.txt lleva la excepción del servicio de contraseñas filtradas (api.pwnedpasswords.com), del commit 41b069e8. Si hay que activarlo antes, ese cambio llega primero a main"
+what = "lists.yml se activa solo sobre una cabeza de main cuyo data/never-block.txt lleva la excepción del servicio de contraseñas filtradas (api.pwnedpasswords.com). Si hay que activarlo antes, ese cambio llega primero a main"
 source = "decisiones 7 §140.7"
 closed = false
 evidence = ""
