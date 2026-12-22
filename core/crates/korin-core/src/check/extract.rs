@@ -89,12 +89,15 @@
 //!   if it reads as a name with a known suffix; and also if nobody can read it but it may be a name
 //!   (`exa%20mple.example`; a code point UTS-46 maps to a text with a dot, `phish\u{2024}example`): that
 //!   item counts as unreadable. No item is a piece of it. When its escapes make it no host for the
-//!   URL Standard (a space, a `/`, a byte that is no UTF-8) and hide no part of a name, nobody opens
-//!   it whole, and its pieces are ordinary names: `50%descuento.example` gives `descuento.example`,
-//!   but `%70hish.example%20hoy` is unreadable. `%` without two hexadecimal digits ends a name, as
-//!   any other character does (`50%off.example` gives `off.example`), and a run with no dot
-//!   (`50%de`) is no name. After the first `/`, `?` or `#` of an address without a scheme an escape
-//!   says nothing about its host, and ends a name. Without a PSL a bare name is not searched.
+//!   URL Standard (a space, a `/`) and hide no part of a name, nobody opens it whole, and it is read
+//!   as the text they say, where a space or a `/` is a boundary like a written one:
+//!   `invoice%202026.example` gives `2026.example`, never a raw cut such as `202026.example`; but
+//!   `%70hish.example%20hoy` is unreadable. A `%` that is no escape, or whose bytes are no UTF-8,
+//!   with more of the name after it: after a letter nobody can read the name (`ph%zish.example`);
+//!   after digits only, or nothing, it is a percent sign and the name starts after it
+//!   (`50%off.example` gives `off.example`). A run with no dot (`50%de`) is no name. After the first
+//!   `/`, `?` or `#` of an address without a scheme an escape says nothing about its host: what is
+//!   there is read decoded too. Without a PSL a bare name is not searched.
 //! - **A symbol that a name can hold** (an emoji, a dash, a quote such as `«`) or Chinese and Japanese
 //!   punctuation still ends a name or a link, since people write it beside one; but not the few signs
 //!   of it that UTS-46 maps to something a name can hold (`－＿`), which are part of the name.
@@ -103,7 +106,8 @@
 //!   not in [`Extracted`]: the check asks the danger lists about them (`Scan::asked`,
 //!   `check::readings`).
 //! - **A tab or a line break** ends a name here, though a browser removes it from an address. The
-//!   check reads the text again without them where it is one address (`Scan::join_breaks`).
+//!   check reads the text again without them (`Scan::join_breaks`): for the danger lists
+//!   everywhere, and where the text is one address, also so that no cut name is clean.
 //! - The full stops `。．｡` count as `.`; in a domain or e-mail item they are written as `.`. A
 //!   link is kept as written: [`crate::check::parse_url`] maps them.
 //! - Two equal items count once. The first [`CheckLimits::items`] distinct items are kept in text
@@ -122,7 +126,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
-use crate::check::readings::{Budget, Found, RunKind, holds_a_name, kind_of_run, readings};
+use crate::check::readings::{
+    Budget, Found, Piece, RunKind, hidden_dot_name, holds_a_name, kind_of_run, pieces, readings,
+};
 use crate::check::url::{
     HostKind, RejectedHost, UrlError, decoded_host, escape_len, is_full_stop, parse_host,
     rejected_host,
@@ -248,6 +254,8 @@ pub(crate) struct Asked {
     pub(crate) host: String,
     /// It is a whole stretch, as a browser would read it, and not a piece.
     pub(crate) whole: bool,
+    /// It goes across the lines of an ordinary message: unless a list names it, it says nothing.
+    pub(crate) across_lines: bool,
     /// The number of its stretch.
     pub(crate) stretch: usize,
 }
@@ -321,9 +329,9 @@ impl Joined {
 
     /// The breaks strictly inside `range`.
     fn inside(&self, range: &Range<usize>) -> impl Iterator<Item = &(usize, usize, bool)> {
-        self.breaks
-            .iter()
-            .filter(|(at, ..)| range.start < *at && *at < range.end)
+        let from = self.breaks.partition_point(|b| b.0 <= range.start);
+        let to = self.breaks.partition_point(|b| b.0 < range.end);
+        self.breaks.get(from..to).unwrap_or_default().iter()
     }
 
     /// Where `text[at..]` was in the text as written; `at` is not after a break, unless `end`.
@@ -337,18 +345,20 @@ impl Joined {
             .map_or(0, |b| b.1)
     }
 
-    /// Asks about the names of `host_part` that go across a break, and returns the ones that are cut
-    /// there, one for each stretch, with where they are written.
+    /// Asks about the names of `part` that go across a break. When `part` is what a browser reads as
+    /// a host, `host` has what to write before a name of it, and the names that are cut there are
+    /// returned, one for each stretch, with where they are written.
     fn cut_names(
         &self,
-        host_part: Range<usize>,
-        link: Option<&str>,
+        part: Range<usize>,
+        host: Option<Option<&str>>,
         psl: &PublicSuffixes,
         out: &mut Collector,
     ) -> Vec<(Range<usize>, RawItem)> {
+        let link = host.flatten();
         let mut cut = Vec::new();
-        let mut at = host_part.start;
-        while let Some(rest) = self.text.get(at..host_part.end) {
+        let mut at = part.start;
+        while let Some(rest) = self.text.get(at..part.end) {
             let Some(c) = rest.chars().next() else { break };
             let stretch = rest.get(..wide_len(rest)).unwrap_or_default();
             if stretch.is_empty() {
@@ -370,7 +380,7 @@ impl Joined {
                 let name = found
                     .iter()
                     .find(|found| self.inside(&placed(found)).any(|&(.., link)| !link));
-                if let Some(name) = name {
+                if let (Some(name), true) = (name, host.is_some()) {
                     let written = stretch.get(name.range.clone()).unwrap_or_default();
                     let range = placed(name);
                     cut.push((
@@ -381,6 +391,7 @@ impl Joined {
                 for found in &mut found {
                     found.whole = false;
                 }
+                out.across_lines = host.is_none();
                 out.add_readings(stretch, found, link, ItemSource::Domain);
             }
             at = range.end;
@@ -440,13 +451,12 @@ impl Joined {
 }
 
 impl Scan {
-    /// Adds the names a browser reads across the tabs and line breaks of `text`, which it removes:
-    /// in each part of `text` between two spaces, after a scheme or `www.`; and with `one_address`
-    /// (the text of a message or a plain QR code), in the whole text when there is no space in it.
-    /// The lines of any other text are never joined. Each such name is looked up in the lists
-    /// ([`Scan::asked`]); one with a known suffix is also an item that nobody can read, of the same
-    /// stretch as its pieces, so none of them is a clean card. But a line that
-    /// starts a link of its own does not go on with the name before it.
+    /// Adds the names across the tabs and line breaks of `text`, which a browser removes from an
+    /// address. All of them are looked up in the danger lists ([`Scan::asked`]). One in a host, after
+    /// a scheme or `www.`, is also an item that nobody can read, of the same stretch as its pieces,
+    /// so none of them is a clean card. And so is one at the start of the whole text when there is
+    /// no space in it, with `one_address` (the text of a message or a plain QR code). But a line
+    /// that starts a link of its own does not go on with the name before it.
     pub(crate) fn join_breaks(
         &mut self,
         text: &str,
@@ -463,12 +473,17 @@ impl Scan {
         for part in text.split_inclusive(space) {
             if part.trim().contains(is_break) {
                 let joined = Joined::new(part.trim_end_matches(space));
+                let mut from = 0usize;
                 for (host_part, link) in joined.host_parts(one) {
-                    for (range, item) in joined.cut_names(host_part, link, psl, &mut out) {
+                    let before = from..host_part.start;
+                    from = host_part.end;
+                    joined.cut_names(before, None, psl, &mut out);
+                    for (range, item) in joined.cut_names(host_part, Some(link), psl, &mut out) {
                         let range = start + range.start..start + range.end;
                         self.push_cut_name(range, item, limits);
                     }
                 }
+                joined.cut_names(from..joined.text.len(), None, psl, &mut out);
             }
             start += part.len();
         }
@@ -531,10 +546,10 @@ fn scan(
     let mut i = 0usize;
     let mut prev: Option<char> = None;
     let mut joined_until = 0usize;
-    // The path of an address says nothing about its host: there, and in the pieces of a run that
-    // nobody opens whole (up to `pieces_until`), a name ends at any escape or sign.
+    // The path of an address says nothing about its host: there a name ends at any sign.
     let mut token = Token::default();
-    let mut pieces_until = 0usize;
+    // Up to here no run has an escape.
+    let mut plain_until = 0usize;
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         let pushes = out.pushes;
@@ -562,41 +577,47 @@ fn scan(
         if !is_dot(c) && wide_unit(rest, c).is_some() {
             out.ask(text, i, None, ItemSource::Domain, psl);
         }
-        let mut cut = Cut::of(token.path || i < pieces_until);
-        if name_unit(rest, c, cut).is_some() {
+        let cut = Cut::of(token.path);
+        // In a path an escape is read as the text it says, with a PSL.
+        let escaped = psl.is_some() && c == '%' && name_unit(rest, c, Cut::Marks).is_some();
+        if escaped || name_unit(rest, c, cut).is_some() {
             token.named = true;
-            let mut end = i + run_len(rest, false, cut);
             // A run before an e-mail's `@` is a local part, never a domain.
             let is_local = |end: usize| text.get(end..).is_some_and(starts_email_domain);
+            // In a path the end of the long run is found once, however many names are cut inside.
+            let known = cut == Cut::Anywhere && i < plain_until;
+            let long = if known { cut } else { Cut::Marks };
+            let mut end = i + run_len(rest, false, long);
             let run = text.get(i..end).unwrap_or_default();
-            if let (Some(psl), Cut::Marks) = (psl, cut) {
-                match kind_of_run(run, psl) {
-                    RunKind::Whole => {}
-                    RunKind::Unread if is_local(end) => {}
-                    RunKind::Unread => {
-                        out.push_unread(
-                            normalize_dots(run.trim_matches(is_dot)),
-                            ItemSource::Domain,
-                        );
-                        if let Some(spans) = spans.as_deref_mut() {
-                            push_span(spans, i..end, &mut out);
-                        }
-                        prev = run.chars().next_back();
-                        i = end;
-                        continue;
-                    }
-                    RunKind::Pieces => {
-                        pieces_until = end;
-                        cut = Cut::Anywhere;
-                        if name_unit(rest, c, cut).is_none() {
-                            prev = Some(c);
-                            i += c.len_utf8();
-                            continue;
-                        }
-                        end = i + run_len(rest, false, cut);
-                    }
-                }
+            if !known && !run.contains('%') {
+                plain_until = end;
             }
+            let whole = match kind_in(run, cut, psl) {
+                RunKind::Whole => true,
+                RunKind::Unread if is_local(end) => true,
+                RunKind::Unread => {
+                    let written = normalize_dots(run.trim_matches(is_dot));
+                    out.push_unread(written, ItemSource::Domain);
+                    false
+                }
+                RunKind::Pieces(pieces) => {
+                    if let Some(psl) = psl {
+                        push_pieces(&pieces, false, is_local(end), cut, psl, &mut out);
+                    }
+                    false
+                }
+            };
+            if !whole {
+                if let Some(spans) = spans.as_deref_mut()
+                    && out.pushes > pushes
+                {
+                    push_span(spans, i..end, &mut out);
+                }
+                prev = run.chars().next_back();
+                i = end;
+                continue;
+            }
+            end = i + run_len(rest, false, cut);
             if i >= joined_until {
                 // `中国evil.example`: a name split where a script written without spaces touches
                 // another one is also looked at joined, once per joined run (so the work stays
@@ -634,23 +655,28 @@ fn scan(
                 let len = text.get(start..).map_or(0, |r| run_len(r, false, cut));
                 text.get(start..start + len).unwrap_or_default()
             };
-            let mut cut = Cut::of(token.path || i < pieces_until);
-            let mut run = domain(cut);
-            let kind = match (psl, cut) {
-                (Some(psl), Cut::Marks) => kind_of_run(run, psl),
-                _ => RunKind::Whole,
-            };
-            if kind == RunKind::Pieces {
-                pieces_until = start + run.len();
-                cut = Cut::Anywhere;
-                run = domain(cut);
+            let cut = Cut::of(token.path);
+            let known = cut == Cut::Anywhere && start < plain_until;
+            let mut run = domain(if known { cut } else { Cut::Marks });
+            if !known && !run.contains('%') {
+                plain_until = start + run.len();
+            }
+            match kind_in(run, cut, psl) {
+                RunKind::Whole => {
+                    run = domain(cut);
+                    push_email_domain(run, cut, psl, &mut out);
+                }
+                RunKind::Unread => {
+                    let written = normalize_dots(run.trim_matches(is_dot));
+                    out.push_unread(written, ItemSource::Email);
+                }
+                RunKind::Pieces(pieces) => {
+                    if let Some(psl) = psl {
+                        push_pieces(&pieces, true, false, cut, psl, &mut out);
+                    }
+                }
             }
             let end = start + run.len();
-            if kind == RunKind::Unread {
-                out.push_unread(normalize_dots(run.trim_matches(is_dot)), ItemSource::Email);
-            } else {
-                push_email_domain(run, cut, psl, &mut out);
-            }
             if let Some(spans) = spans.as_deref_mut()
                 && out.pushes > pushes
             {
@@ -688,6 +714,51 @@ fn scan(
         in_path: out.in_path,
         asked: out.asked,
         asked_more: out.asked_more || out.budget.over,
+    }
+}
+
+/// The [`RunKind`] of `run`, as long as a browser would read it. In a path (`cut` is
+/// [`Cut::Anywhere`]) nothing is hidden: with an escape, it is read as the text it says.
+fn kind_in(run: &str, cut: Cut, psl: Option<&PublicSuffixes>) -> RunKind {
+    match (psl, cut) {
+        (Some(psl), Cut::Marks) => kind_of_run(run, psl),
+        (Some(_), Cut::Anywhere) if run.contains('%') => RunKind::Pieces(pieces(run)),
+        _ => RunKind::Whole,
+    }
+}
+
+/// Pushes the names of `pieces`, the text that the escapes of a run say. With `email` an `@` comes
+/// before them, and with `local` after them.
+fn push_pieces(
+    pieces: &[Piece],
+    email: bool,
+    local: bool,
+    cut: Cut,
+    psl: &PublicSuffixes,
+    out: &mut Collector,
+) {
+    for (n, piece) in pieces.iter().enumerate() {
+        let mut email = piece.after_at || (email && n == 0);
+        let local = piece.before_at || (local && n + 1 == pieces.len());
+        if !piece.shown {
+            continue;
+        }
+        let mut at = 0usize;
+        while let Some(rest) = piece.text.get(at..) {
+            let Some(c) = rest.chars().next() else { break };
+            if name_unit(rest, c, cut).is_none() {
+                at += c.len_utf8();
+            } else {
+                let run = rest.get(..run_len(rest, false, cut)).unwrap_or(rest);
+                at += run.len();
+                if email {
+                    push_email_domain(run, cut, Some(psl), out);
+                } else {
+                    push_bare_domains(run, local && at == piece.text.len(), cut, psl, out);
+                }
+            }
+            email = false;
+        }
     }
 }
 
@@ -754,6 +825,8 @@ struct Collector {
     unread: HashSet<usize>,
     asked: Vec<Asked>,
     asked_more: bool,
+    /// See [`Asked::across_lines`], for the next readings.
+    across_lines: bool,
     /// The end of the last stretch whose readings are in `asked`, and how many there were.
     asked_until: usize,
     stretches: usize,
@@ -798,6 +871,7 @@ impl Collector {
             unread: HashSet::new(),
             asked: Vec::new(),
             asked_more: false,
+            across_lines: false,
             asked_until: 0,
             stretches: 0,
             budget: Budget::default(),
@@ -831,6 +905,14 @@ impl Collector {
         let local = rest.get(stretch.len()..).is_some_and(starts_email_domain);
         let found = readings(stretch, &[], local, psl, &mut self.budget);
         self.add_readings(stretch, found, link, source);
+        // Across a symbol or a change of script too: the runs of the scan end there.
+        if let Some(name) = hidden_dot_name(stretch, psl, &mut self.budget)
+            && !local
+            && run_len(name, false, Cut::Marks) < name.len()
+        {
+            let item = reading_item(name, link, source);
+            self.push_unread(Cow::Owned(item.text), item.source);
+        }
     }
 
     fn add_readings(
@@ -846,11 +928,16 @@ impl Collector {
                 self.asked_more = true;
                 return;
             }
-            let name = stretch.get(found.range).unwrap_or_default();
+            let mut name = Cow::Borrowed(stretch.get(found.range).unwrap_or_default());
+            if !found.whole {
+                // A piece is shown as what it says.
+                name = Cow::Owned(decoded_host(&name));
+            }
             self.asked.push(Asked {
-                raw: reading_item(name, link, source),
+                raw: reading_item(&name, link, source),
                 host: found.host,
                 whole: found.whole,
+                across_lines: self.across_lines,
                 stretch: self.stretches,
             });
         }
@@ -1657,7 +1744,12 @@ fn wide_len(rest: &str) -> usize {
 /// the last two, unless `ends` says so.
 fn name_unit(rest: &str, c: char, ends: Cut) -> Option<usize> {
     let in_name = match ends {
-        Cut::Marks if c == '%' => return escape_len(rest),
+        Cut::Marks if c == '%' => {
+            // One that is no escape is part of the run when a name goes on after it.
+            let after = rest.get(1..)?.trim_start_matches(is_dot);
+            let goes_on = after.starts_with(is_label_char) || escape_len(after).is_some();
+            return escape_len(rest).or(goes_on.then_some(1));
+        }
         Cut::Marks => is_label_char(c) || use_in_name(c) == UseInName::Mapped,
         Cut::Anywhere => is_label_char(c),
     };

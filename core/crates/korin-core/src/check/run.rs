@@ -230,7 +230,10 @@ fn run(
             }
         }
         extracted.items = whole;
-        if let (true, Some(piece)) = (extracted.items.is_empty(), asked.first()) {
+        if let (true, Some(piece)) = (
+            extracted.items.is_empty(),
+            asked.iter().find(|a| !a.across_lines),
+        ) {
             extracted.items.push(piece.raw.clone());
             unread.insert(0);
         }

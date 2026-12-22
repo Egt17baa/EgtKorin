@@ -12,9 +12,10 @@
 //!   marks. The check looks all of them up in the danger lists (`check::run`).
 //! - [`kind_of_run`] says which of them may be a card of its own, and so may be clean: the run
 //!   whole, never a piece cut at an escape or at a mapped or ignored character. When its escapes
-//!   make the whole no host for the URL Standard (`exa%20mple.example`, `50%descuento.example`),
-//!   nobody opens it and its pieces are ordinary names, unless an escape hides a character of a
-//!   name (`%70hish.example%20hoy`): then nobody can say what it is.
+//!   make the whole no host for the URL Standard (`exa%20mple.example`), nobody opens it and it is
+//!   read as the text they say (`exa mple.example`), unless an escape hides a character of a name
+//!   (`%70hish.example%20hoy`) or is broken after a letter (`ph%zish.example`): then nobody can say
+//!   what it is.
 //!
 //! The work is bounded by a [`Budget`] for the whole text. A reading over it, or over
 //! [`MAX_HOST_INPUT_BYTES`], is not looked up, and the check is not complete.
@@ -178,29 +179,86 @@ fn units(text: &str) -> Vec<Unit> {
     out
 }
 
-/// What the check makes of a run with something its labels cannot be read without.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the check makes of a run of name characters, escapes and marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RunKind {
     /// It is read whole.
     Whole,
     /// No browser opens it whole, and what it hides may be a name: it cannot be read.
     Unread,
-    /// No browser opens it whole and it hides nothing: its pieces are ordinary names.
-    Pieces,
+    /// No browser opens it whole and it hides nothing: it is read as the text its escapes say.
+    Pieces(Vec<Piece>),
+}
+
+/// A part of the decoded text of a run, between two characters no host can hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Piece {
+    pub(super) text: String,
+    /// It may be a card: written with no escape in it, and not right after a `%` that nobody can
+    /// read.
+    pub(super) shown: bool,
+    /// An `@` comes before it, and after it.
+    pub(super) after_at: bool,
+    pub(super) before_at: bool,
 }
 
 /// The [`RunKind`] of `run`.
 pub(super) fn kind_of_run(run: &str, psl: &PublicSuffixes) -> RunKind {
     let units = units(run);
-    let stops = |u: &Unit| u.escape && u.kind == Kind::Stop && !u.dot;
-    if !units.iter().any(stops) {
+    if !units.iter().any(|u| u.kind == Kind::Stop && !u.dot) {
         return RunKind::Whole;
     }
-    if hides_a_name(run, psl, NESTED) {
+    let (pieces, broken) = pieces_of(run, &units);
+    if hides_a_name(run, psl, NESTED) || (broken && may_be_a_name(run, psl)) {
         RunKind::Unread
     } else {
-        RunKind::Pieces
+        RunKind::Pieces(pieces)
     }
+}
+
+/// The pieces of the decoded text of `run`.
+pub(super) fn pieces(run: &str) -> Vec<Piece> {
+    pieces_of(run, &units(run)).0
+}
+
+/// The pieces of `run`, and whether it has a `%` right after a name with a letter that is no
+/// escape, or no text. After digits only (`50%off.example`, `50%descuento.example`), or after
+/// nothing, such a `%` is a percent sign, and the name after it starts there.
+fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
+    let new = |text: &str, shown, after_at| Piece {
+        text: text.to_string(),
+        shown,
+        after_at,
+        before_at: false,
+    };
+    let (mut out, mut broken, mut letters) = (Vec::new(), false, false);
+    let mut piece = new("", true, false);
+    for unit in units {
+        let written = run.get(unit.start..unit.end).unwrap_or_default();
+        let text = decoded_host(written);
+        if unit.kind != Kind::Stop || unit.dot {
+            piece.shown &= !unit.escape;
+            letters |= text.contains(char::is_alphabetic);
+            piece.text.push_str(&text);
+            continue;
+        }
+        let says =
+            |c: char| c != char::REPLACEMENT_CHARACTER && (c.is_whitespace() || !c.is_control());
+        let next = if unit.escape && text.chars().all(says) {
+            letters = false;
+            piece.before_at = text == "@";
+            new("", true, piece.before_at)
+        } else {
+            broken |= letters;
+            let after = written.trim_start_matches('%');
+            let shown = !letters;
+            letters |= after.contains(char::is_alphabetic);
+            new(after, shown, false)
+        };
+        out.push(std::mem::replace(&mut piece, next));
+    }
+    out.push(piece);
+    (out, broken)
 }
 
 /// `text` can be read, whole or in part, as a name. A text too long to tell may be one.
@@ -226,6 +284,49 @@ pub(super) fn holds_a_name(text: &str, psl: &PublicSuffixes) -> bool {
     budget.over || !found.iter().all(glued)
 }
 
+/// `text`, with something that needs reading, is a name or nobody can tell, whole or without its
+/// last label, which may be the next word, glued on.
+fn may_be_a_name(text: &str, psl: &PublicSuffixes) -> bool {
+    let head = text.rsplit_once(is_dot).map(|(head, _)| head);
+    let is_name = |name: &str| !matches!(read_name(name, psl), Reading::Other);
+    is_name(text) || head.is_some_and(is_name)
+}
+
+/// The first name of `stretch` that goes across a character that a browser may read as a dot
+/// ([`has_mapped_dot`]) and nobody can read, if it has one.
+pub(super) fn hidden_dot_name<'a>(
+    stretch: &'a str,
+    psl: &PublicSuffixes,
+    budget: &mut Budget,
+) -> Option<&'a str> {
+    if !stretch.contains(has_mapped_dot) {
+        return None;
+    }
+    let mut dotted = String::with_capacity(stretch.len());
+    // Where each hidden dot is in `dotted`, and the bytes left out up to there and with it.
+    let mut hidden: Vec<(usize, usize)> = Vec::new();
+    let mut left_out = 0usize;
+    for c in stretch.chars() {
+        if has_mapped_dot(c) {
+            left_out += c.len_utf8() - 1;
+            hidden.push((dotted.len(), left_out));
+            dotted.push('.');
+        } else {
+            dotted.push(c);
+        }
+    }
+    let written = |at: usize| {
+        let before = hidden.partition_point(|h| h.0 < at);
+        let last = before.checked_sub(1).and_then(|i| hidden.get(i));
+        at + last.map_or(0, |h| h.1)
+    };
+    readings(&dotted, &[], false, psl, budget)
+        .into_iter()
+        .map(|found| found.range)
+        .find(|r| hidden.iter().any(|h| r.contains(&h.0)))
+        .and_then(|r| stretch.get(written(r.start)..written(r.end)))
+}
+
 /// A part of `text` between two things no host can hold has a mark and may be a name, as written or
 /// once its escapes are read.
 fn hides_a_name(text: &str, psl: &PublicSuffixes, nested: usize) -> bool {
@@ -236,10 +337,7 @@ fn hides_a_name(text: &str, psl: &PublicSuffixes, nested: usize) -> bool {
     for (start, end) in ends.chain([(text.len(), text.len())]) {
         let part = text.get(from..start).unwrap_or_default();
         let part = part.trim_matches(is_dot);
-        // The last label may be the next word, glued on.
-        let head = part.rsplit_once(is_dot).map(|(head, _)| head);
-        let is_name = |name: &str| !matches!(read_name(name, psl), Reading::Other);
-        if needs_reading(part) && (is_name(part) || head.is_some_and(is_name)) {
+        if needs_reading(part) && may_be_a_name(part, psl) {
             return true;
         }
         from = end;
