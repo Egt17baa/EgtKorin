@@ -23,7 +23,7 @@ pub type Entry = (String, MatchKind);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FpRule {
     /// «1»: a public suffix, or the apex of a `hosting` platform or of the tenancy file, or a
-    /// suffix entry that is a parent of one.
+    /// suffix entry that is a parent of one or of an exact user-content host.
     SuffixOrPlatform,
     /// «1b»: an IP address (addresses are reassigned).
     IpLiteral,
@@ -156,7 +156,8 @@ pub struct FpContext {
     data: FpData,
     /// Proper parents of never-block names and official brand domains (rule 3, suffix entries).
     protected_parents: HashSet<String>,
-    /// Proper parents of the public suffixes and of the platform apexes (rule 1, suffix entries).
+    /// Proper parents of the public suffixes, of the platform apexes and of the exact user-content
+    /// hosts (rule 1, suffix entries).
     shared_parents: HashSet<String>,
     /// Rule 5 (empty while the popularity list is pending).
     popular: Popular,
@@ -183,7 +184,12 @@ impl FpContext {
     pub fn new(psl: PublicSuffixes, data: FpData) -> FpContext {
         let protected_parents =
             parents_of(data.never_block.iter().chain(data.brand_official.iter()));
-        let mut shared_parents = parents_of(data.hosting.iter().chain(data.tenancy.iter()));
+        let mut shared_parents = parents_of(
+            data.hosting
+                .iter()
+                .chain(data.tenancy.iter())
+                .chain(data.exact_user_content.iter()),
+        );
         shared_parents.extend(psl.suffix_parents().map(str::to_owned));
         let brand_parents = parents_of(data.brand_official.iter());
         let mut rule7_parents: HashMap<String, String> = HashMap::new();
@@ -348,7 +354,7 @@ pub fn danger_removal(
         return removal(rule, name, ctx.popular.rank(name));
     };
     let chain_rank = popularity_rank(ctx, name, &r);
-    // A suffix entry above a public suffix or a platform would reach the sites of everyone under
+    // A suffix entry above a public suffix, a platform or a user-content host would reach the sites of everyone under
     // it. An exact entry on the same name blocks only that name: it stays.
     if *kind == MatchKind::Suffix && ctx.shared_parents.contains(name) {
         return removal(FpRule::SuffixOrPlatform, name, chain_rank);
@@ -1139,6 +1145,7 @@ mod tests {
         let data = FpData {
             hosting: set(&["blogs.uno.test"]),
             tenancy: set(&["apps.eu.dos.test"]),
+            exact_user_content: set(&["fotos.tres.test"]),
             ..FpData::default()
         };
         let c = FpContext::new(psl, data);
@@ -1150,6 +1157,7 @@ mod tests {
             "uno.test",
             "dos.test",
             "eu.dos.test",
+            "tres.test",
         ] {
             assert_eq!(
                 danger_rule(&c, &suffix(name), None),
@@ -1164,6 +1172,7 @@ mod tests {
             "otra.test",
             "ana.blogs.uno.test",
             "ana.sitios.casa.test",
+            "ana.fotos.tres.test",
             "libre.zona.test",
         ] {
             assert_eq!(danger_rule(&c, &suffix(name), None), None, "{name}");

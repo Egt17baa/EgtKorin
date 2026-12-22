@@ -375,9 +375,10 @@ class Rules:
         self.hosting = {h for h in hosting if psl.is_known_suffix(h)
                         or not any(n in self.protected for n in [h] + proper_parents(h))}
         self.protected_parents = {p for n in self.protected for p in proper_parents(n)}
-        # A suffix entry above a public suffix or a platform would block the sites of everyone under it (rule 1).
-        self.shared_parents = psl.suffix_parents() | {p for h in self.hosting for p in proper_parents(h)}
         self.exact = set(exact_user_content)
+        # A suffix entry above a public suffix, a platform or a user-content host would block the sites of
+        # everyone under it (rule 1).
+        self.shared_parents = psl.suffix_parents() | {p for h in self.hosting | self.exact for p in proper_parents(h)}
         self.tlds = {r[4:] for r in restricted if r.startswith("tld:")}
         self.cc2 = {r[4:] for r in restricted if r.startswith("cc2:")}
         self.false_positives = set(false_positives)

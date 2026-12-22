@@ -84,11 +84,11 @@ class OutputGate(unittest.TestCase):
     def test_output_gate_catches_rule_1_suffix_above_a_shared_name(self):
         # An exact entry on the parent blocks only that name, so it stays, as in korin.
         psl = FIXTURE_PSL.replace(b"github.io\n", b"github.io\nsitios.casa.test\n*.region.nube.test\n")
-        parents = ["casa.test", "nube.test", "region.nube.test", "uno.test"]
-        over = dict(psl_dat=psl, hosting={"blogs.uno.test"})
+        parents = ["casa.test", "nube.test", "region.nube.test", "uno.test", "tres.test"]
+        over = dict(psl_dat=psl, hosting={"blogs.uno.test"}, exact_user_content={"fotos.tres.test"})
         self.assertEqual(self.rules_of(["||%s^" % p for p in parents], **over), {(p, "1") for p in parents})
         self.assertEqual(self.rules_of(parents, **over), set())
-        self.assertEqual(self.rules_of(["||otra.test^", "||ana.blogs.uno.test^"], **over), set())
+        self.assertEqual(self.rules_of(["||otra.test^", "||ana.blogs.uno.test^", "||ana.fotos.tres.test^"], **over), set())
 
     def test_output_gate_catches_rule_1b(self):
         self.assertEqual(self.rules_of(["23.109.87.170", "0x7f.1", "2130706433", "uno.test"]),
