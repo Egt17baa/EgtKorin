@@ -3,7 +3,7 @@
 //! No text with a listed name in view is ever a good complete result.
 
 use super::*;
-use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, pasted, qr};
+use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, lists_without, pasted, qr};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
 
@@ -186,6 +186,10 @@ fn the_net_only_adds_a_doubt() {
     }
     let report = pasted(&suffix, "https://phish.test/otro.test");
     assert!(report.complete());
+    // It asks what a card asks: a name that is never blocked is not dangerous.
+    let never = lists_without(&["phish.test"], MatchKind::Exact, &["phish.test"]);
+    assert!(pasted(&never, "mail.phish.test y phish.test").complete());
+    assert!(!pasted(&listed, "mail.phish.test y tienda.test").complete());
 }
 
 // --- What is in view -----------------------------------------------------------------------------

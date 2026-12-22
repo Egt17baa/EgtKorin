@@ -15,6 +15,15 @@ use crate::check::{
 use crate::filter::{DomainSet, MatchKind};
 
 pub(in crate::check) fn lists(listed: &[&str], kind: MatchKind) -> CheckLists {
+    lists_without(listed, kind, &[])
+}
+
+/// [`lists`] with some names that are never blocked.
+pub(in crate::check) fn lists_without(
+    listed: &[&str],
+    kind: MatchKind,
+    never: &[&str],
+) -> CheckLists {
     let kfl = |names: &[&str]| {
         DomainSet::build_with_key([7; 16], names.iter().map(|n| (n.to_string(), kind)))
             .to_bytes()
@@ -30,7 +39,7 @@ pub(in crate::check) fn lists(listed: &[&str], kind: MatchKind) -> CheckLists {
         brands: ListInput::Bytes(br#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}"#),
         params: ListInput::Bytes(b"utm_*\n"),
         allow: Vec::new(),
-        never_block: Vec::new(),
+        never_block: never.iter().map(|name| name.to_string()).collect(),
     });
     assert!(lists.missing().is_empty(), "every list loads");
     lists
