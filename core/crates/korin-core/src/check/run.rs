@@ -29,6 +29,9 @@
 //!   script, when any list does. One card for each stretch, and none for a site already shown. With
 //!   no item in the text, the whole readings are its items; if there are only pieces, one is an item
 //!   that could not be read.
+//! - **Not written plainly.** A text with a stretch that the gate does not find plain
+//!   (`check::gate`) is never complete, whatever the rest of the check says, and every piece of that
+//!   stretch that looks like a name is looked up in the danger lists.
 //! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
 //!   always looked up. When it is cut in the host of a link, or in a text without any space, nothing
 //!   good is said about its pieces, unless they are whole names (`is_cut` in `check::extract`). In
@@ -45,7 +48,8 @@
 //!   ones first. The level is decided before any cut.
 //! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
 //!   level of every item's signals, the QR's signals and every issue (the report's and the
-//!   items'). [`CheckReport::complete`] is «no doubt was ever noted» (`check::doubts`): more items
+//!   items'). [`CheckReport::complete`] is «every address is written plainly»
+//!   (`check::gate`) and «no doubt was ever noted» (`check::doubts`): more items
 //!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
 //!   deadline… A doubt whose card is hidden is in the report's own issues. So nothing unknown, old,
 //!   incomplete or unverifiable is ever [`Level::NoMatch`].
@@ -62,6 +66,7 @@ use serde::ser::{SerializeMap, Serializer};
 use super::clean::{CleanOutcome, clean_url};
 use super::doubts::Doubts;
 use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans, scan_values};
+use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
@@ -86,8 +91,8 @@ pub const REPORT_VERSION: u32 = 1;
 pub struct CheckReport {
     /// The level of the whole check.
     pub level: Level,
-    /// No doubt was found: no issue in [`CheckReport::issues`] nor in any item's.
-    pub complete: bool,
+    /// See [`CheckReport::complete`]. Private: only the gate makes one.
+    complete: Complete,
     /// Issues of the whole check, each once: [`IssueCode::TextTooLong`],
     /// [`IssueCode::BareDomainsNotSearched`], [`IssueCode::TooManyItems`],
     /// [`IssueCode::TimeLimit`], the QR's own issues, in this order.
@@ -157,7 +162,9 @@ pub fn check_text(
     if text.len() > limits.text_bytes {
         let mut doubts = Doubts::default();
         doubts.note(IssueCode::TextTooLong);
-        return assemble(Vec::new(), &[], 0, None, &doubts, lists.notes());
+        // Nothing was read: the doubt is what keeps it from being complete.
+        let gate = Gate::of("", limits.link_bytes);
+        return assemble(Vec::new(), &[], 0, None, &gate, doubts, lists.notes());
     }
     let mut scan = extract_with_spans(text, lists.psl(), limits);
     let msg = context_of(text, &scan, lists, limits);
@@ -290,8 +297,24 @@ fn run(
             items.push(item);
         }
     }
+    // And every name in a stretch that is not written plainly, only for the danger lists.
+    let mut seen = HashSet::new();
+    for names in scan.gate.odd_names() {
+        for name in names.filter(|name| seen.insert(name.to_string())) {
+            if is_late(&mut doubts) {
+                break;
+            }
+            if let Some((item, all)) = look_up_name(name, &signals, lists, limits) {
+                doubts.note_item(&item.issues);
+                signals.extend(all);
+                items.push(item);
+                break;
+            }
+        }
+    }
     is_late(&mut doubts);
-    assemble(items, &signals, extracted.more, qr, &doubts, lists.notes())
+    let more = extracted.more;
+    assemble(items, &signals, more, qr, &scan.gate, doubts, lists.notes())
 }
 
 /// The issues of the danger lists that are missing: a reading that is no card cannot say them.
@@ -341,6 +364,27 @@ fn look_up(
         .then_some((item, all))
 }
 
+/// The card of `name`, a piece of a stretch that is not written plainly: only if a danger list names
+/// it, as [`look_up`] says.
+fn look_up_name(
+    name: &str,
+    signals: &[Signal],
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> Option<(ItemReport, Vec<Signal>)> {
+    let asked = Asked {
+        host: parse_host(name).ok()?.ascii,
+        raw: RawItem {
+            text: name.to_string(),
+            source: ItemSource::Domain,
+        },
+        whole: false,
+        quiet: false,
+        stretch: 0,
+    };
+    look_up(&asked, signals, lists, limits)
+}
+
 /// `items` without the ones that say «Sin coincidencias» about a part of a stretch of the text
 /// whose own item nobody could read (`unread`, indices in `items`): the part is not what a browser
 /// opens. An item that another stretch gives too stays, and so does any other level. And without
@@ -384,13 +428,15 @@ fn is_list_match(code: SignalCode) -> bool {
     )
 }
 
-/// The report of these items, whose signals before any cut are `signals`.
+/// The report of these items, whose signals before any cut are `signals`. What `gate` did not find
+/// plain is one more doubt.
 fn assemble(
     items: Vec<ItemReport>,
     signals: &[Signal],
     more: usize,
     qr: Option<QrReport>,
-    doubts: &Doubts,
+    gate: &Gate,
+    mut doubts: Doubts,
     notes: Vec<&'static str>,
 ) -> CheckReport {
     let mut all_signals = signals.to_vec();
@@ -398,11 +444,12 @@ fn assemble(
         all_signals.extend(qr.signals.iter().cloned());
     }
     let shown: Vec<IssueCode> = items.iter().flat_map(|i| i.issues.clone()).collect();
+    let complete = Complete::of(gate, &mut doubts);
     let issues = doubts.issues(&shown);
     let all_issues = [issues.as_slice(), &shown].concat();
     CheckReport {
         level: level_of(&all_signals, &all_issues, items.len()),
-        complete: doubts.is_empty(),
+        complete,
         issues,
         more,
         qr,
@@ -703,6 +750,13 @@ impl Parts<'_> {
 }
 
 impl CheckReport {
+    /// Every address of the text is written plainly (`check::gate`) and there is no doubt: no issue
+    /// in [`CheckReport::issues`] nor in any item's.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.complete.get()
+    }
+
     /// The report as compact JSON (`docs/formats.md`, «Comprobador: configuración, informe y
     /// errores»), at most [`MAX_REPORT_BYTES`] bytes. Every string is escaped by `serde_json`, so
     /// the JSON stays valid whatever the untrusted text holds.
@@ -718,7 +772,7 @@ impl CheckReport {
         let all: Vec<&ItemJson<'_>> = items.iter().collect();
         let whole = Parts {
             level: self.level,
-            complete: self.complete,
+            complete: self.complete(),
             issues: &self.issues,
             more: self.more,
             qr: self.qr.as_ref(),

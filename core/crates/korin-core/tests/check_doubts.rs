@@ -170,7 +170,7 @@ fn reports_with(code: IssueCode) -> Vec<CheckReport> {
             // Only the written report is cut.
             let link = |i| format!("https://a{i}.test/{} ", "\u{1}".repeat(4_000));
             let report = text(&all, &(0..15).map(link).collect::<String>());
-            assert!(report.complete, "the cut is made when it is written");
+            assert!(report.complete(), "the cut is made when it is written");
             let json: serde_json::Value = serde_json::from_str(&report.to_json()).expect("JSON");
             assert_eq!(json["issues"][0], code.code());
             assert_eq!(json["complete"], false);
@@ -187,7 +187,7 @@ fn every_issue_on_every_path_is_never_complete() {
         for (path, r) in reports_with(code).into_iter().enumerate() {
             let said = r.issues.contains(&code) || r.items.iter().any(|i| i.issues.contains(&code));
             assert!(
-                said && !r.complete && r.level == Unchecked,
+                said && !r.complete() && r.level == Unchecked,
                 "{code:?}, path {path}: {r:#?}"
             );
         }
@@ -201,11 +201,11 @@ fn nothing_found_and_not_complete_is_unchecked() {
     let past = Instant::now();
     for r in everywhere(&lists, "Hola", past, &CheckLimits::default()) {
         assert!(r.items.is_empty());
-        assert_eq!((r.level, r.complete), (Unchecked, false));
+        assert_eq!((r.level, r.complete()), (Unchecked, false));
         assert_eq!(r.issues, [IssueCode::TimeLimit]);
     }
     let r = text(&lists, "Hola");
-    assert_eq!((r.level, r.complete), (Empty, true));
+    assert_eq!((r.level, r.complete()), (Empty, true));
 }
 
 type Row<'a> = (&'a str, &'a str, Level, bool);
@@ -218,7 +218,7 @@ fn assert_rows(rows: &[Row<'_>], check: fn(&CheckLists, &str) -> CheckReport) {
             .collect();
         let r = check(&lists(&listed), t);
         assert_eq!(
-            (r.level, r.complete),
+            (r.level, r.complete()),
             (*level, *complete),
             "{listed:?} {:?}: {:#?}",
             t.chars().take(200).collect::<String>(),
@@ -250,7 +250,11 @@ fn what_follows_a_word_and_a_slash_is_not_a_path() {
                 &lists(&[listed].map(|l| if l.is_empty() { "otra.test" } else { l })),
                 &t,
             );
-            assert!(!r.complete && r.level != NoMatch, "{before}: {:?}", r.level);
+            assert!(
+                !r.complete() && r.level != NoMatch,
+                "{before}: {:?}",
+                r.level
+            );
         }
     }
     assert_rows(
@@ -270,15 +274,15 @@ fn what_follows_a_word_and_a_slash_is_not_a_path() {
             ("", "Oferta/ph%zish.test tienda.test", Unchecked, false),
             ("", "y/ph%zish.test tienda.test", Unchecked, false),
             ("", "tienda.test,oferta/ph%zish.test", Unchecked, false),
-            ("ph-ish.test", "Oferta/ph\u{FF0D}ish.test", Danger, true),
-            ("", "Oferta/ph\u{FF0D}ish.test", NoMatch, true),
+            ("ph-ish.test", "Oferta/ph\u{FF0D}ish.test", Danger, false),
+            ("", "Oferta/ph\u{FF0D}ish.test", Unchecked, false),
             // The path of an address that was read.
             ("", "tienda.test/ph%zish.test", NoMatch, true),
             ("", "tienda.test:8080/ph%zish.test", NoMatch, true),
             ("", "https://tienda.test/ph%zish.test", NoMatch, true),
             // Ordinary words with a slash.
             ("", "Y/o llama; m\u{E1}s en tienda.test", NoMatch, true),
-            ("", "Info/https://tienda.test, gracias", NoMatch, true),
+            ("", "Info/https://tienda.test, gracias", Unchecked, false),
         ],
         text,
     );
@@ -294,7 +298,7 @@ fn a_name_needs_no_known_suffix() {
         ("phish.invalid", "phish.invalid", Danger, true),
         ("phish.invalid", "Mira phish.invalid/a hoy", Danger, true),
         ("phish.invalid", "ana@phish.invalid", Danger, true),
-        ("phish.invalid", "ftp://phish.invalid/a", Danger, true),
+        ("phish.invalid", "ftp://phish.invalid/a", Danger, false),
         ("phish.invalid", "https://phish.invalid/a", Danger, true),
         (
             "phish.invalid",
@@ -303,17 +307,22 @@ fn a_name_needs_no_known_suffix() {
             true,
         ),
         ("phish.invalid", "Mira phish.invalid.Gracias", Danger, true),
-        ("phish.invalid", "ana@phish.invalid\u{2033}", Danger, true),
+        ("phish.invalid", "ana@phish.invalid\u{2033}", Danger, false),
         (
             "phish.invalid",
             "\u{2122}phish.invalid\u{2122} hoy",
             Danger,
-            true,
+            false,
         ),
-        ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
+        (
+            "phish.invalid",
+            "%70h\u{2064}ish.invalid hoy",
+            Danger,
+            false,
+        ),
         ("phish.invalid", "phi\nsh.invalid", Danger, true),
         // The part before the link is no name on its own.
-        ("www.phish.invalid", "%www.phish.invalid", Danger, true),
+        ("www.phish.invalid", "%www.phish.invalid", Danger, false),
         ("phiwww.sh.invalid", "phi\nwww.sh.invalid", Danger, false),
         (
             "tmwww.phish.invalid",
@@ -325,14 +334,14 @@ fn a_name_needs_no_known_suffix() {
             "phish.invalid",
             "Oferta\u{2122}phish.invalid\u{2122}Gracias hoy",
             Danger,
-            true,
+            false,
         ),
         // `www.` starts a link after a sign too, also one that UTS-46 maps to letters.
         (
             "phish.invalid",
             "Banco\u{2122}www.ana:x@phish.invalid看",
             Danger,
-            true,
+            false,
         ),
         (
             "",
@@ -346,18 +355,18 @@ fn a_name_needs_no_known_suffix() {
             Danger,
             true,
         ),
-        ("xn--acme-o47j.invalid", "ana@acme看.invalid", Danger, true),
+        ("xn--acme-o47j.invalid", "ana@acme看.invalid", Danger, false),
         (
             "phish.invalid",
             "https://ana@\u{1F449}phish.invalid",
             Danger,
-            true,
+            false,
         ),
         (
             "phish.invalid",
             "\u{1F449}www.\u{1F449}phish.invalid",
             Danger,
-            true,
+            false,
         ),
         ("", "https://\nphish.invalid/a", Unchecked, false),
         (
@@ -367,7 +376,7 @@ fn a_name_needs_no_known_suffix() {
             false,
         ),
         ("", "y/https://\nphish.invalid/a", Unchecked, false),
-        ("", "https://\ntienda.test/a", NoMatch, true),
+        ("", "https://\ntienda.test/a", Unchecked, false),
         ("", "\u{201C}https:phi\nsh.invalid", Unchecked, false),
         (
             "",
@@ -389,13 +398,13 @@ fn a_name_needs_no_known_suffix() {
             "phish.invalid",
             "https://\u{1F449}phish.invalid",
             Danger,
-            true,
+            false,
         ),
         (
             "xn--imal-gga.invalid",
             "https://i\u{AB}mal.invalid/a",
             Danger,
-            true,
+            false,
         ),
         ("", "https://phish.inva\nlid/a", Unchecked, false),
         ("", "https:phish.inva\nlid/a", Unchecked, false),
@@ -506,7 +515,7 @@ fn an_address_in_a_qr_code_is_one_address() {
                 "ph-ish.invalid",
                 "MECARD:N:Ana;URL:ph\u{FF0D}ish.invalid;;",
                 Danger,
-                true,
+                false,
             ),
             (
                 "phish.invalid",
@@ -561,10 +570,10 @@ fn each_value_of_a_qr_code_is_read_alone() {
 #[test]
 fn a_percentage_is_a_percent_sign_after_a_digit() {
     let rows = [
-        ("", "descuento10%.tienda.test", NoMatch, true),
-        ("", "IVA21%tienda.test", NoMatch, true),
-        ("", "Hasta-50%tienda.test", NoMatch, true),
-        ("tienda.test", "IVA21%tienda.test", Danger, true),
+        ("", "descuento10%.tienda.test", Unchecked, false),
+        ("", "IVA21%tienda.test", Unchecked, false),
+        ("", "Hasta-50%tienda.test", Unchecked, false),
+        ("tienda.test", "IVA21%tienda.test", Danger, false),
         ("", "IVA%tienda.test", Unchecked, false),
         ("", "ph%zish.test", Unchecked, false),
         ("", "10%ph%zish.test", Unchecked, false),
@@ -611,10 +620,10 @@ fn a_disguised_name_may_be_as_long_as_a_host() {
 #[test]
 fn an_escape_and_a_changed_letter_may_end_a_name() {
     let rows = [
-        ("70hish.test", "%70hish.test", Danger, true),
-        ("20hish.test", "x%20hish.test", Danger, true),
-        ("phish.test", "\u{2163}phish.test", Danger, true),
-        ("", "\u{2163}phish.test", NoMatch, true),
+        ("70hish.test", "%70hish.test", Danger, false),
+        ("20hish.test", "x%20hish.test", Danger, false),
+        ("phish.test", "\u{2163}phish.test", Danger, false),
+        ("", "\u{2163}phish.test", Unchecked, false),
     ];
     assert_rows(&rows, text);
     assert_rows(&rows, qr);
@@ -672,7 +681,10 @@ fn every_value_of_a_qr_code_is_read() {
     for payload in &payloads {
         let r = qr(&listed, payload);
         assert_eq!(r.level, Danger, "{payload:?}: {r:#?}");
-        assert!(qr(&clean, payload).complete, "{payload:?}");
+        // With nothing listed the only doubt is that some are not written plainly.
+        let r = qr(&clean, payload);
+        let not_plain = r.level == Unchecked && r.issues == [IssueCode::Unparsable];
+        assert!(r.complete() || not_plain, "{payload:?}: {r:#?}");
     }
     for encoded in [
         "URL;ENCODING=QUOTED-PRINTABLE:https=3A//phish=2Etest/",
@@ -684,7 +696,7 @@ fn every_value_of_a_qr_code_is_read() {
         "NOTE:data:text/plain;base64,cGhpc2gudGVzdA==",
     ] {
         let r = qr(&listed, &vcard(encoded));
-        assert!(!r.complete && r.level != Empty, "{encoded}: {r:#?}");
+        assert!(!r.complete() && r.level != Empty, "{encoded}: {r:#?}");
     }
     // A picture holds no address.
     for picture in [
@@ -693,7 +705,7 @@ fn every_value_of_a_qr_code_is_read() {
         "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
     ] {
         let r = qr(&listed, &vcard(picture));
-        assert_eq!((r.level, r.complete), (Empty, true), "{picture}: {r:#?}");
+        assert_eq!((r.level, r.complete()), (Empty, true), "{picture}: {r:#?}");
     }
 }
 

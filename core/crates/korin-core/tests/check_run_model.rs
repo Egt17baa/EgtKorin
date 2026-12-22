@@ -494,7 +494,7 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
                     .expect("it fits in a QR code"),
             };
             let good =
-                |r: &CheckReport| r.complete && matches!(r.level, Level::NoMatch | Level::Empty);
+                |r: &CheckReport| r.complete() && matches!(r.level, Level::NoMatch | Level::Empty);
             let report = read(&both[kind]);
             let is_right =
                 report.level == Level::Danger || ((has_break || is_long) && !good(&report));
@@ -515,7 +515,7 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
                     "{disguise:?}, {how}, {what}: {:?} opens {opened} and gives {:?}, complete {}",
                     text.chars().take(120).collect::<String>(),
                     report.level,
-                    report.complete
+                    report.complete()
                 ));
             }
         }

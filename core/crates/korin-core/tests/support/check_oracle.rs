@@ -242,7 +242,7 @@ fn check_until_done(lists: &CheckLists, text: &str, limits: &CheckLimits) -> Che
 }
 
 fn is_good(report: &CheckReport) -> bool {
-    report.complete && matches!(report.level, Level::NoMatch | Level::Empty)
+    report.complete() && matches!(report.level, Level::NoMatch | Level::Empty)
 }
 
 fn is_break(c: char) -> bool {
@@ -426,8 +426,8 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         let report = check(lists, &text);
         if report.level != Level::Danger {
             out.push(Fault::Missed(match report.level {
-                Level::NoMatch if report.complete => Instead::NoMatch,
-                Level::Empty if report.complete => Instead::Empty,
+                Level::NoMatch if report.complete() => Instead::NoMatch,
+                Level::Empty if report.complete() => Instead::Empty,
                 _ => Instead::NotComplete,
             }));
         }
@@ -577,7 +577,7 @@ fn has_clean_piece(text: &str, frame: Frame, report: &CheckReport) -> bool {
                         let no_host = marks
                             .iter()
                             .any(|m| m.whole && !m.hides && start <= m.start && m.end <= end);
-                        at_mark && (!no_host || (m.hides && report.complete))
+                        at_mark && (!no_host || (m.hides && report.complete()))
                     })
                 })
         })
@@ -593,7 +593,7 @@ pub fn path_fault(host: &str, rest: &str, clean: &CheckLists) -> Option<Fault> {
     }
     let with = check(clean, &format!("https://{host}{rest}"));
     let without = check(clean, &format!("{host}{rest}"));
-    (with.complete && !without.complete).then_some(Fault::Path)
+    (with.complete() && !without.complete()).then_some(Fault::Path)
 }
 
 /// Panics if the check breaks the rule about a name made from arbitrary `text`: its first

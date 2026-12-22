@@ -12,6 +12,7 @@
 //!   [`Extracted`]).
 //! - [`fold`]: the folding that compares brand names with the words of a message
 //!   ([`fold_for_match`]).
+//! - `gate`: the gate of plain writing, which every text of a complete check has passed.
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`lists`]: the lists one check reads, with the DNS filter's own matching rules
 //!   ([`CheckLists`]).
@@ -37,6 +38,7 @@ pub mod data;
 mod doubts;
 pub mod extract;
 pub mod fold;
+mod gate;
 pub mod limits;
 pub mod lists;
 pub mod message;

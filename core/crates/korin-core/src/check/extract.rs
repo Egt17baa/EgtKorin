@@ -130,6 +130,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::check::doubts::Doubts;
+use crate::check::gate::Gate;
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
 use crate::check::readings::{
@@ -270,8 +271,10 @@ pub(crate) struct Asked {
 
 /// [`extract`], the ranges of [`item_spans`] with their items and what only the check needs, in
 /// one pass.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Scan {
+    /// What the gate said of the same text: there is no scan without it.
+    pub(crate) gate: Gate,
     pub(crate) extracted: Extracted,
     pub(crate) spans: Vec<ItemSpan>,
     /// Indices in [`Extracted::items`] of the items that count as unreadable although their host
@@ -662,6 +665,7 @@ impl Scan {
         }));
         self.extracted.more += other.extracted.more;
         self.doubts.add(other.doubts);
+        self.gate.add(other.gate);
     }
 
     /// Adds `item`, a name cut by a break and written at `range`, as one that nobody can read, to
@@ -705,8 +709,7 @@ pub(crate) fn scan_values(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Scan {
-    let mut all = Scan::default();
-    all.extracted.bare_domains_searched = psl.is_some();
+    let mut all = extract_with_spans("", psl, limits);
     for value in values {
         let mut scan = extract_with_spans(&value.text, psl, limits);
         scan.join_breaks(&value.text, value.address, psl, limits);
@@ -915,6 +918,7 @@ fn scan(
     }
     doubts.add(out.all_doubts());
     Scan {
+        gate: Gate::of(text, limits.link_bytes),
         extracted: Extracted {
             items: out.items,
             more: out.more,

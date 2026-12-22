@@ -143,7 +143,7 @@ fn phishing_list_hit_is_danger_with_registrable() {
     assert_eq!(it.registrable.as_deref(), Some("phish.test"));
     assert!(!it.allowed_by_user);
     assert_eq!(r.level, Level::Danger);
-    assert!(r.complete, "{r:#?}");
+    assert!(r.complete(), "{r:#?}");
     let v = json(&r);
     assert_eq!(v["level"], "danger");
     assert_eq!(v["items"][0]["registrable"], "phish.test");
@@ -178,7 +178,7 @@ fn missing_list_report_is_incomplete_never_nomatch() {
     let clean = "Mira https://tienda.test/oferta";
     let full = text(&Data::default().load(), clean);
     assert_eq!(full.level, Level::NoMatch, "{full:#?}");
-    assert!(full.complete);
+    assert!(full.complete());
     for slot in [
         ListSlot::Phishing,
         ListSlot::Malware,
@@ -190,7 +190,7 @@ fn missing_list_report_is_incomplete_never_nomatch() {
         for why in [MissingWhy::NotGiven, MissingWhy::Unreadable] {
             let lists = Data::default().without(slot, why).load();
             let r = text(&lists, clean);
-            assert!(!r.complete, "{slot:?} {why:?}: {r:#?}");
+            assert!(!r.complete(), "{slot:?} {why:?}: {r:#?}");
             assert_eq!(r.level, Level::Unchecked, "{slot:?} {why:?}");
             let missing = IssueCode::missing(slot, why).expect("an issue");
             assert!(
@@ -213,7 +213,7 @@ fn missing_list_report_is_incomplete_never_nomatch() {
         "{r:#?}"
     );
     assert_eq!(r.level, Level::Unchecked);
-    assert!(!r.complete);
+    assert!(!r.complete());
 }
 
 /// Plan 5c Task FP-7 (amendment 66, §70.3.4): `malware` absent by the installed manifest is outside
@@ -230,7 +230,7 @@ fn malware_absent_by_manifest_allows_no_match_with_note() {
     );
     let r = text(&lists, "Mira https://tienda.test/oferta");
     assert_eq!(r.level, Level::NoMatch, "{r:#?}");
-    assert!(r.complete, "{r:#?}");
+    assert!(r.complete(), "{r:#?}");
     assert!(r.issues.is_empty() && r.items.iter().all(|i| i.issues.is_empty()));
     assert_eq!(r.notes, ["no_list:malware"]);
     let v = json(&r);
@@ -289,7 +289,7 @@ fn phishing_absent_by_manifest_is_still_unchecked() {
         );
         let r = text(&lists, "Mira https://tienda.test/oferta");
         assert_eq!(r.level, Level::Unchecked, "{slot:?}: {r:#?}");
-        assert!(!r.complete);
+        assert!(!r.complete());
         assert!(r.notes.is_empty(), "{slot:?}");
         let missing = IssueCode::ListMissing(slot);
         assert!(
@@ -318,7 +318,7 @@ fn parameter_list_missing_only_stops_cleaning() {
         .load();
     let r = text(&lists, "https://tienda.test/?utm_source=x");
     assert_eq!(r.level, Level::NoMatch, "{r:#?}");
-    assert!(r.complete);
+    assert!(r.complete());
     assert_eq!(r.items[0].clean, CleanOutcome::NotCleaned);
 }
 
@@ -343,7 +343,7 @@ fn unreadable_links_are_unchecked_never_nomatch() {
         assert_eq!(it.level, Level::Unchecked, "{t}");
         assert!(it.host.is_none());
         assert_eq!(r.level, Level::Unchecked, "{t}");
-        assert!(!r.complete);
+        assert!(!r.complete());
     }
     // The text of a long item is cut in the report, on a character boundary.
     let r = text(&lists, &format!("https://tienda.test/{}", "ñ".repeat(3000)));
@@ -365,7 +365,7 @@ fn time_limit_marks_remaining_items() {
     }
     assert!(r.issues.contains(&IssueCode::TimeLimit));
     assert_eq!(r.level, Level::Unchecked);
-    assert!(!r.complete);
+    assert!(!r.complete());
     assert_eq!(json(&r)["items"][1]["issues"][0], "time_limit");
 }
 
@@ -379,7 +379,7 @@ fn more_than_twenty_is_incomplete() {
     assert_eq!(r.items.len(), 20);
     assert_eq!(r.more, 1);
     assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
-    assert!(!r.complete);
+    assert!(!r.complete());
     assert_eq!(r.level, Level::Unchecked);
     let v = json(&r);
     assert_eq!(v["more"], 1);
@@ -390,7 +390,7 @@ fn more_than_twenty_is_incomplete() {
 fn no_link_is_empty_and_complete() {
     let r = text(&Data::default().load(), "hola, ¿quedamos mañana?");
     assert_eq!(r.level, Level::Empty);
-    assert!(r.complete);
+    assert!(r.complete());
     assert!(r.items.is_empty());
 }
 
@@ -406,7 +406,7 @@ fn text_over_the_limit_is_never_read() {
     assert!(r.items.is_empty());
     assert_eq!(r.issues, vec![IssueCode::TextTooLong]);
     assert_eq!(r.level, Level::Unchecked);
-    assert!(!r.complete);
+    assert!(!r.complete());
 }
 
 // --- Items ------------------------------------------------------------------------------------
@@ -533,7 +533,7 @@ fn report_json_round_trips_schema() {
     );
     assert_eq!(v["version"], 1);
     assert_eq!(v["level"], r.level.code());
-    assert_eq!(v["complete"], r.complete);
+    assert_eq!(v["complete"], r.complete());
     assert_eq!(v["more"], r.more);
     assert_eq!(v["qr"], Value::Null);
     let issues: Vec<&str> = r.issues.iter().map(|i| i.code()).collect();
@@ -632,15 +632,12 @@ fn oversized_report_drops_last_items_and_says_so() {
             removed: vec!["\u{3}".repeat(4096)],
         },
     };
-    let report = CheckReport {
-        level: Level::Caution,
-        complete: true,
-        issues: Vec::new(),
-        more: 0,
-        qr: None,
-        items: vec![it; 20],
-        notes: vec!["no_list:malware"],
-    };
+    // Only the check of a text makes a complete report.
+    let mut report = text(&Data::default().load(), "hola");
+    assert!(report.complete());
+    report.level = Level::Caution;
+    report.items = vec![it; 20];
+    report.notes = vec!["no_list:malware"];
     let s = report.to_json();
     assert!(s.len() <= MAX_REPORT_BYTES, "{} bytes", s.len());
     let v: Value = serde_json::from_str(&s).expect("JSON");
@@ -653,12 +650,9 @@ fn oversized_report_drops_last_items_and_says_so() {
     // A cut report keeps its notes (plan 5c Task FP-7).
     assert_eq!(v["notes"], serde_json::json!(["no_list:malware"]));
     // A small report is written whole.
-    let small = CheckReport {
-        items: Vec::new(),
-        ..report
-    };
+    report.items = Vec::new();
     assert_eq!(
-        serde_json::from_str::<Value>(&small.to_json()).expect("JSON")["complete"],
+        serde_json::from_str::<Value>(&report.to_json()).expect("JSON")["complete"],
         true
     );
 }
@@ -926,39 +920,39 @@ fn disguised_names_are_read_whole_or_not_checked() {
         (
             "%70hish.test/acceso",
             Danger,
-            true,
+            false,
             &[("%70hish.test", Danger)],
         ),
         (
             "Entra en %65xacto.test hoy",
             Danger,
-            true,
+            false,
             &[("%65xacto.test", Danger)],
         ),
-        ("phish%2Etest/a", Danger, true, &[("phish%2Etest", Danger)]),
-        ("x@%70hish.test", Danger, true, &[("%70hish.test", Danger)]),
+        ("phish%2Etest/a", Danger, false, &[("phish%2Etest", Danger)]),
+        ("x@%70hish.test", Danger, false, &[("%70hish.test", Danger)]),
         (
             "%70hish.test.Gracias",
             Danger,
-            true,
+            false,
             &[("%70hish.test", Danger)],
         ),
         (
             "ph\u{2064}ish.test",
             Danger,
-            true,
+            false,
             &[("ph\u{2064}ish.test", Danger)],
         ),
         (
             "https://%70hish.test/x",
             Danger,
-            true,
+            false,
             &[("https://%70hish.test/x", Danger)],
         ),
         (
             "%74ienda.test/a",
-            NoMatch,
-            true,
+            Unchecked,
+            false,
             &[("%74ienda.test", NoMatch)],
         ),
         // Not readable: never a clean result, and nothing said about a part.
@@ -1048,7 +1042,7 @@ fn disguised_names_are_read_whole_or_not_checked() {
         (
             "\u{1F449}phish.test",
             Danger,
-            true,
+            false,
             &[("phish.test", Danger)],
         ),
         (
@@ -1060,18 +1054,23 @@ fn disguised_names_are_read_whole_or_not_checked() {
         (
             "a\u{2013}b.phish.test",
             Danger,
-            true,
+            false,
             &[("b.phish.test", Danger), ("a\u{2013}b.phish.test", Danger)],
         ),
         // The escapes make it no host and hide nothing: it is read as the decoded text.
         (
             "exa%20mple.test/a",
-            NoMatch,
-            true,
+            Unchecked,
+            false,
             &[("mple.test", NoMatch)],
         ),
         // Not escapes, and names with no dot, as before.
-        ("50%off.example", NoMatch, true, &[("off.example", NoMatch)]),
+        (
+            "50%off.example",
+            Unchecked,
+            false,
+            &[("off.example", NoMatch)],
+        ),
         (
             "50%de descuento en tienda.test",
             NoMatch,
@@ -1096,7 +1095,7 @@ fn disguised_names_are_read_whole_or_not_checked() {
             let got: Vec<(&str, Level)> =
                 r.items.iter().map(|i| (i.text.as_str(), i.level)).collect();
             assert_eq!(
-                (r.level, r.complete, got.as_slice()),
+                (r.level, r.complete(), got.as_slice()),
                 (*level, *complete, *items),
                 "{t:?}"
             );
@@ -1121,14 +1120,19 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
     };
     let rows: &[(&str, &str, Level, bool)] = &[
         // A sign that UTS-46 maps, glued to the name: the piece is looked up, the whole is the item.
-        ("phish.test", "\u{2122}phish.test", Danger, true),
+        ("phish.test", "\u{2122}phish.test", Danger, false),
         ("phish.test", "phish.test\u{2122}", Danger, false),
-        ("phish.test", "\u{2121}phish.test", Danger, true),
-        ("phish.test", "\u{2116}phish.test", Danger, true),
-        ("phish.test", "\u{2033}phish.test", Danger, true),
-        ("phish.test", "\u{FFEB}phish.test", Danger, true),
-        ("phish.test", "\u{FFE5}phish.test", Danger, true),
-        ("phish.test", "Banco\u{2122}phish.test/acceso", Danger, true),
+        ("phish.test", "\u{2121}phish.test", Danger, false),
+        ("phish.test", "\u{2116}phish.test", Danger, false),
+        ("phish.test", "\u{2033}phish.test", Danger, false),
+        ("phish.test", "\u{FFEB}phish.test", Danger, false),
+        ("phish.test", "\u{FFE5}phish.test", Danger, false),
+        (
+            "phish.test",
+            "Banco\u{2122}phish.test/acceso",
+            Danger,
+            false,
+        ),
         ("phish.test", "\u{2033}phish.test\u{2033}", Danger, false),
         (
             "phish.test",
@@ -1136,7 +1140,7 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             Danger,
             false,
         ),
-        ("", "\u{2122}phish.test", NoMatch, true),
+        ("", "\u{2122}phish.test", Unchecked, false),
         ("", "phish.test\u{2122}", Unchecked, false),
         ("", "https://phish.tes%74\u{770B}\u{770B}", Unchecked, false),
         // Userinfo with no scheme.
@@ -1144,20 +1148,20 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             "ph-ish.test",
             "banco.test@ph\u{FF0D}ish.test/a",
             Danger,
-            true,
+            false,
         ),
-        ("ph-ish.test", "soporte@ph\u{FF0D}ish.test", Danger, true),
+        ("ph-ish.test", "soporte@ph\u{FF0D}ish.test", Danger, false),
         (
             "xn--imal-lw4b.test",
             "user@i\u{2764}mal.test/acceso",
             Danger,
-            true,
+            false,
         ),
         (
             "xn--mal-u68dy61b.test",
             "soporte@\u{4E2D}\u{56FD}mal.test/acceso",
             Danger,
-            true,
+            false,
         ),
         ("phish.test", "ana@correo.test", NoMatch, true),
         // Glued text.
@@ -1165,28 +1169,28 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             "ph-ish.test",
             "\u{1F449}ph\u{FF0D}ish.test/acceso",
             Danger,
-            true,
+            false,
         ),
-        ("ph-ish.test", "\u{A1}ph\u{FF0D}ish.test!", Danger, true),
+        ("ph-ish.test", "\u{A1}ph\u{FF0D}ish.test!", Danger, false),
         (
             "ph-ish.test",
             "\u{2014}ph\u{FF0D}ish.test\u{2014}",
             Danger,
-            true,
+            false,
         ),
         (
             "ph-ish.test",
             "https://ph\u{FF0D}ish.test, mira",
             Danger,
-            true,
+            false,
         ),
-        ("ph-ish.test", "(https://ph\u{FF0D}ish.test)", Danger, true),
-        ("ph-ish.test", "https://ph\u{FF0D}ish.test!", Danger, true),
+        ("ph-ish.test", "(https://ph\u{FF0D}ish.test)", Danger, false),
+        ("ph-ish.test", "https://ph\u{FF0D}ish.test!", Danger, false),
         (
             "xn--imal-lw4b.test",
             "\u{1F449}i\u{2764}mal.test/acceso",
             Danger,
-            true,
+            false,
         ),
         // A tab or a line break inside a name.
         ("phish.test", "https://phi\nsh.test/acceso", Danger, false),
@@ -1231,7 +1235,7 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             "phish.test",
             "banco.test/r?u=https://phish.test%2Facceso",
             Danger,
-            true,
+            false,
         ),
         (
             "phish.test",
@@ -1246,13 +1250,13 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             true,
         ),
         // The escapes make the whole no host.
-        ("descuento.test", "Ahorra 50%descuento.test", Danger, true),
-        ("", "Ahorra 50%descuento.test", NoMatch, true),
-        ("", "100%fabrica.test", NoMatch, true),
-        ("", "factura%202026.zip", NoMatch, true),
-        ("phish.test", "phish.test%2Facceso", Danger, true),
-        ("phish.test", "phish.test%20hoy", Danger, true),
-        ("phish.test", "phish.test%40banco.test", Danger, true),
+        ("descuento.test", "Ahorra 50%descuento.test", Danger, false),
+        ("", "Ahorra 50%descuento.test", Unchecked, false),
+        ("", "100%fabrica.test", Unchecked, false),
+        ("", "factura%202026.zip", Unchecked, false),
+        ("phish.test", "phish.test%2Facceso", Danger, false),
+        ("phish.test", "phish.test%20hoy", Danger, false),
+        ("phish.test", "phish.test%40banco.test", Danger, false),
         ("phish.test", "%70hish.test%20hoy", Danger, false),
         ("", "%70hish.test%20hoy", Unchecked, false),
         // A `%` that is no escape, or no text, after a letter: nobody can read the name.
@@ -1266,15 +1270,15 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
         ("", "ph%.%ish.test", Unchecked, false),
         ("", "Mira ph%%%%zish.test/a hoy", Unchecked, false),
         ("", "ph%\u{2122}ish.test", Unchecked, false),
-        ("", "50%%off.test", NoMatch, true),
+        ("", "50%%off.test", Unchecked, false),
         ("", "phish%.test", Unchecked, false),
         ("", "phish.tes%7", Unchecked, false),
         ("", "https://ph%zish.test/", Unchecked, false),
         // With digits before it, or nothing, it is a percent sign.
-        ("", "50%off.test", NoMatch, true),
-        ("off.test", "50%off.test", Danger, true),
-        ("", "Oferta%2050%descuento.test", NoMatch, true),
-        ("", "%zzphish.test", NoMatch, true),
+        ("", "50%off.test", Unchecked, false),
+        ("off.test", "50%off.test", Danger, false),
+        ("", "Oferta%2050%descuento.test", Unchecked, false),
+        ("", "%zzphish.test", Unchecked, false),
         ("", "tienda.test/x%zish.test", NoMatch, true),
         // Longer than a host may be written.
         (
@@ -1287,7 +1291,7 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             "xn--imal-gga.test",
             &format!("https://{}", long(0, '\u{AB}', 2040, "mal.test/x")),
             Danger,
-            true,
+            false,
         ),
         (
             "xn--imal-gga.test",
@@ -1312,8 +1316,8 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             false,
         ),
         // A piece of a text that nobody opens, with a symbol in it.
-        ("mple.test", "exa%20b\u{1F449}mple.test", Danger, true),
-        ("", "exa%20b\u{1F449}mple.test", NoMatch, true),
+        ("mple.test", "exa%20b\u{1F449}mple.test", Danger, false),
+        ("", "exa%20b\u{1F449}mple.test", Unchecked, false),
     ];
     for (listed, t, level, complete) in rows {
         let entries = [(*listed, Suffix)];
@@ -1327,7 +1331,7 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
         let as_qr = (t.len() < 2_000 && !t.contains("\nhttps://")).then(|| qr(&lists, t));
         for r in [text(&lists, t)].into_iter().chain(as_qr) {
             assert_eq!(
-                (r.level, r.complete),
+                (r.level, r.complete()),
                 (*level, *complete),
                 "{listed:?} {t:?}: {:?}",
                 r.items
@@ -1408,7 +1412,7 @@ fn too_many_names_across_line_breaks_are_never_complete() {
     ] {
         let r = text(&lists, &t);
         assert!(
-            !r.complete || r.level == Level::Danger,
+            !r.complete() || r.level == Level::Danger,
             "{t:.20}: {:?}",
             r.level
         );
@@ -1416,7 +1420,7 @@ fn too_many_names_across_line_breaks_are_never_complete() {
     // A long ordinary message is not near it.
     let prose = "Hola Ana, te escribo\nporque el pedido.\nSaludos de tu tienda\n";
     let r = text(&lists, &prose.repeat(1_000));
-    assert_eq!((r.level, r.complete), (Level::Empty, true));
+    assert_eq!((r.level, r.complete()), (Level::Empty, true));
 }
 
 /// The values of a QR card are written one in a line, and are not one address: only a listed name
@@ -1429,7 +1433,7 @@ fn the_values_of_a_qr_card_are_not_joined() {
         "MECARD:N:phish;URL:tienda.test;EMAIL:ana@correo.test;;",
     );
     assert_eq!(
-        (r.level, r.complete),
+        (r.level, r.complete()),
         (Level::NoMatch, true),
         "{:?}",
         r.items
@@ -1437,10 +1441,10 @@ fn the_values_of_a_qr_card_are_not_joined() {
 }
 
 /// Ordinary messages with percent signs, symbols and escapes: each has the level it has without
-/// any rule about disguises, and the check is complete.
+/// any rule about disguises, and the check is complete when every address is written plainly.
 #[test]
 fn ordinary_messages_stay_clean() {
-    use Level::{Empty, NoMatch};
+    use Level::{Empty, NoMatch, Unchecked};
     let lists = Data {
         psl: b"KPS1\nde\nes\nexample\nmd\ntest\nzip\n".to_vec(),
         ..Data::default()
@@ -1451,39 +1455,18 @@ fn ordinary_messages_stay_clean() {
             "Hoy 50% de descuento en tienda.test, solo hasta el domingo",
             NoMatch,
         ),
-        ("Ahorra un 20%dto.test en toda la web", NoMatch),
-        ("50%descuento.test te espera", NoMatch),
-        ("100%fabrica.test muebles a medida", NoMatch),
-        ("Rebajas 30%de.descuento en zapatos", Empty),
-        ("Un 10%calzado.test m\u{E1}s barato", NoMatch),
-        ("El 5%electro.example de regalo", NoMatch),
-        ("Somos 100%bebe.test, ropa ecol\u{F3}gica", NoMatch),
-        ("Llevate un 25%extra.example hoy", NoMatch),
         ("IVA 21%incluido en tienda.test/ofertas", NoMatch),
         ("Precio 19,99\u{20AC} en tienda.test/oferta?id=3", NoMatch),
-        ("Precio:19.99\u{20AC}tienda.test", NoMatch),
-        (
-            "\u{2705}tienda.test \u{1F449}reservas.hotel.test \u{1F4DE}600000000",
-            NoMatch,
-        ),
-        ("\u{1F449}https://tienda.test/oferta\u{1F448}", NoMatch),
         ("\u{AB}tienda.test\u{BB} es nuestra web", NoMatch),
-        ("La web\u{2014}tienda.test\u{2014}ya funciona", NoMatch),
         (
             "Escribe a ana.lopez+web@correo.test o a info@tienda.test",
             NoMatch,
         ),
-        ("Escribe a ana%20lopez@correo.test", NoMatch),
-        ("Te mando informe%20final.pdf y foto%20playa.jpg", Empty),
-        ("Te mando factura%202026.zip", NoMatch),
-        ("Descarga manual%20de%20uso.md", NoMatch),
         (
             "Mira https://tienda.test/buscar?q=zapatos%20rojos&desc=50%25",
             NoMatch,
         ),
         ("Mira tienda.test/buscar?q=zapatos%20rojos", NoMatch),
-        ("Entra en tienda.test%20 y compra", NoMatch),
-        ("mailto:info@tienda.test?subject=Hola%20Ana", NoMatch),
         (
             "https://www.tienda.test/r?url=https%3A%2F%2Fsocio.test%2Fpromo",
             NoMatch,
@@ -1496,32 +1479,68 @@ fn ordinary_messages_stay_clean() {
             "https://wa.example/34600000000?text=Hola%20tienda.test%20quiero",
             NoMatch,
         ),
-        ("Producto\u{AE}.test no es una web", NoMatch),
-        ("N\u{BA}3.test", NoMatch),
-        ("Caf\u{E9}Marca\u{2122}.example", NoMatch),
-        ("Temperatura 20\u{BA}C.test una prueba", NoMatch),
-        ("1\u{BA}A.test la clase", NoMatch),
-        ("\u{BD}kg.de patatas", NoMatch),
         ("\u{2026}tienda.test", NoMatch),
         ("Hola.Es Ana. Nos vemos.Ok", NoMatch),
         ("Tu c\u{F3}digo es 123456. No lo compartas.", Empty),
         ("Quedamos a las 20:30 en C/ Mayor 5, 2\u{BA}B", Empty),
-        ("reunion.pdf%20adjunto.test", NoMatch),
-        ("Tel.\u{2121}600000000.test", NoMatch),
         ("https://tienda.test/oferta%20verano.", NoMatch),
         ("https://tienda.test:443/a%20b", NoMatch),
     ];
     for (t, level) in rows {
         let r = text(&lists, t);
-        assert_eq!((r.level, r.complete), (level, true), "{t:?}: {:?}", r.items);
+        assert_eq!(
+            (r.level, r.complete()),
+            (level, true),
+            "{t:?}: {:?}",
+            r.items
+        );
     }
-    // The one exception. A browser reads `marca.testtm`, no public name: nothing good is said
+    // One that is not written plainly is never complete (`check::gate`), and nothing more is said.
+    let not_plain = [
+        "Ahorra un 20%dto.test en toda la web",
+        "50%descuento.test te espera",
+        "100%fabrica.test muebles a medida",
+        "Rebajas 30%de.descuento en zapatos",
+        "Un 10%calzado.test m\u{E1}s barato",
+        "El 5%electro.example de regalo",
+        "Somos 100%bebe.test, ropa ecol\u{F3}gica",
+        "Llevate un 25%extra.example hoy",
+        "Precio:19.99\u{20AC}tienda.test",
+        "\u{2705}tienda.test \u{1F449}reservas.hotel.test \u{1F4DE}600000000",
+        "\u{1F449}https://tienda.test/oferta\u{1F448}",
+        "La web\u{2014}tienda.test\u{2014}ya funciona",
+        "Escribe a ana%20lopez@correo.test",
+        "Te mando informe%20final.pdf y foto%20playa.jpg",
+        "Te mando factura%202026.zip",
+        "Descarga manual%20de%20uso.md",
+        "Entra en tienda.test%20 y compra",
+        "mailto:info@tienda.test?subject=Hola%20Ana",
+        "Producto\u{AE}.test no es una web",
+        "N\u{BA}3.test",
+        "Caf\u{E9}Marca\u{2122}.example",
+        "Temperatura 20\u{BA}C.test una prueba",
+        "1\u{BA}A.test la clase",
+        "\u{BD}kg.de patatas",
+        "reunion.pdf%20adjunto.test",
+        "Tel.\u{2121}600000000.test",
+    ];
+    for t in not_plain {
+        let r = text(&lists, t);
+        assert_eq!((r.level, r.complete()), (Unchecked, false), "{t:?}");
+        assert_eq!(r.issues, [IssueCode::Unparsable], "{t:?}");
+        assert!(
+            r.items.iter().all(|i| i.level == NoMatch),
+            "{t:?}: {:?}",
+            r.items
+        );
+    }
+    // A browser reads `marca.testtm`, no public name: nothing good is said
     // about the piece before the sign.
     let r = text(
         &lists,
         "Marca\u{2122} registrada: visita marca.test\u{2122}",
     );
-    assert_eq!((r.level, r.complete), (Level::Unchecked, false));
+    assert_eq!((r.level, r.complete()), (Level::Unchecked, false));
 }
 
 /// An address with a symbol, or an escape, in the hidden password of a wifi still raises its issue.
@@ -1540,6 +1559,6 @@ fn disguised_address_in_a_wifi_password_is_a_report_issue() {
             vec![IssueCode::WifiPasswordHoldsAddress],
             "{password}"
         );
-        assert!(!r.complete, "{password}");
+        assert!(!r.complete(), "{password}");
     }
 }

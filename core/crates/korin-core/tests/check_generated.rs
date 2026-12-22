@@ -32,9 +32,9 @@ fn fault(line: &str) -> Option<String> {
         results.push(("pasted", pasted(&listed), pasted(&clean)));
     }
     results.into_iter().find_map(|(way, listed, clean)| {
-        let is_good = clean.complete && matches!(clean.level, Level::NoMatch | Level::Empty);
+        let is_good = clean.complete() && matches!(clean.level, Level::NoMatch | Level::Empty);
         if listed.level != Level::Danger {
-            let (level, complete) = (listed.level, listed.complete);
+            let (level, complete) = (listed.level, listed.complete());
             Some(format!(
                 "{way}, {host} listed: {level:?}, complete {complete}: {text:?}"
             ))
