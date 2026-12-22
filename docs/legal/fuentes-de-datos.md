@@ -1329,9 +1329,8 @@ publica nada. El método completo y sus límites los escribe el Plan 5c (tarea F
 una a una cuenta como confirmación de las entradas revisadas.
 
 **Límite declarado.** La lista de popularidad solo ve webs: no ve nombres que no son webs (servidores de API, de
-operadores o de infraestructura) ni webs pequeñas. Lo que evita que se repita el defecto del 2026-12-20 no es la
-regla 5, sino que las listas de voluntarios están fuera, la regla de naturaleza de la fuente y la medición previa a
-la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
+operadores o de infraestructura) ni webs pequeñas. La protección principal es
+medir cada fuente antes de admitirla (§1.5) y la regla de naturaleza de la fuente (regla 6, §10.9), no la regla 5.
 
 ### 10.2 Lista de popularidad: Chrome UX Report (CrUX)
 
@@ -1947,7 +1946,7 @@ regla de retirada.
   - (d) Solo el nombre exacto de `dns.query` o `tls.sni` con `content` igual al dominio
     (o `endswith`). Nada de patrones parciales, URL ni contenido HTTP. Se descartan las reglas cuyo
     `msg` diga «compromised» o «legitimate».
-  - (e) No se usa la extracción de tweedge (`hosts.tweedge.net`), que no aplica (b) ni (c).
+  - (e) No se usa ninguna extracción hecha por terceros: solo el fichero de ET.
   - (f) Aviso BSD completo en `NOTICE` y «Licencias». «Emerging Threats» y «Proofpoint» solo en
     la atribución; nunca para promocionar EgtKorin (cláusula 3).
   - (g) Mensaje neutro: «bloqueado porque figura en Emerging Threats Open (phishing)».

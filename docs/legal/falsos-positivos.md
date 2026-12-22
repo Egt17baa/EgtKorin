@@ -97,27 +97,29 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > Esta es una respuesta automática. Este buzón solo atiende dos cosas: las reclamaciones formales sobre un dominio
 > que figura en las listas que publica EgtKorin y las solicitudes de protección de datos personales.
 >
-> **Si crees que una web figura por error en las listas**, usa el formulario «Falso positivo» en
-> github.com/Egt17baa/EgtKorin/issues: una respuesta automática te dirá lo que consta en las listas publicadas y, cuando
-> sea posible, de qué fuentes viene y dónde pedir la corrección. Quien use EgtKorin puede pulsar «Permitir este
-> dominio».
+> **Si crees que una web figura por error en las listas**, avisa en github.com/Egt17baa/EgtKorin/issues con el
+> formulario «Falso positivo», si ya está disponible: con él, una respuesta automática te dirá lo que consta en
+> las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección. Quien use
+> EgtKorin puede pulsar «Permitir este dominio».
 >
 > **Para que un mensaje cuente como reclamación formal** tiene que:
 > 1. venir del titular del dominio, de quien actúe en su nombre o de una autoridad;
-> 2. decir quién reclama (nombre y apellidos o razón social) y, si actúas en nombre de otro, en nombre de quién;
+> 2. decir quién reclama (nombre y apellidos o razón social, y una dirección de contacto) y, si actúas en nombre
+>    de otro, en nombre de quién;
 > 3. escribir el dominio o los dominios exactos;
-> 4. explicar brevemente por qué pides que se retire;
-> 5. probar que el dominio es tuyo: enviando el mensaje desde una dirección de correo de ese dominio, publicando en
->    su DNS un registro TXT `egtkorin-reclamacion=<fecha de tu mensaje, AAAA-MM-DD>`, o con un escrito firmado por tu
->    abogado o representante;
+> 4. pedir expresamente que se retire y explicar brevemente por qué;
+> 5. probar que el dominio es tuyo (no se exige a una autoridad): enviando el mensaje desde una dirección de
+>    correo de ese dominio, con el correo autenticado (SPF o DKIM), publicando en su DNS un registro TXT
+>    `egtkorin-reclamacion=<fecha de tu mensaje, AAAA-MM-DD>`, o con un escrito firmado por tu abogado o
+>    representante;
 > 6. estar escrito en español o en inglés.
 >
-> Si cumple todo esto y el dominio figura en una lista de peligro, sale de ella en la siguiente publicación de las
-> listas, y después se estudia el caso. Esa retirada no es una valoración de la web ni el reconocimiento de lo que
-> dice la reclamación.
+> Primero comprobamos estos requisitos. Si se cumplen todos y el dominio figura en una lista de peligro, sale de
+> ella en la primera publicación de las listas posterior a esa comprobación, y después se estudia el caso. Esa
+> retirada no es una valoración de la web ni el reconocimiento de lo que dice la reclamación.
 >
-> **Para una solicitud de protección de datos** (acceso, rectificación, supresión, oposición u otra), di qué derecho
-> ejerces y sobre qué dato (por ejemplo, un dominio que te identifica).
+> **Para una solicitud de protección de datos** (acceso, rectificación, supresión, oposición u otra), di qué
+> derecho ejerces y sobre qué dato (por ejemplo, un dominio que te identifica).
 >
 > Otros mensajes no reciben respuesta. EgtKorin es un proyecto personal sin ánimo de lucro.
 >
@@ -125,27 +127,29 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 >
 > ---
 >
-> This is an automatic reply. This mailbox only handles two things: formal complaints about a domain that is in the
-> lists EgtKorin publishes, and personal data protection requests.
+> This is an automatic reply. This mailbox only handles two things: formal complaints about a domain that is in
+> the lists EgtKorin publishes, and personal data protection requests.
 >
-> **If you think a website is in the lists by mistake**, use the "False positive" form at
-> github.com/Egt17baa/EgtKorin/issues: an automatic reply will tell you what the published lists show and, when
-> possible, which sources it comes from and where to ask for a correction. Anyone using EgtKorin can tap «Allow this
-> domain».
+> **If you think a website is in the lists by mistake**, report it at github.com/Egt17baa/EgtKorin/issues with the
+> "False positive" form, if it is already available: with it, an automatic reply will tell you what the published
+> lists show and, when possible, which sources it comes from and where to ask for a correction. Anyone using
+> EgtKorin can tap «Allow this domain».
 >
 > **For a message to count as a formal complaint** it must:
 > 1. come from the holder of the domain, from someone acting on their behalf, or from an authority;
-> 2. say who is complaining (full name or company name) and, if you act for someone else, for whom;
+> 2. say who is complaining (full name or company name, and a contact address) and, if you act for someone else,
+>    for whom;
 > 3. give the exact domain name or names;
-> 4. briefly explain why you ask for its removal;
-> 5. prove that the domain is yours: by sending the message from an e-mail address at that domain, by publishing in
->    its DNS a TXT record `egtkorin-reclamacion=<date of your message, YYYY-MM-DD>`, or with a letter signed by your
->    lawyer or representative;
+> 4. expressly ask for its removal and briefly explain why;
+> 5. prove that the domain is yours (not required from an authority): by sending the message from an e-mail
+>    address at that domain, with the e-mail authenticated (SPF or DKIM), by publishing in its DNS a TXT record
+>    `egtkorin-reclamacion=<date of your message, YYYY-MM-DD>`, or with a letter signed by your lawyer or
+>    representative;
 > 6. be written in Spanish or English.
 >
-> If it meets all of this and the domain is in a danger list, it leaves that list in the next publication of the
-> lists, and the case is studied afterwards. That removal is not an assessment of the website nor an acceptance of
-> what the complaint says.
+> We first check these requirements. If all of them are met and the domain is in a danger list, it leaves that
+> list in the first publication of the lists after that check, and the case is studied afterwards. That removal is
+> not an assessment of the website nor an acceptance of what the complaint says.
 >
 > **For a data protection request** (access, rectification, erasure, objection or another), say which right you
 > exercise and about which data (for example, a domain that identifies you).
