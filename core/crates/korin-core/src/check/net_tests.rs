@@ -133,6 +133,10 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
         // A break inside an escape.
         "https://a.test/?text=%7\n0hish.test\u{E9}",
         "https://a.test/?text=%2\r\n5\t70hish.test\u{E9}",
+        // A break between two escapes of one character.
+        "https://a.test/?text=phish%25E3\n%2580%2582test",
+        "https://a.test/?text=phish%25E3\r\n%2580\t%2582test",
+        "https://a.test/?text=p%25F0\t%259D\n%2592\r%25BDish.test",
     ] {
         for (how, report) in [("pasted", pasted(&listed, text)), ("QR", qr(&listed, text))] {
             if is_good(&report) {
@@ -414,12 +418,14 @@ const CODES: [&str; 40] = [
     "BCD\n002\n1\nSCT\n\n{}\nES9121000418450200051332\nEUR1\n\n\nHola",
 ];
 
-/// A way to write a text that a reader decodes. All but the first two are only for a QR code.
+/// A way to write a text that a reader decodes. All but the first three are only for a QR code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Code {
     Percent,
     /// With a line break inside each escape.
     Broken,
+    /// With a line break or a tab after each escape, so between the ones of one character too.
+    Between,
     Quoted,
     Backslash,
     Fold,
@@ -430,7 +436,7 @@ fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
     let mut out = String::new();
     for c in text.chars() {
         let sign = match code {
-            Code::Percent | Code::Broken => '%',
+            Code::Percent | Code::Broken | Code::Between => '%',
             Code::Quoted => '=',
             Code::Backslash => '\\',
             Code::Fold => '\n',
@@ -443,6 +449,11 @@ fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
             Code::Broken => {
                 let hex = bytes.iter().map(|b| format!("%{b:02X}"));
                 out.extend(hex.map(|hex| format!("{}\n{}\r{}", &hex[..1], &hex[1..2], &hex[2..])));
+            }
+            Code::Between => {
+                let breaks = ["\n", "\t", "\r\n"].iter().cycle();
+                let all = bytes.iter().zip(breaks);
+                out.extend(all.map(|(b, space)| format!("%{b:02X}{space}")));
             }
             Code::Quoted => out.extend(bytes.iter().map(|b| format!("={b:02X}"))),
             Code::Backslash => out.extend(['\\', c]),
@@ -457,6 +468,7 @@ struct Judge {
     listed: crate::check::CheckLists,
     names: Vec<String>,
     count: std::sync::atomic::AtomicUsize,
+    over: std::sync::atomic::AtomicUsize,
     missed: std::sync::Mutex<Vec<String>>,
 }
 
@@ -467,14 +479,20 @@ impl Judge {
             listed: lists(&names.each_ref().map(String::as_str), MatchKind::Exact),
             names: names.to_vec(),
             count: Default::default(),
+            over: Default::default(),
             missed: Default::default(),
         }
     }
 
-    /// With a listed name in view, `text` is no good result, and the net alone sees it.
+    /// With a listed name in view, `text` is no good result, and the net alone sees it, or says that
+    /// there was too much to read.
     fn see(&self, text: &str, code: bool) {
         let is_listed = |name: &str| self.names.iter().any(|listed| listed == name);
-        let seen = Net::of(&[text], code, &is_listed, &mut Clock::endless()).hit;
+        let net = Net::of(&[text], code, &is_listed, &mut Clock::endless());
+        if net.over {
+            self.over.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let seen = net.hit || net.over;
         let good = if code {
             is_good(&qr(&self.listed, text))
         } else {
@@ -491,7 +509,11 @@ impl Judge {
     fn done(self, what: &str) {
         let missed = self.missed.into_inner().expect("no panic");
         let count = self.count.into_inner();
-        println!("{what}: {count} checks, {} missed", missed.len());
+        let over = self.over.into_inner();
+        println!(
+            "{what}: {count} checks, {} missed, {over} past the bounds",
+            missed.len()
+        );
         let shown = missed.iter().take(40).cloned().collect::<Vec<_>>();
         assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
     }
@@ -609,9 +631,14 @@ fn every_place_of_a_listed_name(whole: bool) {
                 }
                 let bare = format!("{c}{name}{c}");
                 let twice = encoded(&bare, Code::Percent, || true);
+                let between = encoded(&bare, Code::Between, || true);
                 let mut all = vec![
                     encoded(&bare, Code::Percent, || true),
                     encoded(&bare, Code::Broken, || true),
+                    encoded(&between, Code::Percent, || false),
+                    // The signs as they are, a line break too.
+                    format!("{c}{}{c}", encoded(name, Code::Between, || true)),
+                    between,
                     encoded(&twice, Code::Percent, || false),
                 ];
                 if *code {
@@ -708,16 +735,21 @@ fn any_mix(random: &mut Random) -> (String, bool) {
             random.of(&[
                 Code::Percent,
                 Code::Broken,
+                Code::Between,
                 Code::Quoted,
                 Code::Backslash,
                 Code::Fold,
             ])
         } else {
-            random.of(&[Code::Percent, Code::Broken])
+            random.of(&[Code::Percent, Code::Broken, Code::Between])
         };
         let one_in = random.of(&[1, 2, 6]);
         if how == Code::Quoted && before == '\n' {
             // After the `=` of a parameter it would be a soft break, and be dropped with it.
+            continue;
+        }
+        if how == Code::Between && folds {
+            // Who drops the breaks between the escapes drops the ones of the folds, not their spaces.
             continue;
         }
         if how == Code::Fold {

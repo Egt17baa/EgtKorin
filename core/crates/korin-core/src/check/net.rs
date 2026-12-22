@@ -41,6 +41,8 @@ const READINGS: usize = 64;
 /// Characters of a name and of a label, at most.
 const NAME: usize = 253;
 const LABEL: usize = 63;
+/// What a browser drops from an address before it reads it, and may be inside an escape.
+const BREAKS: [char; 3] = ['\t', '\n', '\r'];
 /// Characters of a decomposed text that may be one when composed.
 const DECOMPOSED: usize = 4;
 
@@ -307,15 +309,26 @@ fn read_char(c: char) -> String {
 }
 
 /// `text` as each reader that decodes it once has it: with `%XX`, and in a QR code (`code`) also with
-/// `=XX` and its soft line breaks, with `\` escapes, and without the folds of the lines of a card.
+/// `=XX`, with its soft line breaks or without any, with `\` escapes, and without the folds of the
+/// lines of a card.
+///
+/// A browser drops every tab and line break first. Here they are only dropped where one would keep
+/// an escape from being read: at the end of a name, the next line would be glued to it.
 fn readings(text: &str, code: bool) -> Vec<String> {
+    let has_breaks = text.contains(BREAKS);
     let mut out = Vec::new();
     if text.contains('%') {
-        out.push(decoded(text, '%'));
+        out.push(decoded(text, '%', false));
+        if has_breaks {
+            out.push(decoded(text, '%', true));
+        }
     }
     if code && text.contains('=') {
-        let text = text.replace("=\r\n", "").replace("=\n", "");
-        out.push(decoded(&text, '='));
+        let soft = text.replace("=\r\n", "").replace("=\n", "");
+        out.push(decoded(&soft, '=', false));
+        if has_breaks {
+            out.push(decoded(text, '=', true));
+        }
     }
     if code && text.contains('\\') {
         out.push(unescaped(text, true));
@@ -328,30 +341,47 @@ fn readings(text: &str, code: bool) -> Vec<String> {
     out
 }
 
-/// `text` with each `sign` and two hexadecimal digits read as the byte they say. A browser drops the
-/// tabs and line breaks before it reads them, so they may be among them.
-fn decoded(text: &str, sign: char) -> String {
+/// `text` with each `sign` and two hexadecimal digits read as the byte they say, with tabs and line
+/// breaks among them too; and with `join`, between the escapes of one character.
+fn decoded(text: &str, sign: char, join: bool) -> String {
     let bytes = text.as_bytes();
-    let digit = |from: usize| {
+    // The first byte that is no tab nor line break, and where the next one is.
+    let visible = |from: usize| {
         let rest = bytes.get(from..).unwrap_or_default();
         let at = rest.iter().position(|b| !b"\t\n\r".contains(b))?;
-        let digit = char::from(*rest.get(at)?).to_digit(16)?;
-        Some((u8::try_from(digit).ok()?, from + at + 1))
+        Some((*rest.get(at)?, from + at + 1))
+    };
+    let digit = |from: usize| {
+        let (byte, next) = visible(from)?;
+        let digit = char::from(byte).to_digit(16)?;
+        Some((u8::try_from(digit).ok()?, next))
+    };
+    // The byte of the escape whose sign is right before `from`.
+    let code = |from: usize| {
+        let (high, next) = digit(from)?;
+        let (low, next) = digit(next)?;
+        Some((high << 4 | low, next))
     };
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
+    // How many bytes the character of the last escapes still needs.
+    let mut left = 0_u32;
     while let Some(&byte) = bytes.get(at) {
-        let code = digit(at + 1).filter(|_| char::from(byte) == sign);
-        match code.and_then(|(high, next)| Some((high, digit(next)?))) {
-            Some((high, (low, next))) => {
-                out.push(high << 4 | low);
-                at = next;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
+        let next = if join && left > 0 { visible(at) } else { None };
+        let more = next
+            .filter(|(byte, _)| char::from(*byte) == sign)
+            .and_then(|(_, next)| code(next))
+            .filter(|(byte, _)| byte.leading_ones() == 1);
+        if let Some((byte, next)) = more {
+            out.push(byte);
+            (at, left) = (next, left - 1);
+            continue;
         }
+        let first = code(at + 1).filter(|_| char::from(byte) == sign);
+        let (read, next) = first.unwrap_or((byte, at + 1));
+        out.push(read);
+        at = next;
+        left = first.map_or(0, |(byte, _)| byte.leading_ones().saturating_sub(1));
     }
     String::from_utf8_lossy(&out).into_owned()
 }
