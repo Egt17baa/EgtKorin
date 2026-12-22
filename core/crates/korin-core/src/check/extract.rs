@@ -766,8 +766,14 @@ pub enum QrRead {
     Message,
     /// As one address (a URL, an e-mail): a tab or a line break inside its host is no end of it.
     Address,
-    /// The whole content of a form whose values are read one by one: only the danger lists are
-    /// asked about the names in it.
+    /// As a message, or as one address if it starts with a scheme and has no space, but how it is
+    /// written is no doubt: the name of a wifi, the label of a place, and what is also in a
+    /// [`QrRead::Raw`] text.
+    Unjudged,
+    /// Only how it is written is judged: a key that nobody knows, with its value.
+    Raw,
+    /// The whole content of a form whose values are read one by one, or a key of it: only the danger
+    /// lists are asked about the names in it.
     Whole,
 }
 
@@ -789,12 +795,24 @@ pub(crate) fn scan_values(
 ) -> Scan {
     let mut all = extract_with_spans("", psl, limits, clock);
     for value in values {
-        if value.read == QrRead::Whole {
-            all.gate.ask(&value.text);
-            continue;
-        }
-        let address = value.read == QrRead::Address;
+        let address = match value.read {
+            QrRead::Whole => {
+                all.gate.ask(&value.text);
+                continue;
+            }
+            QrRead::Raw => {
+                all.gate
+                    .add(Gate::of(&value.text, limits.link_bytes, clock));
+                continue;
+            }
+            QrRead::Message => false,
+            QrRead::Address => true,
+            QrRead::Unjudged => is_one_address(&value.text),
+        };
         let mut scan = extract_with_spans(&value.text, psl, limits, clock);
+        if value.read == QrRead::Unjudged {
+            scan.gate = Gate::unjudged(&value.text);
+        }
         scan.join_breaks(&value.text, address, psl, limits, clock);
         all.append(scan, limits);
     }
@@ -1604,6 +1622,10 @@ fn take_link(
             out.push(Cow::Borrowed(link), ItemSource::Link);
         }
         let raw = rest.get(..len).unwrap_or_default();
+        // The link is no web page, but a reader sees the names in it.
+        for part in raw.split("..") {
+            out.look_for_parts(part);
+        }
         return (start + len, raw.chars().next_back());
     }
     out.link_until = ahead.host_part_stop(text, start + prefix.len);
@@ -1622,10 +1644,6 @@ fn take_link(
         PrefixKind::Www => 0,
         _ => prefix.len,
     };
-        // The link is no web page, but a reader sees the names in it.
-        for part in raw.split("..") {
-            out.look_for_parts(part);
-        }
     let name_end = leading_name_end(raw, name_from, host_end);
     let after_name = raw.get(name_end..host_end).unwrap_or_default();
     let plain_host = after_name.is_empty()

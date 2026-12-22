@@ -641,6 +641,65 @@ fn every_way_in_passes_the_gate() {
     }
 }
 
+/// No app opens the name of a network or the label of a place: how they are written is no doubt, but
+/// a listed name in them is «Peligro», and in a password it is said.
+#[test]
+fn a_value_that_no_app_opens_is_only_looked_up() {
+    let clean = lists(&[], MatchKind::Exact);
+    let listed = lists(&["phish.test"], MatchKind::Exact);
+    let name = "\u{2776}phish.test";
+    for code in [
+        format!("WIFI:S:{name};T:WPA;P:clave;;"),
+        format!("geo:1,2?q={name}"),
+    ] {
+        assert!(qr(&clean, &code).complete(), "{code}");
+        assert_eq!(qr(&listed, &code).level, Level::Danger, "{code}");
+    }
+    let r = qr(&listed, "WIFI:S:Casa;T:WPA;P:_phish.test_;;");
+    assert_eq!(r.issues, [IssueCode::WifiPasswordHoldsAddress], "{r:#?}");
+    for (code, complete) in [
+        ("WIFI:S:Bar_Pepe_1.er_piso;T:WPA;P:a.b_c;;", true),
+        ("geo:1,2?q=1,2(Bar_1.er_piso)", true),
+        ("SMSTO:600111222:Bar_1.er_piso", false),
+    ] {
+        assert_eq!(qr(&clean, code).complete(), complete, "{code}");
+    }
+}
+
+/// The key that nobody knows, or the line without one, is judged with its value as it is written.
+#[test]
+fn an_unknown_key_is_judged_as_text() {
+    let clean = lists(&[], MatchKind::Exact);
+    let card = |line: &str| format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n{line}\nEND:VCARD");
+    for (code, complete) in [
+        (card("X-ABLabel:Casa"), true),
+        (card("item1.X-ABLabel:_$!<HomePage>!$_"), true),
+        (card("item1.URL:https://tienda.test"), true),
+        (card("LUGAR:tienda.test"), true),
+        (card("ORG:Tienda S.L.;Ventas"), true),
+        (card("GEO:40.4168;-3.7038"), true),
+        (card("NOTE:Tienda S.L.;Ventas"), false),
+        (card("X_A:https://tienda.test"), false),
+        (card("X-SOCIALPROFILE;TYPE=x:https://tienda.test"), false),
+        (
+            "MECARD:N:Ana;X_A:https\\://tienda.test;;".to_string(),
+            false,
+        ),
+        (
+            "sms:600111222?x_a=https%3A%2F%2Ftienda.test".to_string(),
+            false,
+        ),
+        (card("X_WEB.tienda:hola"), false),
+        (card("a_b.test:hola"), false),
+        (card("a_b.test"), false),
+        ("MECARD:N:Ana;WEB:tienda.test;;".to_string(), true),
+        ("MECARD:N:Ana;a_b.test:hola;;".to_string(), false),
+        ("sms:600111222?body=Hola&a_b.test=1".to_string(), false),
+    ] {
+        assert_eq!(qr(&clean, &code).complete(), complete, "{code}");
+    }
+}
+
 /// Two readers that no other part of the check has: one that drops a break in the text, and one that
 /// looks for names in the path of an address that is written plainly.
 #[test]

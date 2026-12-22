@@ -184,10 +184,12 @@ pub struct QrSummary {
 }
 
 impl QrSummary {
-    /// The [`QrSummary::values`], one per line.
+    /// The [`QrSummary::values`], one per line, but the ones that are only judged ([`QrRead::Raw`]):
+    /// their parts are there.
     #[must_use]
     pub fn text_for_links(&self) -> String {
-        let texts: Vec<&str> = self.values.iter().map(|v| v.text.as_str()).collect();
+        let values = self.values.iter().filter(|v| v.read != QrRead::Raw);
+        let texts: Vec<&str> = values.map(|v| v.text.as_str()).collect();
         texts.join("\n")
     }
 }
@@ -430,6 +432,12 @@ impl<'l> Out<'l> {
         self.value(text, read);
     }
 
+    /// A part of the content that no app opens, or whose judgement is another text's
+    /// ([`QrRead::Unjudged`]).
+    fn unjudged(&mut self, text: &str) {
+        self.value(text, QrRead::Unjudged);
+    }
+
     /// A part of the content that is one address.
     fn address(&mut self, text: &str) {
         self.value(text, QrRead::Address);
@@ -590,6 +598,7 @@ fn holds_address(
     let mut clock = Clock::endless();
     let mut scan = extract_with_spans(text, psl, limits, &mut clock);
     scan.join_breaks(text, true, psl, limits, &mut clock);
+    scan.gate.ask(text);
     let found = scan.extracted;
     let is_name = |asked: &Asked| {
         psl.is_some_and(|psl| has_known_suffix(&asked.host, psl)) || is_listed(&asked.host)
@@ -598,7 +607,6 @@ fn holds_address(
     if !found.items.is_empty()
         || scan.asked.iter().any(is_name)
         || scan.gate.names().flatten().any(is_odd_name)
-    scan.gate.ask(text);
         || (psl.is_some() && !scan.doubts.is_empty())
     {
         return true;
@@ -1060,7 +1068,7 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
         }
     };
     out.field("ssid", &ssid);
-    out.link(&ssid);
+    out.unjudged(&ssid);
     match security.as_deref() {
         None | Some("") => out.signal(SignalCode::QrWifiOpen, &ssid),
         Some(t) => {
@@ -1202,12 +1210,8 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             "TEL" => Contact::add(&mut contact.tels, &value),
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
-            _ => {
-                if !is_word(key.trim()) {
-                    out.link(&unescape(key));
-                }
-                out.link(&value);
-            }
+            _ if is_known(key.trim(), MECARD_KEYS) => out.link(&value),
+            _ => unknown_segment(&segment, key, &value, out),
         }
     }
     contact.emit(out)
@@ -1265,6 +1269,7 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             continue;
         };
         let (name, parameters) = head.split_once(';').unwrap_or((head, ""));
+        let full_name = name;
         let name = name
             .rsplit('.')
             .next()
@@ -1280,15 +1285,24 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             continue;
         }
         let value = out.clean(value, End::Wide);
-        let grouped = head.contains('.');
-        if grouped || !is_word(head) {
-            let head = vcard_unescape(&out.clean(head, End::Wide));
-            if is_word(&head.replace('.', "")) && is_property(&name) {
-                // A known property and its group (`item1.TEL`).
-                out.value(&head, QrRead::Whole);
-            } else {
-                out.link(&head);
-            }
+        // What is syntax: the group of an app and a known name.
+        let (group, _) = full_name.rsplit_once('.').unwrap_or_default();
+        let own = if is_group(group) {
+            head.get(group.len() + 1..).unwrap_or_default()
+        } else {
+            head
+        };
+        let known = is_known(&name, PROPERTIES) && (group.is_empty() || is_group(group));
+        let head = vcard_unescape(&out.clean(head, End::Wide));
+        if own.contains('.') || !is_word(own) {
+            // More than a name and words.
+            out.link(&head);
+        } else {
+            out.value(&head, QrRead::Whole);
+        }
+        if !known {
+            let own = out.clean(own, End::Wide).into_owned();
+            out.value(&vcard_unescape(&format!("{own}:{value}")), QrRead::Raw);
         }
         let encoding = encoding(parameters);
         if encoding != Encoding::None {
@@ -1326,7 +1340,13 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             }
             "EMAIL" => Contact::add(&mut contact.emails, &vcard_unescape(&value)),
             "URL" => Contact::add(&mut contact.urls, &vcard_unescape(&value)),
-            _ => out.link(&vcard_unescape(&value)),
+            "ADR" | "GEO" | "ORG" if known => {
+                for part in split_unescaped(&value, ';') {
+                    out.link(&vcard_unescape(part));
+                }
+            }
+            _ if known => out.link(&vcard_unescape(&value)),
+            _ => out.unjudged(&vcard_unescape(&value)),
         }
     }
     if contact.name.is_none() {
@@ -1338,13 +1358,22 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
 }
 
 /// The forms of `KEY:VALUE;` segments that are a text here and a bookmark, a mail or a contact for
-/// some apps, each with its keys whose value is an address.
-const SEGMENTED: [(&str, &[&str]); 4] = [
-    ("MECARD:", &["URL", "EMAIL"]),
-    ("MEBKM:", &["URL"]),
-    ("MATMSG:", &["TO"]),
-    ("BIZCARD:", &["E"]),
+/// some apps, each with its keys and the ones whose value is an address.
+const SEGMENTED: [(&str, &str, &str); 4] = [
+    ("MECARD:", MECARD_KEYS, " EMAIL URL "),
+    ("MEBKM:", " TITLE URL ", " URL "),
+    ("MATMSG:", " BODY SUB TO ", " TO "),
+    ("BIZCARD:", " A B C E F M N T X ", " E "),
 ];
+
+/// A segment with a key that nobody knows: the whole of it is text, and its value may be read alone.
+fn unknown_segment(segment: &str, key: &str, value: &str, out: &mut Out<'_>) {
+    out.value(&unescape(segment), QrRead::Raw);
+    if !is_word(key.trim()) {
+        out.unjudged(&unescape(key));
+    }
+    out.unjudged(value);
+}
 
 /// Reads the values of `text`, a content that is of no other kind but that some apps read by its
 /// fields: `URL:` and `URI:`, `URLTO:title:url`, the [`SEGMENTED`] forms, and the lines that start
@@ -1368,7 +1397,7 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
         out.address(url.trim());
         return Some(());
     }
-    for (prefix, addresses) in SEGMENTED {
+    for (prefix, keys, addresses) in SEGMENTED {
         let Some(rest) = strip_prefix_ci(body, prefix) else {
             continue;
         };
@@ -1377,14 +1406,13 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
                 out.link(&unescape(segment));
                 continue;
             };
-            let (key, value) = (key.trim(), unescape(value));
-            if addresses.iter().any(|k| key.eq_ignore_ascii_case(k)) {
+            let value = unescape(value);
+            if is_known(key.trim(), addresses) {
                 out.address(value.trim());
-            } else {
-                if !is_word(key) {
-                    out.link(&unescape(key));
-                }
+            } else if is_known(key.trim(), keys) {
                 out.link(&value);
+            } else {
+                unknown_segment(segment, key, &value, out);
             }
         }
         return Some(());
@@ -1413,38 +1441,30 @@ fn unfolded(body: &str, keep: bool) -> Vec<String> {
     lines
 }
 
-/// The properties that a contact or a calendar event may have after a group (`item1.TEL`): these are
-/// no name of a site.
-const PROPERTIES: [&str; 24] = [
-    "ADR",
-    "BDAY",
-    "CATEGORIES",
-    "EMAIL",
-    "FN",
-    "GEO",
-    "IMPP",
-    "KEY",
-    "LABEL",
-    "LANG",
-    "LOGO",
-    "N",
-    "NICKNAME",
-    "NOTE",
-    "ORG",
-    "PHOTO",
-    "RELATED",
-    "ROLE",
-    "SOUND",
-    "TEL",
-    "TITLE",
-    "TZ",
-    "UID",
-    "URL",
-];
+/// The properties of a contact (vCard 2.1 to 4.0) and of a calendar event. The name of any other one
+/// is text, like its value.
+const PROPERTIES: &str = " ADR AGENT ANNIVERSARY BDAY CALADRURI CALURI CATEGORIES CLASS CLIENTPIDMAP \
+    EMAIL FBURL FN GENDER GEO IMPP KEY KIND LABEL LANG LOGO MAILER MEMBER N NAME NICKNAME NOTE ORG PHOTO \
+    PRODID PROFILE RELATED REV ROLE SORT-STRING SOUND SOURCE TEL TITLE TZ UID URL VERSION XML \
+    ACTION ATTACH ATTENDEE BEGIN CALSCALE COMMENT CONTACT CREATED DESCRIPTION DTEND DTSTAMP DTSTART DUE \
+    DURATION END EXDATE LAST-MODIFIED LOCATION METHOD ORGANIZER PRIORITY RDATE RECURRENCE-ID RESOURCES \
+    RRULE SEQUENCE STATUS SUMMARY TRANSP TRIGGER TZID TZNAME TZOFFSETFROM TZOFFSETTO TZURL ";
+/// The keys of a MECARD.
+const MECARD_KEYS: &str = " ADR BDAY EMAIL MEMO N NICKNAME NOTE ORG SOUND TEL TEL-AV URL ";
+/// The keys of the query of a phone number, a mail, a place or a payment.
+const QUERY_KEYS: &str = " ADDRESS AMOUNT BCC BODY CC EXP GAS GASLIMIT GASPRICE IN-REPLY-TO LABEL \
+    LIGHTNING MESSAGE Q R SUBJECT TIME TO UINT256 VALUE Z ";
 
-/// `name`, in upper case, is one of [`PROPERTIES`] or one that an app made up (`X-…`).
-fn is_property(name: &str) -> bool {
-    name.starts_with("X-") || PROPERTIES.contains(&name)
+/// `key`, whatever its letter case, is one of `keys`, each between spaces.
+fn is_known(key: &str, keys: &str) -> bool {
+    !key.is_empty()
+        && !key.contains(' ')
+        && keys.contains(&format!(" {} ", key.to_ascii_uppercase()))
+}
+
+/// `group` is what an app writes before the name of a property to join it to another (`item1`).
+fn is_group(group: &str) -> bool {
+    strip_prefix_ci(group, "item").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The properties of a vCard that hold a picture, a sound or a key.
@@ -1563,7 +1583,7 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
     if let Some(body) = param(query, "body").filter(|b| !b.is_empty()) {
         out.field("message", &body);
     }
-    query_links(query, out);
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1656,7 +1676,7 @@ fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
             }
         }
     }
-    query_links(query, out);
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1682,7 +1702,7 @@ fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
         out.field("query", &q);
     }
     out.parameters(parameters);
-    query_links(query, out);
+    query_links(query, true, out);
     Some(())
 }
 
@@ -1713,7 +1733,7 @@ fn bitcoin(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     out.field("method", "bitcoin");
     out.field("recipient", address);
-    query_links(query, out);
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1742,7 +1762,7 @@ fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
     out.field("method", "ethereum");
     out.field("recipient", &recipient);
     out.link(&percent_decode(path));
-    query_links(query, out);
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1876,10 +1896,10 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Every value of a query, percent-decoded, for the links. When the query, once decoded, holds a
+/// Every value of a query, percent-decoded, for the links; the `q` of a `place` is only its label. When the query, once decoded, holds a
 /// `WIFI` marker, a value whose decoded name holds a `P` key (`xP%3A=secret`) is dropped: the `=`
 /// split its password off the key. (A key written as it is, `P:=secret`, was cut before.)
-fn query_links(query: &str, out: &mut Out<'_>) {
+fn query_links(query: &str, place: bool, out: &mut Out<'_>) {
     let pairs: Vec<(String, String)> = params(query)
         .map(|(k, v)| (percent_decode(k), percent_decode(v)))
         .collect();
@@ -1894,10 +1914,20 @@ fn query_links(query: &str, out: &mut Out<'_>) {
         if armed && has_p_key(name, in_run) {
             out.hide(text);
         } else {
-            if !is_word(name) && !value.is_empty() {
+            if value.is_empty() {
                 out.link(name);
+            } else if name.eq_ignore_ascii_case("q") && place {
+                // The label of a place.
+                out.unjudged(value);
+            } else if is_known(name, QUERY_KEYS) {
+                out.link(value);
+            } else {
+                if !is_word(name) {
+                    out.unjudged(name);
+                }
+                out.value(&format!("{name}={value}"), QrRead::Raw);
+                out.unjudged(value);
             }
-            out.link(text);
         }
     }
 }
