@@ -21,10 +21,18 @@
 //! the safe side is a text, all of which goes to [`QrSummary::values`].
 //!
 //! **Every value of every form is read, unless it is written here that it is not**: a key nobody
-//! knows is read as a message. A URL or an e-mail field is one address. Not read: the wifi password
-//! (below); numbers of a phone, coordinates and accounts, once it is known that they are; the fixed
-//! values of a contact or a transfer; a picture, a sound or a key inside a contact. A value in an
-//! encoding that nobody decodes here raises [`IssueCode::Unparsable`].
+//! knows is read as a message. A URL or an e-mail field, and any value that starts with a scheme and
+//! has no space, is one address. Not read: the wifi password (below); numbers of a phone, coordinates
+//! and accounts, once it is known that they are; the fixed values of a contact or a transfer; a
+//! picture, a sound or a key inside a contact in base64. A value in an encoding that nobody decodes
+//! here, a `data:` address included, raises [`IssueCode::Unparsable`]. The lines of a folded card are
+//! read with and without the space of the fold ([`QrSummary::folded`]). A text that some apps read by
+//! its fields (`URL:`, `MEBKM:`, a calendar event…) is read by them here too, and still as a whole.
+//!
+//! **How a value is written** is judged by `check::gate` one value at a time: only the known keys and
+//! their separators are syntax, and a key that nobody knows is judged with its value. The name of a
+//! wifi and the label of a place, which no app opens, are not judged, only looked up
+//! ([`QrRead::Unjudged`]).
 //!
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:

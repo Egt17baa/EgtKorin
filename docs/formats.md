@@ -887,8 +887,9 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 
 `check::classify_qr(contenido, psl, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing
 en el proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales, sus
-problemas (`issues`) y los valores cuyos enlaces se comprueban (`values`; aquí, `text_for_links` es
-todos ellos). Un contenido de más de `qr_bytes` (4 096) bytes es el
+problemas (`issues`), los valores cuyos enlaces se comprueban (`values`; aquí, `text_for_links` es
+todos ellos menos los que solo se juzgan) y, en una tarjeta con líneas plegadas, los mismos valores con
+la otra lectura del pliegue (`folded`). Un contenido de más de `qr_bytes` (4 096) bytes es el
 error `QrError::TooLarge` («QR content longer than the limit»), antes de leer nada más.
 
 El tipo se decide por el comienzo del contenido, sin mirar los espacios ni la marca de orden de bytes
@@ -912,11 +913,39 @@ lo que sale pasa antes por la redacción del wifi (abajo).
 dirección** (un tabulador o un salto de línea dentro de su host nunca da un resultado limpio) o como un
 **mensaje** (§ Informe, «Un tabulador o un salto de línea»):
 
-- Una dirección: un `url`, un `text` que empieza por un esquema y no tiene espacios, los `URL` y `EMAIL`
-  de un contacto y las direcciones de un `mailto:`.
+- Una dirección: un `url`, **cualquier valor que empieza por un esquema y no tiene espacios** (un salto o
+  un tabulador no cuentan), los `URL` y `EMAIL` de un contacto o de un evento, las direcciones de un
+  `mailto:`, y las de las formas de la segunda tabla de abajo.
 - Un mensaje: **todo lo demás**, también una clave que nadie conoce, un segmento sin clave, el nombre de
   una clave o de un parámetro si es más que letras y cifras, y los parámetros de un vCard que son más que
   palabras.
+
+**Qué juzga la puerta** (§ Informe, «Una dirección escrita con sencillez») de cada valor: solo son sintaxis
+las claves conocidas y sus separadores, y el valor de una clave conocida se juzga solo.
+
+| Forma | Claves conocidas |
+|---|---|
+| MECARD | `N`, `TEL`, `TEL-AV`, `EMAIL`, `URL`, `NOTE`, `MEMO`, `ADR`, `ORG`, `BDAY`, `NICKNAME`, `SOUND` |
+| vCard y evento de calendario | las propiedades de vCard 2.1, 3.0 y 4.0 y las de iCalendar (`PROPERTIES` en `check/qr.rs`), con o sin grupo `item` y cifras; los `;` de `ADR`, `ORG` y `GEO` separan |
+| parámetros de `sms:`, `mailto:`, `geo:`, `bitcoin:` y `ethereum:` | `to`, `cc`, `bcc`, `subject`, `body`, `in-reply-to`, `q`, `z`, `amount`, `label`, `message`, `r`, `lightning`, `time`, `exp`, `address`, `value`, `uint256`, `gas`, `gasLimit`, `gasPrice` |
+
+- Una clave desconocida se juzga con su valor, como está escrita (`X-SKYPE:ana.garcia` no es sencillo), y
+  una línea o un segmento sin clave, también. No es un problema por sí misma.
+- **No se juzgan**, porque ninguna app los abre ni los enlaza: el nombre de un wifi, su contraseña y el `q`
+  de un `geo:`. Los nombres que haya en ellos se buscan igual en las listas de peligro.
+
+Otras formas son `text`, pero hay apps que las leen por sus campos, y aquí también: además de cada valor,
+sus nombres se buscan en el contenido entero.
+
+| Forma | Una dirección | Un mensaje |
+|---|---|---|
+| `URL:` o `URI:` y algo sin espacios | lo que sigue | — |
+| `URLTO:título:dirección` | la dirección | el título |
+| `MEBKM:` | `URL` | `TITLE` |
+| `MATMSG:` | `TO` | `SUB`, `BODY` |
+| `BIZCARD:` | `E` | `N`, `X`, `T`, `C`, `A`, `B`, `F`, `M` |
+| `MECARD:` sin ninguno de sus cuatro campos | `URL`, `EMAIL` | los demás |
+| primera línea `BEGIN:` y una palabra (un evento, un vCard que no se lee) | `URL`, `EMAIL` | las demás propiedades |
 
 No se lee, y es todo lo que no se lee:
 
@@ -925,20 +954,25 @@ No se lee, y es todo lo que no se lee:
 | la contraseña de un wifi | nunca se devuelve; si lleva una dirección, `wifi_password_holds_address` |
 | un número de teléfono, unas coordenadas, una dirección `bitcoin:`, un IBAN | se ha comprobado que son solo cifras, o letras y cifras sin punto; si no lo son, se leen |
 | `BEGIN`, `END` y `VERSION` de un vCard, y `BCD`, la versión y `SCT`/`INST` de un pago | valores fijos, comprobados; con otro valor, se leen |
-| `PHOTO`, `LOGO`, `SOUND` y `KEY` de un vCard en base64 | una imagen, un sonido o una clave, sin sitio para una dirección; con una dirección como valor, se leen |
-| el grupo de una propiedad de un vCard (`item1.`) y los parámetros o claves que son solo letras y cifras | no llevan ninguna dirección, o ninguna app los muestra |
+| `PHOTO`, `LOGO`, `SOUND` y `KEY` con `ENCODING=b` o `BASE64` y solo caracteres de base64 | una imagen, un sonido o una clave, sin sitio para una dirección; con otro valor o en otra codificación, se leen |
+| los parámetros y las claves que son solo letras y cifras | no llevan ninguna dirección; el nombre de una propiedad con su grupo (`phish.tel`) sí se busca en las listas de peligro, y si no es una propiedad conocida (`phish.test:hola`) se lee |
 
-Un valor en una codificación que el motor no descodifica (`ENCODING=QUOTED-PRINTABLE` o base64 en otra
-propiedad, o un `data:`) se busca tal como está escrito y da `unparsable`: nunca un resultado completo.
-Una tarjeta que se lee como `text` (`MECARD:` o `BEGIN:` mal formados, `MEBKM:`, `MATMSG:`, `BIZCARD:`, un
-evento de calendario) se lee también con sus líneas desplegadas y sin sus `\`, como la leería una app.
+Un valor en una codificación que el motor no descodifica se busca tal como está escrito y da `unparsable`,
+nunca un resultado completo: `QUOTED-PRINTABLE` en cualquier propiedad de un contacto o de un evento, base64
+en una que no sea de las cuatro de arriba, y una palabra `data:…,…` en cualquier valor de cualquier forma
+(también la foto de un vCard 4.0: puede ser una página entera).
+
+**Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
+anterior) se leen de dos maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar, y con él, como
+vCard 2.1. Los campos y los elementos salen de la primera. Los nombres de la segunda se buscan en las listas
+de peligro, y si las dos no dan los mismos nombres el informe lleva `unparsable`.
 
 - **`fields`** es una lista ordenada de pares (clave, valor); cada valor, como mucho `part_bytes`
   (256) bytes, cortado en un límite de carácter. `tel`, `email`, `url`, `number` y `to` pueden
   repetirse, como mucho `MAX_REPEATED_FIELD` (5) veces cada una; las demás no se muestran, pero van a
   `text_for_links` y dan sus señales. Las señales salen una vez cada una, como mucho
   `signals_per_item`, con `part` de como mucho `part_bytes`. `text_for_links` nunca pasa del doble del
-  contenido (una tarjeta que se lee como texto va dos veces).
+  contenido (una forma que se lee por sus campos y es `text` va por campos y entera).
 - **Los valores se guardan tal como se escribieron** (tras sus escapes): pueden llevar caracteres de
   control o de dirección del texto (bidi), y quien los muestra los escapa o los aísla.
 - **Wifi.** Segmentos `CLAVE:VALOR` separados por `;`, con `\` que escapa el carácter siguiente
@@ -1026,7 +1060,8 @@ evento de calendario) se lee también con sus líneas desplegadas y sin sus `\`,
   ha conservado solo se salta si cada dirección que `check::extract` encuentra en él la encuentra
   también en `text_for_links`. Sin PSL, una palabra con forma de dominio (etiquetas unidas por puntos,
   también los ideográficos y de ancho completo `。`, `｡` y `．`, la última de dos o más letras) lo da
-  también: una contraseña como `casa.pepe` cuenta, del lado seguro. `classify_qr` recibe la PSL
+  también: una contraseña como `casa.pepe` cuenta, del lado seguro. En una comprobación, un nombre de la
+  contraseña que está en una lista de peligro lo da siempre, tenga el sufijo que tenga (`phish.invalid`). `classify_qr` recibe la PSL
   (`classify_qr(contenido, psl, límites)`) y `QrSummary` lleva `issues` (como mucho ese problema y
   `unparsable`).
 - **Contactos.** Los campos son solo nombre, teléfonos, correos y URL; lo demás se lee, pero no se
@@ -1124,10 +1159,12 @@ bytes UTF-8.
 ### Plazo y apertura
 
 El plazo de `budgetMs` (1..=600 000; la app da **3 000 ms**) empieza **al entrar** en
-`nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Se mira antes de cada
-elemento, antes de cada otra lectura de un nombre y al final; cuando ha pasado, ese elemento y los
-siguientes salen sin comprobar con `time_limit`, y el informe también lleva `time_limit`: nunca se
-pierden, y un informe que pasó del plazo nunca es completo. La espera de la app (3 000 + 2 000 ms, Tarea 20)
+`nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Lo miran, con un solo
+reloj, la búsqueda de enlaces, la unión de los saltos de línea, la puerta (cada 256 pasos: un texto corto se
+lee entero aunque el plazo haya pasado, y sus elementos se muestran), cada elemento, cada otra lectura de un
+nombre y el final. Cuando ha pasado, lo que queda de texto no se lee, los elementos que quedan salen sin
+comprobar con `time_limit`, y el informe también lleva `time_limit`: nunca es completo. `more` no cuenta lo
+que no se leyó. No lo mira la clasificación de un QR, que son como mucho 4 096 bytes. La espera de la app (3 000 + 2 000 ms, Tarea 20)
 cubre apertura, comprobación y cierre; la apertura con listas de tamaño real tiene su propia cota
 (≤ 2 000 ms, Tarea 24).
 
@@ -1149,7 +1186,7 @@ Siempre estas claves, en este orden, y ninguna más:
 | `version` | `1` |
 | `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
 | `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
-| `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
+| `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento, de la puerta o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto |
@@ -1211,9 +1248,14 @@ Siempre estas claves, en este orden, y ninguna más:
     descodificado (`?u=https%3A%2F%2Fsocio.test` da `socio.test`), y un nombre de una lista de peligro se
     busca igual. Es el único sitio donde algo que no se puede leer no es un problema, y solo si la dirección
     se leyó (dio un elemento): una palabra delante de una barra (`Oferta/ph%zish.test`, `y/https://…`) no es
-    una dirección. Un enlace de más de 4 096 bytes es siempre `link_too_long`, esté donde esté.
-  - **Un símbolo** que cabe en un nombre (un emoji, un guion largo, `«`), la puntuación china y japonesa y
-    el cambio a una escritura sin espacios siguen acabando el nombre, porque se escriben a su lado. El
+    una dirección. Un enlace de más de 4 096 bytes cuyo host se lee es `link_too_long`, esté donde esté; si
+    un salto o un signo cortan su host, su elemento es el nombre cortado, con `unparsable`. En los dos casos
+    su host se busca en las listas de peligro y el informe nunca es completo.
+    Un trozo que queda de un escape de un escape (`2Fphish.test` de `%252Fphish.test`), o que corta un salto
+    escapado (`p%0Ahish.test`), no tiene tarjeta: solo se busca en las listas de peligro, y también unido.
+  - **Un símbolo** que cabe en un nombre y que UTS-46 no cambia (`👉`, un guion largo, `«`), la puntuación
+    china y japonesa y el cambio a una escritura sin espacios acaban el nombre, porque se escriben a su lado.
+    No lo acaban los que UTS-46 cambia o que llevan un carácter que ignora (`1️⃣`, `❶`, `🅰️`): son parte de él. El
     nombre entero, con ellos, se busca también, y se añade si está en alguna lista (`list_*`, `shortener`,
     `hosting`, `user_content_host`); si el texto no tiene ningún otro elemento, es su elemento.
   - **Un tabulador o un salto de línea** dentro de un nombre: un navegador los quita de una dirección. El
@@ -1221,7 +1263,8 @@ Siempre estas claves, en este orden, y ninguna más:
     corriente, donde no dice nada si no está en ninguna. En el host de un enlace (tras un esquema o `www.`)
     y en un texto sin ningún espacio, las líneas solo tienen su propia tarjeta limpia si (i) cada una es un
     nombre entero con sufijo conocido (`https://tienda.test⏎otra.test`), o (ii) la de antes lo es y las dos
-    juntas no son un nombre (`https://tienda.test⏎Gracias`). Si no, el nombre está cortado: es un elemento
+    juntas no son un nombre (`https://tienda.test⏎Gracias`). Con un punto o un guion en el corte
+    (`https://banco.test⏎.phish.test`) no vale (i). Si no, el nombre está cortado: es un elemento
     con `unparsable` y sus trozos no salen con `nomatch`, aunque lo unido no se pueda leer. También
     `Hola⏎tienda.test` y `Hola⏎www.tienda.test`, que no se distinguen de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
     que no es un nombre con sufijo conocido. En **una dirección de un QR** (§ Contenido de un QR) no hay
@@ -1231,9 +1274,29 @@ Siempre estas claves, en este orden, y ninguna más:
     espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
   - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
     (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
+- **Una dirección escrita con sencillez** (`check/gate.rs`, la puerta). Un informe solo es completo si todo
+  lo que podría ser una dirección está escrito de una forma que se sabe leer sin duda. La puerta no comparte
+  nada con el extractor y solo añade dudas: mira cada tramo entre espacios que tiene `://` o un punto entre
+  otros dos caracteres, también con `%XX`, y si no es sencillo el informe lleva `unparsable` (en sus
+  `issues`, si ninguna tarjeta lo dice) y `complete` es falso. Son sencillos, con signos corrientes de
+  puntuación a los lados:
+  - una dirección con o sin `http://` o `https://`, usuario ASCII, puerto y ruta (la ruta no se juzga, pero no
+    puede tener `://`), cuyo host son etiquetas de letras ASCII o españolas y vecinas, cifras y guiones, o una
+    IPv4; sin esquema hace falta un punto en el host;
+  - una cifra: solo letras y cifras ASCII y `.,+-/:()$%€ºª`, con una cifra detrás de cada punto (`12.50€/mes`,
+    `v1.2.3`, `9.00-14.00`): ningún dominio de primer nivel empieza por una cifra;
+  - un ordinal al final (`3.º`, `1.ª`): ningún dominio de primer nivel tiene una sola letra;
+  - lo anterior tras una palabra de solo letras y dos puntos (`Web:tienda.test`), y varios trozos con puntos
+    suspensivos en medio.
+
+  No lo son, entre otros, un emoji, `®`, `%` o `_` pegados a un nombre, otra escritura, dos direcciones
+  unidas por una coma, `ftp://` ni un fichero con `_`, `(` o una cifra en la extensión.
+  Los nombres de lo que no es sencillo se buscan en las listas de peligro. Y también, sea sencillo o no, los
+  de cada tramo sin los saltos de línea y tabuladores que lleve dentro, y los de lo que sigue a la primera
+  `/`, `?` o `#` de una dirección sin esquema: `banco.test/phish.test` da `danger` con `phish.test` en la lista.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
-  así (salvo con `link_too_long`) con las etiquetas válidas de su host, desde la derecha hasta la primera
+  así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera
   que no lo es; lo que queda delante cuenta como una sola etiqueta que nadie sabe leer: una entrada con
   subdominios la cubre y una exacta solo coincide con un host entero válido (por ejemplo, el de un enlace
   con un puerto imposible). Si coinciden, el elemento es `danger`, con su señal (`part`, la parte leída),

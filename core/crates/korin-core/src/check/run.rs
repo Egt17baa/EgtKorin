@@ -31,7 +31,8 @@
 //!   that could not be read.
 //! - **Not written plainly.** A text with a stretch that the gate does not find plain
 //!   (`check::gate`) is never complete, whatever the rest of the check says, and every piece of that
-//!   stretch that looks like a name is looked up in the danger lists.
+//!   stretch that looks like a name is looked up in the danger lists; and so are the names of what
+//!   the gate did not judge, and of a stretch without the breaks inside it.
 //! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
 //!   always looked up. When it is cut in the host of a link, or in a text without any space, nothing
 //!   good is said about its pieces, unless they are whole names (`is_cut` in `check::extract`). In
