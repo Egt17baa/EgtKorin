@@ -1068,3 +1068,33 @@ fn what_nobody_reads_is_said_on_every_path() {
     let r = text(&clean, &many);
     assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
 }
+
+/// A link over the limit whose host is cut by a break is still never clean, and still looked up.
+#[test]
+fn a_long_link_with_a_cut_host_is_never_clean() {
+    let (clean, listed) = (lists(&[]), lists(&["phish.test"]));
+    let paths = [
+        format!("/{}", "a".repeat(4_200)),
+        format!("?x={}", "%20".repeat(1_500)),
+        format!("/{}#z", "b/".repeat(2_100)),
+    ];
+    for cut in ["\n", "\r", "\t", "\r\n", "\n\t"] {
+        for scheme in ["https://", "http://", "HTTPS://", "www."] {
+            for path in &paths {
+                let link = format!("{scheme}phi{cut}sh.test{path}");
+                for frame in [
+                    link.clone(),
+                    format!("Entra en {link} hoy"),
+                    format!("Hola.\n\n{link}"),
+                ] {
+                    let shown: String = frame.chars().take(40).collect();
+                    let r = text(&clean, &frame);
+                    assert!(!r.complete() && r.level != NoMatch, "{shown:?}: {r:#?}");
+                    let is_bad = |level| level != NoMatch;
+                    assert!(r.items.iter().all(|i| is_bad(i.level)), "{shown:?}: {r:#?}");
+                    assert_eq!(text(&listed, &frame).level, Danger, "{shown:?}");
+                }
+            }
+        }
+    }
+}
