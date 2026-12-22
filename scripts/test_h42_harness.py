@@ -115,7 +115,20 @@ class ClaimWaitTest(unittest.TestCase):
     def test_row_11_waits_for_the_claim_before_the_arrival(self):
         for head in ("    fun row11_messaging_folders() =", "    fun row11b_messaging_folder_made_while_watching() ="):
             body = fun(MATRIX, head)
-            self.assertLess(body.index("awaitClaim(true, ROW_BOUND_MS, null)"), body.index("arrive {"), head)
+            self.assertLess(body.index("awaitNoticesHandled()"), body.index("arrive {"), head)
+        handled = fun(MATRIX, "        fun awaitNoticesHandled() {")
+        self.assertIn("awaitClaim(true, boundMs, null)", handled)  # the FileObserver alone
+        self.assertLess(handled.index("notice_recorded_ms="), handled.index("awaitBack("))
+
+    def test_row_7_waits_for_what_the_watch_records_of_the_delete(self):
+        """Director decisions-7 §139.3: never the claim from before the delete."""
+        body = fun(MATRIX, "    fun row07_folder_deleted_and_recreated() =")
+        self.assertLess(body.index("deleteAndAwaitBack(dir)"), body.index("arrive {"))
+        steps = fun(MATRIX, "        fun deleteAndAwaitBack(")
+        order = ["{ !covers(dir) && dir.path !in home().value.files.folders }", "delete_recorded_ms=", "awaitBack("]
+        self.assertEqual(sorted(order, key=steps.index), order)
+        back = fun(MATRIX, "        private fun awaitBack(")
+        self.assertLess(back.index("RECOVERY_CAUGHT_UP"), back.index("claimNow().shown }"))
 
 
 class PositiveControlTimingTest(unittest.TestCase):

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
 import androidx.lifecycle.ViewModelProvider
@@ -286,10 +287,9 @@ class RealtimeMatrixTest {
             val relative = "Download/${unique(7)}"
             val dir = track(writer.mkdirs(relative))
             awaitWatched(dir)
-            writer.deleteTree(relative)
             // Director decisions-7 §33.7 (facts run ff1f9fd, 37.2): the delete itself is a change the watch must
             // catch up with (an honest «parcial» meanwhile); the arrival starts once «Tiempo real» is back, bounded.
-            awaitClaim(true, ROW_BOUND_MS, null)
+            deleteAndAwaitBack(dir) { writer.deleteTree(relative) }
             arrive {
                 writer.mkdirs(relative)
                 listOf(writer.write("$relative/after.com"))
@@ -445,7 +445,7 @@ class RealtimeMatrixTest {
             // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
             // back, bounded, as in row 7. Review h42 m-8: the coverage is read after it, while the watch reads
             // REALTIME, as its message says.
-            awaitClaim(true, ROW_BOUND_MS, null)
+            awaitNoticesHandled()
             val coverage = graph.fileWatch.coverage.value
             val unwatched = folders.filter { it !in coverage.watched || !InotifyProbe.watching(it) }
             assertTrue(
@@ -472,7 +472,7 @@ class RealtimeMatrixTest {
             assertTrue("precondition: messaging folders already there before the row: $there", there.isEmpty())
             startWatch()
             // §42.2 H-9: as row 11.
-            awaitClaim(true, ROW_BOUND_MS, null)
+            awaitNoticesHandled()
             val files =
                 arrive {
                     MESSAGING.map { relative ->
@@ -646,6 +646,75 @@ class RealtimeMatrixTest {
         }
 
         fun recordClaims(): ClaimLog = ClaimLog().also { claims = it }
+
+        /**
+         * Row 7 (director decisions-7 §139.3): [delete] takes the watched [dir] away, and «Tiempo real» is waited for
+         * only after what the watch itself records of it. The claim from before the delete says nothing: in CI round
+         * 1 of Plan 5c Task 24 it was read before the watch had heard the delete on 34, 35 and 36. Recorded: [dir]
+         * leaves the watch's coverage and the folders of the tab whose claim is read. Handled: the recovery the lost
+         * folder asked for has ended with nothing behind (the folder leaves the coverage an instant before the watch
+         * reads behind, so its leaving is not enough). Times since the delete: `delete_recorded_ms=`, `back_ms=`.
+         */
+        fun deleteAndAwaitBack(
+            dir: File,
+            delete: () -> Unit,
+        ) {
+            // The kernel lists a new folder before the coverage does: one that is not there yet cannot leave it.
+            E2e.waitUntil("$dir in the watch's coverage before its delete", PROBE_BOUND_MS, POLL_MS, ::coverageNow) {
+                covers(dir)
+            }
+            val mark = mark("delete ${dir.name}")
+            val start = SystemClock.elapsedRealtime()
+            delete()
+            E2e.waitUntil(
+                "the watch to record the delete of $dir (a watched folder went and its coverage still has it)",
+                boundMs,
+                POLL_MS,
+                ::coverageNow,
+            ) { !covers(dir) && dir.path !in home().value.files.folders }
+            note("delete_recorded_ms=${SystemClock.elapsedRealtime() - start}")
+            awaitBack(mark, FileWatchHost.CAUSE_WATCHER, start, "the recorded delete of $dir")
+        }
+
+        /**
+         * Rows 11 and 11b (§139.3 (f)): a MediaStore notice asks for a recovery 3 s later and marks nothing behind
+         * until then, so with one pending (the folders just made, the row before's clean-up) the claim from before its
+         * «parcial» would do. The watch keeps no record of a pending one. So the row sends a notice of its own: the
+         * recovery the watch records for it covers every request made before it. Not with the FileObserver alone:
+         * no notice is listened to then. Times since the notice: `notice_recorded_ms=`, `back_ms=`.
+         */
+        fun awaitNoticesHandled() {
+            val start = SystemClock.elapsedRealtime()
+            if (triggers == TRIGGERS_FILE_OBSERVER) {
+                awaitClaim(true, boundMs, null)
+                return
+            }
+            val mark = mark("notice")
+            context.contentResolver.notifyChange(MediaStore.Downloads.EXTERNAL_CONTENT_URI, null)
+            val recorded = "the watch to record a MediaStore notice (a recovery for it)"
+            E2e.waitUntil(recorded, boundMs, POLL_MS, ::coverageNow) {
+                recoveryFor(FileWatchHost.CAUSE_MEDIA_STORE, traceSince(mark)) != null
+            }
+            note("notice_recorded_ms=${SystemClock.elapsedRealtime() - start}")
+            awaitBack(mark, FileWatchHost.CAUSE_MEDIA_STORE, start, "the recorded MediaStore notice")
+        }
+
+        /** The recovery for [cause] after [mark] ended with nothing behind, then «Tiempo real»: [boundMs] for both. */
+        private fun awaitBack(
+            mark: Mark,
+            cause: String,
+            sinceMs: Long,
+            what: String,
+        ) {
+            val from = SystemClock.elapsedRealtime()
+            E2e.waitUntil("the watch to catch up after $what", boundMs, POLL_MS, ::coverageNow) {
+                recoveryFor(cause, traceSince(mark))?.any { RECOVERY_CAUGHT_UP.containsMatchIn(it) } == true
+            }
+            val left = boundMs - (SystemClock.elapsedRealtime() - from)
+            val now = { "claim ${claimNow()}, ${coverageNow()}" }
+            E2e.waitUntil("«Tiempo real» back after $what", left, POLL_MS, now) { claimNow().shown }
+            note("back_ms=${SystemClock.elapsedRealtime() - sinceMs}")
+        }
     }
 
     /**
@@ -771,6 +840,8 @@ class RealtimeMatrixTest {
             "cov_complete=${c.complete} behind=${c.behind} unlisted=${c.unlisted} stale=${c.stale} " +
                 "watched=${c.watched.size} over=${c.overflow.size} missing=${c.missing.size}"
         }
+
+    private fun covers(dir: File): Boolean = dir in graph.fileWatch.coverage.value.watched
 
     private fun awaitClaim(
         shown: Boolean,
@@ -969,6 +1040,44 @@ class RealtimeMatrixTest {
 
     // ---- which trigger offered a file: the watch's debug trace (TestHooks.trace, tag EgtKorinE2E) ----
 
+    /** A line of this test in the watch's trace, and when it was written: what comes after it is found from it. */
+    private class Mark(
+        val line: String,
+        val atMs: Long,
+    )
+
+    private fun mark(what: String): Mark =
+        Mark("$TEST mark ${System.nanoTime()} $what", System.currentTimeMillis()).also { E2e.log(it.line) }
+
+    /** The watch's trace after [mark]; empty if the mark is not in the log (nothing is then taken as recorded). */
+    private fun traceSince(mark: Mark): List<String> {
+        val at = mark.atMs - CLOCK_SLACK_MS
+        val from = String.format(Locale.ROOT, "%d.%03d", at / MS_PER_S, at % MS_PER_S)
+        val log = instrumentation.uiAutomation.executeShellCommand("logcat -d -v raw -T $from -s $TRACE_TAG:I")
+        val text = ParcelFileDescriptor.AutoCloseInputStream(log).use { it.readBytes().toString(Charsets.UTF_8) }
+        val lines = text.lines().map { it.trimEnd('\r') }
+        val index = lines.indexOf(mark.line)
+        return if (index < 0) emptyList() else lines.drop(index + 1)
+    }
+
+    /** What follows the start of the first recovery in [trace] that [cause] asked for; null if none started. */
+    private fun recoveryFor(
+        cause: String,
+        trace: List<String>,
+    ): List<String>? {
+        val start =
+            trace.indexOfFirst {
+                cause in
+                    RECOVERY_START
+                        .find(it)
+                        ?.groupValues
+                        ?.get(1)
+                        .orEmpty()
+                        .split('+')
+            }
+        return if (start < 0) null else trace.drop(start + 1)
+    }
+
     /** Every accepted offer in the log, as (trigger, path): `watch offer: trigger=… accepted=true path=…`. */
     private fun offers(): List<Pair<String, String>> {
         val log = instrumentation.uiAutomation.executeShellCommand("logcat -d -v raw -s $TRACE_TAG:I")
@@ -1143,6 +1252,11 @@ class RealtimeMatrixTest {
         /** The watch's offer trace (FileWatchHost, debug only; CI checks it is in no release or prueba DEX). */
         val OFFER = Regex("""watch offer: trigger=(\S+) accepted=true path=(.+)$""")
         const val TRACE_TAG = "EgtKorinE2E"
+
+        /** The host's trace of a recovery ([FileWatchHost], debug only): what asked for it, and an end not behind. */
+        val RECOVERY_START = Regex("""rt8 host recovery start causes=(\S+)""")
+        val RECOVERY_CAUGHT_UP = Regex("""rt8 host recovery end .*behind=false$""")
+        const val MS_PER_S = 1_000L
 
         /**
          * The messaging folders of §12.3: the four of `WatchedFolders.UNVERIFIED` and WhatsApp Business's. Watching a
