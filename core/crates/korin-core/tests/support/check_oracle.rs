@@ -20,7 +20,7 @@
 //!   complete.
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
-//!   ([`Fault::CleanCut`]). Across the lines of any other text only the first half does.
+//!   ([`Fault::CleanCut`]), unless each line is a whole name. Across the lines of any other text only the first half does.
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
@@ -261,6 +261,16 @@ pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String>
     (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
 
+/// Every line of `name` is a whole name with a known suffix: they are the names of a list.
+fn has_whole_lines(name: &str, psl: &PublicSuffixes) -> bool {
+    name.split(is_break).filter(|l| !l.is_empty()).all(|line| {
+        parse_host(line).is_ok_and(|host| {
+            let mut dots = host.ascii.match_indices('.');
+            dots.any(|(dot, _)| psl.is_known_suffix(&host.ascii[dot + 1..]))
+        })
+    })
+}
+
 /// What follows the last escape or sign of `name`, if `name` has one and what follows is a name:
 /// `phish.test` in `%20phish.test` and in `\u{2122}phish.test`.
 pub fn right_of(name: &str) -> Option<&str> {
@@ -440,7 +450,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         }
     }
     let report = check(clean, &text);
-    if cut && joins && is_good(&report) && host.is_some() {
+    if cut && joins && is_good(&report) && host.is_some() && !has_whole_lines(name, psl) {
         out.push(Fault::CleanCut);
     }
     if !cut && is_good(&report) && name.contains(HIDDEN_DOTS) && !name.starts_with(HIDDEN_DOTS) {
