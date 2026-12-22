@@ -250,8 +250,11 @@ class MinorPinsTest(unittest.TestCase):
 
     def test_m8_row_11_reads_the_coverage_after_the_claim(self):
         body = fun(MATRIX, "    fun row11_messaging_folders() =")
-        self.assertLess(body.index("awaitClaim(true, ROW_BOUND_MS, null)"),
-                        body.index("graph.fileWatch.coverage.value"))
+        # The wait ends with the claim back: awaitNoticesHandled() calls awaitBack(), whose last wait is the claim.
+        self.assertIn("awaitBack(", fun(MATRIX, "        fun awaitNoticesHandled()"))
+        back = fun(MATRIX, "        private fun awaitBack(")
+        self.assertLess(back.index("RECOVERY_CAUGHT_UP"), back.index("{ claimNow().shown }"))
+        self.assertLess(body.index("awaitNoticesHandled()"), body.index("graph.fileWatch.coverage.value"))
         self.assertLess(body.index("graph.fileWatch.coverage.value"), body.index("arrive {"))
 
     def test_m4_the_main_buffer_falls_back_to_16m(self):
