@@ -51,7 +51,7 @@
 //!
 //! The work is linear in the content, which [`CheckLimits::qr_bytes`] bounds before anything else.
 
-use super::extract::extract_with_spans;
+use super::extract::{Asked, extract_with_spans};
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
@@ -441,7 +441,10 @@ impl<'l> Out<'l> {
                 hidden.extend(variants.into_iter().filter(|v| {
                     let scan = extract_with_spans(v, psl, self.limits);
                     let found = scan.extracted;
-                    let is_asked = |i| shown.asked.contains(i) || shown.extracted.items.contains(i);
+                    let is_asked = |a: &Asked| {
+                        shown.asked.iter().any(|shown| shown.raw == a.raw)
+                            || shown.extracted.items.contains(&a.raw)
+                    };
                     found.items.is_empty()
                         || found.more > 0
                         || scan.asked_more
@@ -485,7 +488,8 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
 /// a password like `casa.pepe` raises it too.
 fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
-    let scan = extract_with_spans(text, psl, limits);
+    let mut scan = extract_with_spans(text, psl, limits);
+    scan.join_breaks(text, true, psl, limits);
     let found = scan.extracted;
     if !found.items.is_empty() || found.more > 0 || !scan.asked.is_empty() || scan.asked_more {
         return true;

@@ -783,6 +783,32 @@ fn message_of_64_kib_with_real_brands_runs_under_200_ms() {
     let took = start.elapsed();
     assert!(!report.items.is_empty());
     assert!(took < Duration::from_millis(200), "{took:?}");
+
+    // Names with many readings: marks, and tabs and line breaks inside them. With few brands: with
+    // all of them, most of the time of these texts is the search for their names.
+    let lists = Data::default().load();
+    for piece in [
+        "http:\n",
+        "a.test\n@",
+        "a\t.test\t",
+        "\u{AD}\n",
+        "%2E\n",
+        "%2E",
+        "a%70.",
+        "\u{E0100}",
+        "\u{2122}.",
+        "a\u{2122}\u{1F449}",
+        "%70hish.test\u{4E2D}",
+        "https:%70.test\u{2122}.",
+        "\u{436}a.test\n",
+    ] {
+        let text = format!("https://{}.test/x", piece.repeat(65_000 / piece.len()));
+        let start = Instant::now();
+        let report = check(&text, &lists);
+        let took = start.elapsed();
+        assert!(!report.items.is_empty(), "{piece:?}");
+        assert!(took < Duration::from_millis(200), "{took:?} for {piece:?}");
+    }
 }
 
 /// The committed seeds of the `check_message` fuzz target (`core/fuzz/seeds/check_message`):

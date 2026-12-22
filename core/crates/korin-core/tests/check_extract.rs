@@ -1010,9 +1010,10 @@ enum Class {
     Punct,
     /// A Chinese, Japanese, Korean or Thai letter.
     CjkLetter,
-    /// Chinese and Japanese punctuation.
+    /// Chinese and Japanese punctuation, but the signs UTS-46 maps to something a name can hold
+    /// (`－＿｟｠｢｣､･`): those are part of a name.
     CjkPunct,
-    /// A character the reference does not model.
+    /// A character the reference does not model, those signs included.
     Opaque,
 }
 
@@ -1036,12 +1037,12 @@ fn class(c: char) -> Class {
         '、'
         | '〈'..='】'
         | '〔'..='〟'
-        | '！'..='－'
+        | '！'..='，'
         | '／'
         | '：'..='＠'
-        | '［'..='｀'
-        | '｛'..='～'
-        | '｢'..='･' => Class::CjkPunct,
+        | '［'..='＾'
+        | '｀'
+        | '｛'..='～' => Class::CjkPunct,
         _ => Class::Opaque,
     }
 }

@@ -21,6 +21,7 @@
 //!   [`kps1_from_psl_dat`]).
 //! - [`qr`]: the content of a QR code once read, with the wifi password never returned
 //!   ([`classify_qr`], [`QrSummary`], [`QrKind`]).
+//! - `readings`: every name a stretch of text can be read as, and which one may be clean.
 //! - [`run`]: the whole check of a text or a QR code's content and its JSON report
 //!   ([`check_text`], [`check_qr`], [`CheckReport`]).
 //! - [`scripts`]: a coarse script of each character and mixed-script labels ([`script_of`],
@@ -40,6 +41,7 @@ pub mod lists;
 pub mod message;
 pub mod psl;
 pub mod qr;
+mod readings;
 pub mod run;
 pub mod scripts;
 pub mod signals;

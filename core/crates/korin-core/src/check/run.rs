@@ -23,9 +23,17 @@
 //! - **Nothing good about a part.** When the item of a stretch of the text cannot be read, the other
 //!   items of that stretch (`https://banco.test` in `https://banco.test@[::01.2.3.4]/x`) are left out
 //!   if they say [`Level::NoMatch`]; any other level is shown.
-//! - **Readings past a symbol.** A name a browser would read across a symbol or a change of script,
-//!   where the items end, is checked too, and added after the items only when a list names it. With
-//!   no item in the text, those readings are its items.
+//! - **Bad news from any reading, good news only from the whole** (`check::readings`). Every other
+//!   name the text can be read as is looked up too, and added after the items only when it says
+//!   something: a piece, when a danger list names it; a whole name across a symbol or a change of
+//!   script, when any list does. One card for each stretch, and none for a site already shown. With
+//!   no item in the text, the whole readings are its items; if there are only pieces, one is an item
+//!   that could not be read.
+//! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
+//!   looked up after a scheme or `www.`, and when the text has no space in it. Nothing good is said
+//!   about its pieces.
+//! - **The path of an address without a scheme.** An item in it that cannot be read is left out: it
+//!   says nothing about the address. A listed name in it is still found.
 //! - **Deadline.** It is looked at before each item. Once it has passed, that item and every one
 //!   after it are reported unchecked with [`IssueCode::TimeLimit`], and the report gets
 //!   [`IssueCode::TimeLimit`] too.
@@ -49,7 +57,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::clean::{CleanOutcome, clean_url};
-use super::extract::{ItemSource, ItemSpan, RawItem, Scan, extract_with_spans};
+use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans};
 use super::limits::CheckLimits;
 use super::lists::CheckLists;
 use super::message::{MessageContext, context_of, message_analyzers};
@@ -146,8 +154,9 @@ pub fn check_text(
         let issues = vec![IssueCode::TextTooLong];
         return assemble(Vec::new(), &[], 0, None, issues, lists.notes());
     }
-    let scan = extract_with_spans(text, lists.psl(), limits);
+    let mut scan = extract_with_spans(text, lists.psl(), limits);
     let msg = context_of(text, &scan, lists, limits);
+    scan.join_breaks(text, true, lists.psl(), limits);
     run(lists, text, scan, deadline, limits, Source::Text(&msg))
 }
 
@@ -164,7 +173,10 @@ pub fn check_qr(
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
     let summary = classify_qr(payload, lists.psl(), limits)?;
-    let scan = extract_with_spans(&summary.text_for_links, lists.psl(), limits);
+    let links = &summary.text_for_links;
+    let mut scan = extract_with_spans(links, lists.psl(), limits);
+    // The values of a card are written one in a line: they are not one address.
+    scan.join_breaks(links, links == payload, lists.psl(), limits);
     let qr = QrReport {
         kind: summary.kind,
         fields: group(summary.fields),
@@ -202,10 +214,26 @@ fn run(
         Source::Text(msg) => (Some(msg), None, Vec::new()),
         Source::Qr(qr, issues) => (None, Some(qr), issues),
     };
-    let (mut extracted, mut asked) = (scan.extracted, scan.asked);
+    let (mut extracted, mut asked, mut unread) = (scan.extracted, scan.asked, scan.unread);
     if extracted.items.is_empty() {
-        // Nothing else to show: the names with a symbol are the items of the text.
-        extracted.items = std::mem::take(&mut asked);
+        // Nothing else to show: the names with a symbol are the items of the text. And if there
+        // are only pieces, one is there to say that the text holds a name nobody read.
+        let mut whole: Vec<RawItem> = Vec::new();
+        for asked in asked.extract_if(.., |asked| asked.whole) {
+            if whole.contains(&asked.raw) {
+                continue;
+            }
+            if whole.len() < limits.items {
+                whole.push(asked.raw);
+            } else {
+                extracted.more += 1;
+            }
+        }
+        extracted.items = whole;
+        if let (true, Some(piece)) = (extracted.items.is_empty(), asked.first()) {
+            extracted.items.push(piece.raw.clone());
+            unread.insert(0);
+        }
     }
     let mut issues = Vec::new();
     // Nothing can be missed in a text with nothing in it.
@@ -216,9 +244,9 @@ fn run(
         issues.push(IssueCode::TooManyItems);
     }
     let mut timed_out = false;
+    let mut left_out = HashSet::new();
     let mut items = Vec::with_capacity(extracted.items.len());
     let mut signals = Vec::new();
-    let mut unread = scan.unread;
     for (index, raw) in extracted.items.into_iter().enumerate() {
         timed_out = timed_out || Instant::now() >= deadline;
         let (item, all) = if timed_out {
@@ -230,25 +258,34 @@ fn run(
                 Ok(url) => check_item(&raw, url, lists, limits, own.as_ref()),
                 Err(issue) => {
                     unread.insert(index);
-                    check_unread(&raw, issue, lists, limits)
+                    let (item, all) = check_unread(&raw, issue, lists, limits);
+                    if scan.in_path.contains(&index) && all.is_empty() {
+                        left_out.insert(index);
+                    }
+                    (item, all)
                 }
             }
         };
         signals.extend(all);
         items.push(item);
     }
-    let mut items = without_parts_of_unread(items, &scan.spans, &unread);
-    // The readings a browser may make past the end of an item: shown only when a list names them.
-    for raw in &asked {
+    if left_out.len() == items.len() {
+        // Nothing else says anything about the text.
+        left_out.clear();
+    }
+    let mut items = without_parts_of_unread(items, &scan.spans, &unread, &left_out);
+    // Every other reading of the names of the text, shown only when a list names it.
+    let mut shown_of = None;
+    for asked in &asked {
         timed_out = timed_out || Instant::now() >= deadline;
         if timed_out {
             break;
         }
-        let Ok(url) = parse_item(raw, limits) else {
+        if shown_of == Some(asked.stretch) {
             continue;
-        };
-        let (item, all) = check_item(raw, url, lists, limits, None);
-        if all.iter().any(|s| is_list_match(s.code)) {
+        }
+        if let Some((item, all)) = look_up(asked, &signals, lists, limits) {
+            shown_of = Some(asked.stretch);
             signals.extend(all);
             items.push(item);
         }
@@ -264,13 +301,54 @@ fn run(
     assemble(items, &signals, extracted.more, qr, issues, lists.notes())
 }
 
+/// The card of a reading that is no item: only if a danger list names it, or, for a whole stretch,
+/// any list; and not if one of `signals` already names that site.
+fn look_up(
+    asked: &Asked,
+    signals: &[Signal],
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> Option<(ItemReport, Vec<Signal>)> {
+    let danger = !list_signals(&asked.host, &asked.host, lists).is_empty();
+    if !danger && !asked.whole {
+        return None;
+    }
+    let as_host = RawItem {
+        text: asked.host.clone(),
+        source: ItemSource::Domain,
+    };
+    let (raw, url) = match parse_item(&asked.raw, limits) {
+        Ok(url) => (&asked.raw, url),
+        // The link is longer than the limit; its host is not.
+        Err(_) => (&as_host, parse_item(&as_host, limits).ok()?),
+    };
+    let shown = url.host.as_ref().map(|h| h.unicode.clone())?;
+    let is_part = |a: &str, b: &str| {
+        a.strip_suffix(b)
+            .is_some_and(|a| a.is_empty() || a.ends_with('.'))
+    };
+    if signals.iter().any(|s| {
+        is_list_match(s.code)
+            && (!danger || s.code.severity() == Severity::Danger)
+            && (is_part(&s.part, &shown) || is_part(&shown, &s.part))
+    }) {
+        return None;
+    }
+    let (item, all) = check_item(raw, url, lists, limits, None);
+    all.iter()
+        .any(|s| is_list_match(s.code))
+        .then_some((item, all))
+}
+
 /// `items` without the ones that say «Sin coincidencias» about a part of a stretch of the text
 /// whose own item nobody could read (`unread`, indices in `items`): the part is not what a browser
-/// opens. An item that another stretch gives too stays, and so does any other level.
+/// opens. An item that another stretch gives too stays, and so does any other level. And without
+/// the items of `left_out`.
 fn without_parts_of_unread(
     items: Vec<ItemReport>,
     spans: &[ItemSpan],
     unread: &HashSet<usize>,
+    left_out: &HashSet<usize>,
 ) -> Vec<ItemReport> {
     let (mut hidden, mut elsewhere) = (HashSet::new(), HashSet::new());
     for span in spans {
@@ -286,7 +364,8 @@ fn without_parts_of_unread(
         .into_iter()
         .enumerate()
         .filter(|(i, item)| {
-            item.level != Level::NoMatch || !hidden.contains(i) || elsewhere.contains(i)
+            !left_out.contains(i)
+                && (item.level != Level::NoMatch || !hidden.contains(i) || elsewhere.contains(i))
         })
         .map(|(_, item)| item)
         .collect()
