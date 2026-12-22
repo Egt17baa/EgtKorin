@@ -563,19 +563,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `camera` is the smoke test's back camera (Plan 5c Task 24, decisions-7 §87.4, §89.4): `emulated` on the rows
+        # that carry a release gate and on 37.2, `virtualscene` (with a fabricated QR on its wall) on 37.0, and `none`
+        # on 36, the row without a camera. The other emulator starts keep the action's defaults.
         include:
           # minSdk (Android 14, the lowest supported version).
           - api-level: "34"
             target: google_apis
             page-size: "4096"
+            camera: emulated
           # Newest API with a stable x86_64 Google APIs image (4 KB pages).
           - api-level: "37.0"
             target: google_apis
             page-size: "4096"
+            camera: virtualscene
           # Newest x86_64 image at all, with 16 KB pages: loads the .so for real.
           - api-level: "37.2"
             target: google_apis_ps16k
             page-size: "16384"
+            camera: emulated
           # Android 15 and 16. Director decisions 7 §16.3: the same emulator suite as 34 (every step of smoke.sh, the
           # fault check, the real-time proof matrix), no longer the two trigger tests alone (decisions 6 §14, I4).
           # The trigger line they log (smoke.sh, «file watch triggers») still decides RealtimeSupport.MEASURED_SDKS
@@ -583,9 +589,11 @@ jobs:
           - api-level: "35"
             target: google_apis
             page-size: "4096"
+            camera: emulated
           - api-level: "36"
             target: google_apis
             page-size: "4096"
+            camera: none
     steps:
       # Director decisions-7 §29.2: when the job started, so scripts/realtime_matrix.sh can end before the job's limit
       # and the artifact step still runs.
@@ -757,6 +765,11 @@ jobs:
           # install and e2e-writer.apk, which this step does not install); never in the catch-all run below.
           matrix_test="$pkg.files.RealtimeMatrixTest"
           sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+          # Plan 5c Task 24 (decisions-7 §87.4): the camera this row was started with, and what the image makes of it.
+          camera_any="$(adb shell pm has-feature android.hardware.camera.any 2>/dev/null | tr -d '\r' || true)"
+          camera_devices="$(adb shell dumpsys media.camera 2>/dev/null | tr -d '\r' \
+            | sed -n 's/^ *Number of camera devices: *\([0-9][0-9]*\).*/\1/p' | sed -n 1p || true)"
+          echo "camera=$MATRIX_CAMERA has_camera_any=${camera_any:-unknown} devices=${camera_devices:-unknown}"
           # The app alerts need POST_NOTIFICATIONS (the tests check it is granted).
           adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
           # Plan 5b Task 27: «Acceso a todos los archivos» (an app op; Android 14+ only, so no pm grant of the old
@@ -1763,9 +1776,36 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # The poster on the wall of the emulator's virtual scene (Plan 5c Task 24): a fabricated QR of the made-up link
+      # https://phishing-ejemplo.test/ (version 3, error correction M), its 29 rows of modules in hex, written as a PNG.
+      - name: fabricated QR poster
+        if: ${{ matrix.camera == 'virtualscene' }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/qr-poster.png" <<'EOF'
+          import struct, sys, zlib
+          SIZE, QUIET, SCALE = 29, 4, 24
+          ROWS = [int(r, 16) for r in """
+              1fd9ef7f 10519d41 1745125d 175e695d 174d525d 1040bf41 1fd5557f 00183c00 16eaa84b 1f0eeff1
+              01739456 0d241341 14f7682c 12835e47 13f4b627 1c205602 03ec77ba 0601512e 1451f154 0493cc74
+              0b68dffc 0019311f 1fdb635a 105fe518 174e09f5 17598fba 175f8525 1047d51a 1fd221ea
+          """.split()]
+          side = (SIZE + 2 * QUIET) * SCALE
+          def line(y):
+              row = ROWS[y - QUIET] if QUIET <= y < QUIET + SIZE else 0
+              return b"\0" + b"".join(
+                  (b"\0" if QUIET <= x < QUIET + SIZE and row >> (SIZE - 1 - (x - QUIET)) & 1 else bytes([255])) * SCALE
+                  for x in range(SIZE + 2 * QUIET))
+          def chunk(kind, data):
+              return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+          with open(sys.argv[1], "wb") as png:
+              png.write(bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", struct.pack("!IIBBBBB", side, side, 8, 0, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(b"".join(line(y) * SCALE for y in range(SIZE + 2 * QUIET))))
+                        + chunk(b"IEND", b""))
+          EOF
       - name: engine smoke test (API ${{ matrix.api-level }}, ${{ matrix.target }}, x86_64)
         env:
           EXPECTED_PAGE_SIZE: ${{ matrix.page-size }}
+          MATRIX_CAMERA: ${{ matrix.camera }}
           # Task 6d: the manual foreground stress (empty inputs on push and pull_request: off).
           FOREGROUND_STRESS: ${{ inputs.foreground_stress && 'true' || 'false' }}
           # format(): a number input of 0 is falsy, and «|| 50» would turn it into 50; its string «0» is not.
@@ -1779,6 +1819,11 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
+          # The action's own defaults at this SHA (its action.yml), then this row's camera; never a front one.
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            -camera-back ${{ matrix.camera }} -camera-front none
+            ${{ matrix.camera == 'virtualscene' && format('-virtualscene-poster wall={0}/qr-poster.png', runner.temp) || '' }}
           script: bash ${{ runner.temp }}/smoke.sh
       # Director decisions 7 §12.2, close item R15 (owner: «Has todo lo posible para que esté protegido "en tiempo
       # real"»): the real-time proof matrix, twelve ways a file arrives, each written by another app (e2e-writer.apk),
