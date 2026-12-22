@@ -1745,6 +1745,8 @@ fn many_signs_in_a_path_and_many_cut_names_stay_fast() {
         ("otra.test/", "\u{5D0}\u{2122}."),
         ("ana@otra.test/", "@a\u{2122}"),
         ("", "@a\n"),
+        ("ph", "%"),
+        ("ph", "%."),
         ("", "a\nb.test "),
         ("https://otra.test/", "a\n@a\n"),
     ] {

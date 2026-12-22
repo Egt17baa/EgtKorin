@@ -282,7 +282,14 @@ fn two_characters(units: &[String], count: usize, seed: usize) -> Vec<String> {
         // Two dots in a row, or one at an end, may be the end of a sentence.
         let bare: String = name.chars().filter(|c| !"\t\n\r".contains(*c)).collect();
         let dots = ['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'];
-        if bare.starts_with(dots) || bare.ends_with(dots) || bare.contains([' ', '/', '?', '#']) {
+        let plain = bare
+            .replace(['\u{2024}', '\u{FE52}'], ".")
+            .replace(dots, ".");
+        if plain.contains("..")
+            || bare.starts_with(dots)
+            || bare.ends_with(dots)
+            || bare.contains([' ', '/', '?', '#'])
+        {
             continue;
         }
         let frame = Frame::nth(pick(Frame::COUNT));
@@ -308,7 +315,7 @@ fn odd_units(one_in: u32) -> Vec<String> {
     let letters = "\u{F1}\u{E9}\u{44F}\u{770B}\u{2160}\u{FF50}\u{1D429}\u{212A}".chars();
     sequences()
         .chain(odd.chain(letters).map(String::from))
-        .chain(["%zi", "%", "%4", "\t", "\n", "\r"].map(String::from))
+        .chain(["%zi", "%", "%%", "%.%", "%4", "\t", "\n", "\r"].map(String::from))
         .collect()
 }
 
@@ -317,15 +324,16 @@ fn no_reading_is_missed_with_two_odd_characters() {
     assert_no_faults(&two_characters(&odd_units(7), 5_000, 1));
 }
 
-/// Many more of them. Run in release by `core.yml`.
+/// Many more of them (`ORACLE_PAIRS` in each of four threads). Run in release by `core.yml`.
 #[test]
 #[ignore = "many pairs: run in release"]
 fn no_reading_is_missed_with_two_odd_characters_many() {
     let units = odd_units(1);
+    let pairs = std::env::var("ORACLE_PAIRS").map_or(100_000, |n| n.parse().expect("a number"));
     let found = std::thread::scope(|scope| {
         let units = &units;
         let parts: Vec<_> = (0..4)
-            .map(|t| scope.spawn(move || two_characters(units, 100_000, 100 + t)))
+            .map(|t| scope.spawn(move || two_characters(units, pairs, 100 + t)))
             .collect();
         let mut found = Vec::new();
         for part in parts {
@@ -361,6 +369,11 @@ fn no_reading_is_missed_about_mixed_names() {
         "i\u{2764}\nmal.test",
         "ph%zish.test",
         "ph%deish.test",
+        "acceso.\u{33C2}\u{1F405}hish.test",
+        "ph\u{2488}\u{1F405}ish.test",
+        "ph\u{2024}\u{1F405}ish.test",
+        "ph%%ish.test",
+        "ph%.%%ish.test",
         "ph%2\u{2122}.test",
         "50%off.ph%zish.test",
     ] {

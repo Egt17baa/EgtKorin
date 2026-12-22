@@ -268,7 +268,7 @@ struct Mark {
 /// `。．｡` are dots.
 fn marks(text: &str) -> Vec<Mark> {
     let hex = |at: usize| {
-        let digits = text.get(at + 1..at + 3)?;
+        let digits = text.get(at..at + 3)?.strip_prefix('%')?;
         digits
             .bytes()
             .all(|b| b.is_ascii_hexdigit())
@@ -436,6 +436,7 @@ fn has_broken_percent(name: &str) -> bool {
         }
         let Some(mark) = marks.iter().find(|m| m.start == at) else {
             let after = name.get(at + 1..).unwrap_or_default();
+            let after = after.trim_start_matches(['%', '.']);
             if letter && after.starts_with(|c: char| c.is_ascii_alphanumeric()) {
                 return true;
             }

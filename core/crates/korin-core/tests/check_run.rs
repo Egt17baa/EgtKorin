@@ -1262,6 +1262,11 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
         ("", "ana@ph%zish.test", Unchecked, false),
         ("", "ph%deish.test", Unchecked, false),
         ("", "phish%2.test", Unchecked, false),
+        ("", "ph%%ish.test", Unchecked, false),
+        ("", "ph%.%ish.test", Unchecked, false),
+        ("", "Mira ph%%%%zish.test/a hoy", Unchecked, false),
+        ("", "ph%\u{2122}ish.test", Unchecked, false),
+        ("", "50%%off.test", NoMatch, true),
         ("", "phish%.test", Unchecked, false),
         ("", "phish.tes%7", Unchecked, false),
         ("", "https://ph%zish.test/", Unchecked, false),
@@ -1372,6 +1377,19 @@ fn a_card_shows_the_decoded_piece() {
         for r in [text(&lists, t), qr(&lists, t)] {
             let got: Vec<_> = r.items.iter().map(|i| (i.text.as_str(), i.level)).collect();
             assert_eq!(got, *items, "{t:?}");
+        }
+    }
+}
+
+/// Any number of percent signs in a row leaves the name as unreadable as one.
+#[test]
+fn many_percent_signs_in_a_name_are_never_clean() {
+    let lists = Data::default().load();
+    for signs in ["%", "%."] {
+        for n in [1, 15, 31, 32, 33, 64, 65, 1_000] {
+            let t = format!("ph{}zish.test", signs.repeat(n));
+            let r = text(&lists, &t);
+            assert_eq!(r.level, Level::Unchecked, "{signs:?} {n}");
         }
     }
 }
