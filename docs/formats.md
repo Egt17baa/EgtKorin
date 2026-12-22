@@ -1354,7 +1354,8 @@ Siempre estas claves, en este orden, y ninguna más:
     la `@` y un enlace que la lleva en su ruta.
   - **En la ruta, la consulta o el fragmento de una dirección.** Tras un esquema o `www.`
     (`https://tienda.test/phish.test`) el nombre no tiene tarjeta: el enlace sale con su propio nivel (`nomatch`,
-    si no tiene señales) y el informe lleva `unparsable` y no es completo. Sin ellos (`tienda.test/phish.test`) el
+    si no tiene señales) y el informe lleva `unparsable` y no es completo; con su propio `://` dentro
+    (`https://tienda.test/?u=https://phish.test`) sí tiene la suya, `danger`. Sin ellos (`tienda.test/phish.test`) el
     nombre es además otro dominio escrito en el texto, con su tarjeta `danger`. Solo si lleva algo pegado que hace
     otro nombre, o que no deja leerlo como un dominio (`tienda.test/mi-phish.test`, `tienda.test/phish.test_`,
     `tienda.test/phish.test@b`), no hay `danger`: las tarjetas que salen dicen `nomatch`, y el informe es
