@@ -26,22 +26,63 @@ internal class ThumbnailLook(
     }
 }
 
-/** Whether a picture of a text is in another one, by the brightness of their pixels (0 to 255, one for one). */
+/** A picture by the brightness of its pixels (0 to 255), row by row. */
+internal class Gray(
+    val width: Int,
+    val height: Int,
+    val pixels: IntArray,
+) {
+    init {
+        require(pixels.size == width * height) { "${pixels.size} pixels, not $width x $height" }
+    }
+
+    /** The pixels of [place] moved by [right] and [down]; null if part of it falls outside. */
+    fun at(
+        place: Place,
+        right: Int = 0,
+        down: Int = 0,
+    ): IntArray? {
+        val (left, top) = place.left + right to place.top + down
+        val inside = left >= 0 && top >= 0 && left + place.width <= width && top + place.height <= height
+        if (!inside) return null
+        return IntArray(place.width * place.height) { i ->
+            pixels[(top + i / place.width) * width + left + i % place.width]
+        }
+    }
+
+    class Place(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int,
+    )
+}
+
+/** Whether a picture of a text is in another one of the same size, at its place or a little moved by the scaling. */
 internal object SamePicture {
+    /** From this correlation on, a text is seen. */
+    const val SEEN = 0.5
+
     /** A text in black on white has a range of brightness of nearly 255; one under a dialog's shade, about half. */
     private const val MIN_RANGE = 40
-    private const val MIN_CORRELATION = 0.5
 
-    /** Whether [reference] has anything drawn in it: without that, no other picture can be compared with it. */
-    fun hasContent(reference: IntArray): Boolean = range(reference) >= MIN_RANGE
+    /** One pixel off halves the correlation of a small text, so the best of these moves counts. */
+    private const val MOVE = 2
 
-    /** Whether [seen] shows what [reference] does, as bright or shaded: their pixels rise and fall together. */
-    fun shows(
-        reference: IntArray,
-        seen: IntArray,
-    ): Boolean {
-        require(reference.size == seen.size) { "pictures of ${reference.size} and ${seen.size} pixels" }
-        return hasContent(reference) && range(seen) >= MIN_RANGE && correlation(reference, seen) >= MIN_CORRELATION
+    /**
+     * How much [image] shows at [place] what [screen] does, as bright or shaded (their pixels rise and fall together):
+     * 1 the same, about 0 something else, 0 nothing drawn. Null if [screen] has nothing drawn there to look for.
+     */
+    fun likeness(
+        screen: Gray,
+        image: Gray,
+        place: Gray.Place,
+    ): Double? {
+        val reference = screen.at(place)?.takeIf { range(it) >= MIN_RANGE } ?: return null
+        return (-MOVE..MOVE)
+            .flatMap { right -> (-MOVE..MOVE).map { down -> right to down } }
+            .mapNotNull { (right, down) -> image.at(place, right, down) }
+            .maxOfOrNull { if (range(it) < MIN_RANGE) 0.0 else correlation(reference, it) }
     }
 
     private fun range(pixels: IntArray): Int = if (pixels.isEmpty()) 0 else pixels.max() - pixels.min()
@@ -66,8 +107,11 @@ internal object SamePicture {
     }
 }
 
-/** Android's record of the names it was asked for (`dumpsys dnsresolver`, «DNS query log»: names masked, uid whole). */
+/** Android's record of the names it was asked for (`dumpsys dnsresolver querylog`): names masked, uid whole. */
 internal object DnsQueryLog {
+    /** What every version writes over the record, empty or not; without it the record was not read. */
+    const val HEADER = "DNS query log"
+
     /** The lines of [uid] in [dump]. Each carries its time and its pid, so two lookups are two lines. */
     fun linesOf(
         uid: Int,
@@ -86,6 +130,12 @@ internal object DnsQueryLog {
         before: Set<String>,
         after: Set<String>,
     ): Set<String> = after - before
+
+    /** Those of [lines] that asked for a name starting with [initial]: all the record keeps of a name. */
+    fun startingWith(
+        initial: Char,
+        lines: Set<String>,
+    ): Set<String> = lines.filter { "hostname=$initial***" in it }.toSet()
 }
 
 /** Which of a process's mappings are the code of one library, loaded from a file of its own or from inside the APK. */

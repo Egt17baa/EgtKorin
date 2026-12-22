@@ -201,7 +201,7 @@ class LiveScanEndToEndTest {
         val mine = LibraryMappings.codeOf(ENGINE, places, own)
         assertTrue("the reading finds the engine where it is loaded", mine.isNotEmpty())
 
-        val services = E2e.shell("dumpsys activity services ${context.packageName}")
+        val services = E2e.shellWithErrors("dumpsys activity services ${context.packageName}")
         assertTrue("the services were not read: $services", "ACTIVITY MANAGER SERVICES" in services)
         val inScan =
             services.lineSequence().map { it.trim() }.filter { line ->
@@ -269,15 +269,17 @@ class LiveScanEndToEndTest {
         instrumentation.uiAutomation.grantRuntimePermission(CheckEndToEndTest.TEST_PACKAGE, Manifest.permission.CAMERA)
         E2e.wakeAndUnlock()
         E2e.shell("am start -W -n $HOLDER")
-        val outcome =
-            try {
+        val scan =
+            runCatching {
                 E2e.waitUntil("the other app has the camera", CheckUi.STEP_MS, diagnose = ::cameraDump) {
                     cameraClients(CheckEndToEndTest.TEST_PACKAGE) > 0
                 }
                 ui.flow("the scan while another app has the camera") { scanAgainstTheHolder() }
-            } finally {
-                finishHolder()
             }
+        val end = runCatching { finishHolder() }
+        // The first failure is the one told; one of the clean-up goes with it.
+        val outcome = scan.onFailure { first -> end.exceptionOrNull()?.let(first::addSuppressed) }.getOrThrow()
+        end.getOrThrow()
         val refused = E2e.shellWithErrors("cmd media.camera set-uid-state ${context.packageName} idle").trim()
         try {
             ui.flow("the scan with the camera refused") {
@@ -315,9 +317,16 @@ class LiveScanEndToEndTest {
         return "taken_from_the_other_app"
     }
 
-    /** Ends the other app's activity, so the next test finds the camera free. */
+    /**
+     * Ends the other app's activity, so the next test finds the camera free. Without `-W`, which could wait for an
+     * activity that ends as it resumes: gone from its task is what tells that it ended.
+     */
     private fun finishHolder() {
-        E2e.shell("am start -W --activity-single-top --ez ${CameraHolderActivity.EXTRA_FINISH} true -n $HOLDER")
+        E2e.shell("am start --activity-single-top --ez ${CameraHolderActivity.EXTRA_FINISH} true -n $HOLDER")
+        E2e.waitUntil("the other app's activity ended", CheckUi.STEP_MS) {
+            val tasks = E2e.shellWithErrors("dumpsys activity activities")
+            "ACTIVITY MANAGER ACTIVITIES" in tasks && !HOLDER_IN_A_TASK.containsMatchIn(tasks)
+        }
         E2e.waitUntil("the other app gave the camera back", CheckUi.STEP_MS, diagnose = ::cameraDump) {
             cameraClients(CheckEndToEndTest.TEST_PACKAGE) == 0
         }
@@ -339,7 +348,11 @@ class LiveScanEndToEndTest {
         passed("${before.size} files as they were")
     }
 
-    /** Home with the capture on top: within 2 s the camera service lists no client of the app. */
+    /**
+     * Home with the capture on top: within 2 s the camera service lists no client of the app. Past that it fails, but
+     * it is watched up to [LATE_MS] to tell a slow emulator from a camera that is not released: `held_ms` is the last
+     * time it was seen in use, `released_ms` the first time it was seen free, `key_ms` how long the key itself took.
+     */
     @Test
     fun camera_is_released_when_capture_leaves_the_screen() {
         openCapture()
@@ -347,10 +360,19 @@ class LiveScanEndToEndTest {
         E2e.waitUntil("the camera in use", CheckUi.STEP_MS, diagnose = ::cameraDump) { cameraClients() > 0 }
         val start = SystemClock.elapsedRealtime()
         E2e.shell("input keyevent KEYCODE_HOME")
-        E2e.waitUntil("the camera released", RELEASE_MS, pollMs = 50, diagnose = ::cameraDump) { cameraClients() == 0 }
+        val key = SystemClock.elapsedRealtime() - start
+        var held = 0L
+        E2e.waitUntil("the camera released (still held: not a slow emulator)", LATE_MS, 50, ::cameraDump) {
+            val asked = SystemClock.elapsedRealtime() - start
+            val free = cameraClients() == 0
+            if (!free) held = asked
+            free
+        }
         val took = SystemClock.elapsedRealtime() - start
-        assertTrue("released $took ms after the key", took <= RELEASE_MS)
-        passed("released_ms=$took")
+        val times = "key_ms=$key held_ms=$held released_ms=$took"
+        E2e.log("$TEST camera $times")
+        assertTrue("released, but late: $times, bound $RELEASE_MS", took <= RELEASE_MS)
+        passed("within $RELEASE_MS ms")
     }
 
     /**
@@ -436,17 +458,20 @@ class LiveScanEndToEndTest {
 
     /** A share of another app checked, [cover] put over it, and the thumbnail of its task against that screen. */
     private fun overAShare(cover: () -> Unit): ThumbnailLook {
-        var frame = RecentsThumbnail.Frame(null, emptyList())
+        var frame: RecentsThumbnail.Frame? = null
         ui.flow("something over a share") {
             ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
             ui.awaitAnswer()
-            // Both buttons are on this part of the screen, so [cover] does not scroll it.
-            ui.find("the image button") { it.text == ui.string(R.string.check_pick_image) }
-            ui.find("the scan button") { it.text == ui.string(R.string.check_qr_scan) }
-            frame = RecentsThumbnail.frame(ui)
-            cover()
+            val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
+            buttons.forEach { button -> ui.find("the button «$button»") { it.text == button } }
+            // Both on screen at once, or [cover] would scroll it after its picture was taken.
+            if (ui.texts().containsAll(buttons)) {
+                frame = RecentsThumbnail.frame(ui)
+                cover()
+            }
         }
-        return RecentsThumbnail.take(RecentsThumbnail.taskOf(ShareActivity::class.java.simpleName), frame)
+        val before = frame ?: return ThumbnailLook(null, "why=buttons_not_together")
+        return RecentsThumbnail.take(RecentsThumbnail.taskOf(ShareActivity::class.java.simpleName), before)
     }
 
     private fun protects(): Boolean {
@@ -480,7 +505,7 @@ class LiveScanEndToEndTest {
 
     /** How many clients of the camera [owner] is; a service that does not answer is a failure, not «none». */
     private fun cameraClients(owner: String = context.packageName): Int {
-        val dump = E2e.shell("dumpsys media.camera")
+        val dump = E2e.shellWithErrors("dumpsys media.camera")
         assertTrue("the camera service was not read: $dump", "Service global info" in dump)
         return Regex("Client Package Name: ${Regex.escape(owner)}(?![.\\w])", RegexOption.IGNORE_CASE)
             .findAll(dump)
@@ -489,9 +514,9 @@ class LiveScanEndToEndTest {
 
     private fun cameraDump(): String =
         E2e
-            .shell("dumpsys media.camera")
+            .shellWithErrors("dumpsys media.camera")
             .lineSequence()
-            .filter { "lient" in it }
+            .filter { "lient" in it || "[stderr]" in it }
             .take(DUMP_LINES)
             .joinToString("\n")
 
@@ -518,11 +543,13 @@ class LiveScanEndToEndTest {
         const val NO_CAMERA = "none"
         const val VIRTUAL_SCENE = "virtualscene"
         const val ENGINE = "libkorin_jni.so"
+        val HOLDER_IN_A_TASK = Regex("Hist +#\\d+: .*CameraHolderActivity")
         const val CAPTURE = "ScanCaptureActivity"
         const val HOLDER = "${CheckEndToEndTest.TEST_PACKAGE}/io.github.egt17baa.egtkorin.check.CameraHolderActivity"
         const val NO_DIALOG_MS = 4_000L
         const val HELD_MS = 4_000L
         const val RELEASE_MS = 2_000L
+        const val LATE_MS = 20_000L
         const val SCENE_MS = 25_000L
         const val PROTECTION_MS = 60_000L
         const val AFTER_KILL_MS = 3_000L

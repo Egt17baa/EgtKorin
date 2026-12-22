@@ -3,7 +3,6 @@
 package io.github.egt17baa.egtkorin.check
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -29,16 +28,29 @@ class DeviceReadingsTest {
     }
 
     @Test
-    fun a_text_is_seen_plain_or_shaded_and_not_under_another_one() {
+    fun a_text_is_seen_plain_shaded_or_moved_a_little_and_not_under_another_one() {
         val random = Random(5)
-        val text = IntArray(4_000) { if (random.nextInt(4) == 0) 0 else 255 }
-        val other = IntArray(4_000) { if (random.nextInt(4) == 0) 0 else 255 }
-        assertTrue("as it was", SamePicture.shows(text, text))
+
+        fun text() = IntArray(WIDTH * HEIGHT) { if (random.nextInt(4) == 0) 0 else 255 }
+        val text = text()
+        val place = Gray.Place(10, 10, 90, 20)
+
+        fun likeness(image: IntArray) =
+            SamePicture.likeness(Gray(WIDTH, HEIGHT, text), Gray(WIDTH, HEIGHT, image), place) ?: error("no reference")
+
+        fun moved(by: Int) = IntArray(text.size) { text[(it + by).mod(text.size)] }
+        assertEquals("as it was", 1.0, likeness(text), 0.001)
         val shaded = text.map { (it * 2 / 5 + random.nextInt(20)).coerceAtMost(255) }.toIntArray()
-        assertTrue("under a dialog's shade, as JPEG leaves it", SamePicture.shows(text, shaded))
-        assertFalse("another window's text over it", SamePicture.shows(text, other))
-        assertFalse("the plain frame", SamePicture.shows(text, IntArray(4_000) { 250 }))
-        assertFalse("nothing to look for", SamePicture.hasContent(IntArray(4_000) { 0 }))
+        assertTrue("under a dialog's shade, as JPEG leaves it", likeness(shaded) >= SamePicture.SEEN)
+        assertEquals("two pixels aside and one down", 1.0, likeness(moved(WIDTH + 2)), 0.001)
+        assertTrue("elsewhere", likeness(moved(5)) < SamePicture.SEEN)
+        assertTrue("another window's text over it", likeness(text()) < SamePicture.SEEN)
+        assertEquals("the plain frame", 0.0, likeness(IntArray(text.size) { 250 }), 0.0)
+        val blank = Gray(WIDTH, HEIGHT, IntArray(text.size))
+        assertEquals("nothing to look for", null, SamePicture.likeness(blank, Gray(WIDTH, HEIGHT, text), place))
+        val corner = Gray.Place(0, 0, WIDTH, HEIGHT)
+        val whole = SamePicture.likeness(Gray(WIDTH, HEIGHT, text), Gray(WIDTH, HEIGHT, text), corner)
+        assertEquals("a text up to the edges", 1.0, whole ?: 0.0, 0.001)
     }
 
     @Test
@@ -47,7 +59,8 @@ class DeviceReadingsTest {
         fun line(
             second: Int,
             uid: Int,
-        ) = "    time=10:00:%02d.123 netId=100 uid=%d pid=77 hostname=u*** answer=[] (3ms)".format(second, uid)
+            initial: Char = 'u',
+        ) = "    time=10:00:%02d.123 netId=100 uid=$uid pid=77 hostname=$initial*** answer=[] (3ms)".format(second)
 
         fun dump(lines: List<String>) = lines.joinToString("\n", "DNS query log:\n")
         val mine = 10_123
@@ -60,6 +73,8 @@ class DeviceReadingsTest {
         val full = DnsQueryLog.linesOf(mine, dump(old.drop(1) + line(6, mine)))
         assertEquals("the count did not move", before.size, full.size)
         assertEquals("but one is new", setOf(line(6, mine).trim()), DnsQueryLog.added(before, full))
+        val both = setOf(line(6, mine), line(7, mine, 'z'))
+        assertEquals("a late lookup is not the control", setOf(line(7, mine, 'z')), DnsQueryLog.startingWith('z', both))
         assertEquals("expired lines are not lookups", emptySet<String>(), DnsQueryLog.added(before, emptySet()))
     }
 
@@ -112,6 +127,8 @@ class DeviceReadingsTest {
     }
 
     private companion object {
+        const val WIDTH = 120
+        const val HEIGHT = 40
         const val LIB = "libkorin_jni.so"
     }
 }

@@ -21,9 +21,14 @@ mkdir -p "$2"
 out="$2/engine-smoke.txt"
 pkg=io.github.egt17baa.egtkorin
 keys="$(for key in "$(dirname "$0")"/../data/keys/*.pub; do tr -d '\r\n' < "$key"; echo; done | paste -sd, -)"
-for p in "$pkg.test" "$pkg"; do adb uninstall "$p" > /dev/null 2>&1 || true; done
-adb install -r "$apks/debug/app-debug.apk"
-adb install -r "$apks/androidTest/debug/app-debug-androidTest.apk"
+for p in "$pkg.test" "$pkg"; do timeout 120 adb uninstall "$p" > /dev/null 2>&1 || true; done
+# Bounded, as every step here: look_overdue.sh, next in the job, starts its own deadline only when this one ends.
+for apk in debug/app-debug.apk androidTest/debug/app-debug-androidTest.apk; do
+  timeout 300 adb install -r "$apks/$apk" || {
+    echo "::error::EngineSmokeTest did not run: $apk was not installed (exit $?; 124 is 300 s without an end)"
+    exit 1
+  }
+done
 # -r: one block of lines for each test, with its name and its own end (0 passed, -4 skipped by an assumption).
 { timeout 300 adb shell am instrument -w -r -e e2eProjectKeys "$keys" -e class "$pkg.EngineSmokeTest" \
   "$pkg.test/androidx.test.runner.AndroidJUnitRunner" 2>&1 || true; } | tr -d '\r' > "$out"

@@ -11,12 +11,13 @@ import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.filter.E2e
 import org.junit.Assert.assertEquals
+import java.util.Locale
 import kotlin.math.abs
 
 /**
  * The recents thumbnail Android keeps of a task (Plan 5c Task 23's emulator rows a and N1, run in Task 24): the image
  * it writes under `/data/system_ce/0/snapshots`, read with `su 0` (the CI images allow it). A text is «seen» if its
- * picture on the screen ([frame], taken while it was there) is at the same place of the thumbnail, plain or under a
+ * picture on the screen ([frame], taken while it was there) is at that place of the thumbnail, plain or under a
  * dialog's shade; another window's text over it, or the plain image Android draws for a screen without a thumbnail, is
  * not. What it says is a measurement for the director: a «yes» does not fail a test. An «unread» does ([report]).
  */
@@ -36,7 +37,7 @@ internal object RecentsThumbnail {
     /** The task of the activity whose class name ends in [activity], as `dumpsys activity` lists it; null if none. */
     fun taskOf(activity: String): Int? =
         Regex("ActivityRecord\\{[^}]*${Regex.escape(activity)} t(\\d+)")
-            .find(E2e.shell("dumpsys activity activities"))
+            .find(E2e.shellWithErrors("dumpsys activity activities"))
             ?.groupValues
             ?.get(1)
             ?.toInt()
@@ -89,20 +90,29 @@ internal object RecentsThumbnail {
         val size = "image=${image.width}x${image.height}"
         val screen = frame.screen ?: return unread("why=no_screenshot $size")
         val skew = abs(image.height.toFloat() / image.width - screen.height.toFloat() / screen.width)
-        val same = Bitmap.createScaledBitmap(screen, image.width, image.height, true)
+        val same = gray(Bitmap.createScaledBitmap(screen, image.width, image.height, true))
+        val there = gray(image)
         val scale = image.width.toFloat() / screen.width
         val whole = Rect(0, 0, image.width, image.height)
-        val drawn =
+        val likeness =
             frame.texts
                 .map { scaled(it, scale) }
                 .filter { it.intersect(whole) }
-                .map { brightness(same, it) to brightness(image, it) }
-                .filter { (reference, _) -> SamePicture.hasContent(reference) }
-        val seen = drawn.count { (reference, there) -> SamePicture.shows(reference, there) }
+                .mapNotNull { SamePicture.likeness(same, there, Gray.Place(it.left, it.top, it.width(), it.height())) }
+        val seen = likeness.count { it >= SamePicture.SEEN }
         return when {
-            skew > MAX_SKEW -> unread("why=not_the_whole_screen $size")
-            drawn.isEmpty() -> unread("why=no_text_on_screen $size")
-            else -> ThumbnailLook(seen > 0, "texts_seen=$seen of=${drawn.size} $size")
+            skew > MAX_SKEW -> {
+                unread("why=not_the_whole_screen $size")
+            }
+
+            likeness.isEmpty() -> {
+                unread("why=no_text_on_screen $size")
+            }
+
+            else -> {
+                val best = "%.2f".format(Locale.ROOT, likeness.max())
+                ThumbnailLook(seen > 0, "texts_seen=$seen of=${likeness.size} best=$best $size")
+            }
         }
     }
 
@@ -114,15 +124,13 @@ internal object RecentsThumbnail {
         return Rect(left, top, (place.right * by).toInt(), (place.bottom * by).toInt())
     }
 
-    private fun brightness(
-        image: Bitmap,
-        place: Rect,
-    ): IntArray {
-        val pixels = IntArray(place.width() * place.height())
-        image.getPixels(pixels, 0, place.width(), place.left, place.top, place.width(), place.height())
-        return IntArray(pixels.size) { i ->
-            (Color.red(pixels[i]) + Color.green(pixels[i]) + Color.blue(pixels[i])) / 3
+    private fun gray(image: Bitmap): Gray {
+        val pixels = IntArray(image.width * image.height)
+        image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+        for (i in pixels.indices) {
+            pixels[i] = (Color.red(pixels[i]) + Color.green(pixels[i]) + Color.blue(pixels[i])) / 3
         }
+        return Gray(image.width, image.height, pixels)
     }
 
     /** The image in [file] once two readings in a row are the same: one still being written would show less. */

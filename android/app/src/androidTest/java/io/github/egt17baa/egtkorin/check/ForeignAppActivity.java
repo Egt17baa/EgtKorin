@@ -24,7 +24,8 @@ public final class ForeignAppActivity extends Activity {
         // Without a view id TextView offers no PROCESS_TEXT action (canProcessText()), in its menu or in its node.
         field.setId(android.R.id.edit);
         field.setText(getIntent().getStringExtra(EXTRA_TEXT));
-        field.setTextSize(24);
+        // As small as the app's own texts: the control of the recents thumbnails must be no easier to see than they are.
+        field.setTextSize(14);
         field.setPadding(48, 240, 48, 48);
         setContentView(field);
         String target = getIntent().getStringExtra(EXTRA_SHARE_TO);

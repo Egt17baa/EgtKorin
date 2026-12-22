@@ -324,8 +324,9 @@ class QrEndToEndTest {
         val width = context.resources.displayMetrics.widthPixels
         ui.click("an image in the photo picker") { node ->
             val tile = node.bounds.width() >= width / TILES && node.bounds.height() >= width / TILES
-            // Only what can be tapped: a container may speak of photos too.
-            tile && node.info.isClickable && node.description?.let(PHOTO::containsMatchIn) == true
+            // Only what can be tapped, itself or what holds it: a container may speak of photos too.
+            val taps = node.info.isClickable || node.info.parent?.isClickable == true
+            tile && taps && node.description?.let(PHOTO::containsMatchIn) == true
         }
         E2e.waitUntil("back in the app", CheckUi.STEP_MS, pollMs = CONFIRM_POLL_MS, diagnose = ui::diagnostics) {
             val back = ui.activePackage() == context.packageName

@@ -155,10 +155,10 @@ class CheckEndToEndTest {
 
     /**
      * No DNS query for what is checked. The evidence is Android's own record of this app's lookups (`dumpsys
-     * dnsresolver`, by uid): a lookup made on purpose appears in it right before and right after the check, and the
-     * check itself adds no line. If the record cannot be read, the test fails: nothing was measured. The test resolver
-     * behind an engine of the filter (`scripts/e2e_dns_stub.py`) is asked too, but it only tells of queries that go
-     * through the filter: the app's own do not (it is outside its VPN).
+     * dnsresolver querylog`, by uid): a lookup made on purpose appears in it right before and right after the check,
+     * and the check itself adds no line. If the record cannot be read, the test fails: nothing was measured. The test
+     * resolver behind an engine of the filter (`scripts/e2e_dns_stub.py`) is asked too, but it only tells of queries
+     * that go through the filter: the app's own do not (it is outside its VPN).
      */
     @Test
     fun checker_makes_no_dns_query() {
@@ -167,20 +167,20 @@ class CheckEndToEndTest {
         E2e.requireStubReachable(stub)
         val checked = unique()
         val control = unique()
-        val tries: Int
+        val measured: String
         FakeTun().use { tun ->
             val handle = startEngine(tun, stubInputs(stub))
             try {
                 val client = DnsClient(tun, CLIENT_PORT)
                 assertNotNull("the control answered", client.ask(DnsWire.query(control, id = 1)))
                 assertTrue("the resolver keeps the names it is asked", stubSaw(client, control, id = 2))
-                tries = checkedWithoutALookup(checked)
+                measured = checkedWithoutALookup(checked)
                 assertFalse("the checked name reached the resolver", stubSaw(client, checked, id = 3))
             } finally {
                 KorinNative.nativeFilterStop(handle)
             }
         }
-        passed("platform_lookups=0 (one made before and one after are in the record), tries=$tries")
+        passed("platform_lookups=0 (one made before and one after are in the record), $measured")
     }
 
     /**
@@ -379,40 +379,53 @@ class CheckEndToEndTest {
     }
 
     /**
-     * Checks [host] and fails if Android's record gained a lookup of this app meanwhile, or does not show the ones made
-     * on purpose before and after. Another part of the app may look a name up at that moment, so a check with one more
-     * is tried again, at most [LOOKUP_TRIES] times: a checker that asks does it every time. Returns the tries.
+     * Checks [host] and fails if Android's record gained a lookup of this app from then until the one made on purpose
+     * after it: any line but that one's. Another part of the app may look a name up at that moment, so a check with one
+     * more is tried again, at most [LOOKUP_TRIES] times: a checker that asks does it every time. Android writes a line
+     * when a lookup ends, so one that ends later than the control's is not seen: the bound is `window_ms` in the log,
+     * at least [LOOKUP_SETTLE_MS] after the check. Returns what was measured.
      */
-    private fun checkedWithoutALookup(host: String): Int {
+    private fun checkedWithoutALookup(host: String): String {
         var extra = emptySet<String>()
         repeat(LOOKUP_TRIES) { attempt ->
             lookUpOnPurpose("before the check")
             val before = lookups()
             val done = runBlocking { graph.linkChecker.checkText("https://$host/x") }
             assertTrue("checked: $done", done is CheckResult.Done)
+            val checked = SystemClock.elapsedRealtime()
             SystemClock.sleep(LOOKUP_SETTLE_MS)
-            extra = DnsQueryLog.added(before, lookups())
             lookUpOnPurpose("after the check")
-            if (extra.isEmpty()) return attempt + 1
+            val window = SystemClock.elapsedRealtime() - checked
+            val added = DnsQueryLog.added(before, lookups())
+            extra = added - DnsQueryLog.startingWith(ON_PURPOSE, added)
+            if (extra.isEmpty()) return "tries=${attempt + 1} window_ms=$window"
         }
         throw AssertionError("lookups of the app during each of $LOOKUP_TRIES checks, the last: $extra")
     }
 
-    /** The control: a lookup of a made-up name, which must appear in the record; without it nothing is measured. */
+    /**
+     * The control: a lookup of a made-up name, which must appear in the record; without it nothing is measured. Its
+     * name starts with [ON_PURPOSE], as no checked one does, so a late line of another lookup is not taken for it.
+     */
     private fun lookUpOnPurpose(moment: String) {
         val before = lookups()
         try {
-            InetAddress.getByName(unique())
+            InetAddress.getByName("$ON_PURPOSE${unique()}")
         } catch (_: UnknownHostException) {
             // Made up: no address. What counts is that it was asked.
         }
-        E2e.waitUntil("platform_lookups=unread: a lookup $moment in `dumpsys dnsresolver`", LOOKUP_WAIT_MS) {
-            DnsQueryLog.added(before, lookups()).isNotEmpty()
+        val what = "platform_lookups=unread: the record was read, without a lookup $moment"
+        E2e.waitUntil(what, LOOKUP_WAIT_MS, diagnose = { "lines of the app: ${lookups()}" }) {
+            DnsQueryLog.startingWith(ON_PURPOSE, DnsQueryLog.added(before, lookups())).isNotEmpty()
         }
     }
 
+    /** The lines of this app in the record: it prints only with `querylog`, and `shell` may not find the service. */
     private fun lookups(): Set<String> {
-        val dump = E2e.shell("dumpsys dnsresolver")
+        val dump = E2e.shellWithErrors("su 0 dumpsys dnsresolver querylog")
+        val start = dump.lines().take(DUMP_LINES).joinToString("\n")
+        val read = DnsQueryLog.HEADER in dump
+        assertTrue("platform_lookups=unread: no record in `dumpsys dnsresolver querylog`:\n$start", read)
         return DnsQueryLog.linesOf(context.applicationInfo.uid, dump)
     }
 
@@ -453,6 +466,10 @@ class CheckEndToEndTest {
         const val RCODE_MASK = 0xF
         const val NXDOMAIN = 3
         const val LOOKUP_TRIES = 3
+
+        /** How the names looked up on purpose start; [unique] ones start with another letter. */
+        const val ON_PURPOSE = 'z'
+        const val DUMP_LINES = 8
         const val LOOKUP_SETTLE_MS = 1_500L
         const val LOOKUP_WAIT_MS = 15_000L
         const val WRITES_MS = 3_000L

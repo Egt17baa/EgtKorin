@@ -25,13 +25,14 @@ def report(codes, end="INSTRUMENTATION_CODE: -1"):
     return "\r\n".join(lines + [end]) + "\r\n"
 
 
-def run(said):
-    """(exit code, stdout, adb's calls) of the script when `am instrument` prints [said]."""
+def run(said, install="exit 0"):
+    """(exit code, stdout, adb's calls) of the script when `am instrument` prints [said] and an install does [install]."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "said").write_text(said)
         adb = tmp / "adb"
-        adb.write_text('#!/bin/sh\necho "$@" >> "%s/calls"\ncase "$*" in *instrument*) cat "%s/said";; esac\n' % (tmp, tmp))
+        adb.write_text('#!/bin/sh\necho "$@" >> "%s/calls"\ncase "$*" in\n'
+                       '*instrument*) cat "%s/said";;\ninstall*) %s;;\nesac\n' % (tmp, tmp, install))
         adb.chmod(0o755)
         env = dict(os.environ, PATH="%s:%s" % (tmp, os.environ["PATH"]))
         done = subprocess.run(["bash", str(SCRIPT), "/apks", str(tmp / "out")], env=env, capture_output=True, text=True)
@@ -58,6 +59,19 @@ class EngineSmoke(unittest.TestCase):
                     rc, out, _ = run(report(codes))
                     self.assertEqual(1, rc)
                     self.assertIn("::error::EngineSmokeTest#%s did not pass" % name, out)
+
+    def test_an_install_that_fails_is_red_and_says_so(self):
+        rc, out, calls = run(report(dict.fromkeys(TESTS, 0)), install="exit 1")
+        self.assertEqual(1, rc)
+        self.assertIn("::error::EngineSmokeTest did not run: debug/app-debug.apk was not installed (exit 1;", out)
+        self.assertNotIn("instrument", calls)
+
+    def test_no_adb_command_can_wait_for_ever(self):
+        lines = [line for line in SCRIPT.read_text(encoding="utf-8").splitlines()
+                 if re.search(r"\badb ", line) and not line.startswith("#")]
+        self.assertEqual(3, len(lines))
+        for line in lines:
+            self.assertRegex(line, r"\btimeout \d+ adb ")
 
     def test_a_crash_or_no_output_is_red(self):
         green = dict.fromkeys(TESTS, 0)
