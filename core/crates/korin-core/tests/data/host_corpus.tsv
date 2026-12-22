@@ -2,16 +2,15 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 # The fixed host corpus (Plan 5c Tasks 2 and 24): link <TAB> the host a WHATWG browser opens (no final dot), or ! if it
 # opens none. Read by core/crates/korin-core/tests/check_url.rs and by HostParityTest on the emulator (against
-# Chromium's own parser). Escapes in the link: \\ \t \n \r and \u{HEX}. Fabricated names (*.example, *.test), except
-# the decoy text paypal.com.
-https://paypal.com\\@ejemplo.test	paypal.com
-https://paypal.com@ejemplo.test	ejemplo.test
-https://a@paypal.com@ejemplo.test/x	ejemplo.test
+# Chromium's own parser). Escapes in the link: \\ \t \n \r and \u{HEX}. Fabricated names only (*.example, *.test).
+https://banco.example\\@ejemplo.test	banco.example
+https://banco.example@ejemplo.test	ejemplo.test
+https://a@banco.example@ejemplo.test/x	ejemplo.test
 http://0x7f.1/	127.0.0.1
-http://%70aypal.example/	paypal.example
-https://ejemplo.test\u{3002}com	ejemplo.test.com
-https://\u{FF45}\u{FF58}\u{FF41}\u{FF4D}\u{FF50}\u{FF4C}\u{FF45}\u{FF0E}com	example.com
-HTTPS://WWW.PayPal.com.ejemplo.test	www.paypal.com.ejemplo.test
+http://%62anco.example/	banco.example
+https://ejemplo\u{3002}test	ejemplo.test
+https://\u{FF45}\u{FF58}\u{FF41}\u{FF4D}\u{FF50}\u{FF4C}\u{FF45}\u{FF0E}test	example.test
+HTTPS://WWW.Banco.Example.ejemplo.test	www.banco.example.ejemplo.test
 https://x.example./	x.example
 https://x.ex\tam\nple/	x.example
 https://x.ex\r\nample/a	x.example

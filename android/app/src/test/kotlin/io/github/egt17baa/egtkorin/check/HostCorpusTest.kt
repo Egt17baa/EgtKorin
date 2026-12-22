@@ -18,9 +18,20 @@ class HostCorpusTest {
     fun corpus_reads_as_the_engine_test_reads_it() {
         assertEquals("rows with a host", 31, rows.count { it.host != null })
         assertEquals("rows without one", 32, rows.count { it.host == null })
-        assertTrue(HostCorpus.Row("https://paypal.com\\@ejemplo.test", "paypal.com") in rows)
+        assertTrue(HostCorpus.Row("https://banco.example\\@ejemplo.test", "banco.example") in rows)
         assertTrue(HostCorpus.Row(" \u0001\thttps://x.example/ \u0000\n", "x.example") in rows)
-        assertTrue(HostCorpus.Row("https://ejemplo.test\u3002com", "ejemplo.test.com") in rows)
+        assertTrue(HostCorpus.Row("https://ejemplo\u3002test", "ejemplo.test") in rows)
+    }
+
+    /** `HostParityTest` logs a link that differs, so no row may hold a name someone could own. */
+    @Test
+    fun corpus_has_only_reserved_names() {
+        val names = rows.filter { HostCorpus.isWeb(it.link) }.mapNotNull { it.host }
+        for (name in names.filter { it.any(Char::isLetter) && '[' !in it }) {
+            assertTrue(name, Regex("(.+\\.)?(example|test|localhost)").matches(name))
+        }
+        val bought = Regex("\\.(com|net|org|es|io)\\b", RegexOption.IGNORE_CASE)
+        assertEquals(emptyList<String>(), rows.map { it.link }.filter(bought::containsMatchIn))
     }
 
     @Test
