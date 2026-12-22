@@ -107,7 +107,7 @@ jobs:
       # Bad news from any reading of a name, good news only from the whole (tests/support/check_oracle.rs): every
       # Unicode character and every %XX, in four positions of a listed name, with an exact and a suffix entry, each
       # in 8 of the oracle's frames chosen by a fixed seed (the fuzz targets read any name in any frame). Ignored in
-      # debug builds, where a part of it runs always; some four minutes in release on 4 cores.
+      # debug builds, where a part of it runs always; some three minutes in release on 4 cores.
       # Also many names with two odd characters each. The step requires the two tests to have run and passed.
       - name: every reading of a disguised name, every character (release)
         run: |
