@@ -154,9 +154,9 @@ internal enum class HostParity {
 
     companion object {
         /**
-         * Exactly the links of `HostParityTest` (the corpus and the mutations of its seed) that the URL Standard refuses
-         * and Chromium takes: a space in the name, or an IPv4 with a leading zero inside an IPv6. Seen with WebView 124,
-         * 145 and 149.
+         * Exactly the links of `HostParityTest` (the corpus and the mutations of its seed) that the URL Standard
+         * refuses and Chromium takes: a space in the name, or an IPv4 with a leading zero inside an IPv6. Seen with
+         * WebView 124, 145 and 149.
          */
         val REFUSED_LINKS: Set<String> =
             setOf(
