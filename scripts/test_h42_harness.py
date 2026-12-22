@@ -120,6 +120,18 @@ class ClaimWaitTest(unittest.TestCase):
         self.assertIn("awaitClaim(true, boundMs, null)", handled)  # the FileObserver alone
         self.assertLess(handled.index("notice_recorded_ms="), handled.index("awaitBack("))
 
+    def test_row_11_judges_the_first_claim_before_its_own_notice(self):
+        """Director decisions-7 §142.4: the row's notice would mend a folder left out before the row looks."""
+        body = fun(MATRIX, "    fun row11_messaging_folders() =")
+        self.assertLess(body.index("startWatch()"), body.index("assertNoClaimOverUnwatched(folders)"))
+        self.assertLess(body.index("assertNoClaimOverUnwatched(folders)"), body.index("awaitNoticesHandled()"))
+        judge = fun(MATRIX, "        fun assertNoClaimOverUnwatched(")
+        self.assertEqual(1, judge.count("home().value.files"))  # claim and folders from one read
+        self.assertIn("Claim.of(state).shown", judge)
+        self.assertIn("it.path !in state.folders", judge)
+        self.assertIn("unwatched.isEmpty(),", judge)
+        self.assertNotIn("graph.fileWatch.coverage", judge)
+
     def test_row_7_waits_for_what_the_watch_records_of_the_delete(self):
         """Director decisions-7 §139.3: never the claim from before the delete."""
         body = fun(MATRIX, "    fun row07_folder_deleted_and_recreated() =")
