@@ -180,8 +180,8 @@ Siguen valiendo sus dos condiciones de siempre: que **no falle** y que **no le d
   siempre: las licencias del §5 del diseño v1 (MIT, Apache-2.0, BSD, ISC, CC-BY-4.0, CC0, Unlicense o
   dominio público; ampliación del 2026-12-10), y, ante la duda,
   se rechaza.
-- **Fuentes aprobadas por el usuario el 2026-12-10** (dictamen
-  `docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md`, con sus condiciones): ShadowWhisperer
+- **Fuentes aprobadas por el usuario el 2026-12-10** (dictamen no publicado; fichas y condiciones en
+  `docs/legal/fuentes-de-datos.md` §11): ShadowWhisperer
   UrlShortener, Dynamic y Free (solo «Precaución», y Dynamic y Free solo para subdominios); el subconjunto propio y
   reciente de Emerging Threats `emerging-phishing.rules` (lista de phishing, «Peligro»); Wikidata P856 solo como
   ayuda para escribir la lista propia de marcas.

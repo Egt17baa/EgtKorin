@@ -78,8 +78,8 @@ STRINGS = {"kind", "format", "url", "name", "license", "legal"}
 U64_MAX = (1 << 64) - 1
 COLUMN_MAX_BYTES = 64
 ID_RE = re.compile(r"^[a-z0-9-]{1,32}$")
-# The one URL the Public Suffix List is downloaded from (dictamen 2026-12-11-ampliacion-de-fuentes §3.4; never a
-# mirror or a crate): a source of kind "psl" with any other URL is refused.
+# The one URL the Public Suffix List is downloaded from (docs/legal/fuentes-de-datos.md §11, `publicsuffix-list`; never
+# a mirror or a crate): a source of kind "psl" with any other URL is refused.
 PSL_URL = "https://publicsuffix.org/list/public_suffix_list.dat"
 DANGER_KINDS = {"phishing", "malware"}
 # The source formats `korin lists build` reads (docs/formats.md, «Reglas de las listas de origen»); echap-websites,

@@ -10,8 +10,9 @@
 - **Antecedentes:** `docs/legal/fuentes-de-datos.md` (§4 y fichas `cert-polska`, `et-open-phishing`,
   `ublock-badware`, `shadowwhisperer-urlshortener`, `shadowwhisperer-dynamic`, `shadowwhisperer-free`,
   `peterdavehello-shorteners`, `publicsuffix-list`, `eset-malware-ioc`, `talos-iocs`, `echap-stalkerware-hashes`;
-  §10.1, §10.5 y §10.8); dictamen `dictamenes/2026-12-20-c02-ronda3.md` (en adelante, «la ronda 3»), sobre todo su
-  §5.1; `docs/formats.md` (señales, problemas, niveles, QR); `android/app/src/main/res/values-es/strings.xml` y
+  §10.1, §10.5 y §10.8); dictamen de la tercera ronda de C0.2 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7; en
+  adelante, «la ronda 3»), sobre todo su §5.1; `docs/formats.md` (señales, problemas, niveles, QR);
+  `android/app/src/main/res/values-es/strings.xml` y
   `values/strings.xml` (textos del filtro y de «Licencias» que ya están en el repositorio).
 - **Criterio permanente del proyecto:** en la duda, la opción más prudente.
 - **Ley aplicable:** derecho español y de la UE. Ley Orgánica 1/1982 (honor); Ley 3/1991, de Competencia Desleal

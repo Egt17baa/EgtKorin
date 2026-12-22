@@ -222,7 +222,7 @@ usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
 - Phishing.Database: se volvió a verificar y **sigue rechazada**. Dictamen en
   `docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`.
 - Orden del usuario: «llenar lo máximo posible de bases de datos MIT y Apache v2 que sí se pueda», y además: «Tampoco quiero que me demanden por coger algo que no es posible cogerlo». Ante cualquier duda razonable, la fuente queda fuera.
-- **Aprobadas para el Plan 4** (dictamen `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`):
+- **Aprobadas para el Plan 4** (dictamen del 2026-12-06, no publicado: `docs/legal/fuentes-de-datos.md` §10.7; fichas en su §7):
   - durablenapkin/scamblocklist, con resta de NorwegianList;
   - infinitytec scams-and-phishing;
   - ShadowWhisperer Scam;

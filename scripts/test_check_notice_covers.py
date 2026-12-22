@@ -50,7 +50,7 @@ class RepoUrl(unittest.TestCase):
 class Missing(unittest.TestCase):
     def test_attribution_set_lives_here(self):
         # Audit M1: every licence whose notice must accompany copies (docs/legal/fuentes-de-datos.md).
-        # Plan 5c Task 13 (dictamen 2026-12-11-ampliacion-de-fuentes, §6.1): the copyleft licences join it.
+        # Plan 5c Task 13 (docs/legal/fuentes-de-datos.md §10.8 and §11): the copyleft licences join it.
         self.assertEqual(cnc.ATTRIBUTION_LICENCES, frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
                                                               "ISC", "Unlicense", "Apache-2.0", "CC-BY-SA-4.0",
                                                               "GPL-3.0-only", "GPL-3.0-or-later", "MPL-2.0"}))

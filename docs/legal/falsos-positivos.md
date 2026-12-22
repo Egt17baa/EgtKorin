@@ -44,6 +44,12 @@ El proceso es `.github/workflows/fp-triage.yml`, que ejecuta `scripts/fp_triage.
 secreto; no ejecuta nada de lo que trae un aviso; no repite nada de lo que escribe quien avisa salvo el dominio
 validado; no usa ninguna IA, ni un modelo local ni la clave de un servicio de IA: solo reglas fijas.
 
+**Qué no dicen los textos del canal.** Ninguna respuesta afirma ni niega que una web sea peligrosa o segura: dice en qué
+lista figura y, cuando es posible, de qué fuentes, con la fecha de la publicación consultada. Tampoco dicen que un aviso
+se haya revisado a mano, no prometen un resultado en un plazo, no repiten nada de quien avisa salvo el dominio validado,
+no describen el contenido de la web y no opinan sobre ninguna fuente. Hablan de «publicación de las listas», nunca de
+una compilación diaria, porque la publicación puede estar parada.
+
 **Apps y archivos.** El canal automático cubre solo dominios. Una app o un archivo marcado por error no pasa por el
 canal: su cauce es el §4.7 de `docs/legal/fuentes-de-datos.md` (la corrección se pide a la fuente que nombra la
 coincidencia) y, si llega como reclamación formal, el texto fijo B6.
@@ -385,9 +391,9 @@ sirve para que ningún lector ni ningún buscador encuentre un nombre en la sali
 
 ## 7. Plantilla «Falso positivo» (P6-02)
 
-La plantilla P6-02 («Dominio bloqueado por error») es el formulario `.github/ISSUE_TEMPLATE/falso-positivo.yml`,
-con los textos del §4.2 del dictamen de la tercera ronda de C0.2
-(`docs/legal/dictamenes/2026-12-20-c02-ronda3.md`) copiados letra a letra y la vía formal puesta. Título: «Falso
+La plantilla P6-02 («Dominio bloqueado por error») es el formulario `.github/ISSUE_TEMPLATE/falso-positivo.yml`, con los
+textos del §4.2 del dictamen de la tercera ronda de C0.2 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7) copiados
+letra a letra y la vía formal puesta. Título: «Falso
 positivo: web bloqueada o marcada por error» / «False positive: website blocked or flagged by mistake». No hay
 avisos en blanco (`.github/ISSUE_TEMPLATE/config.yml`) y el formulario no tiene ningún campo de texto libre salvo el
 dominio: «Dominio» / «Domain»; «¿Dónde lo ves?» / «Where do you see it?»; «¿Qué pides?» / «What are you asking

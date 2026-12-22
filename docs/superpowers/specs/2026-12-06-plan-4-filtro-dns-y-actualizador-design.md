@@ -37,9 +37,9 @@ etiqueta `v*` ni versión publicada en este plan (eso sigue siendo el Plan 6, co
      siempre, «actualizar ahora»), antigüedad de las listas y aviso si están viejas;
    - **aviso de DNS privado estricto** (se salta el filtro);
    - **arranque con el móvil** si el filtro estaba activo.
-4. **Fuentes nuevas aprobadas** (usuario, 2026-12-06; dictamen
-   `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`) incorporadas al flujo diario, cada una
-   con ficha en `docs/legal/fuentes-de-datos.md` y aviso en `NOTICE`: durablenapkin scamblocklist
+4. **Fuentes nuevas aprobadas** (usuario, 2026-12-06; dictamen no publicado,
+   `docs/legal/fuentes-de-datos.md` §10.7) incorporadas al flujo diario, cada una con ficha en
+   `docs/legal/fuentes-de-datos.md` y aviso en `NOTICE`: durablenapkin scamblocklist
    (restando NorwegianList), infinitytec scams-and-phishing (+ aviso Snota418), ShadowWhisperer Scam,
    Cisco Talos IOCs (solo hashes), hoshsadiq nocoin y la excepción con nombre AdGuard cname-trackers
    (solo `combined_disguised_trackers_justdomains.txt`).

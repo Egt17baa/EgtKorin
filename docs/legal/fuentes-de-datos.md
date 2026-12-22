@@ -28,11 +28,10 @@
    (Apache-2.0). Se excluyen siempre StevenBlack (unificada), EasyList, AdGuard, Hagezi,
    Disconnect, DuckDuckGo Tracker Radar, Phishing Army, OpenPhish y cualquier fuente
    GPL/LGPL/AGPL/MPL/CC-BY/CC-BY-SA/NC (§4 y §8.4).
-   *[Modificaciones del 2026-12-11 (decisión del titular, dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`,
-   §10 y «Decisión del titular (2026-12-11)»). EasyList: el titular levanta su exclusión nominativa para EasyList y
-   EasyPrivacy, solo reglas `||dominio^` tomadas por la rama GPL-3.0-or-later (§3.3 y §3.8 de ese dictamen; fichas
-   `easylist` y `easyprivacy`, §11). AdGuard: salvo las listas de datos admitidas por decisión del titular de
-   2026-12-11 (dictamen `2026-12-11-ampliacion-de-fuentes.md` §3.20).]*
+   *[Modificaciones del 2026-12-11 (decisión del titular; dictamen no publicado, §10.7). EasyList: el titular levanta su
+   exclusión nominativa para EasyList y EasyPrivacy, solo reglas `||dominio^` tomadas por la rama GPL-3.0-or-later
+   (condiciones: fichas `easylist` y `easyprivacy`, §11). AdGuard: salvo las listas de datos admitidas por decisión del
+   titular de 2026-12-11 (condiciones: ficha `adguard-filters`, §11).]*
    **Excepción nominativa** (decisión del
    usuario de 2026-12-04, recogida en el §5 y el §11 del diseño): la licencia propia de la
    Lista de advertencias de CERT Polska (`cert-polska`). **Segunda excepción nominativa**
@@ -78,9 +77,9 @@
    revisa una a una cada coincidencia entre las 100 000 primeras; la ficha guarda la fecha y el resultado. Sin esa
    medición, la fuente no entra. (Causa del 2026-12-20: las fuentes se aprobaron por su licencia y nadie midió lo que
    contenían.)
-   *[Criterio del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §6.3, y orden del titular «También
-   quiero que no vuelva a pasar esto». La medición la escribe `cross_check_sources.py --measure` (Plan 5c); las fichas
-   dan solo totales, nunca nombres de dominio calificados.]*
+   *[Criterio del 2026-12-20: dictamen no publicado (§10.7) y orden del titular «También quiero que no vuelva a pasar
+   esto». La medición la escribe `cross_check_sources.py --measure` (Plan 5c); las fichas dan solo totales, nunca
+   nombres de dominio calificados.]*
 6. **Dominios populares (C0.2).** Desde el 2026-12-20 rige la C0.2 del §10.1, que sustituye a la del dictamen del
    2026-12-11 y vale para **todas** las fuentes, antiguas y nuevas. La lista de popularidad y sus condiciones están en
    el §10.2.
@@ -93,11 +92,11 @@ Formato: `hosts`, `domains`, `adblock` o `hashes` según `docs/formats.md`. Ning
 aprobada necesita clave (`auth: null`); todas vienen sin comprimir (`archive: null`) salvo
 `eset-malware-ioc` (zip del repositorio con `members: "*/samples.sha256"`, §6) y `talos-iocs`
 (zip del repositorio con `members: "*.txt"`, §7). Las filas de 2026-12-06 proceden del dictamen
-`docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` y de la decisión del usuario de ese día
+de ese día (no publicado, §10.7) y de la decisión del usuario de ese día
 (fichas en §7). `norwegianlist` nunca fue una fuente publicada: se descargaba **solo para restarla**
 de `durablenapkin-scam` (`kind: "exclude"`) y nunca se redistribuyó; salió de `data/sources.json` con
 `durablenapkin-scam` el 2026-12-20 (tarea FP-R del Plan 5c; ficha `norwegianlist`). Las filas de 2026-12-10 proceden del dictamen
-`docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` y de la decisión del usuario de ese día (ficha en
+de ese día (no publicado, §10.7) y de la decisión del usuario de ese día (ficha en
 §9); `echap-stalkerware-hashes` lee solo la columna `SHA256` de un CSV (formato `hashes-csv`, `docs/formats.md`).
 Las filas de 2026-12-20 (desde `shadowwhisperer-urlshortener`) proceden de los dictámenes del 2026-12-10 y del
 2026-12-11 y de las decisiones del titular y del director del 2026-12-20 (fichas en §11; C0.2 y veredictos en §10).
@@ -525,7 +524,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    legítimo. Bloquearlo sin más no es una afirmación pública, pero la app sí comunica (avisos de
    phishing/malware). Para evitar afirmaciones lesivas (§4 y §10.5 del diseño): el aviso dice
    «bloqueado porque figura en la lista *X* (fuente, fecha)» y nunca «este sitio es malware»;
-   se ofrece siempre «Permitir este dominio».
+   se ofrece siempre «Permitir este dominio». Ningún texto de la app afirma de una empresa que «es fraude» o que «es
+   malware», y los textos de la interfaz los lee antes el abogado.
 2. **Canal de reclamación.** Quien considere que un dominio figura por error en las listas abre un *issue* en
    `https://github.com/Egt17baa/EgtKorin/issues` con la plantilla «Falso positivo»
    (`.github/ISSUE_TEMPLATE/falso-positivo.yml`). Titular del proyecto: **Egt17baa**; no se publica nombre real
@@ -541,8 +541,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    queda para los *hosts* del sistema, de la app y de las marcas. Las reclamaciones formales y el ejercicio de
    derechos de protección de datos van por seguridad.egt17baa@gmail.com. Vías de corrección de las fuentes: CERT Polska,
    objeción ante la UKE (art. 21 de la ley polaca de 28-7-2023); las demás, sus *issues* de GitHub.
-   *[Texto del 2026-12-20: dictamen `dictamenes/2026-12-20-c02-ronda3.md`, §5.2 y §6.3; sustituye al anterior, que
-   mandaba las retiradas a `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
+   *[Texto del 2026-12-20 (dictamen no publicado, §10.7); sustituye al anterior, que mandaba las retiradas a
+   `data/never-block.txt` (§10.4). Echap, además de sus *issues* de GitHub, atiende en
    `contact AT echap.eu.org`. En `data/falsos-positivos.txt` solo van dominio, fecha, fuentes que lo listaban y
    referencia, sin datos personales; la referencia es la misma para toda retirada y no dice su motivo; ese fichero
    no responde a avisos y el proceso automático nunca lo toca: lo edita el proyecto ante una reclamación formal sobre
@@ -659,10 +659,12 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    > Una reclamación formal va por seguridad.egt17baa@gmail.com.
 
    Este texto lo lee el abogado digital en la Tarea 19 del Plan 5c antes de su publicación en la app.
-8. **Datos personales en las listas.** Un dominio puede ser dato personal (art. 4.1 RGPD). Base: interés legítimo en
-   la seguridad de las redes y de la información (art. 6.1.f y considerando 49 RGPD). Información: este documento y
-   el README (art. 14.5.b). Minimización: solo nombres de dominio, sin comentarios, clasificaciones por empresa ni
-   nombres de personas (PSL, NoTrack, Echap). Derechos (arts. 15 a 21): por seguridad.egt17baa@gmail.com; una
+8. **Datos personales en las listas.** Un dominio puede ser dato personal (art. 4.1 RGPD). Base: interés legítimo en la
+   seguridad de las redes y de la información (art. 6.1.f y considerando 49 RGPD). Información: este documento y el
+   README (art. 14.5.b). Minimización: en la app y en las listas compiladas solo se guarda el nombre de dominio, el
+   *hash* o el nombre de paquete; nunca rutas, parámetros, comentarios, correos, nombres de personas, clasificaciones
+   por empresa ni textos de terceros (PSL, NoTrack, Echap). Los avisos y la fuente adjunta que exige la licencia de una
+   fuente (§10.8) se publican como esa licencia manda. Derechos (arts. 15 a 21): por seguridad.egt17baa@gmail.com; una
    oposición se resuelve retirando el dominio (regla 7).
 
 ## 5. Conclusión
@@ -716,10 +718,10 @@ Ninguna fuente usa `auth: "abusech"` y el secreto `ABUSECH_AUTH_KEY` no es neces
    `malware-ioc` (BSD-2-Clause), aprobada como fuente de `hashes` (respuesta «Si»). El plan se
    ha enmendado para admitir zip con varios miembros (`members`).
 
-**Decisiones del usuario aplicadas (2026-12-06):** se aprueban las fuentes del dictamen
-`docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` (§7 de este documento) y la excepción
-nominativa AdGuard cname-trackers, limitada a `combined_disguised_trackers_justdomains.txt`
-(§2.4 y §7 del diseño `docs/superpowers/specs/2026-12-06-plan-4-filtro-dns-y-actualizador-design.md`).
+**Decisiones del usuario aplicadas (2026-12-06):** se aprueban las fuentes del dictamen del
+2026-12-06 (no publicado, §10.7; fichas en el §7 de este documento) y la excepción nominativa
+AdGuard cname-trackers, limitada a `combined_disguised_trackers_justdomains.txt` (§2.4 y §7 del
+diseño `docs/superpowers/specs/2026-12-06-plan-4-filtro-dns-y-actualizador-design.md`).
 Phishing.Database sigue rechazada.
 
 ## 6. Fuentes de hashes
@@ -906,8 +908,8 @@ viva; (d) descarga automatizable sin clave.
 
 ## 7. Fuentes añadidas el 2026-12-06 (Plan 4)
 
-Fichas resumidas del dictamen `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` (fuentes
-primarias, recuentos y análisis completos allí; consultas del 2026-12-06). Las aprobó el usuario
+Fichas resumidas del dictamen del 2026-12-06 (no publicado, §10.7; consultas del 2026-12-06): dan la
+licencia, las condiciones, la atribución y el veredicto de cada fuente. Las aprobó el usuario
 el 2026-12-06, con la excepción nominativa de AdGuard cname-trackers (§5). En todas rige el
 mensaje neutro del §4 del diseño: la app solo dice que un dominio o un fichero «figura en la lista
 X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
@@ -1101,9 +1103,9 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 
 ## 9. Fuentes añadidas el 2026-12-10 (Plan 5b)
 
-Ficha copiada del dictamen `docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` (§3, *commit*
-`1833997`, 2026-12-10), con la decisión del usuario del mismo día («Decisión del usuario (2026-12-10)» de ese
-dictamen): Echap entra en el Plan 5b, Tarea 7c, después de la pantalla «Licencias» (Tarea 7b) y con la lectura por
+Ficha copiada del dictamen del 2026-12-10 (no publicado, §10.7; su §3), con la decisión del usuario del mismo día
+(«Decisión del usuario (2026-12-10)» de ese dictamen): Echap entra en el Plan 5b, Tarea 7c, después de la pantalla
+«Licencias» (Tarea 7b) y con la lectura por
 columna del CSV (`format: "hashes-csv"`, `column: "SHA256"`). Las notas añadidas a la ficha copiada son la de (h)
 cerrada, la lista «Condiciones abiertas» y la del riesgo de una entrada errónea.
 
@@ -1293,8 +1295,8 @@ condiciones** (decisión del usuario 2026-12-10).
 
 Este apartado recoge lo que el público necesita de los dictámenes del 2026-12-20 sobre C0.2: el texto nuevo de C0.2,
 el veredicto de cada fuente con sus totales, la lista de popularidad y sus condiciones, la regla de las apps de
-monitorización y la medición fuera de línea. Tres de esos dictámenes no se publican (§10.7); sus conclusiones y
-condiciones están aquí. El dictamen de la tercera ronda sí se publica: `dictamenes/2026-12-20-c02-ronda3.md`.
+monitorización y la medición fuera de línea. Esos dictámenes no se publican (§10.7); sus conclusiones y condiciones
+están aquí. El dictamen de la tercera ronda tampoco se publica (§10.7).
 
 ### 10.1 C0.2 (texto literal del dictamen del 2026-12-20)
 
@@ -1332,6 +1334,10 @@ director del 2026-12-20). Texto literal:
 >
 > d) En todas, el bloqueo es reversible por el usuario («Permitir este dominio»), y se aplican el canal y la
 > retirada de C0.3.
+
+Nota: la «C0.3» que citan la letra d) de arriba y las condiciones de `adguard-filters` (§11) es hoy el canal y la
+retirada del §4.2. La retirada inmediata de una sección de AdGuard ante una reclamación de su titular (ficha
+`adguard-filters`) sigue en pie.
 
 Frase clave del dictamen: ninguna fuente que diga de un sitio que es peligroso (phishing, malware, estafa,
 *stalkerware* o «Riesgo») entra en una lista publicada si contiene dominios populares, salvo que la propia fuente
@@ -1441,8 +1447,8 @@ Prueba del Plan 5c: `monitoring_source_is_not_in_a_danger_kind`.
 
 ### 10.4 Avisos de falsos positivos y retiradas
 
-- El canal de avisos es automático y no tiene poder de retirar: el texto vigente es el del §4.2 (dictamen
-  `dictamenes/2026-12-20-c02-ronda3.md`, que fija sus textos y plazos). Ningún aviso retira por sí solo un dominio.
+- El canal de avisos es automático y no tiene poder de retirar: el texto vigente es el del §4.2, y los textos fijos, los
+  de `docs/legal/textos-avisos.md`. Ningún aviso retira por sí solo un dominio.
 - **Dónde se anota una retirada propia:** en `data/falsos-positivos.txt` (regla 7), que retira el nombre y sus
   subdominios de las listas de peligro; solo dominio, fecha, fuentes que lo listaban y referencia, sin datos
   personales. `data/never-block.txt` queda para los *hosts* del sistema, de la app y de las marcas.
@@ -1513,11 +1519,16 @@ Análisis interno que nombra a terceros; sus conclusiones y condiciones están e
 | 2026-12-20 | Nota jurídica: residuo del PR #4 y uso de Tranco en una medición propia fuera de línea | `260b2775020e9d04d8c58a817229bab88ea75f9f3c498c9c261befca852620c0` |
 | 2026-12-06 | Reverificación: Phishing.Database como fuente de EgtKorin · retirado del árbol el 2026-12-20 (§76; publicado antes de la regla) | `4ad489bb0d4112782256f3d8ebfdce17796d9d06cb42062fbb05d7170365186c` |
 | 2026-12-20 | Revisión del "Dictamen sobre las fuentes de datos de EgtKorin" | `e471e0baed189de53251e7437971def6d366f844b2364dce7847376ec1c6cade` |
+| 2026-12-06 | Fuentes de datos con licencia MIT y Apache-2.0 · retirado del árbol el 2026-12-22 (§76) | `f96d85f8dde117ab2a0a4f3a29aab19e471bc73743714741332ade36e1943b48` |
+| 2026-12-10 | Revisión de fuentes por licencia · retirado del árbol el 2026-12-22 (§76) | `1c64f6d944e2bad06dfea51d938c801a5447a68af2719a3c7bc652fe612923c9` |
+| 2026-12-11 | Ampliación de fuentes de datos · retirado del árbol el 2026-12-22 (§76) | `6c3c270122dc126e43164530202c181bdf455f61a9dcc0e76e7bc291e3e86d32` |
+| 2026-12-20 | Tercera ronda de C0.2: canal automático de avisos · retirado del árbol el 2026-12-22 (§76) | `5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710` |
+| 2026-12-11 | Búsqueda de anterioridades del nombre del proyecto · retirado del árbol el 2026-12-22 (§76) | `6869a92e8c25c6606c6bea857109e0fb8bea2a3392d12ec93bb0b4afd4cf686e` |
 
 ### 10.8 Licencias de salida, frases de modificación y pantalla «Licencias»
 
 
-Licencia de cada lista compilada, según sus fuentes (dictamen `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §5):
+Licencia de cada lista compilada, según sus fuentes (dictamen del 2026-12-11, no publicado, §10.7):
 solo datos permisivos → la selección y compilación del proyecto se publican bajo Apache-2.0, sin perjuicio de los
 avisos de cada fuente (MIT y BSD: aviso; CC BY 4.0, §3(a)(4): licencia del adaptador compatible), que van en NOTICE.
 CC-BY-SA-4.0 y nada GPL → CC-BY-SA-4.0 con la fuente adjunta; algún dato GPL-3.0 o GPL-3.0-or-later → GPL-3.0-only
@@ -1704,9 +1715,8 @@ canal de avisos y la retirada del §4.2 y del §10.4.
 
 ## 11. Fuentes del Plan 5c
 
-Fichas de las fuentes aprobadas por el titular el 2026-12-10 (dictamen
-`dictamenes/2026-12-10-revision-fuentes-por-licencia.md`, cuatro fichas pegadas de su §3) y el 2026-12-11 (dictamen
-`dictamenes/2026-12-11-ampliacion-de-fuentes.md`, con su §5, su §6 y la decisión del titular), con los veredictos
+Fichas de las fuentes aprobadas por el titular el 2026-12-10 (dictamen no publicado, §10.7; cuatro fichas pegadas de su
+§3) y el 2026-12-11 (dictamen no publicado, §10.7; con su §5, su §6 y la decisión del titular), con los veredictos
 del 2026-12-20 (§10). Las fichas pegadas se reproducen como las escribió el abogado, salvo lo marcado entre
 corchetes: se quitan los nombres de entradas concretas que el dictamen ponía como ejemplo de entradas que quizá no
 pertenecen a la lista (el criterio del proyecto es no nombrar un sitio con un juicio), el canal del reclamante pasa a ser el
@@ -1721,7 +1731,9 @@ siguiente compilación la elimina (§4.3; C0.7 del dictamen del 2026-12-11); rev
 salida de la lista compilada (§10.8). (3) `attribution_url`: el campo de la entrada que da la página que `NOTICE`
 cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deriva otros *hosts*; dictamen del
 2026-12-11, §6.1); en GitHub no hace falta. (4) Atribución en `NOTICE`: en la sección «Data sources approved for Plan
-5c», que rige desde la primera publicación que incluya cada fuente.
+5c», que rige desde la primera publicación que incluya cada fuente. (5) Contenido mínimo de toda ficha, también de las
+de otras secciones: URL de descarga exacta, URL y fecha de la licencia, texto de atribución, tipo de lista (`kind`) y
+regla de retirada.
 
 ### shadowwhisperer-urlshortener
 
@@ -1779,8 +1791,8 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   último *commit* que toca el fichero: 2026-11-18.
 - **Contenido:** 1 463 dominios (incluye `duckdns.org`, `ddns.net`, `no-ip.com`). **342** coinciden
   con los dominios que particulares y pequeñas empresas comparten en el registro público de
-  afraid.org (cruce con `links.csv` de alexandrosmagos/dyn-dns-list, ficha `dyn-dns-list`), por
-  ejemplo dominios con aspecto de proyecto personal. 560 coinciden con proveedores comerciales.
+  afraid.org (recuento del 2026-12-10), por ejemplo dominios con aspecto de proyecto personal. 560
+  coinciden con proveedores comerciales.
   Riesgo: el dominio base puede ser de una persona física (dato personal, art. 4.1 RGPD) y su web
   ser legítima; lo que es «dinámico» son los subdominios que presta.
 - **Descarga:** `https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Dynamic`,
@@ -1868,8 +1880,8 @@ cita cuando el *host* de descarga no es GitHub (`check_notice_covers.py` no deri
   fichero transformado es «Modification» (MPL §1.10) y se publica también su forma fuente bajo MPL-2.0, con el mismo
   adjunto de `publish_lists.py`; (4) no se meten en la app ni se muestran los comentarios (nombres y correos): se
   quitan al transformar los comentarios del cuerpo de la lista, y se conserva sin cambios la cabecera de licencia
-  MPL-2.0 (MPL §3.4); (5) prohibido obtener la PSL a través de un *crate* que la incruste sin un dictamen
-  nominativo.
+  MPL-2.0 (MPL §3.4); (5) prohibido obtener la PSL a través de un *crate* que la incruste sin un dictamen nominativo:
+  las comprobaciones de licencias de las dependencias no ven datos MPL dentro de un *crate* con otra licencia.
 - **Uso:** no es lista de bloqueo: da el dominio registrable para el motor y para el control de falsos positivos.
   C0.2: no aplica.
 - **Retirada:** la general; además, si la cabecera pasa a declarar «Incompatible With Secondary Licenses», se
@@ -2314,7 +2326,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
   ha evaluado y queda fuera.
 - **Licencia:** `GPL-3.0-only`; salida GPL-3.0-only con la fuente adjunta.
 - **Condiciones** (dictamen del 2026-12-11, §3.13): el lector quita el comentario de cada línea y **no** muestra la
-  clasificación por empresa en la app; se queda solo el dominio (C0.4); C0.2 grupo c.
+  clasificación por empresa en la app; se queda solo el dominio (§4.8); C0.2 grupo c.
 - **Texto neutro:** «coincide con una lista de servidores de rastreo (NoTrack)».
 - **Retirada:** la general; además, si pasa 18 meses sin actualizarse, la fuente se suspende.
 - **Atribución.** Manifiesto: `name: "NoTrack Tracker Blocklist (QuidsUp)"`, `license: "GPL-3.0-only"`. `NOTICE`:

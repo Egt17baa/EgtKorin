@@ -34,27 +34,11 @@ def manifest_for(files):
 
 ECHAP_PREFIX = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/"
 ROOT = Path(__file__).resolve().parent.parent
-DICTAMEN = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
 CERT = {"name": "CERT Polska Warning List (NASK-PIB)", "url": "https://hole.cert.pl/domains/v2/domains.txt",
         "license": "LicenseRef-CERT-Polska-Warning-List"}
 ET_OPEN = {"name": "Emerging Threats Open (phishing rules, ET-authored subset)",
            "url": "https://rules.emergingthreats.net/open/suricata-5.0/rules/emerging-phishing.rules",
            "license": "BSD-3-Clause"}
-
-
-def lawyer_withdrawal_note():
-    """The block quote of §6.4 of the lawyer's opinion of 2026-12-20 (the two paragraphs, ES and EN), each paragraph
-    on one line: the text MALWARE_WITHDRAWAL_NOTE must be, character for character."""
-    section = DICTAMEN.read_text(encoding="utf-8").split("\n### 6.4 ", 1)[1].split("\n### ", 1)[0]
-    paragraphs, cur = [], []
-    for line in section.splitlines():
-        if line == ">":
-            paragraphs.append(" ".join(cur))
-            cur = []
-        elif line.startswith("> "):
-            cur.append(line[2:])
-    paragraphs.append(" ".join(cur))
-    return "\n\n".join(paragraphs)
 
 
 def echap_sources():
@@ -1029,11 +1013,10 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
         self.notice.write_bytes(NOTICE)
 
     def test_withdrawal_note_is_the_lawyers_literal(self):
-        # The opinion is the byte-for-byte copy of Plan 5c Task 1 Step 0 (its SHA-256), so the text compared with is
-        # the lawyer's own.
-        self.assertEqual(hashlib.sha256(DICTAMEN.read_bytes()).hexdigest(),
-                         "5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710")
-        self.assertEqual(pl.MALWARE_WITHDRAWAL_NOTE, lawyer_withdrawal_note())
+        # The lawyer's note of 2026-12-20, pinned by its SHA-256 (the opinion is not published:
+        # docs/legal/fuentes-de-datos.md §10.7).
+        self.assertEqual(hashlib.sha256(pl.MALWARE_WITHDRAWAL_NOTE.encode("utf-8")).hexdigest(),
+                         "4c8922033a25405dba8e7c0c7487ca95651e4304f0521f18b1233c5ede89f793")
         es, en = pl.MALWARE_WITHDRAWAL_NOTE.split("\n\n")
         self.assertTrue(es.startswith("**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no "
                                       "incluye"))
@@ -1185,7 +1168,7 @@ def squash(text):
 
 class OutputLicenceTests(unittest.TestCase):
     def test_output_licence_table(self):
-        # Every row of the table of §5 (dictamen 2026-12-11-ampliacion-de-fuentes) and §10.8 of fuentes-de-datos.md.
+        # Every row of the table of §10.8 of docs/legal/fuentes-de-datos.md.
         rows = [
             ({"MIT", "CC-BY-4.0", "Unlicense"}, "ads", "Apache-2.0"),
             ({"BSD-2-Clause", "CC0-1.0", "CC-BY-4.0"}, "hashes", "Apache-2.0"),

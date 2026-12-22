@@ -214,8 +214,7 @@ class PublishError(Exception):
     """Publishing failed. The message never holds the token or request headers."""
 
 
-# --- Licence of each compiled list (Plan 5c Task 13; dictamen 2026-12-11-ampliacion-de-fuentes §5 and §6.2;
-# docs/legal/fuentes-de-datos.md §10.8) ---------------------------------------------------------------------------
+# --- Licence of each compiled list (Plan 5c Task 13; docs/legal/fuentes-de-datos.md §10.8) -------------------------
 
 # Source licences whose data the project compiles under Apache-2.0, with each source's notice in NOTICE (M-9b). The
 # CERT Polska list is used under its data usage policy, which needs no notice (check_notice_covers.NO_NOTICE_LICENCES).

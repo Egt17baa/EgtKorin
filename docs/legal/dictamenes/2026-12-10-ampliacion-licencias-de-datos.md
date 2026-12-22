@@ -11,8 +11,9 @@
     excepciones nominativas (licencia propia de CERT Polska; ESET `malware-ioc` bajo
     BSD-2-Clause).
   - `docs/legal/fuentes-de-datos.md` (§1, criterio; §3 y §7, fichas; §4, riesgos y canal de
-    reclamación), y los dictámenes `2026-12-06-fuentes-mit-apache.md` (Volexity y WithSecure
-    BSD-2, Echap CC-BY), `2026-12-06-phishing-database-reverificacion.md`,
+    reclamación), y los dictámenes del 2026-12-06 sobre fuentes MIT y Apache (no publicado,
+    `docs/legal/fuentes-de-datos.md` §10.7; Volexity y WithSecure BSD-2, Echap CC-BY),
+    `2026-12-06-phishing-database-reverificacion.md`,
     `2026-12-08-firmas-de-rastreadores.md` (derecho *sui generis*, marcas, veracidad) y
     `2026-12-09-textos-del-antivirus-de-apps.md` (textos neutros, cauce «App marcada por error»).
   - `docs/superpowers/specs/2026-12-09-plan-5c-comprobador-de-phishing-design.md`, §6 y §11.5

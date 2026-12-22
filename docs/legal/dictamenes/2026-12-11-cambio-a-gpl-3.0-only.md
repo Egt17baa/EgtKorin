@@ -879,7 +879,7 @@ donaciones. **No cambia ninguna recomendación y refuerza tres conclusiones:**
    ajeno a una actividad comercial (art. 2.2 Directiva 2024/2853) y de la del art. 114.2.h) TRLGDCU (§7.1).
    Si algún día se aceptan donaciones, patrocinios o pagos, hay que revisarlo.
 2. **Marca.** Es dudoso que haya «uso en el tráfico económico» del signo, así que el riesgo de marca también es
-   bajo (dictamen `2026-12-11-busqueda-marca-egtkorin.md`).
+   bajo (dictamen no publicado, `docs/legal/fuentes-de-datos.md` §10.7).
 3. **Datos con licencias no comerciales (NC) o sin obras derivadas (ND).** Siguen excluidos, aunque el proyecto
    no tenga ánimo de lucro. La GPLv3 (§10) prohíbe imponer restricciones adicionales a los destinatarios, que
    pueden redistribuir con fines comerciales. Además, las condiciones NC y ND no son libres (FSF) y no se pueden

@@ -23,7 +23,21 @@ import fp_triage as fp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "fp-triage.yml"
-ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+# SHA-256 of counsel's nine texts and the closing of T9 (round 3 of C0.2, §4.3; the opinion is not published,
+# docs/legal/fuentes-de-datos.md §10.7), with the formal route written in: Spanish, one space, English, every run of
+# whitespace collapsed to one space. Only counsel changes a text, and its hash with it.
+ROUND3_TEXTS_SHA256 = {
+    "malformed": "aa6a888bcde76008f246741c9a9908241ff100ad7657e7c58bfa98ed7b4195f1",
+    "duplicate": "6578aa3825f0e7faa8a5a91042c9b320c8f65f440860e3282067405080f891c5",
+    "over_limit": "9d3c60398419b39f31dbbc1d792fd55aa7a2fcc0ddb88454e4578aaa7e6938e1",
+    "add_request": "105d48119bf07a4a382fd2db74e0d29a7e77922c44f6b38fd2c408477702cddb",
+    "not_listed": "3ccba2b96983ed217f16b4ebf5e4ddd7cb6f6ba1338594f7471458c45866c632",
+    "listed_facts": "f5768fbbd75d80041615ba9336ac4421aaef6d0038f7d02482fe84ec60dea830",
+    "left_lists": "7206a61b724d479047513b6cad68f2e0d595d62ae46abd650a3513072381eae8",
+    "still_listed_closed": "0b434caba9f7e0c1d61be3d4e2fd676ca024c4acdf099d10a27279b1bf1f5a7a",
+    "lists_unreadable": "dfd6a111be9963ed8731ef5ecdc1a1abedf283e8217846c95f9f08caebe6ad04",
+    "lists_unreadable_closed": "bb13acc720b1819bc09c9b633520147f3462ef0481c77eb085165a0e169b74b0",
+}
 MULTI = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t6m-t8m.md"
 INCONCLUSIVE = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-textos-t9b-t5p.md"
 UNCHECKED = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-r2-sin-comprobar.md"
@@ -761,23 +775,11 @@ def assert_counsels_text(test, path, ids):
 
 class Texts(unittest.TestCase):
     def test_nine_texts_match_counsels_round3(self):
-        text = ROUND3.read_text(encoding="utf-8")
-        section = text[text.index("### 4.3 Respuestas"):text.index("### 4.4 ")]
-        quotes, cur = [], None
-        for line in section.splitlines() + [""]:
-            if line.startswith(">"):
-                cur = (cur or []) + [line[2:] if line.startswith("> ") else ""]
-            elif cur is not None:
-                quotes.append(cur)
-                cur = None
-        ids = fp.TEXTS + ("lists_unreadable_closed",)
-        self.assertEqual(len(quotes), len(ids))
+        self.assertEqual(tuple(ROUND3_TEXTS_SHA256), fp.TEXTS + ("lists_unreadable_closed",))
         texts = fp.load_texts()
-        for tid, quote in zip(ids, quotes):
-            want = " ".join(" ".join(quote).replace("`<via-formal>`", fp.FORMAL_ROUTE).split())
-            got = " ".join((" ".join(texts[tid]["es"].splitlines()) + " " + " ".join(texts[tid]["en"].splitlines()))
-                           .split())
-            self.assertEqual(got, want, tid)
+        for tid, want in ROUND3_TEXTS_SHA256.items():
+            got = " ".join((texts[tid]["es"] + " " + texts[tid]["en"]).split())
+            self.assertEqual(hashlib.sha256(got.encode("utf-8")).hexdigest(), want, tid)
 
     def test_inconclusive_and_caution_texts_match_counsels_text(self):
         self.assertIn("lists_inconclusive", fp.OTHER_TEXTS)

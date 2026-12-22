@@ -26,7 +26,7 @@ import strict_json  # noqa: E402
 # The one place where the licences that require a notice in NOTICE are listed (docs/legal/fuentes-de-datos.md:
 # MIT, BSD-2/3-Clause and ISC keep their copyright and permission notice, CC-BY-4.0 its attribution; the
 # Unlicense and Apache-2.0 sources are credited by repository, Apache-2.0's text is LICENSES/Apache-2.0.txt). Plan 5c
-# Task 13 (dictamen 2026-12-11-ampliacion-de-fuentes, §6.1): the copyleft licences CC-BY-SA-4.0, GPL-3.0-only,
+# Task 13 (docs/legal/fuentes-de-datos.md §10.8 and §11): the copyleft licences CC-BY-SA-4.0, GPL-3.0-only,
 # GPL-3.0-or-later and MPL-2.0, credited the same way (their texts: LICENSE, LICENSES/CC-BY-SA-4.0.txt and
 # LICENSES/MPL-2.0.txt).
 ATTRIBUTION_LICENCES = frozenset({"CC-BY-4.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unlicense", "Apache-2.0",

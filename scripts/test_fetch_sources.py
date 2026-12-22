@@ -465,7 +465,7 @@ class LoadSources(Base):
                 self.load([src(self.base, attribution_url=bad)], allow_insecure_localhost=True)
 
     def test_psl_source_url_is_exactly_publicsuffix_org(self):
-        # dictamen 2026-12-11-ampliacion-de-fuentes §3.4 (plan, Restricciones globales): the PSL is downloaded only
+        # docs/legal/fuentes-de-datos.md §11, `publicsuffix-list` (1) and (5): the PSL is downloaded only
         # from this URL, never through a crate or a mirror.
         psl = "https://publicsuffix.org/list/public_suffix_list.dat"
         ok = self.load([src(psl, path="", kind="psl", format="psl", attribution_url="https://publicsuffix.org/")])

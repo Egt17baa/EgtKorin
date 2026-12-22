@@ -74,7 +74,7 @@ Hallazgos Minor de la revisión final del Plan 3 (M1, M2 y la parte de I1 ya cor
 - Final fix 2 (Minor) — `.github/workflows/android.yml`, smoke — si no se obtiene `PAGE_SIZE`, volcar en el `::error::` las salidas crudas de `getconf` y `smaps` para diagnosticar en CI.
 
 ## Fuentes de datos aprobadas para el Plan 4 (usuario, 2026-12-06)
-Dictamen: `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md`. Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.
+Dictamen del 2026-12-06, no publicado (`docs/legal/fuentes-de-datos.md` §10.7). Antes de entrar en el manifiesto, cada una necesita su ficha en `docs/legal/fuentes-de-datos.md` y su aviso en NOTICE.
 - `durablenapkin/scamblocklist` (MIT) → `phishing`, formato `hosts`; condición: restar los dominios que estén también en la NorwegianList (exclusión por fuente en `sources.json`/`fetch_sources.py`).
 - `infinitytec` scams-and-phishing (MIT, incluye Snota418 MIT) → `phishing`, formato `adblock`; añadir el aviso de Snota418.
 - ShadowWhisperer `Scam` (Unlicense) → `phishing`, formato `domains`.

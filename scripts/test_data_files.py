@@ -37,9 +37,9 @@ APPROVED = {
     "eset-malware-ioc",
     "shadowwhisperer-ads", "anudeep-adservers", "shadowwhisperer-tracking",
     "perflyst-android-tracking", "perflyst-session-replay", "cert-polska",
-    # Plan 4 (dictamen docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md)
+    # Plan 4 (docs/legal/fuentes-de-datos.md §7)
     "talos-iocs", "adguard-cname-trackers",
-    # Plan 5b Task 7c (dictamen docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md, user 2026-12-10)
+    # Plan 5b Task 7c (docs/legal/fuentes-de-datos.md §9, user 2026-12-10)
     "echap-stalkerware-hashes",
     # Plan 5c Task FP-1 (from Task 15): the PSL of the false-positive control and of the checker.
     "publicsuffix-list",
@@ -205,7 +205,7 @@ def skip_bound_error(s):
 def attribution_url_error(s):
     """None if a source names its attribution page as Plan 5c Task 13 asks, else the reason: `attribution_url` is an
     https URL, and it is required when the download host is not GitHub (check_notice_covers.py never derives a page
-    for another host, dictamen 2026-12-11-ampliacion-de-fuentes §6.1)."""
+    for another host, docs/legal/fuentes-de-datos.md §11, common element (3))."""
     import urllib.parse
     host = urllib.parse.urlsplit(s.get("url", "")).hostname
     if "attribution_url" not in s:
@@ -2216,7 +2216,50 @@ class FalsePositiveControlData(unittest.TestCase):
 
 ISSUE_TEMPLATES = ROOT / ".github" / "ISSUE_TEMPLATE"
 FP_FORM = ISSUE_TEMPLATES / "falso-positivo.yml"
-ROUND3 = ROOT / "docs" / "legal" / "dictamenes" / "2026-12-20-c02-ronda3.md"
+# Counsel's text of the form's header (round 3 of C0.2, §4.2; the opinion is not published, fuentes-de-datos.md §10.7),
+# with the formal route written in. Only counsel changes it.
+FORM_HEADER = {
+    "español": """\
+EgtKorin usa listas públicas de terceros. No comprueba cada dominio a mano ni dice que una web sea peligrosa:
+indica en qué lista figura.
+
+**Este aviso es público.** No escribas datos personales.
+
+**Cómo funciona.** Un proceso automático, sin intervención humana, responde a cada aviso: te dice si el dominio
+figura en las listas que publica EgtKorin, en cuál y de qué fuente, y dónde pedir la corrección a esa fuente.
+Después vuelve a comprobarlo cada vez que se publican las listas, durante un máximo de 14 días, y cierra el aviso.
+**Un aviso, por sí solo, no retira ningún dominio**, porque cualquiera podría pedirlo. Un dominio sale de las
+listas por reglas fijas que se aplican solas (por ejemplo, si es una web conocida y muy visitada) o cuando su
+fuente lo retira. Los dominios avisados se tienen en cuenta en la revisión periódica de las listas.
+
+Mientras tanto, quien use EgtKorin puede pulsar «Permitir este dominio».
+
+Si eres titular del dominio y quieres presentar una reclamación formal o ejercer tus derechos de protección de
+datos, usa esta vía: seguridad.egt17baa@gmail.com.
+
+EgtKorin es un proyecto personal sin ánimo de lucro.
+""",
+    "inglés": """\
+EgtKorin uses public third-party lists. It does not check every domain by hand and does not say that a website is
+dangerous: it shows which list includes it.
+
+**This report is public.** Do not include personal data.
+
+**How it works.** An automatic process, with no human involvement, answers every report: it tells you whether the
+domain is in the lists EgtKorin publishes, in which one and from which source, and where to ask that source for a
+correction. It then checks again each time the lists are published, for at most 14 days, and closes the report.
+**A report alone never removes a domain**, because anyone could ask for that. A domain leaves the lists through
+fixed rules that apply by themselves (for example, if it is a well-known, much-visited website) or when its
+source removes it. Reported domains are taken into account in the periodic review of the lists.
+
+In the meantime, anyone using EgtKorin can tap "Allow this domain".
+
+If you hold the domain and want to make a formal complaint or exercise your data protection rights, use this
+route: seguridad.egt17baa@gmail.com.
+
+EgtKorin is a personal, non-profit project.
+""",
+}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 # The published files of the channel that write the formal route (FP-5a Interfaces): each one writes it as
 # FORMAL_ROUTE and no other address. Other legal documents may quote third parties' addresses (a security.txt line).
@@ -2234,18 +2277,9 @@ def paragraphs(text):
     return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text) if p.strip()]
 
 
-def round3_header(language):
-    """Counsel's round 3, §4.2: the form's header in `language` («español» or «inglés»), as paragraphs."""
-    text = ROUND3.read_text(encoding="utf-8")
-    section = text[text.index("### 4.2 "):text.index("### 4.3 ")]
-    start = section.index("**Cabecera (%s):**" % language)
-    quoted = []
-    for line in section[start:].splitlines()[1:]:
-        if line.startswith(">"):
-            quoted.append(line[1:].strip())
-        elif quoted and line.strip():
-            break
-    return paragraphs("\n".join(quoted))
+def form_header(language):
+    """Counsel's text of the form's header in `language` («español» or «inglés»), as paragraphs."""
+    return paragraphs(FORM_HEADER[language])
 
 
 def form_items(text):
@@ -2326,7 +2360,7 @@ class FalsePositiveForm(unittest.TestCase):
         headers = [block for kind, _, block in form_items(FP_FORM.read_text(encoding="utf-8")) if kind == "markdown"]
         self.assertEqual(len(headers), 2)
         for language, block in zip(("español", "inglés"), headers):
-            want = [p.replace("`<via-formal>`", route) for p in round3_header(language)]
+            want = form_header(language)
             self.assertTrue(any(route in p for p in want), language)
             self.assertEqual(paragraphs(block), want, language)
 

@@ -126,10 +126,10 @@ una tarea lee también la sección de la spec que cita.
 - Produces: subcomando `korin manifest check <manifest.json> --max-future-hours 48` (exit 0 si
   estructura, `format`, nombres `<kind>-<16 hex>.kfl|.khs` y `generated_at` ≤ ahora+48 h; 2 si no).
 
-- [ ] **Paso 1: Fichas legales y NOTICE** de las 6 fuentes, con el texto que fija el dictamen
-  `docs/legal/dictamenes/2026-12-06-fuentes-mit-apache.md` (incluidos Snota418 y «Copyright 2021
-  Adguard Software Ltd»). La `test_data_files.py` existente debe seguir verificando que cada `legal`
-  apunta a un encabezado real.
+- [ ] **Paso 1: Fichas legales y NOTICE** de las 6 fuentes, con el texto de sus fichas
+  (`docs/legal/fuentes-de-datos.md` §7; incluidos Snota418 y «Copyright 2021 Adguard Software Ltd»).
+  La `test_data_files.py` existente debe seguir verificando que cada `legal` apunta a un encabezado
+  real.
 - [ ] **Paso 2: Pruebas que fallan** en `korin-cli`: `exclude_removes_domains_of_excluded_source`
   (fuente A con `a.com`, `b.com`; fuente B excluida con `b.com` ⇒ lista final sin `b.com`),
   `exclude_unknown_id_is_usage_error` (exit 1), `exclude_kind_is_never_published` (sin entrada en

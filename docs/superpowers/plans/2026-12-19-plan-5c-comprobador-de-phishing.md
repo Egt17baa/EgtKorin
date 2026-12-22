@@ -28,18 +28,20 @@ las listas y pinta; nada se guarda. Las listas de «Precaución» llegan por el 
 aprobada por decisión del titular del 2026-12-20 (enmienda 71, Tarea 21b). Ninguna otra.
 
 **Spec:** `docs/superpowers/specs/2026-12-09-plan-5c-comprobador-de-phishing-design.md` (la autoridad; §13.4, el
-sanitizador, la aprobó el titular el 2026-12-18; §13.5, el QR con la cámara, el 2026-12-20), que concreta la spec v1 (§5, §8.3). Fuentes:
-`docs/legal/dictamenes/2026-12-10-revision-fuentes-por-licencia.md` (ShadowWhisperer UrlShortener, Dynamic y Free;
-ET; Wikidata) y `docs/legal/dictamenes/2026-12-11-ampliacion-de-fuentes.md` (las trece, con su decisión del titular
-del 2026-12-11; condiciones C0 y §3.x). Reglas de datos: `docs/legal/fuentes-de-datos.md`. Invariante y lista
+sanitizador, la aprobó el titular el 2026-12-18; §13.5, el QR con la cámara, el 2026-12-20), que concreta la spec v1
+(§5, §8.3). Fuentes: los dictámenes del 2026-12-10 (ShadowWhisperer UrlShortener, Dynamic y Free; ET; Wikidata) y del
+2026-12-11 (las trece, con su decisión del titular del 2026-12-11), no publicados (`docs/legal/fuentes-de-datos.md`
+§10.7); sus condiciones están en ese documento (§4.1, §4.2, §4.8, §10.1 y §11). Reglas de datos:
+`docs/legal/fuentes-de-datos.md`. Invariante y lista
 adversarial: `.superpowers/director/arquitectura.md`. Deuda con casa en el 5c:
 `docs/superpowers/plans/2026-12-17-pendientes-plan-5b.md` (5C-01, 5C-02, CORE-P06, CORE-P08, CORE-P09, CORE-P28;
 CORE-P05 ya está cerrada). Riesgos: `.superpowers/director/registro-de-riesgos.md` (R-20 a R-24, R-127 a R-137). Nueva
 C0.2 y veredicto de ScamSniffer, NetAPI y AdGuard: dictamen del abogado del 2026-12-20. Lista de popularidad (CrUX),
 reglas 1 a 7, canal de avisos y apps de monitorización: segundo dictamen del 2026-12-20. **Enmienda 69 (§76): esos dos
 dictámenes y el de Tranco no se suben nunca**; su parte pública está en `docs/legal/fuentes-de-datos.md` §10 (Tarea 1)
-y el texto entero solo en `.superpowers/director/` (ignorado por git). Tercera ronda:
-`docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (Tarea 1). Quien ejecute una tarea lee también la sección de la spec y del dictamen que cita.
+y el texto entero solo en `.superpowers/director/` (ignorado por git). La tercera ronda se retiró del árbol el
+2026-12-22 y tampoco se publica (§10.7 del mismo documento). Quien ejecute una tarea lee también la sección de la spec y
+del dictamen que cita.
 
 **Enmienda del 2026-12-20 (vinculante):** dictamen del director `decisions-7.md` §63 sobre este plan (1f375ae) y la
 respuesta del titular **O2** «Sí, retenerla» (una fuente cuya licencia no se puede comprobar durante 14 días seguidos
@@ -78,9 +80,9 @@ de peligro queda solo `cert-polska` (`confirmed`); `shadowwhisperer-malware`, `s
 FP-2 a FP-4 y FP-6). `lists.yml` sigue **desactivado** hasta que el control esté en el mismo commit que lo reactive
 (elemento de la puerta de salida, FP-6). La retirada en `main` (§66.1) la lleva el coordinador fuera de este plan.
 
-**Enmienda 66 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §69 (tercera ronda del abogado,
-`.superpowers/director/dictamen-c02-ronda3.md`; FP-0b; categoría sin lista; enmienda 65 aceptada con la guarda de (i) y
-la condición de (j)) y §70 (PR #4, las respuestas del titular). Respuestas y orden del titular del 2026-12-20,
+**Enmienda 66 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §69 (tercera ronda del abogado, no
+publicada: `docs/legal/fuentes-de-datos.md` §10.7; FP-0b; categoría sin lista; enmienda 65 aceptada con la guarda de (i)
+y la condición de (j)) y §70 (PR #4, las respuestas del titular). Respuestas y orden del titular del 2026-12-20,
 literales:
 - sobre la vía de las reclamaciones formales: «No quiero meterme en líos, y menos en lios legales, si tienes que echar
   atrás hazlo» (orden permanente: de dos caminos, el de menos exposición legal; lo que no compensa se deja sin
@@ -109,7 +111,7 @@ llevan marca ni línea de la regla 7 (Tarea 16; sustituye al §66.2); el anexo d
 
 **Enmienda 69 (2026-12-20, vinculante):** dictámenes del director `decisions-7.md` §75.3 y §76.
 `dictamen-c02-tres-fuentes.md`, `dictamen-c02-ronda2.md` y `dictamen-residuo-tranco.md` **no se suben nunca, ni
-enteros ni tachados** (nombran a terceros con un juicio); solo `2026-12-20-c02-ronda3.md` va al repositorio. Lo que
+enteros ni tachados** (nombran a terceros con un juicio); la tercera ronda se retiró del árbol el 2026-12-22. Lo que
 el público necesita va a `docs/legal/fuentes-de-datos.md`: **§10** (C0.2 literal, condiciones de CrUX, regla de las
 apps de monitorización sin nombrar vendedores, veredictos con totales, condiciones de Tranco y una nota con los
 dictámenes no publicados y su SHA-256), **§11** (fichas de las fuentes nuevas) y **§12** (método de los datos
@@ -1143,7 +1145,7 @@ de revisión por licencia, fichas `shadowwhisperer-*`, `et-open-phishing`, `wiki
 **Enmienda 70 (§80.3):** la Tarea 1 está **hecha y cerrada**; lo que el §80 cambia en `fuentes-de-datos.md` lo hace
 la Tarea 1b o la tarea dueña del código que el texto describe.
 
-**Ficheros:** crear `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (copia byte a byte; Paso 0),
+**Ficheros:** el dictamen de la tercera ronda (Paso 0; retirado del árbol el 2026-12-22, `fuentes-de-datos.md` §10.7),
 `docs/legal/fuentes-de-datos.md` (§1.1, §2, §4.2, **§10** conclusiones de los dictámenes no publicados, **§11** fichas
 nuevas, **§12** método de los datos propios, fichas de las fuentes fuera de la V1, ficha
 `unit42-timely-threat-intel`), `scripts/test_docs_lists.py`,
@@ -1165,9 +1167,8 @@ que su Top 1M tampoco se usa como lista de popularidad; ninguna de las dos con U
 ficha da URL de descarga exacta, URL y fecha de la licencia, `kind`, atribución literal para `NOTICE`, frase de
 modificación, regla de retirada, `attribution_url` cuando el host no es GitHub, y el texto neutro del dictamen.
 
-- [ ] **Paso 0 (enmienda 69, §76; sustituye al Paso 0 de las enmiendas 64 a 66):** (a) copiar
-  `.superpowers/director/dictamen-c02-ronda3.md` a `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` **byte a byte**
-  (`cmp` sin salida; SHA-256 `5f4b9a6e15d26468ca417b798d76898997fd38846be646cda2ef8d758515a710`). (b)
+- [ ] **Paso 0 (enmienda 69, §76; sustituye al Paso 0 de las enmiendas 64 a 66):** (a) el dictamen de la tercera ronda
+  se añadió sin cambios y se retiró del árbol el 2026-12-22 (título y SHA-256: `docs/legal/fuentes-de-datos.md` §10.7). (b)
   `dictamen-c02-tres-fuentes.md`, `dictamen-c02-ronda2.md` y `dictamen-residuo-tranco.md` **no se suben**. Su parte
   pública va a `fuentes-de-datos.md` **§10**: el texto de C0.2 (§6 del primer dictamen) literal, que sustituye al del
   dictamen del 11-12 y vale para **todas** las fuentes; el veredicto de cada fuente con totales, en la redacción del
@@ -1484,8 +1485,9 @@ pub fn kps1_from_psl_dat(text: &str) -> Result<Vec<u8>, PslError>;        // use
 KPS1: UTF-8 sin BOM; primera línea `KPS1`; después una regla por línea en ASCII (las reglas Unicode pasan por
 `check::url::parse_host`), formas `nombre`, `*.nombre` y `!nombre`, ordenadas por bytes y únicas; sin comentarios ni
 líneas vacías; ≤ 2 MiB y ≤ 50 000 reglas; una línea mala invalida el fichero entero. `kps1_from_psl_dat` lee las
-secciones ICANN y PRIVATE, quita comentarios (llevan nombres y correos, C0.4) y rechaza una regla que no normaliza.
-`registrable` sigue el algoritmo de publicsuffix.org (regla prevaleciente; regla por defecto `*`).
+secciones ICANN y PRIVATE, quita comentarios (llevan nombres y correos; `docs/legal/fuentes-de-datos.md` §4.8) y rechaza
+una regla que no normaliza. `registrable` sigue el algoritmo de publicsuffix.org (regla prevaleciente; regla por defecto
+`*`).
 
 - [ ] **Paso 1: Pruebas que fallan:** `registrable_follows_psl_algorithm` (vectores propios escritos desde el
   algoritmo publicado, sin copiar `test_psl.txt`, sobre un KPS1 de prueba: `www.example.co.uk` ⇒ `example.co.uk`, `x.github.io` ⇒ `x.github.io`, regla comodín y excepción), `suffix_itself_has_no_registrable`,
@@ -2907,9 +2909,9 @@ prueba.** Ningún aviso, ni ningún número de avisos, retira una entrada, ni a 
 una lista de peligro solo por motivos que quien avisa no controla (reglas 1 a 6 cada día; la fuente la retira y la
 compilación siguiente la sigue). Mientras, el usuario tiene «Permitir este dominio». Solo se atienden peticiones de
 **quitar**; una petición de añadir se cierra con un texto fijo. Ningún paso de estas tareas usa un modelo de IA, una
-clave ni un servicio externo (R-136). **Enmienda 66 (§69.1):** la ronda 3 del abogado
-(`.superpowers/director/dictamen-c02-ronda3.md`; al repositorio en la Tarea 1 Paso 0) da el canal por defendible con
-**C1 a C8** y **nueve textos fijos** (T1 a T9, su §4.3), sin revisión humana de los casos listados; ya no espera
+clave ni un servicio externo (R-136). **Enmienda 66 (§69.1):** la ronda 3 del abogado (no publicada:
+`docs/legal/fuentes-de-datos.md` §10.7) da el canal por defendible con **C1 a C8** y **nueve textos fijos** (T1 a T9,
+`docs/legal/textos-avisos.md`), sin revisión humana de los casos listados; ya no espera
 nada. **El canal de la V1 cubre solo dominios** (para apps: §4.7 de `fuentes-de-datos.md`, Tarea 1 Paso 4). Los
 textos se copian literales (§4.1 del abogado: solo los marcadores `<dominio>`, `<lista>`, `<fuente>`, `<via-fuente>`,
 `<fecha>` y `<via-formal>`, rellenados por el flujo con datos propios); un cambio de fondo vuelve al abogado.

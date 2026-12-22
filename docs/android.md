@@ -2780,7 +2780,7 @@ con la clase C), solo para el cierre del 5b (se arregla antes de la V1). Puerta:
   (`test_echap_licence_is_the_exact_cc_by_key`: otra grafía quitaría la frase en silencio). `lists.yml` comprueba en
   cada compilación que la frase está en el cuerpo (paso «Echap hashes source», `scripts/check_echap.py`). Desde la
   tarea FP-R, toda publicación cuyo manifiesto no tiene lista `malware` lleva al final `MALWARE_WITHDRAWAL_NOTE`, el
-  texto literal del §6.4 del dictamen `docs/legal/dictamenes/2026-12-20-c02-ronda3.md` (ES y EN); su frase de
+  texto literal del abogado (ES y EN); su frase de
   `phishing` nombra solo a CERT Polska, así que la publicación falla si la lista `phishing` tiene otra fuente, hasta que
   el texto se ajuste y el abogado lo vuelva a leer.
 - **`NOTICE` cubre la instantánea (tarea 7c):** `scripts/check_notice_covers.py` falla si una fuente del manifiesto con
