@@ -118,6 +118,18 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/run-oracle.log"
           grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/run-oracle.log" \
             || { echo "::error::the two whole sweeps of check_run_oracle did not run (no test matched a name)"; exit 1; }
+      # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
+      # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. Ignored
+      # in debug builds, where a part of both runs always; some two minutes in release on 4 cores.
+      - name: the gate of plain writing, every sign and every code point (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
+            check::gate::tests::every_plain_shape_of_a_listed_name_is_danger check::gate::tests::no_code_point_glued_to_a_listed_name_gives_a_good_result \
+            2>&1 | tee "$RUNNER_TEMP/gate.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/gate.log" \
+            || { echo "::error::the two whole tests of the gate did not run (no test matched a name)"; exit 1; }
       # The third judge of the link check: texts and QR codes with a disguised link, made in Python with its own
       # Unicode table (scripts/disguised_links.py; a failure says that table's version). A few seconds here; the
       # check-model job runs many more, by hand.
