@@ -102,47 +102,30 @@ def manifest_licences(manifest):
     return frozenset(found)
 
 
-# The lawyer's note of 2026-12-20 (opinion docs/legal/dictamenes/2026-12-20-c02-ronda3.md, §6.4), literal: both
-# paragraphs, ES and EN, each on one line. Not one character may change; test_publish_lists.py compares it with the
-# opinion's text. It goes in the notes of every publication whose manifest has no malware list, and of no other.
+# Counsel's note for a publication without a malware list, literal: both paragraphs, ES and EN, each on one line. Not
+# one character may change without counsel reading it again; test_publish_lists.py holds the same literal. It goes in
+# the notes of every publication whose manifest has no malware list, and of no other.
 MALWARE_WITHDRAWAL_NOTE = (
-    "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la "
-    "categoría `malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del "
-    "proyecto encontró en ella dominios de webs conocidas que el proyecto considera legítimas, y "
-    "EgtKorin prioriza no marcar webs por error. La retirada no supone ninguna valoración de ningún "
-    "dominio concreto. Se mantiene la lista de `phishing` (CERT Polska Warning List), en la que la "
-    "misma medición no encontró webs legítimas. Mientras no haya una fuente medida para esa categoría, "
-    "la app indica que no tiene lista de dominios de malware."
+    "**Lista `malware`.** Esta publicación no incluye una lista de la categoría `malware`, y la app lo indica. "
+    "Que una categoría no tenga lista no es una valoración de ninguna fuente, de quienes la mantienen ni de "
+    "ningún dominio. La publicación incluye la lista de `phishing` (CERT Polska Warning List)."
     "\n\n"
-    "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the "
-    "`malware` category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement "
-    "by the project found in it domains of well-known websites that the project considers legitimate, "
-    "and EgtKorin gives priority to not flagging websites by mistake. The withdrawal is not an "
-    "assessment of any particular domain. The `phishing` list (CERT Polska Warning List) remains; the "
-    "same measurement found no legitimate websites in it. Until there is a measured source for that "
-    "category, the app shows that it has no malware domain list."
+    "**`malware` list.** This publication does not include a list for the `malware` category, and the app says "
+    "so. A category without a list is not an assessment of any source, of its maintainers or of any domain. "
+    "The publication includes the `phishing` list (CERT Polska Warning List)."
 )
-# Counsel's texts for FP-3 (2026-12-20; textos-FP-3.md), literal: not one character may change without counsel
-# reading them again. §2: the variant of the withdrawal note when the phishing list is withheld (its sentence that
-# keeps CERT Polska's list gives way to a pointer to the paragraph below; the rest is the note in force, letter by
-# letter).
+# The variant of the note when the phishing list is withheld: its last sentence gives way to a pointer to the
+# paragraph below; the rest is the note above, letter by letter. Counsel's literal as well.
 MALWARE_WITHDRAWAL_NOTE_NO_PHISHING = (
-    "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la "
-    "categoría `malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del "
-    "proyecto encontró en ella dominios de webs conocidas que el proyecto considera legítimas, y "
-    "EgtKorin prioriza no marcar webs por error. La retirada no supone ninguna valoración de ningún "
-    "dominio concreto. Esta publicación tampoco incluye la lista de `phishing` (ver más abajo). "
-    "Mientras no haya una fuente medida para esa categoría, la app indica que no tiene lista de "
-    "dominios de malware."
+    "**Lista `malware`.** Esta publicación no incluye una lista de la categoría `malware`, y la app lo indica. "
+    "Que una categoría no tenga lista no es una valoración de ninguna fuente, de quienes la mantienen ni de "
+    "ningún dominio. Esta publicación tampoco incluye la lista de `phishing` (ver más abajo)."
     "\n\n"
-    "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the "
-    "`malware` category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement "
-    "by the project found in it domains of well-known websites that the project considers legitimate, "
-    "and EgtKorin gives priority to not flagging websites by mistake. The withdrawal is not an "
-    "assessment of any particular domain. This publication does not include the `phishing` list "
-    "either (see below). Until there is a measured source for that category, the app shows that it "
-    "has no malware domain list."
+    "**`malware` list.** This publication does not include a list for the `malware` category, and the app says "
+    "so. A category without a list is not an assessment of any source, of its maintainers or of any domain. "
+    "This publication does not include the `phishing` list either (see below)."
 )
+# Counsel's texts for FP-3 (2026-12-20), literal: not one character may change without counsel reading them again.
 # §1: one text for every reason, so that no reason can be read from it (condition (a): the reason is in no public
 # text). T-HOLD-3, T-HOLD-1, T-HOLD-2 and T-HOLD-LOG.
 HOLD_NOTE_HEADER = "Not included in this publication:"

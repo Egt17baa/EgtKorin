@@ -2431,21 +2431,7 @@ es la misma.
   NoCoin, con sus copyrights en la lista del aviso MIT; la línea de Echap nombra solo `samples.csv (SHA256 column)`;
   `norwegianlist` sale de `data/sources.json`.»; y también la línea de uBlock de la sección del Plan 5c de `NOTICE`
   (o no se añade). (2) `scripts/publish_lists.py` gana
-  `MALWARE_WITHDRAWAL_NOTE`, el texto del §6.4 del abogado **literal** (los dos párrafos, ES y EN):
-
-  > **Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la categoría
-  > `malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del proyecto encontró en ella
-  > dominios de webs conocidas que el proyecto considera legítimas, y EgtKorin prioriza no marcar webs por error. La
-  > retirada no supone ninguna valoración de ningún dominio concreto. Se mantiene la lista de `phishing` (CERT
-  > Polska Warning List), en la que la misma medición no encontró webs legítimas. Mientras no haya una fuente medida
-  > para esa categoría, la app indica que no tiene lista de dominios de malware.
-  >
-  > **Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the `malware` category
-  > list, which came only from ShadowWhisperer BlockLists (Malware). A measurement by the project found in it domains
-  > of well-known websites that the project considers legitimate, and EgtKorin gives priority to not flagging
-  > websites by mistake. The withdrawal is not an assessment of any particular domain. The `phishing` list (CERT
-  > Polska Warning List) remains; the same measurement found no legitimate websites in it. Until there is a measured
-  > source for that category, the app shows that it has no malware domain list.
+  `MALWARE_WITHDRAWAL_NOTE`, literal del abogado (los dos párrafos, ES y EN): el texto de esa constante.
 
   Va en las notas de toda publicación cuyo manifiesto no tiene `malware`, y en ninguna otra. La frase de `phishing`
   nombra **solo** a CERT Polska: si `et-open-phishing` está activa en la publicación, la frase se ajusta y **el abogado
@@ -3194,8 +3180,8 @@ archivos y de apps no cambia (§69.4, §80.1, R-137; lista F del 5c: «no malwar
   la revisión mensual sin el titular (§80.5):** una sesión del proyecto programada, aprobada una vez por el titular
   en el PR de la V1, o el aviso del vigilante de FP-5b si no corre; (6) **las dos pruebas de R-143**
   (`no_upload_artifact_path_holds_fp_report_or_dumps`, `ci_output_of_fp_control_names_no_domain`) en verde en la
-  cabeza de la V1; (7) **regla m2 (§88.4):** **ninguna publicación lleva la frase de la nota de retirada «la app
-  indica que no tiene lista de dominios de malware»** (`MALWARE_WITHDRAWAL_NOTE`, 7c845c3) desde una cabeza en la que
+  cabeza de la V1; (7) **regla m2 (§88.4):** **ninguna publicación lleva la frase «y la app lo indica» de la nota sobre
+  la lista `malware`** (`MALWARE_WITHDRAWAL_NOTE`) desde una cabeza en la que
   la prueba de FP-7 `category_without_a_list_is_not_shown_as_protecting` no esté en verde (la frase solo es cierta con
   FP-7 en la app); el director lo comprueba **antes de dar su palabra para cualquier publicación manual**, también
   antes de la V1. Hoy no puede publicarse: las listas solo salen de `main`, `main` no tiene esa nota y `lists.yml` está
@@ -3287,9 +3273,9 @@ available: %1$s»**, decisión (k) del §69.4, no «en esta versión»); motor:
   la CI); CI (Robolectric y `FilterEndToEndTest` en las cinco versiones).
 - [ ] **Paso 5: Commit** `fix(app): a list the installed manifest does not name is said on screen, never protected`.
 
-**Regla m2 (enmienda 71, §88.4):** la nota de retirada de FP-R (`MALWARE_WITHDRAWAL_NOTE`) dice «la app indica que no
-tiene lista de dominios de malware», que solo es cierto cuando esta tarea está en la app. **Ninguna publicación lleva
-esa frase desde una cabeza en la que `category_without_a_list_is_not_shown_as_protecting` no esté en verde**; es un
+**Regla m2 (enmienda 71, §88.4):** la nota sobre la lista `malware` (`MALWARE_WITHDRAWAL_NOTE`) dice «y la app lo
+indica», que solo es cierto cuando esta tarea está en la app. **Ninguna publicación lleva esa frase desde una cabeza en
+la que `category_without_a_list_is_not_shown_as_protecting` no esté en verde**; es un
 elemento de la puerta de la V1 (FP-6 Paso 5, (7)) y una comprobación del director antes de cualquier publicación
 manual. El informe de esta tarea da la ejecución de CI en la que esa prueba pasa (Robolectric) con su cabeza.
 

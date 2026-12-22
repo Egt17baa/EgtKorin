@@ -607,8 +607,19 @@ class ReleaseGateV1(unittest.TestCase):
                   "ci_output_of_fp_control_names_no_domain", "cabeza de la V1")
 
     def test_release_gate_has_withdrawal_note_needs_fp7_item(self):
-        self.item("FP6-WITHDRAWAL-NOTE", "«la app indica que no tiene lista de dominios de malware»",
+        self.item("FP6-WITHDRAWAL-NOTE", "«y la app lo indica»",
                   "MALWARE_WITHDRAWAL_NOTE", "category_without_a_list_is_not_shown_as_protecting")
+
+    def test_release_gate_quotes_the_phrase_of_the_note_in_force(self):
+        # Director §138.2 (a): the phrase the gate item quotes is in both notes, so the rule can never be met by looking
+        # for a phrase nobody publishes.
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import publish_lists as pl
+        quoted = re.findall("«([^»]+)»", gate_item("FP6-WITHDRAWAL-NOTE")["what"])
+        self.assertEqual(["y la app lo indica"], quoted)
+        for note in (pl.MALWARE_WITHDRAWAL_NOTE, pl.MALWARE_WITHDRAWAL_NOTE_NO_PHISHING):
+            self.assertIn(quoted[0], note)
+            self.assertIn("and the app says so", note)
 
     def test_release_gate_has_shrink_floor_open_question(self):
         self.item("FP6-SHRINK-FLOOR", "Pregunta abierta", "merma y de suelo", "sin --previous", "el director la cierre")

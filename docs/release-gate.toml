@@ -169,7 +169,7 @@ evidence = ""
 
 [[item]]
 id = "FP6-WITHDRAWAL-NOTE"
-what = "Regla m2: ninguna publicación lleva la frase de la nota de retirada «la app indica que no tiene lista de dominios de malware» (MALWARE_WITHDRAWAL_NOTE) desde una cabeza en la que la prueba de FP-7 category_without_a_list_is_not_shown_as_protecting no esté en verde; el director lo comprueba antes de dar su palabra para cualquier publicación manual, también antes de la V1"
+what = "Regla m2: ninguna publicación lleva la frase «y la app lo indica» de la nota sobre la lista malware (MALWARE_WITHDRAWAL_NOTE) desde una cabeza en la que la prueba de FP-7 category_without_a_list_is_not_shown_as_protecting no esté en verde; el director lo comprueba antes de dar su palabra para cualquier publicación manual, también antes de la V1"
 source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (7), enmienda 71); decisiones 7 §88.4"
 closed = false
 evidence = ""

@@ -1013,16 +1013,21 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
         self.notice.write_bytes(NOTICE)
 
     def test_withdrawal_note_is_the_lawyers_literal(self):
-        # The lawyer's note of 2026-12-20, pinned by its SHA-256 (the opinion is not published:
-        # docs/legal/fuentes-de-datos.md §10.7).
-        self.assertEqual(hashlib.sha256(pl.MALWARE_WITHDRAWAL_NOTE.encode("utf-8")).hexdigest(),
-                         "4c8922033a25405dba8e7c0c7487ca95651e4304f0521f18b1233c5ede89f793")
+        # Counsel's literal (Plan 5c, last legal reading); only counsel changes it.
+        self.assertEqual(pl.MALWARE_WITHDRAWAL_NOTE, (
+            "**Lista `malware`.** Esta publicación no incluye una lista de la categoría `malware`, y la app lo "
+            "indica. Que una categoría no tenga lista no es una valoración de ninguna fuente, de quienes la "
+            "mantienen ni de ningún dominio. La publicación incluye la lista de `phishing` (CERT Polska Warning "
+            "List)."
+            "\n\n"
+            "**`malware` list.** This publication does not include a list for the `malware` category, and the app "
+            "says so. A category without a list is not an assessment of any source, of its maintainers or of any "
+            "domain. The publication includes the `phishing` list (CERT Polska Warning List)."))
         es, en = pl.MALWARE_WITHDRAWAL_NOTE.split("\n\n")
-        self.assertTrue(es.startswith("**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no "
-                                      "incluye"))
-        self.assertTrue(es.endswith("la app indica que no tiene lista de dominios de malware."))
-        self.assertTrue(en.startswith("**Withdrawal of the `malware` list (2026-12-20).** This publication no longer"))
-        self.assertTrue(en.endswith("the app shows that it has no malware domain list."))
+        self.assertTrue(es.startswith("**Lista `malware`.** Esta publicación no incluye"))
+        self.assertIn("y la app lo indica", es)
+        self.assertTrue(en.startswith("**`malware` list.** This publication does not include"))
+        self.assertIn("and the app says so", en)
         self.assertNotIn("\n", es + en)
         self.assertNotIn("  ", es + en)
 
@@ -1053,7 +1058,7 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
                   notes_manifest(malware=[])):
             body = pl.release_notes("o/r", m)
             self.assertNotIn(pl.MALWARE_WITHDRAWAL_NOTE, body)
-            self.assertNotIn("Retirada", body)
+            self.assertNotIn("**Lista `malware`.**", body)
             self.assertEqual(body, pl.release_body("o/r", pl.manifest_licences(m), lists=pl.list_rows(m)))
 
     def test_withdrawal_note_phishing_sentence_matches_active_sources(self):
@@ -1086,19 +1091,14 @@ class MalwareWithdrawalNoteTests(unittest.TestCase):
         # sentence that keeps CERT Polska's list gives way to a pointer below); phishing listed with exactly CERT
         # Polska ⇒ the note in force; anything else ⇒ still an error.
         self.assertEqual(pl.MALWARE_WITHDRAWAL_NOTE_NO_PHISHING, (
-            "**Retirada de la lista `malware` (2026-12-20).** Esta publicación ya no incluye la lista de la categoría "
-            "`malware`, que procedía solo de ShadowWhisperer BlockLists (Malware). Una medición del proyecto encontró "
-            "en ella dominios de webs conocidas que el proyecto considera legítimas, y EgtKorin prioriza no marcar "
-            "webs por error. La retirada no supone ninguna valoración de ningún dominio concreto. Esta publicación "
-            "tampoco incluye la lista de `phishing` (ver más abajo). Mientras no haya una fuente medida para esa "
-            "categoría, la app indica que no tiene lista de dominios de malware."
+            "**Lista `malware`.** Esta publicación no incluye una lista de la categoría `malware`, y la app lo "
+            "indica. Que una categoría no tenga lista no es una valoración de ninguna fuente, de quienes la "
+            "mantienen ni de ningún dominio. Esta publicación tampoco incluye la lista de `phishing` (ver más "
+            "abajo)."
             "\n\n"
-            "**Withdrawal of the `malware` list (2026-12-20).** This publication no longer includes the `malware` "
-            "category list, which came only from ShadowWhisperer BlockLists (Malware). A measurement by the project "
-            "found in it domains of well-known websites that the project considers legitimate, and EgtKorin gives "
-            "priority to not flagging websites by mistake. The withdrawal is not an assessment of any particular "
-            "domain. This publication does not include the `phishing` list either (see below). Until there is a "
-            "measured source for that category, the app shows that it has no malware domain list."))
+            "**`malware` list.** This publication does not include a list for the `malware` category, and the app "
+            "says so. A category without a list is not an assessment of any source, of its maintainers or of any "
+            "domain. This publication does not include the `phishing` list either (see below)."))
         m = notes_manifest(ads=[MIT_SRC])
         m["withheld"] = ["phishing"]
         body = pl.release_notes("o/r", m, b"held cert-polska\nkind_withheld phishing held=cert-polska entries=0 "
