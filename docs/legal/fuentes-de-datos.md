@@ -424,8 +424,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
     pudieron leer sus condiciones.
 - **Análisis:** el §8.4 condiciona esta fuente a que se confirme que sus orígenes no imponen
   condiciones restrictivas. No se puede confirmar, porque los orígenes no se declaran, y una
-  recopilación solo puede licenciar lo que es suyo (*nemo dat*). [El análisis anterior, que citaba
-  un estudio de terceros, se retira el 2026-12-20: no era necesario para el veredicto.]
+  recopilación solo puede licenciar lo que es suyo (*nemo dat*).
 - **Veredicto:** rechazada. El usuario decidió el 2026-12-04 no abrir un
   *issue* a los mantenedores. Solo se reconsideraría si ellos publican por su cuenta los orígenes
   y sus licencias.
@@ -1046,8 +1045,8 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Descarga:** `https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers_justdomains.txt`,
   formato `domains`, sin comprimir, sin clave. `kind: "trackers"`, `license: "MIT"`.
 - **Condiciones:** (a) **solo** `combined_disguised_trackers_justdomains.txt`; **nunca**
-  `clickthroughs`, `microsites` ni `mail_trackers` (rompen la navegación y los enlaces de
-  correo); (b) aviso MIT completo («Copyright 2021 Adguard Software Ltd») en `NOTICE` y en
+  `clickthroughs`, `microsites` ni `mail_trackers`; (b) aviso MIT completo («Copyright 2021
+  Adguard Software Ltd») en `NOTICE` y en
   «Licencias»; (c) sin marca de AdGuard fuera de la atribución; (d) pasa por
   `data/never-block.txt` como todas.
 - **Atribución.** Manifiesto: `name: "AdGuard CNAME disguised trackers list"`, `license: "MIT"`.

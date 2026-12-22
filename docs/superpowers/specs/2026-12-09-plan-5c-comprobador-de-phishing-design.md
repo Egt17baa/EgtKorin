@@ -386,8 +386,8 @@ El Plan 5c pasa a ser «comprobador + ampliación de fuentes».
 
 ### 13.1 Fuentes nuevas aprobadas (2026-12-11)
 
-El usuario aprobó trece fuentes, cada una con las condiciones del dictamen de ampliación (hoy en el espacio de
-trabajo del Plan 5b; se copia a `docs/legal/dictamenes/` antes de cerrar ese plan): Echap ampliado, NetAPI,
+El usuario aprobó trece fuentes, cada una con las condiciones del dictamen de ampliación (no publicado; fichas y
+condiciones vigentes en `docs/legal/fuentes-de-datos.md` §11): Echap ampliado, NetAPI,
 uBlock badware, ScamSniffer, EasyList y EasyPrivacy (solo dominios; se levanta su exclusión), NoTrack, jcoscia
 evasive-ads, las listas propias de AdGuard (Base, Móvil, Español y Spyware; solo datos), Perflyst Smart TV,
 Zscaler, la Public Suffix List y la lista de acortadores de PeterDaveHello. Antes hacen falta el sistema de
