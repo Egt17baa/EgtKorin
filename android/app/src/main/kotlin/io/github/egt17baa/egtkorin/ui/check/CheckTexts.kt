@@ -284,11 +284,12 @@ object CheckTexts {
             is LiveQrResult.Text -> R.string.check_qr_not_read
 
             // never shown: a text is checked
-            LiveQrResult.Cancelled, LiveQrResult.NoCamera -> R.string.check_qr_not_read
+            LiveQrResult.Cancelled -> R.string.check_qr_not_read
 
             LiveQrResult.NoPermission -> R.string.check_qr_no_camera_permission
 
-            LiveQrResult.CameraError -> R.string.check_qr_camera_failed
+            // No camera at all too: it says why, and offers the image (director §131.2).
+            LiveQrResult.NoCamera, LiveQrResult.CameraError -> R.string.check_qr_camera_failed
 
             LiveQrResult.TooLarge -> R.string.check_qr_too_large
         }

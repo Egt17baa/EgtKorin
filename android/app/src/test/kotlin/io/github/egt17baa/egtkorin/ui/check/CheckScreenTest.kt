@@ -473,7 +473,7 @@ class CheckScreenTest {
         val expected =
             mapOf(
                 LiveQrResult.Cancelled to R.string.check_qr_not_read,
-                LiveQrResult.NoCamera to R.string.check_qr_not_read,
+                LiveQrResult.NoCamera to R.string.check_qr_camera_failed,
                 LiveQrResult.NoPermission to R.string.check_qr_no_camera_permission,
                 LiveQrResult.CameraError to R.string.check_qr_camera_failed,
                 LiveQrResult.TooLarge to R.string.check_qr_too_large,
