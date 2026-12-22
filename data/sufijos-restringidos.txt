@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # EgtKorin own list: restricted suffixes (false-positive control of the channel build, rule 4; build only)
-# Written by the project (decisions-7 §64.6, rule 4): names under these suffixes belong to institutions, so an entry
-# there is a hacked legitimate site, never a site made to deceive. Precision before coverage.
+# Written by the project (decisions-7 §64.6, rule 4): names under these suffixes are reserved to institutions; the
+# project does not list them. This is not an assessment of any name.
 # Format: one rule per line; '#' starts a comment.
 #   tld:<label>  the registrable domain's last label is <label> (x.gov)
 #   cc2:<label>  the registrable domain's second label is <label> under any two-letter top-level domain (ayto.gob.es)
