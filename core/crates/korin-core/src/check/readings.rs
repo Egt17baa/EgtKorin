@@ -471,13 +471,16 @@ impl Part<'_> {
         let mut script: Option<Script> = None;
         let mut digits: Option<Place> = None;
         let mut before_ignored = false;
-        let mut breaks = self.breaks.iter().peekable();
+        // Only the breaks inside the part: there may be many of both.
+        let before = self.breaks.partition_point(|&at| at <= first.start);
+        let breaks = self.breaks.get(before..).unwrap_or_default();
+        let mut breaks = breaks.iter().peekable();
         for unit in self.units {
             while let Some(&&at) = breaks.peek()
                 && at <= unit.start
             {
                 breaks.next();
-                if at == unit.start && at > first.start {
+                if at == unit.start {
                     starts.push(place(at, unit.count));
                     ends.push(place(at, unit.count));
                 }

@@ -39,9 +39,11 @@
 //! - **The path of an address without a scheme.** An item in it that cannot be read is left out: it
 //!   says nothing about the address. A listed name in it is still found, a link that is too long is
 //!   always said, and a word before a slash (`Oferta/`) is no address.
-//! - **Deadline.** It is looked at before each item and each other reading, and at the end. Once it
-//!   has passed, every item left is reported unchecked with [`IssueCode::TimeLimit`], and the
-//!   report gets [`IssueCode::TimeLimit`] too.
+//! - **Deadline.** It is looked at while the text is searched and judged, before each item and each
+//!   other reading, and at the end. Once it has passed, the search stops, every item left is
+//!   reported unchecked with [`IssueCode::TimeLimit`], and the report gets
+//!   [`IssueCode::TimeLimit`] too. (What a QR code is, at most [`CheckLimits::qr_bytes`], is found
+//!   without looking at it.)
 //! - **Bounds.** An item's `text` is cut to [`CheckLimits::link_bytes`] (a longer one is
 //!   [`IssueCode::LinkTooLong`] anyway); each signal's `part` to [`CheckLimits::part_bytes`], on a
 //!   character boundary; at most [`CheckLimits::signals_per_item`] signals per item, the «Danger»
@@ -64,6 +66,7 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::clean::{CleanOutcome, clean_url};
+use super::clock::Clock;
 use super::doubts::Doubts;
 use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans, scan_values};
 use super::gate::{Complete, Gate};
@@ -163,13 +166,15 @@ pub fn check_text(
         let mut doubts = Doubts::default();
         doubts.note(IssueCode::TextTooLong);
         // Nothing was read: the doubt is what keeps it from being complete.
-        let gate = Gate::of("", limits.link_bytes);
+        let gate = Gate::of("", limits.link_bytes, &mut Clock::endless());
         return assemble(Vec::new(), &[], 0, None, &gate, doubts, lists.notes());
     }
-    let mut scan = extract_with_spans(text, lists.psl(), limits);
-    let msg = context_of(text, &scan, lists, limits);
-    scan.join_breaks(text, false, lists.psl(), limits);
-    run(lists, scan, deadline, limits, Some(&msg), None)
+    let mut clock = Clock::until(deadline);
+    let mut scan = extract_with_spans(text, lists.psl(), limits, &mut clock);
+    // Past the deadline no item is read, so the context says nothing.
+    let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
+    scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
+    run(lists, scan, clock, limits, msg.as_ref(), None)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -185,7 +190,8 @@ pub fn check_qr(
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
     let summary = classify_qr(payload, lists.psl(), limits)?;
-    let mut scan = scan_values(&summary.values, lists.psl(), limits);
+    let mut clock = Clock::until(deadline);
+    let mut scan = scan_values(&summary.values, lists.psl(), limits, &mut clock);
     for issue in summary.issues {
         scan.doubts.note(issue);
     }
@@ -196,7 +202,7 @@ pub fn check_qr(
         redacted: summary.redacted,
     };
     // No message analyzer runs.
-    Ok(run(lists, scan, deadline, limits, None, Some(qr)))
+    Ok(run(lists, scan, clock, limits, None, Some(qr)))
 }
 
 /// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
@@ -204,7 +210,7 @@ pub fn check_qr(
 fn run(
     lists: &CheckLists,
     scan: Scan,
-    deadline: Instant,
+    mut clock: Clock,
     limits: &CheckLimits,
     msg: Option<&MessageContext>,
     qr: Option<QrReport>,
@@ -239,13 +245,12 @@ fn run(
     let mut items = Vec::with_capacity(extracted.items.len());
     let mut signals = Vec::new();
     // Looked at before each item and each reading, and once more at the end.
-    let mut timed_out = false;
     let mut is_late = |doubts: &mut Doubts| {
-        timed_out = timed_out || Instant::now() >= deadline;
-        if timed_out {
+        let late = clock.is_late();
+        if late {
             doubts.note(IssueCode::TimeLimit);
         }
-        timed_out
+        late
     };
     for (index, raw) in extracted.items.into_iter().enumerate() {
         let (item, all) = if is_late(&mut doubts) {

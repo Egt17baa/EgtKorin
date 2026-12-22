@@ -129,6 +129,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use crate::check::clock::Clock;
 use crate::check::doubts::Doubts;
 use crate::check::gate::Gate;
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
@@ -214,7 +215,7 @@ const FILE_EXTENSIONS: [&str; 36] = [
 /// Finds the links, bare domains and e-mail domains of `text` (see the module documentation).
 #[must_use]
 pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Extracted {
-    scan(text, psl, limits, None).extracted
+    scan(text, psl, limits, None, &mut Clock::endless()).extracted
 }
 
 /// The byte ranges of `text` written as a link, a bare domain or an e-mail address, by the same
@@ -235,7 +236,7 @@ pub fn item_spans(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Vec<Range<usize>> {
-    extract_with_spans(text, psl, limits)
+    extract_with_spans(text, psl, limits, &mut Clock::endless())
         .spans
         .into_iter()
         .map(|s| s.range)
@@ -291,14 +292,16 @@ pub(crate) struct Scan {
     pub(crate) doubts: Doubts,
 }
 
-/// [`extract`] with its spans and the rest of [`Scan`].
+/// [`extract`] with its spans and the rest of [`Scan`], until `clock` says to stop: what is left is
+/// not searched, and the doubts say so.
 pub(crate) fn extract_with_spans(
     text: &str,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
+    clock: &mut Clock,
 ) -> Scan {
     let mut spans = Vec::new();
-    let mut scan = scan(text, psl, limits, Some(&mut spans));
+    let mut scan = scan(text, psl, limits, Some(&mut spans), clock);
     scan.spans = spans;
     scan
 }
@@ -374,6 +377,7 @@ impl Joined {
         address: bool,
         psl: &PublicSuffixes,
         out: &mut Collector,
+        clock: &mut Clock,
     ) -> Vec<(Range<usize>, RawItem)> {
         let link = host.and_then(|host| host.link);
         let any_suffix = host.is_some_and(|host| host.scheme);
@@ -381,6 +385,9 @@ impl Joined {
         let mut at = part.start;
         while let Some(rest) = self.text.get(at..part.end) {
             let Some(c) = rest.chars().next() else { break };
+            if clock.step() {
+                break;
+            }
             let stretch = rest.get(..wide_len(rest)).unwrap_or_default();
             if stretch.is_empty() {
                 at += c.len_utf8();
@@ -579,13 +586,14 @@ impl Scan {
     /// in a host, after a scheme or `www.`, is also an item that nobody can read, of the same
     /// stretch as its pieces, so none of them is a clean card. And so is one at the start of the
     /// whole text when there is no space in it. With `address`, `text` is one address, and every
-    /// break in its host cuts it.
+    /// break in its host cuts it. Until `clock` says to stop.
     pub(crate) fn join_breaks(
         &mut self,
         text: &str,
         address: bool,
         psl: Option<&PublicSuffixes>,
         limits: &CheckLimits,
+        clock: &mut Clock,
     ) {
         let Some(psl) = psl else { return };
         let mut out = Collector::new(limits.items);
@@ -594,6 +602,9 @@ impl Scan {
         let one = address || !text.trim().contains(space);
         let mut start = 0usize;
         for part in text.split_inclusive(space) {
+            if clock.step() {
+                break;
+            }
             if address || part.trim().contains(is_break) {
                 let joined = Joined::new(part.trim_end_matches(space));
                 let mut from = 0usize;
@@ -608,21 +619,24 @@ impl Scan {
                         from.min(word)..host.range.end
                     };
                     from = host.range.end;
-                    joined.cut_names(before, None, false, psl, &mut out);
+                    joined.cut_names(before, None, false, psl, &mut out, clock);
                     let range = host.range.clone();
                     for (range, item) in
-                        joined.cut_names(range, Some(&host), address, psl, &mut out)
+                        joined.cut_names(range, Some(&host), address, psl, &mut out, clock)
                     {
                         let range = start + range.start..start + range.end;
                         self.push_cut_name(range, item, limits);
                     }
                 }
-                joined.cut_names(from..joined.text.len(), None, false, psl, &mut out);
+                joined.cut_names(from..joined.text.len(), None, false, psl, &mut out, clock);
             }
             start += part.len();
         }
         out.ask_plain();
         self.doubts.add(out.all_doubts());
+        if clock.is_late() {
+            self.doubts.note(IssueCode::TimeLimit);
+        }
         self.asked.append(&mut out.asked);
     }
 
@@ -708,11 +722,12 @@ pub(crate) fn scan_values(
     values: &[QrValue],
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
+    clock: &mut Clock,
 ) -> Scan {
-    let mut all = extract_with_spans("", psl, limits);
+    let mut all = extract_with_spans("", psl, limits, clock);
     for value in values {
-        let mut scan = extract_with_spans(&value.text, psl, limits);
-        scan.join_breaks(&value.text, value.address, psl, limits);
+        let mut scan = extract_with_spans(&value.text, psl, limits, clock);
+        scan.join_breaks(&value.text, value.address, psl, limits, clock);
         all.append(scan, limits);
     }
     all
@@ -741,6 +756,7 @@ fn scan(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
     mut spans: Option<&mut Vec<ItemSpan>>,
+    clock: &mut Clock,
 ) -> Scan {
     let mut out = Collector::new(limits.items);
     out.record = spans.is_some();
@@ -754,6 +770,9 @@ fn scan(
     let mut plain_until = 0usize;
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
+        if clock.step() {
+            break;
+        }
         let pushes = out.pushes;
         out.recorded.clear();
         out.path = token.path;
@@ -791,7 +810,8 @@ fn scan(
             // A link inside the run starts after a sign: `\u{2122}www.`.
             let run = rest.get(..run_len(rest, false, long)).unwrap_or(rest);
             let until = link_in(run);
-            let len = |joined, cut| run_len(rest, joined, cut).min(until);
+            // Not past it: many links may start in one stretch.
+            let len = |joined, cut| run_len_until(rest, joined, cut, until);
             let mut end = i + len(false, long);
             let run = text.get(i..end).unwrap_or_default();
             if !known && !run.contains('%') {
@@ -917,8 +937,11 @@ fn scan(
         doubts.note(IssueCode::BareDomainsNotSearched);
     }
     doubts.add(out.all_doubts());
+    if clock.is_late() {
+        doubts.note(IssueCode::TimeLimit);
+    }
     Scan {
-        gate: Gate::of(text, limits.link_bytes),
+        gate: Gate::of(text, limits.link_bytes, clock),
         extracted: Extracted {
             items: out.items,
             more: out.more,
@@ -1978,11 +2001,19 @@ fn trim_link(raw: &str, prefix_len: usize) -> Option<&str> {
 /// With `join_adjacent`, a switch between such a script and another one with no dot between them
 /// does not end the run (only one across `。`/`｡` does): the joined reading of a split name.
 fn run_len(rest: &str, join_adjacent: bool, ends: Cut) -> usize {
+    run_len_until(rest, join_adjacent, ends, usize::MAX)
+}
+
+/// [`run_len`], or `until` if the run goes on there: nothing is read past it.
+fn run_len_until(rest: &str, join_adjacent: bool, ends: Cut, until: usize) -> usize {
     let mut last_spaceless: Option<bool> = None;
     let mut dot = false;
     let mut stop = false;
     let mut skip = 0usize;
     for (at, c) in rest.char_indices() {
+        if at >= until {
+            return until;
+        }
         if at < skip {
             continue;
         }

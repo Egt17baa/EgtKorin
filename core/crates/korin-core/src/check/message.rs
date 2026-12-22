@@ -55,6 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use super::clock::Clock;
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
 use super::extract::{Extracted, ItemSource, ItemSpan, Scan, extract_with_spans};
@@ -554,7 +555,7 @@ struct Found {
 /// them. Empty without `marcas.json`.
 #[must_use]
 pub fn message_context(text: &str, lists: &CheckLists, limits: &CheckLimits) -> MessageContext {
-    let scan = extract_with_spans(text, lists.psl(), limits);
+    let scan = extract_with_spans(text, lists.psl(), limits, &mut Clock::endless());
     context_of(text, &scan, lists, limits)
 }
 

@@ -33,6 +33,7 @@
 //! - [`verdict`]: the level aggregator ([`Level`], [`level_of`]).
 
 pub mod clean;
+mod clock;
 pub mod confusables;
 pub mod data;
 mod doubts;

@@ -26,6 +26,7 @@
 
 use std::borrow::Cow;
 
+use super::clock::Clock;
 use super::doubts::Doubts;
 use super::signals::IssueCode;
 
@@ -49,22 +50,33 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 pub(crate) struct Gate {
     /// The stretches that are not plain.
     odd: Vec<String>,
+    /// The deadline passed before every stretch was judged.
+    late: bool,
 }
 
 impl Gate {
-    /// Judges `text`, whose links have at most `link_bytes` bytes.
-    pub(crate) fn of(text: &str, link_bytes: usize) -> Gate {
-        let odd = text
-            .split_whitespace()
-            .filter(|stretch| !is_plain(stretch, link_bytes));
-        Gate {
-            odd: odd.map(str::to_string).collect(),
+    /// Judges `text`, whose links have at most `link_bytes` bytes, until `clock` says to stop.
+    pub(crate) fn of(text: &str, link_bytes: usize, clock: &mut Clock) -> Gate {
+        let mut gate = Gate {
+            odd: Vec::new(),
+            late: false,
+        };
+        for stretch in text.split_whitespace() {
+            if clock.step() {
+                gate.late = true;
+                break;
+            }
+            if !is_plain(stretch, link_bytes) {
+                gate.odd.push(stretch.to_string());
+            }
         }
+        gate
     }
 
     /// Adds what the gate said of another text of the same check.
     pub(crate) fn add(&mut self, other: Gate) {
         self.odd.extend(other.odd);
+        self.late |= other.late;
     }
 
     /// For each stretch that is not plain, the pieces of it that a reader could take for a name.
@@ -79,8 +91,12 @@ impl Gate {
 pub(crate) struct Complete(bool);
 
 impl Complete {
-    /// Notes in `doubts` that a text was not plain; the check is complete if there is no doubt.
+    /// Notes in `doubts` that a text was not plain, or not judged whole; the check is complete if
+    /// there is no doubt.
     pub(crate) fn of(gate: &Gate, doubts: &mut Doubts) -> Complete {
+        if gate.late {
+            doubts.note(IssueCode::TimeLimit);
+        }
         if !gate.odd.is_empty() {
             doubts.note_item(&[IssueCode::Unparsable]);
         }

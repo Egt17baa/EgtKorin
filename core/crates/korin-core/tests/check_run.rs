@@ -369,6 +369,61 @@ fn time_limit_marks_remaining_items() {
     assert_eq!(json(&r)["items"][1]["issues"][0], "time_limit");
 }
 
+/// Texts that made the check read the rest of the text again from each link: a sign that UTS-46 maps
+/// or ignores, `www.` and a script written without spaces. And one with a line break and something
+/// that is no name by turns.
+const REPEATED: [&str; 4] = [
+    "\u{2122}www.a\u{4E2D}.b",
+    "\u{2122}www.\u{E01}.b\u{4E2D}",
+    "\u{2064}www.\u{E01}.b\u{4E2D}",
+    "_\t%",
+];
+
+/// Eight times the text takes some eight times as long, never sixty-four: the row compares two times
+/// of the same machine, the best of three each, so it does not say how fast it must be.
+#[test]
+fn the_work_grows_as_the_text_does() {
+    let lists = Data::default().load();
+    let limits = CheckLimits::default();
+    let best = |text: &str| {
+        let time = || {
+            let start = Instant::now();
+            let _ = check_text(&lists, text, later(), &limits);
+            start.elapsed()
+        };
+        (0..3).map(|_| time()).min().expect("three times")
+    };
+    for piece in REPEATED {
+        let text = |bytes: usize| piece.repeat(bytes / piece.len());
+        let (short, long) = (best(&text(8 * 1024)), best(&text(64 * 1024)));
+        assert!(long < short * 24, "{piece:?}: {short:?}, then {long:?}");
+    }
+}
+
+/// The search for links looks at the clock too: once the time has passed it stops, and says so.
+#[test]
+fn the_search_stops_at_the_deadline() {
+    let lists = Data::default().load();
+    let limits = CheckLimits::default();
+    let names: String = (0..5_000).map(|i| format!("a{i}.test ")).collect();
+    let across: String = (0..2_500)
+        .map(|i| format!("https://a{i}\nb.test "))
+        .collect();
+    for t in [names, across] {
+        let whole = text(&lists, &t);
+        assert!(whole.more > 2_000, "{}", whole.more);
+        let cut = check_text(&lists, &t, Instant::now(), &limits);
+        assert!(cut.more < whole.more / 4, "{} {}", cut.more, whole.more);
+        assert!(!cut.items.is_empty() && !cut.complete());
+        assert!(
+            cut.issues.contains(&IssueCode::TimeLimit),
+            "{:?}",
+            cut.issues
+        );
+        assert_eq!(cut.level, Level::Unchecked);
+    }
+}
+
 #[test]
 fn more_than_twenty_is_incomplete() {
     let lists = Data::default().load();

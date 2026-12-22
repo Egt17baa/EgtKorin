@@ -51,7 +51,9 @@ fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
 }
 
 fn is_plain_text(text: &str) -> bool {
-    Gate::of(text, LINK_BYTES).odd.is_empty()
+    Gate::of(text, LINK_BYTES, &mut Clock::endless())
+        .odd
+        .is_empty()
 }
 
 /// Runs `work` over `items`, shared by the processors.

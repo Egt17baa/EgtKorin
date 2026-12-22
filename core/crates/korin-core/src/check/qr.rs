@@ -57,6 +57,7 @@
 //!
 //! The work is linear in the content, which [`CheckLimits::qr_bytes`] bounds before anything else.
 
+use super::clock::Clock;
 use super::extract::{
     Asked, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
 };
@@ -485,14 +486,14 @@ impl<'l> Out<'l> {
             for line in payload.lines() {
                 let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
-            let shown = scan_values(&values, psl, self.limits);
+            let shown = scan_values(&values, psl, self.limits, &mut Clock::endless());
             for piece in &raw {
                 let mut variants = Vec::new();
                 hide_into(&mut variants, piece);
                 // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already:
                 // every address in it is one the links show.
                 hidden.extend(variants.into_iter().filter(|v| {
-                    let scan = extract_with_spans(v, psl, self.limits);
+                    let scan = extract_with_spans(v, psl, self.limits, &mut Clock::endless());
                     let found = scan.extracted;
                     let is_asked = |a: &Asked| {
                         shown.asked.iter().any(|shown| shown.raw == a.raw)
@@ -540,8 +541,9 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
 /// a password like `casa.pepe` raises it too.
 fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
-    let mut scan = extract_with_spans(text, psl, limits);
-    scan.join_breaks(text, true, psl, limits);
+    let mut clock = Clock::endless();
+    let mut scan = extract_with_spans(text, psl, limits, &mut clock);
+    scan.join_breaks(text, true, psl, limits, &mut clock);
     let found = scan.extracted;
     let is_name = |asked: &Asked| psl.is_some_and(|psl| has_known_suffix(&asked.host, psl));
     if !found.items.is_empty()
