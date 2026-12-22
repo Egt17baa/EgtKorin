@@ -4,8 +4,8 @@
 //! `check::extract` over arbitrary text (bytes read as lossy UTF-8), with and without a small PSL:
 //! never a panic; at most `CheckLimits::items` items (20), distinct; `more` is zero unless the
 //! items are full; without a PSL there is no `Domain` item and `bare_domains_searched` is false;
-//! a domain or e-mail item has a dot and no full stop other than `.`; a link is at most
-//! `link_bytes` bytes or `parse_url` refuses it as `TooLong`, and a domain or e-mail item is at most
+//! a domain or e-mail item has a dot (or an escape, or a character past ASCII, that may be one) and
+//! no full stop other than `.`; a link is at most `link_bytes` bytes or `parse_url` refuses it as `TooLong`, and a domain or e-mail item is at most
 //! 4 096 bytes or `parse_host` refuses it as `TooLong` (Task 10 reports both); the items found
 //! with a PSL include every link found without one (a PSL only adds links).
 //!
@@ -14,16 +14,28 @@
 //! line break. A space ends every reading of a link, so the joined text keeps every item of both
 //! parts. A line break does not end a host part read on to its last `@`, so that item of the
 //! first part may change, but every item of the second part is still there.
+//!
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: the check never
+//! disagrees with `parse_url` about a name made from the input.
 use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
 use korin_core::check::{
     CheckLimits, ItemSource, PublicSuffixes, UrlError, extract, parse_host, parse_url,
 };
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../crates/korin-core/tests/support/check_oracle.rs"]
+mod check_oracle;
+
 const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\nxn--p1ai\n";
+
+/// A name of these characters alone needs no reading.
+fn is_plain(c: char) -> bool {
+    c.is_ascii() && c != '%'
+}
 
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
+    check_oracle::assert_agrees(&text);
     let limits = CheckLimits::default();
     let psl = PublicSuffixes::from_kps1(KPS1.as_bytes()).expect("the fuzz KPS1 loads");
     let with = extract(&text, Some(&psl), &limits);
@@ -46,7 +58,8 @@ fuzz_target!(|data: &[u8]| {
                     }
                 }
                 ItemSource::Domain | ItemSource::Email => {
-                    assert!(item.text.contains('.'));
+                    // A dot written as an escape, or a character with one, counts too.
+                    assert!(item.text.contains('.') || !item.text.chars().all(is_plain));
                     assert!(!item.text.contains(['\u{3002}', '\u{FF0E}', '\u{FF61}']));
                     assert!(!item.text.starts_with('.') && !item.text.ends_with('.'));
                     if item.text.len() > MAX_HOST_INPUT_BYTES {
