@@ -440,8 +440,7 @@ class RealtimeMatrixTest {
     fun row11_messaging_folders() =
         row(11, "messaging_folders", ROW_BOUND_MS) {
             val folders = MESSAGING.map { prepareFolder(it) }
-            startWatch()
-            assertNoClaimOverUnwatched(folders)
+            assertNoFolderUnwatched(startWatch(), folders)
             // Director decisions-7 §42.2 H-9 (facts run b26a714, 34 and 35): a recovery that defers a folder changed
             // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
             // back, bounded, as in row 7. Review h42 m-8: the coverage is read after it, while the watch reads
@@ -705,24 +704,21 @@ class RealtimeMatrixTest {
         }
 
         /**
-         * Row 11, before the notice it sends (director decisions-7 §142.4): that notice makes the watch walk its
-         * folders again, and would mend a folder left out before the row looks. So the first «Tiempo real» after the
-         * start is judged here, claim and folders from one read of the Files tab's state: it must not be shown over a
-         * folder that is not watched. An honest «parcial» at that read asserts nothing, and the row's line says so.
+         * Row 11, before the notice it sends (director decisions-7 §142.4): that notice, or a late one of MediaStore,
+         * makes the watch walk its folders again and would mend a folder left out before the row looks. So what is
+         * judged is [first], the very state whose «Tiempo real» ended the wait of [startWatch]: claim and folders of
+         * one read, and never a read after it.
          */
-        fun assertNoClaimOverUnwatched(folders: List<File>) {
-            awaitClaim(true, boundMs, null)
-            val state = home().value.files
-            val shown = Claim.of(state).shown
-            val unwatched = folders.filter { it.path !in state.folders }
-            note("before_notice=${if (shown) "judged" else "partial"} unwatched=${unwatched.size}")
-            if (shown) {
-                assertTrue(
-                    "«Tiempo real» shown over messaging folders not watched, before any notice of the row's: " +
-                        "$unwatched; read: ${claimInputs(state)}",
-                    unwatched.isEmpty(),
-                )
-            }
+        fun assertNoFolderUnwatched(
+            first: FilesModuleState,
+            folders: List<File>,
+        ) {
+            val unwatched = folders.filter { it.path !in first.folders }
+            note("first_claim_unwatched=${unwatched.size}")
+            assertTrue(
+                "«Tiempo real» first shown over messaging folders not watched: $unwatched; read: ${claimInputs(first)}",
+                unwatched.isEmpty(),
+            )
         }
 
         /**
@@ -832,8 +828,9 @@ class RealtimeMatrixTest {
      * The module on, real time on, the filter off: `FileWatchService` hosts a new watch (real time off and on again
      * makes one, which reads the trigger flags and the folders that exist now), which must claim REALTIME; then the
      * queue goes quiet.
+     * Returns the state of the Files tab that first read «Tiempo real».
      */
-    private fun startWatch() {
+    private fun startWatch(): FilesModuleState {
         assertTrue(
             "«Acceso a todos los archivos»: `appops set ${context.packageName} MANAGE_EXTERNAL_STORAGE allow`",
             graph.storageAccess.check(),
@@ -856,11 +853,12 @@ class RealtimeMatrixTest {
             home().value.files.hashListAt != null
         }
         awaitStartWindow()
-        awaitClaim(true, STEP_TIMEOUT_MS, null)
+        val first = awaitClaim(true, STEP_TIMEOUT_MS, null)
         // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
         // quiet time passes before the idle window, so that it never counts as a trigger of the arrival.
         SystemClock.sleep(FileWatchHost.RECOVERY_QUIET_MS)
         awaitQuiet()
+        return first
     }
 
     /** The home screen's state, from `MainActivity`'s own view model: the state the Files tab draws. */
@@ -894,18 +892,24 @@ class RealtimeMatrixTest {
 
     private fun covers(dir: File): Boolean = dir in graph.fileWatch.coverage.value.watched
 
+    /** Waits until «Tiempo real» is [shown] or not; the state of the Files tab that ended the wait. */
     private fun awaitClaim(
         shown: Boolean,
         timeoutMs: Long,
         log: ClaimLog?,
-    ) {
+    ): FilesModuleState {
+        var read = home().value.files
         E2e.waitUntil(
             "the Files tab ${if (shown) "shows" else "does not show"} «Tiempo real» (SDK ${Build.VERSION.SDK_INT}; " +
                 "listed ${RealtimeSupport.MEASURED_SDKS})",
             timeoutMs,
             POLL_MS,
             { "claim ${claimNow()}, coverage ${graph.fileWatch.coverage.value}; ${log?.trail()}" },
-        ) { claimNow().shown == shown }
+        ) {
+            read = home().value.files
+            Claim.of(read).shown == shown
+        }
+        return read
     }
 
     /**

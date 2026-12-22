@@ -121,16 +121,22 @@ class ClaimWaitTest(unittest.TestCase):
         self.assertLess(handled.index("notice_recorded_ms="), handled.index("awaitBack("))
 
     def test_row_11_judges_the_first_claim_before_its_own_notice(self):
-        """Director decisions-7 §142.4: the row's notice would mend a folder left out before the row looks."""
+        """Director decisions-7 §142.4: a notice would mend a folder left out before the row looks. Whole statements,
+        in order and with nothing between them, so that neither a branch nor a walk asked for earlier slips in."""
         body = fun(MATRIX, "    fun row11_messaging_folders() =")
-        self.assertLess(body.index("startWatch()"), body.index("assertNoClaimOverUnwatched(folders)"))
-        self.assertLess(body.index("assertNoClaimOverUnwatched(folders)"), body.index("awaitNoticesHandled()"))
-        judge = fun(MATRIX, "        fun assertNoClaimOverUnwatched(")
-        self.assertEqual(1, judge.count("home().value.files"))  # claim and folders from one read
-        self.assertIn("Claim.of(state).shown", judge)
-        self.assertIn("it.path !in state.folders", judge)
-        self.assertIn("unwatched.isEmpty(),", judge)
-        self.assertNotIn("graph.fileWatch.coverage", judge)
+        self.assertIn("            val folders = MESSAGING.map { prepareFolder(it) }\n"
+                      "            assertNoFolderUnwatched(startWatch(), folders)\n            // ", body)
+        judge = fun(MATRIX, "        fun assertNoFolderUnwatched(")
+        self.assertIn("            val unwatched = folders.filter { it.path !in first.folders }\n", judge)
+        self.assertRegex(judge, r"\n            assertTrue\(\n[^\n]*\n                unwatched\.isEmpty\(\),\n            \)")
+        for branch in ("if (", "return", "home()", "coverage", "||"):
+            self.assertNotIn(branch, judge)
+        start = fun(MATRIX, "    private fun startWatch(): FilesModuleState {")
+        self.assertIn("\n        val first = awaitClaim(true, STEP_TIMEOUT_MS, null)\n", start)
+        self.assertTrue(start.endswith("\n        return first"))
+        wait = fun(MATRIX, "    private fun awaitClaim(")
+        self.assertTrue(wait.endswith("            read = home().value.files\n            Claim.of(read).shown == shown\n"
+                                      "        }\n        return read"))
 
     def test_row_7_waits_for_what_the_watch_records_of_the_delete(self):
         """Director decisions-7 §139.3: never the claim from before the delete."""
