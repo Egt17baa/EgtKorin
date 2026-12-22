@@ -1316,14 +1316,21 @@ NOTICE_BRAND_DISCLAIMER = ("The names and domains in data/marcas.json are used o
                            "assessment of the entity, and no relationship between it and EgtKorin.")
 BRAND_KINDS = ("empresa", "organismo")
 # Words that would give a reason for one entity (§76, counsel §9.4): never in the register.
-# The three kinds of homonym (director §108, §132), each named in its register row, and the field's sentence in the method.
+# The four kinds of homonym (director §108, §132, §134), each named in its register row, and the field's sentences in
+# the method and above the table.
 HOMONYM_OTHER_HOLDER = "otro titular con el mismo nombre"
 HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuarios"
 HOMONYM_OWN_SHORT_LINKS = "dominio del propio titular para enlaces cortos"
-OWN_SITE_ON_HOSTING_SOURCE = ("es un sitio propio del titular donde nadie más publica, y el nombre figura en una fuente "
-                              "de alojamientos")
-HOMONYMS_SENTENCE = ("de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios o para "
-                     "enlaces cortos")
+HOMONYM_STATE_REGISTRY = "nombre bajo un registro reservado a un Estado"
+OWN_SITE_ON_HOSTING_SOURCE = ("es un sitio propio del titular cuya función no es alojar páginas de otros; el nombre "
+                              "figura también en una fuente de alojamientos")
+HOMONYMS_METHOD_SENTENCE = ("un dominio que no figura como oficial y es de uno de estos cuatro tipos: de otro titular con "
+                            "el mismo nombre (un ayuntamiento, un periódico, el servicio postal de otro país); del propio "
+                            "titular para páginas de sus usuarios (`paypal.me`, `t.me`); del propio titular para enlaces "
+                            "cortos (`apple.news`); o un nombre bajo un registro reservado a un Estado (`.mil`), caso en "
+                            "el que la fila no afirma quién es el titular.")
+HOMONYMS_SENTENCE = ("Dominios de otro titular con el mismo nombre, del propio titular para páginas de sus usuarios o para "
+                     "enlaces cortos, o nombres bajo un registro reservado a un Estado (punto 6 del método).")
 # §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
 # are also exact user-content hosts.
 OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True),
@@ -1588,13 +1595,17 @@ class CheckerOwnData(unittest.TestCase):
         for s in ("Páquetix", "\u0415J\u0415\u041cPLO", "Paque-tix S.A. & D'Ejemplo", "Ñandú"):
             self.assertEqual(fold_for_match(fold_for_match(s)), fold_for_match(s), s)
 
-    def homonym_kinds(self):
+    def homonym_kinds(self, rows=None):
+        restricted = check_restricted_text((ROOT / "data" / "sufijos-restringidos.txt").read_text(encoding="utf-8"))
         kinds = {}
-        for cells in register_rows("Homónimos"):
+        for cells in register_rows("Homónimos") if rows is None else rows:
             self.assertEqual(len(cells), 5, cells)
-            found = [k for k in (HOMONYM_OTHER_HOLDER, HOMONYM_OWN_USER_PAGES,
-                                 HOMONYM_OWN_SHORT_LINKS) if k in cells[4]]
+            found = [k for k in (HOMONYM_OTHER_HOLDER, HOMONYM_OWN_USER_PAGES, HOMONYM_OWN_SHORT_LINKS,
+                                 HOMONYM_STATE_REGISTRY) if k in cells[4]]
             self.assertEqual(len(found), 1, "%s: one kind of homonym" % cells[1])
+            if found[0] == HOMONYM_STATE_REGISTRY:
+                self.assertTrue(under_restricted_suffix(cells[1], restricted),
+                                "%s: not under a suffix of data/sufijos-restringidos.txt" % cells[1])
             kinds[(cells[0], cells[1])] = found[0]
         return kinds
 
@@ -1635,9 +1646,24 @@ class CheckerOwnData(unittest.TestCase):
         self.assertNotIn("apple.news", {d for b in self.brands() for d in b["domains"]})
         self.assertEqual(self.homonym_kinds().get(("apple", "apple.news")), HOMONYM_OWN_SHORT_LINKS)
 
+    def test_a_state_registry_homonym_is_under_a_restricted_suffix(self):
+        # Director §134.1: the fourth kind only for a name under a suffix of data/sufijos-restringidos.txt.
+        self.assertEqual(self.homonym_kinds().get(("docusign", "docusign.mil")), HOMONYM_STATE_REGISTRY)
+
+        def row(name):
+            return [["ejemplo", name, "<https://ejemplo.test/>", "2026-12-22", HOMONYM_STATE_REGISTRY + ": …"]]
+
+        for good in ("ejemplo.mil", "sede.ejemplo.mil", "ejemplo.gob.es"):
+            self.assertEqual(self.homonym_kinds(row(good)), {("ejemplo", good): HOMONYM_STATE_REGISTRY})
+        for bad in ("ejemplo.com", "mil.ejemplo.com", "ejemplo.mil.com", "ejemplomil", "mil", "gob.es",
+                    "ejemplo.gob.com"):
+            with self.assertRaisesRegex(AssertionError, "not under a suffix", msg=bad):
+                self.homonym_kinds(row(bad))
+
     def test_official_names_on_a_hosting_source_are_the_named_ones(self):
-        # Director §132.2 and §133.4: such a name is official only when it is the holder's own site where nobody else
-        # publishes, and its row says so. A new one goes to the director first.
+        # Director §132.2, §133.4 and §135.2: such a name is official only when it is the holder's own site whose
+        # function is not to host pages, files or short links of others, and its row says so. A new one goes to the
+        # director first.
         said = {(c[0], c[1]) for c in register_rows("Marcas") if OWN_SITE_ON_HOSTING_SOURCE in c[4]}
         self.assertEqual(said, {("amazon", "amazon.se")})
         self.assertIn("amazon.se", {d for b in self.brands() for d in b["domains"]})
@@ -1831,7 +1857,7 @@ class CheckerOwnData(unittest.TestCase):
         self.assertEqual(set(rows), {(b["id"], h) for b in self.brands() for h in b.get("homonyms", [])})
         # The reader's sentence for the field, in the method and in the section.
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
-        self.assertIn(HOMONYMS_SENTENCE, text.split("## Marcas")[0])
+        self.assertIn(HOMONYMS_METHOD_SENTENCE, text.split("## Marcas")[0].replace("**", ""))
         self.assertIn(HOMONYMS_SENTENCE, text.split("## Homónimos")[1].split("|")[0])
         # §108: the holders' own hosts for their users' pages.
         exact = set(self.own("alojamientos-exactos.txt"))
@@ -1885,7 +1911,7 @@ class CheckerOwnData(unittest.TestCase):
 
     def test_register_states_the_method(self):
         text = flat(CHECKER_REGISTER.read_text(encoding="utf-8"))
-        for words in ("web del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata",
+        for words in ("una prueba que depende del propio titular", "ClearURLs", "AdGuard", "uso referencial", "Wikidata",
                       "verificación indirecta"):
             self.assertIn(words, text)
 
@@ -1930,6 +1956,13 @@ def check_restricted_text(text):
     if not rules:
         raise ValueError("no rule")
     return rules
+
+
+def under_restricted_suffix(name, rules):
+    """True when `name` hangs from a suffix that `rules` (check_restricted_text) lists."""
+    labels = name.split(".")
+    return ((len(labels) >= 2 and "tld:" + labels[-1] in rules)
+            or (len(labels) >= 3 and len(labels[-1]) == 2 and "cc2:" + labels[-2] in rules))
 
 
 def check_false_positives_text(text):

@@ -504,9 +504,10 @@ Con los campos opcionales (`homonyms`, `names`, `names_cased`; si faltan, son li
   un titular; el tope de bytes del fichero acota el total), distintos, cada uno ya normalizado
   (`domain::normalize` lo deja igual: minúsculas, sin punto final, `[a-z0-9-_.]`, etiquetas de 1 a 63
   bytes, a lo sumo 253) y con al menos dos etiquetas (`BadDomain`);
-- `homonyms` (opcional, director §100.3, §108 y §132): dominios de **otro titular con el mismo nombre** (la
-  web de un ayuntamiento que se llama como un banco), o **del propio titular** para páginas de sus
-  usuarios (`paypal.me`) o para enlaces cortos (`apple.news`). Las reglas y el tope de `domains` (de 0 a **256**,
+- `homonyms` (opcional, director §100.3, §108, §132 y §134): dominios de **otro titular con el mismo nombre** (la
+  web de un ayuntamiento que se llama como un banco), **del propio titular** para páginas de sus
+  usuarios (`paypal.me`) o para enlaces cortos (`apple.news`), o **nombres bajo un registro reservado a un
+  Estado** (`.mil`), sin afirmar quién es su titular. Las reglas y el tope de `domains` (de 0 a **256**,
   distintos, normalizados, al menos dos etiquetas), y ninguno puede estar también en `domains` de la
   misma marca (`BadHomonym`). En un host que es uno de ellos o cuelga de él, **esa** marca no da
   `brand_in_domain` ni `confusable_brand`. Un homónimo **nunca es oficial**: no calla las señales de

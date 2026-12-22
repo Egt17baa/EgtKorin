@@ -22,24 +22,30 @@
 
 ## Método
 
-1. **Cada entrada se comprueba en la web del propio titular** (la marca, el servicio o el proveedor). Sin esa
-   comprobación, la entrada no entra. El dato final es del proyecto.
-   - **Dominio oficial de una marca:** el dominio sirve la web de la propia marca (página de inicio, acceso a la
-     cuenta o web corporativa, con la marca en el título), o redirige a esa web, o la publica el propio titular en
-     una página suya que lista sus sitios. Cuando la página de inicio pide una verificación anti-bots y no hay otra
-     página legible, se acepta una **verificación indirecta**: el dominio sirve en `/.well-known/security.txt` una
-     línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con una
-     pasada de cobertura sobre la lista de popularidad, antes de la versión 1.
-     También se acepta una redirección o un enlace **desde** un dominio oficial **hacia** el dominio; nunca al revés.
-     Es prueba completa, igual que una página, un **registro público de infraestructura que controla el titular**
-     (director §133.3): la zona del dominio la responden servidores de nombres que están bajo un dominio oficial de la
-     marca, o un certificado de los registros públicos de certificados cubre a la vez un dominio oficial y el dominio.
-     La fila dice qué registro es.
+1. **Cada entrada se comprueba con una prueba que depende del propio titular** (la marca, el servicio o el
+   proveedor): una página suya o, para un dominio de marca, uno de los registros públicos que se describen abajo. Sin
+   esa comprobación, la entrada no entra. El dato final es del proyecto.
+   - **Dominio oficial de una marca:** la fila dice cuál de estas pruebas se vio:
+     - el dominio sirve la web de la propia marca;
+     - una página o dirección del titular, bajo un dominio ya oficial, lleva al dominio: lo lista o lo enlaza como sitio
+       del titular, redirige a él, o carga o declara direcciones que están bajo él;
+     - un **registro público de infraestructura que controla el titular** (director §133.3): la zona del dominio la
+       responden servidores de nombres que están bajo un dominio oficial de la marca, o los mismos servidores propios del
+       titular que responden un dominio oficial; o un certificado de los registros públicos de certificados, emitido
+       para el titular o con un dominio oficial como nombre principal, cubre a la vez un dominio oficial y el dominio.
+       No valen los servidores ni los certificados que un proveedor comparte entre clientes. La fila dice qué registro es;
+     - **verificación indirecta**, cuando la página de inicio pide una verificación anti-bots y no hay otra página
+       legible: el dominio sirve en `/.well-known/security.txt` una línea que nombra al titular, que la fila cita
+       literal. Cada dominio verificado así se contrasta además con una pasada de cobertura sobre la lista de
+       popularidad, antes de la versión 1.
+
+     Que el dominio redirija **hacia** la web de la marca es una prueba más débil, porque puede hacerlo cualquiera que
+     tenga el dominio: sostiene algunas filas del 2026-12-20, que lo dicen, y no basta por sí sola en las filas añadidas
+     desde el 2026-12-22.
      Que el dominio sirva, por https y sin redirección a otro dominio, el mismo **fichero de asociación de
      aplicaciones** (`/.well-known/assetlinks.json` o `apple-app-site-association`) que un dominio oficial **no basta
-     por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con un segundo dato que
-     controla el titular (un certificado que cubre los dos dominios, o los servidores de nombres propios del titular),
-     y la fila dice los dos (director §129.4 y §133.6).
+     por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con uno de los registros
+     públicos de infraestructura de arriba, y la fila dice los dos (director §129.4 y §133.6).
    - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
      proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
      mensual.
@@ -47,7 +53,7 @@
      acortador, como dominio de subdominios gratuitos o como host donde cualquiera publica páginas o ficheros.
    - **Parámetro de rastreo:** la documentación del propio fabricante que lo describe como identificador de campaña
      o de clic añadido a los enlaces.
-2. **No se ha consultado Wikidata** para esta versión: cada dominio se tomó de la web del titular.
+2. **No se ha consultado Wikidata** para esta versión: cada dominio se comprobó como dice el punto 1.
 3. **Nada se copia de listas ajenas**: ni de ClearURLs, ni de AdGuard URL Tracking, ni de ninguna otra lista de
    acortadores, alojamientos, marcas o parámetros, ni siquiera de una fuente aprobada para el canal.
 4. **Solo datos de hecho**: nombres de dominio, nombres de parámetros y los nombres con los que se escribe una marca
@@ -62,15 +68,17 @@
    todo el texto antes de los dos puntos o toda la primera línea («Correos:» sí; «Correos electrónicos:» no). Con su
    segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
    escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
-6. **Homónimos (`homonyms`):** un dominio **de otro titular con el mismo nombre, o del propio titular para páginas
-   de sus usuarios o para enlaces cortos** (un ayuntamiento, un periódico, el servicio postal de otro país o un
-   nombre bajo un registro reservado a un Estado; `paypal.me`, `t.me`; `apple.news`). Se comprueba en la web de ese
-   titular como un dominio oficial, o en la página pública del registro cuando es un nombre reservado a un Estado, y su
-   fila dice de cuál de los tres casos se trata y solo qué se vio. Un nombre que figura en una fuente de acortadores o
-   de alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial, salvo que sea
-   un sitio propio del titular donde nadie más publica; en ese caso su fila lo dice (director §132.2 y §133.4). Bajo
-   un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es oficial, no calla ninguna otra
-   señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de nadie.
+6. **Homónimos (`homonyms`):** un dominio que no figura como oficial y es de uno de estos
+   cuatro tipos: **de otro titular con el mismo nombre** (un ayuntamiento, un periódico, el servicio postal de otro
+   país); **del propio titular para páginas de sus usuarios** (`paypal.me`, `t.me`); **del propio titular para enlaces
+   cortos** (`apple.news`); o un **nombre bajo un registro reservado a un Estado** (`.mil`), caso en el que la fila no
+   afirma quién es el titular. Se comprueba en la web de ese titular como un dominio oficial o, en el cuarto tipo, en la
+   página pública del registro. La fila dice de qué tipo se trata y solo qué se vio. Un nombre que figura en una fuente
+   de acortadores o de alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial,
+   salvo que sea un sitio propio del titular cuya función no es alojar páginas, ficheros ni enlaces cortos de otros; en
+   ese caso su fila lo dice (director §132.2 y §133.4). Bajo un homónimo, esa marca no da señal por el nombre del
+   dominio; un homónimo nunca es oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no
+   es ninguna valoración de nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
    versión siguiente.
 8. **Entidades (`data/marcas.json`):** el criterio de entrada es el de la cabecera, el mismo para todas. Solo
@@ -452,7 +460,7 @@
 | `amazon` | `amazon.nl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.nl/ |
 | `amazon` | `amazon.pl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://sell.amazon.pl/ |
 | `amazon` | `amazon.sa` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.sa/ |
-| `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/, la tienda del titular para Suecia; es un sitio propio del titular donde nadie más publica, y el nombre figura en una fuente de alojamientos |
+| `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-22 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/, la tienda del titular para Suecia; es un sitio propio del titular cuya función no es alojar páginas de otros; el nombre figura también en una fuente de alojamientos, lo que no es ninguna valoración del sitio ni de la fuente |
 | `amazon` | `media-amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com carga recursos de m.media-amazon.com |
 | `amazon` | `amazon.com.be` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com enlaza a sell.amazon.com.be |
 | `amazon` | `amazon.eu` | <https://pay.amazon.com/> | 2026-12-22 | la página del titular en pay.amazon.com enlaza a pay.amazon.eu como su sitio para otros países |
@@ -795,8 +803,8 @@ o un organismo suyo). Nunca una persona física.
 
 ## Homónimos (`homonyms` de `data/marcas.json`)
 
-Dominios de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios o para enlaces
-cortos (punto 6 del método). La fila dice solo qué se vio.
+Dominios de otro titular con el mismo nombre, del propio titular para páginas de sus usuarios o para enlaces cortos, o
+nombres bajo un registro reservado a un Estado (punto 6 del método). La fila dice solo qué se vio.
 
 | Marca (`id`) | Homónimo | Página consultada | Fecha | Qué muestra |
 |---|---|---|---|---|
@@ -830,7 +838,7 @@ cortos (punto 6 del método). La fila dice solo qué se vio.
 | `simyo` | `simyo.nl` | <https://www.simyo.nl/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Sim Only, Prepaid & Telefoons op het beste KPN netwerk - Simyo» |
 | `telegram` | `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: la documentación del titular dice «Where t.me can also be telegram.me, telegram.dog…»; telegram.dog sirve «Telegram Messenger» |
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-22 | dominio del propio titular para enlaces cortos: la página del titular en apple.com enlaza a direcciones «apple.news/…» |
-| `docusign` | `docusign.mil` | <https://www.iana.org/domains/root/db/mil.html> | 2026-12-22 | otro titular con el mismo nombre: nombre bajo .mil, cuyo registro gestiona el «DoD Network Information Center» según IANA; el dominio sirve una página de acceso con el título «Docusign Account Login \| Sign in to Docusign» |
+| `docusign` | `docusign.mil` | <https://www.iana.org/domains/root/db/mil.html> | 2026-12-22 | nombre bajo un registro reservado a un Estado: según IANA, el registro .mil lo gestiona el «DoD Network Information Center»; el dominio sirve una página de acceso con el título «Docusign Account Login \| Sign in to Docusign»; la fila no afirma quién es el titular del nombre |
 
 ## Acortadores (`data/acortadores.txt`)
 
