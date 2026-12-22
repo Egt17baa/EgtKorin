@@ -1046,3 +1046,25 @@ fn the_issues_of_a_report_have_one_order() {
         ],
     );
 }
+
+/// Each of these was lost by one change that no other row noticed.
+#[test]
+fn what_nobody_reads_is_said_on_every_path() {
+    let clean = lists(&[]);
+    let r = qr(&clean, "WIFI:S:casa;T:WPA;P:phish.te\nst;;");
+    assert_eq!(r.issues, [IssueCode::WifiPasswordHoldsAddress], "{r:#?}");
+    let r = qr(&clean, "MECARD:N:Ana;URL:ph%zish.invalid;;");
+    assert_eq!((r.level, r.complete()), (Unchecked, false), "{r:#?}");
+    assert_eq!(r.items.len(), 1, "{r:#?}");
+    let r = text(&clean, "a\n.%C3");
+    assert_eq!((r.level, r.complete()), (Unchecked, false), "{r:#?}");
+    assert_eq!(r.items.len(), 1, "{r:#?}");
+    let absent = Some((ListSlot::Shorteners, MissingWhy::NotGiven));
+    let r = text(&lists_without(&["phish.invalid"], absent), "phish.invalid");
+    assert_eq!((r.level, r.complete()), (Danger, false), "{r:#?}");
+    let missing = [IssueCode::ListMissing(ListSlot::Shorteners)];
+    assert_eq!(r.items[0].issues, missing, "{r:#?}");
+    let many: String = (0..24).map(|n| format!("h{n} www.\na{n}b ")).collect();
+    let r = text(&clean, &many);
+    assert!(r.issues.contains(&IssueCode::TooManyItems), "{r:#?}");
+}
