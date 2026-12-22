@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! The last net. No check is complete without it ([`Complete`](super::gate::Complete)): a text with a
+//! listed name in view that no «Peligro» card names is not complete, whatever everything else says.
+//! It shares nothing with the extractor nor with the letters of the gate, and it only adds a doubt:
+//! never a level, never a card, and never the text it found.
+//!
+//! **In view** is a name with a dot, whole and with its own dots, hyphens and underscores, that has
+//! at each side the edge of the text or anything but an ASCII letter or digit. A dot, a hyphen and an
+//! underscore are sides too: `phish.test` is in view in `x_phish.test-Oferta.Corre`. It is looked for
+//! in every text received (of a QR code, its whole content and each of its values), as it is and
+//! decoded once ([`readings`]), and there:
+//!
+//! - white space other than U+0020 may be anywhere, and is a side too;
+//! - each character is read as the Standard maps it (case, width, compatibility forms, its dots), and
+//!   as nothing if the Standard ignores it. What is not ASCII as written is a side, whatever it reads
+//!   as: `①phish.test`, `ªphish.test`.
+//!
+//! A name with a character that is not ASCII is looked up in its Punycode form. At its sides there is
+//! anything but a letter.
+//!
+//! Not in view: a letter or a digit glued to the name (it is another name), a U+0020 inside it, a
+//! name written backwards, or with letters that only look like its own.
+//!
+//! The lists cannot be walked, only asked, so every stretch between two sides is a question. The
+//! questions of one check are bounded ([`BUDGET_BYTES`]), and so is the time ([`Clock`]): past
+//! either, the check is not complete.
+
+use std::collections::HashMap;
+
+use super::clock::Clock;
+use super::url::parse_host;
+
+/// Bytes asked about in one check, with [`QUESTION_BYTES`] more for each question. A long message
+/// with a link or a price in each line needs a tenth.
+const BUDGET_BYTES: usize = 4 * 1024 * 1024;
+/// What a question costs besides its bytes.
+const QUESTION_BYTES: usize = 32;
+/// What a question costs, times its bytes, when the name has to be read as the Standard does.
+const UNICODE_COST: usize = 16;
+/// Characters of a name and of a label, at most.
+const NAME: usize = 253;
+const LABEL: usize = 63;
+/// Characters of a decomposed text that may be one when composed.
+const DECOMPOSED: usize = 4;
+
+/// What was found in the texts of one check. Only [`Net::of`] says that nothing was. It has no
+/// `Debug`, and it does not keep what it found.
+pub(crate) struct Net {
+    /// A listed name is in view.
+    pub(crate) hit: bool,
+    /// Something was asked that may be a name, not a figure.
+    pub(crate) asked: bool,
+    /// The deadline passed before the end.
+    pub(crate) late: bool,
+    /// There was too much to ask.
+    pub(crate) over: bool,
+    /// The text was too long, and nobody read it.
+    pub(crate) unread: bool,
+    left: usize,
+}
+
+impl Net {
+    /// The net of a text that nobody reads: it is never complete.
+    pub(crate) fn unread() -> Net {
+        Net {
+            hit: false,
+            asked: false,
+            late: false,
+            over: false,
+            unread: true,
+            left: 0,
+        }
+    }
+
+    /// Looks in `texts`, the ones of a QR code if `code`, for a name that `is_listed`, until `clock`
+    /// says to stop. The names given are lower-case, in ASCII.
+    pub(crate) fn of(
+        texts: &[&str],
+        code: bool,
+        is_listed: &dyn Fn(&str) -> bool,
+        clock: &mut Clock,
+    ) -> Net {
+        let mut net = Net {
+            unread: false,
+            left: BUDGET_BYTES,
+            ..Net::unread()
+        };
+        let mut map = Map::default();
+        let mut seen: Vec<String> = Vec::new();
+        for text in texts {
+            for reading in readings(text, code) {
+                if seen.contains(&reading) {
+                    continue;
+                }
+                net.look_in(&reading, &mut map, is_listed, clock);
+                if net.is_done() {
+                    return net;
+                }
+                seen.push(reading);
+            }
+        }
+        net
+    }
+
+    fn is_done(&self) -> bool {
+        self.hit || self.late || self.over
+    }
+
+    fn look_in(
+        &mut self,
+        text: &str,
+        map: &mut Map,
+        is_listed: &dyn Fn(&str) -> bool,
+        clock: &mut Clock,
+    ) {
+        let mut run = Run::default();
+        let mut gap = false;
+        for c in text.chars() {
+            if c != ' ' && c.is_whitespace() {
+                gap = true;
+                continue;
+            }
+            let (mapped, is_letter) = map.read(c);
+            // A character that is ignored is a side too.
+            gap |= mapped.is_empty();
+            for m in mapped.chars() {
+                if m.is_ascii_alphanumeric() || ".-_".contains(m) || !m.is_ascii() {
+                    run.push(Char {
+                        c: m,
+                        gap,
+                        side: !c.is_ascii_alphanumeric(),
+                        weak_side: !is_letter,
+                    });
+                } else {
+                    self.look_in_run(&run, is_listed, clock);
+                    run.clear();
+                }
+                gap = false;
+            }
+            if self.is_done() {
+                return;
+            }
+        }
+        self.look_in_run(&run, is_listed, clock);
+    }
+
+    /// Asks about every stretch of `run` between two sides that has a dot.
+    fn look_in_run(&mut self, run: &Run, is_listed: &dyn Fn(&str) -> bool, clock: &mut Clock) {
+        if !run.text.contains('.') {
+            return;
+        }
+        for (start, first) in run.chars.iter().enumerate() {
+            let before = start.checked_sub(1).and_then(|at| run.chars.get(at));
+            let after = |side: fn(&Char) -> bool| first.gap || before.is_none_or(side);
+            let (strong, weak) = (after(|c| c.side), after(|c| c.weak_side));
+            if !strong && !weak {
+                continue;
+            }
+            if clock.step() {
+                self.late = true;
+                return;
+            }
+            let (mut ascii, mut dotted, mut label) = (true, false, 0);
+            for (len, char) in run.chars.iter().skip(start).enumerate() {
+                ascii &= char.c.is_ascii();
+                let most = if ascii { 1 } else { DECOMPOSED };
+                if len >= NAME * most || !(ascii || weak) {
+                    break;
+                }
+                if char.c == '.' {
+                    if label == 0 {
+                        break;
+                    }
+                    (label, dotted) = (0, true);
+                    continue;
+                }
+                label += 1;
+                if label > LABEL * most {
+                    break;
+                }
+                let end = start + len + 1;
+                let next = run.chars.get(end);
+                let is_end = next
+                    .is_none_or(|next| next.gap || if ascii { next.side } else { next.weak_side });
+                if !dotted || !is_end || (ascii && !strong) {
+                    continue;
+                }
+                self.ask(run.between(start, end), ascii, is_listed);
+                if self.is_done() {
+                    return;
+                }
+                if clock.step() {
+                    self.late = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn ask(&mut self, name: &str, ascii: bool, is_listed: &dyn Fn(&str) -> bool) {
+        let cost = (name.len() + QUESTION_BYTES) * if ascii { 1 } else { UNICODE_COST };
+        let Some(left) = self.left.checked_sub(cost) else {
+            self.over = true;
+            return;
+        };
+        self.left = left;
+        let last = name.rsplit('.').next().unwrap_or_default();
+        self.asked |= !last.starts_with(|c: char| c.is_ascii_digit());
+        self.hit = if ascii {
+            is_listed(name)
+        } else {
+            parse_host(name).is_ok_and(|host| is_listed(&host.ascii))
+        };
+    }
+}
+
+/// A character of a name, as it is read.
+struct Char {
+    c: char,
+    /// Something that is not read was right before it.
+    gap: bool,
+    /// It is a side of a name beside it, and of one with a character that is not ASCII.
+    side: bool,
+    weak_side: bool,
+}
+
+/// Characters of names, one after another.
+#[derive(Default)]
+struct Run {
+    text: String,
+    /// Where each character starts in `text`.
+    starts: Vec<usize>,
+    chars: Vec<Char>,
+}
+
+impl Run {
+    fn push(&mut self, char: Char) {
+        self.starts.push(self.text.len());
+        self.text.push(char.c);
+        self.chars.push(char);
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.starts.clear();
+        self.chars.clear();
+    }
+
+    fn between(&self, start: usize, end: usize) -> &str {
+        let at = |i: usize| self.starts.get(i).copied().unwrap_or(self.text.len());
+        self.text.get(at(start)..at(end)).unwrap_or_default()
+    }
+}
+
+/// How the characters of a check are read, each looked up once.
+#[derive(Default)]
+struct Map(HashMap<char, (String, bool)>);
+
+impl Map {
+    /// What `c` is read as, nothing if it is ignored; and whether it is a letter, as written.
+    fn read(&mut self, c: char) -> (&str, bool) {
+        let (text, is_letter) = self.0.entry(c).or_insert_with(|| {
+            let text = read_char(c);
+            // One that is read as another (`Ⓐ`, `ａ`) is not what it looks like.
+            let is_letter = c.is_alphabetic() && c.to_lowercase().eq(text.chars());
+            (text, is_letter)
+        });
+        (text, *is_letter)
+    }
+}
+
+/// What the Standard reads `c` as, or a space if no name can have it.
+fn read_char(c: char) -> String {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase().to_string();
+    }
+    // Compatibility forms of its dots, which it does not take.
+    if "\u{2024}\u{FE12}\u{FE52}".contains(c) {
+        return ".".to_string();
+    }
+    let is_read = |text: &str| !text.contains(['\u{FFFD}', ' ']);
+    let (alone, _) = idna::domain_to_unicode(&c.to_string());
+    if is_read(&alone) {
+        return alone;
+    }
+    // A mark, which cannot be first.
+    let (after, _) = idna::domain_to_unicode(&format!("1{c}"));
+    match after.strip_prefix('1') {
+        Some(mark) if is_read(mark) => mark.to_string(),
+        // The whole name says whether it can have it.
+        _ if c.is_alphanumeric() || matches!(c, '\u{200C}' | '\u{200D}') => c.to_string(),
+        _ => " ".to_string(),
+    }
+}
+
+/// `text` as it is, and as each reader that decodes it once has it: with `%XX`, and in a QR code
+/// (`code`) also with `=XX` and its soft line breaks, with `\` escapes, and without the folds of the
+/// lines of a card.
+fn readings(text: &str, code: bool) -> Vec<String> {
+    let mut out = vec![text.to_string()];
+    if code {
+        out.push(
+            text.replace("\r\n", "\n")
+                .replace("\n ", "")
+                .replace("\n\t", ""),
+        );
+    }
+    for at in 0..out.len() {
+        let text = out.get(at).cloned().unwrap_or_default();
+        if text.contains('%') {
+            out.push(decoded(&text, '%'));
+        }
+        if code && text.contains('=') {
+            let text = text.replace("=\r\n", "").replace("=\n", "");
+            out.push(decoded(&text, '='));
+        }
+        if code && text.contains('\\') {
+            out.push(unescaped(&text, true));
+            out.push(unescaped(&text, false));
+        }
+    }
+    out
+}
+
+/// `text` with each `sign` and two hexadecimal digits read as the byte they say. A browser drops the
+/// tabs and line breaks before it reads them, so they may be among them.
+fn decoded(text: &str, sign: char) -> String {
+    let bytes = text.as_bytes();
+    let digit = |from: usize| {
+        let rest = bytes.get(from..).unwrap_or_default();
+        let at = rest.iter().position(|b| !b"\t\n\r".contains(b))?;
+        let digit = char::from(*rest.get(at)?).to_digit(16)?;
+        Some((u8::try_from(digit).ok()?, from + at + 1))
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let code = digit(at + 1).filter(|_| char::from(byte) == sign);
+        match code.and_then(|(high, next)| Some((high, digit(next)?))) {
+            Some((high, (low, next))) => {
+                out.push(high << 4 | low);
+                at = next;
+            }
+            None => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `text` with each `\` and the character after it read as that character; with `breaks`, `\n` as a
+/// line break.
+fn unescaped(text: &str, breaks: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let read = if c == '\\' { chars.next() } else { Some(c) };
+        match read {
+            Some('n' | 'N') if c == '\\' && breaks => out.push('\n'),
+            Some(read) => out.push(read),
+            None => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "net_tests.rs"]
+mod tests;

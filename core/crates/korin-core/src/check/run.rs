@@ -33,6 +33,8 @@
 //!   (`check::gate`) is never complete, whatever the rest of the check says, and every piece of that
 //!   stretch that looks like a name is looked up in the danger lists; and so are the names of what
 //!   the gate did not judge, and of a stretch without the breaks inside it.
+//! - **In view.** A check of a text with a listed name in view that no «Danger» card names
+//!   (`check::net`) is never complete either. The name is not said.
 //! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
 //!   always looked up. When it is cut in the host of a link, or in a text without any space, nothing
 //!   good is said about its pieces, unless they are whole names (`is_cut` in `check::extract`). In
@@ -52,7 +54,7 @@
 //! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
 //!   level of every item's signals, the QR's signals and every issue (the report's and the
 //!   items'). [`CheckReport::complete`] is «every address is written plainly»
-//!   (`check::gate`) and «no doubt was ever noted» (`check::doubts`): more items
+//!   (`check::gate`), «no listed name is in view that no card names» (`check::net`) and «no doubt was ever noted» (`check::doubts`): more items
 //!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
 //!   deadline… A doubt whose card is hidden is in the report's own issues. So nothing unknown, old,
 //!   incomplete or unverifiable is ever [`Level::NoMatch`].
@@ -74,6 +76,7 @@ use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
+use super::net::Net;
 use super::qr::{QrError, QrKind, classify_with};
 use super::signals::{
     CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
@@ -95,7 +98,7 @@ pub const REPORT_VERSION: u32 = 1;
 pub struct CheckReport {
     /// The level of the whole check.
     pub level: Level,
-    /// See [`CheckReport::complete`]. Private: only the gate makes one.
+    /// See [`CheckReport::complete`]. Private: made only from what the gate and the net said.
     complete: Complete,
     /// Issues of the whole check, each once: [`IssueCode::TextTooLong`],
     /// [`IssueCode::BareDomainsNotSearched`], [`IssueCode::TooManyItems`],
@@ -164,18 +167,24 @@ pub fn check_text(
     limits: &CheckLimits,
 ) -> CheckReport {
     if text.len() > limits.text_bytes {
-        let mut doubts = Doubts::default();
-        doubts.note(IssueCode::TextTooLong);
-        // Nothing was read: the doubt is what keeps it from being complete.
         let gate = Gate::of("", limits.link_bytes, &mut Clock::endless());
-        return assemble(Vec::new(), &[], 0, None, &gate, doubts, lists.notes());
+        let read = (&gate, &Net::unread());
+        return assemble(
+            Vec::new(),
+            &[],
+            0,
+            None,
+            read,
+            Doubts::default(),
+            lists.notes(),
+        );
     }
     let mut clock = Clock::until(deadline);
     let mut scan = extract_with_spans(text, lists.psl(), limits, &mut clock);
     // Past the deadline no item is read, so the context says nothing.
     let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
-    run(lists, scan, clock, limits, msg.as_ref(), None)
+    run(lists, &[text], scan, clock, limits, msg.as_ref(), None)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -208,14 +217,20 @@ pub fn check_qr(
         signals: summary.signals,
         redacted: summary.redacted,
     };
+    // The whole content too, so that nothing that was left out goes without the net.
+    let values = summary.values.iter().chain(&summary.folded);
+    let texts: Vec<&str> = std::iter::once(payload)
+        .chain(values.map(|value| value.text.as_str()))
+        .collect();
     // No message analyzer runs.
-    Ok(run(lists, scan, clock, limits, None, Some(qr)))
+    Ok(run(lists, &texts, scan, clock, limits, None, Some(qr)))
 }
 
-/// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
+/// The items of `scan` checked, then the report. `texts` are all the texts received, `msg` is the context of a message, for the message
 /// analyzers, and `qr` the content of a QR code.
 fn run(
     lists: &CheckLists,
+    texts: &[&str],
     scan: Scan,
     mut clock: Clock,
     limits: &CheckLimits,
@@ -328,8 +343,29 @@ fn run(
         }
     }
     is_late(&mut doubts);
-    let more = extracted.more;
-    assemble(items, &signals, more, qr, &scan.gate, doubts, lists.notes())
+    let net = Net::of(
+        texts,
+        qr.is_some(),
+        &|name| lists.is_danger_entry(name) && !is_said(name, &signals),
+        &mut clock,
+    );
+    if net.asked {
+        doubts.note_item(&danger_list_issues(lists));
+    }
+    let (more, read) = (extracted.more, (&scan.gate, &net));
+    assemble(items, &signals, more, qr, read, doubts, lists.notes())
+}
+
+/// One of `signals` says that `name`, or a subdomain of it, is dangerous.
+fn is_said(name: &str, signals: &[Signal]) -> bool {
+    signals
+        .iter()
+        .filter(|signal| signal.code.severity() == Severity::Danger)
+        .filter_map(|signal| parse_host(&signal.part).ok())
+        .any(|host| {
+            let before = host.ascii.strip_suffix(name);
+            before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+        })
 }
 
 /// The issues of the danger lists that are missing: a reading that is no card cannot say them.
@@ -443,14 +479,14 @@ fn is_list_match(code: SignalCode) -> bool {
     )
 }
 
-/// The report of these items, whose signals before any cut are `signals`. What `gate` did not find
-/// plain is one more doubt.
+/// The report of these items, whose signals before any cut are `signals`. What the gate and the
+/// net `read` in the texts may be one more doubt.
 fn assemble(
     items: Vec<ItemReport>,
     signals: &[Signal],
     more: usize,
     qr: Option<QrReport>,
-    gate: &Gate,
+    (gate, net): (&Gate, &Net),
     mut doubts: Doubts,
     notes: Vec<&'static str>,
 ) -> CheckReport {
@@ -459,7 +495,7 @@ fn assemble(
         all_signals.extend(qr.signals.iter().cloned());
     }
     let shown: Vec<IssueCode> = items.iter().flat_map(|i| i.issues.clone()).collect();
-    let complete = Complete::of(gate, &mut doubts);
+    let complete = Complete::of(gate, net, &mut doubts);
     let issues = doubts.issues(&shown);
     let all_issues = [issues.as_slice(), &shown].concat();
     CheckReport {

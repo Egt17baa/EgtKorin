@@ -38,6 +38,7 @@ use std::borrow::Cow;
 
 use super::clock::Clock;
 use super::doubts::Doubts;
+use super::net::Net;
 use super::signals::IssueCode;
 
 /// What may be written right before an address. Each sign is here only because the extractor starts
@@ -129,17 +130,27 @@ impl Gate {
     }
 }
 
-/// Whether a check is complete. Only the gate makes one, from what it said of the texts and from the
-/// doubts of the check.
+/// Whether a check is complete. It is made only here, from what the gate and the last net
+/// (`check::net`) said of the texts and from the doubts of the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Complete(bool);
 
 impl Complete {
-    /// Notes in `doubts` that a text was not plain, or not judged whole; the check is complete if
-    /// there is no doubt.
-    pub(crate) fn of(gate: &Gate, doubts: &mut Doubts) -> Complete {
-        if gate.late {
+    /// Notes in `doubts` that a text was not plain, or not judged whole, or that a listed name is in
+    /// view; the check is complete if there is no doubt.
+    pub(crate) fn of(gate: &Gate, net: &Net, doubts: &mut Doubts) -> Complete {
+        if gate.late || net.late {
             doubts.note(IssueCode::TimeLimit);
+        }
+        if net.unread {
+            doubts.note(IssueCode::TextTooLong);
+        }
+        if net.over {
+            doubts.note(IssueCode::TooManyItems);
+        }
+        // A name in a password is said already, and better.
+        if net.hit && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
+            doubts.note(IssueCode::Unparsable);
         }
         if !gate.odd.is_empty() {
             doubts.note_item(&[IssueCode::Unparsable]);
@@ -332,4 +343,4 @@ fn unescaped(text: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 #[path = "gate_tests.rs"]
-mod tests;
+pub(super) mod tests;

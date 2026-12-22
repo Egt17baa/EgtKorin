@@ -14,7 +14,7 @@ use crate::check::{
 };
 use crate::filter::{DomainSet, MatchKind};
 
-fn lists(listed: &[&str], kind: MatchKind) -> CheckLists {
+pub(in crate::check) fn lists(listed: &[&str], kind: MatchKind) -> CheckLists {
     let kfl = |names: &[&str]| {
         DomainSet::build_with_key([7; 16], names.iter().map(|n| (n.to_string(), kind)))
             .to_bytes()
@@ -38,15 +38,15 @@ fn lists(listed: &[&str], kind: MatchKind) -> CheckLists {
 
 const LINK_BYTES: usize = 4096;
 
-fn later() -> Instant {
+pub(in crate::check) fn later() -> Instant {
     Instant::now() + Duration::from_secs(3600)
 }
 
-fn pasted(lists: &CheckLists, text: &str) -> CheckReport {
+pub(in crate::check) fn pasted(lists: &CheckLists, text: &str) -> CheckReport {
     check_text(lists, text, later(), &CheckLimits::default())
 }
 
-fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
+pub(in crate::check) fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
     check_qr(lists, payload, later(), &CheckLimits::default()).expect("a short code")
 }
 
@@ -57,7 +57,7 @@ fn is_plain_text(text: &str) -> bool {
 }
 
 /// Runs `work` over `items`, shared by the processors.
-fn in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+pub(in crate::check) fn in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     std::thread::scope(|scope| {
@@ -342,7 +342,7 @@ fn glued(c: char) -> [String; 10] {
     ]
 }
 
-fn is_good(report: &CheckReport) -> bool {
+pub(in crate::check) fn is_good(report: &CheckReport) -> bool {
     report.complete() && report.level != Level::Danger
 }
 
@@ -722,5 +722,6 @@ fn a_name_across_a_break_or_in_a_path_is_looked_up() {
         assert_eq!(qr(&listed, text).level, Level::Danger, "{text:?}");
     }
     let r = pasted(&listed, "https://banco.test/_phish.test_");
-    assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
+    // With a scheme only the last net sees it.
+    assert_eq!((r.level, r.complete()), (Level::Unchecked, false), "{r:#?}");
 }

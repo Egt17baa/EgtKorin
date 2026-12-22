@@ -14,6 +14,7 @@
 //!   ([`fold_for_match`]).
 //! - `clock`: the deadline of one check, shared by everything that reads its text.
 //! - `gate`: the gate of plain writing, which every text of a complete check has passed.
+//! - `net`: the last net, which looks for the listed names in view that nothing else has named.
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`lists`]: the lists one check reads, with the DNS filter's own matching rules
 //!   ([`CheckLists`]).
@@ -44,6 +45,7 @@ mod gate;
 pub mod limits;
 pub mod lists;
 pub mod message;
+mod net;
 pub mod psl;
 pub mod qr;
 mod readings;

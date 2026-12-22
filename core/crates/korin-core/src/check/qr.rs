@@ -70,9 +70,9 @@ use super::extract::{
     Asked, QrRead, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
 };
 use super::limits::CheckLimits;
+use super::net::Net;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
-use super::url::parse_host;
 use std::borrow::Cow;
 
 /// Values of one repeated key ([`QrSummary::fields`]) at most: the phones, e-mails and URLs of a
@@ -606,15 +606,15 @@ fn holds_address(
     let mut clock = Clock::endless();
     let mut scan = extract_with_spans(text, psl, limits, &mut clock);
     scan.join_breaks(text, true, psl, limits, &mut clock);
-    scan.gate.ask(text);
+    let net = Net::of(&[text], true, is_listed, &mut clock);
     let found = scan.extracted;
     let is_name = |asked: &Asked| {
         psl.is_some_and(|psl| has_known_suffix(&asked.host, psl)) || is_listed(&asked.host)
     };
-    let is_odd_name = |name: &str| parse_host(name).is_ok_and(|host| is_listed(&host.ascii));
     if !found.items.is_empty()
         || scan.asked.iter().any(is_name)
-        || scan.gate.names().flatten().any(is_odd_name)
+        || net.hit
+        || net.over
         || (psl.is_some() && !scan.doubts.is_empty())
     {
         return true;

@@ -50,6 +50,11 @@ impl Doubts {
         self.note_item(&other.of_items);
     }
 
+    /// `issue` was noted about the whole check.
+    pub(crate) fn has(&self, issue: IssueCode) -> bool {
+        self.whole.contains(&issue)
+    }
+
     /// No doubt was noted.
     pub(crate) fn is_empty(&self) -> bool {
         self.whole.is_empty() && self.of_items.is_empty()
