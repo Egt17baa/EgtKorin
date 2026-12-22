@@ -2137,6 +2137,19 @@ fn read_fp_file<T>(
     parse(&text).map_err(|e| input(format!("{flag} {}: {e}", path.display())))
 }
 
+/// `--exact-user-content`: one host per line, every line valid, at least one.
+fn read_exact_user_content(text: &str) -> Result<HashSet<String>, String> {
+    let r = parse_list(text, ListFormat::Domains);
+    if r.skipped > 0 {
+        return Err(format!("{} invalid line(s)", r.skipped));
+    }
+    // An empty file would turn rule 2 off without a word (review FP-1, I-1).
+    if r.domains.is_empty() {
+        return Err("no host: refusing to build without rule 2".into());
+    }
+    Ok(r.domains.into_iter().map(|(d, _)| d).collect())
+}
+
 /// The `hosting` set of this build, as the control reads it: every source entry (all suffixes,
 /// `caution_entries`) not named in `--caution-exclude`, and the own suffix entries.
 fn hosting_set(
@@ -2318,17 +2331,7 @@ fn apply_fp(
             exact_user_content: read_fp_file(
                 "--exact-user-content",
                 &files.exact_user_content,
-                |t| {
-                    let r = parse_list(t, ListFormat::Domains);
-                    if r.skipped > 0 {
-                        return Err(format!("{} invalid line(s)", r.skipped));
-                    }
-                    // An empty file would turn rule 2 off without a word (review FP-1, I-1).
-                    if r.domains.is_empty() {
-                        return Err("no host: refusing to build without rule 2".into());
-                    }
-                    Ok(r.domains.into_iter().map(|(d, _)| d).collect())
-                },
+                read_exact_user_content,
             )?,
             restricted: read_fp_file("--restricted", &files.restricted, fp::read_restricted)?,
             false_positives: read_fp_file("--false-positives", &files.false_positives, |t| {
@@ -2673,6 +2676,101 @@ fn apply_never_block(
         .collect();
     let removed = total - kept.len();
     (kept, removed)
+}
+
+// ---------------------------------------------------------------------------
+// Check of the compiled danger lists
+// ---------------------------------------------------------------------------
+
+/// The names a danger source lists that are public suffixes by a rule of this build's list, taken
+/// before any rule of the control removes anything. A wildcard rule (`*.name`) has no finite list
+/// of names, and a compiled list holds only keyed hashes: these are the names to ask for under it.
+/// Empty without a usable public suffix list ([`apply_fp`] fails that build).
+fn suffixes_in_danger_sources(inputs: &HashMap<ListKind, KindInput>) -> HashSet<String> {
+    let Some(psl) = inputs
+        .get(&ListKind::Psl)
+        .and_then(|i| i.psl.as_deref())
+        .and_then(|b| korin_core::check::PublicSuffixes::from_kps1(b).ok())
+    else {
+        return HashSet::new();
+    };
+    inputs
+        .iter()
+        .filter(|(kind, _)| is_danger(**kind))
+        .flat_map(|(_, i)| &i.foreign)
+        .flat_map(|(_, entries)| entries)
+        .filter(|(name, _)| psl.is_known_suffix(name))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The names of a KPS1 file that are public suffixes themselves: every plain rule. An exception
+/// (`!name`) says that `name` is not one, and a wildcard (`*.name`) speaks of the names under
+/// `name`, not of `name`, except a top-level domain, which is always a public suffix.
+fn kps1_suffix_names(kps1: &str) -> impl Iterator<Item = &str> {
+    kps1.lines().skip(1).filter_map(|rule| {
+        if rule.starts_with('!') {
+            return None;
+        }
+        match rule.strip_prefix("*.") {
+            Some(base) => (!base.contains('.')).then_some(base),
+            None => Some(rule),
+        }
+    })
+}
+
+/// Asks each compiled danger list, read back from the bytes to be written, for every public suffix
+/// of the list built with it, for `suffixes_read` ([`suffixes_in_danger_sources`]) and for every
+/// name of `platforms`. A name that is itself an entry, exact or suffix, would reach the sites of
+/// everyone under it, so the build fails. It does not rely on the control or on the order of its
+/// rules. The error is a public log line: it has counts, never a name.
+fn check_danger_lists(
+    built: &[Built],
+    suffixes_read: &HashSet<String>,
+    platforms: &HashSet<String>,
+) -> Result<(), BuildError> {
+    let danger: Vec<&Built> = built.iter().filter(|b| is_danger(b.entry.kind)).collect();
+    if danger.is_empty() {
+        return Ok(());
+    }
+    let kps1 = built
+        .iter()
+        .find(|b| b.entry.kind == ListKind::Psl)
+        .and_then(|b| std::str::from_utf8(&b.bytes).ok())
+        .ok_or_else(|| {
+            BuildError::Safety(
+                "danger_list_shared_name: no public suffix list to check the danger lists with"
+                    .into(),
+            )
+        })?;
+    let names: HashSet<&str> = kps1_suffix_names(kps1)
+        .chain(suffixes_read.iter().map(String::as_str))
+        .chain(platforms.iter().map(String::as_str))
+        .collect();
+    let mut found = Vec::new();
+    for b in danger {
+        let kind = b.entry.kind;
+        let set = DomainSet::from_bytes(&b.bytes).map_err(|e| input_err(kind, &e.to_string()))?;
+        let hits = names
+            .iter()
+            .filter(|n| {
+                // The most specific match comes first: with all the labels, it is the name itself.
+                let labels = n.split('.').count();
+                set.matches_normalized(n).map(usize::from) == Some(labels)
+            })
+            .count();
+        if hits > 0 {
+            found.push(format!("{} {hits}", kind_name(kind)));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(BuildError::Safety(format!(
+        "danger_list_shared_name: public suffixes or shared platforms that are entries of a \
+         compiled danger list: {}; nothing is published",
+        found.join(", ")
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -3536,6 +3634,12 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
     for (id, reason) in growth {
         holds.entry(id).or_insert(reason);
     }
+    let suffixes_read = suffixes_in_danger_sources(&inputs);
+    // The names of the project's own `hosting` files, before anything is taken out of them.
+    let mut platforms: HashSet<String> = inputs
+        .get(&ListKind::Hosting)
+        .map(|i| i.own.iter().map(|(n, _)| n.clone()).collect())
+        .unwrap_or_default();
     let fp_run = apply_fp(
         &mut inputs,
         &a.fp_files,
@@ -3717,6 +3821,17 @@ pub fn run(args: &[String]) -> Result<BuildOutput, BuildError> {
             "no list has any input: refusing to publish an empty manifest".into(),
         ));
     }
+    // Before anything is written, `--dump-entries` included.
+    if built.iter().any(|b| is_danger(b.entry.kind)) {
+        let files = &a.fp_files;
+        platforms.extend(read_fp_file("--tenancy", &files.tenancy, fp::read_tenancy)?);
+        platforms.extend(read_fp_file(
+            "--exact-user-content",
+            &files.exact_user_content,
+            read_exact_user_content,
+        )?);
+    }
+    check_danger_lists(&built, &suffixes_read, &platforms)?;
     if let Some(prev) = &previous {
         check_previous(prev, &a.generated_at, &built, &withheld, a.min_ratio)?;
     }
@@ -3794,6 +3909,121 @@ mod tests {
             parse_previous_sources("source a entries=1 skipped=0\nsource a entries=2 skipped=0\n")
                 .is_err()
         );
+    }
+
+    fn compiled(kind: ListKind, entries: &[(&str, MatchKind)]) -> Built {
+        let input = KindInput {
+            domains: entries.iter().map(|(n, k)| ((*n).into(), *k)).collect(),
+            ..KindInput::default()
+        };
+        finish(
+            kind,
+            input,
+            &HashSet::new(),
+            &HashSet::new(),
+            None,
+            None,
+            false,
+        )
+        .unwrap()
+    }
+
+    fn compiled_psl() -> Built {
+        let dat = "// ===BEGIN ICANN DOMAINS===\ntest\n*.comodin\n!propio.comodin\n// ===END ICANN DOMAINS===\n\
+                   // ===BEGIN PRIVATE DOMAINS===\nsufijo.test\n*.zona.test\n!libre.zona.test\n\
+                   // ===END PRIVATE DOMAINS===\n";
+        let input = KindInput {
+            psl: Some(kps1_from_psl_dat(dat).unwrap()),
+            ..KindInput::default()
+        };
+        finish(
+            ListKind::Psl,
+            input,
+            &HashSet::new(),
+            &HashSet::new(),
+            None,
+            None,
+            false,
+        )
+        .unwrap()
+    }
+
+    /// The compiled lists are asked directly: no rule of the control runs here.
+    #[test]
+    fn compiled_danger_list_with_a_shared_name_fails_with_counts_only() {
+        let names = |n: &[&str]| -> HashSet<String> { n.iter().map(|s| (*s).to_owned()).collect() };
+        let read = names(&["cliente.zona.test", "otro.comodin"]);
+        let platforms = names(&["plataforma.test"]);
+        for danger in [ListKind::Phishing, ListKind::Malware] {
+            for shared in [
+                "test",
+                "sufijo.test",
+                "comodin",
+                "otro.comodin",
+                "cliente.zona.test",
+                "plataforma.test",
+            ] {
+                for how in [MatchKind::Exact, MatchKind::Suffix] {
+                    let built = [
+                        compiled(danger, &[("malo.test", MatchKind::Suffix), (shared, how)]),
+                        compiled_psl(),
+                    ];
+                    let e = check_danger_lists(&built, &read, &platforms).unwrap_err();
+                    assert_eq!(e.exit_code(), 2);
+                    let want = format!("danger list: {} 1; nothing", kind_name(danger));
+                    assert!(e.message().contains(&want), "{shared}: {}", e.message());
+                    assert!(!e.message().contains(shared), "{}", e.message());
+                }
+            }
+        }
+        // Names under a suffix, an exception, and other kinds of list are no fault.
+        let clean = [
+            ("malo.test", MatchKind::Suffix),
+            ("malo.sufijo.test", MatchKind::Exact),
+            ("malo.plataforma.test", MatchKind::Suffix),
+            ("propio.comodin", MatchKind::Exact),
+            ("libre.zona.test", MatchKind::Suffix),
+        ];
+        let built = [
+            compiled(ListKind::Phishing, &clean),
+            compiled(ListKind::Hosting, &[("plataforma.test", MatchKind::Suffix)]),
+            compiled_psl(),
+        ];
+        assert!(check_danger_lists(&built, &read, &platforms).is_ok());
+        // No public suffix list to ask with: closed.
+        let alone = [compiled(ListKind::Malware, &clean)];
+        assert!(check_danger_lists(&alone, &read, &platforms).is_err());
+    }
+
+    #[test]
+    fn suffixes_of_a_wildcard_are_taken_from_the_danger_sources() {
+        let entry = |n: &str| (n.to_owned(), MatchKind::Exact);
+        let source = |names: &[&str]| KindInput {
+            foreign: vec![("f".into(), names.iter().map(|n| entry(n)).collect())],
+            ..KindInput::default()
+        };
+        let psl = KindInput {
+            psl: Some(compiled_psl().bytes),
+            ..KindInput::default()
+        };
+        let inputs = HashMap::from([
+            (ListKind::Psl, psl),
+            (
+                ListKind::Malware,
+                source(&[
+                    "cliente.zona.test",
+                    "libre.zona.test",
+                    "propio.comodin",
+                    "a.b.comodin",
+                ]),
+            ),
+            (ListKind::Phishing, source(&["otro.comodin", "malo.test"])),
+            (ListKind::Ads, source(&["tercero.comodin"])),
+        ]);
+        let want: HashSet<String> = ["cliente.zona.test", "otro.comodin"]
+            .map(str::to_owned)
+            .into();
+        assert_eq!(suffixes_in_danger_sources(&inputs), want);
     }
 
     /// Plan 5c Task 12: the new formats are read and fit only their kinds; a source in

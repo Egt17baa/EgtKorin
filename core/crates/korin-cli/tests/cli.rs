@@ -6199,6 +6199,35 @@ fn dump_entries_writes_final_lists_outside_out() {
     assert!(stderr_of(&res).contains("--dump-entries"), "{res:?}");
 }
 
+/// The compiled danger lists are asked for the shared names of every file of the build. Here the
+/// control lets one through (its host is in the own `hosting` file and not in the control's), so
+/// only the check of the result can stop it: exit 2, a count, no name and nothing written.
+#[test]
+fn compiled_danger_list_with_a_platform_publishes_nothing() {
+    let mut f = BuildFixture::new("shared-name");
+    f.source(
+        "m",
+        "malware",
+        "domains",
+        "malo.test\nanfitrion.ejemplo.test\n",
+    );
+    let exact = f.file("anfitriones.txt", "anfitrion.ejemplo.test\n");
+    let exact = format!("hosting={exact}");
+    let dumps = f.dir.join("fp-dump");
+    let dump = ["--dump-entries", dumps.to_str().unwrap()];
+    let res = f.run(&["--own-exact", &exact, dump[0], dump[1]]);
+    assert_eq!(res.status.code(), Some(2), "{res:?}");
+    let err = stderr_of(&res);
+    assert!(err.contains("danger_list_shared_name:"), "{err}");
+    assert!(err.contains("malware 1;"), "{err}");
+    let out = String::from_utf8_lossy(&res.stdout);
+    assert!(!err.contains("anfitrion.") && !out.contains("anfitrion."));
+    assert!(out_is_empty(&f), "a failed build writes nothing");
+    assert!(!dumps.exists(), "nor the dump of its entries");
+    // Without that own file the same source builds.
+    assert_ok(&f.run(&dump));
+}
+
 /// Plan 5c Task 12: the new source formats reach the build through the one choice by `format`;
 /// `suricata-et` judges a rule's age against `--generated-at` (2026-12-04 here), not the clock.
 #[test]

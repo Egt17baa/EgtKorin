@@ -1350,6 +1350,20 @@ mod tests {
         assert_eq!(group_c_rule(&ctx(|_| {}), &exact("pages.dev")), None);
     }
 
+    /// An exact entry on a shared name goes as a suffix entry does, whatever the kind of the entry.
+    #[test]
+    fn group_c_drops_exact_entries_on_a_public_suffix_or_platform() {
+        let c = ctx(|d| d.hosting = set(&["plataforma.test"]));
+        for name in ["test", "com.es", "github.io", "plataforma.test"] {
+            assert_eq!(
+                group_c_rule(&c, &exact(name)),
+                Some(GroupCRule::SuffixOrPlatform),
+                "{name}"
+            );
+        }
+        assert_eq!(group_c_rule(&c, &exact("a.plataforma.test")), None);
+    }
+
     #[test]
     fn brand_official_removes_exact_and_parent_not_subdomain_in_ads() {
         let c = ctx(|d| d.brand_official = set(&["www.marca.test"]));
