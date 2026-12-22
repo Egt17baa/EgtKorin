@@ -101,7 +101,7 @@ fn sweep(units: &[String], frames: usize) -> Counts {
                     let kind = [MatchKind::Exact, MatchKind::Suffix][(pick / 3) % 2];
                     let frame = Frame::nth(pick);
                     // Only a link needs no suffix of the list.
-                    let other = frame.needs_no_suffix() && (pick / 6).is_multiple_of(4);
+                    let other = frame.is_link() && (pick / 6).is_multiple_of(4);
                     let name = written(unit, position, kind, other);
                     let host = host_of(&name, frame, psl);
                     cases.push((unit, position, kind, frame, name, host));

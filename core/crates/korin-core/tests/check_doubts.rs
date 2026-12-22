@@ -312,6 +312,19 @@ fn a_name_needs_no_known_suffix() {
         ),
         ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
         ("phish.invalid", "phi\nsh.invalid", Danger, true),
+        // `www.` starts a link after a sign too, also one that UTS-46 maps to letters.
+        (
+            "phish.invalid",
+            "Banco\u{2122}www.ana:x@phish.invalid看",
+            Danger,
+            true,
+        ),
+        (
+            "",
+            "\u{2033}www.ana:x@phi\u{304}sh.invalid*",
+            Caution,
+            false,
+        ),
         (
             "phish.invalid",
             "Entra en phi\nsh.invalid hoy",

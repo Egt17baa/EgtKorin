@@ -179,17 +179,11 @@ impl Frame {
         }
     }
 
-    /// A link starts right before the name or its user: `www.` right after a letter starts none.
+    /// A link starts right before the name or its user: `www.` right after a letter starts none. Its
+    /// name needs no known suffix.
     pub fn is_link(self) -> bool {
         self.scheme == "https://"
             || self.scheme == "www." && !self.before.ends_with(char::is_lowercase)
-    }
-
-    /// The check reads a link there, so its name needs no known suffix: after a sign that UTS-46 maps
-    /// (`\u{2122}www.`) people see one, and the name goes on.
-    pub fn needs_no_suffix(self) -> bool {
-        let mapped = self.before.chars().next_back().is_some_and(is_remapped);
-        self.is_link() && !(self.scheme == "www." && mapped)
     }
 
     /// The classes of the frame, for the counts.
@@ -262,7 +256,7 @@ pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String>
     let known = |ascii: &str| {
         ascii
             .match_indices('.')
-            .any(|(dot, _)| frame.needs_no_suffix() || psl.is_known_suffix(&ascii[dot + 1..]))
+            .any(|(dot, _)| frame.is_link() || psl.is_known_suffix(&ascii[dot + 1..]))
     };
     (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
@@ -424,7 +418,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         }
     }
     let host = host_of(name, frame, psl);
-    if frame.needs_no_suffix() && frame.after == "/acceso" && name.is_ascii() {
+    if frame.is_link() && frame.after == "/acceso" && name.is_ascii() {
         let limits = CheckLimits {
             link_bytes: 300,
             ..CheckLimits::default()
@@ -479,7 +473,7 @@ fn contact_with(url: &str) -> String {
 /// escape, or whose escapes are no text. A space, a `/` or another such sign written as an escape
 /// starts another word.
 fn has_broken_percent(name: &str, frame: Frame) -> bool {
-    let suffix = name.ends_with(".test") || (frame.needs_no_suffix() && name.ends_with(".invalid"));
+    let suffix = name.ends_with(".test") || (frame.is_link() && name.ends_with(".invalid"));
     if !name.is_ascii() || !suffix {
         return false;
     }

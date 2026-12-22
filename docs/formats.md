@@ -1202,7 +1202,7 @@ Siempre estas claves, en este orden, y ninguna más:
     `off.test`, e `IVA21%tienda.test`, `tienda.test`. La cifra de un escape (`%B8%80x.test`) no cuenta. Sin
     PSL no se buscan nombres sueltos.
   - **El sufijo.** Un nombre suelto necesita un sufijo de la PSL para ser un elemento. Tras un esquema o
-    `www.` no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y un nombre suelto
+    `www.` (también justo tras un signo, `Banco™www.`) no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y un nombre suelto
     sin sufijo conocido (`Hola.Gracias`, `phish.invalid`), también disfrazado o cortado por un salto de
     línea, se busca en las listas de peligro entero, sin los signos de alrededor y por los trozos entre dos
     signos: sin coincidencia no dice nada.

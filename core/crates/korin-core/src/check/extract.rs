@@ -777,6 +777,9 @@ fn scan(
             // In a path the end of the long run is found once, however many names are cut inside.
             let known = cut == Cut::Anywhere && i < plain_until;
             let long = if known { cut } else { Cut::Marks };
+            // A link inside the run starts after a sign: `\u{2122}www.`.
+            let run = rest.get(..run_len(rest, false, long)).unwrap_or(rest);
+            let rest = rest.get(..link_in(run)).unwrap_or(rest);
             let mut end = i + run_len(rest, false, long);
             let run = text.get(i..end).unwrap_or_default();
             if !known && !run.contains('%') {
@@ -1850,6 +1853,18 @@ fn link_prefix(rest: &str, prev: Option<char>) -> Option<Prefix> {
             len: p.len(),
             kind: PrefixKind::Word,
         })
+}
+
+/// Where a link starts inside `run`, after a sign, or `usize::MAX`.
+fn link_in(run: &str) -> usize {
+    run.match_indices(['w', 'W'])
+        .map(|(at, _)| at)
+        .find(|&at| {
+            let prev = run.get(..at).and_then(|before| before.chars().next_back());
+            prev.is_some_and(|p| !is_dot(p))
+                && link_prefix(run.get(at..).unwrap_or_default(), prev).is_some()
+        })
+        .unwrap_or(usize::MAX)
 }
 
 /// Bytes of the `http:` or `https:` (any letter case) and the `/` or `\` after it that start
