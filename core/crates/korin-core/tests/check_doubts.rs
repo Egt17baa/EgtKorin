@@ -312,6 +312,13 @@ fn a_name_needs_no_known_suffix() {
         ),
         ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
         ("phish.invalid", "phi\nsh.invalid", Danger, true),
+        ("phiwww.sh.invalid", "phi\nwww.sh.invalid", Danger, false),
+        (
+            "tmwww.phish.invalid",
+            "\u{2122}www.phi\nsh.invalid",
+            Danger,
+            false,
+        ),
         (
             "phish.invalid",
             "Oferta\u{2122}phish.invalid\u{2122}Gracias hoy",
@@ -685,5 +692,31 @@ fn every_value_of_a_qr_code_is_read() {
     ] {
         let r = qr(&listed, &vcard(picture));
         assert_eq!((r.level, r.complete), (Empty, true), "{picture}: {r:#?}");
+    }
+}
+
+/// Whatever starts on each side of a line break, the name that a browser reads across it is asked.
+#[test]
+fn a_name_across_a_break_is_asked_whatever_starts_on_each_side() {
+    let before = [
+        "phi",
+        "https://phi",
+        "www.phi",
+        "\u{2122}www.phi",
+        "ana@phi",
+    ];
+    let after = ["sh.test", "www.sh.test", "%73h.test", "\u{2122}sh.test"];
+    for (start, end) in before
+        .iter()
+        .flat_map(|b| after.iter().map(move |a| (b, a)))
+    {
+        let host = start.rsplit(['/', '@']).next().unwrap_or_default();
+        let name = format!("{host}{end}").replace("%73", "s");
+        let listed = name.replace('\u{2122}', "tm");
+        for around in ["", " hoy", "/x", "\nGracias"] {
+            let written = format!("{start}\n{end}{around}");
+            let r = text(&lists(&[&listed]), &written);
+            assert_eq!(r.level, Danger, "{written:?} [{listed}]: {:#?}", r.items);
+        }
     }
 }

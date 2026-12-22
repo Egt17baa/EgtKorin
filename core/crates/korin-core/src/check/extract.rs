@@ -492,7 +492,8 @@ impl Joined {
                 }
                 if from < last.range.end {
                     let word = self.text.get(last.range.start..at).unwrap_or_default();
-                    if last.scheme || word.ends_with('@') {
+                    // After a break the name before may go on: `phi⏎www.sh.example`.
+                    if last.scheme || word.ends_with('@') || before.is_none() {
                         last.scheme = true;
                         continue;
                     }
@@ -595,7 +596,14 @@ impl Scan {
                 let mut from = 0usize;
                 for mut host in joined.host_parts(one, address) {
                     host.scheme |= address;
-                    let before = from..host.range.start;
+                    // The name may start before the link: `\u{2122}www.phi⏎sh.example`.
+                    let head = joined.text.get(..host.range.start).unwrap_or_default();
+                    let word = head.rfind(is_separator).map_or(0, |at| at + 1);
+                    let before = if word == head.len() {
+                        from..word
+                    } else {
+                        from.min(word)..host.range.end
+                    };
                     from = host.range.end;
                     joined.cut_names(before, None, false, psl, &mut out);
                     let range = host.range.clone();

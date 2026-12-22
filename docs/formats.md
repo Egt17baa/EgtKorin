@@ -1223,7 +1223,7 @@ Siempre estas claves, en este orden, y ninguna más:
     nombre entero con sufijo conocido (`https://tienda.test⏎otra.test`), o (ii) la de antes lo es y las dos
     juntas no son un nombre (`https://tienda.test⏎Gracias`). Si no, el nombre está cortado: es un elemento
     con `unparsable` y sus trozos no salen con `nomatch`, aunque lo unido no se pueda leer. También
-    `Hola⏎tienda.test`, que no se distingue de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
+    `Hola⏎tienda.test` y `Hola⏎www.tienda.test`, que no se distinguen de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
     que no es un nombre con sufijo conocido. En **una dirección de un QR** (§ Contenido de un QR) no hay
     excepciones: su host con un salto dentro nunca es limpio.
     Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
