@@ -584,6 +584,33 @@ fn a_percentage_is_a_percent_sign_after_a_digit() {
     assert_rows(&rows, qr);
 }
 
+/// A sign inside the name of a link makes it another name, and its pieces are no name of the text.
+/// What follows the `%` of an escape is read as written too, and the name whole is another one.
+#[test]
+fn a_sign_or_an_escape_inside_a_name_never_gives_a_clean_check() {
+    let rows = [
+        ("", "https://i\u{2764}mal.test", Unchecked, false),
+        ("mal.test", "https://i\u{2764}mal.test", Danger, false),
+        (
+            "xn--imal-lw4b.test",
+            "https://i\u{2764}mal.test",
+            Danger,
+            false,
+        ),
+        ("", "https://i\u{AB}mal.test", Unchecked, false),
+        ("mal.test", "https://i\u{201C}mal.test", Danger, false),
+        ("", "https://i\u{300C}mal.test", Unchecked, false),
+        ("", "x5%73h.test", Unchecked, false),
+        ("x5sh.test", "x5%73h.test", Danger, false),
+        ("73h.test", "x5%73h.test", Danger, false),
+    ];
+    assert_rows(&rows, text);
+    assert_rows(&rows, qr);
+    assert_rows(&rows, |lists, t| {
+        qr(lists, &format!("MECARD:N:Ana;URL:{};;", mecard_escaped(t)))
+    });
+}
+
 /// Two listed names in one text are two cards, and a hosting site does not hide a listed piece of
 /// the same stretch.
 #[test]
