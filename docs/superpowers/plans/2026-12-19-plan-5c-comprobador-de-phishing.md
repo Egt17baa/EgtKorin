@@ -1223,9 +1223,10 @@ modificación, regla de retirada, `attribution_url` cuando el host no es GitHub,
   >    `https://github.com/Egt17baa/EgtKorin/issues` con la plantilla «Falso positivo»
   >    (`.github/ISSUE_TEMPLATE/falso-positivo.yml`). Titular del proyecto: **Egt17baa**; no se publica nombre real
   >    ni dirección. El aviso lo atiende un proceso automático, sin intervención humana y sin IA, con textos fijos
-  >    (dictamen de la tercera ronda de C0.2): dice si el dominio figura en las listas, en cuál y de qué fuente, y
-  >    dónde pedir la corrección a la fuente; vuelve a comprobarlo en cada publicación durante un máximo de 14 días y
-  >    cierra el aviso. **Ningún aviso retira por sí solo un dominio.** Un dominio sale de las listas de peligro por
+  >    (dictamen de la tercera ronda de C0.2): dice si el dominio figura en las listas, en cuál y, cuando sea posible,
+  >    de qué fuentes, y dónde pedirles la corrección; vuelve a comprobarlo en cada publicación durante un máximo de 14
+  >    días y cierra el aviso. **Ningún aviso retira por sí solo un dominio.** Un dominio sale de las listas de peligro
+  >    por
   >    las reglas fijas del control de falsos positivos o porque su fuente lo retira. Los dominios avisados que siguen
   >    listados al cierre se revisan en la revisión semestral (§4.3); en ella, o ante una reclamación formal, el
   >    proyecto puede añadir el dominio a `data/falsos-positivos.txt`, con dictamen previo. `data/never-block.txt`
@@ -2887,11 +2888,13 @@ Skills: `desarrollo-movil-senior`. **Ya no espera** (enmienda 66: textos de la r
   `FORMAL_ROUTE`) y **cuatro campos, ninguno de texto libre salvo el dominio** (dominio, `input`; «¿Dónde lo ves?»,
   `dropdown`; «¿Qué pides?», `dropdown`; la casilla de «Entiendo que…»). Se suprimen los campos de la ronda 2
   (categoría, «por qué», relación).
-- `fp_report_where` = la frase del §5.1 de la ronda 3, **literal** (sustituye a la de la ronda 2): ES «¿Crees que es un
-  error? Puedes permitir este dominio. Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta
-  automática te dirá de qué fuente viene y dónde pedir la corrección.»; EN «Think this is a mistake? You can allow
-  this domain. If you open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell you which
-  source it comes from and where to ask for a correction.». Solo texto (la app no envía nada); va en el aviso de
+- `fp_report_where` = el texto del abogado del 2026-12-20
+  (`docs/legal/dictamenes/2026-12-20-fp-report-where-no-permitibles.md`), **literal** (sustituye al de la ronda 3): ES
+  «¿Crees que es un error? Si abres un aviso en github.com/Egt17baa/EgtKorin/issues, una respuesta automática te dirá lo
+  que consta en las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección.»; EN
+  «Think this is a mistake? If you open a report at github.com/Egt17baa/EgtKorin/issues, an automatic reply will tell
+  you what the published lists show and, when possible, which sources it comes from and where to ask for a correction.».
+  Solo texto (la app no envía nada); va en el aviso de
   bloqueo y en el comprobador después de «figura en la lista X (fuente, fecha)»; la Tarea 22 la muestra en «Peligro»
   junto a `check_rectify`.
 

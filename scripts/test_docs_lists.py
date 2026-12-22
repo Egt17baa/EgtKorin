@@ -595,7 +595,8 @@ class ReleaseGateV1(unittest.TestCase):
         self.item("FP6-FIRST-REPORT", "aviso de prueba", "lo contesta y lo cierra solo", "T7", "cerrado y bloqueado")
 
     def test_release_gate_has_formal_route_test_message_item(self):
-        self.item("FP6-FORMAL-ROUTE", "mensaje de prueba a FORMAL_ROUTE", "el titular dice que lo vio")
+        self.item("FP6-FORMAL-ROUTE", "mensaje de prueba a FORMAL_ROUTE", "el titular dice que lo vio",
+                  "la respuesta automática recibida es igual, letra por letra, al texto 2.A")
 
     def test_release_gate_has_monthly_review_start_item(self):
         self.item("FP6-MONTHLY-REVIEW", "revisión mensual sin el titular", "sesión del proyecto programada",

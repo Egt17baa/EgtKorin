@@ -523,8 +523,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    `https://github.com/Egt17baa/EgtKorin/issues` con la plantilla «Falso positivo»
    (`.github/ISSUE_TEMPLATE/falso-positivo.yml`). Titular del proyecto: **Egt17baa**; no se publica nombre real
    ni dirección. El aviso lo atiende un proceso automático, sin intervención humana y sin IA, con textos fijos
-   (dictamen de la tercera ronda de C0.2): dice si el dominio figura en las listas, en cuál y de qué fuente, y
-   dónde pedir la corrección a la fuente; vuelve a comprobarlo en cada publicación durante un máximo de 14 días y
+   (dictamen de la tercera ronda de C0.2): dice si el dominio figura en las listas, en cuál y, cuando sea posible, de
+   qué fuentes, y dónde pedirles la corrección; vuelve a comprobarlo en cada publicación durante un máximo de 14 días y
    cierra el aviso. **Ningún aviso retira por sí solo un dominio.** Un dominio sale de las listas de peligro por
    las reglas fijas del control de falsos positivos o porque su fuente lo retira. Los dominios avisados que siguen
    listados al cierre se revisan en la revisión mensual. Ante una reclamación formal del titular del dominio por la

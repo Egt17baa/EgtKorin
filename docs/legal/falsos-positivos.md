@@ -28,9 +28,9 @@ nadie a quien presionar. El titular no responde avisos ni decide sobre ellos.
 El proceso es `.github/workflows/fp-triage.yml`, que ejecuta `scripts/fp_triage.py`. **Hace:**
 
 - responde a cada aviso abierto con el formulario «Falso positivo», con los textos fijos de
-  `docs/legal/textos-avisos.md`: si el dominio figura en la publicación vigente de las listas, en cuál y de qué
-  fuente, y dónde pedir la corrección a esa fuente; si no puede leer la publicación, no dice ni que figura ni que no
-  figura;
+  `docs/legal/textos-avisos.md`: si el dominio figura en la publicación vigente de las listas, en cuál y, cuando sea
+  posible, de qué fuentes, y dónde pedirles la corrección; si no puede leer la publicación, no dice ni que figura ni que
+  no figura;
 - vuelve a mirar cada aviso abierto una vez al día y lo cierra cuando el dominio sale de las listas o a los 14
   días; al cerrarlo bloquea la conversación y, si el dominio sigue listado, le pone la etiqueta `sigue-listado`;
 - cierra con un texto fijo el aviso que pasa de 3 de una misma cuenta en 24 horas o de 20 abiertos a la vez;
@@ -98,8 +98,9 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > que figura en las listas que publica EgtKorin y las solicitudes de protección de datos personales.
 >
 > **Si crees que una web figura por error en las listas**, usa el formulario «Falso positivo» en
-> github.com/Egt17baa/EgtKorin/issues: una respuesta automática te dirá de qué fuente viene y dónde pedir la
-> corrección. Quien use EgtKorin puede pulsar «Permitir este dominio».
+> github.com/Egt17baa/EgtKorin/issues: una respuesta automática te dirá lo que consta en las listas publicadas y, cuando
+> sea posible, de qué fuentes viene y dónde pedir la corrección. Quien use EgtKorin puede pulsar «Permitir este
+> dominio».
 >
 > **Para que un mensaje cuente como reclamación formal** tiene que:
 > 1. venir del titular del dominio, de quien actúe en su nombre o de una autoridad;
@@ -128,8 +129,9 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > lists EgtKorin publishes, and personal data protection requests.
 >
 > **If you think a website is in the lists by mistake**, use the "False positive" form at
-> github.com/Egt17baa/EgtKorin/issues: an automatic reply will tell you which source it comes from and where to ask
-> for a correction. Anyone using EgtKorin can tap «Allow this domain».
+> github.com/Egt17baa/EgtKorin/issues: an automatic reply will tell you what the published lists show and, when
+> possible, which sources it comes from and where to ask for a correction. Anyone using EgtKorin can tap «Allow this
+> domain».
 >
 > **For a message to count as a formal complaint** it must:
 > 1. come from the holder of the domain, from someone acting on their behalf, or from an authority;
@@ -233,12 +235,14 @@ dinámico». Cada texto se cierra con «Respuesta de EgtKorin.» / «Reply from 
 > Hemos leído tu mensaje. No cumple los requisitos de una reclamación formal (falta: `<requisitos>`, según la
 > respuesta automática que recibiste), así que no se ha tramitado como tal y no se ha retirado ningún dominio. Puedes
 > enviarla de nuevo completa. Si crees que una web figura por error, el formulario «Falso positivo» de
-> github.com/Egt17baa/EgtKorin/issues te dirá de qué fuente viene y dónde pedir la corrección.
+> github.com/Egt17baa/EgtKorin/issues te dirá lo que consta en las listas publicadas y, cuando sea posible, de qué
+> fuentes viene y dónde pedir la corrección.
 >
 > We have read your message. It does not meet the requirements of a formal complaint (missing: `<requisitos>`, as
 > listed in the automatic reply you received), so it has not been handled as one and no domain has been removed. You
 > can send it again in full. If you think a website is listed by mistake, the "False positive" form at
-> github.com/Egt17baa/EgtKorin/issues will tell you which source it comes from and where to ask for a correction.
+> github.com/Egt17baa/EgtKorin/issues will tell you what the published lists show and, when possible, which sources it
+> comes from and where to ask for a correction.
 
 **B2. Acuse de una reclamación formal con retirada.**
 
@@ -393,7 +397,8 @@ sirve para que ningún lector ni ningún buscador encuentre un nombre en la sali
 
 La plantilla P6-02 («Dominio bloqueado por error») es el formulario `.github/ISSUE_TEMPLATE/falso-positivo.yml`, con los
 textos del §4.2 del dictamen de la tercera ronda de C0.2 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7) copiados
-letra a letra y la vía formal puesta. Título: «Falso
+letra a letra y la vía formal puesta, salvo la frase que dice en qué lista y de qué fuentes figura el dominio, que es la
+que fijó el abogado el 2026-12-22. Título: «Falso
 positivo: web bloqueada o marcada por error» / «False positive: website blocked or flagged by mistake». No hay
 avisos en blanco (`.github/ISSUE_TEMPLATE/config.yml`) y el formulario no tiene ningún campo de texto libre salvo el
 dominio: «Dominio» / «Domain»; «¿Dónde lo ves?» / «Where do you see it?»; «¿Qué pides?» / «What are you asking

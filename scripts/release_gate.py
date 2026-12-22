@@ -70,6 +70,7 @@ REQUIRED_IDS = (
     "FP6-CI-OUTPUT-TESTS",  # R-143's two tests green at the V1 head
     "FP6-WITHDRAWAL-NOTE",  # rule m2: no withdrawal note from a head without FP-7 green
     "FP6-SHRINK-FLOOR",     # open question: shrink and floor checks first run on the first real publication
+    "P6-PRIVACY-CHECKER",   # the privacy policy carries the camera row and the link checker's paragraph
 )
 
 

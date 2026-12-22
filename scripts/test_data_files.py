@@ -2226,8 +2226,9 @@ indica en qué lista figura.
 **Este aviso es público.** No escribas datos personales.
 
 **Cómo funciona.** Un proceso automático, sin intervención humana, responde a cada aviso: te dice si el dominio
-figura en las listas que publica EgtKorin, en cuál y de qué fuente, y dónde pedir la corrección a esa fuente.
-Después vuelve a comprobarlo cada vez que se publican las listas, durante un máximo de 14 días, y cierra el aviso.
+figura en las listas que publica EgtKorin, en cuál y, cuando sea posible, de qué fuentes, y dónde pedirles la
+corrección. Después vuelve a comprobarlo cada vez que se publican las listas, durante un máximo de 14 días, y
+cierra el aviso.
 **Un aviso, por sí solo, no retira ningún dominio**, porque cualquiera podría pedirlo. Un dominio sale de las
 listas por reglas fijas que se aplican solas (por ejemplo, si es una web conocida y muy visitada) o cuando su
 fuente lo retira. Los dominios avisados se tienen en cuenta en la revisión periódica de las listas.
@@ -2245,9 +2246,10 @@ dangerous: it shows which list includes it.
 
 **This report is public.** Do not include personal data.
 
-**How it works.** An automatic process, with no human involvement, answers every report: it tells you whether the
-domain is in the lists EgtKorin publishes, in which one and from which source, and where to ask that source for a
-correction. It then checks again each time the lists are published, for at most 14 days, and closes the report.
+**How it works.** An automatic process, with no human involvement, answers every report: it tells you whether
+the domain is in the lists EgtKorin publishes, in which one and, when possible, from which sources, and where to
+ask them for a correction. It then checks again each time the lists are published, for at most 14 days, and
+closes the report.
 **A report alone never removes a domain**, because anyone could ask for that. A domain leaves the lists through
 fixed rules that apply by themselves (for example, if it is a well-known, much-visited website) or when its
 source removes it. Reported domains are taken into account in the periodic review of the lists.

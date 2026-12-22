@@ -3,8 +3,8 @@
 # Textos fijos del canal de avisos de falsos positivos
 
 Textos literales que publica `scripts/fp_triage.py` (`.github/workflows/fp-triage.yml`). T1 a T9: dictamen de la tercera
-ronda de C0.2, §4.3 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7), con la vía formal puesta. T6m y T8m: texto
-del
+ronda de C0.2, §4.3 (no publicado, `docs/legal/fuentes-de-datos.md` §10.7), con la vía formal puesta; T5, con la frase
+que fijó el abogado el 2026-12-22. T6m y T8m: texto del
 abogado para una lista formada con varias fuentes (`docs/legal/dictamenes/2026-12-20-textos-t6m-t8m.md`, director
 §114.1). T9b, su cierre y T5p: texto del abogado para una publicación que se lee pero no permite contestar y para un
 nombre que solo figura en una lista de «Precaución» (`docs/legal/dictamenes/2026-12-20-textos-t9b-t5p.md`, con sus
@@ -75,16 +75,16 @@ frase de su segunda viñeta, enmienda 73; su línea «sin comprobar»:
 **Español:**
 
 > `<dominio>` no figura en las listas publicadas por EgtKorin el `<fecha>`, ni tampoco sus dominios superiores. Esto
-> **no es una valoración de la web**: solo significa que ninguna de las fuentes que usa EgtKorin lo incluía en esa
-> publicación. Si ves un bloqueo o un aviso sobre este dominio, puede deberse a una versión anterior de las listas
-> en tu dispositivo, que se corrige al actualizarlas.
+> **no es una valoración de la web**: solo significa que las listas de esa publicación no lo incluyen. Si ves un bloqueo
+> o un aviso sobre este dominio, puede deberse a una versión anterior de las listas en tu dispositivo, que se corrige al
+> actualizarlas.
 
 **English:**
 
 > `<dominio>` is not in the lists published by EgtKorin on `<fecha>`, nor are its parent domains. This **is not an
-> assessment of the website**: it only means that none of the sources EgtKorin uses included it in that
-> publication. If you see a block or a warning about this domain, it may come from an older version of the lists
-> on your device, which is corrected when the lists are updated.
+> assessment of the website**: it only means that the lists in that publication do not include it. If you see a block or
+> a warning about this domain, it may come from an older version of the lists on your device, which is corrected when
+> the lists are updated.
 
 ## T6 · `listed_facts`
 

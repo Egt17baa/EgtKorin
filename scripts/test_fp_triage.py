@@ -31,7 +31,7 @@ ROUND3_TEXTS_SHA256 = {
     "duplicate": "6578aa3825f0e7faa8a5a91042c9b320c8f65f440860e3282067405080f891c5",
     "over_limit": "9d3c60398419b39f31dbbc1d792fd55aa7a2fcc0ddb88454e4578aaa7e6938e1",
     "add_request": "105d48119bf07a4a382fd2db74e0d29a7e77922c44f6b38fd2c408477702cddb",
-    "not_listed": "3ccba2b96983ed217f16b4ebf5e4ddd7cb6f6ba1338594f7471458c45866c632",
+    "not_listed": "b85cf2f73b947411f719c98830063f72d2fdd11495bd62219a4ea09791fde1d9",
     "listed_facts": "f5768fbbd75d80041615ba9336ac4421aaef6d0038f7d02482fe84ec60dea830",
     "left_lists": "7206a61b724d479047513b6cad68f2e0d595d62ae46abd650a3513072381eae8",
     "still_listed_closed": "0b434caba9f7e0c1d61be3d4e2fd676ca024c4acdf099d10a27279b1bf1f5a7a",

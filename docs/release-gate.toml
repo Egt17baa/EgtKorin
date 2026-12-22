@@ -148,7 +148,7 @@ evidence = ""
 
 [[item]]
 id = "FP6-FORMAL-ROUTE"
-what = "Vía formal, en el mismo primer ejercicio: el proyecto manda un mensaje de prueba a FORMAL_ROUTE y el titular dice que lo vio (defecto: no llegó al buzón que lee)"
+what = "Vía formal, en el mismo primer ejercicio: el proyecto manda un mensaje de prueba a FORMAL_ROUTE y el titular dice que lo vio (defecto: no llegó al buzón que lee), y la respuesta automática recibida es igual, letra por letra, al texto 2.A de docs/legal/falsos-positivos.md"
 source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (4)); decisiones 7 §70.4"
 closed = false
 evidence = ""
@@ -157,6 +157,13 @@ evidence = ""
 id = "FP6-MONTHLY-REVIEW"
 what = "Arranque de la revisión mensual sin el titular: una sesión del proyecto programada, aprobada una vez por el titular en el PR de la V1, o el aviso del vigilante de FP-5b si no corre. El texto de la sesión programada incluye el procedimiento privado del director y la sesión puede leer el registro"
 source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5 (5)); decisiones 7 §80.5; revisión de FP-5d (I-2)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P6-PRIVACY-CHECKER"
+what = "La política de privacidad (docs/legal/privacidad.md) lleva, en español y en inglés, la fila del permiso de cámara y el párrafo del comprobador que fijó el abogado"
+source = "docs/legal/dictamenes/2026-12-19-lote-legal-final.md (§6.2); última lectura legal del Plan 5c (V2)"
 closed = false
 evidence = ""
 
