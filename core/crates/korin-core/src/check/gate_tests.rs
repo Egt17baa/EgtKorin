@@ -481,7 +481,13 @@ fn what_is_plain() {
         "\u{BF}tienda.test?",
         "https://tienda.test...",
         "192.168.1.1",
+        "(192.168.1.1),",
+        "Web:192.168.1.1",
         "http://192.168.1.1/a",
+        "https://ana@192.168.1.1:80",
+        "1.2.3/4",
+        "12.30.14/22.12.2026",
+        "14.0.1.2-beta",
         "https://localhost",
         "phish.xn--p1ai",
         "50%de",
@@ -561,6 +567,21 @@ fn what_is_not_plain() {
         "https://",
         "https:///tienda.test",
         "https://a.test/https://b.test",
+        // An address with something more than its four numbers.
+        "192.168.1.1/a",
+        "192.168.1.1:8080",
+        "192.168.1.1:8080/a",
+        "192.168.1.1?a",
+        "ana@192.168.1.1",
+        "//192.168.1.1/a",
+        "(+192.168.1.1/a",
+        "0xb9.0x0a.0x14.0x1e/a",
+        "0XB9.0X0A.0X14.0X1E:80",
+        "1.2.3.4...192.168.1.1/a",
+        // The dot is not in the host.
+        "a.test@b",
+        "a.test@b:80",
+        "a.test@b/c.d",
         "a.test?u=https://b.test",
         "https://a:b@c.test",
         "@tienda.test",
@@ -602,6 +623,22 @@ fn the_names_in_a_stretch_that_is_not_plain() {
     assert_eq!(names("Info/a.test_/b.c://d.test?e.f"), ["a.test", "d.test"]);
     assert_eq!(names("a.b@c_d.test,e.f_@g.test"), ["c_d.test", "g.test"]);
     assert_eq!(names("a_b.test\u{2764}hola"), ["a_b.test"]);
+}
+
+/// The doubt of the gate is one of the whole report: the card of another link does not hide it.
+#[test]
+fn the_doubt_of_the_gate_is_always_in_the_report() {
+    let clean = lists(&[], MatchKind::Exact);
+    for text in [
+        "https://1\u{FE0F}\u{20E3}tienda.test y https://ph%zish.test",
+        "https://tienda.test_ y https://ph%zish.test",
+        "https://tienda.test- https://[::zz]/",
+    ] {
+        for report in [pasted(&clean, text), qr(&clean, text)] {
+            assert!(!report.complete(), "{text:?}");
+            assert_eq!(report.issues, [IssueCode::Unparsable], "{text:?}");
+        }
+    }
 }
 
 /// Each way in passes the gate: a name that nothing else doubts is not a good result, and it is

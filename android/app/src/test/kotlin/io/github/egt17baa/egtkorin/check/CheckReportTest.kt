@@ -248,6 +248,21 @@ class CheckReportTest {
         }
     }
 
+    /**
+     * `https://1️⃣tienda.test y https://ph%zish.test`: the engine finds the first link badly written too, and says so in
+     * the whole report, so its card is not «Sin coincidencias» next to the one that could not be read.
+     */
+    @Test
+    fun a_doubt_about_how_the_text_is_written_reaches_every_card() {
+        val outcome = parse(ODD_WRITING_REPORT)
+        assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+        assertEquals(2, outcome.links.size)
+        for (link in outcome.links) {
+            assertEquals(link.text, CheckHeading.UNCHECKED, outcome.headingOf(link))
+            assertFalse(link.text, outcome.isCompleteFor(link))
+        }
+    }
+
     // --- §63.2: «Precaución» of an incomplete check is «No se pudo comprobar del todo» --------------------------
 
     @Test
@@ -517,6 +532,17 @@ class CheckReportTest {
                 """{"code":"brand_named_elsewhere","severity":"caution","part":"Paquetix"},""" +
                 """{"code":"brand_in_path","severity":"caution","part":"pppaquetix"}],""" +
                 """"issues":[],"allowed_by_user":false,"clean":{"status":"unchanged","url":null,"removed":[]}}]}"""
+
+        /** The engine's report for `https://1️⃣tienda.test y https://ph%zish.test`, printed by the engine itself. */
+        const val ODD_WRITING_REPORT =
+            """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,""" +
+                """"items":[{"text":"https://1️⃣tienda.test","source":"link","level":"nomatch",""" +
+                """"host":"xn--1tienda-ef8c.test","host_unicode":"1⃣tienda.test",""" +
+                """"registrable":"xn--1tienda-ef8c.test","signals":[],"issues":[],"allowed_by_user":false,""" +
+                """"clean":{"status":"unchanged","url":null,"removed":[]}},""" +
+                """{"text":"https://ph%zish.test","source":"link","level":"unchecked","host":null,""" +
+                """"host_unicode":null,"registrable":null,"signals":[],"issues":["unparsable"],""" +
+                """"allowed_by_user":false,"clean":{"status":"not_cleaned","url":null,"removed":[]}}],"notes":[]}"""
 
         /**
          * docs/formats.md, «Códigos del informe», copied row by row (R-04), plus `asks_action` (Task 10b commit 3,

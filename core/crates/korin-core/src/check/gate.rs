@@ -14,17 +14,18 @@
 //! piece   = [letters ":"] (word | number | address) | figure | ordinal, the last one only at the end
 //! address = [scheme] [user "@"] host [":" port] [("/" | "?" | "#") anything without "://"]
 //! host    = label ("." label)*, the last one only letters or starting with "xn--"
-//!         | four decimal numbers up to 255
+//!         | four decimal numbers up to 255, only after a scheme
 //! label   = letters, digits and hyphens, with no hyphen at its ends
 //! number  = digits ("." digits | "," digits)*, with no scheme and no path
 //! word    = [OPEN*] label [CLOSE*], with no dot, no scheme and no path
-//! figure  = ASCII letters and digits and ".,+-/:()$%€ºª", with no "://", no `%XX` and a digit right
-//!           after every dot
+//! figure  = ASCII letters and digits and ".,+-/:()$%€ºª", with no "://", no `%XX`, a digit right
+//!           after every dot, and no "/" nor ":" right after four parts with dots between them
 //! ordinal = label "." ("º" | "ª")
 //! ```
 //!
 //! A name ends in a top-level domain, which starts with a letter after a dot and has more than one:
-//! no name can start in a figure, nor end in an ordinal.
+//! no name can start in a figure, nor end in an ordinal. Four numbers alone may be a version. With a
+//! user, a port or a path they are an address that nobody looked at.
 //!
 //! Without a scheme the host has a dot. After a scheme or `www.` a run of dots is no boundary. The
 //! letters are the ASCII ones and [`LETTERS`]. A stretch longer than the limit of a link is not
@@ -108,7 +109,7 @@ impl Gate {
 pub(crate) struct Complete(bool);
 
 impl Complete {
-    /// Notes in `doubts` that a text was not plain, or not judged whole, or that a listed name is in
+    /// Notes in `doubts`, as doubts of the whole check, that a text was not plain, or not judged whole, or that a listed name is in
     /// view; the check is complete if there is no doubt.
     pub(crate) fn of(gate: &Gate, net: &Net, doubts: &mut Doubts) -> Complete {
         if gate.late || net.late {
@@ -125,7 +126,7 @@ impl Complete {
             doubts.note(IssueCode::Unparsable);
         }
         if !gate.odd.is_empty() {
-            doubts.note_item(&[IssueCode::Unparsable]);
+            doubts.note(IssueCode::Unparsable);
         }
         Complete(doubts.is_empty())
     }
@@ -211,7 +212,7 @@ fn is_piece(head: &str, scheme: bool, path: bool) -> bool {
     user.is_none_or(|user| !user.is_empty() && user.chars().all(is_user))
         && is_digits(port)
         && port.parse::<u16>().is_ok()
-        && (is_name(host) || is_ipv4(host))
+        && (is_name(host) && (scheme || host.contains('.')) || scheme && is_ipv4(host))
 }
 
 /// `text` without the word and the colon it starts with (`Web:`), if it does and it is no scheme.
@@ -233,7 +234,18 @@ fn is_figure(text: &str) -> bool {
     text.chars().all(is_sign)
         && !text.contains("://")
         && parts.all(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+        && !holds_ipv4_address(text)
         && unescaped(text) == text
+}
+
+/// A `/` or a `:` comes right after four parts with dots between them (`0xb9.0x0a.0x14.0x1e/a`): it
+/// may be the path or the port of an IPv4 address.
+fn holds_ipv4_address(text: &str) -> bool {
+    text.match_indices(['/', ':']).any(|(at, _)| {
+        let before = text.get(..at).unwrap_or_default();
+        let parts = before.rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '.'));
+        parts.take(1).any(|parts| parts.split('.').count() > 3)
+    })
 }
 
 /// `text` is an ordinal (`3.º`).
