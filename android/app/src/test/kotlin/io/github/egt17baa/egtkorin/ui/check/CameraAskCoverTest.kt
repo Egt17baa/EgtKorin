@@ -3,7 +3,9 @@
 package io.github.egt17baa.egtkorin.ui.check
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
@@ -23,9 +26,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
+import com.google.zxing.client.android.Intents
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckLevel
 import io.github.egt17baa.egtkorin.check.CheckResult
+import io.github.egt17baa.egtkorin.scan.LIVE_QR_FORMAT
+import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_CAMERA_ERROR
+import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_NO_CAMERA
+import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
@@ -33,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -47,9 +56,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 /**
- * [CameraAskCover] on the real system entries: `FLAG_SECURE` from before the request for the camera is launched until
- * its answer, and through a recreation. What the recents image then holds is measured on the emulators
- * (`recents_thumbnail case=permission_dialog_…`).
+ * [CameraAskCover] on the real system entries and on the app's own checker ([OwnChecker]): `FLAG_SECURE` from the tap on
+ * «Escanear QR», before anything is launched, until the capture returns or the screen is in front again, and through a
+ * recreation. Each way back has its test: a flag left on would take from the person their own screenshot of a result.
+ * What the recents image then holds is measured on the emulators (`recents_thumbnail case=permission_dialog_…` and
+ * `case=home_after_the_scan_tap_…`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, shadows = [RecentsScreenshotShadow::class])
@@ -65,6 +76,7 @@ class CameraAskCoverTest {
                 Intent(Intent.ACTION_PROCESS_TEXT).putExtra(Intent.EXTRA_PROCESS_TEXT, "https://ejemplo.test"),
             ShareActivity::class.java to
                 Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "https://ejemplo.test"),
+            OwnChecker::class.java to Intent(),
         ).map { (entry, intent) -> entry to intent.setType("text/plain") }
 
     @Before
@@ -129,6 +141,7 @@ class CameraAskCoverTest {
         intent: Intent,
         dialogOnTop: Boolean,
         rotation: Boolean = true,
+        beforeItIsShown: (A) -> Unit = {},
     ): ActivityController<A> {
         val state = Bundle()
         if (!dialogOnTop) pause()
@@ -141,6 +154,7 @@ class CameraAskCoverTest {
         }
         destroy()
         next.create(state).start().restoreInstanceState(state).postCreate(state)
+        beforeItIsShown(next.get())
         next.resume()
         if (dialogOnTop) next.pause()
         next.visible()
@@ -150,7 +164,7 @@ class CameraAskCoverTest {
     }
 
     @Test
-    fun flag_is_set_while_the_camera_is_asked_for_and_cleared_by_every_answer() {
+    fun flag_is_set_from_the_tap_and_cleared_by_a_refusal_or_after_the_capture_of_a_grant() {
         for ((entry, intent) in entries) {
             for ((granted, askAgain) in listOf(false to true, false to false, true to false)) {
                 val case = "${entry.simpleName} granted=$granted askAgain=$askAgain"
@@ -165,9 +179,17 @@ class CameraAskCoverTest {
                 assertTrue("$case: under the dialog", secure(activity))
 
                 answer(activity, granted, askAgain)
-                assertFalse("$case: answered", secure(activity))
+                assertEquals("$case: answered; granted, the capture starts", granted, secure(activity))
+                // Android resumes this screen for a moment before the capture is on top: no gap there either.
                 controller.inFrontAgain()
-                assertFalse("$case: in front again", secure(activity))
+                assertEquals("$case: in front again", granted, secure(activity))
+                if (granted) {
+                    val code = captureStarted(activity)
+                    controller.underTheDialog()
+                    assertTrue("$case: under the capture", secure(activity))
+                    captureReturns(activity, code, Activity.RESULT_CANCELED, null)
+                    assertFalse("$case: the capture returned", secure(activity))
+                }
                 controller.pause().stop().destroy()
             }
         }
@@ -180,7 +202,12 @@ class CameraAskCoverTest {
         val activity = controller.get()
         shadowOf(activity.packageManager).setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, true)
         tap(R.string.check_qr_scan)
-        assertFalse("the app's own explanation needs no cover", secure(activity))
+        assertTrue("from the tap, the app's own explanation too", secure(activity))
+        // Home and back with the explanation open, which has the focus.
+        controller.underTheDialog()
+        controller.resume()
+        compose.waitForIdle()
+        assertTrue("still explaining", secure(activity))
 
         tap(R.string.check_camera_rationale_continue)
         // The explanation closed: this window has the focus again before Android's dialog takes it.
@@ -197,6 +224,181 @@ class CameraAskCoverTest {
         tap(R.string.check_qr_scan)
         assertFalse("nothing is asked any more", secure(activity))
     }
+
+    @Test
+    fun an_explanation_left_clears_the_flag() {
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            val packages = shadowOf(context.packageManager)
+            packages.setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, true)
+            tap(R.string.check_qr_scan)
+            assertTrue(entry.simpleName, secure(controller.get()))
+            tap(R.string.check_camera_rationale_not_now)
+            assertFalse("${entry.simpleName}: not now", secure(controller.get()))
+
+            tap(R.string.check_qr_scan)
+            assertTrue(entry.simpleName, secure(controller.get()))
+            val next = controller.recreated(intent, dialogOnTop = false)
+            assertFalse("${entry.simpleName}: recreated without it", secure(next.get()))
+            next.pause().stop().destroy()
+        }
+    }
+
+    // ---- the capture, with the permission already granted ----
+
+    /** «Escanear QR» tapped and the capture on top; the request code its result comes with. */
+    private fun captureOver(controller: ActivityController<out ComponentActivity>): Int {
+        val activity = controller.get()
+        val name = activity.javaClass.simpleName
+        assertFalse("$name: before", secure(activity))
+        tap(R.string.check_qr_scan)
+        val code = captureStarted(activity)
+        assertTrue("$name: tapped", secure(activity))
+        controller.underTheDialog()
+        assertTrue("$name: under the capture", secure(activity))
+        return code
+    }
+
+    private fun captureStarted(activity: ComponentActivity): Int {
+        val started = checkNotNull(shadowOf(activity).nextStartedActivityForResult) { "no capture started" }
+        assertEquals(ScanCaptureActivity::class.java.name, started.intent.component?.className)
+        return started.requestCode
+    }
+
+    /** As `ComponentActivity.onActivityResult` hands it on; Android calls it before this screen is resumed. */
+    private fun captureReturns(
+        activity: ComponentActivity,
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
+        activity.activityResultRegistry.dispatchResult(requestCode, resultCode, data)
+        compose.waitForIdle()
+    }
+
+    private fun grantCamera() =
+        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.CAMERA)
+
+    /** On the three screens: the capture returns with [resultCode] and [data], and the flag goes with its result. */
+    private fun clearedWhenTheCaptureReturns(
+        resultCode: Int,
+        data: Intent? = null,
+    ) {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            val code = captureOver(controller)
+            captureReturns(controller.get(), code, resultCode, data)
+            assertFalse("${entry.simpleName}: returned", secure(controller.get()))
+            controller.inFrontAgain()
+            assertFalse("${entry.simpleName}: in front again", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun a_code_read_clears_the_flag() {
+        val read = Intent().putExtra(Intents.Scan.RESULT, "https://ejemplo.test")
+        clearedWhenTheCaptureReturns(Activity.RESULT_OK, read.putExtra(Intents.Scan.RESULT_FORMAT, LIVE_QR_FORMAT))
+    }
+
+    /** The capture ends itself without a code: the library's cancelled result, with its intent. */
+    @Test
+    fun a_cancelled_capture_clears_the_flag() = clearedWhenTheCaptureReturns(Activity.RESULT_CANCELED, Intent())
+
+    /** Back: Android's own cancelled result, without one. */
+    @Test
+    fun back_from_the_capture_clears_the_flag() = clearedWhenTheCaptureReturns(Activity.RESULT_CANCELED)
+
+    @Test
+    fun a_camera_failure_clears_the_flag() = clearedWhenTheCaptureReturns(LIVE_QR_RESULT_CAMERA_ERROR)
+
+    @Test
+    fun no_camera_clears_the_flag() = clearedWhenTheCaptureReturns(LIVE_QR_RESULT_NO_CAMERA)
+
+    /** The capture dropped with its process, and no result ever: only being in front again tells. */
+    @Test
+    fun the_death_of_the_scan_process_clears_the_flag() {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            captureOver(controller)
+            controller.resume()
+            compose.waitForIdle()
+            assertTrue("${entry.simpleName}: resumed under something", secure(controller.get()))
+            controller.windowFocusChanged(true)
+            compose.waitForIdle()
+            assertFalse("${entry.simpleName}: in front again", secure(controller.get()))
+            tap(R.string.check_qr_scan)
+            captureStarted(controller.get())
+            assertTrue("${entry.simpleName}: and the button works again", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recreated_under_the_capture_keeps_the_flag_until_it_returns() {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            val code = captureOver(controller)
+            val next = controller.recreated(intent, dialogOnTop = true)
+            assertTrue("${entry.simpleName}: recreated under the capture", secure(next.get()))
+            captureReturns(next.get(), code, Activity.RESULT_CANCELED, null)
+            assertFalse("${entry.simpleName}: returned", secure(next.get()))
+            next.pause().stop().destroy()
+        }
+    }
+
+    /** Android ended this screen under the capture, and makes it again because the capture returned. */
+    @Test
+    fun recreated_after_the_capture_returned_has_no_flag() {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            val code = captureOver(controller)
+            // Not focused yet: the result alone clears it.
+            val next =
+                controller.recreated(intent, dialogOnTop = true) {
+                    it.activityResultRegistry.dispatchResult(code, Activity.RESULT_CANCELED, null)
+                }
+            assertFalse("${entry.simpleName}: its result was waiting", secure(next.get()))
+            next.inFrontAgain()
+            val after = next.recreated(intent, dialogOnTop = false)
+            assertFalse("${entry.simpleName}: recreated later", secure(after.get()))
+            after.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun a_capture_that_cannot_be_started_leaves_no_flag() {
+        grantCamera()
+        shadowOf(context.packageManager).removeActivity(ComponentName(context, ScanCaptureActivity::class.java))
+        shadowOf(context.applicationContext as Application).checkActivities(true)
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            val activity = controller.get()
+            tap(R.string.check_qr_scan)
+            assertNull("${entry.simpleName}: started", shadowOf(activity).nextStartedActivityForResult)
+            compose.onNodeWithText(context.getString(R.string.check_qr_camera_failed)).assertExists()
+            assertFalse("${entry.simpleName}: not started", secure(activity))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun a_second_tap_starts_no_second_capture() {
+        grantCamera()
+        val (entry, intent) = entries.first()
+        val activity = opened(entry, intent).get()
+        tap(R.string.check_qr_scan)
+        captureStarted(activity)
+        tap(R.string.check_qr_scan)
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+        assertTrue(secure(activity))
+    }
+
+    // ---- the permission request ----
 
     @Test
     fun recreation_keeps_the_flag_as_it_was() {
@@ -303,10 +505,29 @@ class CameraAskCoverTest {
         }
         compose.waitForIdle()
         tap(R.string.check_qr_scan)
-        assertEquals(listOf(true), atLaunch)
+        assertEquals("the permission request", listOf(true), atLaunch)
 
         checker.value = false
         compose.waitForIdle()
         assertFalse("another screen of the app", secure(activity))
+
+        grantCamera()
+        checker.value = true
+        compose.waitForIdle()
+        tap(R.string.check_qr_scan)
+        assertEquals("the capture", listOf(true, true), atLaunch)
+        checker.value = false
+        compose.waitForIdle()
+        assertFalse("another screen, the capture launched", secure(activity))
+    }
+}
+
+/** The checker as `MainActivity` shows it ([CheckRoute]), without the rest of the app, which needs its graph. */
+internal class OwnChecker : ComponentActivity() {
+    private val model by viewModels<CheckViewModel> { CheckEntry.factory(application) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { AuroraTheme { CheckRoute(model, ZxingLiveQrScan(), {}) } }
     }
 }

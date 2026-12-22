@@ -235,7 +235,7 @@ class CheckViewModelTest {
 
         assertEquals(CheckUiState(), fakes.vm().state.value)
         val sources = File("src/main/kotlin/io/github/egt17baa/egtkorin/ui/check")
-        // One thing of the screen is saved, and it says nothing of what was checked: whether the camera is asked for.
+        // One thing of the screen is saved, and it says nothing of what was checked: whether a scan is under way.
         val (covers, others) = sources.listFiles().orEmpty().partition { it.name == "CameraAskCover.kt" }
         val cover = covers.single().readText()
         // The import and the one use, in any form (`rememberSaveable { … }` too).
