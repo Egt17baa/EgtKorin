@@ -1025,3 +1025,24 @@ fn a_name_before_the_colon_of_a_property_is_read() {
     );
     assert_eq!((r.level, r.complete()), (Empty, true), "{r:#?}");
 }
+
+/// The issues of a report come out in the order that docs/formats.md says.
+#[test]
+fn the_issues_of_a_report_have_one_order() {
+    let code = "WIFI:S:a.test b.test data:,a;T:WPA;P:phish.test;;";
+    let limits = CheckLimits {
+        items: 1,
+        ..CheckLimits::default()
+    };
+    let past = Instant::now();
+    let r = check_qr(&lists(&[]), code, past, &limits).expect("within the limit");
+    assert_eq!(
+        r.issues,
+        [
+            IssueCode::TooManyItems,
+            IssueCode::TimeLimit,
+            IssueCode::WifiPasswordHoldsAddress,
+            IssueCode::Unparsable,
+        ],
+    );
+}

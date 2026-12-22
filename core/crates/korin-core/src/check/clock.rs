@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 /// Steps between two looks at the clock. A short text is read whole even past the deadline, so its
-/// links are shown as not checked.
+/// links are shown as not checked, and so are the ones of every value of a short QR code.
 const STEPS: u32 = 256;
 
 /// When a check must end, and whether that time has passed. Once it has, it stays so.
@@ -15,6 +15,8 @@ pub(crate) struct Clock {
     deadline: Option<Instant>,
     steps: u32,
     late: bool,
+    /// A loop was told to stop: every other one must too.
+    stopped: bool,
 }
 
 impl Clock {
@@ -31,6 +33,7 @@ impl Clock {
             deadline: None,
             steps: 0,
             late: false,
+            stopped: false,
         }
     }
 
@@ -44,6 +47,7 @@ impl Clock {
     /// every [`STEPS`].
     pub(crate) fn step(&mut self) -> bool {
         self.steps = (self.steps + 1) % STEPS;
-        self.late || (self.steps == 0 && self.is_late())
+        self.stopped = self.stopped || (self.steps == 0 && self.is_late());
+        self.stopped
     }
 }

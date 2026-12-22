@@ -6,6 +6,16 @@
 
 use super::signals::IssueCode;
 
+/// The issues of a whole check, in the order of its report (`docs/formats.md`, «Informe»).
+const ORDER: [IssueCode; 6] = [
+    IssueCode::TextTooLong,
+    IssueCode::BareDomainsNotSearched,
+    IssueCode::TooManyItems,
+    IssueCode::TimeLimit,
+    IssueCode::WifiPasswordHoldsAddress,
+    IssueCode::Unparsable,
+];
+
 /// The doubts of one check, each once. There is no way to remove one.
 #[derive(Debug, Default)]
 pub(crate) struct Doubts {
@@ -45,9 +55,11 @@ impl Doubts {
         self.whole.is_empty() && self.of_items.is_empty()
     }
 
-    /// The report's own issues, when its cards show `shown`.
+    /// The report's own issues, when its cards show `shown`: first the ones of the whole check, in
+    /// one order whatever noted them first, then the ones of the items.
     pub(crate) fn issues(&self, shown: &[IssueCode]) -> Vec<IssueCode> {
         let mut out = self.whole.clone();
+        out.sort_by_key(|issue| ORDER.iter().position(|i| i == issue).unwrap_or(ORDER.len()));
         let hidden = self.of_items.iter().filter(|i| !shown.contains(i));
         for issue in hidden {
             if !out.contains(issue) {
