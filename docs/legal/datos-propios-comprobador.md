@@ -40,8 +40,8 @@
        popularidad, antes de la versión 1.
 
      Que el dominio redirija **hacia** la web de la marca es una prueba más débil, porque puede hacerlo cualquiera que
-     tenga el dominio: sostiene algunas filas del 2026-12-20, que lo dicen, y no basta por sí sola en las filas añadidas
-     desde el 2026-12-22.
+     tenga el dominio: sostiene algunas de las primeras filas, que lo dicen, y no basta por sí sola para añadir una
+     fila nueva.
      Que el dominio sirva, por https y sin redirección a otro dominio, el mismo **fichero de asociación de
      aplicaciones** (`/.well-known/assetlinks.json` o `apple-app-site-association`) que un dominio oficial **no basta
      por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con uno de los registros
