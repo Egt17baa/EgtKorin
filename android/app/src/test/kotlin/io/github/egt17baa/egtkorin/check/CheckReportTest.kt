@@ -87,6 +87,18 @@ class CheckReportTest {
         assertEquals(CheckHeading.NOTHING_FOUND, outcome.heading())
     }
 
+    /** A doubt with no card to show it (a cut name, a part of a code nobody decoded): never «no hay enlaces». */
+    @Test
+    fun nothing_found_in_an_incomplete_check_is_unchecked() {
+        for (issues in listOf(listOf("unparsable"), listOf("too_many_items"), listOf("time_limit"), emptyList())) {
+            for (level in listOf("unchecked", "empty")) {
+                val outcome = parse(report(level, complete = false, issues = issues, items = emptyList()))
+                assertEquals("$level $issues", CheckLevel.UNCHECKED, outcome.level)
+                assertEquals("$level $issues", CheckHeading.UNCHECKED, outcome.heading())
+            }
+        }
+    }
+
     // --- lists age (Invariant 1: «las listas tienen edad CURRENT en el momento de mostrarlo») ------------------
 
     @Test
