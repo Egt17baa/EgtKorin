@@ -30,6 +30,10 @@
      página legible, se acepta una **verificación indirecta**: el dominio sirve en `/.well-known/security.txt` una
      línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con una
      pasada de cobertura sobre la lista de popularidad, antes de la versión 1.
+     También se acepta como verificación indirecta que el dominio sirva, por https y sin redirección a otro dominio,
+     el mismo fichero de asociación de aplicaciones (`/.well-known/assetlinks.json` o `apple-app-site-association`)
+     que un dominio oficial de la marca (director §129.4), y una redirección o un enlace **desde** un dominio oficial
+     **hacia** el dominio; nunca al revés.
    - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
      proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
      mensual.
@@ -83,6 +87,12 @@
 | `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `dhl` | `dhl.es` | <https://www.dhl.es/> | 2026-12-20 | redirige a www.dhl.com/es-es/home.html (comprobado de nuevo en la ronda de revisión) |
 | `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-20 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España») |
+| `dhl` | `dhl.co.uk` | <https://www.dhl.com/gb-en/ecommerce/uk/international-parcel-delivery/international-shipping-faqs.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a parcel.dhl.co.uk |
+| `dhl` | `dhl.de` | <https://www.dhl.com/es-es/ecommerce/home.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a www.dhl.de |
+| `dhl` | `dhl.pl` | <https://www.dhl.com/pl-pl/ecommerce/dla-ciebie.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a narzedzia.dhl.pl |
+| `dhl` | `dhl.ru` | <https://www.dhl.com/ru-ru/home.html> | 2026-12-22 | la dirección del titular para el país redirige a www.logistics.dhl.ru |
+| `dhl` | `dhlecommerce.co.uk` | <https://www.dhl.com/gb-en/ecommerce/uk.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a track.dhlecommerce.co.uk |
+| `dhl` | `dhlparcel.co.uk` | <https://www.dhl.com/gb-en/home.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a www.dhlparcel.co.uk |
 | `gls` | `gls-group.com` | <https://gls-group.com/> | 2026-12-20 | página de inicio servida por el dominio, título «GLS: Parcels to people.» |
 | `gls` | `gls-spain.es` | <https://www.gls-spain.es/es/> | 2026-12-20 | redirige a gls-group.com/ES/es/index/, título «GLS» |
 | `gls` | `gls-group.eu` | <https://www.gls-group.eu/> | 2026-12-20 | redirige a gls-group.eu, título «GLS: Parcels to people.» |
@@ -97,11 +107,60 @@
 | `temu` | `temu.com` | <https://www.temu.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `ebay` | `ebay.es` | <https://www.ebay.es/help/home> | 2026-12-20 | página de ayuda servida por el dominio, título «Atención al cliente de eBay», pie «Copyright © 1995-2026 eBay Inc. Todos los derechos reservados.» |
 | `ebay` | `ebay.com` | <https://pages.ebay.com/securitycenter/> | 2026-12-20 | página servida por pages.ebay.com, título «eBay Security Center - Homepage \| eBay.com» (el inicio de www.ebay.com pide verificación anti-bots) |
+| `ebay` | `ebay.at` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.at |
+| `ebay` | `ebay.be` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye benl.ebay.be |
+| `ebay` | `ebay.ca` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.ca |
+| `ebay` | `ebay.ch` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.ch |
+| `ebay` | `ebay.co.uk` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.co.uk |
+| `ebay` | `ebay.com.au` | <https://developer.ebay.com/api-docs/buy/static/ref-marketplace-supported.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.com.au |
+| `ebay` | `ebay.com.hk` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.com.hk |
+| `ebay` | `ebay.com.my` | <https://developer.ebay.com/develop/api/sell/account_api_v1> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye www.ebay.com.my |
+| `ebay` | `ebay.com.sg` | <https://developer.ebay.com/develop/api/sell/account_api_v1> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye www.ebay.com.sg |
+| `ebay` | `ebay.de` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.de |
+| `ebay` | `ebay.fr` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.fr |
+| `ebay` | `ebay.ie` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.ie |
+| `ebay` | `ebay.in` | <https://www.ebay.in/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que ebay.es |
+| `ebay` | `ebay.it` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.it |
+| `ebay` | `ebay.nl` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.nl |
+| `ebay` | `ebay.pl` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.pl |
 | `wallapop` | `wallapop.com` | <https://www.wallapop.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `vinted` | `vinted.es` | <https://www.vinted.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `vinted` | `vinted.com` | <https://www.vinted.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `vinted` | `vinted.at` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.at como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.be` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.be como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.co.uk` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.co.uk como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.com.au` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.com.au como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.cz` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.cz como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.de` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.de como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.dk` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.dk como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.ee` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.ee como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.fi` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.fi como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.fr` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.fr como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.gr` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.gr como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.hr` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.hr como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.hu` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.hu como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.ie` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.ie como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.it` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.it como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.lt` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.lt como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.lu` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.lu como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.lv` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.lv como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.net` | <https://www.vinted.es/> | 2026-12-22 | dirección técnica: la página de inicio del titular carga de images1.vinted.net las imágenes de los anuncios |
+| `vinted` | `vinted.nl` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.nl como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.pl` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.pl como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.pt` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.pt como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.ro` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.ro como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.se` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.se como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.si` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.si como su edición de ese país (enlace alternativo por idioma) |
+| `vinted` | `vinted.sk` | <https://www.vinted.es/> | 2026-12-22 | la página de inicio del titular da www.vinted.sk como su edición de ese país (enlace alternativo por idioma) |
 | `bbva` | `bbva.es` | <https://www.bbva.es/personas.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `bbva` | `bbva.com` | <https://www.bbva.com/en/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `bbva` | `bbva.com.ar` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.com.ar como el sitio de ese país |
+| `bbva` | `bbva.com.co` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.com.co como el sitio de ese país |
+| `bbva` | `bbva.com.uy` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.com.uy como el sitio de ese país |
+| `bbva` | `bbva.it` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.it como el sitio de ese país |
+| `bbva` | `bbva.mx` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.mx como el sitio de ese país |
+| `bbva` | `bbva.pe` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.pe como el sitio de ese país |
+| `bbva` | `bbva.pt` | <https://www.bbva.com/en/contact/> | 2026-12-22 | la página de contacto del titular en www.bbva.com da www.bbva.pt como el sitio de ese país |
 | `santander` | `bancosantander.es` | <https://www.bancosantander.es/particulares/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `santander` | `santander.com` | <https://www.santander.com/es/home> | 2026-12-20 | web corporativa del grupo, con la marca en el título |
 | `caixabank` | `caixabank.es` | <https://www.caixabank.es/index_es.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; datos estructurados con el nombre legal CaixaBank, S.A. |
@@ -130,6 +189,7 @@
 | `bizum` | `bizum.es` | <https://bizum.es/> | 2026-12-20 | redirige a bizum.com/es/ |
 | `paypal` | `paypal.com` | <https://www.paypal.com/es/home> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `paypal` | `paypal.es` | <https://paypal.es/> | 2026-12-20 | redirige a www.paypal.com/es/home |
+| `paypal` | `paypal.cn` | <https://www.paypal.com/c2/home> | 2026-12-22 | la página del titular en www.paypal.com enlaza a www.paypal.cn |
 | `revolut` | `revolut.com` | <https://www.revolut.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: security@revolut.com» |
 | `apple` | `apple.com` | <https://www.apple.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `apple` | `icloud.com` | <https://www.icloud.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -209,13 +269,16 @@
 | `x` | `x.com` | <https://x.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `x` | `twitter.com` | <https://twitter.com/> | 2026-12-20 | redirige a x.com |
 | `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `linkedin` | `linkedin.cn` | <https://www.linkedin.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.linkedin.com |
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: mailto:appsecurity@booking.com» |
 | `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-20 | redirige a es.airbnb.com |
 | `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `dropbox` | `dropbox.jobs` | <https://jobs.dropbox.com/> | 2026-12-22 | la dirección de empleo del titular en jobs.dropbox.com redirige a www.dropbox.jobs |
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
+| `docusign` | `docusign.mil` | <https://docusign.mil/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.docusign.net |
 | `ctt-express` | `cttexpress.com` | <https://www.cttexpress.com/> | 2026-12-20 | página de inicio servida por el dominio, título «CTT Express \| Empresa de Paquetería y Mensajería» |
 | `zeleris` | `zeleris.com` | <https://www.zeleris.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Zeleris \| …») |
 | `tipsa` | `tip-sa.com` | <https://www.tip-sa.com/> | 2026-12-20 | redirige a www.tip-sa.com/es, título «Transporte mensajería y paquetería urgente TIPSA» |
@@ -247,10 +310,19 @@
 | `guardia-civil` | `guardiacivil.es` | <https://www.guardiacivil.es/> | 2026-12-20 | redirige a web.guardiacivil.es/es, con el encabezado «Portal Web de la Guardia Civil» |
 | `mossos` | `gencat.cat` | <https://mossos.gencat.cat/> | 2026-12-20 | servido bajo gencat.cat, dominio de la Generalitat de Catalunya (en <https://gencat.cat/>, título «Inici. Generalitat de Catalunya»); redirige a /ca/inici, título «Inici. Mossos d'Esquadra» |
 | `endesa` | `endesa.com` | <https://www.endesa.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Endesa: …») |
+| `endesa` | `endesa.es` | <https://www.endesa.com/content/endesa-com/es/politica-cookies> | 2026-12-22 | la página del titular en www.endesa.com enlaza a citaprevia.endesa.es |
+| `endesa` | `endesa.pt` | <https://www.endesa.com/content/endesa-com/es/politica-cookies> | 2026-12-22 | la página del titular en www.endesa.com enlaza a www.endesa.pt |
 | `naturgy` | `naturgy.es` | <https://www.naturgy.es/> | 2026-12-20 | redirige a www.naturgy.es/hogar, con la marca en el título («… \| Naturgy») |
 | `naturgy` | `naturgy.com` | <https://www.naturgy.com/> | 2026-12-20 | página de inicio servida por el dominio, título «Inicio - Naturgy» |
+| `naturgy` | `naturgy.com.ar` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.ar como su sitio en ese país |
+| `naturgy` | `naturgy.com.br` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.br como su sitio en ese país |
+| `naturgy` | `naturgy.com.mx` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.mx como su sitio en ese país |
+| `naturgy` | `naturgy.com.pa` | <https://www.naturgy.com/conocenos-naturgy/presencia-internacional/america/> | 2026-12-22 | la página del titular en www.naturgy.com sobre su presencia en América enlaza a www.naturgy.com.pa como su sitio en ese país |
 | `repsol` | `repsol.es` | <https://www.repsol.es/> | 2026-12-20 | redirige a www.repsol.es/particulares/, título «Repsol: soluciones de energía, luz, gas, movilidad y solar» |
 | `repsol` | `repsol.com` | <https://www.repsol.com/> | 2026-12-20 | redirige a /es/index.cshtml, con la marca en el título («Repsol, …») |
+| `repsol` | `repsol.com.mx` | <https://www.repsol.com/en/about-us/our-operations/customer/index.cshtml> | 2026-12-22 | la página del titular en www.repsol.com enlaza a www.repsol.com.mx |
+| `repsol` | `repsol.pe` | <https://www.repsol.com/en/about-us/our-operations/customer/index.cshtml> | 2026-12-22 | la página del titular en www.repsol.com enlaza a www.repsol.pe |
+| `repsol` | `repsol.pt` | <https://www.repsol.com/en/about-us/our-operations/customer/index.cshtml> | 2026-12-22 | la página del titular en www.repsol.com enlaza a www.repsol.pt |
 | `totalenergies` | `totalenergies.es` | <https://www.totalenergies.es/> | 2026-12-20 | redirige a /es/hogares, con la marca en el título («TotalEnergies - …») |
 | `holaluz` | `holaluz.com` | <https://www.holaluz.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («… - Holaluz») |
 | `octopus-energy` | `octopusenergy.es` | <https://octopusenergy.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Octopus Energy: … \| Octopus Energy») |
@@ -271,6 +343,7 @@
 | `lowi` | `lowi.es` | <https://www.lowi.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Lowi \| …») |
 | `simyo` | `simyo.es` | <https://www.simyo.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («… \| simyo») |
 | `euskaltel` | `euskaltel.com` | <https://www.euskaltel.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Euskaltel: …») |
+| `euskaltel` | `euskaltel.es` | <https://www.euskaltel.com/empresas/grandes-empresas/5g> | 2026-12-22 | la página del titular en www.euskaltel.com enlaza a euskaltel.es |
 | `renfe` | `renfe.com` | <https://www.renfe.com/es/es> | 2026-12-20 | página servida por el dominio, con la marca en el título («Renfe \| …»), «© Renfe - Todos los derechos reservados» |
 | `adif` | `adif.es` | <https://www.adif.es/> | 2026-12-20 | página de inicio servida por el dominio, título «Administrador de Infraestructuras Ferroviarias - Adif» |
 | `ouigo` | `ouigo.com` | <https://www.ouigo.com/es> | 2026-12-20 | redirige a /es/, con la marca en el título («… \| Ouigo») |
@@ -356,6 +429,7 @@
 | `airbnb` | `airbnb.ru` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.ru/ |
 | `airbnb` | `airbnb.se` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.se/ |
 | `airbnb` | `airbnb.si` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.si/ |
+| `airbnb` | `airbnb.cn` | <https://airbnb.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que airbnb.com |
 | `amazon` | `amazon.ae` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ae/ |
 | `amazon` | `amazon.ca` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ca/ |
 | `amazon` | `amazon.co.jp` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.co.jp/ |
@@ -373,13 +447,19 @@
 | `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/ |
 | `amazon` | `media-amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com carga recursos de m.media-amazon.com |
 | `amazon` | `amazon.com.be` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com enlaza a sell.amazon.com.be |
+| `amazon` | `amazon.eu` | <https://pay.amazon.com/> | 2026-12-22 | la página del titular en pay.amazon.com enlaza a pay.amazon.eu como su sitio para otros países |
+| `amazon` | `amazon.jobs` | <https://aws.amazon.com/> | 2026-12-22 | la página del titular en aws.amazon.com enlaza a www.amazon.jobs |
+| `amazon` | `amazon.science` | <https://developer.amazon.com/> | 2026-12-22 | la página del titular en developer.amazon.com enlaza a www.amazon.science |
+| `amazon` | `amazon.sg` | <https://sell.amazon.com/global-selling> | 2026-12-22 | la página del titular en sell.amazon.com lista sus tiendas; incluye «Amazon.sg» |
 | `apple` | `apple.com.cn` | <https://www.apple.com/> | 2026-12-20 | la página del titular en www.apple.com contiene la dirección https://www.apple.com.cn/ |
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-20 | la página del titular en apple.com enlaza a apple.news |
+| `apple` | `icloud.com.cn` | <https://www.icloud.com/> | 2026-12-22 | la página de inicio del titular en www.icloud.com da www.icloud.com.cn como su edición «zh-cn» (enlace alternativo por idioma) |
 | `correos-express` | `correosexpress.pt` | <https://www.correosexpress.es/> | 2026-12-20 | la página del titular en www.correosexpress.es contiene la dirección https://www.correosexpress.pt/ |
 | `deutsche-bank` | `deutschebank-dbdirect.com` | <https://www.deutsche-bank.es/> | 2026-12-20 | la página de inicio del titular enlaza a www.deutschebank-dbdirect.com |
 | `digi` | `digimobil.it` | <https://www.digimobil.es/> | 2026-12-20 | la página del titular en www.digimobil.es contiene la dirección https://www.digimobil.it/ |
 | `gls` | `gls.dk` | <https://gls-group.com/DK/en/home/> | 2026-12-20 | la página del titular en gls-group.com contiene la dirección https://afhent.gls.dk/ |
 | `gls` | `gls-pakete.de` | <https://gls-group.com/> | 2026-12-20 | la página de inicio del titular en gls-group.com enlaza a www.gls-pakete.de |
+| `gls` | `gls.nl` | <https://gls-group.eu/NL/nl/home/> | 2026-12-22 | la página del titular en gls-group.eu enlaza a offerte.gls.nl |
 | `google` | `google.org` | <https://about.google/> | 2026-12-20 | la página del titular en about.google contiene la dirección https://www.google.org/ (a esa página enlaza la página de inicio en www.google.com) |
 | `google` | `google.ae` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.ae» |
 | `google` | `google.com.af` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.com.af» |
@@ -512,15 +592,26 @@
 | `google` | `google.co.za` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.za» |
 | `google` | `google.co.zm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zm» |
 | `google` | `google.co.zw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zw» |
+| `google` | `google.com.ai` | <https://www.google.com.ai/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.com.nf` | <https://www.google.com.nf/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.com.tn` | <https://www.google.com.tn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.dev` | <https://developers.google.com/> | 2026-12-22 | la página del titular en developers.google.com enlaza a ai.google.dev |
+| `google` | `google.gp` | <https://www.google.gp/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.ng` | <https://google.ng/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.play` | <https://play.google.com/console/about/> | 2026-12-22 | la dirección del titular en play.google.com redirige a google.play/business/ |
 | `guardia-civil` | `guardiacivil.sede.gob.es` | <https://web.guardiacivil.es/es/index.html> | 2026-12-20 | la página de inicio del titular enlaza a guardiacivil.sede.gob.es |
 | `masmovil` | `masmovil.com` | <https://www.masmovil.es/> | 2026-12-20 | la página del titular en www.masmovil.es contiene la dirección https://api-digital.prod.k8s.masmovil.com/ |
 | `metro-de-madrid` | `metromadrid.net` | <https://www.metromadrid.es/es> | 2026-12-20 | la página del titular en www.metromadrid.es contiene la dirección https://andencentral.metromadrid.net/ |
 | `microsoft` | `microsoft.us` | <https://learn.microsoft.com/en-us/microsoft-365/networking/microsoft-365-u-s-government-gcc-high-endpoints> | 2026-12-20 | la lista de nombres de Microsoft 365 GCC High que publica el titular en learn.microsoft.com incluye «gov.teams.microsoft.us» |
 | `microsoft` | `microsoftonline.us` | <https://learn.microsoft.com/en-us/entra/identity-platform/authentication-national-cloud> | 2026-12-20 | la página del titular en learn.microsoft.com contiene la dirección https://login.microsoftonline.us/ |
 | `microsoft` | `office365.us` | <https://learn.microsoft.com/en-us/microsoft-365/networking/microsoft-365-u-s-government-gcc-high-endpoints> | 2026-12-20 | la lista de nombres de Microsoft 365 GCC High que publica el titular en learn.microsoft.com incluye «outlook.office365.us» |
+| `microsoft` | `microsoft.design` | <https://www.microsoft.com/design> | 2026-12-22 | la dirección del titular en www.microsoft.com redirige a microsoft.design |
 | `movistar` | `telefonica.com.br` | <https://www.telefonica.com/en/contact-us/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://ri.telefonica.com.br/ |
 | `movistar` | `telefonica.de` | <https://www.telefonica.com/en/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://www.telefonica.de/ |
+| `movistar` | `movistar.com.mx` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.mx |
+| `movistar` | `movistar.com.ve` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.ve |
 | `netflix` | `netflix.shop` | <https://www.netflix.com/> | 2026-12-20 | la página del titular en www.netflix.com contiene la dirección https://netflix.shop/ |
+| `netflix` | `netflix.net` | <https://jobs.netflix.com/> | 2026-12-22 | la página del titular en jobs.netflix.com enlaza a explore.jobs.netflix.net |
 | `octopus-energy` | `octopusenergy.co.jp` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.co.jp/ |
 | `octopus-energy` | `octopusenergy.com` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.com/ |
 | `octopus-energy` | `octopusenergy.de` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.de/ |
