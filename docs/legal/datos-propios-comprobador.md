@@ -30,10 +30,16 @@
      página legible, se acepta una **verificación indirecta**: el dominio sirve en `/.well-known/security.txt` una
      línea que nombra al titular, que la fila cita literal. Cada dominio verificado así se contrasta además con una
      pasada de cobertura sobre la lista de popularidad, antes de la versión 1.
-     También se acepta como verificación indirecta que el dominio sirva, por https y sin redirección a otro dominio,
-     el mismo fichero de asociación de aplicaciones (`/.well-known/assetlinks.json` o `apple-app-site-association`)
-     que un dominio oficial de la marca (director §129.4), y una redirección o un enlace **desde** un dominio oficial
-     **hacia** el dominio; nunca al revés.
+     También se acepta una redirección o un enlace **desde** un dominio oficial **hacia** el dominio; nunca al revés.
+     Es prueba completa, igual que una página, un **registro público de infraestructura que controla el titular**
+     (director §133.3): la zona del dominio la responden servidores de nombres que están bajo un dominio oficial de la
+     marca, o un certificado de los registros públicos de certificados cubre a la vez un dominio oficial y el dominio.
+     La fila dice qué registro es.
+     Que el dominio sirva, por https y sin redirección a otro dominio, el mismo **fichero de asociación de
+     aplicaciones** (`/.well-known/assetlinks.json` o `apple-app-site-association`) que un dominio oficial **no basta
+     por sí solo**: es un fichero público que cualquiera puede copiar. Solo se acepta junto con un segundo dato que
+     controla el titular (un certificado que cubre los dos dominios, o los servidores de nombres propios del titular),
+     y la fila dice los dos (director §129.4 y §133.6).
    - **Acortador sin página legible en directo:** la fila dice exactamente lo que se vio (el título de la página del
      proveedor en los resultados de un buscador, con la fecha), y se reintenta en directo en la primera revisión
      mensual.
@@ -57,12 +63,14 @@
    segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
    escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
 6. **Homónimos (`homonyms`):** un dominio **de otro titular con el mismo nombre, o del propio titular para páginas
-   de sus usuarios o para enlaces cortos** (un ayuntamiento, un periódico o el servicio postal de otro país;
-   `paypal.me`, `t.me`; `apple.news`). Se comprueba en la web de ese titular como un dominio oficial, y su fila dice
-   de cuál de los tres casos se trata y solo qué se vio. Un nombre que figura en una fuente de acortadores o de
-   alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial (director §132.2). Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
-   oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de
-   nadie.
+   de sus usuarios o para enlaces cortos** (un ayuntamiento, un periódico, el servicio postal de otro país o un
+   nombre bajo un registro reservado a un Estado; `paypal.me`, `t.me`; `apple.news`). Se comprueba en la web de ese
+   titular como un dominio oficial, o en la página pública del registro cuando es un nombre reservado a un Estado, y su
+   fila dice de cuál de los tres casos se trata y solo qué se vio. Un nombre que figura en una fuente de acortadores o
+   de alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial, salvo que sea
+   un sitio propio del titular donde nadie más publica; en ese caso su fila lo dice (director §132.2 y §133.4). Bajo
+   un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es oficial, no calla ninguna otra
+   señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
    versión siguiente.
 8. **Entidades (`data/marcas.json`):** el criterio de entrada es el de la cabecera, el mismo para todas. Solo
@@ -120,7 +128,7 @@
 | `ebay` | `ebay.de` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.de |
 | `ebay` | `ebay.fr` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.fr |
 | `ebay` | `ebay.ie` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.ie |
-| `ebay` | `ebay.in` | <https://www.ebay.in/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que ebay.es |
+| `ebay` | `ebay.in` | <https://www.ebay.in/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que ebay.es; además, la zona la responden los servidores de nombres propios del titular (ns01 a ns04.ebaydns.com), los mismos que responden ebay.com |
 | `ebay` | `ebay.it` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.it |
 | `ebay` | `ebay.nl` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.nl |
 | `ebay` | `ebay.pl` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.pl |
@@ -270,7 +278,7 @@
 | `x` | `x.com` | <https://x.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `x` | `twitter.com` | <https://twitter.com/> | 2026-12-20 | redirige a x.com |
 | `linkedin` | `linkedin.com` | <https://www.linkedin.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
-| `linkedin` | `linkedin.cn` | <https://www.linkedin.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.linkedin.com |
+| `linkedin` | `linkedin.cn` | <https://www.linkedin.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.linkedin.com; además, un certificado de los registros públicos con nombre principal www.linkedin.com cubre linkedin.cn (crt.sh, n.º 28910652854), y los dos dominios tienen los mismos servidores de nombres |
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-20 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: mailto:appsecurity@booking.com» |
 | `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
@@ -279,7 +287,6 @@
 | `dropbox` | `dropbox.jobs` | <https://jobs.dropbox.com/> | 2026-12-22 | la dirección de empleo del titular en jobs.dropbox.com redirige a www.dropbox.jobs |
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
 | `docusign` | `docusign.net` | <https://www.docusign.net/> | 2026-12-20 | página de acceso «Docusign Account Login», donde se firman los documentos |
-| `docusign` | `docusign.mil` | <https://docusign.mil/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que www.docusign.net |
 | `ctt-express` | `cttexpress.com` | <https://www.cttexpress.com/> | 2026-12-20 | página de inicio servida por el dominio, título «CTT Express \| Empresa de Paquetería y Mensajería» |
 | `zeleris` | `zeleris.com` | <https://www.zeleris.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título («Zeleris \| …») |
 | `tipsa` | `tip-sa.com` | <https://www.tip-sa.com/> | 2026-12-20 | redirige a www.tip-sa.com/es, título «Transporte mensajería y paquetería urgente TIPSA» |
@@ -430,7 +437,7 @@
 | `airbnb` | `airbnb.ru` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.ru/ |
 | `airbnb` | `airbnb.se` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.se/ |
 | `airbnb` | `airbnb.si` | <https://www.airbnb.com/> | 2026-12-20 | la página del titular en www.airbnb.com contiene la dirección https://www.airbnb.si/ |
-| `airbnb` | `airbnb.cn` | <https://airbnb.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que airbnb.com |
+| `airbnb` | `airbnb.cn` | <https://airbnb.cn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que airbnb.com; además, un certificado de los registros públicos (crt.sh, n.º 29676635163) cubre airbnb.com y airbnb.cn |
 | `amazon` | `amazon.ae` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ae/ |
 | `amazon` | `amazon.ca` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.ca/ |
 | `amazon` | `amazon.co.jp` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.co.jp/ |
@@ -445,7 +452,7 @@
 | `amazon` | `amazon.nl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.nl/ |
 | `amazon` | `amazon.pl` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://sell.amazon.pl/ |
 | `amazon` | `amazon.sa` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.sa/ |
-| `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/ |
+| `amazon` | `amazon.se` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com contiene la dirección https://amazon.se/, la tienda del titular para Suecia; es un sitio propio del titular donde nadie más publica, y el nombre figura en una fuente de alojamientos |
 | `amazon` | `media-amazon.com` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com carga recursos de m.media-amazon.com |
 | `amazon` | `amazon.com.be` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com enlaza a sell.amazon.com.be |
 | `amazon` | `amazon.eu` | <https://pay.amazon.com/> | 2026-12-22 | la página del titular en pay.amazon.com enlaza a pay.amazon.eu como su sitio para otros países |
@@ -592,12 +599,12 @@
 | `google` | `google.co.za` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.za» |
 | `google` | `google.co.zm` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zm» |
 | `google` | `google.co.zw` | <https://www.google.com/supported_domains> | 2026-12-20 | lista de dominios del titular servida por google.com; incluye «.google.co.zw» |
-| `google` | `google.com.ai` | <https://www.google.com.ai/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
-| `google` | `google.com.nf` | <https://www.google.com.nf/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
-| `google` | `google.com.tn` | <https://www.google.com.tn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.com.ai` | <https://www.google.com.ai/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com; además, la zona la responden ns1 a ns4.google.com y un certificado de los registros públicos (crt.sh, n.º 30064010450) cubre google.com y google.com.ai |
+| `google` | `google.com.nf` | <https://www.google.com.nf/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com; además, la zona la responden ns1 a ns4.google.com y un certificado de los registros públicos (crt.sh, n.º 30064010450) cubre google.com y google.com.nf |
+| `google` | `google.com.tn` | <https://www.google.com.tn/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com; además, la zona la responden ns1 a ns4.google.com y un certificado de los registros públicos (crt.sh, n.º 30064010450) cubre google.com y google.com.tn |
 | `google` | `google.dev` | <https://developers.google.com/> | 2026-12-22 | la página del titular en developers.google.com enlaza a ai.google.dev |
-| `google` | `google.gp` | <https://www.google.gp/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
-| `google` | `google.ng` | <https://google.ng/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com |
+| `google` | `google.gp` | <https://www.google.gp/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com; además, la zona la responden ns1 a ns4.google.com y un certificado de los registros públicos (crt.sh, n.º 30064010450) cubre google.com y google.gp |
+| `google` | `google.ng` | <https://google.ng/.well-known/assetlinks.json> | 2026-12-22 | verificación indirecta: el dominio sirve el mismo fichero de asociación de aplicaciones (assetlinks.json, con la misma declaración) que google.com; además, la zona la responden ns1 a ns4.google.com y un certificado de los registros públicos (crt.sh, n.º 30064010450) cubre google.com y google.ng |
 | `google` | `google.play` | <https://play.google.com/console/about/> | 2026-12-22 | la dirección del titular en play.google.com redirige a google.play/business/ |
 | `guardia-civil` | `guardiacivil.sede.gob.es` | <https://web.guardiacivil.es/es/index.html> | 2026-12-20 | la página de inicio del titular enlaza a guardiacivil.sede.gob.es |
 | `masmovil` | `masmovil.com` | <https://www.masmovil.es/> | 2026-12-20 | la página del titular en www.masmovil.es contiene la dirección https://api-digital.prod.k8s.masmovil.com/ |
@@ -608,7 +615,6 @@
 | `microsoft` | `microsoft.design` | <https://www.microsoft.com/design> | 2026-12-22 | la dirección del titular en www.microsoft.com redirige a microsoft.design |
 | `movistar` | `telefonica.com.br` | <https://www.telefonica.com/en/contact-us/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://ri.telefonica.com.br/ |
 | `movistar` | `telefonica.de` | <https://www.telefonica.com/en/> | 2026-12-20 | la página del titular en www.telefonica.com contiene la dirección https://www.telefonica.de/ |
-| `movistar` | `movistar.com.mx` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.mx |
 | `movistar` | `movistar.com.ve` | <https://www.telefonica.com/es/nosotros/marcas/movistar/> | 2026-12-22 | la página del titular en www.telefonica.com lista los sitios de Movistar por país; incluye www.movistar.com.ve |
 | `netflix` | `netflix.shop` | <https://www.netflix.com/> | 2026-12-20 | la página del titular en www.netflix.com contiene la dirección https://netflix.shop/ |
 | `netflix` | `netflix.net` | <https://jobs.netflix.com/> | 2026-12-22 | la página del titular en jobs.netflix.com enlaza a explore.jobs.netflix.net |
@@ -619,21 +625,20 @@
 | `octopus-energy` | `octopusenergy.it` | <https://octopusenergy.es/> | 2026-12-20 | la página del titular en octopusenergy.es contiene la dirección https://octopusenergy.it/ |
 | `openbank` | `openbank.de` | <https://www.openbank.es/> | 2026-12-20 | la página del titular en www.openbank.es contiene la dirección https://www.openbank.de/ |
 | `openbank` | `openbank.mx` | <https://www.openbank.es/> | 2026-12-20 | la página del titular en www.openbank.es contiene la dirección https://www.openbank.mx/ |
-| `orange` | `orange.be` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.be/ |
-| `orange` | `orange.co.bw` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.co.bw/ |
-| `orange` | `orange.eg` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.eg/ |
-| `orange` | `orange.fr` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.fr/ |
-| `orange` | `orange.jo` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.jo/ |
-| `orange` | `orange.jobs` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://orange.jobs/ |
-| `orange` | `orange.lu` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.lu/ |
-| `orange` | `orange.ma` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.ma/ |
-| `orange` | `orange.md` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://orange.md/ |
-| `orange` | `orange.mg` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.mg/ |
-| `orange` | `orange.pl` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.pl/ |
-| `orange` | `orange.ro` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.ro/ |
-| `orange` | `orange.tn` | <https://www.orange.com/en> | 2026-12-20 | la página del titular en www.orange.com contiene la dirección https://www.orange.tn/ |
-| `orange` | `orange-bissau.com` | <https://www.orange.com/en> | 2026-12-20 | la página de inicio del titular en orange.com enlaza a www.orange-bissau.com |
-| `orange` | `orange-business.com` | <https://www.orange.com/en> | 2026-12-20 | la página de inicio del titular en orange.com enlaza a www.orange-business.com |
+| `orange` | `orange.be` | <https://orange.jobs/gb/en/europe/belgium> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a corporate.orange.be |
+| `orange` | `orange.co.bw` | <https://orange.jobs/gb/en/africa-middle-east/botswana> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.co.bw |
+| `orange` | `orange.eg` | <https://orange.jobs/gb/en/africa-middle-east/egypt> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.eg |
+| `orange` | `orange.fr` | <https://techinsights.orange.com/en> | 2026-12-22 | la página del titular en techinsights.orange.com declara www.orange.fr entre sus direcciones |
+| `orange` | `orange.jo` | <https://orange.jobs/gb/en/africa-middle-east/jordan> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a orange.jo |
+| `orange` | `orange.jobs` | <https://newsroom.orange.com/> | 2026-12-22 | la página del titular en newsroom.orange.com enlaza a orange.jobs |
+| `orange` | `orange.ma` | <https://orange.jobs/gb/en/africa-middle-east/morocco> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a corporate.orange.ma |
+| `orange` | `orange.md` | <https://orange.jobs/gb/en/europe/moldova> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.md |
+| `orange` | `orange.mg` | <https://orange.jobs/gb/en/africa-middle-east/madagascar> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.mg |
+| `orange` | `orange.pl` | <https://orange.jobs/gb/en/europe/poland> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.pl |
+| `orange` | `orange.ro` | <https://orange.jobs/gb/en/europe/romania> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.ro |
+| `orange` | `orange.tn` | <https://orange.jobs/gb/en/africa-middle-east/tunisia> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange.tn |
+| `orange` | `orange-bissau.com` | <https://orange.jobs/gb/en/africa-middle-east/guinea-bissau> | 2026-12-22 | la página del titular en orange.jobs sobre ese país enlaza a www.orange-bissau.com |
+| `orange` | `orange-business.com` | <https://newsroom.orange.com/> | 2026-12-22 | la página del titular en newsroom.orange.com enlaza a www.orange-business.com |
 | `osakidetza` | `osakidetza.eus` | <https://www.osakidetza.euskadi.eus/ataria/> | 2026-12-20 | la página del titular en www.osakidetza.euskadi.eus contiene la dirección https://osasuneskola.osakidetza.eus/ |
 | `paack` | `paack.app` | <https://paack.co/> | 2026-12-20 | la página del titular en paack.co contiene la dirección https://mydeliveries.paack.app/ |
 | `packlink` | `packlink.com` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://api.packlink.com/ |
@@ -812,7 +817,7 @@ cortos (punto 6 del método). La fila dice solo qué se vio.
 | `dgt` | `dgt.gov.in` | <https://dgt.gov.in/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… DIRECTORATE GENERAL OF TRAINING» |
 | `dgt` | `dgt.nhs.uk` | <https://www.dgt.nhs.uk/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Home :: Dartford and Gravesham NHS Trust» |
 | `dgt` | `dgt.mef.gov.it` | <https://www.dgt.mef.gov.it/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Home - Dipartimento della Giustizia Tributaria» |
-| `gls` | `gls.de` | <https://www.gls.de/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… GLS Bank: Bank der Zukunft seit 1974 – Startseite - GLS Bank» |
+| `gls` | `gls.de` | <https://blog.gls.de/> | 2026-12-22 | otro titular con el mismo nombre: página servida bajo el dominio, título «Startseite - GLS Bank Magazin» |
 | `orange` | `orange.edu.au` | <https://www.orange.edu.au/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «… - Orange College» |
 | `orange` | `orange.k12.nj.us` | <https://orange.k12.nj.us/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Orange Public Schools - Home» |
 | `policia-nacional` | `policianacional.gob.hn` | <https://policianacional.gob.hn/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Inicio \| POLICIA NACIONAL DE HONDURAS» |
@@ -825,6 +830,7 @@ cortos (punto 6 del método). La fila dice solo qué se vio.
 | `simyo` | `simyo.nl` | <https://www.simyo.nl/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Sim Only, Prepaid & Telefoons op het beste KPN netwerk - Simyo» |
 | `telegram` | `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: la documentación del titular dice «Where t.me can also be telegram.me, telegram.dog…»; telegram.dog sirve «Telegram Messenger» |
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-22 | dominio del propio titular para enlaces cortos: la página del titular en apple.com enlaza a direcciones «apple.news/…» |
+| `docusign` | `docusign.mil` | <https://www.iana.org/domains/root/db/mil.html> | 2026-12-22 | otro titular con el mismo nombre: nombre bajo .mil, cuyo registro gestiona el «DoD Network Information Center» según IANA; el dominio sirve una página de acceso con el título «Docusign Account Login \| Sign in to Docusign» |
 
 ## Acortadores (`data/acortadores.txt`)
 

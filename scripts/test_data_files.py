@@ -1320,6 +1320,8 @@ BRAND_KINDS = ("empresa", "organismo")
 HOMONYM_OTHER_HOLDER = "otro titular con el mismo nombre"
 HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuarios"
 HOMONYM_OWN_SHORT_LINKS = "dominio del propio titular para enlaces cortos"
+OWN_SITE_ON_HOSTING_SOURCE = ("es un sitio propio del titular donde nadie más publica, y el nombre figura en una fuente "
+                              "de alojamientos")
 HOMONYMS_SENTENCE = ("de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios o para "
                      "enlaces cortos")
 # §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
@@ -1627,17 +1629,26 @@ class CheckerOwnData(unittest.TestCase):
             parent = h.split(".", 1)[1]
             self.assertFalse(h in rules or "*." + parent in rules, "%s: %s is a public suffix" % (bid, h))
 
-    def test_no_official_domain_is_an_own_shortener_or_hosting_entry(self):
-        # Director §132.2: an official domain leaves the shorteners and hosting lists (rules c3 and h3), so a name listed
-        # there is never official; the holder's own is a homonym.
-        listed = {d for name in ("acortadores.txt", "acortadores-exactos.txt", "alojamientos.txt",
-                                 "alojamientos-exactos.txt") for d in self.own(name)}
-        official = {d for b in self.brands() for d in b["domains"]}
-        self.assertTrue(listed and official)
-        self.assertEqual(official & listed, set())
-        # The holder's own short-link domain that an upstream shorteners source lists (§132.1).
-        self.assertNotIn("apple.news", official)
+    def test_the_holders_own_short_link_domain_is_a_homonym(self):
+        # Director §132.1: an upstream shorteners source lists it, so it is not official (the build would drop it from
+        # the shorteners list, rule c3). The own files: test_brand_domain_is_not_a_shortener_or_hosting_entry.
+        self.assertNotIn("apple.news", {d for b in self.brands() for d in b["domains"]})
         self.assertEqual(self.homonym_kinds().get(("apple", "apple.news")), HOMONYM_OWN_SHORT_LINKS)
+
+    def test_official_names_on_a_hosting_source_are_the_named_ones(self):
+        # Director §132.2 and §133.4: such a name is official only when it is the holder's own site where nobody else
+        # publishes, and its row says so. A new one goes to the director first.
+        said = {(c[0], c[1]) for c in register_rows("Marcas") if OWN_SITE_ON_HOSTING_SOURCE in c[4]}
+        self.assertEqual(said, {("amazon", "amazon.se")})
+        self.assertIn("amazon.se", {d for b in self.brands() for d in b["domains"]})
+
+    def test_an_app_association_file_never_stands_alone(self):
+        # Director §133.6: the file is public and can be copied; the row also names a datum the holder controls.
+        rows = [c for c in register_rows("Marcas") if "fichero de asociación" in c[4]]
+        self.assertTrue(rows)
+        for c in rows:
+            self.assertRegex(c[4], r"; además, .*(certificado de los registros públicos|servidores de nombres propios)",
+                             c[1])
 
     def test_must_have_brands_have_names(self):
         by_id = {b["id"]: b for b in self.brands()}
