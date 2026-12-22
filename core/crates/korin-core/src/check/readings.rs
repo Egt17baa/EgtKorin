@@ -292,6 +292,11 @@ fn may_be_a_name(text: &str, psl: &PublicSuffixes) -> bool {
     is_name(text) || head.is_some_and(is_name)
 }
 
+/// A character that UTS-46 maps to a full stop and nothing more, and [`is_dot`] does not count.
+fn is_plain_dot(c: char) -> bool {
+    matches!(c, '\u{2024}' | '\u{FE52}')
+}
+
 /// The first name of `stretch` that goes across a character that a browser may read as a dot
 /// ([`has_mapped_dot`]) and nobody can read, if it has one.
 pub(super) fn hidden_dot_name<'a>(
@@ -308,9 +313,11 @@ pub(super) fn hidden_dot_name<'a>(
     let mut left_out = 0usize;
     for c in stretch.chars() {
         if has_mapped_dot(c) {
-            left_out += c.len_utf8() - 1;
-            hidden.push((dotted.len(), left_out));
-            dotted.push('.');
+            // Most of them are something and a dot (`1.`, `a.m.`).
+            let read = if is_plain_dot(c) { "." } else { "x." };
+            left_out += c.len_utf8() - read.len();
+            dotted.push_str(read);
+            hidden.push((dotted.len() - 1, left_out));
         } else {
             dotted.push(c);
         }
@@ -318,7 +325,7 @@ pub(super) fn hidden_dot_name<'a>(
     let written = |at: usize| {
         let before = hidden.partition_point(|h| h.0 < at);
         let last = before.checked_sub(1).and_then(|i| hidden.get(i));
-        at + last.map_or(0, |h| h.1)
+        stretch.ceil_char_boundary(at + last.map_or(0, |h| h.1))
     };
     readings(&dotted, &[], false, psl, budget)
         .into_iter()

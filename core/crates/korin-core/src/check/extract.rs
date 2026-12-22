@@ -1739,15 +1739,25 @@ fn wide_len(rest: &str) -> usize {
     rest.len()
 }
 
+/// How many `%` and dots after a `%` that is no escape are looked past, so that a long row of them is
+/// not read again from each one.
+const MAX_SIGNS: usize = 32;
+
 /// Bytes of the unit of a name that starts `rest`, whose first character is `c`: a label character,
 /// a percent escape, or a character UTS-46 maps or ignores inside a name. A name is never cut at
 /// the last two, unless `ends` says so.
 fn name_unit(rest: &str, c: char, ends: Cut) -> Option<usize> {
     let in_name = match ends {
         Cut::Marks if c == '%' => {
-            // One that is no escape is part of the run when a name goes on after it.
-            let after = rest.get(1..)?.trim_start_matches(is_dot);
-            let goes_on = after.starts_with(is_label_char) || escape_len(after).is_some();
+            // One that is no escape is part of the run when a name goes on after it, past any
+            // other `%` and dots. Too many of them to look past count as a name that goes on.
+            let sign = |c: char| c == '%' || is_dot(c);
+            let mut after = rest.chars().skip(1);
+            let next = after.by_ref().take(MAX_SIGNS).find(|&c| !sign(c));
+            let goes_on = match next.or_else(|| after.next()) {
+                Some(c) => sign(c) || name_unit("", c, Cut::Marks).is_some(),
+                None => false,
+            };
             return escape_len(rest).or(goes_on.then_some(1));
         }
         Cut::Marks => is_label_char(c) || use_in_name(c) == UseInName::Mapped,
