@@ -787,8 +787,9 @@ fn scan(
             let long = if known { cut } else { Cut::Marks };
             // A link inside the run starts after a sign: `\u{2122}www.`.
             let run = rest.get(..run_len(rest, false, long)).unwrap_or(rest);
-            let rest = rest.get(..link_in(run)).unwrap_or(rest);
-            let mut end = i + run_len(rest, false, long);
+            let until = link_in(run);
+            let len = |joined, cut| run_len(rest, joined, cut).min(until);
+            let mut end = i + len(false, long);
             let run = text.get(i..end).unwrap_or_default();
             if !known && !run.contains('%') {
                 plain_until = end;
@@ -819,12 +820,12 @@ fn scan(
                 i = end;
                 continue;
             }
-            end = i + run_len(rest, false, cut);
+            end = i + len(false, cut);
             if i >= joined_until {
                 // `中国evil.example`: a name split where a script written without spaces touches
                 // another one is also looked at joined, once per joined run (so the work stays
                 // linear).
-                joined_until = i + run_len(rest, true, cut);
+                joined_until = i + len(true, cut);
                 let joined = text.get(i..joined_until).unwrap_or_default();
                 if let (Some(psl), true) = (psl, end < joined_until) {
                     push_bare_domains(joined, is_local(joined_until), cut, psl, &mut out);

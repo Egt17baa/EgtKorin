@@ -312,6 +312,8 @@ fn a_name_needs_no_known_suffix() {
         ),
         ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
         ("phish.invalid", "phi\nsh.invalid", Danger, true),
+        // The part before the link is no name on its own.
+        ("www.phish.invalid", "%www.phish.invalid", Danger, true),
         ("phiwww.sh.invalid", "phi\nwww.sh.invalid", Danger, false),
         (
             "tmwww.phish.invalid",
