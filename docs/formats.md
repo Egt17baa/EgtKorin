@@ -1330,17 +1330,35 @@ Siempre estas claves, en este orden, y ninguna más:
     nombre a la vista.
   - Pregunta lo que pregunta una tarjeta: si el nombre es peligroso. De una entrada con subdominios, pregunta
     por el nombre de la entrada.
-  - **Nombres que nunca se bloquean.** Con `phish.test` en la lista y `good.phish.test` entre los que nunca se
-    bloquean, `https://good.phish.test/a` es limpio, como su tarjeta. Solo si el nombre entero está escrito en
-    ASCII y sin nada más al lado: `x-good.phish.test`, `good.phish.test-x`, `good。phish.test` y
-    `Hola⏎good.phish.test` (quien quita el salto lee otro nombre) siguen sin ser completos, y también un texto
-    con `phish.test` a la vista en cualquier otro sitio.
+  - **Nombres que nunca se bloquean.** La red no cuenta un nombre de la lista, y solo en ese sitio del texto, si
+    se cumple todo esto:
+    - es el final de un nombre más largo, que llega por la izquierda hasta el primer carácter que no es una
+      letra, una cifra, un punto, un guion o un guion bajo, y por la derecha no tiene pegado más que puntos;
+    - el nombre largo es un host válido y está escrito entero en ASCII, sin nada quitado dentro (un salto de
+      línea, un carácter que se ignora);
+    - cada entrada de peligro del nombre de la lista queda anulada por un nombre que nunca se bloquea con más
+      etiquetas que él, y ninguna otra entrada bloquea el nombre largo;
+    - si justo antes hay un salto de línea o algo que se ignora y, antes de eso, un carácter de un nombre que no
+      es un punto, el nombre largo con ese carácter delante también cumple lo anterior: quien quita el salto lee
+      ese otro nombre.
+
+    Con `phish.test` en la lista y `good.phish.test` entre los que nunca se bloquean, `good.phish.test`,
+    `www.good.phish.test`, `ana@good.phish.test` y `Hola:⏎good.phish.test` pasan. No pasan
+    `x-good.phish.test`, `good.phish.test-x`, `_good.phish.test`, `good。phish.test`, `Hola⏎good.phish.test`,
+    `mail.phish.test`, ni un texto con `phish.test` a la vista en cualquier otro sitio.
   - Hace como mucho 100 000 preguntas por comprobación, entre todos los textos y lo que un QR oculta (un nombre
     que no es ASCII cuenta por 8), lee como mucho 64 descodificaciones de cada texto y mira el plazo. Pasado
     cualquiera de los tres, el informe lleva `unparsable` o `time_limit` y no es completo.
   - **Coste conocido**, solo con un nombre de la lista y nunca `danger`: no son completos un subdominio de una
     entrada exacta, un nombre que acaba en ella tras un guion (`mi-phish.test`), un correo que la lleva antes de
     la `@` y un enlace que la lleva en su ruta.
+  - **En la ruta, la consulta o el fragmento de una dirección.** Tras un esquema o `www.`
+    (`https://tienda.test/phish.test`) el nombre no tiene tarjeta: el enlace sale con su propio nivel (`nomatch`,
+    si no tiene señales) y el informe lleva `unparsable` y no es completo. Sin ellos (`tienda.test/phish.test`) el
+    nombre es además otro dominio escrito en el texto, con su tarjeta `danger`. Solo si lleva algo pegado que hace
+    otro nombre, o que no deja leerlo como un dominio (`tienda.test/mi-phish.test`, `tienda.test/phish.test_`,
+    `tienda.test/phish.test@b`), no hay `danger`: las tarjetas que salen dicen `nomatch`, y el informe es
+    `unchecked` con `unparsable`. La app no enseña ninguna de esas tarjetas como «Sin coincidencias».
   - **Límites conocidos**, textos con el nombre que pueden salir completos: un U+0020 dentro (`phish .test`);
     una letra o una cifra pegada, que hace otro nombre; un nombre de la lista que no es ASCII con una letra de
     cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
