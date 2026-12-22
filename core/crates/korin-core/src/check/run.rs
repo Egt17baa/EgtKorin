@@ -385,6 +385,7 @@ fn run(
     let asked = Lists {
         is_listed: &|name| lists.is_danger_entry(name),
         is_said: &|name| is_said(name, &signals),
+        is_spared: &|name, listed| lists.is_spared(name, listed),
     };
     let net = Net::of(&texts, &asked, &mut clock);
     if net.asked {

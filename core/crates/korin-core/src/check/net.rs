@@ -62,6 +62,8 @@ pub(crate) struct Lists<'a> {
     pub(crate) is_listed: &'a dyn Fn(&str) -> bool,
     /// A card says so already. It does not count for what is hidden.
     pub(crate) is_said: &'a dyn Fn(&str) -> bool,
+    /// The first name is never blocked, although the second, a part of it, is an entry.
+    pub(crate) is_spared: &'a dyn Fn(&str, &str) -> bool,
 }
 
 /// What was found in the texts of one check. Only [`Net::of`] says that nothing was. It has no
@@ -108,8 +110,6 @@ impl Net {
         let mut seen: HashSet<String> = HashSet::new();
         let hidden = texts.hidden.iter().map(|text| (text, true));
         for (text, hidden) in hidden.chain(texts.read.iter().map(|text| (text, false))) {
-            let is_asked =
-                |name: &str| (lists.is_listed)(name) && (hidden || !(lists.is_said)(name));
             // Each reading is decoded in every way in its turn.
             let mut waiting = vec![(*text).to_string()];
             let mut read = 0;
@@ -120,7 +120,7 @@ impl Net {
                 read += 1;
                 net.over |= read > READINGS;
                 if !net.is_done() {
-                    net.look_in(&reading, &mut map, &is_asked, clock);
+                    net.look_in(&reading, &mut map, lists, hidden, clock);
                     net.in_hidden = net.hit && hidden;
                 }
                 if net.is_done() {
@@ -141,7 +141,8 @@ impl Net {
         &mut self,
         text: &str,
         map: &mut Map,
-        is_listed: &dyn Fn(&str) -> bool,
+        lists: &Lists,
+        hidden: bool,
         clock: &mut Clock,
     ) {
         let mut run = Run::default();
@@ -163,11 +164,12 @@ impl Net {
                     run.push(Char {
                         c: m,
                         gap,
+                        written: c.is_ascii(),
                         side: !c.is_ascii_alphanumeric(),
                         weak_side: !is_letter,
                     });
                 } else {
-                    self.look_in_run(&run, is_listed, clock);
+                    self.look_in_run(&run, lists, hidden, clock);
                     run.clear();
                 }
                 gap = false;
@@ -176,11 +178,11 @@ impl Net {
                 return;
             }
         }
-        self.look_in_run(&run, is_listed, clock);
+        self.look_in_run(&run, lists, hidden, clock);
     }
 
     /// Asks about every stretch of `run` between two sides that has a dot.
-    fn look_in_run(&mut self, run: &Run, is_listed: &dyn Fn(&str) -> bool, clock: &mut Clock) {
+    fn look_in_run(&mut self, run: &Run, lists: &Lists, hidden: bool, clock: &mut Clock) {
         if !run.text.contains('.') {
             return;
         }
@@ -220,7 +222,12 @@ impl Net {
                 if !dotted || !is_end || (ascii && !strong) {
                     continue;
                 }
-                self.ask(run.between(start, end), ascii, is_listed);
+                let is_hit = |name: &str| {
+                    (lists.is_listed)(name)
+                        && (hidden || !(lists.is_said)(name))
+                        && !run.is_spared(start, end, lists)
+                };
+                self.ask(run.between(start, end), ascii, &is_hit);
                 if self.is_done() {
                     return;
                 }
@@ -254,6 +261,8 @@ struct Char {
     c: char,
     /// Something that is not read was right before it.
     gap: bool,
+    /// It is written like this, but for its case.
+    written: bool,
     /// It is a side of a name beside it, and of one with a character that is not ASCII.
     side: bool,
     weak_side: bool,
@@ -279,6 +288,37 @@ impl Run {
         self.text.clear();
         self.starts.clear();
         self.chars.clear();
+    }
+
+    /// The listed name from `start` to `end` is only the end of a longer one that is never blocked:
+    /// written whole, with nothing else beside it, so that every reader has that one.
+    fn is_spared(&self, start: usize, end: usize, lists: &Lists) -> bool {
+        // `at` goes on from the character before, with nothing dropped between them.
+        let goes_on = |at: usize| self.chars.get(at).is_some_and(|char| !char.gap);
+        let mut first = start;
+        while first > 0 && goes_on(first) {
+            first -= 1;
+        }
+        let mut last = end;
+        while goes_on(last) && self.chars.get(last).is_some_and(|char| char.c == '.') {
+            last += 1;
+        }
+        let inside = self.chars.get(first..last).unwrap_or_default();
+        if goes_on(last) || !inside.iter().all(|char| char.written) {
+            return false;
+        }
+        let (name, listed) = (self.between(first, end), self.between(start, end));
+        let is_spared = |name: &str| {
+            let is_name = parse_host(name).is_ok_and(|host| host.ascii == name);
+            is_name && (lists.is_spared)(name, listed)
+        };
+        // Who drops what is before it glues the character before that to it; a dot, one more label.
+        let glued = first.checked_sub(1).and_then(|at| self.chars.get(at));
+        let is_glued = |char: &Char| {
+            let name = format!("{}{name}", char.c);
+            char.c != '.' && !is_spared(&name)
+        };
+        is_spared(name) && !glued.is_some_and(is_glued)
     }
 
     fn between(&self, start: usize, end: usize) -> &str {

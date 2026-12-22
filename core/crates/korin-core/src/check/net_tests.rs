@@ -15,7 +15,12 @@ fn net_of(texts: &[&str], code: bool, is_listed: &dyn Fn(&str) -> bool, clock: &
         code,
     };
     let is_said = &|_: &str| false;
-    Net::of(&texts, &Lists { is_listed, is_said }, clock)
+    let lists = Lists {
+        is_listed,
+        is_said,
+        is_spared: &|_, _| false,
+    };
+    Net::of(&texts, &lists, clock)
 }
 
 /// The net of one text, whose only listed name is `listed`.
@@ -207,6 +212,77 @@ fn the_net_only_adds_a_doubt() {
     assert!(!pasted(&listed, "mail.phish.test y tienda.test").complete());
 }
 
+/// A name that is never blocked is one for the net too, wherever a reader has it whole. The listed
+/// name anywhere else still counts.
+#[test]
+fn a_name_that_is_never_blocked_is_not_the_listed_one() {
+    for kind in [MatchKind::Exact, MatchKind::Suffix] {
+        let lists = lists_without(&["phish.test"], kind, &["good.phish.test"]);
+        let good = |text: &str, code: bool| {
+            let report = if code {
+                qr(&lists, text)
+            } else {
+                pasted(&lists, text)
+            };
+            is_good(&report)
+        };
+        for text in [
+            "https://good.phish.test/a",
+            "good.phish.test",
+            "https://GOOD.phish.test/a",
+            "https://www.good.phish.test",
+            "Entra en good.phish.test.",
+            "Hola:\nhttps://good.phish.test\nGracias",
+            "ana@good.phish.test",
+            "https://tienda.test/?u=https%3A%2F%2Fgood%2Ephish.test%2F",
+        ] {
+            assert!(good(text, false) && good(text, true), "{kind:?}: {text:?}");
+        }
+        for text in [
+            "https://good.phish.test/a https://tienda.test/phish.test",
+            "https://good.phish.test/phish.test",
+            "https://good.phish.test/?u=phish.test",
+            "good.phish.test-phish.test",
+            "x-good.phish.test",
+            "xgood.phish.test",
+            "mail.phish.test",
+            "good.mail.phish.test",
+            "_good.phish.test_",
+            "good.phish.test_x",
+            "good.phish.test-x",
+            "good.phish.test.com",
+            "good\u{3002}phish.test",
+            "good.\nphish.test",
+            "goo\nd.phish.test",
+            "x\u{AD}good.phish.test",
+            "\u{F1}good.phish.test",
+            "good.phish.test\u{F1}",
+            "\u{2460}good.phish.test",
+        ] {
+            assert!(
+                !good(text, false) && !good(text, true),
+                "{kind:?}: {text:?}"
+            );
+        }
+        // Nor what a reader of codes gets.
+        assert!(!good(r"MECARD:N:Ana;NOTE:x\good.phish.test;;", true));
+    }
+    // What is only not listed is not spared, nor what another list has.
+    let lists = lists_without(
+        &["phish.test", "a.phish.test"],
+        MatchKind::Exact,
+        &["test.es", "phish.test.es"],
+    );
+    assert!(!is_good(&pasted(&lists, "https://b.phish.test")));
+    let both = lists_without(
+        &["phish.test", "good.phish.test", "very.good.phish.test"],
+        MatchKind::Exact,
+        &["good.phish.test"],
+    );
+    assert!(is_good(&pasted(&both, "https://good.phish.test")));
+    assert!(!is_good(&pasted(&both, "https://very.good.phish.test")));
+}
+
 // --- What is in view -----------------------------------------------------------------------------
 
 #[test]
@@ -312,6 +388,7 @@ fn the_questions_of_a_check_are_shared() {
     let lists = Lists {
         is_listed: &|name| name == "phish.test",
         is_said: &|_| true,
+        is_spared: &|_, _| false,
     };
     let of = |hidden: &str, read: &str| {
         let texts = Texts {
