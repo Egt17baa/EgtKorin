@@ -375,11 +375,9 @@
 | `amazon` | `amazon.com.be` | <https://sell.amazon.com/global-selling> | 2026-12-20 | la página del titular en sell.amazon.com enlaza a sell.amazon.com.be |
 | `apple` | `apple.com.cn` | <https://www.apple.com/> | 2026-12-20 | la página del titular en www.apple.com contiene la dirección https://www.apple.com.cn/ |
 | `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-20 | la página del titular en apple.com enlaza a apple.news |
-| `bbva` | `bbva.wd3.myworkdayjobs.com` | <https://www.bbva.com/es/empleo/> | 2026-12-20 | la página de empleo del titular en bbva.com enlaza a bbva.wd3.myworkdayjobs.com |
 | `correos-express` | `correosexpress.pt` | <https://www.correosexpress.es/> | 2026-12-20 | la página del titular en www.correosexpress.es contiene la dirección https://www.correosexpress.pt/ |
 | `deutsche-bank` | `deutschebank-dbdirect.com` | <https://www.deutsche-bank.es/> | 2026-12-20 | la página de inicio del titular enlaza a www.deutschebank-dbdirect.com |
 | `digi` | `digimobil.it` | <https://www.digimobil.es/> | 2026-12-20 | la página del titular en www.digimobil.es contiene la dirección https://www.digimobil.it/ |
-| `fedex` | `fedex.paradox.ai` | <https://careers.fedex.com/> | 2026-12-20 | la web de empleo del titular en careers.fedex.com enlaza a fedex.paradox.ai |
 | `gls` | `gls.dk` | <https://gls-group.com/DK/en/home/> | 2026-12-20 | la página del titular en gls-group.com contiene la dirección https://afhent.gls.dk/ |
 | `gls` | `gls-pakete.de` | <https://gls-group.com/> | 2026-12-20 | la página de inicio del titular en gls-group.com enlaza a www.gls-pakete.de |
 | `google` | `google.org` | <https://about.google/> | 2026-12-20 | la página del titular en about.google contiene la dirección https://www.google.org/ (a esa página enlaza la página de inicio en www.google.com) |
@@ -552,7 +550,6 @@
 | `packlink` | `packlink.fr` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://pro.packlink.fr/ |
 | `packlink` | `packlink.it` | <https://www.packlink.es/> | 2026-12-20 | la página del titular en www.packlink.es contiene la dirección https://pro.packlink.it/ |
 | `renfe` | `renfe.es` | <https://www.renfe.com/es/es> | 2026-12-20 | la página del titular en www.renfe.com contiene la dirección https://wsrestcorp.renfe.es/ |
-| `repsol` | `repsol.wd3.myworkdayjobs.com` | <https://www.repsol.com/es/index.cshtml> | 2026-12-20 | la página del titular en repsol.com enlaza a repsol.wd3.myworkdayjobs.com |
 | `santander` | `santander.be` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.be/ |
 | `santander` | `santander.cl` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://banco.santander.cl/ |
 | `santander` | `santander.co.uk` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.co.uk/ |
@@ -564,7 +561,6 @@
 | `santander` | `santander.com.uy` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.com.uy/ |
 | `santander` | `santander.de` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.de/ |
 | `santander` | `santander.pt` | <https://www.santander.com/en/home> | 2026-12-20 | la página del titular en www.santander.com contiene la dirección https://www.santander.pt/ |
-| `santander` | `santander.wd3.myworkdayjobs.com` | <https://www.santander.com/en/home> | 2026-12-20 | la página de inicio del titular enlaza a santander.wd3.myworkdayjobs.com |
 | `sepe` | `sepe.ibpms.redsara.es` | <https://www.sepe.es/HomeSepe/> | 2026-12-20 | la página de inicio del titular enlaza a sepe.ibpms.redsara.es |
 | `shein` | `shein.co.uk` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.co.uk/ |
 | `shein` | `shein.com.co` | <https://us.shein.com/> | 2026-12-20 | la página del titular en us.shein.com contiene la dirección https://www.shein.com.co/ |
