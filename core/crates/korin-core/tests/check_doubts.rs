@@ -879,3 +879,76 @@ fn a_name_across_a_break_is_asked_whatever_starts_on_each_side() {
         }
     }
 }
+
+/// What starts or ends with a dot or a hyphen at a line break is not a whole name: the name goes on.
+#[test]
+fn a_dot_at_a_line_break_goes_on_with_the_name() {
+    for name in [
+        "https://banco.test\n.phish.test",
+        "https://banco.test.\nphish.test",
+        "https://banco.test\n.phish.test/acceso",
+        "https://banco.test\r\n\u{3002}phish.test",
+        "https://banco.test\n%2Ephish.test",
+        "https://banco.test\n\u{AD}.phish.test",
+        "https://banco.test-\nphish.test",
+        "www.banco.test\n.phish.test",
+    ] {
+        for r in [text(&lists(&[]), name), qr(&lists(&[]), name)] {
+            // Without `https` it is a caution.
+            assert!(!r.complete() && r.level != NoMatch, "{name:?}: {r:#?}");
+            assert!(
+                r.items.iter().all(|i| i.level != NoMatch),
+                "{name:?}: {r:#?}"
+            );
+        }
+        assert_eq!(
+            text(&lists(&["phish.test"]), name).level,
+            Danger,
+            "{name:?}"
+        );
+    }
+    assert_rows(
+        &[
+            ("", "Mira https://banco.test\n.Gracias", NoMatch, true),
+            ("", "https://banco.test\n- Uno\n- Dos", NoMatch, true),
+            ("", "https://banco.test\nphish.test", NoMatch, true),
+        ],
+        text,
+    );
+}
+
+/// A user, a sign or a break before the host of a link, however long the link is.
+#[test]
+fn a_host_that_nobody_reads_is_never_clean_however_long_the_link() {
+    let long = format!("/{}", "a".repeat(4_200));
+    let (clean, listed) = (lists(&[]), lists(&["phish.test"]));
+    for (before, host) in [
+        ("ana@correo.test/https://", "ph%zish.test"),
+        ("https://", "p\u{4E2D}hish.test"),
+        ("https://", "phi\u{AB}sh.test"),
+        ("https://", "phi\u{AB}phish.test"),
+        ("https://", "\nphish.test"),
+        ("https://", "phi\nsh.test"),
+    ] {
+        for path in ["", "/", long.as_str()] {
+            let link = format!("{before}{host}{path}");
+            let r = text(&clean, &link);
+            assert!(
+                !r.complete() && r.level == Unchecked,
+                "{before}{host}: {r:#?}"
+            );
+            // What is on each side of a sign may be a word and a name of the text.
+            let cut = host.contains("phi\n") || host.contains('%');
+            let of_user = |text: &str| text == "correo.test";
+            assert!(
+                r.items
+                    .iter()
+                    .all(|i| !cut || i.level != NoMatch || of_user(&i.text)),
+                "{before}{host}: {r:#?}"
+            );
+            if host.replace('\n', "").ends_with("phish.test") {
+                assert_eq!(text(&listed, &link).level, Danger, "{before}{host}");
+            }
+        }
+    }
+}

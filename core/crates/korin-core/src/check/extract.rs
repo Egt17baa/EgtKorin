@@ -551,7 +551,8 @@ fn is_known_name(line: &str, psl: &PublicSuffixes) -> bool {
 /// that its pieces are no whole names. They do not between two lines that are whole names, each with
 /// a known suffix; nor after one, when the joined text is no name with a known suffix
 /// (`https://tienda.example⏎Gracias`). With `is_name` (after a scheme or `www.`) anything else is a
-/// cut; without it (`Hola⏎Ana`), only a name with a known suffix, or one that nobody can read.
+/// cut; without it (`Hola⏎Ana`), only a name with a known suffix, or one that nobody can read. Two
+/// lines with a dot or a hyphen between them are never two whole names (`banco.example⏎.phish.example`).
 fn is_cut(
     stretch: &str,
     breaks: &[usize],
@@ -563,11 +564,19 @@ fn is_cut(
     let mut start = 0usize;
     for (n, &at) in breaks.iter().enumerate() {
         let end = breaks.get(n + 1).copied().unwrap_or(stretch.len());
+    let goes_on = |before: Range<usize>, after: Range<usize>| {
+        let line = |line: Range<usize>| decoded_host(stretch.get(line).unwrap_or_default());
+        let joins = |c: char| is_dot(c) || c == '-';
+        line(before).trim_end_matches(is_ignored).ends_with(joins)
+            || line(after)
+                .trim_start_matches(is_ignored)
+                .starts_with(joins)
+    };
         let joined = found
             .iter()
             .any(|f| f.known && f.range.start < at && at < f.range.end);
         let before = is_whole(start..at);
-        if !(before && is_whole(at..end)) {
+        if goes_on(start..at, at..end) || !(before && is_whole(at..end)) {
             if joined || (is_name && !before) {
                 return true;
             }
