@@ -1095,8 +1095,9 @@ impl Collector {
 
     /// Looks for `name` in the lists, and nothing more.
     fn look_for(&mut self, name: &str) {
-        if name.contains('.') {
-            self.plain.insert(name.to_string());
+        let name = name.trim_matches(is_dot);
+        if has_dot(name) {
+            self.plain.insert(normalize_dots(name).into_owned());
         }
     }
 
@@ -1166,6 +1167,15 @@ impl Collector {
             || stretch.match_indices(['w', 'W']).any(|(at, _)| www(at));
         let found = readings(stretch, &[], local, in_link, psl, &mut self.budget);
         self.add_readings(stretch, found, link, source);
+        if !in_link && !local && needs_reading(stretch) {
+            // With a suffix that nobody knows: whole, without the signs around it, and each part
+            // between two signs.
+            let sign = |c: char| !is_label_char(c) && !is_dot(c) && c != '%';
+            let whole = [stretch, stretch.trim_matches(sign)];
+            for name in whole.into_iter().chain(stretch.split(sign)) {
+                self.look_for(name);
+            }
+        }
         // Across a symbol or a change of script too: the runs of the scan end there.
         if let Some(name) = hidden_dot_name(stretch, psl, &mut self.budget)
             && !local
@@ -1610,7 +1620,7 @@ fn push_host_without_last_label(
     if is_shorter_name(name, shorter, glued, psl) {
         out.push(Cow::Owned(format!("{before}{shorter}")), ItemSource::Link);
     } else if glued {
-        out.look_for(&normalize_dots(shorter));
+        out.look_for(shorter);
     }
 }
 

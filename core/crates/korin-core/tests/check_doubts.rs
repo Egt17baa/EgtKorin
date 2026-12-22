@@ -303,6 +303,14 @@ fn a_name_needs_no_known_suffix() {
             true,
         ),
         ("phish.invalid", "Mira phish.invalid.Gracias", Danger, true),
+        ("phish.invalid", "ana@phish.invalid\u{2033}", Danger, true),
+        (
+            "phish.invalid",
+            "\u{2122}phish.invalid\u{2122} hoy",
+            Danger,
+            true,
+        ),
+        ("phish.invalid", "%70h\u{2064}ish.invalid hoy", Danger, true),
         (
             "phish.invalid",
             "https://ana@\u{1F449}phish.invalid",
@@ -407,6 +415,9 @@ fn lines_with_whole_names_are_not_one_cut_name() {
             ("", "phi\nsh.test", Unchecked, false),
             ("", "Web\nAna\tana.test", Unchecked, false),
             ("", "Oferta/phi\nsh.test", Unchecked, false),
+            // Its first label cannot be read, and the sign after it changes its suffix.
+            ("", "\u{A70}phish.test\u{2122}", Unchecked, false),
+            ("", "xn--zz--9.phish.test\u{2122}", Unchecked, false),
             // The other half is no name of its own, or the joined one is a name.
             ("", "https://banco.es\ntafa.com", NoMatch, true),
             ("", "https://banco.co\nm/a", Unchecked, false),
@@ -521,6 +532,7 @@ fn a_percentage_is_a_percent_sign_after_a_digit() {
         ("", "ph%zish.test", Unchecked, false),
         ("", "10%ph%zish.test", Unchecked, false),
         ("", "Entra en %B8%80al.test", Unchecked, false),
+        ("", "Entra en ph%30%B9ish.test", Unchecked, false),
     ];
     assert_rows(&rows, text);
     assert_rows(&rows, qr);
@@ -551,8 +563,24 @@ fn a_disguised_name_may_be_as_long_as_a_host() {
     }
     let name = format!("{name}phish.test");
     assert!(name.len() > 190);
-    let r = text(&lists(&[&name]), &format!("\u{1F449}{name}"));
-    assert_eq!(r.level, Danger, "{:#?}", r.items);
+    for before in ["\u{1F449}", "\u{2122}", "x%C2%AB", "\u{2163}"] {
+        let r = text(&lists(&[&name]), &format!("{before}{name}"));
+        assert_eq!(r.level, Danger, "{before}: {:#?}", r.items);
+    }
+}
+
+/// A reader may take what follows the `%` of an escape as it is written, or stop at a letter that
+/// UTS-46 changes.
+#[test]
+fn an_escape_and_a_changed_letter_may_end_a_name() {
+    let rows = [
+        ("70hish.test", "%70hish.test", Danger, true),
+        ("20hish.test", "x%20hish.test", Danger, true),
+        ("phish.test", "\u{2163}phish.test", Danger, true),
+        ("", "\u{2163}phish.test", NoMatch, true),
+    ];
+    assert_rows(&rows, text);
+    assert_rows(&rows, qr);
 }
 
 /// A note, or any other text a contacts, calendar or mail app shows, is read as a message; a value

@@ -241,6 +241,7 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
     };
     let (mut out, mut broken, mut letters) = (Vec::new(), false, false);
     let mut piece = new("", true, false);
+    // A digit as written: one of an escape (`%B8%80x.example`, `%30%zx.example`) makes no percentage.
     let mut after_digit = false;
     for unit in units {
         let written = run.get(unit.start..unit.end).unwrap_or_default();
@@ -248,7 +249,7 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
         if unit.kind != Kind::Stop || unit.dot {
             piece.shown &= !unit.escape;
             letters |= text.contains(char::is_alphabetic);
-            after_digit = text.ends_with(|c: char| c.is_ascii_digit());
+            after_digit = !unit.escape && text.ends_with(|c: char| c.is_ascii_digit());
             piece.text.push_str(&text);
             continue;
         }
@@ -265,7 +266,6 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
             letters |= after.contains(char::is_alphabetic);
             new(after, shown, false)
         };
-        // The digit of an escape (`%B8%80x.example`) makes no percentage.
         after_digit = !unit.escape && next.text.ends_with(|c: char| c.is_ascii_digit());
         out.push(std::mem::replace(&mut piece, next));
     }
@@ -273,7 +273,8 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
     (out, broken)
 }
 
-/// `text` can be read, whole or in part, as a name. A text too long to tell may be one.
+/// `text`, or a part of it, ends in a known suffix as a name does, whether or not what comes before
+/// can be read. A text too long to tell may.
 pub(super) fn holds_a_name(text: &str, psl: &PublicSuffixes) -> bool {
     let mut budget = Budget {
         left: 4 * MAX_HOST_INPUT_BYTES,
@@ -287,13 +288,19 @@ pub(super) fn holds_a_name(text: &str, psl: &PublicSuffixes) -> bool {
         dotted.push_str(if hidden { "." } else { written });
     }
     // Not one that ends where the next word is glued on: that name is read on its own.
-    let glued = |found: &Found| {
-        let after = dotted.get(found.range.end..).unwrap_or_default();
+    let glued = |end: usize| {
+        let after = dotted.get(end..).unwrap_or_default();
         let word = after.trim_start_matches(is_dot);
         word.len() < after.len() && word.starts_with(is_label_char)
     };
-    let found = readings(&dotted, &[], false, false, psl, &mut budget);
-    budget.over || !found.iter().all(glued)
+    let units = units(&dotted);
+    let holds = parts(&dotted, &units, &[], false, false)
+        .iter()
+        .any(|part| {
+            let ends = part.ends(part.places().1, psl, &mut budget);
+            ends.iter().any(|(end, _)| !glued(end.at))
+        });
+    holds || budget.over
 }
 
 /// `text`, with something that needs reading, is a name or nobody can tell, whole or without its
@@ -398,6 +405,21 @@ pub(super) fn readings(
     }
     let units = units(text);
     let mut hosts = HashSet::new();
+    for part in parts(text, &units, breaks, local, any_suffix) {
+        part.readings(psl, budget, &mut hosts, &mut out);
+    }
+    out
+}
+
+/// The parts of `text`, whose units are `units`, for [`readings`].
+fn parts<'a>(
+    text: &'a str,
+    units: &'a [Unit],
+    breaks: &'a [usize],
+    local: bool,
+    any_suffix: bool,
+) -> Vec<Part<'a>> {
+    let mut out = Vec::new();
     let mut from = 0usize;
     // The place after the `%` of the escape before the part: `50%descuento.example`.
     let mut early = None;
@@ -411,16 +433,14 @@ pub(super) fn readings(
         if unit.is_some_and(|u| u.kind != Kind::Stop) && !double(i) {
             continue;
         }
-        let part = units.get(from..i).unwrap_or_default();
-        let part = Part {
+        out.push(Part {
             text,
-            units: part,
+            units: units.get(from..i).unwrap_or_default(),
             early,
             breaks,
             local: local && unit.is_none(),
             any_suffix,
-        };
-        part.readings(psl, budget, &mut hosts, &mut out);
+        });
         from = i + 1;
         early = unit.filter(|u| u.escape).map(|u| u.end - 2);
     }
@@ -525,25 +545,18 @@ impl Part<'_> {
         (starts, ends)
     }
 
-    fn readings(
+    /// The ones of `places` that end a name with a known suffix, each with the start of its last dot.
+    fn ends(
         &self,
+        places: Vec<Place>,
         psl: &PublicSuffixes,
         budget: &mut Budget,
-        hosts: &mut HashSet<String>,
-        out: &mut Vec<Found>,
-    ) {
-        let dots: Vec<&Unit> = self.units.iter().filter(|u| u.dot).collect();
-        let (Some(first), Some(last), Some(first_dot)) =
-            (self.units.first(), self.units.last(), dots.first())
-        else {
-            return;
-        };
-        let (starts, places) = self.places();
-        if starts.len() < 2 && places.len() < 2 && self.is_an_item(first, last) {
-            return;
-        }
-        // The ends of a name with a known suffix, each with the start of its last dot.
+    ) -> Vec<(Place, usize)> {
         let mut ends: Vec<(Place, usize)> = Vec::new();
+        let dots: Vec<&Unit> = self.units.iter().filter(|u| u.dot).collect();
+        let Some(first_dot) = dots.first() else {
+            return ends;
+        };
         for end in places.into_iter().filter(|e| e.at > first_dot.start) {
             let before = dots.partition_point(|d| d.end <= end.at);
             let mut dots = dots.get(..before).unwrap_or_default();
@@ -576,6 +589,24 @@ impl Part<'_> {
             }
         }
         ends.dedup();
+        ends
+    }
+
+    fn readings(
+        &self,
+        psl: &PublicSuffixes,
+        budget: &mut Budget,
+        hosts: &mut HashSet<String>,
+        out: &mut Vec<Found>,
+    ) {
+        let (Some(first), Some(last)) = (self.units.first(), self.units.last()) else {
+            return;
+        };
+        let (starts, places) = self.places();
+        if starts.len() < 2 && places.len() < 2 && self.is_an_item(first, last) {
+            return;
+        }
+        let ends = self.ends(places, psl, budget);
         // By how many places a reading leaves out between its ends, so the shortest come first.
         let mut nexts: Vec<(Place, usize)> = ends
             .iter()
