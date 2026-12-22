@@ -30,9 +30,9 @@
 //! letters are the ASCII ones and [`LETTERS`]. A stretch longer than the limit of a link is not
 //! plain. What comes after the first `/`, `?` or `#` of an address is not judged.
 //!
-//! Whatever was not judged is looked up in the danger lists, name by name ([`Gate::names`]), and so
-//! is what another reader may see: the text without the tabs and line breaks inside a stretch, and
-//! what comes after the first `/`, `?` or `#` of a plain address with no scheme.
+//! What a reader could take for the name of a stretch that is not plain is looked up in the danger
+//! lists ([`Gate::names`]), but not what is written before an `@`, nor a path. Those, and whatever is
+//! not judged, are for the last net (`check::net`), and no check is complete without it.
 
 use std::borrow::Cow;
 
@@ -56,13 +56,12 @@ pub(super) const ONLY_DOTS: &str =
 pub(super) const TEXT_WITH_A_DOT: &str = "⒈⒉⒊⒋⒌⒍⒎⒏⒐⒑⒒⒓⒔⒕⒖⒗⒘⒙⒚⒛㏂㏇㏘🄀";
 const SCHEMES: [&str; 2] = ["https://", "http://"];
 
-/// What the gate says of the texts of one check. The only way to have one is to give it a text.
+/// What the gate says of the texts of one check. The only way to have one is to give it a text, or
+/// to say that a text is not judged.
 #[derive(Debug)]
 pub(crate) struct Gate {
     /// The stretches that are not plain.
     odd: Vec<String>,
-    /// Texts that are not judged, or read in another way, only looked at for names.
-    asked: Vec<String>,
     /// The deadline passed before every stretch was judged.
     late: bool,
 }
@@ -70,7 +69,7 @@ pub(crate) struct Gate {
 impl Gate {
     /// Judges `text`, whose links have at most `link_bytes` bytes, until `clock` says to stop.
     pub(crate) fn of(text: &str, link_bytes: usize, clock: &mut Clock) -> Gate {
-        let mut gate = Gate::unjudged("");
+        let mut gate = Gate::unjudged();
         for stretch in text.split_whitespace() {
             if clock.step() {
                 gate.late = true;
@@ -78,21 +77,6 @@ impl Gate {
             }
             if !is_plain(stretch, link_bytes) {
                 gate.odd.push(stretch.to_string());
-            } else if let Some((_, path)) = stretch.split_once(['/', '?', '#'])
-                && !stretch.contains("://")
-            {
-                gate.asked.push(path.to_string());
-            }
-        }
-        let is_break = |c| matches!(c, '\t' | '\n' | '\r');
-        for part in text.split(|c: char| c.is_whitespace() && !is_break(c)) {
-            if clock.step() {
-                gate.late = true;
-                break;
-            }
-            let part = part.trim_matches(is_break);
-            if part.contains(is_break) {
-                gate.asked.push(part.replace(is_break, ""));
             }
         }
         gate
@@ -101,32 +85,20 @@ impl Gate {
     /// Adds what the gate said of another text of the same check.
     pub(crate) fn add(&mut self, other: Gate) {
         self.odd.extend(other.odd);
-        self.asked.extend(other.asked);
         self.late |= other.late;
     }
 
-    /// Adds a text of the same check that is not judged: only its names are looked up.
-    pub(crate) fn ask(&mut self, text: &str) {
-        let stretches = text.split_whitespace().map(str::to_string);
-        self.asked.extend(stretches);
-    }
-
-    /// The gate of a text that is not judged.
-    pub(crate) fn unjudged(text: &str) -> Gate {
-        let mut gate = Gate {
+    /// The gate of a text that is not judged: only the net looks at it.
+    pub(crate) fn unjudged() -> Gate {
+        Gate {
             odd: Vec::new(),
-            asked: Vec::new(),
             late: false,
-        };
-        gate.ask(text);
-        gate
+        }
     }
 
-    /// For each stretch that is not plain, or not judged, the pieces of it that a reader could take
-    /// for a name.
+    /// For each stretch that is not plain, the pieces of it that a reader could take for its name.
     pub(crate) fn names(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
-        let stretches = self.odd.iter().chain(&self.asked);
-        stretches.map(|stretch| names_in(stretch))
+        self.odd.iter().map(|stretch| names_in(stretch))
     }
 }
 
@@ -235,7 +207,6 @@ fn is_piece(head: &str, scheme: bool, path: bool) -> bool {
         Some((user, host)) => (Some(user), host),
         None => (None, head),
     };
-    let is_user = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
     let (host, port) = host.split_once(':').unwrap_or((host, "0"));
     user.is_none_or(|user| !user.is_empty() && user.chars().all(is_user))
         && is_digits(port)
@@ -302,13 +273,34 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || LETTERS.contains(c)
 }
 
-/// The runs of `stretch` that look like a name with a dot: letters, digits, dots, hyphens and
+/// The parts of `stretch` where the name of an address may be: not its path, nor what is written
+/// before its `@`.
+fn hosts_in(stretch: &str) -> impl Iterator<Item = &str> {
+    stretch.split("://").enumerate().flat_map(|(n, part)| {
+        let part = part.trim_start_matches('/');
+        // With no scheme, a word before a slash is no address (`Info/tienda.test`).
+        let host = if n > 0 { Some(0) } else { part.find('.') };
+        let after = host.and_then(|at| part.get(at..)).unwrap_or_default();
+        let path = after.find(['/', '?', '#']).map_or(0, |at| after.len() - at);
+        let part = part.get(..part.len() - path).unwrap_or_default();
+        let (users, host) = part.rsplit_once('@').unwrap_or(("", part));
+        let users = users.split('@').map(|user| user.trim_end_matches(is_user));
+        users.chain([host])
+    })
+}
+
+/// A character of what a plain address has before its `@`.
+fn is_user(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._+-".contains(c)
+}
+
+/// The runs of [`hosts_in`] that look like a name with a dot: letters, digits, dots, hyphens and
 /// underscores, without the ones of the last three at its ends; and each also without what follows
 /// the first hyphen of its last label.
 fn names_in(stretch: &str) -> impl Iterator<Item = &str> {
     let is_end = |c: char| ".-_".contains(c);
-    stretch
-        .split(move |c| !(is_name_char(c) || is_end(c)))
+    hosts_in(stretch)
+        .flat_map(move |host| host.split(move |c| !(is_name_char(c) || is_end(c))))
         .flat_map(|run| run.split(".."))
         .flat_map(move |run| {
             let run = run.trim_matches(is_end);

@@ -598,7 +598,9 @@ fn the_names_in_a_stretch_that_is_not_plain() {
         names("phish.test-Oferta-a"),
         ["phish.test-Oferta-a", "phish.test"]
     );
-    assert_eq!(names("https://a..phish.test/b.c"), ["phish.test", "b.c"]);
+    assert_eq!(names("https://a..phish.test/b.c"), ["phish.test"]);
+    assert_eq!(names("Info/a.test_/b.c://d.test?e.f"), ["a.test", "d.test"]);
+    assert_eq!(names("a.b@c_d.test,e.f_@g.test"), ["c_d.test", "g.test"]);
     assert_eq!(names("a_b.test\u{2764}hola"), ["a_b.test"]);
 }
 
@@ -642,7 +644,7 @@ fn every_way_in_passes_the_gate() {
 }
 
 /// No app opens the name of a network or the label of a place: how they are written is no doubt, but
-/// a listed name in them is «Peligro», and in a password it is said.
+/// with a listed name in them the check is not complete, and in a password it is said.
 #[test]
 fn a_value_that_no_app_opens_is_only_looked_up() {
     let clean = lists(&[], MatchKind::Exact);
@@ -653,6 +655,8 @@ fn a_value_that_no_app_opens_is_only_looked_up() {
         format!("geo:1,2?q={name}"),
     ] {
         assert!(qr(&clean, &code).complete(), "{code}");
+        assert_eq!(qr(&listed, &code).level, Level::Unchecked, "{code}");
+        let code = code.replace('\u{2776}', "");
         assert_eq!(qr(&listed, &code).level, Level::Danger, "{code}");
     }
     let r = qr(&listed, "WIFI:S:Casa;T:WPA;P:_phish.test_;;");
@@ -700,28 +704,59 @@ fn an_unknown_key_is_judged_as_text() {
     }
 }
 
-/// Two readers that no other part of the check has: one that drops a break in the text, and one that
-/// looks for names in the path of an address that is written plainly.
+/// The names across a break and in a path: the ones the extractor finds are «Peligro», and with the
+/// others the check is not complete.
 #[test]
-fn a_name_across_a_break_or_in_a_path_is_looked_up() {
+fn a_name_across_a_break_or_in_a_path_is_never_missed() {
     let listed = lists(&["phish.test"], MatchKind::Exact);
+    for (text, level) in [
+        ("banco.test/phi\nsh.test", Level::Danger),
+        ("https://banco.test/a?phi\r\nsh.test hoy", Level::Danger),
+        ("banco.test/phish.test", Level::Danger),
+        ("Web:banco.test#phish.test", Level::Danger),
+        ("(banco.test:80/a/b?c=phish.test&d=1)", Level::Danger),
+        ("_phish\n.test_", Level::Unchecked),
+        ("phish\r\n.test_ hoy", Level::Unchecked),
+        ("Hola _phi\tsh.te\nst_ hoy", Level::Unchecked),
+        ("p.ej/_phish.test_", Level::Unchecked),
+        ("1.2.3.4/_phish.test_", Level::Unchecked),
+        ("Web:(banco.test?_phish.test_)", Level::Unchecked),
+        ("https://banco.test/_phish.test_", Level::Unchecked),
+    ] {
+        assert_eq!(pasted(&listed, text).level, level, "{text:?}");
+        assert_eq!(qr(&listed, text).level, level, "{text:?}");
+    }
+}
+
+/// What is before an `@`, or in a path, is no name of the address: it gives no «Peligro», however the
+/// address is written.
+#[test]
+fn a_user_and_a_path_are_no_danger() {
+    let listed = lists(&["ana.test"], MatchKind::Exact);
     for text in [
-        "banco.test/phi\nsh.test",
-        "_phish\n.test_",
-        "phish\r\n.test_ hoy",
-        "Hola _phi\tsh.te\nst_ hoy",
-        "p.ej/_phish.test_",
-        "1.2.3.4/_phish.test_",
-        "Web:(banco.test?_phish.test_)",
-        "https://banco.test/a?phi\r\nsh.test hoy",
-        "banco.test/phish.test",
-        "Web:banco.test#phish.test",
-        "(banco.test:80/a/b?c=phish.test&d=1)",
+        "ana.test@mi_correo.test",
+        "ana.test@mi_correo.test,x+ana.test@correo.test",
+        "Correo:ana.test@correo.test",
+        "mailto:ana.test@correo.test",
+        "\u{2B50}https://tienda.test/perfil/x-ana.test",
+        "https://mi_tienda.test/perfil/x-ana.test",
+        "\u{2B50}tienda.test?u=x-ana.test",
+    ] {
+        for report in [pasted(&listed, text), qr(&listed, text)] {
+            assert_eq!(
+                (report.level, report.complete()),
+                (Level::Unchecked, false),
+                "{text:?}"
+            );
+        }
+    }
+    for text in [
+        "\u{2776}ana.test/a@b.test",
+        "Info/\u{2776}ana.test",
+        "a.test/https://\u{2776}ana.test",
+        "correo@ana.test\u{2776}",
+        "\u{2776}ana.test\u{2776}@a.test",
     ] {
         assert_eq!(pasted(&listed, text).level, Level::Danger, "{text:?}");
-        assert_eq!(qr(&listed, text).level, Level::Danger, "{text:?}");
     }
-    let r = pasted(&listed, "https://banco.test/_phish.test_");
-    // With a scheme only the last net sees it.
-    assert_eq!((r.level, r.complete()), (Level::Unchecked, false), "{r:#?}");
 }

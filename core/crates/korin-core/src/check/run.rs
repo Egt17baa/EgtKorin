@@ -30,9 +30,9 @@
 //!   no item in the text, the whole readings are its items; if there are only pieces, one is an item
 //!   that could not be read.
 //! - **Not written plainly.** A text with a stretch that the gate does not find plain
-//!   (`check::gate`) is never complete, whatever the rest of the check says, and every piece of that
-//!   stretch that looks like a name is looked up in the danger lists; and so are the names of what
-//!   the gate did not judge, and of a stretch without the breaks inside it.
+//!   (`check::gate`) is never complete, whatever the rest of the check says, and the pieces of that
+//!   stretch that a reader could take for its name are looked up in the danger lists, up to the first
+//!   one that is there.
 //! - **In view.** A check of a text with a listed name in view that no «Danger» card names
 //!   (`check::net`) is never complete either. The name is not said.
 //! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
@@ -324,7 +324,7 @@ fn run(
             items.push(item);
         }
     }
-    // And every name that the gate says was not judged, only for the danger lists.
+    // And the names of what the gate did not find plain, only for the danger lists.
     let mut seen = HashSet::new();
     if scan.gate.names().flatten().next().is_some() {
         doubts.note_item(&danger_list_issues(lists));

@@ -772,8 +772,8 @@ pub enum QrRead {
     Unjudged,
     /// Only how it is written is judged: a key that nobody knows, with its value.
     Raw,
-    /// The whole content of a form whose values are read one by one, or a key of it: only the danger
-    /// lists are asked about the names in it.
+    /// The whole content of a form whose values are read one by one, or a key of it: only the last
+    /// net looks at it (`check::net`).
     Whole,
 }
 
@@ -796,10 +796,7 @@ pub(crate) fn scan_values(
     let mut all = extract_with_spans("", psl, limits, clock);
     for value in values {
         let address = match value.read {
-            QrRead::Whole => {
-                all.gate.ask(&value.text);
-                continue;
-            }
+            QrRead::Whole => continue,
             QrRead::Raw => {
                 all.gate
                     .add(Gate::of(&value.text, limits.link_bytes, clock));
@@ -811,7 +808,7 @@ pub(crate) fn scan_values(
         };
         let mut scan = extract_with_spans(&value.text, psl, limits, clock);
         if value.read == QrRead::Unjudged {
-            scan.gate = Gate::unjudged(&value.text);
+            scan.gate = Gate::unjudged();
         }
         scan.join_breaks(&value.text, address, psl, limits, clock);
         all.append(scan, limits);
