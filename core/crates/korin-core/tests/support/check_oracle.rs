@@ -22,7 +22,7 @@
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
 //!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
 //!   is another word. Across the lines of any other text only the first half does.
-//! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`): nobody can read the
+//! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`, not `ph5%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
 //! - **A link longer than the limit is never clean** ([`Fault::Long`]).
@@ -433,7 +433,9 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         }
     }
     let host = host_of(name, frame, psl);
-    if frame.is_link() && frame.after == "/acceso" && name.is_ascii() {
+    // With a line break the link as written ends there, and it is short.
+    let one_line = name.is_ascii() && !name.contains(is_break);
+    if frame.is_link() && frame.after == "/acceso" && one_line {
         let limits = CheckLimits {
             link_bytes: 300,
             ..CheckLimits::default()
@@ -484,9 +486,9 @@ fn contact_with(url: &str) -> String {
     format!("MECARD:N:Ana;URL:{escaped};;")
 }
 
-/// `name`, in ASCII and under `.test`, or `.invalid` in a link, has a `%` between a letter and a name character that is no
-/// escape, or whose escapes are no text. A space, a `/` or another such sign written as an escape
-/// starts another word.
+/// `name`, in ASCII and under `.test`, or `.invalid` in a link, has a `%` between a letter and a name
+/// character that is no escape, or whose escapes are no text. A space, a `/` or another such sign
+/// written as an escape starts another word.
 fn has_broken_percent(name: &str, frame: Frame) -> bool {
     let suffix = name.ends_with(".test") || (frame.is_link() && name.ends_with(".invalid"));
     if !name.is_ascii() || !suffix {
@@ -497,7 +499,8 @@ fn has_broken_percent(name: &str, frame: Frame) -> bool {
     let mut at = 0;
     while let Some(c) = name.get(at..).and_then(|r| r.chars().next()) {
         if c != '%' {
-            letter |= c.is_ascii_alphabetic();
+            // Right after a digit, a `%` is a percentage, but not in the host of a link.
+            letter = c.is_ascii_alphabetic() || letter && (frame.is_link() || !c.is_ascii_digit());
             at += 1;
             continue;
         }
@@ -581,8 +584,13 @@ fn has_clean_piece(text: &str, frame: Frame, report: &CheckReport) -> bool {
 }
 
 /// The result of `host` and `rest` (which starts with `/`, `?` or `#`) is less complete without a
-/// scheme than with one. `host` is plain.
+/// scheme than with one. `host` is plain. A link of its own in `rest` is another address, which
+/// nobody may be able to read.
 pub fn path_fault(host: &str, rest: &str, clean: &CheckLists) -> Option<Fault> {
+    let lower = rest.to_ascii_lowercase();
+    if lower.contains("www.") || lower.contains("http") {
+        return None;
+    }
     let with = check(clean, &format!("https://{host}{rest}"));
     let without = check(clean, &format!("{host}{rest}"));
     (with.complete && !without.complete).then_some(Fault::Path)
