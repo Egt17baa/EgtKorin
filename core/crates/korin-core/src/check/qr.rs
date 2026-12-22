@@ -424,6 +424,9 @@ impl<'l> Out<'l> {
     }
 
     fn value(&mut self, text: &str, read: QrRead) {
+        if read != QrRead::Whole && holds_data(text) {
+            self.doubt(IssueCode::Unparsable);
+        }
         if !text.is_empty() {
             let text = text.to_string();
             self.links.push(QrValue { text, read });
@@ -1206,8 +1209,10 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             let head = out.clean(head, End::Wide);
             out.link(&vcard_unescape(&head));
         }
-        if is_encoded(parameters, &value) {
-            if BINARY.contains(&name.as_str()) && is_base64(&value) {
+        let encoding = encoding(parameters);
+        if encoding != Encoding::None {
+            let binary = encoding == Encoding::Base64 && BINARY.contains(&name.as_str());
+            if binary && is_base64(&value) {
                 continue;
             }
             // It is searched as it is written, and nobody can say what it reads as.
@@ -1334,26 +1339,49 @@ fn unfolded(body: &str) -> Vec<String> {
 /// The properties of a vCard that hold a picture, a sound or a key.
 const BINARY: [&str; 4] = ["PHOTO", "LOGO", "SOUND", "KEY"];
 
-/// The value of a vCard property is written in quoted-printable or base64 (`ENCODING=…`, or the
-/// name alone in a vCard 2.1; a `data:` value with `;base64`), which nobody decodes here.
-fn is_encoded(parameters: &str, value: &str) -> bool {
-    let named = parameters.split([';', ',']).any(|parameter| {
-        let (key, encoding) = parameter.split_once('=').unwrap_or(("ENCODING", parameter));
-        let encoding = encoding.trim().trim_matches('"');
-        key.trim().eq_ignore_ascii_case("ENCODING")
-            && ["QUOTED-PRINTABLE", "BASE64", "B", "Q"]
-                .iter()
-                .any(|e| encoding.eq_ignore_ascii_case(e))
-    });
-    named || strip_prefix_ci(value.trim(), "data:").is_some()
+/// How the value of a vCard property is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    /// As it reads.
+    None,
+    /// In base64.
+    Base64,
+    /// In quoted-printable, whatever else it says too.
+    Quoted,
 }
 
-/// `value` is base64 and nothing else, after its `data:…,`: no address can be written in it.
+/// The encoding that the parameters of a vCard property name: `ENCODING=…`, or the name alone in a
+/// vCard 2.1. Nobody decodes it here.
+fn encoding(parameters: &str) -> Encoding {
+    let mut found = Encoding::None;
+    for parameter in parameters.split([';', ',']) {
+        let (key, name) = parameter.split_once('=').unwrap_or(("ENCODING", parameter));
+        let name = name.trim().trim_matches('"');
+        let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+        if !key.trim().eq_ignore_ascii_case("ENCODING") {
+            continue;
+        }
+        if is(&["QUOTED-PRINTABLE", "Q"]) {
+            return Encoding::Quoted;
+        }
+        if is(&["BASE64", "B"]) {
+            found = Encoding::Base64;
+        }
+    }
+    found
+}
+
+/// `value` has only the characters of base64: no address can be written in it.
 fn is_base64(value: &str) -> bool {
-    let value = value.trim();
-    let data = strip_prefix_ci(value, "data:").unwrap_or(value);
-    data.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"+/=;,- ".contains(&b))
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"+/= \t".contains(&b))
+}
+
+/// A word of `text` is a `data:` address: a whole page may be written in it.
+fn holds_data(text: &str) -> bool {
+    text.split_whitespace()
+        .any(|word| strip_prefix_ci(word, "data:").is_some_and(|rest| rest.contains(',')))
 }
 
 /// The value of a `BEGIN`, `END` or `VERSION` line of a vCard.

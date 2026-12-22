@@ -774,15 +774,37 @@ fn every_value_of_a_qr_code_is_read() {
         "URL;BASE64:cGhpc2gudGVzdA==",
         "PHOTO;ENCODING=b:https://phi=73h.test/a.png",
         "NOTE:data:text/plain;base64,cGhpc2gudGVzdA==",
+        "PHOTO;ENCODING=QUOTED-PRINTABLE:https=3A//phish=2Etest/a",
+        "LOGO;ENCODING=QUOTED-PRINTABLE:https=3A//phish=2Etest/a",
+        "SOUND;QUOTED-PRINTABLE:https=3A//phish=2Etest/a",
+        "KEY;ENCODING=QUOTED-PRINTABLE;ENCODING=b:https=3A//phish=2Etest/a",
+        "PHOTO;QUOTED-PRINTABLE:phish=2Etest",
+        "PHOTO:data:text/html;base64,PGEgaHJlZj0iaHR0cHM6Ly9waGlzaC50ZXN0Ij4=",
+        "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
+        "PHOTO;ENCODING=b:data:text/html;base64,cGhpc2gudGVzdA==",
+        "X-WEB:data:text/html,hola",
     ] {
         let r = qr(&listed, &vcard(encoded));
+        assert!(!r.complete() && r.level != Empty, "{encoded}: {r:#?}");
+    }
+    let event = |line: &str| format!("BEGIN:VEVENT\nSUMMARY:Hola\n{line}\nEND:VEVENT");
+    for encoded in [
+        event("URL;ENCODING=QUOTED-PRINTABLE:https=3A//phish=2Etest"),
+        event("DESCRIPTION;ENCODING=QUOTED-PRINTABLE:Hola=20Ana"),
+        event("ATTACH;VALUE=URI:data:text/html;base64,cGhpc2gudGVzdA=="),
+        event("ATTACH;ENCODING=BASE64;VALUE=BINARY:cGhpc2gudGVzdA=="),
+        "data:text/html;base64,cGhpc2gudGVzdA==".to_string(),
+        r"MECARD:N:Ana;URL:data\:text/html\;base64,cGhpc2gudGVzdA==;;".to_string(),
+        "MECARD:N:Ana;NOTE:data:text/html,hola;;".to_string(),
+        "sms:600111222?body=data:text/html,hola".to_string(),
+    ] {
+        let r = qr(&listed, &encoded);
         assert!(!r.complete() && r.level != Empty, "{encoded}: {r:#?}");
     }
     // A picture holds no address.
     for picture in [
         "PHOTO;ENCODING=b;TYPE=JPEG:cGhpc2gudGVzdA==",
         "PHOTO;ENCODING=BASE64;JPEG:cGhpc2gudGVzdA==\n cGhpc2gudGVzdA==",
-        "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
     ] {
         let r = qr(&listed, &vcard(picture));
         assert_eq!((r.level, r.complete()), (Empty, true), "{picture}: {r:#?}");
