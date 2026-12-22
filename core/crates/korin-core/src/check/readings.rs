@@ -561,9 +561,9 @@ impl Part<'_> {
                 ends.push((end, dot.start));
             }
             // The next word glued to the name after a full stop.
-            let written = self.text.get(first.start..at).unwrap_or_default();
             if let Some((glued, dots)) = dots.split_last()
-                && (!known || last_label_looks_glued(written))
+                && (!known
+                    || last_label_looks_glued(self.text.get(glued.start..at).unwrap_or_default()))
                 && let Some(dot) = dots.last()
             {
                 let end = Place {
