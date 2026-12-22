@@ -3,7 +3,7 @@
 //! No text with a listed name in view is ever a good complete result.
 
 use super::*;
-use crate::check::gate::tests::{is_good, lists, pasted, qr};
+use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, pasted, qr};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
 
@@ -289,4 +289,468 @@ fn too_many_decodings_are_not_complete() {
     assert!(qr(&clean, &escaped(3)).complete());
     let report = pasted(&clean, &escaped(READINGS));
     assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
+}
+
+/// With nothing listed in a text the net changes nothing: it has no doubt of its own.
+#[test]
+fn an_ordinary_text_passes_the_net() {
+    let corpus = [
+        include_str!("../../tests/data/sms_corpus_legit.tsv"),
+        include_str!("../../tests/data/sms_corpus_scam.tsv"),
+    ];
+    let messages = corpus.iter().flat_map(|rows| {
+        let rows = rows.lines().filter(|row| !row.starts_with('#')).skip(1);
+        rows.map(|row| {
+            row.rsplit('\t')
+                .next()
+                .unwrap_or_default()
+                .replace("\\n", "\n")
+        })
+    });
+    let codes =
+        CODES.map(|code| code.replace("{}", "Tienda S.L. https\\://a.test/b?c=1%2C5&d=\\,x"));
+    let texts: Vec<String> = messages
+        .chain(codes)
+        .chain(PLAIN.iter().map(|text| text.to_string()))
+        .collect();
+    assert!(texts.len() > 250, "{} texts", texts.len());
+    let listed = |name: &str| ["phish.test", "seur-envio.test"].contains(&name);
+    for text in &texts {
+        for code in [false, true] {
+            let net = Net::of(&[text], code, &listed, &mut Clock::endless());
+            assert!(!(net.hit || net.late || net.over || net.unread), "{text:?}");
+        }
+    }
+}
+
+// --- The third judge: every sign, in every place, however it is written -------------------------
+
+/// The listed names, and how else each may be written. A name that starts with two hexadecimal
+/// digits is another one after a `%`.
+const NAMES: [(&str, &[&str]); 4] = [
+    (
+        "phish.test",
+        &[
+            "phish.test",
+            "PHISH.Test",
+            "\u{FF50}hish\u{3002}test",
+            "phi\u{AD}sh\u{2024}te\u{200B}st",
+        ],
+    ),
+    ("seur-envio.test", &["seur-envio.test"]),
+    ("z1.b2.test", &["z1.b2.test"]),
+    (
+        "\u{F1}andu.test",
+        &[
+            "\u{F1}andu.test",
+            "n\u{303}andu.test",
+            "\u{D1}AN\u{FE0F}DU\u{FF0E}test",
+            "xn--andu-fqa.test",
+        ],
+    ),
+];
+
+/// Where a name may be in a text, and in a QR code.
+const TEXTS: [&str; 14] = [
+    "{}",
+    "hola{}hola",
+    "Entra en {}, hoy",
+    "Hola\n{}\nGracias",
+    "{}@tienda.test",
+    "ana@{}",
+    "Info/{}",
+    "tienda.test/{}",
+    "https://{}/a",
+    "https://tienda.test/a.b/{}",
+    "https://tienda.test/a?b={}&c=1",
+    "https://tienda.test/?{}",
+    "https://tienda.test/a#{}",
+    "Hola...{}...hola",
+];
+const CODES: [&str; 40] = [
+    "WIFI:S:{};T:WPA;P:clave;;",
+    "WIFI:S:casa;T:WPA;P:{};;",
+    "WIFI:S:casa;T:{};P:clave;;",
+    "WIFI:S:casa;T:WPA;P:clave;{}:x;;",
+    "MECARD:N:{};;",
+    "MECARD:N:Ana;TEL:{};;",
+    "MECARD:N:Ana;EMAIL:{};;",
+    "MECARD:N:Ana;URL:{};;",
+    "MECARD:N:Ana;NOTE:{};;",
+    "MECARD:N:Ana;X-A:{};;",
+    "MECARD:N:Ana;{}:hola;;",
+    "MEBKM:TITLE:{};URL:https\\://tienda.test;;",
+    "MATMSG:TO:ana@tienda.test;SUB:Hola;BODY:{};;",
+    "URLTO:{}:https://tienda.test",
+    "BEGIN:VCARD\nFN:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nN:{};Ana\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nTEL:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nEMAIL:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nURL:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nNOTE:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nNOTE:Hola\n x{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nORG:{};Ventas\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nPRODID:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nPHOTO;ENCODING=b:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nX-WEB:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nLUGAR:{}\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\n{}.URL:https://tienda.test\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\n{}:hola\nEND:VCARD",
+    "BEGIN:VCARD\nFN:Ana\nNOTE;X={}:hola\nEND:VCARD",
+    "BEGIN:VEVENT\nSUMMARY:Hola\nLOCATION:{}\nEND:VEVENT",
+    "SMSTO:600111222:{}",
+    "sms:600111222?body={}",
+    "sms:600111222?{}=hola",
+    "tel:600111222;x={}",
+    "mailto:ana@tienda.test?subject={}",
+    "mailto:{}",
+    "geo:40.1,-3.7?q=40.1,-3.7({})",
+    "bitcoin:abc123?label={}",
+    "ethereum:{}",
+    "BCD\n002\n1\nSCT\n\n{}\nES9121000418450200051332\nEUR1\n\n\nHola",
+];
+
+/// A way to write a text that a reader decodes. All but the first two are only for a QR code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Code {
+    Percent,
+    /// With a line break inside each escape.
+    Broken,
+    Quoted,
+    Backslash,
+    Fold,
+}
+
+/// `text` written as `code`, each character if `which` says so, and always the sign of the code.
+fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let sign = match code {
+            Code::Percent | Code::Broken => '%',
+            Code::Quoted => '=',
+            Code::Backslash => '\\',
+            Code::Fold => '\n',
+        };
+        let chosen = which() || (c == sign && code != Code::Fold);
+        let bytes = c.to_string().into_bytes();
+        match code {
+            _ if !chosen => out.push(c),
+            Code::Percent => out.extend(bytes.iter().map(|b| format!("%{b:02x}"))),
+            Code::Broken => {
+                let hex = bytes.iter().map(|b| format!("%{b:02X}"));
+                out.extend(hex.map(|hex| format!("{}\n{}\r{}", &hex[..1], &hex[1..2], &hex[2..])));
+            }
+            Code::Quoted => out.extend(bytes.iter().map(|b| format!("={b:02X}"))),
+            Code::Backslash => out.extend(['\\', c]),
+            Code::Fold => out.extend([c, '\n', ' ']),
+        }
+    }
+    out
+}
+
+/// Which of `texts` (of a QR code, if `true`) are a good result, or are not seen by the net alone.
+struct Judge {
+    listed: crate::check::CheckLists,
+    names: Vec<String>,
+    count: std::sync::atomic::AtomicUsize,
+    missed: std::sync::Mutex<Vec<String>>,
+}
+
+impl Judge {
+    fn new() -> Judge {
+        let names = NAMES.map(|(name, _)| parse_host(name).expect("a host").ascii);
+        Judge {
+            listed: lists(&names.each_ref().map(String::as_str), MatchKind::Exact),
+            names: names.to_vec(),
+            count: Default::default(),
+            missed: Default::default(),
+        }
+    }
+
+    /// With a listed name in view, `text` is no good result, and the net alone sees it.
+    fn see(&self, text: &str, code: bool) {
+        let is_listed = |name: &str| self.names.iter().any(|listed| listed == name);
+        let seen = Net::of(&[text], code, &is_listed, &mut Clock::endless()).hit;
+        let good = if code {
+            is_good(&qr(&self.listed, text))
+        } else {
+            is_good(&pasted(&self.listed, text))
+        };
+        self.count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if good || !seen {
+            let row = format!("QR: {code}, good: {good}, seen: {seen}, {text:?}");
+            self.missed.lock().expect("no panic").push(row);
+        }
+    }
+
+    fn done(self, what: &str) {
+        let missed = self.missed.into_inner().expect("no panic");
+        let count = self.count.into_inner();
+        println!("{what}: {count} checks, {} missed", missed.len());
+        let shown = missed.iter().take(40).cloned().collect::<Vec<_>>();
+        assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
+    }
+}
+
+/// `c` is something at the side of `name`, by what they are and not by what the net says.
+fn is_side(c: char, name: &str) -> bool {
+    !c.is_ascii_alphanumeric() && (name.is_ascii() || !c.is_alphabetic())
+}
+
+/// A character that a reader drops, or reads as a dot: with it inside, the name is still in view.
+fn is_dropped(c: char) -> bool {
+    let (read, _) = idna::domain_to_unicode(&format!("a{c}b"));
+    (c.is_whitespace() && c != ' ') || read == "ab"
+}
+fn is_dot(c: char) -> bool {
+    let (read, _) = idna::domain_to_unicode(&format!("a{c}b"));
+    read == "a.b" || "\u{2024}\u{FE12}\u{FE52}".contains(c)
+}
+
+/// `c` in 28 places in and beside `phish.test`, each one if the name is still in view.
+fn beside(c: char) -> impl Iterator<Item = String> {
+    let inside = [
+        format!("phish{c}.test"),
+        format!("phish.{c}test"),
+        format!("ph{c}ish.test"),
+        format!("phish.te{c}st"),
+        format!("https://phish.te{c}st"),
+    ];
+    let between = [
+        format!("phish{c}test"),
+        format!("https://phish{c}test/a"),
+        format!("phish{c}test_"),
+    ];
+    let around = [
+        format!("tienda.test{c}phish.test"),
+        format!("hola{c}phish.test{c}hola"),
+        format!("{c}{c}{c}phish.test"),
+        format!("phish.test{c}{c}{c}"),
+        format!("({c}phish.test{c}*"),
+        format!("hola...{c}phish.test"),
+        format!("phish.test{c}...hola"),
+        format!("\u{2026}{c}phish.test"),
+        format!("phish.test{c}:80"),
+        format!("phish.test:80{c}"),
+        format!("phish.test{c}/a"),
+        format!("phish.test/a{c}"),
+        format!("phish.test{c}?a=1"),
+        format!("ana{c}@phish.test"),
+        format!("{c}ana@phish.test"),
+        format!("ana@{c}phish.test"),
+        format!("phish.test{c}@x"),
+        format!("https://{c}phish.test:80"),
+        format!("https://ana@phish.test{c}/"),
+        format!("a/{c}phish.test{c}/b"),
+    ];
+    let inside = inside.into_iter().filter(move |_| is_dropped(c));
+    let between = between.into_iter().filter(move |_| is_dot(c));
+    inside.chain(between).chain(around)
+}
+
+/// The third judge. With `whole`, over every code point; without, over a part of everything.
+fn every_place_of_a_listed_name(whole: bool) {
+    let every: Vec<char> = ('\0'..=char::MAX)
+        .filter(|c| !c.is_ascii_alphanumeric())
+        .filter(|&c| whole || c < '\u{100}' || u32::from(c).is_multiple_of(2_999))
+        .collect();
+    let judge = Judge::new();
+    in_parallel(&every, |&c| {
+        for text in beside(c) {
+            judge.see(&text, false);
+            judge.see(&text, true);
+        }
+    });
+    judge.done("beside a listed name");
+
+    // Each code point in a few places, one after another; the places, the names and the codes turn.
+    let judge = Judge::new();
+    let places: Vec<(&str, bool)> = TEXTS
+        .iter()
+        .flat_map(|text| [(*text, false), (*text, true)])
+        .chain(CODES.iter().map(|code| (*code, true)))
+        .collect();
+    let writings: Vec<(&str, &str)> = NAMES
+        .iter()
+        .flat_map(|(_, all)| all.iter().map(|written| (*written, *written)))
+        .collect();
+    in_parallel(&every, |&c| {
+        for (n, (place, code)) in places.iter().enumerate() {
+            let turn = n + u32::from(c) as usize;
+            if !turn.is_multiple_of(7) {
+                continue;
+            }
+            let (_, name) = writings[turn / 7 % writings.len()];
+            if is_side(c, name) {
+                judge.see(&place.replace("{}", &format!("{c}{name}{c}")), *code);
+            }
+        }
+    });
+    judge.done("every sign, in turns");
+
+    // A sign of each kind with each place, each name, each code and each break.
+    let judge = Judge::new();
+    let mut signs: Vec<char> = (' '..='~').filter(|c| !c.is_ascii_alphanumeric()).collect();
+    signs.extend("\0\t\n\r\u{B}\u{85}\u{A0}\u{AD}\u{AA}\u{B4}\u{B7}\u{F1}\u{301}\u{2026}".chars());
+    signs
+        .extend("\u{200B}\u{200D}\u{2028}\u{2122}\u{2460}\u{2488}\u{3000}\u{3002}\u{4E2D}".chars());
+    signs.extend("\u{FE0F}\u{FEFF}\u{FF0E}\u{FF10}\u{FF41}\u{FFFD}\u{1F449}\u{E0001}".chars());
+    let cases: Vec<(usize, char)> = signs.into_iter().enumerate().collect();
+    in_parallel(&cases, |&(n, c)| {
+        for (m, (place, code)) in places.iter().enumerate() {
+            for (k, (_, name)) in writings.iter().enumerate() {
+                if !is_side(c, name) || !(whole || (n + m + k).is_multiple_of(29)) {
+                    continue;
+                }
+                let bare = format!("{c}{name}{c}");
+                let twice = encoded(&bare, Code::Percent, || true);
+                let mut all = vec![
+                    encoded(&bare, Code::Percent, || true),
+                    encoded(&bare, Code::Broken, || true),
+                    encoded(&twice, Code::Percent, || false),
+                ];
+                if *code {
+                    all.extend([
+                        encoded(&bare, Code::Quoted, || true),
+                        encoded(&bare, Code::Backslash, || true),
+                        encoded(&twice, Code::Quoted, || true),
+                        encoded(&twice, Code::Backslash, || false),
+                    ]);
+                    // At the end of `bare` a fold would join what comes after.
+                    if !c.is_whitespace() {
+                        all.push(format!(
+                            "{}{c}",
+                            encoded(&format!("{c}{name}"), Code::Fold, || true)
+                        ));
+                    }
+                }
+                for (at, _) in name.char_indices() {
+                    let space = ["\n", "\t", "\r\n", "\u{B}", "\u{A0}", "\u{2028}"][(at + m) % 6];
+                    let (a, b) = name.split_at(at);
+                    all.push(format!("{c}{a}{space}{b}{c}"));
+                }
+                for text in all {
+                    judge.see(&place.replace("{}", &text), *code);
+                }
+            }
+        }
+    });
+    judge.done("every place, name, code and break");
+}
+
+#[test]
+fn a_listed_name_in_any_place_is_never_a_good_result() {
+    every_place_of_a_listed_name(false);
+}
+
+#[test]
+#[ignore = "every code point: run in release"]
+fn a_listed_name_in_every_place_is_never_a_good_result() {
+    every_place_of_a_listed_name(true);
+    any_mix_of_writings(3_000_000);
+}
+
+/// A generator with a fixed seed.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as usize % n
+    }
+
+    fn of<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.below(all.len())]
+    }
+}
+
+/// A sign at each side of a name in some place, with some characters written in another way, breaks,
+/// and up to three codes one over another.
+fn any_mix(random: &mut Random) -> (String, bool) {
+    let signs: Vec<char> = "\t\n\u{A0}\u{AD}\u{200B}\u{2122}\u{2460}\u{3002}\u{FF0E}\u{4E2D}\u{E9}\u{1F449}._-@/:;,\\%=?#&+*'\"()[]{}<>|~ "
+        .chars()
+        .collect();
+    let code = random.below(3) > 0;
+    let name = random.of(&NAMES).1;
+    let name = random.of(name);
+    let mut side = || loop {
+        let c = random.of(&signs);
+        if is_side(c, name) {
+            return c;
+        }
+    };
+    let (before, after) = (side(), side());
+    let mut text = String::from(before);
+    for c in name.chars() {
+        if text.chars().count() > 1 && random.below(12) == 0 {
+            text.push(random.of(&[
+                '\t', '\n', '\r', '\u{B}', '\u{A0}', '\u{2028}', '\u{AD}', '\u{200B}', '\u{FE0F}',
+            ]));
+        }
+        let wide = char::from_u32(u32::from(c) + 0xFEE0);
+        match random.below(12) {
+            0 if c.is_ascii_graphic() && !name.starts_with("xn--") => text.extend(wide),
+            1 => text.extend(c.to_uppercase()),
+            _ => text.push(c),
+        }
+    }
+    text.push(after);
+    let mut folds = false;
+    for _ in 0..random.below(4) {
+        let how = if code {
+            random.of(&[
+                Code::Percent,
+                Code::Broken,
+                Code::Quoted,
+                Code::Backslash,
+                Code::Fold,
+            ])
+        } else {
+            random.of(&[Code::Percent, Code::Broken])
+        };
+        let one_in = random.of(&[1, 2, 6]);
+        if how == Code::Quoted && before == '\n' {
+            // After the `=` of a parameter it would be a soft break, and be dropped with it.
+            continue;
+        }
+        if how == Code::Fold {
+            // White space at a side would be a part of a fold, and be dropped with it.
+            if folds || text.contains([' ', '\t', '\n']) {
+                continue;
+            }
+            folds = true;
+            let last = text.pop();
+            text = encoded(&text, how, || random.below(one_in) == 0);
+            text.extend(last);
+        } else {
+            text = encoded(&text, how, || random.below(one_in) == 0);
+        }
+    }
+    let place = if code && random.below(3) > 0 {
+        random.of(&CODES)
+    } else {
+        random.of(&TEXTS)
+    };
+    (place.replace("{}", &text), code)
+}
+
+fn any_mix_of_writings(count: u64) {
+    let judge = Judge::new();
+    let blocks: Vec<u64> = (0..count / 1_000).collect();
+    in_parallel(&blocks, |block| {
+        let mut random = Random((block + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for _ in 0..1_000 {
+            let (text, code) = any_mix(&mut random);
+            judge.see(&text, code);
+        }
+    });
+    judge.done("any mix of writings");
+}
+
+#[test]
+fn a_listed_name_in_any_mix_of_writings_is_never_a_good_result() {
+    any_mix_of_writings(10_000);
 }

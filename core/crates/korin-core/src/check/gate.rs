@@ -109,8 +109,8 @@ impl Gate {
 pub(crate) struct Complete(bool);
 
 impl Complete {
-    /// Notes in `doubts`, as doubts of the whole check, that a text was not plain, or not judged whole, or that a listed name is in
-    /// view; the check is complete if there is no doubt.
+    /// Notes in `doubts`, as doubts of the whole check, that a text was not plain, or not judged
+    /// whole, or that a listed name is in view; the check is complete if there is no doubt.
     pub(crate) fn of(gate: &Gate, net: &Net, doubts: &mut Doubts) -> Complete {
         if gate.late || net.late {
             doubts.note(IssueCode::TimeLimit);

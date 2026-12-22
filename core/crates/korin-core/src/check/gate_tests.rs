@@ -141,6 +141,15 @@ fn shapes(name: &str) -> Vec<String> {
     out
 }
 
+/// How many of them the gate takes: with fewer, the first test would judge less and still pass.
+#[test]
+fn the_first_test_judges_enough_shapes() {
+    let count = |name| shapes(name).len();
+    assert_eq!(count("phish.test"), 832);
+    assert_eq!(count("www.phish.test"), 824);
+    assert_eq!(count("a-1.\u{F1}.PHISH.Test"), 832);
+}
+
 /// Checks each of `shapes` between each of `opens` and `closes`, in a few texts; returns how many
 /// texts there were and the ones that are plain and not «Peligro».
 fn judge(
@@ -445,79 +454,82 @@ fn every_code_point_that_the_standard_reads_as_a_dot_is_listed() {
 
 // --- What is plain ------------------------------------------------------------------------------
 
+/// Texts written plainly, none with an address that is listed.
+pub(in crate::check) const PLAIN: &[&str] = &[
+    "",
+    "Hola.",
+    "1.250,00",
+    "1.250,00\u{20AC}",
+    "12.30",
+    "22.12.2026",
+    "600.111.222",
+    "14.0.1",
+    "hola...que",
+    "hola\u{2026}que",
+    "...y",
+    "\u{A1}Ojo!...mira.esto",
+    "p.ej.",
+    "(p.ej.)",
+    "S.A.",
+    "S.L.U.",
+    "ma\u{F1}ana.Te",
+    "1234.Gracias",
+    "factura.pdf",
+    "foto-1.jpg",
+    "informe.v2.docx",
+    "ana.garcia+x@correo.test",
+    "<ana_b@correo.test>",
+    "https://tienda.test/a?b=%C3%A9#c",
+    "Https://tienda.test",
+    "www.tienda.test",
+    "tienda.test:8080/x",
+    "\u{AB}tienda.test\u{BB}",
+    "*tienda.test*",
+    "\u{2014}tienda.test\u{2014},",
+    "\u{BF}tienda.test?",
+    "https://tienda.test...",
+    "192.168.1.1",
+    "(192.168.1.1),",
+    "Web:192.168.1.1",
+    "http://192.168.1.1/a",
+    "https://ana@192.168.1.1:80",
+    "1.2.3/4",
+    "12.30.14/22.12.2026",
+    "14.0.1.2-beta",
+    "https://localhost",
+    "phish.xn--p1ai",
+    "50%de",
+    "\u{1F449}",
+    "\u{8C22}\u{8C22}\u{3002}",
+    "24/12/2026",
+    "tienda.test/a..b",
+    "_hola_",
+    "\u{2764}...hola",
+    // Every dot has a digit after it.
+    "12.30h",
+    "v1.2",
+    "(12.5%)",
+    "$1.250,50",
+    "1.5/2.5",
+    "9.30-14.00",
+    "+34.600.111.222",
+    "Total:1.250\u{20AC}",
+    "2.5kg...3.5kg",
+    "1.5\u{BA}",
+    // An ordinal.
+    "3.\u{BA}",
+    "(1.\u{AA}),",
+    "M.\u{AA}",
+    // A word and a colon.
+    "Web:tienda.test",
+    "Tel\u{E9}fono:https://tienda.test/a",
+    "mailto:ana@tienda.test",
+    "Hora:12.30",
+];
+
 #[test]
 fn what_is_plain() {
-    for text in [
-        "",
-        "Hola.",
-        "1.250,00",
-        "1.250,00\u{20AC}",
-        "12.30",
-        "22.12.2026",
-        "600.111.222",
-        "14.0.1",
-        "hola...que",
-        "hola\u{2026}que",
-        "...y",
-        "\u{A1}Ojo!...mira.esto",
-        "p.ej.",
-        "(p.ej.)",
-        "S.A.",
-        "S.L.U.",
-        "ma\u{F1}ana.Te",
-        "1234.Gracias",
-        "factura.pdf",
-        "foto-1.jpg",
-        "informe.v2.docx",
-        "ana.garcia+x@correo.test",
-        "<ana_b@correo.test>",
-        "https://tienda.test/a?b=%C3%A9#c",
-        "Https://tienda.test",
-        "www.tienda.test",
-        "tienda.test:8080/x",
-        "\u{AB}tienda.test\u{BB}",
-        "*tienda.test*",
-        "\u{2014}tienda.test\u{2014},",
-        "\u{BF}tienda.test?",
-        "https://tienda.test...",
-        "192.168.1.1",
-        "(192.168.1.1),",
-        "Web:192.168.1.1",
-        "http://192.168.1.1/a",
-        "https://ana@192.168.1.1:80",
-        "1.2.3/4",
-        "12.30.14/22.12.2026",
-        "14.0.1.2-beta",
-        "https://localhost",
-        "phish.xn--p1ai",
-        "50%de",
-        "\u{1F449}",
-        "\u{8C22}\u{8C22}\u{3002}",
-        "24/12/2026",
-        "tienda.test/a..b",
-        "_hola_",
-        "\u{2764}...hola",
-        // Every dot has a digit after it.
-        "12.30h",
-        "v1.2",
-        "(12.5%)",
-        "$1.250,50",
-        "1.5/2.5",
-        "9.30-14.00",
-        "+34.600.111.222",
-        "Total:1.250\u{20AC}",
-        "2.5kg...3.5kg",
-        "1.5\u{BA}",
-        // An ordinal.
-        "3.\u{BA}",
-        "(1.\u{AA}),",
-        "M.\u{AA}",
-        // A word and a colon.
-        "Web:tienda.test",
-        "Tel\u{E9}fono:https://tienda.test/a",
-        "mailto:ana@tienda.test",
-        "Hora:12.30",
-    ] {
+    for text in PLAIN {
         assert!(is_plain_text(text), "{text:?}");
     }
 }
@@ -638,6 +650,49 @@ fn the_doubt_of_the_gate_is_always_in_the_report() {
             assert!(!report.complete(), "{text:?}");
             assert_eq!(report.issues, [IssueCode::Unparsable], "{text:?}");
         }
+    }
+}
+
+/// Every part of the gate that decides alone in some text.
+#[test]
+fn no_part_of_the_gate_is_idle() {
+    let listed = lists(&["phish.test", "xn--andu-fqa.test"], MatchKind::Exact);
+    let long = format!("https://tienda.test/{})))", "a".repeat(LINK_BYTES + 2 - 23));
+    assert_eq!(long.len(), LINK_BYTES + 2);
+    for (text, level, complete) in [
+        // The last label has no hyphen.
+        ("phish.test-Oferta", Level::Danger, false),
+        // Every stretch, and every name in it, is looked up.
+        (
+            "\u{2776}tienda.test y \u{2776}phish.test",
+            Level::Danger,
+            false,
+        ),
+        (
+            "www.a.test\u{2776}mail.b.test\u{2776}phish.test",
+            Level::Danger,
+            false,
+        ),
+        ("\u{2776}\u{F1}andu.test", Level::Danger, false),
+        // The case of `www.`.
+        ("WWW.a..phish.test", Level::Danger, false),
+        // The signs at the ends count for the length.
+        (long.as_str(), Level::Unchecked, false),
+        // A port has only digits.
+        ("tienda.test:+80", Level::Unchecked, false),
+        // A path starts at a `?` too.
+        ("tienda.test?x=1", Level::NoMatch, true),
+        // A dot alone, or one with its number, is no name.
+        ("\u{2488} Abre la puerta", Level::Empty, true),
+        // Two dots are a run.
+        ("hola..tienda.test", Level::NoMatch, true),
+    ] {
+        let report = pasted(&listed, text);
+        assert_eq!(
+            (report.level, report.complete()),
+            (level, complete),
+            "{text:?}"
+        );
     }
 }
 
