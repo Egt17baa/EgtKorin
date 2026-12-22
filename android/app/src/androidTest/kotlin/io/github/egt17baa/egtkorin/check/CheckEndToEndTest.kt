@@ -331,13 +331,17 @@ class CheckEndToEndTest {
         ForeignApp.open(ui, text, share = false)
         val field = ui.find("the other app's field") { it.info.isEditable }
         field.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        ui.accessibilityFocus(field)
         val all = Bundle()
         all.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
         all.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, text.length)
         assertTrue("selected", field.info.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, all))
         val label = ui.string(R.string.check_process_text_label)
         var offered = emptyList<String>()
-        E2e.waitUntil("«$label» for the selection", CheckUi.STEP_MS, diagnose = { "offered: $offered" }) {
+        E2e.waitUntil("«$label» for the selection", CheckUi.STEP_MS, diagnose = {
+            "offered: $offered; the field took the accessibility focus; has it now: " +
+                "${field.info.isAccessibilityFocused}"
+        }) {
             field.info.refresh()
             offered = field.info.actionList.mapNotNull { it.label?.toString() }
             label in offered

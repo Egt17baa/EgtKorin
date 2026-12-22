@@ -93,9 +93,7 @@ internal class CheckUi(
 
     init {
         // The permission dialog's buttons and the photo picker are found by their view ids first.
-        val service = automation.serviceInfo
-        service.flags = service.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-        automation.serviceInfo = service
+        setServiceFlags(automation.serviceInfo.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS)
     }
 
     fun string(
@@ -148,6 +146,33 @@ internal class CheckUi(
         if (returned != true) E2e.shell("input tap ${found.bounds.centerX()} ${found.bounds.centerY()}")
         SystemClock.sleep(SETTLE_MS)
         return Click(what, found, target, before, returned).also { lastClick = it }
+    }
+
+    /**
+     * Gives [node] the accessibility focus, as TalkBack does before a person opens its actions: only then does Android
+     * put the apps that take a selection among the actions of a text field (`TextView.sendAccessibilityEventInternal`).
+     * A view takes that focus only while touch exploration is on (`View.requestAccessibilityFocus`), so it is asked for
+     * until then and no longer: with it on, `input tap` would explore instead of tapping.
+     */
+    fun accessibilityFocus(node: ScreenNode) {
+        val before = automation.serviceInfo.flags
+        setServiceFlags(before or AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE)
+        try {
+            var returned = false
+            E2e.waitUntil("the accessibility focus", STEP_MS, pollMs = POLL_MS, diagnose = {
+                "ACTION_ACCESSIBILITY_FOCUS returned $returned; focused: ${node.info.isAccessibilityFocused}; " +
+                    diagnostics()
+            }) {
+                returned = node.info.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                node.info.refresh() && node.info.isAccessibilityFocused
+            }
+        } finally {
+            setServiceFlags(before)
+        }
+    }
+
+    private fun setServiceFlags(flags: Int) {
+        automation.serviceInfo = automation.serviceInfo.also { it.flags = flags }
     }
 
     /** The first node [wanted] matches, scrolling down for it; fails with what is on screen after [timeoutMs]. */
