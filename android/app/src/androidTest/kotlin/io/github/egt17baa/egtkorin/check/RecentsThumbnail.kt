@@ -44,8 +44,8 @@ internal object RecentsThumbnail {
 
     /**
      * Home, and the thumbnail Android writes of task [task] because of it, compared with [frame]. The file of an
-     * earlier case is removed first (the cases share a task), so only a new one is read. [rightBefore] is the last thing
-     * done before Home, for a case that must not leave time between the two.
+     * earlier case is removed first (the cases share a task), so only a new one is read. [rightBefore] is the last
+     * thing done before Home, for a case that must not leave time between the two.
      */
     fun take(
         task: Int?,

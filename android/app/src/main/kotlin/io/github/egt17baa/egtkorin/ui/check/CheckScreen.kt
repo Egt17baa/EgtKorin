@@ -471,8 +471,8 @@ fun CheckRoute(
     }
     val scan = {
         val granted = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        // Refused for good, nothing is launched and this screen stays in front: no cover.
         when {
-            // Nothing is launched: this screen stays in front.
             !granted && !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
             !cover.begin() -> Unit
             granted -> startScan()

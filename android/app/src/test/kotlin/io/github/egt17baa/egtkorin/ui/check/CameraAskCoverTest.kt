@@ -56,8 +56,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
 /**
- * [CameraAskCover] on the real system entries and on the app's own checker ([OwnChecker]): `FLAG_SECURE` from the tap on
- * «Escanear QR», before anything is launched, until the capture returns or the screen is in front again, and through a
+ * [CameraAskCover] on the real system entries and on the app's own checker ([OwnChecker]): `FLAG_SECURE` from the tap
+ * on «Escanear QR», before anything is launched, until the capture returns or the screen is in front again, and through a
  * recreation. Each way back has its test: a flag left on would take from the person their own screenshot of a result.
  * What the recents image then holds is measured on the emulators (`recents_thumbnail case=permission_dialog_…` and
  * `case=home_after_the_scan_tap_…`).

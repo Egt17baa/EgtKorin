@@ -481,8 +481,7 @@ class LiveScanEndToEndTest {
     }
 
     /** A share of another app checked, [cover] put over it, and the thumbnail of its task against that screen. */
-    private fun overAShare(cover: () -> Unit): ThumbnailLook =
-        somethingOver(SHARE, cover, ::openAShare)
+    private fun overAShare(cover: () -> Unit): ThumbnailLook = somethingOver(SHARE, cover, ::openAShare)
 
     private fun openAShare() {
         ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)

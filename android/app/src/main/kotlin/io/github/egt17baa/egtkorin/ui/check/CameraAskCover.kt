@@ -83,9 +83,9 @@ internal class CameraAskCover(
 }
 
 /**
- * The [CameraAskCover] of this screen. A request or a capture that is up when the activity is recreated (a rotation, the
- * process ended) covers the new window too, until its answer comes to it. Android resumes a recreated activity for a
- * moment even under another one, so only the focus as well says that nothing is on top any more.
+ * The [CameraAskCover] of this screen. A request or a capture that is up when the activity is recreated (a rotation,
+ * the process ended) covers the new window too, until its answer comes to it. Android resumes a recreated activity for
+ * a moment even under another one, so only the focus as well says that nothing is on top any more.
  */
 @Composable
 internal fun rememberCameraAskCover(): CameraAskCover {
