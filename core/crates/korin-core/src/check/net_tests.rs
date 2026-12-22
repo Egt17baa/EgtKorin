@@ -3,7 +3,9 @@
 //! No text with a listed name in view is ever a good complete result.
 
 use super::*;
+use crate::check::doubts::Doubts;
 use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, lists_without, pasted, qr};
+use crate::check::gate::{Complete, Gate};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
 
@@ -320,10 +322,82 @@ fn what_is_in_view() {
         "=20phish=2Ete=\r\nst=20",
         "a.phi\r\n sh.test",
         "a.phi\n\tsh=2Etest",
+        // An escaped line break with a fold in it.
+        "Hola\\\n\tnphish.test",
+        "Hola\\\r\n nphish.test",
+        "phi=\r\nsh.test",
+        "phi=\nsh.test",
     ] {
         assert!(hits("phish.test", text, true), "{text:?}");
         assert!(!hits("phish.test", text, false), "{text:?}");
     }
+}
+
+/// Names as long as a name can be, and written with their marks apart.
+#[test]
+fn a_long_name_is_in_view() {
+    let label = "a".repeat(63);
+    let long = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+    assert_eq!(long.len(), 253);
+    assert!(hits(&long, &format!("x_{long}_x"), false));
+    let marks = |times: usize| "n\u{303}".repeat(times);
+    for text in [
+        format!("{}.test", marks(50)),
+        format!("{0}.{0}.{0}.{0}.test", marks(45)),
+    ] {
+        let listed = parse_host(&text).expect("a host").ascii;
+        assert!(hits(&listed, &format!("1_{text}_1"), false), "{text}");
+    }
+    // A joiner is a part of a name after some letters.
+    for joiner in ['\u{200C}', '\u{200D}'] {
+        let name = format!("\u{915}\u{94D}{joiner}\u{937}.test");
+        let listed = parse_host(&name).expect("a host").ascii;
+        let without = parse_host(&name.replace(joiner, "")).expect("a host").ascii;
+        assert_ne!(listed, without);
+        assert!(hits(&listed, &format!("1_{name}_1"), false), "{joiner:?}");
+    }
+}
+
+/// Each thing that the net says is enough for a check not to be complete.
+#[test]
+fn whatever_the_net_says_is_a_doubt() {
+    let of = |change: fn(&mut Net)| {
+        let mut net = net_of(&["casa"], true, &|_| false, &mut Clock::endless());
+        change(&mut net);
+        let mut doubts = Doubts::default();
+        let complete = Complete::of(&Gate::unjudged(), &net, &mut doubts).get();
+        (complete, doubts.issues(&[]))
+    };
+    assert_eq!(of(|_| {}), (true, Vec::new()));
+    for (change, issue) in [
+        (
+            (|net| net.late = true) as fn(&mut Net),
+            IssueCode::TimeLimit,
+        ),
+        (|net| net.over = true, IssueCode::Unparsable),
+        (|net| net.unread = true, IssueCode::TextTooLong),
+        (|net| net.hit = true, IssueCode::Unparsable),
+        (
+            |net| (net.hit, net.in_hidden) = (true, true),
+            IssueCode::WifiPasswordHoldsAddress,
+        ),
+    ] {
+        assert_eq!(of(change), (false, vec![issue]));
+    }
+}
+
+/// Only a «Peligro» card of the listed name, or of a subdomain of it, says it.
+#[test]
+fn a_card_of_another_name_or_a_lesser_one_does_not_say_it() {
+    let listed = lists(&["phish.test", "xphish.test"], MatchKind::Exact);
+    let path = "https://tienda.test/_phish.test_";
+    let report = pasted(&listed, &format!("https://xphish.test {path}"));
+    assert_eq!((report.level, report.complete()), (Level::Danger, false));
+    let report = pasted(&listed, &format!("https://phish.test {path}"));
+    assert_eq!((report.level, report.complete()), (Level::Danger, true));
+    // A user before the host is only «Precaución».
+    let report = pasted(&listed, "https://ana@mail.phish.test");
+    assert_eq!((report.level, report.complete()), (Level::Caution, false));
 }
 
 #[test]
@@ -400,6 +474,9 @@ fn the_questions_of_a_check_are_shared() {
         Net::of(&texts, &lists, &mut Clock::endless())
     };
     assert!(of(&hidden, &read).over);
+    // Neither is decoded without end.
+    let escaped = format!("a%{}41", "25".repeat(READINGS));
+    assert!(of(&escaped, "casa").over && of("casa", &escaped).over);
     // A card that names it says nothing of the password.
     let net = of("x_phish.test_", "casa");
     assert!(net.hit && net.in_hidden);

@@ -622,6 +622,11 @@ fn what_is_not_plain() {
         "caf\u{65}\u{301}.test",
         "\u{130}.test",
         "https://tienda.test\\a",
+        // One character that is a figure and a dot, and a letter.
+        "\u{2488}a",
+        // Signs that are beside a name for a person only.
+        "tienda.test%",
+        "#tienda.test",
     ] {
         // A colon at the end is one of the signs that may follow an address.
         assert_eq!(is_plain_text(text), text == "tienda.test:", "{text:?}");
@@ -857,6 +862,16 @@ fn a_name_across_a_break_or_in_a_path_is_never_missed() {
         assert_eq!(pasted(&listed, text).level, level, "{text:?}");
         assert_eq!(qr(&listed, text).level, level, "{text:?}");
     }
+}
+
+/// The other reading of a folded line is judged too, whatever names it has.
+#[test]
+fn a_folded_line_is_judged_with_its_space_too() {
+    let clean = lists(&[], MatchKind::Exact);
+    let card = |note: &str| format!("BEGIN:VCARD\nFN:Ana\nNOTE:{note}\nEND:VCARD");
+    assert!(qr(&clean, &card("https://tienda.test/ax_y.b1")).complete());
+    assert!(qr(&clean, &card("https://tienda.test/a\n 1.5")).complete());
+    assert!(!qr(&clean, &card("https://tienda.test/a\n x_y.b1")).complete());
 }
 
 /// What is before an `@`, or in a path, is no name of the address: it gives no «Peligro», however the

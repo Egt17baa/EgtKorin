@@ -19,6 +19,18 @@ const BRANDS: &[u8] =
     br#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}"#;
 
 fn lists_without(listed: &[&str], absent: Option<(ListSlot, MissingWhy)>) -> CheckLists {
+    load(listed, &[], absent)
+}
+
+fn lists_with_shortener(name: &str) -> CheckLists {
+    load(&[], &[name], None)
+}
+
+fn load(
+    listed: &[&str],
+    shorteners: &[&str],
+    absent: Option<(ListSlot, MissingWhy)>,
+) -> CheckLists {
     let kfl = |names: &[&str]| {
         DomainSet::build_with_key(
             [7; 16],
@@ -27,7 +39,7 @@ fn lists_without(listed: &[&str], absent: Option<(ListSlot, MissingWhy)>) -> Che
         .to_bytes()
         .expect("serialises")
     };
-    let (phishing, empty) = (kfl(listed), kfl(&[]));
+    let (phishing, shorteners, empty) = (kfl(listed), kfl(shorteners), kfl(&[]));
     let input = |slot, bytes| match absent {
         Some((absent, MissingWhy::NotGiven)) if absent == slot => ListInput::NotGiven,
         Some((absent, _)) if absent == slot => ListInput::Unreadable,
@@ -36,7 +48,7 @@ fn lists_without(listed: &[&str], absent: Option<(ListSlot, MissingWhy)>) -> Che
     CheckLists::load(CheckListsInput {
         phishing: input(ListSlot::Phishing, phishing.as_slice()),
         malware: input(ListSlot::Malware, empty.as_slice()),
-        shorteners: input(ListSlot::Shorteners, empty.as_slice()),
+        shorteners: input(ListSlot::Shorteners, shorteners.as_slice()),
         hosting: input(ListSlot::Hosting, empty.as_slice()),
         psl: input(ListSlot::Psl, KPS1),
         brands: input(ListSlot::Brands, BRANDS),
@@ -1061,6 +1073,39 @@ fn a_line_break_of_a_field_ends_a_name() {
     let listed = lists(&["nphish.test"]);
     let r = qr(&listed, r"BIZCARD:N:Ana;C:Madrid \nphish.test;;");
     assert_eq!(r.level, Danger, "{r:#?}");
+}
+
+/// The name of a stretch that is not written plainly is only looked up in the danger lists, says
+/// what its card could not check, and has the time of the check.
+#[test]
+fn a_name_that_is_not_plain_has_the_bounds_of_a_card() {
+    let odd = "Info/\u{2776}ana.test";
+    let absent = Some((ListSlot::Shorteners, MissingWhy::NotGiven));
+    let r = text(&lists_without(&["ana.test"], absent), odd);
+    let missing = IssueCode::ListMissing(ListSlot::Shorteners);
+    assert_eq!(r.level, Danger, "{r:#?}");
+    assert_eq!(r.items[0].issues, [missing], "{r:#?}");
+    // Past the deadline it is not looked up.
+    let listed = lists(&["ana.test"]);
+    let r = check_text(&listed, odd, Instant::now(), &CheckLimits::default());
+    assert_eq!(r.level, Unchecked, "{r:#?}");
+    assert!(r.issues.contains(&IssueCode::TimeLimit), "{r:#?}");
+    // A shortener is no danger.
+    let r = text(&lists_with_shortener("ana.test"), odd);
+    assert_eq!(r.level, Unchecked, "{r:#?}");
+}
+
+/// What only the last net asked needs the danger lists too.
+#[test]
+fn a_name_that_only_the_net_sees_needs_the_danger_lists() {
+    for slot in [ListSlot::Phishing, ListSlot::Malware] {
+        let lists = lists_without(&[], Some((slot, MissingWhy::NotGiven)));
+        let r = qr(&lists, "WIFI:S:casa;T:WPA;P:_clave.ana_;;");
+        assert_eq!(r.issues, [IssueCode::ListMissing(slot)], "{r:#?}");
+        // A figure is no name.
+        let r = qr(&lists, "WIFI:S:casa;T:WPA;P:clave_1.5;;");
+        assert!(r.complete(), "{r:#?}");
+    }
 }
 
 /// The group and the name of a property of a contact are text when nobody knows them.
