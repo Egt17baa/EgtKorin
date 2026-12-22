@@ -15,8 +15,8 @@
 //! parts. A line break does not end a host part read on to its last `@`, so that item of the
 //! first part may change, but every item of the second part is still there.
 //!
-//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: the check never
-//! disagrees with `parse_url` about a name made from the input.
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
+//! made from the input, bad news comes from any reading and good news only from the whole.
 use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
 use korin_core::check::{
     CheckLimits, ItemSource, PublicSuffixes, UrlError, extract, parse_host, parse_url,

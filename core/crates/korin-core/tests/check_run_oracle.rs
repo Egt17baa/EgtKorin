@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! Two readers of one text must agree: what the extractor takes as a name in a text and the host
-//! `parse_url` reads there (`support/check_oracle.rs`). The sweep writes every Unicode character
-//! and every `%XX` in four positions of a listed name, in five frames, with an exact and with a
-//! suffix entry. The whole sweep is `#[ignore]`d and runs in release in `core.yml`; a part of it
-//! runs always.
+//! Bad news from any reading, good news only from the whole (`support/check_oracle.rs`), about a
+//! listed name written with every Unicode character and every `%XX` in four positions. Each one is
+//! read in a few of the oracle's frames (userinfo, glued text, tails), chosen by a fixed seed; the
+//! fuzz targets read any name in any frame. The whole sweep is `#[ignore]`d and runs in release in
+//! `core.yml`; a part of it runs always.
 
 use std::collections::BTreeMap;
 
@@ -13,9 +13,9 @@ use korin_core::filter::MatchKind;
 
 #[path = "support/check_oracle.rs"]
 mod check_oracle;
-use check_oracle::{Fault, Frame, assert_agrees, faults, lists};
-
-const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
+use check_oracle::{
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, lists, path_fault, right_of,
+};
 
 /// Where the character is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +28,8 @@ enum Position {
     Dot,
     /// Inside the suffix.
     Suffix,
+    /// Beside the dot, inside the name (tab and line breaks only).
+    BesideDot,
 }
 
 const POSITIONS: [Position; 4] = [
@@ -49,13 +51,17 @@ fn written(unit: &str, position: Position, kind: MatchKind) -> String {
         Position::Inside => format!("{start}{unit}{middle}.test"),
         Position::Dot => format!("{start}{middle}{unit}test"),
         Position::Suffix => format!("{start}{middle}.te{unit}st"),
+        Position::BesideDot => format!("{start}{middle}.{unit}test"),
     }
 }
 
 /// What a unit is, for the counts.
 fn class(unit: &str) -> &'static str {
-    if unit.starts_with('%') && unit.len() == 3 {
+    if unit.starts_with('%') {
         return "escape";
+    }
+    if unit.contains(['\t', '\n', '\r']) {
+        return "tab or line break";
     }
     let probe = format!("a{unit}b");
     let alnum = unit.chars().all(char::is_alphanumeric);
@@ -64,34 +70,84 @@ fn class(unit: &str) -> &'static str {
         Ok(h) if h.unicode == probe => "valid symbol",
         Ok(h) if h.unicode == "ab" => "ignored",
         Ok(_) if alnum => "mapped letter",
-        Ok(_) => "mapped symbol",
+        Ok(_) => "mapped sign",
         Err(_) => "rejected alone",
     }
 }
 
-type Counts = BTreeMap<(Fault, &'static str, Position, Frame), (usize, String)>;
+type Counts = BTreeMap<(Fault, &'static str, Position, String), (usize, String)>;
 
-fn sweep(units: &[String]) -> Counts {
-    let entries: Vec<(MatchKind, CheckLists)> = [MatchKind::Exact, MatchKind::Suffix]
-        .into_iter()
-        .map(|kind| (kind, lists(KPS1, &[("phish.test", kind)])))
-        .collect();
+/// The names with one of `units`, each in `frames` frames.
+fn sweep(units: &[String], frames: usize) -> Counts {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let fixed = [MatchKind::Exact, MatchKind::Suffix].map(|k| lists([("phish.test", k)]));
+    let pieces = lists(["ish.test", "ceso.phish.test"].map(|n| (n, MatchKind::Exact)));
+    let is_fixed =
+        |h: &str| ["phish.test", "acceso.phish.test", "www.acceso.phish.test"].contains(&h);
     let mut counts = Counts::new();
-    for unit in units {
-        for position in POSITIONS {
-            for (kind, listed) in &entries {
-                let is_listed = |host: &str| {
-                    host == "phish.test"
-                        || (*kind == MatchKind::Suffix && host.ends_with(".phish.test"))
-                };
-                let run = written(unit, position, *kind);
-                for frame in Frame::ALL {
-                    for fault in faults(&run, frame, listed, &is_listed, KPS1) {
-                        let row = counts
-                            .entry((fault, class(unit), position, frame))
-                            .or_insert_with(|| (0, frame.text(&run)));
-                        row.0 += 1;
-                    }
+    for units in units.chunks(512) {
+        let mut cases = Vec::new();
+        for unit in units {
+            let seed = unit.bytes().fold(20_261_222usize, |h, b| {
+                h.wrapping_mul(131).wrapping_add(usize::from(b))
+            });
+            let cut = unit.contains(['\t', '\n', '\r']);
+            let beside = cut.then_some(Position::BesideDot);
+            for (p, position) in POSITIONS.into_iter().chain(beside).enumerate() {
+                for f in 0..frames {
+                    let pick = seed.wrapping_add((p * frames + f).wrapping_mul(7_919));
+                    let kind = [MatchKind::Exact, MatchKind::Suffix][(pick / 3) % 2];
+                    let frame = Frame::nth(pick);
+                    let name = written(unit, position, kind);
+                    let host = host_of(&name, frame, psl);
+                    cases.push((unit, position, kind, frame, name, host));
+                }
+            }
+        }
+        // The hosts that are not the fixed names, all in one list: it does not have the fixed ones.
+        let others: Vec<(&str, MatchKind)> = cases
+            .iter()
+            .filter_map(|(.., host)| host.as_deref())
+            .filter(|h| !is_fixed(h) && !h.ends_with(".phish.test"))
+            .map(|h| (h, MatchKind::Exact))
+            .collect();
+        let others = lists(others);
+        for (unit, position, kind, frame, name, host) in &cases {
+            let mut listed: Vec<&CheckLists> = Vec::new();
+            match host.as_deref() {
+                Some("phish.test") => listed.push(&fixed[0]),
+                Some(h) if h.ends_with(".phish.test") && *kind == MatchKind::Suffix => {
+                    listed.push(&fixed[1]);
+                }
+                Some(h) if h.ends_with("phish.test") && *position != Position::Start => {
+                    listed.push(&fixed[1]);
+                }
+                Some(h) if !h.ends_with(".phish.test") => listed.push(&others),
+                _ => {}
+            }
+            match right_of(name) {
+                Some("phish.test") => listed.push(&fixed[0]),
+                Some("ish.test" | "ceso.phish.test") => listed.push(&pieces),
+                _ => {}
+            }
+            if listed.is_empty() && !name.contains(HIDDEN_DOTS) {
+                continue;
+            }
+            for fault in faults(name, *frame, &listed, &clean) {
+                let row = counts
+                    .entry((fault, class(unit), *position, frame.class()))
+                    .or_insert_with(|| (0, frame.text(name)));
+                row.0 += 1;
+            }
+        }
+        for unit in units {
+            for rest in [format!("/r?u={unit}x.test"), format!("?q=x{unit}y.test")] {
+                if let Some(fault) = path_fault("banco.test", &rest, &clean) {
+                    let row = counts
+                        .entry((fault, class(unit), Position::Inside, "path".into()))
+                        .or_insert_with(|| (0, rest));
+                    row.0 += 1;
                 }
             }
         }
@@ -105,56 +161,86 @@ fn assert_none(counts: &Counts) {
     for ((fault, class, ..), (n, _)) in counts {
         *by_class.entry((*fault, class)).or_default() += n;
     }
+    let by_class: Vec<String> = by_class
+        .iter()
+        .map(|((fault, class), n)| format!("{fault:?} | {class} | {n}"))
+        .collect();
     let rows: Vec<String> = counts
         .iter()
         .map(|((fault, class, position, frame), (n, example))| {
-            format!("{fault:?} | {class} | {position:?} | {frame:?} | {n} | {example:?}")
+            format!("{fault:?} | {class} | {position:?} | {frame} | {n} | {example:?}")
         })
         .collect();
     assert!(
         counts.is_empty(),
-        "{total} disagreements\n{by_class:#?}\n{}",
+        "{total} disagreements\n{}\n\n{}",
+        by_class.join("\n"),
         rows.join("\n")
     );
 }
 
-/// Every character but tab, line feed and carriage return: a browser removes them from a link, and
-/// in a text they separate two words, so the check reads two.
-fn characters() -> impl Iterator<Item = char> {
-    ('\u{0}'..=char::MAX).filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+/// Every `%XX` in both letter cases, some characters written with more than one, and the line break
+/// of two characters.
+fn sequences() -> impl Iterator<Item = String> {
+    let escaped = |c: char| -> String {
+        let mut bytes = [0; 4];
+        let bytes = c.encode_utf8(&mut bytes).bytes();
+        bytes.map(|b| format!("%{b:02X}")).collect()
+    };
+    let signs = "\u{F1}\u{AD}\u{2122}\u{3002}\u{FF0D}\u{1F449}\u{770B}\u{2064}";
+    (0..=255u8)
+        .flat_map(|b| [format!("%{b:02X}"), format!("%{b:02x}")])
+        .chain(signs.chars().map(escaped))
+        .chain(["\r\n".to_string(), "\n\n".to_string()])
 }
 
-fn escapes() -> impl Iterator<Item = String> {
-    (0..=255u8).map(|b| format!("%{b:02X}"))
+/// The characters no host can hold say nothing about a reading: only a few of them are swept.
+fn is_swept(c: char) -> bool {
+    c.is_ascii()
+        || HIDDEN_DOTS.contains(&c)
+        || u32::from(c).is_multiple_of(499)
+        || !matches!(class(c.encode_utf8(&mut [0; 4])), "rejected alone")
 }
 
-/// Every `%XX` and every ASCII character, one in 11 of the others below U+3100 that are not letters
-/// or digits, and one in 997 of all.
+/// A part of the sweep: the sequences, every ASCII character, one in 11 of the others below U+3100
+/// that are not letters or digits, one in 997 of all, and the signs people write.
 #[test]
-fn the_extractor_agrees_with_parse_url_about_a_run() {
-    let some = characters()
+fn no_reading_is_missed_and_no_piece_is_clean() {
+    let some = ('\u{0}'..=char::MAX)
         .filter(|&c| {
-            let one_in = |n: u32| u32::from(c) % n == 0;
-            c.is_ascii() || c < '\u{3100}' && !c.is_alphanumeric() && one_in(11) || one_in(997)
+            let one_in = |n: u32| u32::from(c).is_multiple_of(n);
+            c.is_ascii()
+                || HIDDEN_DOTS.contains(&c)
+                || "\u{FF0D}\u{FF3F}\u{2122}\u{2121}\u{2116}\u{2033}\u{2064}\u{AD}\u{200B}\u{2460}"
+                    .contains(c)
+                || c < '\u{3100}' && !c.is_alphanumeric() && one_in(11)
+                || one_in(997)
         })
         .map(String::from);
-    let units: Vec<String> = escapes().chain(some).collect();
-    assert_none(&sweep(&units));
+    let units: Vec<String> = sequences().chain(some).collect();
+    assert_none(&sweep(&units, 6));
 }
 
-/// The whole sweep. Run in release by `core.yml`.
+/// The whole sweep: every character a host can hold. Run in release by `core.yml`.
 #[test]
 #[ignore = "every Unicode character: run in release"]
-fn the_extractor_agrees_with_parse_url_about_every_character() {
-    let units: Vec<String> = escapes().chain(characters().map(String::from)).collect();
+fn no_reading_is_missed_and_no_piece_is_clean_for_every_character() {
+    let frames = std::env::var("ORACLE_FRAMES").map_or(8, |n| n.parse().expect("a number"));
+    let units: Vec<String> = sequences()
+        .chain(
+            ('\u{0}'..=char::MAX)
+                .filter(|&c| is_swept(c))
+                .map(String::from),
+        )
+        .collect();
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let mut all = Counts::new();
     std::thread::scope(|scope| {
-        // Interleaved, so that each thread gets its share of the assigned characters.
+        // Interleaved, so that each thread gets its share of each kind of character.
         let parts: Vec<_> = (0..threads)
             .map(|t| {
                 let part: Vec<String> = units.iter().skip(t).step_by(threads).cloned().collect();
-                scope.spawn(move || sweep(&part))
+                scope.spawn(move || sweep(&part, frames))
             })
             .collect();
         for part in parts {
@@ -166,12 +252,14 @@ fn the_extractor_agrees_with_parse_url_about_every_character() {
     assert_none(&all);
 }
 
-/// Runs of more than one such character, in every frame: names split by symbols, by a change of
-/// script and by escapes at once (most of them found by the fuzz targets, which make the same
-/// check).
+/// Names split by symbols, by a change of script, by escapes and by line breaks at once, most of
+/// them found by the fuzz targets, which make the same check, in every frame.
 #[test]
-fn the_extractor_agrees_with_parse_url_about_mixed_runs() {
-    for run in [
+fn no_reading_is_missed_about_mixed_names() {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let mut found = Vec::new();
+    for name in [
         "ph\u{AB}i.\u{70B}.ish.test",
         "ph\u{AB}iwww.\u{70B}.ish.test",
         "ph%33\u{3C27}ish.test",
@@ -183,10 +271,21 @@ fn the_extractor_agrees_with_parse_url_about_mixed_runs() {
         "%70%68\u{FE52}test",
         "50%25off.test",
         "exa%20mple.%70hish.test",
+        "%70h\u{FF0D}ish.test",
+        "ph\u{FF0D}i\nsh.test",
+        "ph%69\tsh.te\r\nst",
+        "i\u{2764}\nmal.test",
     ] {
-        for padding in 0..Frame::ALL.len() {
-            // The length chooses the frame; what follows the space is not in the run.
-            assert_agrees(&format!("{run} {}", "x".repeat(padding)));
+        for frame in (0..Frame::COUNT).map(Frame::nth) {
+            let host = host_of(name, frame, psl);
+            let listed = host.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+            let listed: Vec<&CheckLists> = listed.iter().collect();
+            for fault in faults(name, frame, &listed, &clean) {
+                found.push(format!("{fault:?} {:?}", frame.text(name)));
+            }
         }
+        assert_agrees(name);
     }
+    let shown = found.iter().take(60).cloned().collect::<Vec<_>>();
+    assert!(found.is_empty(), "{}\n{}", found.len(), shown.join("\n"));
 }

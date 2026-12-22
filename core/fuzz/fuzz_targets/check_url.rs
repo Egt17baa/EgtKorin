@@ -5,8 +5,8 @@
 //! as lossy UTF-8): never a panic; a parsed host is a domain that
 //! `domain::normalize` keeps as is, or an IP address.
 //!
-//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: the check never
-//! disagrees with `parse_url` about a name made from the input.
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
+//! made from the input, bad news comes from any reading and good news only from the whole.
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use korin_core::check::limits::MAX_HOST_INPUT_BYTES;

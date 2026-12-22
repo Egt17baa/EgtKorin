@@ -1,86 +1,173 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-//! The oracle «the extractor may not disagree with `parse_url` about a run», shared by the sweep
-//! (`check_run_oracle.rs`) and by the fuzz targets `check_extract`, `check_url` and
-//! `check_message`.
+//! The oracle of the checker's readings, shared by the sweep (`check_run_oracle.rs`) and by the
+//! fuzz targets `check_extract`, `check_url` and `check_message`: **bad news may come from any
+//! reading of a text, good news only from the whole.**
 //!
-//! A *run* is a name written in a text, in one of the [`Frame`]s. `H` is the host `parse_url` gives
-//! for it as a link. When `H` is a name with a known suffix:
-//! - the check asks the lists about `H`, or it is incomplete: with `H` listed, a complete result
-//!   is «Peligro». It is never a complete «Sin coincidencias» nor a complete «no hay enlaces»;
-//! - no item is a part of the run cut at a percent escape or at a code point UTS-46 maps or
-//!   ignores (a cut at a script written without spaces, or at one of the full stops `。．｡`, is a
-//!   documented second reading and does not count).
+//! It never looks for a name in a text. It builds the text from its parts ([`Frame`]: something
+//! before, a scheme, userinfo, the name as written, something after), so it knows every reading
+//! without asking the extractor. The host of a name comes from `parse_host`, the reader compared
+//! with a browser elsewhere (`check_url.rs`, `HostParityTest`). The rest is written down here: the
+//! signs of the frames, and what may be cut.
 //!
-//! When nobody can read the run as a host, and it is written with ASCII name characters and escapes,
-//! has a dot and may end in a known suffix, the result is not a complete good one either.
-//! (`50%de` has no dot: it is no name.)
+//! - **Danger from every reading** ([`Fault::Missed`]): the name as written is what a person copies
+//!   or a messaging app links, whatever is glued to it. With its host listed, the result is
+//!   «Peligro». So is what follows a sign or an escape inside the name ([`right_of`]).
+//! - **Clean only from the whole** ([`Fault::CleanPiece`]): with nothing listed, no item that says
+//!   «Sin coincidencias» ends at a valid escape or at a sign UTS-46 maps or ignores. When the
+//!   escapes make the whole no host for the URL Standard, nobody opens it and its pieces are
+//!   ordinary; but if an escape that hides a character of a name was cut, the result is not
+//!   complete.
+//! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
+//!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
+//!   ([`Fault::CleanCut`]). The lines of any other text are never joined ([`Fault::Joined`]).
+//! - **The path says nothing about the host** ([`path_fault`]): when the host part is plain, the
+//!   result without a scheme is as complete as with one.
+// Each of its users takes a part of it.
+#![allow(dead_code)]
 
 use std::time::{Duration, Instant};
 
 use korin_core::check::{
     CheckLimits, CheckLists, CheckListsInput, CheckReport, HostKind, Level, ListInput,
-    PublicSuffixes, check_text, parse_host, parse_url,
+    PublicSuffixes, check_text, parse_host,
 };
 use korin_core::filter::{DomainSet, MatchKind};
 
-/// Where the run is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Frame {
-    /// `https://<run>/acceso`
-    Https,
-    /// `www.<run>/acceso`
-    Www,
-    /// `<run>/acceso`
-    Path,
-    /// The run inside a sentence.
-    Sentence,
-    /// The run is the whole text.
-    Whole,
-}
+/// The suffixes of the oracle.
+pub const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
 
-impl Frame {
-    pub const ALL: [Frame; 5] = [
-        Frame::Https,
-        Frame::Www,
-        Frame::Path,
-        Frame::Sentence,
-        Frame::Whole,
-    ];
-
-    /// The text with `run` in this frame.
-    pub fn text(self, run: &str) -> String {
-        match self {
-            Frame::Https => format!("https://{run}/acceso"),
-            Frame::Www => format!("www.{run}/acceso"),
-            Frame::Path => format!("{run}/acceso"),
-            Frame::Sentence => format!("Entra en {run} hoy mismo"),
-            Frame::Whole => run.to_string(),
-        }
-    }
-
-    /// The host as written in this frame.
-    fn host(self, run: &str) -> String {
-        match self {
-            Frame::Www => format!("www.{run}"),
-            _ => run.to_string(),
-        }
-    }
-}
-
-/// How the check disagrees with `parse_url`.
+/// How the check breaks the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
-    /// `H` is listed and the result is a complete «Sin coincidencias».
-    ListedNoMatch,
-    /// `H` is a name and the result is a complete «no hay enlaces».
+    /// A reading is listed and the result is not «Peligro»: a complete «Sin coincidencias», a
+    /// complete «no hay enlaces», or not complete.
+    Missed(Instead),
+    /// A «Sin coincidencias» about a piece cut where nothing may be cut.
+    CleanPiece,
+    /// A complete good result about the pieces of a name cut by a tab or a line break.
+    CleanCut,
+    /// Two lines of an ordinary message read as one name.
+    Joined,
+    /// A complete good result about a name nobody can read.
+    Unreadable,
+    /// Less complete without a scheme than with one, for something in the path.
+    Path,
+}
+
+/// What a missed reading gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Instead {
+    NoMatch,
     Empty,
-    /// The result is complete and the lists were not asked about `H`.
-    NotAsked,
-    /// An item is a part of the run cut at an escape or at a mapped or ignored code point.
-    Part,
-    /// Nobody can read the run, it has an escape, and the result is complete and good.
-    UnreadableEscape,
+    NotComplete,
+}
+
+/// The parts of a text around a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Frame {
+    pub before: &'static str,
+    pub scheme: &'static str,
+    pub user: &'static str,
+    pub after: &'static str,
+}
+
+const SCHEMES: [&str; 3] = ["", "https://", "www."];
+const USERS: [&str; 3] = ["", "banco.test@", "ana:clave@"];
+const BEFORE: [&str; 13] = [
+    "",
+    "Entra en ",
+    "\u{1F449}",
+    "\u{AB}",
+    "(",
+    "\"",
+    "\u{A1}",
+    "\u{2014}",
+    // Letters of other scripts.
+    "\u{770B}\u{770B}",
+    "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}",
+    // Signs UTS-46 maps.
+    "Banco\u{2122}",
+    "\u{2121}",
+    "\u{2033}",
+];
+const AFTER: [&str; 22] = [
+    "",
+    "/acceso",
+    " hoy",
+    "/acceso hoy",
+    "?x=1",
+    ":8080/x",
+    ", mira",
+    "!",
+    ")",
+    "]",
+    "\u{BB}",
+    "\u{201D}",
+    "\u{1F448}",
+    "\u{2014}",
+    "\u{2122}",
+    "\u{2033}",
+    "\u{770B}\u{770B}",
+    "%20hoy",
+    "%2Facceso",
+    "%40banco.test",
+    ".Gracias",
+    "\u{3002}",
+];
+
+impl Frame {
+    /// How many frames there are.
+    pub const COUNT: usize = SCHEMES.len() * USERS.len() * BEFORE.len() * AFTER.len();
+
+    /// The frame number `at` (modulo [`Frame::COUNT`]).
+    pub fn nth(at: usize) -> Frame {
+        let (scheme, at) = (SCHEMES[at % SCHEMES.len()], at / SCHEMES.len());
+        let (user, at) = (USERS[at % USERS.len()], at / USERS.len());
+        let (after, at) = (AFTER[at % AFTER.len()], at / AFTER.len());
+        Frame {
+            before: BEFORE[at % BEFORE.len()],
+            scheme,
+            user,
+            after,
+        }
+    }
+
+    /// The text with `name` in this frame.
+    pub fn text(self, name: &str) -> String {
+        let Frame {
+            before,
+            scheme,
+            user,
+            after,
+        } = self;
+        format!("{before}{scheme}{user}{name}{after}")
+    }
+
+    /// The host as written: a `www.` belongs to it, unless it starts the userinfo.
+    fn host(self, name: &str) -> String {
+        if self.scheme == "www." && self.user.is_empty() {
+            format!("www.{name}")
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// The classes of the frame, for the counts.
+    pub fn class(self) -> String {
+        let user = if self.user.is_empty() { "" } else { "user@ " };
+        let glue = match (glued(self.before), glued(self.after)) {
+            (false, false) => "",
+            (true, false) => "glued before",
+            (false, true) => "glued after",
+            (true, true) => "glued both",
+        };
+        format!("{:<8} {user}{glue}", self.scheme)
+    }
+}
+
+fn glued(side: &str) -> bool {
+    !(side.is_empty() || side.ends_with(' ') || side.starts_with([' ', '/', '?', ':']))
 }
 
 const BRANDS: &str =
@@ -88,19 +175,20 @@ const BRANDS: &str =
 
 /// The lists of the oracle: a small PSL, one brand, and these phishing entries. Every list loads:
 /// with one missing, no result would be complete and the oracle would say nothing.
-pub fn lists(kps1: &str, phishing: &[(&str, MatchKind)]) -> CheckLists {
-    let kfl = |entries: &[(&str, MatchKind)]| {
-        DomainSet::build_with_key([7; 16], entries.iter().map(|(n, k)| (n.to_string(), *k)))
+pub fn lists<'a>(phishing: impl IntoIterator<Item = (&'a str, MatchKind)>) -> CheckLists {
+    let kfl = |entries: Vec<(String, MatchKind)>| {
+        DomainSet::build_with_key([7; 16], entries)
             .to_bytes()
             .expect("serialises")
     };
-    let empty = kfl(&[]);
+    let phishing = phishing.into_iter().map(|(n, k)| (n.to_string(), k));
+    let empty = kfl(Vec::new());
     let lists = CheckLists::load(CheckListsInput {
-        phishing: ListInput::Bytes(&kfl(phishing)),
+        phishing: ListInput::Bytes(&kfl(phishing.collect())),
         malware: ListInput::Bytes(&empty),
         shorteners: ListInput::Bytes(&empty),
         hosting: ListInput::Bytes(&empty),
-        psl: ListInput::Bytes(kps1.as_bytes()),
+        psl: ListInput::Bytes(KPS1.as_bytes()),
         brands: ListInput::Bytes(BRANDS.as_bytes()),
         params: ListInput::Bytes(b"utm_*\n"),
         allow: Vec::new(),
@@ -115,194 +203,313 @@ pub fn check(lists: &CheckLists, text: &str) -> CheckReport {
     check_text(lists, text, deadline, &CheckLimits::default())
 }
 
-/// `host` (ASCII) ends in a suffix the PSL names, with a label before it.
-fn has_known_suffix(host: &str, psl: &PublicSuffixes) -> bool {
-    host.match_indices('.')
-        .any(|(dot, _)| psl.is_known_suffix(&host[dot + 1..]))
+fn is_good(report: &CheckReport) -> bool {
+    report.complete && matches!(report.level, Level::NoMatch | Level::Empty)
 }
 
-/// The host `parse_url` reads in `run` written in `frame`, if it is a name with a known suffix.
-pub fn host_of(run: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String> {
-    let url = parse_url(
-        &format!("http://{}", frame.host(run)),
-        &CheckLimits::default(),
-    );
-    let host = url.ok()?.host?;
-    (host.kind == HostKind::Domain && has_known_suffix(&host.ascii, psl)).then_some(host.ascii)
+fn is_break(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r')
 }
 
-/// `run`, percent-decoded, has a dot inside, and what follows the last one is a known suffix or
-/// cannot be a label (a number can: it is no suffix, though a browser refuses the name).
-fn may_end_in_suffix(run: &str, psl: &PublicSuffixes) -> bool {
-    let mut decoded = Vec::new();
-    let mut rest = run.as_bytes();
-    while let [first, after @ ..] = rest {
-        let hex = |b: u8| {
-            char::from(b)
-                .to_digit(16)
-                .and_then(|d| u8::try_from(d).ok())
-        };
-        rest = match *after {
-            [a, b, ref next @ ..] if *first == b'%' && hex(a).is_some() && hex(b).is_some() => {
-                decoded.push(hex(a).unwrap_or(0) * 16 + hex(b).unwrap_or(0));
-                next
-            }
-            _ => {
-                decoded.push(*first);
-                after
-            }
-        };
-    }
-    let name = String::from_utf8_lossy(&decoded);
-    name.trim_matches('.')
-        .rsplit_once('.')
-        .is_some_and(|(_, last)| {
-            [last, &format!("{last}g")]
-                .iter()
-                .all(|last| parse_host(&format!("a.{last}")).is_err())
-                || psl.is_known_suffix(&last.to_ascii_lowercase())
-        })
-}
-
-/// `run` has an escape, and nothing but escapes, ASCII letters and digits, `-`, `_` and `.`. In a
-/// text, any other character, two dots in a row and a dot at the start may be outside of the name.
-fn is_plain_with_escapes(run: &str) -> bool {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '%');
-    run.chars().all(plain)
-        && !run.contains("..")
-        && !run.starts_with('.')
-        && run.contains('%')
-        && run.matches('%').count() == uncut(run).len()
-}
-
-/// The byte ranges of `run` where nothing may be cut: percent escapes, and code points UTS-46
-/// maps or ignores.
-fn uncut(run: &str) -> Vec<(usize, usize)> {
-    let bytes = run.as_bytes();
-    let hex = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_hexdigit);
-    run.char_indices()
-        .filter_map(|(at, c)| {
-            if c == '%' {
-                return (hex(at + 1) && hex(at + 2)).then_some((at, at + 3));
-            }
-            (!c.is_ascii() && is_remapped(c)).then_some((at, at + c.len_utf8()))
-        })
-        .collect()
-}
-
-/// UTS-46 maps `c` to something else, or ignores it, and the result can be in a name. Not for the
-/// full stops `。．｡`, the East Asian punctuation that ends a link (`－＿｟｠｢｣､･`), nor the
-/// letters of scripts written without spaces.
-pub fn is_remapped(c: char) -> bool {
-    let probe = format!("a{c}b");
-    !matches!(
-        c,
-        '\u{3002}' | '\u{FF0D}' | '\u{FF0E}' | '\u{FF3F}' | '\u{FF5F}'..='\u{FF65}'
-    ) && !is_spaceless(c)
-        && parse_host(&probe).is_ok_and(|h| h.unicode != probe)
-}
-
-/// A letter of a script written without spaces.
-fn is_spaceless(c: char) -> bool {
-    matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{11FF}' | '\u{1780}'..='\u{17FF}'
-            | '\u{2E80}'..='\u{2FDF}' | '\u{3005}'..='\u{3007}' | '\u{3021}'..='\u{3029}'
-            | '\u{3031}'..='\u{318F}' | '\u{31A0}'..='\u{31FF}' | '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}' | '\u{A960}'..='\u{A97F}' | '\u{AC00}'..='\u{D7FF}'
-            | '\u{F900}'..='\u{FAFF}' | '\u{FF66}'..='\u{FFDC}' | '\u{1B000}'..='\u{1B16F}'
-            | '\u{20000}'..='\u{3FFFF}')
-}
-
-/// Panics if the check disagrees with `parse_url` about a run made from arbitrary `text`: its first
-/// characters that can be in a host, alone and inside a name, in a frame the text chooses.
-pub fn assert_agrees(text: &str) {
-    const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
-    const RUN_CHARS: usize = 48;
-    let ends = |c: char| {
-        c.is_whitespace() || c.is_ascii_control() || matches!(c, '/' | '\\' | '?' | '#' | ':' | '@')
+/// The host a browser opens for `name` as written in `frame`, without its tabs and line breaks, if
+/// it is a name with a known suffix.
+pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String> {
+    let joined: String = name.chars().filter(|&c| !is_break(c)).collect();
+    let host = parse_host(&frame.host(&joined)).ok()?;
+    let known = |ascii: &str| {
+        ascii
+            .match_indices('.')
+            .any(|(dot, _)| psl.is_known_suffix(&ascii[dot + 1..]))
     };
-    let piece: String = text
-        .chars()
-        .take_while(|&c| !ends(c))
-        .take(RUN_CHARS)
-        .collect();
-    let frame = Frame::ALL[text.len() % Frame::ALL.len()];
-    let empty = lists(KPS1, &[]);
-    let Some(psl) = empty.psl() else { return };
-    for run in [piece.clone(), format!("ph{piece}ish.test")] {
-        let found = match host_of(&run, frame, psl) {
-            Some(host) => {
-                let listed = lists(KPS1, &[(&host, MatchKind::Exact)]);
-                faults(&run, frame, &listed, &|h| h == host, KPS1)
-            }
-            None => faults(&run, frame, &empty, &|_| false, KPS1),
-        };
-        assert!(found.is_empty(), "{found:?} in {:?}", frame.text(&run));
-    }
+    (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
 
-/// Every way the check of `run` in `frame` disagrees with `parse_url`. `listed` are the lists the
-/// text is checked with, and `is_listed` says whether they list a host.
-pub fn faults(
-    run: &str,
-    frame: Frame,
-    listed: &CheckLists,
-    is_listed: &dyn Fn(&str) -> bool,
-    kps1: &str,
-) -> Vec<Fault> {
-    let Some(psl) = listed.psl() else {
-        return Vec::new();
+/// What follows the last escape or sign of `name`, if `name` has one and what follows is a name:
+/// `phish.test` in `%20phish.test` and in `\u{2122}phish.test`.
+pub fn right_of(name: &str) -> Option<&str> {
+    let marks = marks(name);
+    let after = |at: usize| name.get(at..).unwrap_or_default();
+    let end = marks.last()?.end;
+    // An ignored character written as a letter hides nothing; the piece is the same name.
+    let piece = after(end);
+    let plain = |c: char| c.is_ascii_lowercase() || c == '.';
+    (piece.contains('.') && !piece.starts_with('.') && piece.chars().all(plain)).then_some(piece)
+}
+
+/// An escape or a sign of a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark {
+    start: usize,
+    end: usize,
+    /// A clean card may not end here.
+    whole: bool,
+    /// An escape that hides a character of a name, not one that no host can hold.
+    hides: bool,
+}
+
+/// The escapes and signs of `text`: every `%XX` (the ones that are one character together, one
+/// mark), and every character past ASCII that is no letter, digit or combining mark. The full stops
+/// `。．｡` are dots.
+fn marks(text: &str) -> Vec<Mark> {
+    let hex = |at: usize| {
+        let digits = text.get(at + 1..at + 3)?;
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit())
+            .then_some(())?;
+        u8::from_str_radix(digits, 16).ok()
     };
-    let text = frame.text(run);
-    let report = check(listed, &text);
-    let good = report.complete && matches!(report.level, Level::NoMatch | Level::Empty);
-    let mut out = Vec::new();
-    let Some(host) = host_of(run, frame, psl) else {
-        let url = format!("http://{}", frame.host(run));
-        if good
-            && is_plain_with_escapes(run)
-            && may_end_in_suffix(run, psl)
-            && parse_url(&url, &CheckLimits::default()).is_err()
-        {
-            out.push(Fault::UnreadableEscape);
+    let mut out: Vec<Mark> = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text.get(at..).and_then(|r| r.chars().next()) {
+        if c != '%' {
+            let end = at + c.len_utf8();
+            let letter = c.is_alphanumeric() || is_mark(c);
+            if !c.is_ascii() && !letter && !matches!(c, '\u{3002}' | '\u{FF0E}' | '\u{FF61}') {
+                let whole = is_remapped(c);
+                out.push(Mark {
+                    start: at,
+                    end,
+                    whole,
+                    hides: whole,
+                });
+            }
+            at = end;
+            continue;
         }
-        return out;
-    };
-    if good && report.level == Level::Empty {
-        out.push(Fault::Empty);
-    } else if good && is_listed(&host) {
-        out.push(Fault::ListedNoMatch);
-    } else if report.complete
-        && !report.items.iter().any(|i| i.host.as_ref() == Some(&host))
-        && check(&lists(kps1, &[(&host, MatchKind::Exact)]), &text).level != Level::Danger
-    {
-        out.push(Fault::NotAsked);
-    }
-    let written = frame.host(run);
-    let whole = uncut(&written);
-    let cut = report.items.iter().any(|i| {
-        let part = i.text.trim_start_matches("https://");
-        let part = part.trim_start_matches("http://");
-        let part = part.strip_suffix("/acceso").unwrap_or(part);
-        if i.host.as_ref() == Some(&host) {
-            return false;
-        }
-        written.find(part).is_some_and(|from| {
-            let to = from + part.len();
-            // A cut beside a letter of a script written without spaces is a documented one, unless
-            // an escape is on the other side.
-            let beside_spaceless = |at: usize| {
-                let (before, after) = written.split_at(at);
-                before.chars().next_back().is_some_and(is_spaceless)
-                    || after.chars().next().is_some_and(is_spaceless)
-            };
-            whole.iter().any(|&(s, e)| {
-                let cut = |at: usize| written[s..].starts_with('%') || !beside_spaceless(at);
-                (s < from && from <= e && cut(from)) || (s <= to && to < e && cut(to))
-            })
-        })
-    });
-    if cut {
-        out.push(Fault::Part);
+        let Some(first) = hex(at) else {
+            at += 1;
+            continue;
+        };
+        // The bytes of one UTF-8 character.
+        let len = match first {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => 1,
+        };
+        let bytes: Option<Vec<u8>> = (0..len).map(|i| hex(at + 3 * i)).collect();
+        let decoded = bytes.and_then(|b| String::from_utf8(b).ok());
+        let (len, hides) = match decoded.as_deref().and_then(|d| d.chars().next()) {
+            Some(d) => (
+                len,
+                !d.is_control() && !" #%/:<>?@[\\]^|".contains(d) && {
+                    d.is_ascii_alphanumeric()
+                        || "-_.".contains(d)
+                        || parse_host(&format!("a{d}b")).is_ok()
+                },
+            ),
+            None => (1, false),
+        };
+        out.push(Mark {
+            start: at,
+            end: at + 3 * len,
+            whole: true,
+            hides,
+        });
+        at += 3 * len;
     }
     out
+}
+
+/// A combining mark of the common blocks: part of the letter before it.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5C7}'
+        | '\u{610}'..='\u{61A}' | '\u{64B}'..='\u{670}' | '\u{6D6}'..='\u{6ED}'
+        | '\u{900}'..='\u{EFF}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}'
+        | '\u{20D0}'..='\u{20FF}' | '\u{302A}'..='\u{302F}' | '\u{3099}' | '\u{309A}'
+        | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// A browser reads `c` inside a name as something else, or drops it.
+pub fn is_remapped(c: char) -> bool {
+    let probe = format!("a{c}b");
+    parse_host(&probe).is_ok_and(|h| h.unicode != probe)
+}
+
+/// The characters that UTS-46 maps to a text that ends in a dot, and `parse_host` refuses.
+pub const HIDDEN_DOTS: [char; 8] = [
+    '\u{2024}',
+    '\u{FE52}',
+    '\u{2488}',
+    '\u{249B}',
+    '\u{1F100}',
+    '\u{33C2}',
+    '\u{33C7}',
+    '\u{33D8}',
+];
+
+/// Whether something of `name` would be read together with the letters `frame` glues to it: then
+/// nobody can tell where the name starts or ends, and the oracle says nothing.
+fn is_ambiguous(name: &str, frame: Frame) -> bool {
+    let ends_ascii = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '%');
+    let letters = |s: &str| s.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
+    let before = frame.scheme.is_empty() && frame.user.is_empty() && letters(frame.before);
+    (before && !ends_ascii(name.chars().next()))
+        || (letters(frame.after) && !ends_ascii(name.chars().next_back()))
+        // `www.` after a letter starts no link, and `Gracias` is no last label after a dot.
+        || (frame.after == ".Gracias" && !ends_ascii(name.chars().next_back()))
+}
+
+/// The ways the check of `name` in `frame` breaks the rule. `listed` holds each reading asked
+/// about, with the lists that have it; `clean` are the lists that have nothing.
+pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLists) -> Vec<Fault> {
+    let mut out = Vec::new();
+    if is_ambiguous(name, frame) {
+        return out;
+    }
+    let Some(psl) = clean.psl() else { return out };
+    let text = frame.text(name);
+    let cut = name.trim_matches(is_break).contains(is_break);
+    let spans = text
+        .trim()
+        .split(|c: char| c.is_whitespace() && !is_break(c));
+    // `www.` right after a letter starts no link.
+    let link = frame.scheme == "https://"
+        || frame.scheme == "www." && !frame.before.ends_with(char::is_lowercase);
+    let joins = link || spans.count() == 1;
+    for lists in listed {
+        let report = check(lists, &text);
+        if cut && !joins {
+            // Its lines apart may be bad news of their own.
+            let apart = text.replace(is_break, " ");
+            if report.level == Level::Danger && check(lists, &apart).level != Level::Danger {
+                out.push(Fault::Joined);
+            }
+        } else if report.level != Level::Danger {
+            out.push(Fault::Missed(match report.level {
+                Level::NoMatch if report.complete => Instead::NoMatch,
+                Level::Empty if report.complete => Instead::Empty,
+                _ => Instead::NotComplete,
+            }));
+        }
+    }
+    let report = check(clean, &text);
+    if cut && joins && is_good(&report) && host_of(name, frame, psl).is_some() {
+        out.push(Fault::CleanCut);
+    }
+    if !cut && is_good(&report) && name.contains(HIDDEN_DOTS) && !name.starts_with(HIDDEN_DOTS) {
+        // With its dot written, it is a name with a suffix.
+        let dotted = name.replace(HIDDEN_DOTS, "x.");
+        if host_of(&dotted, frame, psl).is_some() {
+            out.push(Fault::Unreadable);
+        }
+    }
+    if has_clean_piece(&text, frame, &report) {
+        out.push(Fault::CleanPiece);
+    }
+    out.dedup();
+    out
+}
+
+/// An item of `report` says «Sin coincidencias» about a piece of the host part of `text` cut at a
+/// mark where nothing may be cut.
+fn has_clean_piece(text: &str, frame: Frame, report: &CheckReport) -> bool {
+    let authority = frame.before.len() + frame.scheme.len();
+    let host_end = text
+        .get(authority..)
+        .and_then(|r| r.find(['/', '?', '#']))
+        .map_or(text.len(), |at| authority + at);
+    let marks: Vec<Mark> = marks(text)
+        .into_iter()
+        .filter(|m| m.end <= host_end)
+        .collect();
+    // The stretch around a mark that is written without a space or an ASCII sign.
+    let stretch = |mark: &Mark| {
+        let hard = |c: char| {
+            c.is_whitespace() || (c.is_ascii() && !c.is_ascii_alphanumeric() && !"%-_.".contains(c))
+        };
+        let from = text[..mark.start].rfind(hard).map_or(0, |at| {
+            at + text[at..].chars().next().map_or(1, char::len_utf8)
+        });
+        let to = text[mark.end..]
+            .find(hard)
+            .map_or(text.len(), |at| mark.end + at);
+        (from, to)
+    };
+    report
+        .items
+        .iter()
+        .filter(|i| i.level == Level::NoMatch)
+        .any(|item| {
+            let part = item.text.trim_start_matches("https://");
+            let part = part.trim_start_matches("http://");
+            let part = part.split(['/', '?', '#']).next().unwrap_or_default();
+            let part = part.rsplit('@').next().unwrap_or_default();
+            let mut places = text.match_indices(part).peekable();
+            !part.is_empty()
+                && places.peek().is_some()
+                && places.all(|(from, _)| {
+                    let to = from + part.len();
+                    marks.iter().filter(|m| m.whole).any(|m| {
+                        let at_mark =
+                            (m.start < from && from <= m.end) || (m.start <= to && to < m.end);
+                        let (start, end) = stretch(m);
+                        // An escape no host can hold: nobody opens the whole.
+                        let no_host = marks
+                            .iter()
+                            .any(|m| m.whole && !m.hides && start <= m.start && m.end <= end);
+                        at_mark && (!no_host || (m.hides && report.complete))
+                    })
+                })
+        })
+}
+
+/// The result of `host` and `rest` (which starts with `/`, `?` or `#`) is less complete without a
+/// scheme than with one. `host` is plain.
+pub fn path_fault(host: &str, rest: &str, clean: &CheckLists) -> Option<Fault> {
+    let with = check(clean, &format!("https://{host}{rest}"));
+    let without = check(clean, &format!("{host}{rest}"));
+    (with.complete && !without.complete).then_some(Fault::Path)
+}
+
+/// Panics if the check breaks the rule about a name made from arbitrary `text`: its first
+/// characters that can be in a host, alone and inside a name, in frames the text chooses; and about
+/// the same characters in a path.
+pub fn assert_agrees(text: &str) {
+    const NAME_CHARS: usize = 48;
+    let ends = |c: char| {
+        (c.is_whitespace() || c.is_ascii_control() || c.is_ascii_punctuation())
+            && !is_break(c)
+            && !"%-_.".contains(c)
+    };
+    let mut rest = text.chars();
+    let piece: String = rest
+        .by_ref()
+        .take_while(|&c| !ends(c))
+        .take(NAME_CHARS)
+        .collect();
+    let seed = text.bytes().fold(text.len(), |h, b| {
+        h.wrapping_mul(31).wrapping_add(usize::from(b))
+    });
+    let clean = lists([]);
+    let Some(psl) = clean.psl() else { return };
+    for (n, name) in [piece.clone(), format!("ph{piece}ish.test")]
+        .into_iter()
+        .enumerate()
+    {
+        let frame = Frame::nth(seed.wrapping_add(n * 7));
+        // Two dots in a row, or one at an end, may be the end of a sentence.
+        let dots = ['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'];
+        let bare: String = name.chars().filter(|&c| !is_break(c)).collect();
+        if bare.starts_with(dots) || bare.ends_with(dots) || bare.is_empty() {
+            continue;
+        }
+        let host = host_of(&name, frame, psl);
+        let listed: Vec<CheckLists> = host
+            .iter()
+            .map(|h| lists([(h.as_str(), MatchKind::Exact)]))
+            .collect();
+        let listed: Vec<&CheckLists> = listed.iter().collect();
+        let found = faults(&name, frame, &listed, &clean);
+        assert!(
+            found.is_empty(),
+            "{found:?} in {:?} ({host:?})",
+            frame.text(&name)
+        );
+    }
+    let path = format!("/r?u={piece}");
+    if !piece.contains(is_break) {
+        assert_eq!(path_fault("banco.test", &path, &clean), None, "{path:?}");
+    }
 }

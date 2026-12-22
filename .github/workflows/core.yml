@@ -104,18 +104,19 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/message-timing.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/message-timing.log" \
             || { echo "::error::message_of_64_kib_with_real_brands_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
-      # The extractor and parse_url read a name in the same way (tests/support/check_oracle.rs): every Unicode
-      # character and every %XX, in four positions of a listed name and five frames, with an exact and a suffix
-      # entry. Ignored in debug builds, where a part of it runs always; about 5 minutes in release on 4 cores.
+      # Bad news from any reading of a name, good news only from the whole (tests/support/check_oracle.rs): every
+      # Unicode character and every %XX, in four positions of a listed name, with an exact and a suffix entry, each
+      # in 8 of the oracle's frames chosen by a fixed seed (the fuzz targets read any name in any frame). Ignored in
+      # debug builds, where a part of it runs always; about a minute in release on 4 cores.
       # The step requires the one test to have run and passed.
-      - name: extractor against parse_url, every character (release)
+      - name: every reading of a disguised name, every character (release)
         run: |
           set -euo pipefail
           cd core
-          cargo test --locked --release -p korin-core --test check_run_oracle -- --ignored --exact the_extractor_agrees_with_parse_url_about_every_character \
+          cargo test --locked --release -p korin-core --test check_run_oracle -- --ignored --exact no_reading_is_missed_and_no_piece_is_clean_for_every_character \
             2>&1 | tee "$RUNNER_TEMP/run-oracle.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/run-oracle.log" \
-            || { echo "::error::the_extractor_agrees_with_parse_url_about_every_character did not run (no test matched the name)"; exit 1; }
+            || { echo "::error::no_reading_is_missed_and_no_piece_is_clean_for_every_character did not run (no test matched the name)"; exit 1; }
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the

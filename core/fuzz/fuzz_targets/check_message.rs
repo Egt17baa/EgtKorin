@@ -10,8 +10,8 @@
 //! (review m-4, director §108.1),
 //! at most one of each code per item; every `part` within `part_bytes`.
 //!
-//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: the check never
-//! disagrees with `parse_url` about a name made from the input.
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
+//! made from the input, bad news comes from any reading and good news only from the whole.
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
