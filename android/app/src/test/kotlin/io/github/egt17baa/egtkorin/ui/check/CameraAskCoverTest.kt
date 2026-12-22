@@ -404,8 +404,13 @@ class CameraAskCoverTest {
         grantCamera()
         for ((entry, intent) in entries) {
             val controller = opened(entry, intent)
+            // Read before the pause: the rule does not find the nodes of a paused screen.
+            val button = compose.onNodeWithText(context.getString(R.string.check_qr_scan)).fetchSemanticsNode()
+            val click = checkNotNull(button.config[SemanticsActions.OnClick].action)
             controller.underTheDialog()
-            tap(R.string.check_qr_scan)
+            assertTrue("${entry.simpleName}: taken", click())
+            compose.waitForIdle()
+            captureStarted(controller.get())
             assertTrue("${entry.simpleName}: tapped", secure(controller.get()))
             controller.inFrontAgain()
             assertFalse("${entry.simpleName}: in front, no result", secure(controller.get()))

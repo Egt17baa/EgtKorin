@@ -570,7 +570,8 @@ class LiveScanEndToEndTest {
             val over = RecentsThumbnail.taskOf(CAPTURE)
             val state = stateOf(scan)
             val heldBack = tapped && uncovered == uncover && over == task && state == STOPPED
-            val why = "why=capture_not_held_back tapped=$tapped uncovered=$uncovered " +
+            val why =
+                "why=capture_not_held_back tapped=$tapped uncovered=$uncovered " +
                     "task=$task capture_in=$over scan=$state"
             return if (heldBack) look else ThumbnailLook(null, "$why ($look)")
         } finally {
