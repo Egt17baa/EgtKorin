@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.files
 
 import android.app.Application
+import android.os.Looper
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.egt17baa.egtkorin.TestWorkManager
@@ -26,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -671,6 +673,8 @@ class WatchCoordinatorTest {
                     .singleOrNull()
                     ?.state
             if (state != WorkInfo.State.RUNNING) return state
+            // The worker starts on the main thread, which is this one: without this a run seen here never ends.
+            shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(POLL_MS)
         }
         return state
