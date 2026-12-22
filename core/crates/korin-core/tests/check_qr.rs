@@ -1208,7 +1208,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2000))]
 
     /// Any text: no panic; every field and part within `part_bytes`; the text for links never
-    /// longer than the content; a QR-only signal only where it belongs.
+    /// longer than its bound; a QR-only signal only where it belongs.
     #[test]
     fn any_text_is_bounded(
         prefix in prop::sample::select(PREFIXES.to_vec()),
@@ -1224,8 +1224,9 @@ proptest! {
         for sig in &s.signals {
             prop_assert!(sig.part.len() <= part);
         }
-        // A card that is read as a text is read without its escapes too.
-        prop_assert!(s.text_for_links().len() <= 2 * payload.len() + 1);
+        // A card that is read as a text is read without its escapes too, and its segments with an
+        // escaped line break in two ways.
+        prop_assert!(s.text_for_links().len() <= 3 * payload.len() + 1);
         for c in codes(&s) {
             match c {
                 SignalCode::QrWifiOpen | SignalCode::QrWifiWeak => prop_assert_eq!(s.kind, QrKind::Wifi),

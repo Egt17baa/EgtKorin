@@ -1442,17 +1442,10 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         };
         for segment in split_unescaped(rest, ';') {
-            let Some((key, value)) = split_key(segment) else {
-                out.link(&unescape(segment));
-                continue;
-            };
-            let value = unescape(value);
-            if is_known(key.trim(), addresses) {
-                out.address(value.trim());
-            } else if is_syntax(key.trim(), keys) {
-                out.link(&value);
-            } else {
-                unknown_segment(segment, key, &value, out);
+            read_segment(segment, keys, addresses, unescape, out);
+            // Some apps read `\n` as a line break.
+            if unescape(segment) != vcard_unescape(segment) {
+                read_segment(segment, keys, addresses, vcard_unescape, out);
             }
         }
         return Some(());
@@ -1465,6 +1458,29 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
     read_folded(body, &lines, out);
     properties(&lines, out).link(out);
     Some(())
+}
+
+/// Reads a segment of a [`SEGMENTED`] form with those `keys` and `addresses`, its escapes read with
+/// `read`.
+fn read_segment(
+    segment: &str,
+    keys: &str,
+    addresses: &str,
+    read: fn(&str) -> String,
+    out: &mut Out<'_>,
+) {
+    let Some((key, value)) = split_key(segment) else {
+        out.link(&read(segment));
+        return;
+    };
+    let value = read(value);
+    if is_known(key.trim(), addresses) {
+        out.address(value.trim());
+    } else if is_syntax(key.trim(), keys) {
+        out.link(&value);
+    } else {
+        unknown_segment(segment, key, &value, out);
+    }
 }
 
 /// The lines of a vCard, or of a calendar event: one that starts with a space or a tab goes on with

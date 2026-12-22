@@ -1036,6 +1036,33 @@ fn a_slow_password_does_not_outlive_the_deadline() {
     assert_eq!((r.level, r.complete()), (Danger, false), "{r:#?}");
 }
 
+/// Some apps read `\n` as a line break in these codes too: a name may end there.
+#[test]
+fn a_line_break_of_a_field_ends_a_name() {
+    let (clean, listed) = (lists(&[]), lists(&["phish.test"]));
+    for code in [
+        r"MATMSG:TO:a@b.es;SUB:x;BODY:Pague en phish.test\nGracias;;",
+        r"MEBKM:TITLE:x;URL:https\://phish.test\n;;",
+        r"BIZCARD:N:Ana;C:phish.test\nMadrid;;",
+        r"BIZCARD:N:Ana;C:phish.test\NMadrid;;",
+        r"MECARD:NOTE:phish.test\nMadrid;;",
+        r"MATMSG:TO:a@b.es;ZZ:phish.test\nGracias;;",
+        r"MATMSG:TO:a@b.es;phish.test\nGracias;;",
+        r"BIZCARD:N:Ana;C:Madrid\nphish.test;;",
+    ] {
+        let r = qr(&listed, code);
+        assert_eq!(r.level, Danger, "{code}: {r:#?}");
+        let mut items = r.items.iter().filter(|item| item.level == Danger);
+        let is_named = items.any(|item| item.host.as_deref() == Some("phish.test"));
+        assert!(is_named, "{code}: {r:#?}");
+        assert_ne!(qr(&clean, code).level, Danger, "{code}");
+    }
+    // The letter alone, as before.
+    let listed = lists(&["nphish.test"]);
+    let r = qr(&listed, r"BIZCARD:N:Ana;C:Madrid \nphish.test;;");
+    assert_eq!(r.level, Danger, "{r:#?}");
+}
+
 /// The group and the name of a property of a contact are text when nobody knows them.
 #[test]
 fn a_name_before_the_colon_of_a_property_is_read() {

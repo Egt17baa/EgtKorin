@@ -64,7 +64,7 @@ fn check(payload: &str, limits: &CheckLimits) {
         assert!(!s.text_for_links().chars().any(char::is_whitespace));
     }
     // A card that is read as a text is read without its escapes too.
-    assert!(s.text_for_links().len() <= 2 * payload.len() + 1);
+    assert!(s.text_for_links().len() <= 3 * payload.len() + 1);
     let expected = [IssueCode::Unparsable, IssueCode::WifiPasswordHoldsAddress];
     assert!(s.issues.iter().all(|issue| expected.contains(issue)));
     // The check screen shows the raw content only when `redacted` is false (Task 22, C-1).
