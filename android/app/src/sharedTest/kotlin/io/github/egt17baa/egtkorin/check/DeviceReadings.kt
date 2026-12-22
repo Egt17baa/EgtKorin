@@ -26,6 +26,25 @@ internal class ThumbnailLook(
     }
 }
 
+/** A folder as `ls -allt` prints it (newest first), in one short line for the log. */
+internal object FolderListing {
+    /** `[name size date time, …]` of the newest [MOST] entries and how many more there are; any other line as it is. */
+    fun oneLine(listing: String): String {
+        val lines = listing.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("total ") }
+        val more = if (lines.size > MOST) ", and ${lines.size - MOST} more" else ""
+        return lines.take(MOST).joinToString(", ", "[", "$more]") { ENTRY.replace(it, "$4 $1 $2 $3") }
+    }
+
+    const val MOST = 12
+
+    /** Mode, links, owner, group, then size, date, time (its fraction and zone apart: by version) and name. */
+    private val ENTRY =
+        Regex(
+            """^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\d{4}-\d\d-\d\d)\s+""" +
+                """(\d\d:\d\d(?::\d\d)?)\S*(?:\s+[+-]\d{4})?\s+(.+)$""",
+        )
+}
+
 /** A picture by the brightness of its pixels (0 to 255), row by row. */
 internal class Gray(
     val width: Int,

@@ -3101,7 +3101,9 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   través de la lente solo se prueba en un móvil real; `virtual_scene_qr_attempt` (37.0) es un intento que nunca da rojo.
 - **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el texto
   comprobado: compara cada texto con su imagen en pantalla. Un «yes» es para el director y sale como aviso; un «unread»
-  (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada.
+  (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada. Si Android no
+  escribió ninguna, la línea dice qué había en la carpeta antes y después (nombres, tamaños y fechas) y qué otras carpetas
+  de miniaturas existen.
 
 ### Caché de dependencias en CI
 

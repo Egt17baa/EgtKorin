@@ -54,6 +54,7 @@ internal object RecentsThumbnail {
         val file = "$FOLDER/$task.jpg"
         E2e.shellWithErrors("su 0 rm -f $file")
         val listing = E2e.shellWithErrors("su 0 ls -a $FOLDER").lines().map(String::trim)
+        val before = held()
         E2e.shell("input keyevent KEYCODE_HOME")
         return when {
             // `-a` lists the folder itself: without it the folder was not read.
@@ -61,7 +62,7 @@ internal object RecentsThumbnail {
 
             "$task.jpg" in listing -> unread("why=old_thumbnail_not_removed")
 
-            else -> awaitImage(file)?.let { look(it, frame) } ?: unread("why=no_new_thumbnail")
+            else -> awaitImage(file)?.let { look(it, frame) } ?: noNewThumbnail(task, before)
         }
     }
 
@@ -80,6 +81,19 @@ internal object RecentsThumbnail {
         val unread = judged.filterValues { it.shows == null }.map { (case, look) -> "$case: $look" }
         assertEquals("thumbnails not read: nothing was measured (control: $control)", emptyList<String>(), unread)
     }
+
+    /** Where the image may have gone: what the folder held before HOME and holds now, and the others there are. */
+    private fun noNewThumbnail(
+        task: Int,
+        before: String,
+    ): ThumbnailLook {
+        val folders = E2e.shellWithErrors("su 0 find $FOLDERS_ROOT -maxdepth 4 -type d -iname *snapshot*")
+        val found = folders.lines().map(String::trim).filter(String::isNotEmpty)
+        return unread("why=no_new_thumbnail task=$task before=$before after=${held()} folders=$found")
+    }
+
+    /** Names, sizes and dates only, newest first. */
+    private fun held(): String = FolderListing.oneLine(E2e.shellWithErrors("su 0 ls -allt $FOLDER"))
 
     private fun unread(why: String) = ThumbnailLook(null, why)
 
@@ -149,6 +163,7 @@ internal object RecentsThumbnail {
     }
 
     private const val FOLDER = "/data/system_ce/0/snapshots"
+    private const val FOLDERS_ROOT = "/data/system_ce /data/system_de /data/system"
     private const val WAIT_MS = 20_000L
     private const val POLL_MS = 1_000L
     private const val MAX_SKEW = 0.05f

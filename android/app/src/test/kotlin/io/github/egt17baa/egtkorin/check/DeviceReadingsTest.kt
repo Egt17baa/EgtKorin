@@ -28,6 +28,22 @@ class DeviceReadingsTest {
     }
 
     @Test
+    fun a_folder_is_told_in_one_line_with_names_sizes_and_dates() {
+        val file = "-rw------- 1 system system 20312 2026-12-22 06:10:41.120000000 +0000 34.jpg"
+        val short = "drwx------ 2 system system  4096 2026-12-22 06:10 ."
+        assertEquals(
+            "[34.jpg 20312 2026-12-22 06:10:41, . 4096 2026-12-22 06:10]",
+            FolderListing.oneLine("total 24\n$file\n$short\n"),
+        )
+        assertEquals("[]", FolderListing.oneLine("total 0\n"))
+        // An error is not hidden, and many files do not fill the log line.
+        val error = "[stderr] ls: /data/x: Permission denied"
+        assertEquals("[$error]", FolderListing.oneLine(error))
+        val many = FolderListing.oneLine(List(FolderListing.MOST + 3) { file }.joinToString("\n"))
+        assertTrue(many, many.endsWith(", and 3 more]"))
+    }
+
+    @Test
     fun a_text_is_seen_plain_shaded_or_moved_a_little_and_not_under_another_one() {
         val random = Random(5)
 
