@@ -597,6 +597,7 @@ fn holds_address(
     let is_odd_name = |name: &str| parse_host(name).is_ok_and(|host| is_listed(&host.ascii));
     if !found.items.is_empty()
         || scan.asked.iter().any(is_name)
+        || scan.gate.odd_names().flatten().any(is_odd_name)
         || (psl.is_some() && !scan.doubts.is_empty())
     {
         return true;
@@ -1278,10 +1279,15 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             continue;
         }
         let value = out.clean(value, End::Wide);
-        if !is_word(&head.replace('.', "")) || !is_word(parameters) {
-            // More than a name, its group (`item1.`) and words.
-            let head = out.clean(head, End::Wide);
-            out.link(&vcard_unescape(&head));
+        let grouped = head.contains('.');
+        if grouped || !is_word(head) {
+            let head = vcard_unescape(&out.clean(head, End::Wide));
+            if is_word(&head.replace('.', "")) && is_property(&name) {
+                // A known property and its group (`item1.TEL`).
+                out.value(&head, QrRead::Whole);
+            } else {
+                out.link(&head);
+            }
         }
         let encoding = encoding(parameters);
         if encoding != Encoding::None {
@@ -1404,6 +1410,40 @@ fn unfolded(body: &str, keep: bool) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The properties that a contact or a calendar event may have after a group (`item1.TEL`): these are
+/// no name of a site.
+const PROPERTIES: [&str; 24] = [
+    "ADR",
+    "BDAY",
+    "CATEGORIES",
+    "EMAIL",
+    "FN",
+    "GEO",
+    "IMPP",
+    "KEY",
+    "LABEL",
+    "LANG",
+    "LOGO",
+    "N",
+    "NICKNAME",
+    "NOTE",
+    "ORG",
+    "PHOTO",
+    "RELATED",
+    "ROLE",
+    "SOUND",
+    "TEL",
+    "TITLE",
+    "TZ",
+    "UID",
+    "URL",
+];
+
+/// `name`, in upper case, is one of [`PROPERTIES`] or one that an app made up (`X-…`).
+fn is_property(name: &str) -> bool {
+    name.starts_with("X-") || PROPERTIES.contains(&name)
 }
 
 /// The properties of a vCard that hold a picture, a sound or a key.

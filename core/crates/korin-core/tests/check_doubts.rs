@@ -1000,3 +1000,28 @@ fn a_listed_name_in_a_password_is_said_whatever_its_suffix() {
         assert!(!format!("{r:?}").contains("phish"), "{password}: {r:#?}");
     }
 }
+
+/// The group and the name of a property of a contact are text when nobody knows them.
+#[test]
+fn a_name_before_the_colon_of_a_property_is_read() {
+    let card = |line: &str| format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n{line}\nEND:VCARD");
+    for line in [
+        "phish.test:hola",
+        "phish.test;TYPE=x:hola",
+        "www.phish.test:hola",
+    ] {
+        assert_eq!(
+            qr(&lists(&["phish.test"]), &card(line)).level,
+            Danger,
+            "{line}"
+        );
+        assert_ne!(qr(&lists(&[]), &card(line)).level, Empty, "{line}");
+    }
+    let r = qr(&lists(&["phish.tel"]), &card("phish.tel:600111222"));
+    assert_eq!(r.level, Danger, "{r:#?}");
+    let r = qr(
+        &lists(&[]),
+        &card("item1.TEL:600111222\nitem1.X-ABLabel:Casa"),
+    );
+    assert_eq!((r.level, r.complete()), (Empty, true), "{r:#?}");
+}
