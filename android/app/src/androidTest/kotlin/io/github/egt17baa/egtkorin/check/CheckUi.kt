@@ -10,11 +10,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.ui.check.CheckTexts
+import io.github.egt17baa.egtkorin.ui.check.CheckView
+import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -189,13 +192,15 @@ internal class CheckUi(
         while (pages < MAX_PAGES && scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) pages++
     }
 
-    /** Scrolls the tallest scrollable of the window (the text field may be one too); false at its end. */
+    /** The tallest scrollable of the window (the text field may be one too). */
+    fun scrollArea(): ScreenNode? =
+        nodes()
+            .filter { it.info.isScrollable && !it.info.isEditable }
+            .maxByOrNull { it.bounds.height() }
+
+    /** Scrolls [scrollArea]; false at its end. */
     private fun scroll(action: Int): Boolean {
-        val area =
-            nodes()
-                .filter { it.info.isScrollable && !it.info.isEditable }
-                .maxByOrNull { it.bounds.height() }
-        val scrolled = area?.info?.performAction(action) == true
+        val scrolled = scrollArea()?.info?.performAction(action) == true
         if (scrolled) SystemClock.sleep(SCROLL_MS)
         return scrolled
     }
@@ -228,6 +233,19 @@ internal class CheckUi(
     fun diagnostics(): String {
         val shown = nodes().mapNotNull { it.text ?: it.description }.take(MAX_SHOWN).joinToString(" | ")
         return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\nwindow ${activePackage()}: $shown"
+    }
+
+    /**
+     * What the app's own checker screen was given last and whether it is busy, whatever is on top of it now: read from
+     * its view model, in this process.
+     */
+    fun checkerView(): Pair<CheckView?, Boolean> {
+        var read: Pair<CheckView?, Boolean>? = null
+        instrumentation.runOnMainSync {
+            val state = ViewModelProvider(opened.last() as MainActivity)[CheckViewModel::class.java].state.value
+            read = state.view to state.busy
+        }
+        return checkNotNull(read)
     }
 
     /** Remembers [activity] to finish it with the rest. */

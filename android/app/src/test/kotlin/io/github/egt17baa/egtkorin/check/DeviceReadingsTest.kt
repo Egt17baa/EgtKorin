@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.check
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.Random
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** The readings of the emulator tests can give the bad answer (Plan 5c Task 24, review I-4 to I-6). */
+class DeviceReadingsTest {
+    @Test
+    fun a_thumbnail_is_judged_only_with_a_control_that_shows_its_text() {
+        val no = ThumbnailLook(false, "texts_seen=0")
+        val yes = ThumbnailLook(true, "texts_seen=2")
+        val unread = ThumbnailLook(null, "why=no_new_thumbnail")
+        assertEquals("shows_text=no texts_seen=0", no.judgedBy(yes).toString())
+        assertEquals("shows_text=yes texts_seen=2", yes.judgedBy(yes).toString())
+        assertEquals("shows_text=unread why=no_new_thumbnail", unread.judgedBy(yes).toString())
+        for (control in listOf(no, unread)) {
+            assertTrue(no.judgedBy(control).toString().startsWith("shows_text=unread why=control"))
+        }
+    }
+
+    @Test
+    fun a_text_is_seen_plain_or_shaded_and_not_under_another_one() {
+        val random = Random(5)
+        val text = IntArray(4_000) { if (random.nextInt(4) == 0) 0 else 255 }
+        val other = IntArray(4_000) { if (random.nextInt(4) == 0) 0 else 255 }
+        assertTrue("as it was", SamePicture.shows(text, text))
+        val shaded = text.map { (it * 2 / 5 + random.nextInt(20)).coerceAtMost(255) }.toIntArray()
+        assertTrue("under a dialog's shade, as JPEG leaves it", SamePicture.shows(text, shaded))
+        assertFalse("another window's text over it", SamePicture.shows(text, other))
+        assertFalse("the plain frame", SamePicture.shows(text, IntArray(4_000) { 250 }))
+        assertFalse("nothing to look for", SamePicture.hasContent(IntArray(4_000) { 0 }))
+    }
+
+    @Test
+    fun a_lookup_of_the_app_is_a_new_line_even_when_the_log_is_full() {
+        // As `DnsQueryLog::dump` of Android's DnsResolver module writes it.
+        fun line(
+            second: Int,
+            uid: Int,
+        ) = "    time=10:00:%02d.123 netId=100 uid=%d pid=77 hostname=u*** answer=[] (3ms)".format(second, uid)
+
+        fun dump(lines: List<String>) = lines.joinToString("\n", "DNS query log:\n")
+        val mine = 10_123
+        val old = (1..5).map { line(it, mine) }
+        val before = DnsQueryLog.linesOf(mine, dump(old))
+        assertEquals(5, before.size)
+
+        val quiet = DnsQueryLog.linesOf(mine, dump(old + line(6, uid = 101_234) + line(6, uid = 1_000)))
+        assertEquals("other apps do not count", emptySet<String>(), DnsQueryLog.added(before, quiet))
+        val full = DnsQueryLog.linesOf(mine, dump(old.drop(1) + line(6, mine)))
+        assertEquals("the count did not move", before.size, full.size)
+        assertEquals("but one is new", setOf(line(6, mine).trim()), DnsQueryLog.added(before, full))
+        assertEquals("expired lines are not lookups", emptySet<String>(), DnsQueryLog.added(before, emptySet()))
+    }
+
+    @Test
+    fun a_library_mapped_from_the_apk_is_found_and_another_one_is_not() {
+        val apk = File.createTempFile("mappings", ".apk")
+        try {
+            val body = ByteArray(40_000) { it.toByte() }
+            writeStored(apk, body, listOf("classes.dex", "lib/x86_64/libother.so", "lib/x86_64/$LIB", "z"))
+            val (korin, other) =
+                RandomAccessFile(apk, "r").use { file ->
+                    listOf(LIB, "libother.so").map { LibraryMappings.placesIn(file, it).single() }
+                }
+            val bytes = apk.readBytes().sliceArray(korin.first.toInt()..korin.last.toInt())
+            assertTrue("the entry's own bytes", body.contentEquals(bytes))
+
+            fun code(
+                offset: Long,
+                perms: String = "r-xp",
+                path: String = "/data/app/~~a/b/base.apk",
+            ) = LibraryMappings
+                .codeOf(LIB, listOf(korin), "7f00-7f10 $perms %08x fe:00 123   $path".format(offset))
+                .size
+            val inside = korin.first + 4_096
+            assertEquals("the engine", 1, code(inside))
+            assertEquals("another library", 0, code(other.first + 4_096))
+            assertEquals("read, not run", 0, code(inside, perms = "r--p"))
+            assertEquals("another file", 0, code(inside, path = "/x/other.apk"))
+            assertEquals("a file of its own", 1, code(0, path = "/x/lib/$LIB"))
+            assertEquals("no path", 0, code(0, path = ""))
+        } finally {
+            apk.delete()
+        }
+    }
+
+    private fun writeStored(
+        archive: File,
+        body: ByteArray,
+        names: List<String>,
+    ) = ZipOutputStream(archive.outputStream()).use { zip ->
+        for (name in names) {
+            val entry = ZipEntry(name)
+            entry.method = ZipEntry.STORED
+            entry.size = body.size.toLong()
+            entry.crc = CRC32().apply { update(body) }.value
+            zip.putNextEntry(entry)
+            zip.write(body)
+            zip.closeEntry()
+        }
+    }
+
+    private companion object {
+        const val LIB = "libkorin_jni.so"
+    }
+}

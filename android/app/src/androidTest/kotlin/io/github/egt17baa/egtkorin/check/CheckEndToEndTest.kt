@@ -154,11 +154,11 @@ class CheckEndToEndTest {
     }
 
     /**
-     * No DNS query for what is checked. With an engine of the filter forwarding to the test resolver
-     * (`scripts/e2e_dns_stub.py`), the resolver never saw a unique name after its check, and it does see another one
-     * asked through the filter (the control). The app's own lookups do not go to that resolver (the app is outside its
-     * VPN), so Android's record of them (`dumpsys dnsresolver`, by uid) is read too where the image lets the shell: a
-     * lookup made on purpose appears there, and the check adds none.
+     * No DNS query for what is checked. The evidence is Android's own record of this app's lookups (`dumpsys
+     * dnsresolver`, by uid): a lookup made on purpose appears in it right before and right after the check, and the
+     * check itself adds no line. If the record cannot be read, the test fails: nothing was measured. The test resolver
+     * behind an engine of the filter (`scripts/e2e_dns_stub.py`) is asked too, but it only tells of queries that go
+     * through the filter: the app's own do not (it is outside its VPN).
      */
     @Test
     fun checker_makes_no_dns_query() {
@@ -167,20 +167,20 @@ class CheckEndToEndTest {
         E2e.requireStubReachable(stub)
         val checked = unique()
         val control = unique()
-        val platform: String
+        val tries: Int
         FakeTun().use { tun ->
             val handle = startEngine(tun, stubInputs(stub))
             try {
                 val client = DnsClient(tun, CLIENT_PORT)
                 assertNotNull("the control answered", client.ask(DnsWire.query(control, id = 1)))
                 assertTrue("the resolver keeps the names it is asked", stubSaw(client, control, id = 2))
-                platform = lookupsByTheApp(checked)
+                tries = checkedWithoutALookup(checked)
                 assertFalse("the checked name reached the resolver", stubSaw(client, checked, id = 3))
             } finally {
                 KorinNative.nativeFilterStop(handle)
             }
         }
-        passed("the test resolver saw the control and not the checked name; platform_lookups=$platform")
+        passed("platform_lookups=0 (one made before and one after are in the record), tries=$tries")
     }
 
     /**
@@ -278,43 +278,42 @@ class CheckEndToEndTest {
     /**
      * Task 23's emulator row (a): what the recents thumbnail keeps of another app's task after «Comprobar con EgtKorin»
      * and after a share. Measured and logged (`recents_thumbnail case=…`), with the other app's own thumbnail as the
-     * control of the reading. A «yes» goes to the director; it is not decided or fixed here.
+     * control: without its text seen there, the others are «unread», and an «unread» fails. A «yes» goes to the
+     * director; it is not decided or fixed here.
      */
     @Test
     fun recents_thumbnail_after_an_entry() {
-        val looks = LinkedHashMap<String, RecentsThumbnail.Look>()
-        startForeign(LISTED, share = false)
-        looks["control_other_app"] = lookAt("ForeignAppActivity")
+        val looks = LinkedHashMap<String, ThumbnailLook>()
+        val control = ForeignApp.controlLook(ui)
         ui.flow("the entry of a selected text") {
             processText(LISTED)
             ui.awaitAnswer()
         }
         looks["process_text"] = lookAt(ProcessTextActivity::class.java.simpleName)
         ui.flow("the entry of a share") {
-            startForeign(LISTED, share = true)
+            ForeignApp.open(ui, LISTED, share = true)
             ui.awaitAnswer()
         }
         looks["share"] = lookAt(ShareActivity::class.java.simpleName)
-        looks.forEach { (case, look) -> E2e.log("recents_thumbnail case=$case $look sdk=${Build.VERSION.SDK_INT}") }
+        RecentsThumbnail.report(control, looks)
         passed("measured ${looks.keys}")
     }
 
     // ---- steps ----
 
-    private fun lookAt(activity: String): RecentsThumbnail.Look {
-        val task = RecentsThumbnail.taskOf(activity)
-        return RecentsThumbnail.take(task, textPlaces(ui))
-    }
+    private fun lookAt(activity: String): ThumbnailLook =
+        RecentsThumbnail.take(RecentsThumbnail.taskOf(activity), RecentsThumbnail.frame(ui))
 
     private fun assertNamedControls() {
         val minimum = MIN_TOUCH_DP * context.resources.displayMetrics.density - 1
         val screen = ui.nodes()
-        val whole = screen.first().bounds
+        // What scrolls lies between the fixed title and the system's bar: one cut by its edge shows less than its size.
+        val area = ui.scrollArea()?.bounds
         for (control in screen.filter { it.info.isClickable && !it.info.isEditable }) {
             val names = listOfNotNull(control.text, control.description) + childTexts(control.info)
             assertTrue("a control without a name at ${control.bounds}", names.any { it.isNotBlank() })
-            // One cut by the window's edge shows less than its size.
-            val cut = control.bounds.bottom >= whole.bottom || control.bounds.top <= whole.top
+            val at = control.bounds
+            val cut = area != null && Rect.intersects(area, at) && (at.bottom >= area.bottom || at.top <= area.top)
             val height = control.bounds.height()
             assertTrue("«${names.first()}» is $height px high", cut || height >= minimum)
         }
@@ -331,24 +330,8 @@ class CheckEndToEndTest {
         name: String,
     ): Boolean = node.text == name || node.info.hintText?.toString() == name || node.description == name
 
-    /** «Another app» with [text] in its field (`ForeignAppActivity`, in its own task); it [share]s it by itself. */
-    private fun startForeign(
-        text: String,
-        share: Boolean,
-    ) {
-        E2e.wakeAndUnlock()
-        val target = if (share) " --es ${ForeignAppActivity.EXTRA_SHARE_TO} $SHARE" else ""
-        val out =
-            E2e.shellWithErrors(
-                "am start -W --activity-clear-task --activity-new-task " +
-                    "--es ${ForeignAppActivity.EXTRA_TEXT} $text$target -n $FOREIGN",
-            )
-        assertFalse("the other app did not start: $out", "Error" in out)
-        if (!share) ui.find("the other app's text") { it.info.isEditable && it.text == text }
-    }
-
     private fun processText(text: String) {
-        startForeign(text, share = false)
+        ForeignApp.open(ui, text, share = false)
         val field = ui.find("the other app's field") { it.info.isEditable }
         field.info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val all = Bundle()
@@ -396,32 +379,41 @@ class CheckEndToEndTest {
     }
 
     /**
-     * Checks [host] and counts the lookups Android logged for this app meanwhile; `unread` where a lookup made on
-     * purpose does not appear (the image does not show them). Another part of the app may look a name up at that
-     * moment, so a check with one more is tried again; every try with one is a failure.
+     * Checks [host] and fails if Android's record gained a lookup of this app meanwhile, or does not show the ones made
+     * on purpose before and after. Another part of the app may look a name up at that moment, so a check with one more
+     * is tried again, at most [LOOKUP_TRIES] times: a checker that asks does it every time. Returns the tries.
      */
-    private fun lookupsByTheApp(host: String): String {
-        val before = loggedLookups()
+    private fun checkedWithoutALookup(host: String): Int {
+        var extra = emptySet<String>()
+        repeat(LOOKUP_TRIES) { attempt ->
+            lookUpOnPurpose("before the check")
+            val before = lookups()
+            val done = runBlocking { graph.linkChecker.checkText("https://$host/x") }
+            assertTrue("checked: $done", done is CheckResult.Done)
+            SystemClock.sleep(LOOKUP_SETTLE_MS)
+            extra = DnsQueryLog.added(before, lookups())
+            lookUpOnPurpose("after the check")
+            if (extra.isEmpty()) return attempt + 1
+        }
+        throw AssertionError("lookups of the app during each of $LOOKUP_TRIES checks, the last: $extra")
+    }
+
+    /** The control: a lookup of a made-up name, which must appear in the record; without it nothing is measured. */
+    private fun lookUpOnPurpose(moment: String) {
+        val before = lookups()
         try {
             InetAddress.getByName(unique())
         } catch (_: UnknownHostException) {
             // Made up: no address. What counts is that it was asked.
         }
-        val readable = loggedLookups() > before
-        var extra = 0
-        repeat(LOOKUP_TRIES) {
-            val start = loggedLookups()
-            val done = runBlocking { graph.linkChecker.checkText("https://$host/x") }
-            assertTrue("checked: $done", done is CheckResult.Done)
-            extra = loggedLookups() - start
-            if (extra == 0) return if (readable) "0" else "unread"
+        E2e.waitUntil("platform_lookups=unread: a lookup $moment in `dumpsys dnsresolver`", LOOKUP_WAIT_MS) {
+            DnsQueryLog.added(before, lookups()).isNotEmpty()
         }
-        throw AssertionError("$extra lookups of the app during each of $LOOKUP_TRIES checks")
     }
 
-    private fun loggedLookups(): Int {
-        val mine = Regex("\\buid=${context.applicationInfo.uid}\\b")
-        return E2e.shell("dumpsys dnsresolver").lineSequence().count { "hostname=" in it && mine.containsMatchIn(it) }
+    private fun lookups(): Set<String> {
+        val dump = E2e.shell("dumpsys dnsresolver")
+        return DnsQueryLog.linesOf(context.applicationInfo.uid, dump)
     }
 
     private fun holds(
@@ -461,6 +453,8 @@ class CheckEndToEndTest {
         const val RCODE_MASK = 0xF
         const val NXDOMAIN = 3
         const val LOOKUP_TRIES = 3
+        const val LOOKUP_SETTLE_MS = 1_500L
+        const val LOOKUP_WAIT_MS = 15_000L
         const val WRITES_MS = 3_000L
         const val MIN_LOG = 1_024
         const val KIB = 1_024L
@@ -468,12 +462,5 @@ class CheckEndToEndTest {
         const val LISTS_FACTOR = 3
         const val LEFT_AFTER = 256L * 1024
         const val MIN_TOUCH_DP = 48
-
-        /** Where the checked text and the result are on screen now, whatever the window. */
-        fun textPlaces(ui: CheckUi): List<Rect> =
-            ui
-                .nodes()
-                .filter { !it.text.isNullOrBlank() && it.bounds.height() > 0 }
-                .map { it.bounds }
     }
 }

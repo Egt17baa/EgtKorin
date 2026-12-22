@@ -21,6 +21,8 @@ public final class ForeignAppActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         EditText field = new EditText(this);
+        // Without a view id TextView offers no PROCESS_TEXT action (canProcessText()), in its menu or in its node.
+        field.setId(android.R.id.edit);
         field.setText(getIntent().getStringExtra(EXTRA_TEXT));
         field.setTextSize(24);
         field.setPadding(48, 240, 48, 48);

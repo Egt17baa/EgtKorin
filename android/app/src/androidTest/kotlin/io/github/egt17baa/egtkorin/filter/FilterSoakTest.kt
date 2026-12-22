@@ -8,13 +8,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.check.E2eBigLists
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.lists.ActiveLists
-import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
-import io.github.egt17baa.egtkorin.lists.BundledInstall
-import io.github.egt17baa.egtkorin.lists.BundledLists
 import io.github.egt17baa.egtkorin.lists.CAUTION_KINDS
-import io.github.egt17baa.egtkorin.lists.FileListsStore
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * reply (blocked names always sinkholed, also across reloads), one block event per blocked query, and the
  * native and Java heaps do not grow between the first and the last third beyond [NATIVE_GROWTH_MAX] and
  * [JAVA_GROWTH_MAX]. Parameters and bounds: docs/android.md, "Pruebas en el emulador".
+ *
+ * The lists are the large ones CI pushes to the device (`-e e2eBigLists`; half as much again as the published ones):
+ * the APK of the `emulator` job carries only small test lists (director §131.3).
  */
 @RunWith(AndroidJUnit4::class)
 class FilterSoakTest {
@@ -50,7 +50,18 @@ class FilterSoakTest {
     private fun soak() {
         val stub = E2e.stubResolver()
         E2e.requireStubReachable(stub)
-        val generations = listOf(installBundled("soak-a"), installBundled("soak-b"))
+        val stores = listOf("soak-a", "soak-b").map { E2eBigLists(File(context.cacheDir, it)) }
+        try {
+            flooded(stub, stores.map(E2eBigLists::load))
+        } finally {
+            stores.forEach(E2eBigLists::delete)
+        }
+    }
+
+    private fun flooded(
+        stub: String,
+        generations: List<ActiveLists>,
+    ) {
         FakeTun().use { tun ->
             val native = CountingNative()
             val host = SoakHost(tun)
@@ -65,6 +76,7 @@ class FilterSoakTest {
                         .values
                         .sumOf(File::length)
                 }
+            assertTrue("not lists of real size: $listBytes bytes", listBytes >= MIN_LIST_BYTES)
             val engineBase = KorinNative.nativeHeapLiveBytes()
             assertTrue(
                 "libkorin_jni.so has no heap counter: the debug build must use cargo feature heap-stats",
@@ -110,8 +122,8 @@ class FilterSoakTest {
     ): SoakRun {
         val stop = AtomicBoolean(false)
         val threads =
-            List(SENDERS) { Thread(SoakSender(tun, FIRST_PORT + it, stats, stop), "soak-$it") } +
-                Thread(MalformedSender(tun, stats, stop), "soak-malformed")
+            List(SENDERS) { Thread(SoakSender(tun, FIRST_PORT + it, stats, stop, ::blockedName), "soak-$it") } +
+                Thread(MalformedSender(tun, stats, stop, blockedName(0)), "soak-malformed")
         threads.forEach(Thread::start)
         val run =
             try {
@@ -175,15 +187,6 @@ class FilterSoakTest {
         assertEquals("fake tun reader failed", null, tun.readerFailure())
     }
 
-    /** Installs the snapshot bundled in the APK into a fresh store under the cache directory. */
-    private fun installBundled(dir: String): ActiveLists {
-        val root = File(context.cacheDir, dir).apply { deleteRecursively() }
-        val store = FileListsStore(root)
-        val installed = BundledLists(AndroidAssetSource(context.assets), KorinNative).installInto(store)
-        assertTrue("bundled snapshot not installed: $installed", installed is BundledInstall.Installed)
-        return checkNotNull(store.active()) { "no active lists in $root" }
-    }
-
     /** The inputs at [second]: lists, exceptions and categories cycle; 30..44 s is the other network. */
     private fun inputsAt(
         second: Long,
@@ -210,6 +213,12 @@ class FilterSoakTest {
         const val RELOAD_EVERY_S = 5L
         const val SAMPLE_EVERY_S = 2L
         const val MIN_RELOADS = 10
+        const val MIN_LIST_BYTES = 8L * 1024 * 1024
+        const val BLOCKED_NAMES = 100_000
+
+        /** Names of the large `ads` list (`scripts/make_big_test_lists.py`), by index. */
+        fun blockedName(index: Int): String = "a${Math.floorMod(index, BLOCKED_NAMES)}.big.test"
+
         const val MIN_QUERIES = 3_000L
         const val EVENTS_WAIT_MS = 5_000L
         val NETWORK_CHANGE = 30L..44L

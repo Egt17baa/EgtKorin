@@ -658,7 +658,7 @@ jobs:
       # dated now and signed with a throwaway key, so no test depends on a publication or on how many days passed since.
       # The key replaces the project's only in this job's checkout: its APKs are installed on this emulator and thrown
       # away (the APKs that leave CI come from the other jobs, with the real key and the published lists). The large
-      # lists (CheckCostTest, FilterCostTest) never enter an APK: they are pushed to the emulator.
+      # lists (CheckCostTest, FilterCostTest, FilterSoakTest) never enter an APK: they are pushed to the emulator.
       - name: test lists (made and signed in this run)
         run: |
           set -euo pipefail
@@ -1288,10 +1288,15 @@ jobs:
               fail_check "foreground stress: $killed killed"
             fi
           fi
+          # Plan 5c Task 24: the lists of real size, for the soak below and the cost tests further on. A push that fails is
+          # a failed check, and the later checks still run (each test that needs the lists fails too).
+          big_on_device=/data/local/tmp/egtkorin-big-lists
+          adb shell rm -rf "$big_on_device" || true
+          adb push "$RUNNER_TEMP/e2e-big-lists" "$big_on_device" || fail_check "push of the big lists"
           clear_log
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
-          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
+          out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
             -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$watch_test,$matrix_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
@@ -1439,19 +1444,22 @@ jobs:
           # Plan 5c Task 24: the link checker end to end. The lists are the ones this run made (the test key is given to
           # the tests, which check it before any «Sin coincidencias»); the large ones and the host corpus are pushed.
           lists_key="$(tr -d '\r\n' < data/keys/lists.pub)"
-          big_on_device=/data/local/tmp/egtkorin-big-lists
           corpus_on_device=/data/local/tmp/egtkorin-host-corpus.tsv
-          adb shell rm -rf "$big_on_device"
-          adb push "$RUNNER_TEMP/e2e-big-lists" "$big_on_device"
-          adb push core/crates/korin-core/tests/data/host_corpus.tsv "$corpus_on_device"
+          adb push core/crates/korin-core/tests/data/host_corpus.tsv "$corpus_on_device" \
+            || fail_check "push of the host corpus"
           # The lines of the last run that match $1, in the log and in the job summary; a warning for each that goes to
-          # the director ($2, a pattern). Measurements: none of them decides the step.
+          # the director ($2, a pattern). What was measured does not decide the step; nothing measured does (no line at
+          # all: director §131.5). One measurement in each call: two in one would hide that one of them is missing.
           checker_measure() {
             local lines bad
             lines="$({ adb logcat -d -s EgtKorinE2E:I || true; } | { grep -oE "$1" || true; })"
-            [ -n "$lines" ] || return 0
+            if [ -z "$lines" ]; then
+              echo "::error::API $sdk: nothing was measured (no line in the log): $1"
+              fail_check "not measured: $1"
+              return 0
+            fi
             while IFS= read -r line; do echo "- link checker, API $sdk: $line" >> "$GITHUB_STEP_SUMMARY"; done <<<"$lines"
-            bad="$({ grep -E "$2" <<<"$lines" || true; } | { grep -v 'case=control' || true; })"
+            bad="$({ grep -E "$2" <<<"$lines" || true; } | { grep -v 'case=control shows_text=yes' || true; })"
             [ -z "$bad" ] || echo "::warning::API $sdk, to the director: ${bad//$'\n'/; }"
           }
           e2e_run "link checker end to end (Plan 5c Task 24)" "$check_test" -e e2eListsKey "$lists_key" \
@@ -1460,12 +1468,15 @@ jobs:
             process_text_from_a_text_field sms_golden_shows_caution_with_the_pattern_first checker_makes_no_dns_query \
             nothing_persisted_after_check memory_of_one_check_is_bounded screen_reads_in_order_with_named_controls \
             recents_thumbnail_after_an_entry
-          checker_measure 'recents_thumbnail case=.*|peak_kib=.*|platform_lookups=[a-z0-9]+' 'shows_text=yes'
+          checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'
+          checker_measure 'peak_kib=.*' 'nothing is marked here'
+          checker_measure 'platform_lookups=[a-z0-9]+' 'nothing is marked here'
           e2e_run "QR of an image end to end (Plan 5c Task 24)" "$qr_test" -e e2eListsKey "$lists_key"
           require_passed QrEndToEndTest qr_screenshot_from_picker_is_read hostile_images_never_crash \
             analyzer_killed_mid_qr_is_unreadable_not_a_crash analyzer_killed_by_qr_next_file_analysis_is_complete \
             qr_behind_file_analysis_is_busy_within_bound analyzer_peak_memory_during_qr_decode_is_bounded
-          checker_measure 'analyzer memory .*|busy_ms=[0-9]+' 'nothing is marked here'
+          checker_measure 'analyzer memory .*' 'nothing is marked here'
+          checker_measure 'busy_ms=[0-9]+' 'nothing is marked here'
           e2e_run "old lists end to end (Plan 5c Task 24)" "$old_lists_test" -e e2eListsKey "$lists_key"
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
@@ -1478,7 +1489,7 @@ jobs:
             -e e2eBigLists "$big_on_device" -e e2eStubResolver 10.0.2.2
           require_passed FilterCostTest filter_load_with_enlarged_ads_and_trackers_is_bounded
           checker_measure 'FilterCostTest (cost|peak_mib).*' 'to_director=yes'
-          adb shell rm -rf "$big_on_device" "$corpus_on_device"
+          adb shell rm -rf "$big_on_device" "$corpus_on_device" || true
           # «Escanear QR» (§87.4). A change of CAMERA ends the app's process, so each state of the permission is a run of
           # its own: never asked, refused for good (user-fixed), granted. The row without a camera has only the last.
           camera_permission=android.permission.CAMERA
@@ -1496,7 +1507,7 @@ jobs:
               -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
             require_passed LiveScanEndToEndTest camera_denied_falls_back_to_picker \
               recents_thumbnail_with_something_over_an_entry
-            checker_measure 'recents_thumbnail case=.*' 'shows_text=yes'
+            checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'
             camera_state fixed
             e2e_run "camera permission refused for good (Plan 5c Task 24)" "$live_scan_test" -e e2eCameraPhase fixed \
               -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
@@ -1507,14 +1518,18 @@ jobs:
             -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
           if [ "$MATRIX_CAMERA" = "none" ]; then
             require_passed LiveScanEndToEndTest no_camera_row_never_gives_a_result
+            checker_measure 'has_camera_any=.*' 'nothing is marked here'
           else
             require_passed LiveScanEndToEndTest camera_granted_reaches_the_capture_screen_in_scan \
               scan_process_holds_nothing_of_the_graph killing_scan_process_mid_scan_keeps_protection_up \
               camera_held_by_another_app_falls_back_to_picker live_scan_leaves_no_file_behind \
               camera_is_released_when_capture_leaves_the_screen
+            if [ "$MATRIX_CAMERA" = virtualscene ]; then
+              checker_measure 'virtual_scene_qr=[a-z_]+' 'nothing is marked here'
+            fi
+            checker_measure 'held_outcome=[a-z_]+' 'held_outcome=taken'
+            checker_measure 'released_ms=[0-9]+' 'nothing is marked here'
           fi
-          checker_measure 'virtual_scene_qr=[a-z_]+|has_camera_any=.*|held_outcome=[a-z_]+|released_ms=[0-9]+' \
-            'taken_from_the_other_app'
           camera_state ask
           # Director decisions 6 §11, §14, §16 (I2; re-reviews of 27+28 N1, N6, N7, N8): a FULL app scan started or
           # replaced while the app is in the back and the filter off. Driven from here, outside any instrumentation (an
@@ -2030,7 +2045,9 @@ jobs:
           cores: 4
           ram-size: 4096M
           disable-animations: true
-          script: bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue
+          # Plan 5c Task 24 (director §131.3): first EngineSmokeTest, on the only APK of CI's emulators with the project's
+          # key and the published lists. One line: the action runs each line in a shell of its own, and either red is red.
+          script: rc=0; bash scripts/engine_smoke.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; bash scripts/look_overdue.sh android/app/build/outputs/apk ${{ runner.temp }}/overdue || rc=1; exit $rc
       - name: upload overdue observation
         if: ${{ always() && steps.overdue.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

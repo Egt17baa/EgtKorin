@@ -6,25 +6,31 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
-import android.util.DisplayMetrics
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.egt17baa.egtkorin.filter.E2e
+import org.junit.Assert.assertEquals
+import kotlin.math.abs
 
 /**
- * The recents thumbnail Android keeps of a task (Plan 5c Task 23's emulator rows a and N1, run in Task 24): the frame
- * it writes under `/data/system_ce/0/snapshots`, read with `su 0` (the CI images allow it). [take] sends the task to
- * the back and says whether any of the texts given is visible in it: a text is there if the pixels of its place differ
- * in brightness; in the plain frame Android draws for a screen without a thumbnail they do not. A measurement, never a
- * verdict of the test: what it says goes to the director.
+ * The recents thumbnail Android keeps of a task (Plan 5c Task 23's emulator rows a and N1, run in Task 24): the image
+ * it writes under `/data/system_ce/0/snapshots`, read with `su 0` (the CI images allow it). A text is «seen» if its
+ * picture on the screen ([frame], taken while it was there) is at the same place of the thumbnail, plain or under a
+ * dialog's shade; another window's text over it, or the plain image Android draws for a screen without a thumbnail, is
+ * not. What it says is a measurement for the director: a «yes» does not fail a test. An «unread» does ([report]).
  */
 internal object RecentsThumbnail {
-    /** [shows]: a text can be seen; null when no thumbnail could be read ([detail] says why). */
-    class Look(
-        val shows: Boolean?,
-        val detail: String,
-    ) {
-        override fun toString() = "shows_text=${shows?.let { if (it) "yes" else "no" } ?: "unread"} $detail"
+    /** The screen now and where its texts are. */
+    class Frame(
+        val screen: Bitmap?,
+        val texts: List<Rect>,
+    )
+
+    fun frame(ui: CheckUi): Frame {
+        val texts = ui.nodes().filter { !it.text.isNullOrBlank() && !it.bounds.isEmpty }.map { it.bounds }
+        val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        return Frame(screen?.copy(Bitmap.Config.ARGB_8888, false), texts)
     }
 
     /** The task of the activity whose class name ends in [activity], as `dumpsys activity` lists it; null if none. */
@@ -35,67 +41,107 @@ internal object RecentsThumbnail {
             ?.get(1)
             ?.toInt()
 
-    /** Home, and the thumbnail kept of task [task], looked at where the texts of [places] were on screen. */
+    /**
+     * Home, and the thumbnail Android writes of task [task] because of it, compared with [frame]. The file of an
+     * earlier case is removed first (the cases share a task), so only a new one is read.
+     */
     fun take(
         task: Int?,
-        places: List<Rect>,
-    ): Look {
-        if (task == null || places.isEmpty()) return Look(null, "why=no_task_or_text task=$task texts=${places.size}")
+        frame: Frame,
+    ): ThumbnailLook {
+        if (task == null) return unread("why=no_task")
+        val file = "$FOLDER/$task.jpg"
+        E2e.shellWithErrors("su 0 rm -f $file")
+        val listing = E2e.shellWithErrors("su 0 ls -a $FOLDER").lines().map(String::trim)
         E2e.shell("input keyevent KEYCODE_HOME")
-        val image = awaitImage(task)
-        return if (image == null) Look(null, "why=no_thumbnail_file") else look(image, places)
+        return when {
+            // `-a` lists the folder itself: without it the folder was not read.
+            "." !in listing -> unread("why=folder_not_readable")
+
+            "$task.jpg" in listing -> unread("why=old_thumbnail_not_removed")
+
+            else -> awaitImage(file)?.let { look(it, frame) } ?: unread("why=no_new_thumbnail")
+        }
     }
+
+    /**
+     * Logs the [control] of a run and its [looks], judged by it (CI, android.yml, warns of each «yes»), and fails if
+     * any could not be read: then nothing was measured.
+     */
+    fun report(
+        control: ThumbnailLook,
+        looks: Map<String, ThumbnailLook>,
+    ) {
+        val judged = looks.mapValues { (_, look) -> look.judgedBy(control) }
+        (mapOf("control" to control) + judged).forEach { (case, look) ->
+            E2e.log("recents_thumbnail case=$case $look sdk=${Build.VERSION.SDK_INT}")
+        }
+        val unread = judged.filterValues { it.shows == null }.map { (case, look) -> "$case: $look" }
+        assertEquals("thumbnails not read: nothing was measured (control: $control)", emptyList<String>(), unread)
+    }
+
+    private fun unread(why: String) = ThumbnailLook(null, why)
 
     private fun look(
         image: Bitmap,
-        places: List<Rect>,
-    ): Look {
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION") // The whole display, which is what the task's frame covers.
-        InstrumentationRegistry
-            .getInstrumentation()
-            .targetContext
-            .getSystemService(android.hardware.display.DisplayManager::class.java)
-            .getDisplay(android.view.Display.DEFAULT_DISPLAY)
-            .getRealMetrics(metrics)
-        val scale = image.width.toFloat() / metrics.widthPixels
-        val seen = places.count { contrast(image, it, scale) >= MIN_CONTRAST }
-        return Look(seen > 0, "texts_seen=$seen of=${places.size} image=${image.width}x${image.height}")
+        frame: Frame,
+    ): ThumbnailLook {
+        val size = "image=${image.width}x${image.height}"
+        val screen = frame.screen ?: return unread("why=no_screenshot $size")
+        val skew = abs(image.height.toFloat() / image.width - screen.height.toFloat() / screen.width)
+        val same = Bitmap.createScaledBitmap(screen, image.width, image.height, true)
+        val scale = image.width.toFloat() / screen.width
+        val whole = Rect(0, 0, image.width, image.height)
+        val drawn =
+            frame.texts
+                .map { scaled(it, scale) }
+                .filter { it.intersect(whole) }
+                .map { brightness(same, it) to brightness(image, it) }
+                .filter { (reference, _) -> SamePicture.hasContent(reference) }
+        val seen = drawn.count { (reference, there) -> SamePicture.shows(reference, there) }
+        return when {
+            skew > MAX_SKEW -> unread("why=not_the_whole_screen $size")
+            drawn.isEmpty() -> unread("why=no_text_on_screen $size")
+            else -> ThumbnailLook(seen > 0, "texts_seen=$seen of=${drawn.size} $size")
+        }
     }
 
-    private fun awaitImage(task: Int): Bitmap? {
+    private fun scaled(
+        place: Rect,
+        by: Float,
+    ): Rect {
+        val (left, top) = (place.left * by).toInt() to (place.top * by).toInt()
+        return Rect(left, top, (place.right * by).toInt(), (place.bottom * by).toInt())
+    }
+
+    private fun brightness(
+        image: Bitmap,
+        place: Rect,
+    ): IntArray {
+        val pixels = IntArray(place.width() * place.height())
+        image.getPixels(pixels, 0, place.width(), place.left, place.top, place.width(), place.height())
+        return IntArray(pixels.size) { i ->
+            (Color.red(pixels[i]) + Color.green(pixels[i]) + Color.blue(pixels[i])) / 3
+        }
+    }
+
+    /** The image in [file] once two readings in a row are the same: one still being written would show less. */
+    private fun awaitImage(file: String): Bitmap? {
         val deadline = SystemClock.elapsedRealtime() + WAIT_MS
+        var last = ByteArray(0)
         while (SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(POLL_MS)
-            val bytes = shellBytes("su 0 cat $FOLDER/$task.jpg")
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
+            val bytes = shellBytes("su 0 cat $file")
+            if (bytes.isNotEmpty() && bytes.contentEquals(last)) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
+            }
+            last = bytes
         }
         return null
     }
 
-    /** The largest difference of brightness (0 to 255) between the pixels of [place]. */
-    private fun contrast(
-        image: Bitmap,
-        place: Rect,
-        scale: Float,
-    ): Int {
-        var low = MAX
-        var high = 0
-        for (y in (place.top * scale).toInt() until (place.bottom * scale).toInt()) {
-            for (x in (place.left * scale).toInt() until (place.right * scale).toInt()) {
-                if (x !in 0 until image.width || y !in 0 until image.height) continue
-                val pixel = image.getPixel(x, y)
-                val light = (Color.red(pixel) + Color.green(pixel) + Color.blue(pixel)) / 3
-                low = minOf(low, light)
-                high = maxOf(high, light)
-            }
-        }
-        return high - low
-    }
-
     private const val FOLDER = "/data/system_ce/0/snapshots"
-    private const val WAIT_MS = 15_000L
+    private const val WAIT_MS = 20_000L
     private const val POLL_MS = 1_000L
-    private const val MIN_CONTRAST = 60
-    private const val MAX = 255
+    private const val MAX_SKEW = 0.05f
 }

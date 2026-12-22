@@ -4,7 +4,6 @@ package io.github.egt17baa.egtkorin.check
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -19,6 +18,8 @@ import io.github.egt17baa.egtkorin.files.WatchMode
 import io.github.egt17baa.egtkorin.files.WatchOwner
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.scan.LiveQrResult
+import io.github.egt17baa.egtkorin.ui.check.CheckView
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -34,6 +35,7 @@ import org.junit.Test
 import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * «Escanear QR» with the camera, end to end (Plan 5c Task 24 Step 1c; director decisions-7 §87.2, §87.4): the
@@ -106,13 +108,15 @@ class LiveScanEndToEndTest {
 
     /**
      * Task 23's emulator rows N1: what the recents thumbnail keeps of the other app's task when the permission dialog
-     * or the photo picker is over the entry (Android then takes the frame of the task, whose top is not the entry).
-     * Logged (`recents_thumbnail case=…`); a «yes» goes to the director and is not decided or fixed here.
+     * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry).
+     * Logged (`recents_thumbnail case=…`) with a control of its own; a «yes» goes to the director and is not decided
+     * or fixed here, and an «unread» fails.
      */
     @Test
     fun recents_thumbnail_with_something_over_an_entry() {
         phase(ASK)
-        val looks = LinkedHashMap<String, RecentsThumbnail.Look>()
+        val looks = LinkedHashMap<String, ThumbnailLook>()
+        val control = ForeignApp.controlLook(ui)
         looks["permission_dialog_over_share"] =
             overAShare {
                 tapScan()
@@ -125,7 +129,7 @@ class LiveScanEndToEndTest {
                     ui.activePackage() != context.packageName && ui.activePackage().isNotEmpty()
                 }
             }
-        looks.forEach { (case, look) -> E2e.log("recents_thumbnail case=$case $look sdk=${Build.VERSION.SDK_INT}") }
+        RecentsThumbnail.report(control, looks)
         passed("measured ${looks.keys}")
     }
 
@@ -133,7 +137,7 @@ class LiveScanEndToEndTest {
 
     /**
      * No camera: either the button is not there, or its tap ends in the fallback sentence of a camera that cannot be
-     * opened. Never a result. Which of the two is logged.
+     * opened, which offers the image (director §131.2: `NoCamera` too). Never a result. Which of the two is logged.
      */
     @Test
     fun no_camera_row_never_gives_a_result() {
@@ -181,31 +185,42 @@ class LiveScanEndToEndTest {
     @Test
     fun scan_process_holds_nothing_of_the_graph() {
         val pid = openCapture()
-        val open = ofProcess("ls -l /proc/$pid/fd") { "->" in it }.lineSequence().filter { "->" in it }.toList()
-        val data = context.dataDir.name
-        val held = open.map { it.substringAfter("->").trim() }.filter { OWN_FILES.matches(it) && data in it }
-        assertEquals("files of the app open in :scan", emptyList<String>(), held)
-        val maps = ofProcess("cat /proc/$pid/maps") { ".so" in it }
-        assertFalse("the engine's library is loaded in :scan", "libkorin_jni.so" in maps)
+        assertEquals("files of the app open in :scan", emptyList<String>(), ownFilesOpenIn(pid))
+        // The control: the same reading finds the open database in this process, which has the graph.
+        runBlocking { graph.db.fileScans().all() }
+        assertTrue("the reading finds an open database", ownFilesOpenIn(Process.myPid()).any { "/databases/" in it })
+
+        val places =
+            RandomAccessFile(context.applicationInfo.sourceDir, "r").use { LibraryMappings.placesIn(it, ENGINE) }
+        assertTrue("$ENGINE is in the APK", places.isNotEmpty())
+        val maps = ofProcess("cat /proc/$pid/maps") { "/base.apk" in it }
+        val loaded = LibraryMappings.codeOf(ENGINE, places, maps)
+        assertEquals("the engine's code is loaded in :scan", emptyList<String>(), loaded)
+        // The control: the same reading finds the engine's code in this process, which loaded it.
+        val own = ofProcess("cat /proc/${Process.myPid()}/maps") { ".so" in it }
+        val mine = LibraryMappings.codeOf(ENGINE, places, own)
+        assertTrue("the reading finds the engine where it is loaded", mine.isNotEmpty())
+
         val services = E2e.shell("dumpsys activity services ${context.packageName}")
+        assertTrue("the services were not read: $services", "ACTIVITY MANAGER SERVICES" in services)
         val inScan =
             services.lineSequence().map { it.trim() }.filter { line ->
                 (line.startsWith("app=") || line.startsWith("processName=")) && "${context.packageName}:scan" in line
             }
         assertEquals("services in :scan", emptyList<String>(), inScan.toList())
-        // The control: the same two readings do find the engine's library where it is, in this process.
-        val mine = ofProcess("cat /proc/${Process.myPid()}/maps") { ".so" in it }
-        assertTrue("the reading finds a library that is there", "libkorin_jni.so" in mine || "base.apk" in mine)
-        passed("${open.size} descriptors, none of the app's data")
+        passed("no file of the app's data and no code of the engine (${mine.size} mappings of it in the main process)")
     }
 
     /**
-     * `:scan` killed (declared) while it scans, with the filter on and the files watched: the main process, the filter,
-     * the VPN and the watch go on, and the screen says no code was read. With the filter on, the watch runs in the
-     * filter's service (`WatchOwner.FILTER`), so that is the service looked at.
+     * `:scan` killed (declared) while it scans, with the filter on and the files watched. Android opens the capture
+     * again in a new process (`stateNotNeeded`, director §131.1): the main process, the filter, the VPN and the watch
+     * go on, nothing reached the checker from the dead process, and leaving the new capture says no code was read. With
+     * the filter on, the watch runs in the filter's service (`WatchOwner.FILTER`), so that is the service looked at.
      */
     @Test
     fun killing_scan_process_mid_scan_keeps_protection_up() {
+        phase(GRANTED)
+        assumeTrue("a row with a camera", camera() != NO_CAMERA)
         val before = runBlocking { graph.settings.stored.first() }
         E2e.shell("appops set ${context.packageName} ACTIVATE_VPN allow")
         ui.flow("the app in front") { ui.openChecker() }
@@ -216,13 +231,20 @@ class LiveScanEndToEndTest {
             val pid = openCapture()
             E2e.declareFault("scan", E2e.FaultKind.KILL, 1, "killing_scan_process_mid_scan")
             Process.killProcess(pid)
-            E2e.waitUntil(":scan gone", CheckUi.STEP_MS) { pid !in scanPids() }
-            val texts = ui.awaitAnswer()
-            ui.assertNoResult(texts, R.string.check_qr_not_read)
+            E2e.waitUntil("a new :scan with the capture on top", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
+                scanPids().any { it != pid } && pid !in scanPids() && CAPTURE in E2e.resumedActivities()
+            }
+            val again = scanPids().single()
             SystemClock.sleep(AFTER_KILL_MS)
             assertTrue("the protection went on: ${protection()}", protects())
+            assertEquals("nothing reached the checker from the dead process", null to false, ui.checkerView())
+            E2e.shell("input keyevent KEYCODE_BACK")
+            ui.assertNoResult(ui.awaitAnswer(), R.string.check_qr_not_read)
+            // The control: the same reading does see what the capture gave the checker when it was left.
+            assertEquals(CheckView.LiveNotRead(LiveQrResult.Cancelled) to false, ui.checkerView())
             assertTrue("in the same process", "MainActivity" in E2e.resumedActivities())
-            passed("main pid ${Process.myPid()} as before, ${protection()}")
+            assertTrue("and still protected: ${protection()}", protects())
+            passed("main pid ${Process.myPid()} as before, :scan $pid then $again, ${protection()}")
         } finally {
             graph.filter.stop()
             runBlocking {
@@ -247,22 +269,14 @@ class LiveScanEndToEndTest {
         instrumentation.uiAutomation.grantRuntimePermission(CheckEndToEndTest.TEST_PACKAGE, Manifest.permission.CAMERA)
         E2e.wakeAndUnlock()
         E2e.shell("am start -W -n $HOLDER")
-        E2e.waitUntil("the other app has the camera", CheckUi.STEP_MS, diagnose = { cameraDump() }) {
-            cameraClients(CheckEndToEndTest.TEST_PACKAGE) > 0
-        }
         val outcome =
-            ui.flow("the scan while another app has the camera") {
-                ui.openChecker()
-                ui.click(R.string.check_qr_scan)
-                SystemClock.sleep(HELD_MS)
-                if (CAPTURE in E2e.resumedActivities()) {
-                    E2e.shell("input keyevent KEYCODE_BACK")
-                    ui.assertNoResult(ui.awaitAnswer(), R.string.check_qr_not_read)
-                    "taken_from_the_other_app"
-                } else {
-                    assertFellBack(R.string.check_qr_camera_failed)
-                    "camera_failed"
+            try {
+                E2e.waitUntil("the other app has the camera", CheckUi.STEP_MS, diagnose = ::cameraDump) {
+                    cameraClients(CheckEndToEndTest.TEST_PACKAGE) > 0
                 }
+                ui.flow("the scan while another app has the camera") { scanAgainstTheHolder() }
+            } finally {
+                finishHolder()
             }
         val refused = E2e.shellWithErrors("cmd media.camera set-uid-state ${context.packageName} idle").trim()
         try {
@@ -276,6 +290,37 @@ class LiveScanEndToEndTest {
         }
         assertEquals("the main process", pid, Process.myPid())
         passed("held_outcome=$outcome, then refused «$refused»: the fallback sentence")
+    }
+
+    /** Taps «Escanear QR» and waits for either end: the capture with the camera, or back with the fallback sentence. */
+    private fun scanAgainstTheHolder(): String {
+        val failed = ui.string(R.string.check_qr_camera_failed)
+        ui.openChecker()
+        ui.click(R.string.check_qr_scan)
+        var scanning = false
+        E2e.waitUntil("the camera or its fallback sentence", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
+            scanning = CAPTURE in E2e.resumedActivities() && cameraClients() > 0
+            scanning || (CAPTURE !in E2e.resumedActivities() && failed in ui.texts())
+        }
+        if (scanning) {
+            SystemClock.sleep(CheckUi.SETTLE_MS)
+            if (CAPTURE in E2e.resumedActivities()) E2e.shell("input keyevent KEYCODE_BACK")
+        }
+        // Taken and then lost again is a camera that failed too: with its own sentence.
+        if (failed in ui.awaitAnswer()) {
+            assertFellBack(R.string.check_qr_camera_failed)
+            return if (scanning) "taken_then_failed" else "camera_failed"
+        }
+        ui.assertNoResult(ui.awaitAnswer(), R.string.check_qr_not_read)
+        return "taken_from_the_other_app"
+    }
+
+    /** Ends the other app's activity, so the next test finds the camera free. */
+    private fun finishHolder() {
+        E2e.shell("am start -W --activity-single-top --ez ${CameraHolderActivity.EXTRA_FINISH} true -n $HOLDER")
+        E2e.waitUntil("the other app gave the camera back", CheckUi.STEP_MS, diagnose = ::cameraDump) {
+            cameraClients(CheckEndToEndTest.TEST_PACKAGE) == 0
+        }
     }
 
     /** A scan cancelled leaves the app's caches, files and own folder in the shared storage as they were. */
@@ -300,10 +345,12 @@ class LiveScanEndToEndTest {
         openCapture()
         // The control: the reading does see the app while it has the camera.
         E2e.waitUntil("the camera in use", CheckUi.STEP_MS, diagnose = ::cameraDump) { cameraClients() > 0 }
-        E2e.shell("input keyevent KEYCODE_HOME")
         val start = SystemClock.elapsedRealtime()
+        E2e.shell("input keyevent KEYCODE_HOME")
         E2e.waitUntil("the camera released", RELEASE_MS, pollMs = 50, diagnose = ::cameraDump) { cameraClients() == 0 }
-        passed("released_ms=${SystemClock.elapsedRealtime() - start}")
+        val took = SystemClock.elapsedRealtime() - start
+        assertTrue("released $took ms after the key", took <= RELEASE_MS)
+        passed("released_ms=$took")
     }
 
     /**
@@ -356,6 +403,15 @@ class LiveScanEndToEndTest {
         return scanPids().single()
     }
 
+    /** The files under the app's own data that process [pid] has open. */
+    private fun ownFilesOpenIn(pid: Int): List<String> =
+        ofProcess("ls -l /proc/$pid/fd") { "->" in it }
+            .lineSequence()
+            .filter { "->" in it }
+            .map { it.substringAfter("->").trim() }
+            .filter { OWN_FILES.matches(it) && context.packageName in it }
+            .toList()
+
     private fun scanPids(): List<Int> =
         E2e
             .shell("ps -A -o PID,NAME")
@@ -378,36 +434,19 @@ class LiveScanEndToEndTest {
         assertTrue("the image button", ui.shows(R.string.check_pick_image))
     }
 
-    /** A share of another app checked, [cover] put over it, and the thumbnail of its task. */
-    private fun overAShare(cover: () -> Unit): RecentsThumbnail.Look {
-        val places = mutableListOf<Rect>()
+    /** A share of another app checked, [cover] put over it, and the thumbnail of its task against that screen. */
+    private fun overAShare(cover: () -> Unit): ThumbnailLook {
+        var frame = RecentsThumbnail.Frame(null, emptyList())
         ui.flow("something over a share") {
-            E2e.wakeAndUnlock()
-            E2e.shell(
-                "am start -W --activity-clear-task --activity-new-task " +
-                    "--es ${ForeignAppActivity.EXTRA_TEXT} ${CheckEndToEndTest.LISTED} " +
-                    "--es ${ForeignAppActivity.EXTRA_SHARE_TO} ${CheckEndToEndTest.SHARE} " +
-                    "-n ${CheckEndToEndTest.FOREIGN}",
-            )
+            ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
             ui.awaitAnswer()
-            ui.toTop()
-            places.clear()
+            // Both buttons are on this part of the screen, so [cover] does not scroll it.
+            ui.find("the image button") { it.text == ui.string(R.string.check_pick_image) }
+            ui.find("the scan button") { it.text == ui.string(R.string.check_qr_scan) }
+            frame = RecentsThumbnail.frame(ui)
             cover()
         }
-        // The texts of the entry cannot be asked for under another window: the band of the screen above the first text
-        // of the window on top is looked at (the entry's title is there), but for the status bar.
-        val task = RecentsThumbnail.taskOf(ShareActivity::class.java.simpleName)
-        val first = ui.nodes().filter { !it.text.isNullOrBlank() }.minOfOrNull { it.bounds.top }
-        places += above(first ?: 0)
-        return RecentsThumbnail.take(task, places).also { E2e.shell("input keyevent KEYCODE_HOME") }
-    }
-
-    /** The band of the screen from the status bar to [limit]; none if it is too thin to hold a text. */
-    private fun above(limit: Int): List<Rect> {
-        val metrics = context.resources.displayMetrics
-        val top = (STATUS_BAR_DP * metrics.density).toInt()
-        val bottom = limit - 1
-        return if (bottom - top > MIN_BAND) listOf(Rect(0, top, metrics.widthPixels, bottom)) else emptyList()
+        return RecentsThumbnail.take(RecentsThumbnail.taskOf(ShareActivity::class.java.simpleName), frame)
     }
 
     private fun protects(): Boolean {
@@ -439,11 +478,14 @@ class LiveScanEndToEndTest {
         return checkNotNull(tries.firstOrNull(read)) { "`$command` not readable: ${tries.map { it.take(DUMP_LINES) }}" }
     }
 
-    /** Clients of [owner] the camera service lists as active (its log of past connections does not match). */
-    private fun cameraClients(owner: String = context.packageName): Int =
-        Regex("Client Package Name: ${Regex.escape(owner)}(?![.\\w])", RegexOption.IGNORE_CASE)
-            .findAll(E2e.shell("dumpsys media.camera"))
+    /** How many clients of the camera [owner] is; a service that does not answer is a failure, not «none». */
+    private fun cameraClients(owner: String = context.packageName): Int {
+        val dump = E2e.shell("dumpsys media.camera")
+        assertTrue("the camera service was not read: $dump", "Service global info" in dump)
+        return Regex("Client Package Name: ${Regex.escape(owner)}(?![.\\w])", RegexOption.IGNORE_CASE)
+            .findAll(dump)
             .count()
+    }
 
     private fun cameraDump(): String =
         E2e
@@ -475,6 +517,7 @@ class LiveScanEndToEndTest {
         const val GRANTED = "granted"
         const val NO_CAMERA = "none"
         const val VIRTUAL_SCENE = "virtualscene"
+        const val ENGINE = "libkorin_jni.so"
         const val CAPTURE = "ScanCaptureActivity"
         const val HOLDER = "${CheckEndToEndTest.TEST_PACKAGE}/io.github.egt17baa.egtkorin.check.CameraHolderActivity"
         const val NO_DIALOG_MS = 4_000L
@@ -484,8 +527,6 @@ class LiveScanEndToEndTest {
         const val PROTECTION_MS = 60_000L
         const val AFTER_KILL_MS = 3_000L
         const val DUMP_LINES = 40
-        const val STATUS_BAR_DP = 60
-        const val MIN_BAND = 40
         val DENY_IDS = listOf("permission_deny_button", "permission_deny_and_dont_ask_again_button")
         val DENY_TEXT = Regex("(don.t allow|no permitir)", RegexOption.IGNORE_CASE)
         val OWN_FILES = Regex(".*/(databases|files|no_backup|shared_prefs)/.*")

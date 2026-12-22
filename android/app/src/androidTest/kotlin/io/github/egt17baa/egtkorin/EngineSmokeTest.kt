@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -81,6 +82,17 @@ class EngineSmokeTest {
         }
     }
 
+    /**
+     * In the job that installs the APK of the `build` job (scripts/engine_smoke.sh, director §131.3): the keys it
+     * trusts are the project's own, so the snapshot the test above verifies is a published one, not test lists.
+     */
+    @Test
+    fun trustsOnlyTheProjectsKeys() {
+        val keys = InstrumentationRegistry.getArguments().getString(KEYS_ARGUMENT)
+        assumeTrue("only with `-e $KEYS_ARGUMENT <data/keys/*.pub, by name, with commas>`", keys != null)
+        assertEquals(keys?.split(','), ListsKeys.PUBLIC_KEYS_HEX.toList())
+    }
+
     /** Final M5: a tampered manifest or signature, or bad keys, throw KorinException and the process lives on. */
     @Test
     fun hostile_manifest_throws_korin_exception() {
@@ -130,6 +142,7 @@ class EngineSmokeTest {
     ): ByteArray = bytes.copyOf().also { it[at] = (it[at].toInt() xor 1).toByte() }
 
     private companion object {
+        const val KEYS_ARGUMENT = "e2eProjectKeys"
         const val MAX_MANIFEST = 1 shl 20
         const val SIGNATURE_BYTES = 64
         const val LIST_LIMIT = 64L shl 20

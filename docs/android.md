@@ -3064,6 +3064,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 - **Listas grandes.** `scripts/make_big_test_lists.py --entries 636906` (1,5 × la mayor lista real) escribe listas
   sintéticas que se copian al emulador (`-e e2eBigLists <carpeta>`) para `CheckCostTest` y `FilterCostTest`. Una cota
   superada no se afloja: va al director, igual que un pico nativo de más de 96 MiB (aviso en el resumen del job).
+  Las usa también `FilterSoakTest`, porque la APK de este job solo lleva las listas pequeñas.
+- **Clave real y listas publicadas.** Como las APK del job `emulator` confían en una clave efímera, ninguna sale de él
+  (`scripts/test_workflow_test_lists.py`), y `EngineSmokeTest` corre además en el job `overdue` (API 34 y 37.2) sobre
+  la APK de `build`, con `scripts/engine_smoke.sh`: exige que cada una de sus pruebas se haya ejecutado y pasado, y que
+  la app solo confíe en las claves de `data/keys/`.
 - **Clases** (`app/src/androidTest/.../check/`): `CheckEndToEndTest` (campo, compartir, `PROCESS_TEXT`, nada guardado,
   ninguna consulta DNS, orden y nombres para TalkBack), `QrEndToEndTest` (imágenes hostiles, `:analyzer` muerto, memoria),
   `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
@@ -3072,7 +3077,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   mata el proceso de la app, así que hay una ejecución por estado: `-e e2eCameraPhase ask|fixed|granted`. Leer un QR a
   través de la lente solo se prueba en un móvil real; `virtual_scene_qr_attempt` (37.0) es un intento que nunca da rojo.
 - **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el texto
-  comprobado. Es una medida para el director: sale como aviso y nunca da rojo.
+  comprobado: compara cada texto con su imagen en pantalla. Un «yes» es para el director y sale como aviso; un «unread»
+  (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada.
 
 ### Caché de dependencias en CI
 

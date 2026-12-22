@@ -53,6 +53,8 @@ class SoakSender(
     private val port: Int,
     private val stats: SoakStats,
     private val stop: AtomicBoolean,
+    /** A name of the lists the engine has, by index (any value). */
+    private val blockedName: (Int) -> String,
 ) : Runnable {
     private val client = DnsClient(tun, port)
     private val random = Random(port)
@@ -104,7 +106,7 @@ class SoakSender(
         round: Int,
     ): String =
         when {
-            blocked -> E2e.blockedName(round + kind)
+            blocked -> blockedName(round + kind)
             kind < 13 || kind == 17 -> E2e.STUB_OK
             kind == 19 -> E2e.STUB_BIG
             else -> "r${random.nextLong().toULong()}.e2e.test"
@@ -180,12 +182,13 @@ class MalformedSender(
     private val tun: FakeTun,
     private val stats: SoakStats,
     private val stop: AtomicBoolean,
+    private val blockedName: String,
 ) : Runnable {
     private val random = Random(MALFORMED_PORT)
 
     private val fixed: List<ByteArray> =
         run {
-            val blocked = DnsWire.query(E2e.BLOCKED, 0x7777)
+            val blocked = DnsWire.query(blockedName, 0x7777)
             val asResponse = blocked.copyOf().also { it[2] = (it[2].toInt() or 0x80).toByte() }
             val longLabel = DnsWire.query("x".repeat(64) + ".e2e.test", 0x7778)
             val v4 = DnsWire.ipv4(blocked, MALFORMED_PORT)

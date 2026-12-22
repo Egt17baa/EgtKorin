@@ -112,8 +112,8 @@ class QrEndToEndTest {
     }
 
     /**
-     * Huge, cut short, not an image, and a code over 4 KiB: each ends in its own «not read», never in a text and never
-     * in a crash of the app (its process goes on, and CI's fault check reads the log); one of them through the share.
+     * Huge, cut short, not an image, and a code over 4 KiB: each ends in its own answer, exactly, never in a text and
+     * never in a crash of the app (its process goes on, and CI's fault check reads the log); one through the share.
      */
     @Test
     fun hostile_images_never_crash() {
@@ -127,7 +127,8 @@ class QrEndToEndTest {
                 "over-4-kib" to QrImages.screenshot("A".repeat(MAX_CHECK_QR_BYTES + 1), scale = 4),
             )
         val results = cases.map { (name, bytes) -> name to read(put("doc-$name", bytes)) }.toMap()
-        results.forEach { (name, read) -> assertFalse("$name was read: a text", read is QrRead.Text) }
+        // Decoded (scaled down, all black) and without a code: an image that was not opened gives another answer.
+        assertEquals(QrRead.NoCode, results["huge"])
         assertEquals(QrRead.Unreadable, results["cut"])
         assertEquals(QrRead.Unreadable, results["not-an-image"])
         assertEquals(QrRead.TooLarge, results["over-4-kib"])
@@ -224,7 +225,8 @@ class QrEndToEndTest {
     /**
      * The memory of `:analyzer` while it decodes an image of 20 000 x 20 000 and one of 32 MiB: its PSS, sampled as
      * often as `dumpsys meminfo` answers (every 100 ms at most), at most 128 MiB over its PSS at rest. The process is
-     * kept alive by a binding of the test's own, so the rest and the reads are the same process.
+     * kept alive by a binding of the test's own, so the rest and the reads are the same process. Each image must give
+     * the answer of a whole decode: a read that ended early would measure the process at rest.
      */
     @Test
     fun analyzer_peak_memory_during_qr_decode_is_bounded() {
@@ -242,12 +244,17 @@ class QrEndToEndTest {
             val rest = List(REST_SAMPLES) { pssKb(pid) }.filterNotNull().maxOrNull()
             assertNotNull("the analyzer's PSS at rest", rest)
             val report =
-                listOf("huge" to huge, "32-mib" to full).joinToString { (name, uri) ->
+                listOf(
+                    Triple("huge", huge, QrRead.NoCode),
+                    Triple("32-mib", full, QrRead.Text(CheckEndToEndTest.LISTED)),
+                ).joinToString { (name, uri, whole) ->
                     val (read, samples) = sampled(pid, uri)
                     assertTrue("$name: no sample while it was read", samples.isNotEmpty())
                     val over = samples.max() - checkNotNull(rest)
                     val line = "$name=${read.javaClass.simpleName} over_rest_kb=$over samples=${samples.size}"
                     E2e.log("$TEST analyzer memory $line sdk=${Build.VERSION.SDK_INT}")
+                    assertEquals("$name was not decoded: nothing was measured", whole, read)
+                    assertEquals("$name: the process that was measured", pid, awaitAnalyzer())
                     assertTrue("$line: over $MAX_OVER_REST_KB kB", over <= MAX_OVER_REST_KB)
                     line
                 }
@@ -312,20 +319,22 @@ class QrEndToEndTest {
 
     private fun pssKb(pid: Int): Long? = MemInfo.totalPssKb(E2e.shell("dumpsys meminfo $pid"))
 
-    /** The newest image of the picker: the first large tile with a photo's description, then «Añadir» if it asks. */
+    /** The newest image of the picker: the first large tile with a photo's description, then «Añadir» when it asks. */
     private fun pickNewest() {
         val width = context.resources.displayMetrics.widthPixels
         ui.click("an image in the photo picker") { node ->
             val tile = node.bounds.width() >= width / TILES && node.bounds.height() >= width / TILES
-            tile && node.description?.let(PHOTO::containsMatchIn) == true
+            // Only what can be tapped: a container may speak of photos too.
+            tile && node.info.isClickable && node.description?.let(PHOTO::containsMatchIn) == true
         }
-        if (ui.activePackage() != context.packageName) {
-            ui.nodes().firstOrNull { node -> node.text?.let(CONFIRM::containsMatchIn) == true }?.let { button ->
-                E2e.shell("input tap ${button.bounds.centerX()} ${button.bounds.centerY()}")
+        E2e.waitUntil("back in the app", CheckUi.STEP_MS, pollMs = CONFIRM_POLL_MS, diagnose = ui::diagnostics) {
+            val back = ui.activePackage() == context.packageName
+            if (!back) {
+                ui.nodes().firstOrNull { node -> node.text?.let(CONFIRM::containsMatchIn) == true }?.let { button ->
+                    E2e.shell("input tap ${button.bounds.centerX()} ${button.bounds.centerY()}")
+                }
             }
-        }
-        E2e.waitUntil("back in the app", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
-            ui.activePackage() == context.packageName
+            back
         }
     }
 
@@ -423,6 +432,7 @@ class QrEndToEndTest {
         const val SAMPLE_MS = 100L
         const val MAX_OVER_REST_KB = 128L * 1024
         const val TILES = 5
+        const val CONFIRM_POLL_MS = 700L
         val PHOTO = Regex("photo|image|screenshot|media item|foto|imagen", RegexOption.IGNORE_CASE)
         val CONFIRM = Regex("^(add|done|select|añadir|listo)\\b", RegexOption.IGNORE_CASE)
     }
