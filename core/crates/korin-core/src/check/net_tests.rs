@@ -690,20 +690,22 @@ impl Judge {
         }
     }
 
-    /// With a listed name in view, `text` is no good result, and the net alone sees it, or says that
-    /// there was too much to read.
+    /// With a listed name in view, `text` is no good result, and the net alone sees it. If there was
+    /// too much to read, the report has to say that it is not complete.
     fn see(&self, text: &str, code: bool) {
         let is_listed = |name: &str| self.names.iter().any(|listed| listed == name);
         let net = net_of(&[text], code, &is_listed, &mut Clock::endless());
-        if net.over {
+        let report = if code {
+            qr(&self.listed, text)
+        } else {
+            pasted(&self.listed, text)
+        };
+        let good = is_good(&report);
+        let past = net.over && !net.hit && !report.complete();
+        if past {
             self.over.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        let seen = net.hit || net.over;
-        let good = if code {
-            is_good(&qr(&self.listed, text))
-        } else {
-            is_good(&pasted(&self.listed, text))
-        };
+        let seen = net.hit || past;
         self.count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if good || !seen {
@@ -722,6 +724,8 @@ impl Judge {
         );
         let shown = missed.iter().take(40).cloned().collect::<Vec<_>>();
         assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
+        // A bound that many texts pass would hide what the net does not see.
+        assert!(over * 10_000 <= count, "{over} of {count} past the bounds");
     }
 }
 
