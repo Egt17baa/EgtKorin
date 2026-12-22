@@ -63,8 +63,8 @@ fn vungle_current_and_legacy_packages() {
 }
 
 #[test]
-fn mixed_observability_suites_are_not_listed() {
-    // Opinion condition 7: doubtful category, so omitted.
+fn packages_without_a_signature_are_not_detected() {
+    // No signature covers these packages.
     let n = s(&[
         "Lcom/datadog/android/Datadog;",
         "Lcom/newrelic/agent/android/NewRelic;",

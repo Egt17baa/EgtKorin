@@ -47,7 +47,7 @@ Task 3: complete (commits 51fe529..c27b44e, review clean; CI pending)
 - Task 4: BASE c27b44e
   Task 4 implementer: opus a4cb9afedd0c5f3bc
   Task 4 implementer DONE_WITH_CONCERNS 79046bf (opinion favourable, 10 conditions), 23b3515 (61 sigs)
-- Task 4 review (opus): spec ❌ (opinion conditions 6/7) — Important: 1 facebook appevents in facebook-core (Login apps mislabelled ads); 2 admob prefix covers gms.ads.identifier (false positive with Adjust/AppsFlyer); 3 datadog/new-relic category doubt → reject. Minors: Vungle v7 prefix, AI-selection note in opinion, BOE recheck (→ T17), New Relic provenance, identifier regression test.
+- Task 4 review (opus): spec ❌ (opinion conditions 6/7) — Important: 1 facebook appevents in facebook-core (Login apps mislabelled ads); 2 admob prefix covers gms.ads.identifier (false positive with Adjust/AppsFlyer); 3 two signatures did not meet condition 7 → out. Minors: Vungle v7 prefix, AI-selection note in opinion, BOE recheck (→ T17), provenance of one signature, identifier regression test.
   Ruling: fix round 1 = I1–I3 + Minors 1,2,4,5; Minor 3 (BOE pinpoints) → Task 17 legal review. Count may drop to 60 — keep ≥60 by adding clear-category SDKs verified from vendor docs.
 - Task 4: fix round 1/5 (7 addressed, 0 open; commits 23b3515..f914597). 63 sigs. Deferred: BOE pinpoints (art. 37 LM, 133 TRLPI) → T17; opinion condition 10 (neutral UI wording) → T13/T17; Airship root prefix inferred from subpackages (accepted).
 Task 4: complete (commits c27b44e..f914597, review clean)

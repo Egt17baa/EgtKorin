@@ -90,19 +90,21 @@ retirada previa.
 
 La activa el titular en Gmail, una sola vez (respuesta automática, sin fecha de fin). Es igual para todo mensaje:
 no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cuatro días a cada remitente, y no a lo que va a
-«Spam». Es la respuesta fija a todo lo que no llega a reclamación formal: remite al formulario «Falso positivo».
+«Spam». Es también la respuesta fija a todo lo que no llega a reclamación formal: dice qué atiende el buzón y qué tiene
+que llevar cada mensaje, y para una web listada por error remite al formulario «Falso positivo».
 
 **Asunto:** «EgtKorin: respuesta automática / automatic reply»
 
-> Esta es una respuesta automática. Este buzón solo atiende dos cosas: las reclamaciones formales sobre un dominio
-> que figura en las listas que publica EgtKorin y las solicitudes de protección de datos personales.
+> Esta es una respuesta automática. Este buzón atiende tres cosas: las reclamaciones formales sobre un dominio que
+> figura en las listas que publica EgtKorin; las reclamaciones formales sobre lo que EgtKorin muestra de una app o de
+> un archivo; y las solicitudes de protección de datos personales.
 >
 > **Si crees que una web figura por error en las listas**, avisa en github.com/Egt17baa/EgtKorin/issues con el
 > formulario «Falso positivo», si ya está disponible: con él, una respuesta automática te dirá lo que consta en
 > las listas publicadas y, cuando sea posible, de qué fuentes viene y dónde pedir la corrección. Quien use
 > EgtKorin puede pulsar «Permitir este dominio».
 >
-> **Para que un mensaje cuente como reclamación formal** tiene que:
+> **Para que un mensaje cuente como reclamación formal sobre un dominio** tiene que:
 > 1. venir del titular del dominio, de quien actúe en su nombre o de una autoridad;
 > 2. decir quién reclama (nombre y apellidos o razón social, y una dirección de contacto) y, si actúas en nombre
 >    de otro, en nombre de quién;
@@ -118,24 +120,48 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > ella en la primera publicación de las listas posterior a esa comprobación, y después se estudia el caso. Esa
 > retirada no es una valoración de la web ni el reconocimiento de lo que dice la reclamación.
 >
+> **Para que un mensaje cuente como reclamación formal sobre una app o un archivo** tiene que:
+> - (a) venir de quien desarrolla o distribuye la app o el archivo, o un componente que EgtKorin nombra en la app; de
+>   quien actúe en su nombre; o de una autoridad;
+> - (b) decir quién reclama (nombre y apellidos o razón social, y una dirección de contacto) y, si actúas en nombre
+>   de otro, en nombre de quién;
+> - (c) decir de qué app o archivo se trata: el nombre y, si los tienes, el nombre de paquete, la versión y el
+>   SHA-256 (no adjuntes la app ni el archivo);
+> - (d) decir qué muestra EgtKorin, por qué crees que es un error y qué pides;
+> - (e) estar escrito en español o en inglés.
+>
+> Si cumple todo esto, la reclamación se estudia y te respondemos a tu dirección de contacto. No se retira nada antes
+> de estudiarla. Si la app o el archivo aparece como coincidencia con malware conocido, pide también la corrección a
+> la fuente que nombra la coincidencia: cuando la fuente lo retira, deja de coincidir desde la publicación siguiente
+> de las listas.
+>
 > **Para una solicitud de protección de datos** (acceso, rectificación, supresión, oposición u otra), di qué
 > derecho ejerces y sobre qué dato (por ejemplo, un dominio que te identifica).
 >
-> Otros mensajes no reciben respuesta. EgtKorin es un proyecto personal sin ánimo de lucro.
+> **Qué pasa con los datos de tu mensaje.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto: este
+> buzón, que está en Gmail, un servicio de Google. Se usan solo para atender tu mensaje, por interés legítimo (art.
+> 6.1.f RGPD) o, si es una solicitud de protección de datos, por obligación legal (art. 6.1.c RGPD). Se conservan
+> mientras dure el caso y el plazo de prescripción de las acciones que pudieran derivarse. Puedes ejercer aquí tus
+> derechos de acceso, rectificación, supresión, oposición y limitación, y reclamar ante la Agencia Española de
+> Protección de Datos (aepd.es).
+>
+> Un mensaje que no es ninguna de esas tres cosas puede no recibir más respuesta que esta. EgtKorin es un proyecto
+> personal sin ánimo de lucro.
 >
 > Respuesta automática de EgtKorin.
 >
 > ---
 >
-> This is an automatic reply. This mailbox only handles two things: formal complaints about a domain that is in
-> the lists EgtKorin publishes, and personal data protection requests.
+> This is an automatic reply. This mailbox handles three things: formal complaints about a domain that is in the lists
+> EgtKorin publishes; formal complaints about what EgtKorin shows about an app or a file; and personal data protection
+> requests.
 >
 > **If you think a website is in the lists by mistake**, report it at github.com/Egt17baa/EgtKorin/issues with the
 > "False positive" form, if it is already available: with it, an automatic reply will tell you what the published
 > lists show and, when possible, which sources it comes from and where to ask for a correction. Anyone using
 > EgtKorin can tap «Allow this domain».
 >
-> **For a message to count as a formal complaint** it must:
+> **For a message to count as a formal complaint about a domain** it must:
 > 1. come from the holder of the domain, from someone acting on their behalf, or from an authority;
 > 2. say who is complaining (full name or company name, and a contact address) and, if you act for someone else,
 >    for whom;
@@ -151,10 +177,32 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > list in the first publication of the lists after that check, and the case is studied afterwards. That removal is
 > not an assessment of the website nor an acceptance of what the complaint says.
 >
+> **For a message to count as a formal complaint about an app or a file** it must:
+> - (a) come from whoever develops or distributes the app or the file, or a component that EgtKorin names in the app;
+>   from someone acting on their behalf; or from an authority;
+> - (b) say who is complaining (full name or company name, and a contact address) and, if you act for someone else,
+>   for whom;
+> - (c) say which app or file it is about: its name and, if you have them, the package name, the version and the
+>   SHA-256 (do not attach the app or the file);
+> - (d) say what EgtKorin shows, why you think it is a mistake and what you ask for;
+> - (e) be written in Spanish or English.
+>
+> If it meets all of this, the complaint is studied and we reply to your contact address. Nothing is removed before it
+> is studied. If the app or the file is shown as a match with known malware, also ask for the correction at the source
+> that the match names: when the source removes it, it stops matching from the next publication of the lists.
+>
 > **For a data protection request** (access, rectification, erasure, objection or another), say which right you
 > exercise and about which data (for example, a domain that identifies you).
 >
-> Other messages get no reply. EgtKorin is a personal, non-profit project.
+> **What happens with the data in your message.** Controller: Egt17baa, pseudonym of the project's owner; contact: this
+> mailbox, which is on Gmail, a Google service. The data are used only to handle your message, on the basis of
+> legitimate interest (Art. 6(1)(f) GDPR) or, for a data protection request, of a legal obligation (Art. 6(1)(c) GDPR).
+> They are kept while the case lasts and for the limitation period of any legal action that could arise from it. You
+> can exercise here your rights of access, rectification, erasure, objection and restriction, and complain to the
+> Spanish data protection authority, Agencia Española de Protección de Datos (aepd.es).
+>
+> A message that is none of those three things may get no reply other than this one. EgtKorin is a personal, non-profit
+> project.
 >
 > Automatic reply from EgtKorin.
 
@@ -197,6 +245,10 @@ no hay IA ni nadie que clasifique. Gmail la envía, como mucho, una vez cada cua
 > requisitos 4 a 6: basta con que diga qué derecho ejerce y sobre qué dato. Una oposición (art. 21) al tratamiento de
 > un dominio que identifica a quien la ejerce se resuelve retirándolo (regla 7; §4.8 de `fuentes-de-datos.md`). Si
 > hay dudas razonables sobre la identidad, se pide solo lo imprescindible para resolverlas (art. 12.6 RGPD).
+>
+> **Una reclamación sobre una app o un archivo** no lleva los requisitos de arriba, que son los de un dominio: lleva los
+> de las letras (a) a (e) de la respuesta automática (§2.A). Se estudia con el abogado y se responde, sin retirada
+> previa: con el B6 si se refiere a la lista de *hashes*.
 
 ### 2.C Qué hace la sesión cuando llega algo al buzón
 
@@ -226,8 +278,8 @@ proyecto actúe sin saber con quién trata.
 ### 2.D Textos fijos que envía la sesión (B1 a B6)
 
 Español e inglés en el mismo mensaje. Los marcadores se rellenan solo con datos propios del proyecto, nunca con nada
-que haya escrito quien reclama: `<requisitos>`, los números de la lista de la respuesta automática que faltan (por
-ejemplo, «2 y 5»); `<dominio>`, el nombre en forma ASCII; `<fecha>`, la fecha de la publicación consultada; `<lista>`
+que haya escrito quien reclama: `<requisitos>`, los números o las letras de la lista de la respuesta automática que
+faltan (por ejemplo, «2 y 5» o «(b)»); `<dominio>`, el nombre en forma ASCII; `<fecha>`, la fecha de la publicación consultada; `<lista>`
 y `<fuente>`, el tipo de lista y el nombre de la fuente; `<via-fuente>`, la vía de corrección de esa fuente;
 `<descripcion>`, de esta tabla fija: anuncios «bloquea servidores de publicidad a elección de quien usa la app»;
 rastreadores «bloquea servidores de rastreo a elección de quien usa la app»; acortadores «dice que es un acortador

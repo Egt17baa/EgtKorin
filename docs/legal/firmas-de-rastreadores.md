@@ -50,8 +50,8 @@ estos fabricantes ni cuenta con su respaldo. Que una app incluya un SDK no signi
 que la app envíe datos ni qué datos envía.
 
 **Rectificación.** Un fabricante que considere errónea una firma (prefijo, nombre o categoría) puede
-abrir un *issue* en el repositorio. Si se confirma el error, la firma se corrige o se retira en la
-siguiente versión.
+pedir la corrección por escrito a seguridad.egt17baa@gmail.com. Si se confirma el error, la firma se
+corrige o se retira en la siguiente versión.
 
 ## 3. Firmas
 
@@ -136,19 +136,11 @@ conservan su `id`. Tras la revisión del 2026-12-08 cambian dos de ellas:
 | `airship` | Airship | marketing | `Lcom/urbanairship/` | <https://docs.airship.com/developer/sdk-integration/android/in-app-experiences/embedded-content> | 2026-12-08 |
 | `iterable` | Iterable | marketing | `Lcom/iterable/iterableapi/` | <https://github.com/Iterable/iterable-android-sdk/blob/master/app/src/main/java/com/iterable/androidsdk/MainActivity.java> | 2026-12-08 |
 
-## 4. SDK estudiados y omitidos
+## 4. SDK sin firma
 
-Se omiten (condición 5 del dictamen) cuando la documentación del fabricante no mostró un nombre de
-paquete de clase en una página pública legible sin cuenta, o cuando la categoría era dudosa
-(condición 7). Pueden añadirse en otra revisión si el fabricante publica el dato.
+Un SDK que no está en la tabla del §3 no tiene firma. Una firma solo entra si cumple todas las condiciones del dictamen;
+entre ellas, que una página pública del fabricante, legible sin cuenta, muestre el nombre de paquete de una clase
+(condición 5) y que la categoría sea clara (condición 7). Puede añadirse en otra revisión cuando las cumpla.
 
-| SDK | Motivo |
-|---|---|
-| Mintegral, BIGO Ads, Moloco, Smaato, Verve (PubNative), Ogury, Taboola, Teads/Outbrain, PubMatic, Equativ, myTarget, TikTok Business SDK | La página del fabricante no se pudo leer (403, 404, error de conexión o contenido solo con JavaScript) o no mostró ningún nombre de paquete de clase. |
-| Start.io, Singular, Pendo | Centro de ayuda del fabricante inaccesible (HTTP 403). |
-| Huawei Ads Kit y Huawei Analytics Kit | La documentación devolvió 503 o solo el índice de navegación. |
-| Amazon Publisher Services | Programa con acceso por solicitud; el SDK antiguo de Amazon Mobile Ads se retiró en 2021. |
-| AppMetrica, Smartlook, Embrace, Batch, Insider, Swrve, Luciq (Instabug) | La documentación solo muestra coordenadas de Gradle, claves de `meta-data` o código sin `import`; no el paquete de las clases. |
-| Dynatrace, AppDynamics | Página no disponible (404 o error de conexión). |
-| Datadog, New Relic | Suites de observabilidad mixtas (monitorización de usuarios, rendimiento, registros, trazas y errores): la categoría es dudosa y se omiten (condición 7; revisión del 2026-12-08). |
-| Google Analytics para Android (v4, `com.google.android.gms.analytics`) | SDK retirado; la página ya no muestra el paquete. |
+Este documento no nombra los SDK sin firma: la anotación que pide la condición 5 se guarda en el registro interno del
+proyecto. Que un SDK no tenga firma no es una valoración del SDK ni de su fabricante.

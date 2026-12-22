@@ -2142,7 +2142,8 @@ una de ellas. No es una fuente ni una entrada.
      `publish_lists.py` adjunta los ficheros descargados (o su URL y *commit* fijados) y el *script*, y la app enlaza
      el *release* con la fuente;
   5. descarga una vez al día como máximo y desde Actions;
-  6. falsos positivos: C0.2 y C0.3, y remisión a los *issues* de AdguardFilters cuando el error sea de origen;
+  6. falsos positivos: C0.2 y C0.3, y remisión a los *issues* de AdguardFilters cuando el error sea de origen; en las
+     secciones `*_firstparty` (hoy fuera de la V1), «nunca bloquear» se aplica con especial cuidado;
   7. las entradas nunca se copian a `data/` propio;
   8. `cname-trackers` sigue siendo una fuente aparte; no se duplica a través de los `!#include`.
 - **Condiciones del dictamen del 2026-12-20 (§5.3), enteras:**
