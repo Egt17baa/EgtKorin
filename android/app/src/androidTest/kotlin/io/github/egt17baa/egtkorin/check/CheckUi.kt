@@ -8,10 +8,15 @@ import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.egt17baa.egtkorin.MainActivity
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.E2e
@@ -21,6 +26,8 @@ import io.github.egt17baa.egtkorin.ui.check.CheckViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /** One node of the active window, as an accessibility service reads it. */
 internal class ScreenNode(
@@ -30,6 +37,34 @@ internal class ScreenNode(
     val description: String? = info.contentDescription?.toString()
     val id: String = info.viewIdResourceName.orEmpty()
     val bounds: Rect = Rect().also(info::getBoundsInScreen)
+    val state: String = stateOf(info)
+}
+
+/** Where [info] is and what it says of itself, for a failure. */
+@Suppress("DEPRECATION") // isChecked: what replaces it needs API 36.
+private fun stateOf(info: AccessibilityNodeInfo): String =
+    "${Rect().also(info::getBoundsInScreen)} selected=${info.isSelected} checkable=${info.isCheckable} " +
+        "checked=${info.isChecked} enabled=${info.isEnabled} clickable=${info.isClickable}"
+
+/** One [CheckUi.click]: the node [found], the one that holds it and was asked to click ([target]), and its answer. */
+internal class Click(
+    private val what: String,
+    private val found: ScreenNode,
+    private val target: AccessibilityNodeInfo?,
+    /** [target]'s state before the click. */
+    private val before: String?,
+    /** What ACTION_CLICK returned; null when no node could be asked. */
+    private val returned: Boolean?,
+) {
+    override fun toString(): String =
+        "$what «${found.text ?: found.description}», ACTION_CLICK returned $returned" +
+            (if (returned == true) "" else ", so tapped at its centre") +
+            "; before: node ${found.state}; clicked node $before"
+
+    /** The same two nodes read again now. */
+    fun now(): String = "node ${again(found.info)}; clicked node ${target?.let(::again)}"
+
+    private fun again(info: AccessibilityNodeInfo): String = if (info.refresh()) stateOf(info) else "gone"
 }
 
 /**
@@ -48,7 +83,13 @@ internal class CheckUi(
     private val anr = E2e.ForeignAnrGuard(test)
 
     /** What the last [click] did, for a failure after it. */
-    private var lastClick = "none"
+    private var lastClick: Click? = null
+
+    /** The waits of [awaitStill] that ended without two equal readings, for a failure after them. */
+    private val neverStill = mutableListOf<String>()
+
+    /** What the last [awaitAnswer] read, for its failure. */
+    private var lastEnds = "no final state read"
 
     init {
         // The permission dialog's buttons and the photo picker are found by their view ids first.
@@ -98,15 +139,15 @@ internal class CheckUi(
     fun click(
         what: String,
         wanted: (ScreenNode) -> Boolean,
-    ) {
+    ): Click {
         val found = find(what, wanted = wanted)
         var target: AccessibilityNodeInfo? = found.info
         while (target != null && !target.isClickable) target = target.parent
-        val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        if (!clicked) E2e.shell("input tap ${found.bounds.centerX()} ${found.bounds.centerY()}")
-        val how = if (clicked) "action" else "tap (clickable: ${target != null})"
-        lastClick = "$what «${found.text ?: found.description}» at ${found.bounds} by $how"
+        val before = target?.let(::stateOf)
+        val returned = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (returned != true) E2e.shell("input tap ${found.bounds.centerX()} ${found.bounds.centerY()}")
         SystemClock.sleep(SETTLE_MS)
+        return Click(what, found, target, before, returned).also { lastClick = it }
     }
 
     /** The first node [wanted] matches, scrolling down for it; fails with what is on screen after [timeoutMs]. */
@@ -129,13 +170,24 @@ internal class CheckUi(
     /** Whether [id]'s text is anywhere on the screen, scrolled through. */
     fun shows(id: Int): Boolean = string(id) in texts()
 
-    /** Waits for the check's end (a heading, a refusal or «no se ha leído»); every text of the screen, in order. */
+    /**
+     * Waits for the check's end (a heading, a refusal or «no se ha leído»); every text of the screen, in order. The
+     * reading that first sees an end may have begun before the answer came, and then lacks its first card: the screen
+     * is read once more from the top, and that reading is the one given, if it holds every end the first one saw. If
+     * not, the screen was still changing, and the wait goes on, within the same [timeoutMs].
+     */
     fun awaitAnswer(timeoutMs: Long = ANSWER_MS): List<String> {
         val ends = (HEADINGS + NOT_A_RESULT).map { string(it) }.toSet()
         var all = emptyList<String>()
-        E2e.waitUntil("an answer of the checker", timeoutMs, pollMs = POLL_MS, diagnose = ::diagnostics) {
-            all = texts()
-            all.any { it in ends }
+        lastEnds = "no final state read"
+        val report = { "${diagnostics()}\n$lastEnds; ${modelNow()}" }
+        E2e.waitUntil("an answer of the checker", timeoutMs, pollMs = POLL_MS, diagnose = report) {
+            val seen = texts().filter { it in ends }
+            if (seen.isNotEmpty()) {
+                all = texts()
+                lastEnds = "final states read: $seen, then ${all.filter { it in ends }}"
+            }
+            seen.isNotEmpty() && all.containsAll(seen)
         }
         return all
     }
@@ -151,14 +203,14 @@ internal class CheckUi(
         texts: List<String>,
         id: Int,
     ) {
-        assertEquals("no level without a check", null, heading(texts))
-        assertTrue("«${string(id)}» on screen", string(id) in texts)
+        assertEquals("no level without a check${stillNote()}", null, heading(texts))
+        assertTrue("«${string(id)}» on screen${stillNote()}", string(id) in texts)
     }
 
     fun assertHeading(
         id: Int,
         texts: List<String>,
-    ) = assertEquals("the result's heading", string(id), heading(texts))
+    ) = assertEquals("the result's heading${stillNote()}", string(id), heading(texts))
 
     /** The first sentence of a signal in [texts], with [part] where a sentence names one. */
     fun firstSignal(
@@ -221,8 +273,11 @@ internal class CheckUi(
         return scrolled
     }
 
-    /** Waits until two readings in a row show the same at the same places, [STILL_MS] at most. */
-    fun awaitStill() {
+    /**
+     * Waits until two readings in a row show the same at the same places, [STILL_MS] at most; whether they did. An
+     * empty reading (no window yet) is never still. A wait that ran out is told by the failures after it ([stillNote]).
+     */
+    fun awaitStill(): Boolean {
         val deadline = SystemClock.elapsedRealtime() + STILL_MS
         var last: List<Any?>
         var now: List<Any?> = emptyList()
@@ -230,8 +285,18 @@ internal class CheckUi(
             last = now
             SystemClock.sleep(POLL_MS)
             now = nodes().map { Triple(it.text, it.description, it.bounds) }
-        } while (now != last && SystemClock.elapsedRealtime() < deadline)
+            if (now.isNotEmpty() && now == last) return true
+        } while (SystemClock.elapsedRealtime() < deadline)
+        neverStill += if (now.isEmpty()) "nothing to read in ${activePackage()}" else "${activePackage()} kept changing"
+        return false
     }
+
+    private fun stillNote(): String =
+        if (neverStill.isEmpty()) {
+            ""
+        } else {
+            " (the screen was not still within $STILL_MS ms, ${neverStill.size} times; the last: ${neverStill.last()})"
+        }
 
     /** Taps the system's permission button whose view id ends in one of [ids], or whose text matches [text]. */
     fun answerPermission(
@@ -260,7 +325,8 @@ internal class CheckUi(
     /** What is on screen, for a failure. The tests' own texts are made up; no list's names are shown by the checker. */
     fun diagnostics(): String {
         val shown = nodes().mapNotNull { it.text ?: it.description }.take(MAX_SHOWN).joinToString(" | ")
-        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\nlast click: $lastClick\n" +
+        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\n" +
+            "last click: ${lastClick ?: "none"}${stillNote()}\n" +
             "window ${activePackage()}: $shown"
     }
 
@@ -270,11 +336,37 @@ internal class CheckUi(
      */
     fun checkerView(): Pair<CheckView?, Boolean> {
         var read: Pair<CheckView?, Boolean>? = null
-        instrumentation.runOnMainSync {
-            val state = ViewModelProvider(opened.last() as MainActivity)[CheckViewModel::class.java].state.value
-            read = state.view to state.busy
-        }
+        instrumentation.runOnMainSync { read = viewOf(opened.last() as MainActivity) }
         return checkNotNull(read)
+    }
+
+    /** On the main thread: the view and the busy flag of the checker's model in [activity]. */
+    private fun viewOf(activity: ComponentActivity): Pair<CheckView?, Boolean> {
+        val state = ViewModelProvider(activity)[CheckViewModel::class.java].state.value
+        return state.view to state.busy
+    }
+
+    /**
+     * For a failure: [checkerView] of the screen in front (the share's and the selection's have their own model), or
+     * of the last one opened. It tells an answer that never came from one the test did not read. Bounded: a main
+     * thread that does not answer is told as such. The kind of view only: a result names lists and holds the text.
+     */
+    private fun modelNow(): String {
+        val read =
+            FutureTask {
+                val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                val activity = (resumed.lastOrNull() ?: opened.last()) as ComponentActivity
+                val (view, busy) = viewOf(activity)
+                val kind =
+                    when (view) {
+                        is CheckView.Result -> "Result(${view.outcome.heading()}, issues=${view.outcome.issues})"
+                        is CheckView.Refused -> "Refused(${view.why})"
+                        else -> view?.javaClass?.simpleName
+                    }
+                "the model of ${activity.javaClass.simpleName}: busy=$busy view=$kind"
+            }
+        Handler(Looper.getMainLooper()).post(read)
+        return runCatching { read.get(STILL_MS, TimeUnit.MILLISECONDS) }.getOrElse { "the model not read: $it" }
     }
 
     /** Remembers [activity] to finish it with the rest. */

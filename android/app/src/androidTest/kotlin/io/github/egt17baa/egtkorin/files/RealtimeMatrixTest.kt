@@ -672,8 +672,35 @@ class RealtimeMatrixTest {
                 POLL_MS,
                 ::coverageNow,
             ) { !covers(dir) && dir.path !in home().value.files.folders }
+            val recorded = mark("delete recorded ${dir.name}")
             note("delete_recorded_ms=${SystemClock.elapsedRealtime() - start}")
-            awaitBack(mark, FileWatchHost.CAUSE_WATCHER, start, "the recorded delete of $dir")
+            awaitBack(mark, FileWatchHost.CAUSE_WATCHER, start, "the recorded delete of $dir") {
+                lostTo(mark, recorded)
+            }
+        }
+
+        /**
+         * For the failure of [deleteAndAwaitBack]'s second wait: who took the folder out of the coverage. The delete's
+         * event asks for a recovery; a walk already under way that finds the folder gone before that event asks for
+         * none, and the wait then ends red with nothing wrong in the watch. The wait is not opened to that case: a
+         * watch that heard the delete and asked for no recovery would pass with it.
+         */
+        private fun lostTo(
+            deleted: Mark,
+            recorded: Mark,
+        ): String {
+            val trace = traceSince(deleted)
+            val causes = trace.mapNotNull { RECOVERY_START.find(it)?.groupValues?.get(1) }
+            val walked = trace.takeWhile { it != recorded.line }.any { WALK_END in it }
+            val recovery = recoveryFor(FileWatchHost.CAUSE_WATCHER, trace)
+            val who =
+                when {
+                    trace.isEmpty() -> "the trace could not be read"
+                    recovery != null -> "the recovery asked for the delete did not catch up"
+                    walked -> "no recovery for it, and a walk ended before the record: it may have found it gone"
+                    else -> "no recovery for it, and no walk ended before the record"
+                }
+            return "$who (recoveries since the delete: $causes)"
         }
 
         /**
@@ -705,9 +732,11 @@ class RealtimeMatrixTest {
             cause: String,
             sinceMs: Long,
             what: String,
+            why: () -> String = { "" },
         ) {
             val from = SystemClock.elapsedRealtime()
-            E2e.waitUntil("the watch to catch up after $what", boundMs, POLL_MS, ::coverageNow) {
+            val report = { "${coverageNow()} ${why()}" }
+            E2e.waitUntil("the watch to catch up after $what", boundMs, POLL_MS, report) {
                 recoveryFor(cause, traceSince(mark))?.any { RECOVERY_CAUGHT_UP.containsMatchIn(it) } == true
             }
             val left = boundMs - (SystemClock.elapsedRealtime() - from)
@@ -1256,6 +1285,9 @@ class RealtimeMatrixTest {
         /** The host's trace of a recovery ([FileWatchHost], debug only): what asked for it, and an end not behind. */
         val RECOVERY_START = Regex("""rt8 host recovery start causes=(\S+)""")
         val RECOVERY_CAUGHT_UP = Regex("""rt8 host recovery end .*behind=false$""")
+
+        /** The watcher's trace of a walk that ended (`FileWatcher.refresh`, debug only). */
+        const val WALK_END = "rt8 watch walk at="
         const val MS_PER_S = 1_000L
 
         /**

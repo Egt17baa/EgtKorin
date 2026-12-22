@@ -328,17 +328,58 @@ class QrEndToEndTest {
         }
         // The picker loads in parts, and a banner may come above the grid and move it: tapped once it stands still.
         ui.find("an image in the photo picker", wanted = image)
-        ui.awaitStill()
-        ui.click("an image in the photo picker", image)
-        E2e.waitUntil("back in the app", CheckUi.STEP_MS, pollMs = CONFIRM_POLL_MS, diagnose = ui::diagnostics) {
+        val still = ui.awaitStill()
+        val click = ui.click("an image in the photo picker", image)
+        val confirmed = mutableListOf<String>()
+        val report = { "${ui.diagnostics()}\n${pickerReport(still, click, confirmed, image)}" }
+        E2e.waitUntil("back in the app", CheckUi.STEP_MS, pollMs = CONFIRM_POLL_MS, diagnose = report) {
             val back = ui.activePackage() == context.packageName
             if (!back) {
                 ui.nodes().firstOrNull { node -> node.text?.let(CONFIRM::containsMatchIn) == true }?.let { button ->
                     E2e.shell("input tap ${button.bounds.centerX()} ${button.bounds.centerY()}")
+                    confirmed += "«${button.text}» ${button.state}"
                 }
             }
             back
         }
+    }
+
+    /**
+     * What tells why the picker did not end: how the tile was clicked and its state before and after, whether the
+     * screen was still, the confirming buttons (by text, each tapped; by description, never tapped) and the windows.
+     */
+    private fun pickerReport(
+        still: Boolean,
+        click: Click,
+        confirmed: List<String>,
+        image: (ScreenNode) -> Boolean,
+    ): String {
+        val nodes = ui.nodes()
+        val tiles = nodes.filter(image).map { "«${it.description}» ${it.state}" }
+        val described = nodes.filter { it.description?.let(CONFIRM::containsMatchIn) == true }
+        return listOf(
+            "still before the click: $still",
+            "click: $click",
+            "after: ${click.now()}",
+            "images on screen now: $tiles",
+            "confirming buttons tapped: ${confirmed.size}, the last ${confirmed.lastOrNull()}",
+            "confirming buttons by description only, now: ${described.map { "«${it.description}» ${it.state}" }}",
+            "windows: ${windows()}",
+        ).joinToString("\n")
+    }
+
+    /** The window manager's list, front to back: the windows on screen, how many are not, and where the focus is. */
+    private fun windows(): String {
+        val dump = E2e.shellWithErrors("dumpsys window")
+        val blocks = dump.split(WINDOW).drop(1)
+        val shown = blocks.filter { "isOnScreen=true" in it }.map { it.lineSequence().first().trim() }
+        val focus =
+            dump
+                .lineSequence()
+                .map { it.trim() }
+                .filter { FOCUS.containsMatchIn(it) }
+                .distinct()
+        return "on screen $shown, others ${blocks.size - shown.size}, focus ${focus.toList()}"
     }
 
     private fun insertScreenshot(png: ByteArray) {
@@ -437,6 +478,10 @@ class QrEndToEndTest {
         const val TILES = 5
         const val CONFIRM_POLL_MS = 700L
         val PHOTO = Regex("photo|image|screenshot|media item|foto|imagen", RegexOption.IGNORE_CASE)
+
+        /** The start of one window in `dumpsys window`: `Window #3 Window{… u0 <title>}:`. */
+        val WINDOW = Regex("(?m)^\\s*Window #\\d+ ")
+        val FOCUS = Regex("^m(CurrentFocus|FocusedApp|FocusedWindow)=")
         val CONFIRM = Regex("^(add|done|select|añadir|listo)\\b", RegexOption.IGNORE_CASE)
     }
 }
