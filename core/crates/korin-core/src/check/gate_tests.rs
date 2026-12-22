@@ -721,7 +721,37 @@ fn an_unknown_key_is_judged_as_text() {
         (card("GEO:40.4168;-3.7038"), true),
         (card("NOTE:Tienda S.L.;Ventas"), false),
         (card("X_A:https://tienda.test"), false),
-        (card("X-SOCIALPROFILE;TYPE=x:https://tienda.test"), false),
+        // The name of an extension is syntax, and its value is judged.
+        (card("X-SOCIALPROFILE;TYPE=x:https://tienda.test"), true),
+        (card("item1.x-web-2:https://tienda.test"), true),
+        (card("X-WEB:https://tienda.test_"), false),
+        (card("X-WEB:https://a.test,https://b.test"), false),
+        (card("X_-WEB:https://tienda.test"), false),
+        (card("X-:https://tienda.test"), false),
+        (
+            "MECARD:N:Ana;X-WEB:https\\://tienda.test;;".to_string(),
+            true,
+        ),
+        ("MECARD:N:Ana;X-WEB:tienda.test_;;".to_string(), false),
+        ("MATMSG:TO:ana@tienda.test;X-A:Hola;;".to_string(), true),
+        (
+            "sms:600111222?x-a=https%3A%2F%2Ftienda.test".to_string(),
+            true,
+        ),
+        ("sms:600111222?x-a=tienda.test_".to_string(), false),
+        // What says which program wrote the card.
+        (card("PRODID:-//Ejemplo S.L.//Agenda 1.2//ES"), true),
+        (card("PRODID:-//tienda.test_//Agenda_1.2//ES"), true),
+        // A picture or a sound.
+        (card("PHOTO:data:image/jpeg;base64,/9j/4AAQ+Sk=="), true),
+        (card("SOUND:data:audio/x-wav;base64,UklGR/+=\n UklG"), true),
+        (card("LOGO:/9j/4AAQ+Sk=="), true),
+        (card("PHOTO:data:text/html;base64,PGEg"), false),
+        (card("PHOTO:data:image/svg+xml;base64,PHN2"), false),
+        (card("PHOTO:data:image/png,a"), false),
+        (card("PHOTO:data:image/png;base64,/9j.4"), false),
+        (card("PHOTO:https://tienda.test_"), false),
+        (card("NOTE:data:image/png;base64,/9j"), false),
         (
             "MECARD:N:Ana;X_A:https\\://tienda.test;;".to_string(),
             false,

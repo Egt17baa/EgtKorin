@@ -780,7 +780,6 @@ fn every_value_of_a_qr_code_is_read() {
         "KEY;ENCODING=QUOTED-PRINTABLE;ENCODING=b:https=3A//phish=2Etest/a",
         "PHOTO;QUOTED-PRINTABLE:phish=2Etest",
         "PHOTO:data:text/html;base64,PGEgaHJlZj0iaHR0cHM6Ly9waGlzaC50ZXN0Ij4=",
-        "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
         "PHOTO;ENCODING=b:data:text/html;base64,cGhpc2gudGVzdA==",
         "X-WEB:data:text/html,hola",
     ] {
@@ -803,6 +802,7 @@ fn every_value_of_a_qr_code_is_read() {
     }
     // A picture holds no address.
     for picture in [
+        "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
         "PHOTO;ENCODING=b;TYPE=JPEG:cGhpc2gudGVzdA==",
         "PHOTO;ENCODING=BASE64;JPEG:cGhpc2gudGVzdA==\n cGhpc2gudGVzdA==",
     ] {

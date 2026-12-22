@@ -29,10 +29,11 @@
 //! read with and without the space of the fold ([`QrSummary::folded`]). A text that some apps read by
 //! its fields (`URL:`, `MEBKM:`, a calendar event…) is read by them here too, and still as a whole.
 //!
-//! **How a value is written** is judged by `check::gate` one value at a time: only the known keys and
-//! their separators are syntax, and a key that nobody knows is judged with its value. The name of a
-//! wifi and the label of a place, which no app opens, are not judged, only looked up
-//! ([`QrRead::Unjudged`]).
+//! **How a value is written** is judged by `check::gate` one value at a time: only the known keys, the
+//! extensions (`X-…`) and their separators are syntax, and a key that nobody knows is judged with its
+//! value. The name of a wifi, the label of a place and the program that wrote a card (`PRODID`),
+//! which no app opens, are not judged ([`QrRead::Unjudged`]). No listed name in view goes unsaid in
+//! any of them, nor in what is not read: the last net looks at the whole content (`check::net`).
 //!
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:
@@ -1218,7 +1219,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             "TEL" => Contact::add(&mut contact.tels, &value),
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
-            _ if is_known(key.trim(), MECARD_KEYS) => out.link(&value),
+            _ if is_syntax(key.trim(), MECARD_KEYS) => out.link(&value),
             _ => unknown_segment(&segment, key, &value, out),
         }
     }
@@ -1229,7 +1230,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// one before), a group prefix (`item1.`) dropped. `FN`, else `N` (its non-empty components joined
 /// by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are fields. Every other value (a
 /// `NOTE`, an `ADR`…), and a name with parameters (`;TYPE=…`) that is more than words, go to the
-/// links; but not a picture, a sound or a key ([`BINARY`]) in base64. Any other value in an encoding
+/// links; but not a picture or a sound ([`is_media`]), nor a key, in base64. Any other value in an encoding
 /// that nobody decodes leaves the check not complete ([`IssueCode::Unparsable`]). Without an
 /// `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines unfolded), a property
 /// whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a premium-rate `TEL` still
@@ -1300,7 +1301,7 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
         } else {
             head
         };
-        let known = is_known(&name, PROPERTIES) && (group.is_empty() || is_group(group));
+        let known = is_syntax(&name, PROPERTIES) && (group.is_empty() || is_group(group));
         let head = vcard_unescape(&out.clean(head, End::Wide));
         if own.contains('.') || !is_word(own) {
             // More than a name and words.
@@ -1313,9 +1314,11 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
             out.value(&vcard_unescape(&format!("{own}:{value}")), QrRead::Raw);
         }
         let encoding = encoding(parameters);
+        if encoding != Encoding::Quoted && MEDIA.contains(&name.as_str()) && is_media(&value) {
+            continue;
+        }
         if encoding != Encoding::None {
-            let binary = encoding == Encoding::Base64 && BINARY.contains(&name.as_str());
-            if binary && is_base64(&value) {
+            if encoding == Encoding::Base64 && name == "KEY" && is_base64(&value) {
                 continue;
             }
             // It is searched as it is written, and nobody can say what it reads as.
@@ -1353,6 +1356,8 @@ fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
                     out.link(&vcard_unescape(part));
                 }
             }
+            // The name of the program that wrote the card.
+            "PRODID" if known => out.unjudged(&vcard_unescape(&value)),
             _ if known => out.link(&vcard_unescape(&value)),
             _ => out.unjudged(&vcard_unescape(&value)),
         }
@@ -1417,7 +1422,7 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
             let value = unescape(value);
             if is_known(key.trim(), addresses) {
                 out.address(value.trim());
-            } else if is_known(key.trim(), keys) {
+            } else if is_syntax(key.trim(), keys) {
                 out.link(&value);
             } else {
                 unknown_segment(segment, key, &value, out);
@@ -1470,13 +1475,23 @@ fn is_known(key: &str, keys: &str) -> bool {
         && keys.contains(&format!(" {} ", key.to_ascii_uppercase()))
 }
 
+/// `key` is a word that an app writes, and no text of a person: one of `keys`, or an extension (`X-`
+/// and ASCII letters, digits and hyphens).
+fn is_syntax(key: &str, keys: &str) -> bool {
+    let is_extension = strip_prefix_ci(key, "X-").is_some_and(|name| {
+        let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        !name.is_empty() && name.bytes().all(is_word)
+    });
+    is_extension || is_known(key, keys)
+}
+
 /// `group` is what an app writes before the name of a property to join it to another (`item1`).
 fn is_group(group: &str) -> bool {
     strip_prefix_ci(group, "item").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The properties of a vCard that hold a picture, a sound or a key.
-const BINARY: [&str; 4] = ["PHOTO", "LOGO", "SOUND", "KEY"];
+/// The properties of a vCard that hold a picture or a sound.
+const MEDIA: [&str; 3] = ["PHOTO", "LOGO", "SOUND"];
 
 /// How the value of a vCard property is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1515,6 +1530,21 @@ fn is_base64(value: &str) -> bool {
     value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"+/= \t".contains(&b))
+}
+
+/// `value` is a picture or a sound in base64, alone or in a `data:` address of an `image/` or an
+/// `audio/` type. Not an SVG picture, which may hold links.
+fn is_media(value: &str) -> bool {
+    let is_type = |name: &str| {
+        let name = strip_prefix_ci(name, "image/").or_else(|| strip_prefix_ci(name, "audio/"));
+        let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        name.is_some_and(|name| !name.is_empty() && name.bytes().all(is_word))
+    };
+    let data = strip_prefix_ci(value, "data:").and_then(|rest| rest.split_once(";base64,"));
+    match data {
+        Some((name, data)) => is_type(name) && is_base64(data),
+        None => is_base64(value),
+    }
 }
 
 /// A word of `text` is a `data:` address: a whole page may be written in it.
@@ -1927,7 +1957,7 @@ fn query_links(query: &str, place: bool, out: &mut Out<'_>) {
             } else if name.eq_ignore_ascii_case("q") && place {
                 // The label of a place.
                 out.unjudged(value);
-            } else if is_known(name, QUERY_KEYS) {
+            } else if is_syntax(name, QUERY_KEYS) {
                 out.link(value);
             } else {
                 if !is_word(name) {
