@@ -108,19 +108,24 @@ class LiveScanEndToEndTest {
 
     /**
      * Task 23's emulator rows N1: what the recents thumbnail keeps of the other app's task when the permission dialog
-     * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry).
-     * Logged (`recents_thumbnail case=…`) with a control of its own; a «yes» goes to the director and is not decided
-     * or fixed here, and an «unread» fails.
+     * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry), and
+     * of the app's own task with that dialog over its checker. Logged (`recents_thumbnail case=…`) with a control of
+     * its own; a «yes» goes to the director and is not decided or fixed here, and an «unread» fails.
      */
     @Test
     fun recents_thumbnail_with_something_over_an_entry() {
         phase(ASK)
         val looks = LinkedHashMap<String, ThumbnailLook>()
         val control = ForeignApp.controlLook(ui)
-        looks["permission_dialog_over_share"] =
-            overAShare {
-                tapScan()
-                assertTrue("no permission dialog\n${ui.diagnostics()}", ui.permissionDialogShown(CheckUi.STEP_MS))
+        val askForTheCamera = {
+            tapScan()
+            assertTrue("no permission dialog\n${ui.diagnostics()}", ui.permissionDialogShown(CheckUi.STEP_MS))
+        }
+        looks["permission_dialog_over_share"] = overAShare(askForTheCamera)
+        looks["permission_dialog_over_own_checker"] =
+            somethingOver(MAIN, askForTheCamera) {
+                ui.openChecker()
+                ui.check(CheckEndToEndTest.LISTED)
             }
         looks["photo_picker_over_share"] =
             overAShare {
@@ -457,11 +462,21 @@ class LiveScanEndToEndTest {
     }
 
     /** A share of another app checked, [cover] put over it, and the thumbnail of its task against that screen. */
-    private fun overAShare(cover: () -> Unit): ThumbnailLook {
-        var frame: RecentsThumbnail.Frame? = null
-        ui.flow("something over a share") {
+    private fun overAShare(cover: () -> Unit): ThumbnailLook =
+        somethingOver(ShareActivity::class.java.simpleName, cover) {
             ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
             ui.awaitAnswer()
+        }
+
+    /** The checker opened in [activity] with an answer ([open]), [cover] put over it, and its task's thumbnail. */
+    private fun somethingOver(
+        activity: String,
+        cover: () -> Unit,
+        open: () -> Unit,
+    ): ThumbnailLook {
+        var frame: RecentsThumbnail.Frame? = null
+        ui.flow("something over $activity") {
+            open()
             val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
             // The answer was read to its end: back up, where the buttons are.
             ui.toTop()
@@ -473,7 +488,7 @@ class LiveScanEndToEndTest {
             }
         }
         val before = frame ?: return ThumbnailLook(null, "why=buttons_not_together")
-        return RecentsThumbnail.take(RecentsThumbnail.taskOf(ShareActivity::class.java.simpleName), before)
+        return RecentsThumbnail.take(RecentsThumbnail.taskOf(activity), before)
     }
 
     private fun protects(): Boolean {
@@ -547,6 +562,9 @@ class LiveScanEndToEndTest {
         const val ENGINE = "libkorin_jni.so"
         val HOLDER_IN_A_TASK = Regex("Hist +#\\d+: .*CameraHolderActivity")
         const val CAPTURE = "ScanCaptureActivity"
+
+        /** With its package, as `dumpsys` writes it: other apps have a `MainActivity` too. */
+        const val MAIN = "io.github.egt17baa.egtkorin/.MainActivity"
         const val HOLDER = "${CheckEndToEndTest.TEST_PACKAGE}/io.github.egt17baa.egtkorin.check.CameraHolderActivity"
         const val NO_DIALOG_MS = 4_000L
         const val HELD_MS = 4_000L

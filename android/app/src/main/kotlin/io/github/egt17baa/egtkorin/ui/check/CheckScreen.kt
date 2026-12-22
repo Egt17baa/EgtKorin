@@ -415,8 +415,9 @@ private val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", 
  * The screen with its view model and the system around it: the clipboard (read only on «Pegar»), the photo picker
  * and the camera. «Escanear QR» exists only on a phone with a camera; a tap checks `CAMERA` and, without it, asks
  * Android (the system dialog; `check_camera_rationale` only when Android asks to explain), and starts [liveScan]
- * only once it is granted. Refused, refused for good (never asked again in a loop) or a camera that fails: the
- * fallback sentence, with «Elegir imagen con QR» in view; the picker never opens by itself.
+ * only once it is granted; while that dialog is up the window is covered ([CameraAskCover]). Refused, refused for good
+ * (never asked again in a loop) or a camera that fails: the fallback sentence, with «Elegir imagen con QR» in view; the
+ * picker never opens by itself.
  */
 @Composable
 fun CheckRoute(
@@ -435,14 +436,18 @@ fun CheckRoute(
     // left mean «never ask again»; without it, the dialog may have been closed without a choice (review of Task 22,
     // M-2), and the button may ask again: once per tap, never in a loop.
     var afterRationale by remember { mutableStateOf(false) }
+    val cover = rememberCameraAskCover()
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            cover.end()
             vm.onCameraPermission(granted, askAgainAllowed = askAgain() || !afterRationale)
             if (granted) startScan()
         }
     val request = { followsRationale: Boolean ->
-        afterRationale = followsRationale
-        permission.launch(Manifest.permission.CAMERA)
+        if (cover.begin()) {
+            afterRationale = followsRationale
+            permission.launch(Manifest.permission.CAMERA)
+        }
     }
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {

@@ -235,7 +235,13 @@ class CheckViewModelTest {
 
         assertEquals(CheckUiState(), fakes.vm().state.value)
         val sources = File("src/main/kotlin/io/github/egt17baa/egtkorin/ui/check")
-        val text = sources.listFiles().orEmpty().joinToString("\n") { it.readText() }
+        // One thing of the screen is saved, and it says nothing of what was checked: whether the camera is asked for.
+        val (covers, others) = sources.listFiles().orEmpty().partition { it.name == "CameraAskCover.kt" }
+        val cover = covers.single().readText()
+        assertEquals(1, Regex("rememberSaveable\\(").findAll(cover).count())
+        assertTrue("only a yes or no", "Saver<CameraAskCover, Boolean>(" in cover && "save = { it.asked }" in cover)
+        for (word in listOf("SavedStateHandle", "safeLog(", "Log.")) assertFalse(word, word in cover)
+        val text = others.joinToString("\n") { it.readText() }
         assertTrue(text.isNotEmpty())
         for (word in listOf("SavedStateHandle", "rememberSaveable", "safeLog(", "Log.")) {
             assertFalse("ui/check uses $word", word in text)

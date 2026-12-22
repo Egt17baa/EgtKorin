@@ -707,7 +707,13 @@ Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre de
 texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
 no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
 `setRecentsScreenshotEnabled(false)`: el sistema no hace captura de la pantalla para Recientes, así que la miniatura no
-enseña ni guarda en disco el texto comprobado ni el veredicto. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+enseña ni guarda en disco el texto comprobado ni el veredicto. Eso vale mientras la actividad de arriba es la de
+EgtKorin. Con el diálogo del permiso de cámara encima, la de arriba es la del sistema; por eso, solo mientras Android
+hace esa pregunta, la ventana del comprobador lleva `FLAG_SECURE`, también en la tarea propia de la app
+(`CameraAskCover`, dentro de `CheckRoute`, que usan las tres pantallas): se pone antes de lanzar la petición, se quita
+con cualquier respuesta, al salir de la pantalla o cuando esta vuelve a tener el foco sin respuesta, y se conserva si
+Android recrea la actividad con la pregunta abierta. En cualquier otro momento se puede hacer una captura del
+resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,
@@ -1448,6 +1454,9 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **QR de enlace fabricado, leído con la cámara** → enseña el enlace leído y el resultado de su dominio.
 - **QR de wifi fabricado, leído con la cámara** → dice que es una red wifi y no enseña la contraseña.
 - **Negar el permiso de cámara** → sale la frase que lo explica y «Elegir imagen con QR».
+- **Recientes con la pregunta del permiso de cámara abierta**: con un texto comprobado, tocar «Escanear QR», no
+  responder y abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde
+  «Comprobar con EgtKorin» y desde la app; después, responder → la captura de pantalla del resultado vuelve a funcionar.
 - **Pantalla de captura** → solo se ven textos de EgtKorin; al salir, se apaga el indicador de cámara.
 - **Foto real de un QR** (un cartel, un papel arrugado, poca luz), elegida como imagen → lo lee, o dice que no pudo;
   nunca un resultado bueno sin haberlo leído.
