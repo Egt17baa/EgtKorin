@@ -57,9 +57,10 @@
    segunda palabra, un nombre es libre y va en `names` («Banco Santander»). Los demás nombres van en `names`, se
    escriban como se escriban (`SEUR`, `Temu`, `eBay`). Dos marcas no comparten ningún nombre plegado.
 6. **Homónimos (`homonyms`):** un dominio **de otro titular con el mismo nombre, o del propio titular para páginas
-   de sus usuarios** (un ayuntamiento, un periódico o el servicio postal de otro país; `paypal.me`, `t.me`). Se
-   comprueba en la web de ese titular como un dominio oficial, y su fila dice de cuál de los dos se trata y solo qué
-   se vio. Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
+   de sus usuarios o para enlaces cortos** (un ayuntamiento, un periódico o el servicio postal de otro país;
+   `paypal.me`, `t.me`; `apple.news`). Se comprueba en la web de ese titular como un dominio oficial, y su fila dice
+   de cuál de los tres casos se trata y solo qué se vio. Un nombre que figura en una fuente de acortadores o de
+   alojamientos, o en los ficheros propios de acortadores y alojamientos, nunca es dominio oficial (director §132.2). Bajo un homónimo, esa marca no da señal por el nombre del dominio; un homónimo nunca es
    oficial, no calla ninguna otra señal ni ninguna otra marca, y figurar como homónimo no es ninguna valoración de
    nadie.
 7. **Corrección:** por el canal del §4.2 de `docs/legal/fuentes-de-datos.md`; una entrada errónea se corrige en la
@@ -452,7 +453,6 @@
 | `amazon` | `amazon.science` | <https://developer.amazon.com/> | 2026-12-22 | la página del titular en developer.amazon.com enlaza a www.amazon.science |
 | `amazon` | `amazon.sg` | <https://sell.amazon.com/global-selling> | 2026-12-22 | la página del titular en sell.amazon.com lista sus tiendas; incluye «Amazon.sg» |
 | `apple` | `apple.com.cn` | <https://www.apple.com/> | 2026-12-20 | la página del titular en www.apple.com contiene la dirección https://www.apple.com.cn/ |
-| `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-20 | la página del titular en apple.com enlaza a apple.news |
 | `apple` | `icloud.com.cn` | <https://www.icloud.com/> | 2026-12-22 | la página de inicio del titular en www.icloud.com da www.icloud.com.cn como su edición «zh-cn» (enlace alternativo por idioma) |
 | `correos-express` | `correosexpress.pt` | <https://www.correosexpress.es/> | 2026-12-20 | la página del titular en www.correosexpress.es contiene la dirección https://www.correosexpress.pt/ |
 | `deutsche-bank` | `deutschebank-dbdirect.com` | <https://www.deutsche-bank.es/> | 2026-12-20 | la página de inicio del titular enlaza a www.deutschebank-dbdirect.com |
@@ -790,8 +790,8 @@ o un organismo suyo). Nunca una persona física.
 
 ## Homónimos (`homonyms` de `data/marcas.json`)
 
-Dominios de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios (punto 6 del
-método). La fila dice solo qué se vio.
+Dominios de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios o para enlaces
+cortos (punto 6 del método). La fila dice solo qué se vio.
 
 | Marca (`id`) | Homónimo | Página consultada | Fecha | Qué muestra |
 |---|---|---|---|---|
@@ -824,6 +824,7 @@ método). La fila dice solo qué se vio.
 | `sepe` | `sepe.gov.ao` | <https://sepe.gov.ao/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «SEPE - Portal dos Serviços Públicos Electrónicos do Governo de Angola.» |
 | `simyo` | `simyo.nl` | <https://www.simyo.nl/> | 2026-12-20 | otro titular con el mismo nombre: página de inicio servida por el dominio, título «Sim Only, Prepaid & Telefoons op het beste KPN netwerk - Simyo» |
 | `telegram` | `telegram.dog` | <https://core.telegram.org/api/links> | 2026-12-20 | dominio del propio titular para páginas de sus usuarios: la documentación del titular dice «Where t.me can also be telegram.me, telegram.dog…»; telegram.dog sirve «Telegram Messenger» |
+| `apple` | `apple.news` | <https://www.apple.com/apple-news/> | 2026-12-22 | dominio del propio titular para enlaces cortos: la página del titular en apple.com enlaza a direcciones «apple.news/…» |
 
 ## Acortadores (`data/acortadores.txt`)
 

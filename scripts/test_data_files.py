@@ -1316,10 +1316,12 @@ NOTICE_BRAND_DISCLAIMER = ("The names and domains in data/marcas.json are used o
                            "assessment of the entity, and no relationship between it and EgtKorin.")
 BRAND_KINDS = ("empresa", "organismo")
 # Words that would give a reason for one entity (§76, counsel §9.4): never in the register.
-# The two kinds of homonym (director §108), each named in its register row, and the field's sentence in the method.
+# The three kinds of homonym (director §108, §132), each named in its register row, and the field's sentence in the method.
 HOMONYM_OTHER_HOLDER = "otro titular con el mismo nombre"
 HOMONYM_OWN_USER_PAGES = "dominio del propio titular para páginas de sus usuarios"
-HOMONYMS_SENTENCE = "de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios"
+HOMONYM_OWN_SHORT_LINKS = "dominio del propio titular para enlaces cortos"
+HOMONYMS_SENTENCE = ("de otro titular con el mismo nombre, o del propio titular para páginas de sus usuarios o para "
+                     "enlaces cortos")
 # §108: the holders' own hosts for their users' pages, homonyms of their brand; those the provider shows as user pages
 # are also exact user-content hosts.
 OWN_USER_PAGE_HOMONYMS = {"paypal.me": ("paypal", True), "telegram.me": ("telegram", True), "t.me": ("telegram", True),
@@ -1588,7 +1590,8 @@ class CheckerOwnData(unittest.TestCase):
         kinds = {}
         for cells in register_rows("Homónimos"):
             self.assertEqual(len(cells), 5, cells)
-            found = [k for k in (HOMONYM_OTHER_HOLDER, HOMONYM_OWN_USER_PAGES) if k in cells[4]]
+            found = [k for k in (HOMONYM_OTHER_HOLDER, HOMONYM_OWN_USER_PAGES,
+                                 HOMONYM_OWN_SHORT_LINKS) if k in cells[4]]
             self.assertEqual(len(found), 1, "%s: one kind of homonym" % cells[1])
             kinds[(cells[0], cells[1])] = found[0]
         return kinds
@@ -1623,6 +1626,18 @@ class CheckerOwnData(unittest.TestCase):
         for bid, h in homonyms:
             parent = h.split(".", 1)[1]
             self.assertFalse(h in rules or "*." + parent in rules, "%s: %s is a public suffix" % (bid, h))
+
+    def test_no_official_domain_is_an_own_shortener_or_hosting_entry(self):
+        # Director §132.2: an official domain leaves the shorteners and hosting lists (rules c3 and h3), so a name listed
+        # there is never official; the holder's own is a homonym.
+        listed = {d for name in ("acortadores.txt", "acortadores-exactos.txt", "alojamientos.txt",
+                                 "alojamientos-exactos.txt") for d in self.own(name)}
+        official = {d for b in self.brands() for d in b["domains"]}
+        self.assertTrue(listed and official)
+        self.assertEqual(official & listed, set())
+        # The holder's own short-link domain that an upstream shorteners source lists (§132.1).
+        self.assertNotIn("apple.news", official)
+        self.assertEqual(self.homonym_kinds().get(("apple", "apple.news")), HOMONYM_OWN_SHORT_LINKS)
 
     def test_must_have_brands_have_names(self):
         by_id = {b["id"]: b for b in self.brands()}
