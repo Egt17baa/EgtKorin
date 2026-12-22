@@ -583,6 +583,10 @@ class ReleaseGateV1(unittest.TestCase):
         self.item("FP6-LISTS-YML", "lists.yml sigue desactivado", "contiene el control", "tras el merge del PR de la V1",
                   "0 en la puerta de salida y en los canarios")
 
+    def test_release_gate_has_lists_never_block_item(self):
+        self.item("FP6-LISTS-NEVER-BLOCK", "lists.yml se activa solo sobre una cabeza de main",
+                  "data/never-block.txt", "servicio de contraseñas filtradas (api.pwnedpasswords.com)", "commit 41b069e8")
+
     def test_release_gate_has_fork_workflow_approval_item(self):
         it = self.item("FP6-FORK-APPROVAL", "Antes de activar lists.yml", "API", "aprobación para los flujos de forks",
                        "Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto",

@@ -133,6 +133,13 @@ closed = false
 evidence = ""
 
 [[item]]
+id = "FP6-LISTS-NEVER-BLOCK"
+what = "lists.yml se activa solo sobre una cabeza de main cuyo data/never-block.txt lleva la excepción del servicio de contraseñas filtradas (api.pwnedpasswords.com), del commit 41b069e8. Si hay que activarlo antes, ese cambio llega primero a main"
+source = "decisiones 7 §140.7"
+closed = false
+evidence = ""
+
+[[item]]
 id = "FP6-FORK-APPROVAL"
 what = "Antes de activar lists.yml, se lee por la API de GitHub el ajuste del repositorio que exige aprobación para los flujos de forks. Valor exigido: aprobación obligatoria para todos los colaboradores externos, el más estricto. Cualquier otro valor, o no poder leerlo, impide activar lists.yml. La evidencia es la respuesta de la API, con su fecha"
 source = "decisiones 7 §120.1 (puerta de la V1, elemento nuevo)"

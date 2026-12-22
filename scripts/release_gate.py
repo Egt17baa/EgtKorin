@@ -63,6 +63,7 @@ REQUIRED_IDS = (
     # Plan 5c Task FP-6 Step 5: the V1 gate of the false-positive control.
     "FP6-CONTROL",          # the control runs at the V1 head without --popularity-pending; exit gate 0
     "FP6-LISTS-YML",        # lists.yml stays disabled until the commit that enables it holds the control
+    "FP6-LISTS-NEVER-BLOCK",  # lists.yml is enabled only on a head of main with the leaked-password service's exception
     "FP6-FORK-APPROVAL",    # the fork-workflow approval setting is read through the API first (§120.1)
     "FP6-FIRST-REPORT",     # first exercise of the report channel after the merge
     "FP6-FORMAL-ROUTE",     # a test message to FORMAL_ROUTE, seen by the owner
