@@ -887,7 +887,8 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 
 `check::classify_qr(contenido, psl, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing
 en el proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales, sus
-problemas (`issues`) y el texto cuyos enlaces se comprueban (`text_for_links`). Un contenido de más de `qr_bytes` (4 096) bytes es el
+problemas (`issues`) y los valores cuyos enlaces se comprueban (`values`; aquí, `text_for_links` es
+todos ellos). Un contenido de más de `qr_bytes` (4 096) bytes es el
 error `QrError::TooLarge` («QR content longer than the limit»), antes de leer nada más.
 
 El tipo se decide por el comienzo del contenido, sin mirar los espacios ni la marca de orden de bytes
@@ -899,20 +900,45 @@ lo que sale pasa antes por la redacción del wifi (abajo).
 |---|---|---|---|---|
 | `url` | `http://`, `https://`, sin espacios después | — | — | el enlace |
 | `wifi` | `WIFI:` | `ssid`, `security` (si hay `T`), `hidden` (si hay `H`) | `qr_wifi_open` (`T:nopass`, `T` vacío o sin `T`), `qr_wifi_weak` (`T:WEP`); `part` es el SSID (vacío si sale de la lectura de ZXing, abajo) | el SSID, los valores de WPA2-Enterprise y WPA3 y lo que va tras el `;;` final |
-| `contact` | `MECARD:`, primera línea `BEGIN:VCARD` | `name`, `tel`, `email`, `url` | `qr_premium_number` por cada teléfono (sin `part` si el teléfono se descartó como posible contraseña) | sus URL y correos |
-| `sms` | `SMSTO:`, `MMSTO:`, `sms:`, `mms:` | `number`, `message` | `qr_premium_number` | el mensaje |
-| `tel` | `tel:` | `number` | `qr_premium_number` | — |
-| `email` | `mailto:` | `to`, `subject` | — | direcciones, asunto y cuerpo |
-| `geo` | `geo:` | `coordinates`, `query` | — | la búsqueda (`q`) |
-| `payment` | `bitcoin:`, `ethereum:`, primera línea `BCD` | `method` (`bitcoin`, `ethereum`, `sepa`), `recipient`, `account` (IBAN, solo `sepa`) | — | los valores del query; en `sepa`, el texto y la información |
+| `contact` | `MECARD:`, primera línea `BEGIN:VCARD` | `name`, `tel`, `email`, `url` | `qr_premium_number` por cada teléfono (sin `part` si el teléfono se descartó como posible contraseña) | todos sus valores, como dice la tabla de abajo |
+| `sms` | `SMSTO:`, `MMSTO:`, `sms:`, `mms:` | `number`, `message` | `qr_premium_number` | el mensaje y todo otro parámetro |
+| `tel` | `tel:` | `number` | `qr_premium_number` | sus parámetros |
+| `email` | `mailto:` | `to`, `subject` | — | direcciones (también `cc` y `bcc`) y todo otro parámetro |
+| `geo` | `geo:` | `coordinates`, `query` | — | los parámetros y todo el query |
+| `payment` | `bitcoin:`, `ethereum:`, primera línea `BCD` | `method` (`bitcoin`, `ethereum`, `sepa`), `recipient`, `account` (IBAN, solo `sepa`) | — | todo el query; en `ethereum`, también el destino, la red y la función; en `sepa`, las líneas que no son valores fijos ni el IBAN |
 | `text` | cualquier otra cosa | — | — | el contenido entero (redactado) |
+
+**Cada valor se lee solo**, con sus propios límites, y nunca unido a otro. Se lee como **una sola
+dirección** (un tabulador o un salto de línea dentro de su host nunca da un resultado limpio) o como un
+**mensaje** (§ Informe, «Un tabulador o un salto de línea»):
+
+- Una dirección: un `url`, un `text` que empieza por un esquema y no tiene espacios, los `URL` y `EMAIL`
+  de un contacto y las direcciones de un `mailto:`.
+- Un mensaje: **todo lo demás**, también una clave que nadie conoce, un segmento sin clave, el nombre de
+  una clave o de un parámetro si es más que letras y cifras, y los parámetros de un vCard que son más que
+  palabras.
+
+No se lee, y es todo lo que no se lee:
+
+| Qué | Por qué |
+|---|---|
+| la contraseña de un wifi | nunca se devuelve; si lleva una dirección, `wifi_password_holds_address` |
+| un número de teléfono, unas coordenadas, una dirección `bitcoin:`, un IBAN | se ha comprobado que son solo cifras, o letras y cifras sin punto; si no lo son, se leen |
+| `BEGIN`, `END` y `VERSION` de un vCard, y `BCD`, la versión y `SCT`/`INST` de un pago | valores fijos, comprobados; con otro valor, se leen |
+| `PHOTO`, `LOGO`, `SOUND` y `KEY` de un vCard en base64 | una imagen, un sonido o una clave, sin sitio para una dirección; con una dirección como valor, se leen |
+| el grupo de una propiedad de un vCard (`item1.`) y los parámetros o claves que son solo letras y cifras | no llevan ninguna dirección, o ninguna app los muestra |
+
+Un valor en una codificación que el motor no descodifica (`ENCODING=QUOTED-PRINTABLE` o base64 en otra
+propiedad, o un `data:`) se busca tal como está escrito y da `unparsable`: nunca un resultado completo.
+Una tarjeta que se lee como `text` (`MECARD:` o `BEGIN:` mal formados, `MEBKM:`, `MATMSG:`, `BIZCARD:`, un
+evento de calendario) se lee también con sus líneas desplegadas y sin sus `\`, como la leería una app.
 
 - **`fields`** es una lista ordenada de pares (clave, valor); cada valor, como mucho `part_bytes`
   (256) bytes, cortado en un límite de carácter. `tel`, `email`, `url`, `number` y `to` pueden
   repetirse, como mucho `MAX_REPEATED_FIELD` (5) veces cada una; las demás no se muestran, pero van a
   `text_for_links` y dan sus señales. Las señales salen una vez cada una, como mucho
-  `signals_per_item`, con `part` de como mucho `part_bytes`. `text_for_links` une sus partes con
-  saltos de línea y nunca es más largo que el contenido.
+  `signals_per_item`, con `part` de como mucho `part_bytes`. `text_for_links` nunca pasa del doble del
+  contenido (una tarjeta que se lee como texto va dos veces).
 - **Los valores se guardan tal como se escribieron** (tras sus escapes): pueden llevar caracteres de
   control o de dirección del texto (bidi), y quien los muestra los escapa o los aísla.
 - **Wifi.** Segmentos `CLAVE:VALOR` separados por `;`, con `\` que escapa el carácter siguiente
@@ -1001,8 +1027,10 @@ lo que sale pasa antes por la redacción del wifi (abajo).
   también en `text_for_links`. Sin PSL, una palabra con forma de dominio (etiquetas unidas por puntos,
   también los ideográficos y de ancho completo `。`, `｡` y `．`, la última de dos o más letras) lo da
   también: una contraseña como `casa.pepe` cuenta, del lado seguro. `classify_qr` recibe la PSL
-  (`classify_qr(contenido, psl, límites)`) y `QrSummary` lleva `issues` (como mucho ese problema).
-- **Contactos.** Solo nombre, teléfonos, correos y URL. MECARD: `N`, `TEL`, `EMAIL`, `URL`, con los
+  (`classify_qr(contenido, psl, límites)`) y `QrSummary` lleva `issues` (como mucho ese problema y
+  `unparsable`).
+- **Contactos.** Los campos son solo nombre, teléfonos, correos y URL; lo demás se lee, pero no se
+  muestra. MECARD: `N`, `TEL`, `EMAIL`, `URL`, con los
   escapes del wifi. vCard: líneas desplegadas (una línea que empieza por espacio o tabulador sigue a
   la anterior), sin grupo (`item1.`) ni parámetros; `FN` o, si no hay, los componentes no vacíos de
   `N` unidos por espacios; `TEL` sin `tel:`; hace falta una línea `END:VCARD`. Sin ninguno de los
@@ -1097,8 +1125,9 @@ bytes UTF-8.
 
 El plazo de `budgetMs` (1..=600 000; la app da **3 000 ms**) empieza **al entrar** en
 `nativeCheckText`/`nativeCheckQr`: no incluye `nativeCheckOpen` (§63.5.3). Se mira antes de cada
-elemento; cuando ha pasado, ese elemento y los siguientes salen sin comprobar con `time_limit`, y el
-informe también lleva `time_limit`: nunca se pierden. La espera de la app (3 000 + 2 000 ms, Tarea 20)
+elemento, antes de cada otra lectura de un nombre y al final; cuando ha pasado, ese elemento y los
+siguientes salen sin comprobar con `time_limit`, y el informe también lleva `time_limit`: nunca se
+pierden, y un informe que pasó del plazo nunca es completo. La espera de la app (3 000 + 2 000 ms, Tarea 20)
 cubre apertura, comprobación y cierre; la apertura con listas de tamaño real tiene su propia cota
 (≤ 2 000 ms, Tarea 24).
 
@@ -1119,8 +1148,8 @@ Siempre estas claves, en este orden, y ninguna más:
 |---|---|
 | `version` | `1` |
 | `level` | el nivel de toda la comprobación (§ Niveles): las señales de cada elemento y del QR, y todos los problemas |
-| `complete` | `true` solo si no hay ningún problema, ni en `issues` ni en el de ningún elemento; `more > 0` siempre trae `too_many_items` |
-| `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`), `report_too_large` |
+| `complete` | `true` solo si no se encontró ningún problema, se muestre o no la tarjeta de la que es; `more > 0` siempre trae `too_many_items`. Con `false`, sin elementos, el nivel es `unchecked`, nunca `empty` |
+| `issues` | los problemas de toda la comprobación, cada uno una vez y en este orden: `text_too_long`, `bare_domains_not_searched` (sin PSL y con texto no vacío), `too_many_items`, `time_limit`, los del QR (`wifi_password_holds_address`, `unparsable`), los de un elemento o de una lectura que ninguna tarjeta muestra (`list_missing:phishing`, `unparsable`…), `report_too_large` |
 | `more` | elementos distintos encontrados tras los 20 primeros, sin comprobar (y los que quitó `report_too_large`) |
 | `qr` | `null` en un texto; en un QR, `{"kind","fields","signals","redacted"}` |
 | `items` | los elementos, en el orden del texto |
@@ -1167,24 +1196,38 @@ Siempre estas claves, en este orden, y ninguna más:
     o una `/` separan igual que escritos. `factura%202026.zip` da `2026.zip`, y `exa%20mple.test`, `mple.test`:
     un elemento nunca es un corte en crudo (`202026.zip`), un nombre que nadie escribió.
   - **Un `%` roto**, sin dos cifras hexadecimales detrás o con bytes que no son UTF-8, seguido de más nombre:
-    con una letra a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
-    (`ph%zish.test`, `phish%2.test`), como con esquema. Con solo cifras, o nada, a su izquierda es un signo de
-    tanto por ciento, y el nombre empieza tras él: `50%off.test` da `off.test` y `50%descuento.test`,
-    `descuento.test`. Sin PSL no se buscan nombres sueltos.
+    con una letra justo a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
+    (`ph%zish.test`), como con esquema. Con una cifra justo a su izquierda, sea lo que sea lo de antes, o
+    sin ninguna letra antes, es un signo de tanto por ciento, y el nombre empieza tras él: `50%off.test` da
+    `off.test`, e `IVA21%tienda.test`, `tienda.test`. La cifra de un escape (`%B8%80x.test`) no cuenta. Sin
+    PSL no se buscan nombres sueltos.
+  - **El sufijo.** Un nombre suelto necesita un sufijo de la PSL para ser un elemento. Tras un esquema o
+    `www.` no: también un nombre disfrazado o cortado se busca con cualquier sufijo. Y una palabra con punto
+    sin sufijo conocido (`Hola.Gracias`, `phish.invalid`) se busca, tal como está escrita, en las listas de
+    peligro: sin coincidencia no dice nada.
   - **Tras la primera `/`, `?` o `#`** de una dirección sin esquema, un escape no dice nada de su host:
     `tienda.example/buscar?q=camisa%20roja` da lo mismo que con `https://`. Lo escrito ahí se lee ya
     descodificado (`?u=https%3A%2F%2Fsocio.test` da `socio.test`), y un nombre de una lista de peligro se
-    busca igual.
+    busca igual. Es el único sitio donde algo que no se puede leer no es un problema, y solo si la dirección
+    se leyó (dio un elemento): una palabra delante de una barra (`Oferta/ph%zish.test`, `y/https://…`) no es
+    una dirección. Un enlace de más de 4 096 bytes es siempre `link_too_long`, esté donde esté.
   - **Un símbolo** que cabe en un nombre (un emoji, un guion largo, `«`), la puntuación china y japonesa y
     el cambio a una escritura sin espacios siguen acabando el nombre, porque se escriben a su lado. El
     nombre entero, con ellos, se busca también, y se añade si está en alguna lista (`list_*`, `shortener`,
     `hosting`, `user_content_host`); si el texto no tiene ningún otro elemento, es su elemento.
   - **Un tabulador o un salto de línea** dentro de un nombre: un navegador los quita de una dirección. El
     nombre unido se busca siempre en las listas de peligro, también entre las líneas de un mensaje
-    corriente, donde no dice nada si no está en ninguna. Tras un esquema o `www.`, y al principio de un
-    texto sin ningún espacio (un QR, un enlace compartido), el nombre cortado es además un elemento con
-    `unparsable` y sus trozos no salen con `nomatch`; pero una línea que empieza su propio enlace no
-    continúa el nombre anterior.
+    corriente, donde no dice nada si no está en ninguna. En el host de un enlace (tras un esquema o `www.`)
+    y en un texto sin ningún espacio, las líneas solo tienen su propia tarjeta limpia si (i) cada una es un
+    nombre entero con sufijo conocido (`https://tienda.test⏎otra.test`), o (ii) la de antes lo es y las dos
+    juntas no son un nombre (`https://tienda.test⏎Gracias`). Si no, el nombre está cortado: es un elemento
+    con `unparsable` y sus trozos no salen con `nomatch`, aunque lo unido no se pueda leer. También
+    `Hola⏎tienda.test`, que no se distingue de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
+    que no es un nombre con sufijo conocido. En **una dirección de un QR** (§ Contenido de un QR) no hay
+    excepciones: su host con un salto dentro nunca es limpio.
+    Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
+    navegador uniría las líneas; las tarjetas nombran los dominios de cada una. Y en un mensaje con
+    espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
   - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
     (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
