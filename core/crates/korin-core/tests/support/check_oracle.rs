@@ -20,7 +20,8 @@
 //!   complete.
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
-//!   ([`Fault::CleanCut`]), unless each line is a whole name. Across the lines of any other text only the first half does.
+//!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
+//!   is another word. Across the lines of any other text only the first half does.
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
@@ -261,14 +262,18 @@ pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String>
     (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
 
-/// Every line of `name` is a whole name with a known suffix: they are the names of a list.
+/// The lines of `name` are no name cut in two: each is a whole name with a known suffix, or the
+/// first is one and the joined text is none (`tienda.test⏎Gracias`).
 fn has_whole_lines(name: &str, psl: &PublicSuffixes) -> bool {
-    name.split(is_break).filter(|l| !l.is_empty()).all(|line| {
+    let is_whole = |line: &str| {
         parse_host(line).is_ok_and(|host| {
             let mut dots = host.ascii.match_indices('.');
             dots.any(|(dot, _)| psl.is_known_suffix(&host.ascii[dot + 1..]))
         })
-    })
+    };
+    let mut lines = name.split(is_break).filter(|line| !line.is_empty());
+    let joined: String = lines.clone().collect();
+    lines.next().is_some_and(is_whole) && (lines.all(is_whole) || !is_whole(&joined))
 }
 
 /// What follows the last escape or sign of `name`, if `name` has one and what follows is a name:
