@@ -18,7 +18,7 @@
 //!
 //! White space and a byte order mark around the content are not looked at to tell the kind.
 //! Anything else is [`QrKind::Text`], and so is any of the forms above that does not read as one:
-//! the safe side is a text, all of which goes to [`QrSummary::text_for_links`].
+//! the safe side is a text, all of which goes to [`QrSummary::values`].
 //!
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:
@@ -51,7 +51,9 @@
 //!
 //! The work is linear in the content, which [`CheckLimits::qr_bytes`] bounds before anything else.
 
-use super::extract::{Asked, extract_with_spans};
+use super::extract::{
+    Asked, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
+};
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
@@ -154,10 +156,10 @@ pub struct QrSummary {
     /// [`SignalCode::QrPremiumNumber`]), each once, at most [`CheckLimits::signals_per_item`], each
     /// `part` at most [`CheckLimits::part_bytes`] bytes.
     pub signals: Vec<Signal>,
-    /// The text whose links and domains the checker analyzes, never longer than the content: the
+    /// The texts whose links and domains the checker analyzes, each read alone, none empty: the
     /// whole content for a [`QrKind::Text`], the link for a [`QrKind::Url`], and otherwise the
-    /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message), one per line.
-    pub text_for_links: String,
+    /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message).
+    pub values: Vec<QrValue>,
     /// The problems that keep the result from being the clean one: at most one,
     /// [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
@@ -167,6 +169,15 @@ pub struct QrSummary {
     /// password. Whoever shows the
     /// QR then never shows its raw content, only these fields (`docs/formats.md`, «Informe»).
     pub redacted: bool,
+}
+
+impl QrSummary {
+    /// The [`QrSummary::values`], one per line.
+    #[must_use]
+    pub fn text_for_links(&self) -> String {
+        let texts: Vec<&str> = self.values.iter().map(|v| v.text.as_str()).collect();
+        texts.join("\n")
+    }
 }
 
 /// Why a QR code's content was not classified.
@@ -231,7 +242,7 @@ pub fn classify_qr(
         && !body.chars().any(char::is_whitespace)
     {
         let link = out.clean(body, End::Exact);
-        out.link(&link);
+        out.address(&link);
         Some(QrKind::Url)
     } else {
         None
@@ -244,7 +255,11 @@ pub fn classify_qr(
         text.whole_run = out.whole_run;
         text.hidden = std::mem::take(&mut out.hidden);
         let link = text.clean(payload, End::Exact);
-        text.link(&link);
+        if is_one_address(&link) {
+            text.address(&link);
+        } else {
+            text.link(&link);
+        }
         out = text;
         QrKind::Text
     };
@@ -299,7 +314,7 @@ struct Out<'l> {
     whole_run: bool,
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
-    links: Vec<String>,
+    links: Vec<QrValue>,
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
@@ -367,10 +382,20 @@ impl<'l> Out<'l> {
         self.signals.push((code, part.to_string()));
     }
 
-    /// A part of the content for the links. Empty parts are dropped.
+    /// A part of the content for the links, read as a message. Empty parts are dropped.
     fn link(&mut self, text: &str) {
+        self.value(text, false);
+    }
+
+    /// A part of the content that is one address.
+    fn address(&mut self, text: &str) {
+        self.value(text, true);
+    }
+
+    fn value(&mut self, text: &str, address: bool) {
         if !text.is_empty() {
-            self.links.push(text.to_string());
+            let text = text.to_string();
+            self.links.push(QrValue { text, address });
         }
     }
 
@@ -384,7 +409,7 @@ impl<'l> Out<'l> {
 
     /// The summary: every value redacted once more ([`redact`], as it leaves, after its form's
     /// escapes), then cut to `part_bytes`; the signals once each and at most `signals_per_item`;
-    /// the links joined by line breaks; and [`IssueCode::WifiPasswordHoldsAddress`] when anything
+    /// the links; and [`IssueCode::WifiPasswordHoldsAddress`] when anything
     /// left out as a possible password holds a link, a domain or an e-mail address
     /// ([`holds_address`]), so that a link hidden in a password never makes the result look clean.
     ///
@@ -399,7 +424,7 @@ impl<'l> Out<'l> {
         let armed = self.armed
             || has_wifi_marker(payload)
             || self.fields.iter().any(|(_, v)| has_wifi_marker(v))
-            || self.links.iter().any(|v| has_wifi_marker(v));
+            || self.links.iter().any(|v| has_wifi_marker(&v.text));
         let mut hidden = std::mem::take(&mut self.hidden);
         let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
             if armed {
@@ -420,19 +445,17 @@ impl<'l> Out<'l> {
                 signals.push(signal);
             }
         }
-        let links: Vec<String> = self
-            .links
-            .iter()
-            .map(|v| scrub(v, &mut hidden))
-            .filter(|v| !v.is_empty())
-            .collect();
-        let text_for_links = links.join("\n");
+        let mut values = self.links;
+        for value in &mut values {
+            value.text = scrub(&value.text, &mut hidden);
+        }
+        values.retain(|v| !v.text.is_empty());
         if armed {
             let mut raw = Vec::new();
             for line in payload.lines() {
                 let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
-            let shown = extract_with_spans(&text_for_links, psl, self.limits);
+            let shown = scan_values(&values, psl, self.limits);
             for piece in &raw {
                 let mut variants = Vec::new();
                 hide_into(&mut variants, piece);
@@ -447,7 +470,7 @@ impl<'l> Out<'l> {
                     };
                     found.items.is_empty()
                         || found.more > 0
-                        || scan.asked_more
+                        || (psl.is_some() && !scan.doubts.is_empty())
                         || !found
                             .items
                             .iter()
@@ -466,7 +489,7 @@ impl<'l> Out<'l> {
             kind,
             fields,
             signals,
-            text_for_links,
+            values,
             issues,
             redacted,
         }
@@ -491,7 +514,11 @@ fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits)
     let mut scan = extract_with_spans(text, psl, limits);
     scan.join_breaks(text, true, psl, limits);
     let found = scan.extracted;
-    if !found.items.is_empty() || found.more > 0 || !scan.asked.is_empty() || scan.asked_more {
+    let is_name = |asked: &Asked| psl.is_some_and(|psl| has_known_suffix(&asked.host, psl));
+    if !found.items.is_empty()
+        || scan.asked.iter().any(is_name)
+        || (psl.is_some() && !scan.doubts.is_empty())
+    {
         return true;
     }
     if psl.is_some() {
@@ -1033,11 +1060,11 @@ impl Contact {
         }
         for email in &self.emails {
             out.repeated("email", email);
-            out.link(email);
+            out.address(email);
         }
         for url in &self.urls {
             out.repeated("url", url);
-            out.link(url);
+            out.address(url);
         }
         Some(())
     }
@@ -1296,7 +1323,7 @@ fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     for a in &to {
         out.repeated("to", a);
-        out.link(a);
+        out.address(a);
     }
     if let Some(subject) = param(query, "subject").filter(|s| !s.is_empty()) {
         out.field("subject", &subject);

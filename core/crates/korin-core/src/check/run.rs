@@ -8,8 +8,8 @@
 //!   ([`IssueCode::TextTooLong`]; the JNI layer refuses it first). Otherwise [`extract`] finds its
 //!   links, bare domains and e-mail domains, and each one is checked in text order.
 //! - **QR** ([`check_qr`]): [`classify_qr`] says what the content is; its fields, signals and
-//!   issues go to the report, and its [`QrSummary::text_for_links`](super::QrSummary) is checked as
-//!   a text.
+//!   issues go to the report, and each of its [`QrSummary::values`](super::QrSummary) is read alone:
+//!   as a text, or as one address.
 //! - **Each item.** A link goes through [`parse_url`]; a bare domain or an e-mail domain through
 //!   [`parse_host`] and is analyzed with no scheme of its own (never as an `http://` link, which
 //!   would always raise [`SignalCode::Http`](super::SignalCode::Http)). One that does not parse is
@@ -30,22 +30,25 @@
 //!   no item in the text, the whole readings are its items; if there are only pieces, one is an item
 //!   that could not be read.
 //! - **Tabs and line breaks.** A browser removes them from an address, so the name across them is
-//!   looked up after a scheme or `www.`, and when the text has no space in it. Nothing good is said
-//!   about its pieces.
+//!   always looked up. When it is cut in the host of a link, or in a text without any space, nothing
+//!   good is said about its pieces, unless they are whole names (`is_cut` in `check::extract`). In
+//!   an address of a QR code nothing good is said about them.
 //! - **The path of an address without a scheme.** An item in it that cannot be read is left out: it
-//!   says nothing about the address. A listed name in it is still found.
-//! - **Deadline.** It is looked at before each item. Once it has passed, that item and every one
-//!   after it are reported unchecked with [`IssueCode::TimeLimit`], and the report gets
-//!   [`IssueCode::TimeLimit`] too.
+//!   says nothing about the address. A listed name in it is still found, a link that is too long is
+//!   always said, and a word before a slash (`Oferta/`) is no address.
+//! - **Deadline.** It is looked at before each item and each other reading, and at the end. Once it
+//!   has passed, every item left is reported unchecked with [`IssueCode::TimeLimit`], and the
+//!   report gets [`IssueCode::TimeLimit`] too.
 //! - **Bounds.** An item's `text` is cut to [`CheckLimits::link_bytes`] (a longer one is
 //!   [`IssueCode::LinkTooLong`] anyway); each signal's `part` to [`CheckLimits::part_bytes`], on a
 //!   character boundary; at most [`CheckLimits::signals_per_item`] signals per item, the «Danger»
 //!   ones first. The level is decided before any cut.
 //! - **Levels.** Each item has the [`level_of`] its own signals and issues; the report has the
 //!   level of every item's signals, the QR's signals and every issue (the report's and the
-//!   items'). [`CheckReport::complete`] is «no issue anywhere»: more items than the limit
-//!   ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the deadline… So
-//!   nothing unknown, old, incomplete or unverifiable is ever [`Level::NoMatch`].
+//!   items'). [`CheckReport::complete`] is «no doubt was ever noted» (`check::doubts`): more items
+//!   than the limit ([`IssueCode::TooManyItems`]), a missing list, a link that does not parse, the
+//!   deadline… A doubt whose card is hidden is in the report's own issues. So nothing unknown, old,
+//!   incomplete or unverifiable is ever [`Level::NoMatch`].
 //! - **Notes** ([`CheckReport::notes`], plan 5c Task FP-7): what the context did not look at by
 //!   design, [`CheckLists::notes`]. Every report of the context has them, whatever its level; they
 //!   are not issues and never change the level or `complete`.
@@ -57,13 +60,14 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::clean::{CleanOutcome, clean_url};
-use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans};
+use super::doubts::Doubts;
+use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans, scan_values};
 use super::limits::CheckLimits;
-use super::lists::CheckLists;
+use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
 use super::qr::{QrError, QrKind, classify_qr};
 use super::signals::{
-    CheckedItem, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
+    CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
 };
 use super::url::{
     HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, parse_host, parse_url, rejected_host,
@@ -82,7 +86,7 @@ pub const REPORT_VERSION: u32 = 1;
 pub struct CheckReport {
     /// The level of the whole check.
     pub level: Level,
-    /// No issue in [`CheckReport::issues`] nor in any item's.
+    /// No doubt was found: no issue in [`CheckReport::issues`] nor in any item's.
     pub complete: bool,
     /// Issues of the whole check, each once: [`IssueCode::TextTooLong`],
     /// [`IssueCode::BareDomainsNotSearched`], [`IssueCode::TooManyItems`],
@@ -151,13 +155,14 @@ pub fn check_text(
     limits: &CheckLimits,
 ) -> CheckReport {
     if text.len() > limits.text_bytes {
-        let issues = vec![IssueCode::TextTooLong];
-        return assemble(Vec::new(), &[], 0, None, issues, lists.notes());
+        let mut doubts = Doubts::default();
+        doubts.note(IssueCode::TextTooLong);
+        return assemble(Vec::new(), &[], 0, None, &doubts, lists.notes());
     }
     let mut scan = extract_with_spans(text, lists.psl(), limits);
     let msg = context_of(text, &scan, lists, limits);
-    scan.join_breaks(text, true, lists.psl(), limits);
-    run(lists, text, scan, deadline, limits, Source::Text(&msg))
+    scan.join_breaks(text, false, lists.psl(), limits);
+    run(lists, scan, deadline, limits, Some(&msg), None)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -173,47 +178,31 @@ pub fn check_qr(
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
     let summary = classify_qr(payload, lists.psl(), limits)?;
-    let links = &summary.text_for_links;
-    let mut scan = extract_with_spans(links, lists.psl(), limits);
-    // The values of a card are written one in a line: they are not one address.
-    scan.join_breaks(links, links == payload, lists.psl(), limits);
+    let mut scan = scan_values(&summary.values, lists.psl(), limits);
+    for issue in summary.issues {
+        scan.doubts.note(issue);
+    }
     let qr = QrReport {
         kind: summary.kind,
         fields: group(summary.fields),
         signals: summary.signals,
         redacted: summary.redacted,
     };
-    Ok(run(
-        lists,
-        &summary.text_for_links,
-        scan,
-        deadline,
-        limits,
-        Source::Qr(qr, summary.issues),
-    ))
+    // No message analyzer runs.
+    Ok(run(lists, scan, deadline, limits, None, Some(qr)))
 }
 
-/// Where the text of a check comes from.
-enum Source<'m> {
-    /// A message: its context, for the message analyzers.
-    Text(&'m MessageContext),
-    /// A QR code's content: its report and issues. No message analyzer runs.
-    Qr(QrReport, Vec<IssueCode>),
-}
-
-/// The items of `scan` checked, then the report.
+/// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
+/// analyzers, and `qr` the content of a QR code.
 fn run(
     lists: &CheckLists,
-    text: &str,
     scan: Scan,
     deadline: Instant,
     limits: &CheckLimits,
-    source: Source<'_>,
+    msg: Option<&MessageContext>,
+    qr: Option<QrReport>,
 ) -> CheckReport {
-    let (msg, qr, qr_issues) = match source {
-        Source::Text(msg) => (Some(msg), None, Vec::new()),
-        Source::Qr(qr, issues) => (None, Some(qr), issues),
-    };
+    let mut doubts = scan.doubts;
     let (mut extracted, mut asked, mut unread) = (scan.extracted, scan.asked, scan.unread);
     if extracted.items.is_empty() {
         // Nothing else to show: the names with a symbol are the items of the text. And if there
@@ -227,32 +216,32 @@ fn run(
                 whole.push(asked.raw);
             } else {
                 extracted.more += 1;
+                doubts.note(IssueCode::TooManyItems);
             }
         }
         extracted.items = whole;
         if let (true, Some(piece)) = (
             extracted.items.is_empty(),
-            asked.iter().find(|a| !a.across_lines),
+            asked.iter().find(|asked| !asked.quiet),
         ) {
             extracted.items.push(piece.raw.clone());
             unread.insert(0);
         }
     }
-    let mut issues = Vec::new();
-    // Nothing can be missed in a text with nothing in it.
-    if !extracted.bare_domains_searched && !text.trim().is_empty() {
-        issues.push(IssueCode::BareDomainsNotSearched);
-    }
-    if extracted.more > 0 || scan.asked_more {
-        issues.push(IssueCode::TooManyItems);
-    }
-    let mut timed_out = false;
     let mut left_out = HashSet::new();
     let mut items = Vec::with_capacity(extracted.items.len());
     let mut signals = Vec::new();
-    for (index, raw) in extracted.items.into_iter().enumerate() {
+    // Looked at before each item and each reading, and once more at the end.
+    let mut timed_out = false;
+    let mut is_late = |doubts: &mut Doubts| {
         timed_out = timed_out || Instant::now() >= deadline;
-        let (item, all) = if timed_out {
+        if timed_out {
+            doubts.note(IssueCode::TimeLimit);
+        }
+        timed_out
+    };
+    for (index, raw) in extracted.items.into_iter().enumerate() {
+        let (item, all) = if is_late(&mut doubts) {
             (unchecked(&raw, IssueCode::TimeLimit, limits), Vec::new())
         } else {
             // Each item reads the message without the name it gives itself (director §108.1).
@@ -262,46 +251,55 @@ fn run(
                 Err(issue) => {
                     unread.insert(index);
                     let (item, all) = check_unread(&raw, issue, lists, limits);
-                    if scan.in_path.contains(&index) && all.is_empty() {
+                    // The one thing that nobody can read and is no doubt: what is written in the
+                    // path of an address that was read. A link that is too long is always one.
+                    if scan.in_path.contains(&index)
+                        && all.is_empty()
+                        && issue != IssueCode::LinkTooLong
+                    {
                         left_out.insert(index);
                     }
                     (item, all)
                 }
             }
         };
+        if !left_out.contains(&index) {
+            doubts.note_item(&item.issues);
+        }
         signals.extend(all);
         items.push(item);
     }
-    if left_out.len() == items.len() {
-        // Nothing else says anything about the text.
-        left_out.clear();
-    }
     let mut items = without_parts_of_unread(items, &scan.spans, &unread, &left_out);
     // Every other reading of the names of the text, shown only when a list names it.
+    if !asked.is_empty() {
+        doubts.note_item(&danger_list_issues(lists));
+    }
     let mut shown_of = None;
     for asked in &asked {
-        timed_out = timed_out || Instant::now() >= deadline;
-        if timed_out {
+        if is_late(&mut doubts) {
             break;
         }
         if shown_of == Some(asked.stretch) {
             continue;
         }
         if let Some((item, all)) = look_up(asked, &signals, lists, limits) {
-            shown_of = Some(asked.stretch);
+            // One bad card is enough for a stretch; a lesser one does not hide it.
+            shown_of = (item.level == Level::Danger).then_some(asked.stretch);
+            doubts.note_item(&item.issues);
             signals.extend(all);
             items.push(item);
         }
     }
-    if timed_out {
-        issues.push(IssueCode::TimeLimit);
-    }
-    for issue in qr_issues {
-        if !issues.contains(&issue) {
-            issues.push(issue);
-        }
-    }
-    assemble(items, &signals, extracted.more, qr, issues, lists.notes())
+    is_late(&mut doubts);
+    assemble(items, &signals, extracted.more, qr, &doubts, lists.notes())
+}
+
+/// The issues of the danger lists that are missing: a reading that is no card cannot say them.
+fn danger_list_issues(lists: &CheckLists) -> Vec<IssueCode> {
+    let mut findings = Findings::default();
+    findings.missing(lists, ListSlot::Phishing);
+    findings.missing(lists, ListSlot::Malware);
+    findings.issues
 }
 
 /// The card of a reading that is no item: only if a danger list names it, or, for a whole stretch,
@@ -392,18 +390,19 @@ fn assemble(
     signals: &[Signal],
     more: usize,
     qr: Option<QrReport>,
-    issues: Vec<IssueCode>,
+    doubts: &Doubts,
     notes: Vec<&'static str>,
 ) -> CheckReport {
     let mut all_signals = signals.to_vec();
     if let Some(qr) = &qr {
         all_signals.extend(qr.signals.iter().cloned());
     }
-    let mut all_issues = issues.clone();
-    all_issues.extend(items.iter().flat_map(|i| i.issues.iter().copied()));
+    let shown: Vec<IssueCode> = items.iter().flat_map(|i| i.issues.clone()).collect();
+    let issues = doubts.issues(&shown);
+    let all_issues = [issues.as_slice(), &shown].concat();
     CheckReport {
         level: level_of(&all_signals, &all_issues, items.len()),
-        complete: all_issues.is_empty(),
+        complete: doubts.is_empty(),
         issues,
         more,
         qr,

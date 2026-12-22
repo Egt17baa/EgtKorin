@@ -23,6 +23,10 @@
 //!   ([`Fault::CleanCut`]). Across the lines of any other text only the first half does.
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
+//! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
+//! - **A link longer than the limit is never clean** ([`Fault::Long`]).
+//! - **The address of a contact's code** is one address: the same two halves hold for the name in it,
+//!   and a cut name is never clean ([`Fault::Field`]).
 //! - **The path says nothing about the host** ([`path_fault`]): when the host part is plain, the
 //!   result without a scheme is as complete as with one.
 // Each of its users takes a part of it.
@@ -32,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use korin_core::check::{
     CheckLimits, CheckLists, CheckListsInput, CheckReport, HostKind, Level, ListInput,
-    PublicSuffixes, check_text, parse_host,
+    PublicSuffixes, check_qr, check_text, parse_host,
 };
 use korin_core::filter::{DomainSet, MatchKind};
 
@@ -51,6 +55,11 @@ pub enum Fault {
     CleanCut,
     /// A complete good result about a name nobody can read.
     Unreadable,
+    /// A complete good result about a link that nobody read.
+    Long,
+    /// In the address of a contact's code: a missed reading, or a complete good result about the
+    /// pieces of a cut name.
+    Field,
     /// Less complete without a scheme than with one, for something in the path.
     Path,
 }
@@ -74,7 +83,7 @@ pub struct Frame {
 
 const SCHEMES: [&str; 3] = ["", "https://", "www."];
 const USERS: [&str; 3] = ["", "banco.test@", "ana:clave@"];
-const BEFORE: [&str; 18] = [
+const BEFORE: [&str; 20] = [
     "",
     "Entra en ",
     "\u{1F449}",
@@ -88,6 +97,9 @@ const BEFORE: [&str; 18] = [
     "Web:",
     "\u{2705}",
     "\u{1F517} \u{2192}",
+    // A word and a slash are no address.
+    "Oferta/",
+    "y/",
     // Letters of other scripts.
     "\u{770B}\u{770B}",
     "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}",
@@ -167,6 +179,19 @@ impl Frame {
         }
     }
 
+    /// A link starts right before the name or its user: `www.` right after a letter starts none.
+    pub fn is_link(self) -> bool {
+        self.scheme == "https://"
+            || self.scheme == "www." && !self.before.ends_with(char::is_lowercase)
+    }
+
+    /// The check reads a link there, so its name needs no known suffix: after a sign that UTS-46 maps
+    /// (`\u{2122}www.`) people see one, and the name goes on.
+    pub fn needs_no_suffix(self) -> bool {
+        let mapped = self.before.chars().next_back().is_some_and(is_remapped);
+        self.is_link() && !(self.scheme == "www." && mapped)
+    }
+
     /// The classes of the frame, for the counts.
     pub fn class(self) -> String {
         let user = if self.user.is_empty() { "" } else { "user@ " };
@@ -213,8 +238,12 @@ pub fn lists<'a>(phishing: impl IntoIterator<Item = (&'a str, MatchKind)>) -> Ch
 }
 
 pub fn check(lists: &CheckLists, text: &str) -> CheckReport {
+    check_until_done(lists, text, &CheckLimits::default())
+}
+
+fn check_until_done(lists: &CheckLists, text: &str, limits: &CheckLimits) -> CheckReport {
     let deadline = Instant::now() + Duration::from_secs(3600);
-    check_text(lists, text, deadline, &CheckLimits::default())
+    check_text(lists, text, deadline, limits)
 }
 
 fn is_good(report: &CheckReport) -> bool {
@@ -226,14 +255,14 @@ fn is_break(c: char) -> bool {
 }
 
 /// The host a browser opens for `name` as written in `frame`, without its tabs and line breaks, if
-/// it is a name with a known suffix.
+/// it is a name with a known suffix, or with any after a scheme or `www.`.
 pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String> {
     let joined: String = name.chars().filter(|&c| !is_break(c)).collect();
     let host = parse_host(&frame.host(&joined)).ok()?;
     let known = |ascii: &str| {
         ascii
             .match_indices('.')
-            .any(|(dot, _)| psl.is_known_suffix(&ascii[dot + 1..]))
+            .any(|(dot, _)| frame.needs_no_suffix() || psl.is_known_suffix(&ascii[dot + 1..]))
     };
     (host.kind == HostKind::Domain && known(&host.ascii)).then_some(host.ascii)
 }
@@ -383,10 +412,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     let spans = text
         .trim()
         .split(|c: char| c.is_whitespace() && !is_break(c));
-    // `www.` right after a letter starts no link.
-    let link = frame.scheme == "https://"
-        || frame.scheme == "www." && !frame.before.ends_with(char::is_lowercase);
-    let joins = link || spans.count() == 1;
+    let joins = frame.is_link() || spans.count() == 1;
     for lists in listed {
         let report = check(lists, &text);
         if report.level != Level::Danger {
@@ -397,8 +423,30 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
             }));
         }
     }
+    let host = host_of(name, frame, psl);
+    if frame.needs_no_suffix() && frame.after == "/acceso" && name.is_ascii() {
+        let limits = CheckLimits {
+            link_bytes: 300,
+            ..CheckLimits::default()
+        };
+        let long = format!("{text}{}", "a".repeat(limits.link_bytes));
+        let read = |lists| check_until_done(lists, &long, &limits);
+        if listed.iter().chain([&clean]).any(|l| is_good(&read(l))) {
+            out.push(Fault::Long);
+        }
+    }
+    if frame.before.is_empty() && host.is_some() {
+        let payload = contact_with(&text);
+        let read = |lists: &CheckLists| {
+            let deadline = Instant::now() + Duration::from_secs(3600);
+            check_qr(lists, &payload, deadline, &CheckLimits::default()).expect("a short code")
+        };
+        if listed.iter().any(|l| read(l).level != Level::Danger) || cut && is_good(&read(clean)) {
+            out.push(Fault::Field);
+        }
+    }
     let report = check(clean, &text);
-    if cut && joins && is_good(&report) && host_of(name, frame, psl).is_some() {
+    if cut && joins && is_good(&report) && host.is_some() {
         out.push(Fault::CleanCut);
     }
     if !cut && is_good(&report) && name.contains(HIDDEN_DOTS) && !name.starts_with(HIDDEN_DOTS) {
@@ -408,7 +456,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
             out.push(Fault::Unreadable);
         }
     }
-    if !cut && is_good(&report) && has_broken_percent(name) {
+    if !cut && is_good(&report) && has_broken_percent(name, frame) {
         out.push(Fault::Unreadable);
     }
     if has_clean_piece(&text, frame, &report) {
@@ -418,11 +466,21 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     out
 }
 
-/// `name`, in ASCII and under `.test`, has a `%` between a letter and a name character that is no
+/// The code of a contact whose address is `url`.
+fn contact_with(url: &str) -> String {
+    let escaped: String = url
+        .chars()
+        .flat_map(|c| "\\;:,\"".contains(c).then_some('\\').into_iter().chain([c]))
+        .collect();
+    format!("MECARD:N:Ana;URL:{escaped};;")
+}
+
+/// `name`, in ASCII and under `.test`, or `.invalid` in a link, has a `%` between a letter and a name character that is no
 /// escape, or whose escapes are no text. A space, a `/` or another such sign written as an escape
 /// starts another word.
-fn has_broken_percent(name: &str) -> bool {
-    if !name.is_ascii() || !name.ends_with(".test") {
+fn has_broken_percent(name: &str, frame: Frame) -> bool {
+    let suffix = name.ends_with(".test") || (frame.needs_no_suffix() && name.ends_with(".invalid"));
+    if !name.is_ascii() || !suffix {
         return false;
     }
     let marks = marks(name);

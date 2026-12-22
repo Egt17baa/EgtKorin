@@ -40,18 +40,19 @@ const POSITIONS: [Position; 4] = [
 ];
 
 /// The name written with `unit` at `position`: `phish.test` for the exact entry, a subdomain of it
-/// for the suffix entry.
-fn written(unit: &str, position: Position, kind: MatchKind) -> String {
+/// for the suffix entry. With `other`, under a suffix that is not in the list.
+fn written(unit: &str, position: Position, kind: MatchKind, other: bool) -> String {
     let (start, middle) = match kind {
         MatchKind::Exact => ("ph", "ish"),
         MatchKind::Suffix => ("ac", "ceso.phish"),
     };
+    let (te, st) = if other { ("inva", "lid") } else { ("te", "st") };
     match position {
-        Position::Start => format!("{unit}{start}{middle}.test"),
-        Position::Inside => format!("{start}{unit}{middle}.test"),
-        Position::Dot => format!("{start}{middle}{unit}test"),
-        Position::Suffix => format!("{start}{middle}.te{unit}st"),
-        Position::BesideDot => format!("{start}{middle}.{unit}test"),
+        Position::Start => format!("{unit}{start}{middle}.{te}{st}"),
+        Position::Inside => format!("{start}{unit}{middle}.{te}{st}"),
+        Position::Dot => format!("{start}{middle}{unit}{te}{st}"),
+        Position::Suffix => format!("{start}{middle}.{te}{unit}{st}"),
+        Position::BesideDot => format!("{start}{middle}.{unit}{te}{st}"),
     }
 }
 
@@ -99,7 +100,9 @@ fn sweep(units: &[String], frames: usize) -> Counts {
                     let pick = seed.wrapping_add((p * frames + f).wrapping_mul(7_919));
                     let kind = [MatchKind::Exact, MatchKind::Suffix][(pick / 3) % 2];
                     let frame = Frame::nth(pick);
-                    let name = written(unit, position, kind);
+                    // Only a link needs no suffix of the list.
+                    let other = frame.needs_no_suffix() && (pick / 6).is_multiple_of(4);
+                    let name = written(unit, position, kind, other);
                     let host = host_of(&name, frame, psl);
                     cases.push((unit, position, kind, frame, name, host));
                 }
@@ -265,7 +268,7 @@ fn two_characters(units: &[String], count: usize, seed: usize) -> Vec<String> {
     };
     let mut found = Vec::new();
     for _ in 0..count {
-        let mut name = ["phish.test", "acceso.phish.test"][pick(2)].to_string();
+        let mut name = ["phish.test", "acceso.phish.test", "phish.invalid"][pick(3)].to_string();
         for _ in 0..2 {
             let at = loop {
                 let at = pick(name.len());

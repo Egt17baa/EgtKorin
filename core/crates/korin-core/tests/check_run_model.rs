@@ -5,8 +5,9 @@
 //! around a listed name in disguise.
 //!
 //! The rule: **when the browser of the model opens the listed name, the check never gives a complete
-//! good result**, pasted or as a QR code; and with no tab or line break in the text, it says
-//! «Peligro».
+//! good result**, pasted, as a QR code or as a value of one; and with no tab or line break in the
+//! text, nor a link too long, it says «Peligro». **With nothing listed, a complete good result shows
+//! the host that the model opens.**
 //!
 //! The model is written from the URL Standard and shares no code with the engine: neither
 //! `parse_url` nor `parse_host`, nor anything of the oracle. It does use the `idna` crate, as the
@@ -119,8 +120,10 @@ fn the_model_opens_what_the_standard_says() {
 // --- The generator ----------------------------------------------------------------------------
 
 /// The names that are listed.
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 8] = [
     "phish.test",
+    // Not in the list of suffixes.
+    "phish.invalid",
     "ph-ish.test",
     "login.ph-ish.test",
     "caf\u{E9}-malo.test",
@@ -130,8 +133,12 @@ const NAMES: [&str; 7] = [
 ];
 
 /// What is written before the name.
-const BEFORE: [&str; 58] = [
+const BEFORE: [&str; 61] = [
     "",
+    // A word and a slash are no address.
+    "Oferta/https://",
+    "y/https://",
+    "Oferta/https://banco.test@",
     // Signs, emoji and words glued to it.
     "\u{1F449}",
     "\u{A1}",
@@ -196,8 +203,11 @@ const BEFORE: [&str; 58] = [
 ];
 
 /// What is written after the name.
-const AFTER: [&str; 62] = [
+const AFTER: [&str; 64] = [
     "",
+    // The rest of a link longer than the limit is written for the `LARGO`.
+    "/?t=LARGO",
+    "/?t=LARGO Consultas: tienda.test",
     "/acceso",
     "?x=1",
     "#a",
@@ -413,7 +423,7 @@ fn lists(listed: &str, kind: MatchKind) -> CheckLists {
 /// What was asked and found.
 #[derive(Default)]
 struct Outcome {
-    /// Texts that the model opens as the listed name.
+    /// Texts that the model opens as the listed name, or whose link it does.
     opened: usize,
     missed: Vec<String>,
 }
@@ -429,7 +439,8 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
             (host, both)
         })
         .collect();
-    let limits = CheckLimits::default();
+    let nothing = lists("otra.example", MatchKind::Exact);
+    let long = "a".repeat(CheckLimits::default().link_bytes);
     let mut out = Outcome::default();
     for _ in 0..count {
         let at = random.below(NAMES.len());
@@ -437,33 +448,88 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
         let kind = random.below(2);
         let disguise = *random.pick(&DISGUISES);
         let name = alternatives.disguised(NAMES[at], disguise, &mut random);
-        let text = format!("{}{name}{}", random.pick(&BEFORE), random.pick(&AFTER));
-        let opens = browser(&text).is_ok_and(|opened| {
-            opened == *host || (kind == 1 && opened.ends_with(&format!(".{host}")))
-        });
-        if !opens {
+        let (before, after) = (*random.pick(&BEFORE), *random.pick(&AFTER));
+        let text = format!("{before}{name}{after}");
+        // What a reader takes after a word and a slash is the link.
+        let link = text.trim_start_matches("Oferta/").trim_start_matches("y/");
+        let is_listed =
+            |opened: &str| opened == host || (kind == 1 && opened.ends_with(&format!(".{host}")));
+        let Some(opened) = browser(link).ok().filter(|opened| is_listed(opened)) else {
+            continue;
+        };
+        // Without a scheme, a name in disguise is only told from a word by its suffix.
+        let has_link = before.to_ascii_lowercase().contains("http") || before.contains("www.");
+        let is_plain = matches!(disguise, Disguise::None | Disguise::Capitals);
+        if host == "phish.invalid"
+            && !(has_link || (is_plain && before.is_empty() && after.is_empty()))
+        {
+            continue;
+        }
+        let has_break = text.trim().contains(['\t', '\n', '\r']);
+        // The lines of an ordinary message are not joined.
+        if has_break && !has_link && text.trim().contains(' ') {
             continue;
         }
         out.opened += 1;
-        let deadline = Instant::now() + Duration::from_secs(600);
-        let pasted = check_text(&both[kind], &text, deadline, &limits);
-        let qr = check_qr(&both[kind], &text, deadline, &limits).expect("it fits in a QR code");
-        let has_break = text.trim().contains(['\t', '\n', '\r']);
-        let is_right = |r: &CheckReport| {
-            let good = r.complete && matches!(r.level, Level::NoMatch | Level::Empty);
-            r.level == Level::Danger || (has_break && !good)
-        };
-        for (how, report) in [("pasted", pasted), ("QR", qr)] {
-            if !is_right(&report) {
-                let level = report.level;
-                let complete = report.complete;
+        let is_long = text.contains("LARGO");
+        let text = text.replace("LARGO", &long);
+        let mut ways = vec![
+            ("pasted", None),
+            ("QR", Some(text.clone())),
+            (
+                "URL",
+                Some(format!("MECARD:N:Ana;URL:{};;", escaped(&text))),
+            ),
+            ("message", Some(format!("SMSTO:600111222:{text}"))),
+        ];
+        // They do not fit in a QR code.
+        ways.truncate(if is_long { 1 } else { 4 });
+        for (how, payload) in ways {
+            let read = |lists: &CheckLists| match &payload {
+                None => check_text(lists, &text, deadline(), &CheckLimits::default()),
+                Some(payload) => check_qr(lists, payload, deadline(), &CheckLimits::default())
+                    .expect("it fits in a QR code"),
+            };
+            let good =
+                |r: &CheckReport| r.complete && matches!(r.level, Level::NoMatch | Level::Empty);
+            let report = read(&both[kind]);
+            let is_right =
+                report.level == Level::Danger || ((has_break || is_long) && !good(&report));
+            let clean = read(&nothing);
+            let opened = opened.trim_start_matches('.');
+            let shows = clean
+                .items
+                .iter()
+                .any(|i| i.host.as_deref() == Some(opened));
+            // Nobody but a list names a word with a dot, nor a name across an emoji or a change of
+            // script: people end it there.
+            let is_bare = host == "phish.invalid" && !has_link
+                || !NAMES[at].chars().all(|c| c.is_ascii() || c == '\u{E9}');
+            if !is_right || (good(&clean) && !shows && !is_bare) {
+                let what = if is_right { "nothing listed" } else { "listed" };
+                let report = if is_right { clean } else { report };
                 out.missed.push(format!(
-                    "{disguise:?}, {how}: {text:?} opens {host} and gives {level:?}, complete {complete}"
+                    "{disguise:?}, {how}, {what}: {:?} opens {opened} and gives {:?}, complete {}",
+                    text.chars().take(120).collect::<String>(),
+                    report.level,
+                    report.complete
                 ));
             }
         }
     }
     out
+}
+
+fn deadline() -> Instant {
+    Instant::now() + Duration::from_secs(600)
+}
+
+/// `value` as a contact card writes it.
+fn escaped(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|c| "\\;:,\"".contains(c).then_some('\\').into_iter().chain([c]))
+        .collect()
 }
 
 fn assert_none_missed(outcome: &Outcome, at_least: usize) {

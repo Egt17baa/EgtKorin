@@ -1323,8 +1323,8 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
             ..Data::default()
         }
         .load();
-        // The long ones do not fit in a QR code.
-        let as_qr = (t.len() < 2_000).then(|| qr(&lists, t));
+        // The long ones do not fit in a QR code; and two links there are one address.
+        let as_qr = (t.len() < 2_000 && !t.contains("\nhttps://")).then(|| qr(&lists, t));
         for r in [text(&lists, t)].into_iter().chain(as_qr) {
             assert_eq!(
                 (r.level, r.complete),

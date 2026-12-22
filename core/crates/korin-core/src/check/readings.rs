@@ -81,6 +81,8 @@ pub(super) struct Found {
     pub(super) host: String,
     /// It is the whole stretch, but for the quotes and full stops around it.
     pub(super) whole: bool,
+    /// It has a known suffix.
+    pub(super) known: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,8 +107,9 @@ struct Unit {
     /// ([`has_mapped_dot`]).
     dot: bool,
     escape: bool,
-    /// How many characters come before it. The ignored ones do not count: a host has at most
-    /// [`MAX_NAME_BYTES`] of the others, and any number of those.
+    /// How many characters come before it. The ignored ones, and the marks that may be one letter
+    /// with what is before them, do not count: a host has at most [`MAX_NAME_BYTES`] of the others,
+    /// and any number of those.
     count: usize,
 }
 
@@ -138,13 +141,18 @@ fn kind_of(c: char, escaped: bool) -> (Kind, bool) {
     (kind, false)
 }
 
+/// `c` may be one letter with what is before it: a mark, or a vowel or a final of Hangul.
+fn joins(c: char) -> bool {
+    is_mark(c) || matches!(c, '\u{1160}'..='\u{11FF}')
+}
+
 /// The units of `text`. The escapes that are one character together are one unit; a byte that is
 /// no UTF-8 is a [`Kind::Stop`].
 fn units(text: &str) -> Vec<Unit> {
     let mut out: Vec<Unit> = Vec::new();
     let mut at = 0usize;
     let mut count = 0usize;
-    let mut push = |start, end, (kind, dot), escape| {
+    let mut push = |start, end, (kind, dot), escape, joins: bool| {
         out.push(Unit {
             start,
             end,
@@ -153,13 +161,13 @@ fn units(text: &str) -> Vec<Unit> {
             escape,
             count,
         });
-        count += usize::from(kind != Kind::Mark { ignored: true });
+        count += usize::from(kind != Kind::Mark { ignored: true } && !joins);
         end
     };
     while let Some(rest) = text.get(at..) {
         let Some(c) = rest.chars().next() else { break };
         if escape_len(rest).is_none() {
-            at = push(at, at + c.len_utf8(), kind_of(c, false), false);
+            at = push(at, at + c.len_utf8(), kind_of(c, false), false, joins(c));
             continue;
         }
         // The shortest run of escapes that is a character.
@@ -174,7 +182,7 @@ fn units(text: &str) -> Vec<Unit> {
         });
         let end = at + if decoded.is_some() { len } else { 3 };
         let kind = decoded.map_or((Kind::Stop, false), |c| kind_of(c, true));
-        at = push(at, end, kind, true);
+        at = push(at, end, kind, true, decoded.is_some_and(joins));
     }
     out
 }
@@ -221,9 +229,9 @@ pub(super) fn pieces(run: &str) -> Vec<Piece> {
     pieces_of(run, &units(run)).0
 }
 
-/// The pieces of `run`, and whether it has a `%` right after a name with a letter that is no
-/// escape, or no text. After digits only (`50%off.example`, `50%descuento.example`), or after
-/// nothing, such a `%` is a percent sign, and the name after it starts there.
+/// The pieces of `run`, and whether it has a `%` that is no escape, or no text, and no percent sign
+/// either. One right after a digit (`50%off.example`, `IVA21%tienda.example`), or with no letter
+/// before it, is a percent sign, and the name after it starts there.
 fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
     let new = |text: &str, shown, after_at| Piece {
         text: text.to_string(),
@@ -233,12 +241,14 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
     };
     let (mut out, mut broken, mut letters) = (Vec::new(), false, false);
     let mut piece = new("", true, false);
+    let mut after_digit = false;
     for unit in units {
         let written = run.get(unit.start..unit.end).unwrap_or_default();
         let text = decoded_host(written);
         if unit.kind != Kind::Stop || unit.dot {
             piece.shown &= !unit.escape;
             letters |= text.contains(char::is_alphabetic);
+            after_digit = text.ends_with(|c: char| c.is_ascii_digit());
             piece.text.push_str(&text);
             continue;
         }
@@ -249,12 +259,14 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
             piece.before_at = text == "@";
             new("", true, piece.before_at)
         } else {
-            broken |= letters;
+            let shown = after_digit || !letters;
+            broken |= !shown;
             let after = written.trim_start_matches('%');
-            let shown = !letters;
             letters |= after.contains(char::is_alphabetic);
             new(after, shown, false)
         };
+        // The digit of an escape (`%B8%80x.example`) makes no percentage.
+        after_digit = !unit.escape && next.text.ends_with(|c: char| c.is_ascii_digit());
         out.push(std::mem::replace(&mut piece, next));
     }
     out.push(piece);
@@ -280,7 +292,7 @@ pub(super) fn holds_a_name(text: &str, psl: &PublicSuffixes) -> bool {
         let word = after.trim_start_matches(is_dot);
         word.len() < after.len() && word.starts_with(is_label_char)
     };
-    let found = readings(&dotted, &[], false, psl, &mut budget);
+    let found = readings(&dotted, &[], false, false, psl, &mut budget);
     budget.over || !found.iter().all(glued)
 }
 
@@ -327,7 +339,7 @@ pub(super) fn hidden_dot_name<'a>(
         let last = before.checked_sub(1).and_then(|i| hidden.get(i));
         stretch.ceil_char_boundary(at + last.map_or(0, |h| h.1))
     };
-    readings(&dotted, &[], false, psl, budget)
+    readings(&dotted, &[], false, false, psl, budget)
         .into_iter()
         .map(|found| found.range)
         .find(|r| hidden.iter().any(|h| r.contains(&h.0)))
@@ -369,11 +381,13 @@ struct Place {
 
 /// The names `text` can be read as, each host once: the whole first, then the shortest pieces.
 /// `breaks` are the places where a tab or a line break was removed. With `local`, an `@` follows:
-/// what touches it is no domain.
+/// what touches it is no domain. With `any_suffix` (after a scheme or `www.`), a name needs no
+/// known one.
 pub(super) fn readings(
     text: &str,
     breaks: &[usize],
     local: bool,
+    any_suffix: bool,
     psl: &PublicSuffixes,
     budget: &mut Budget,
 ) -> Vec<Found> {
@@ -404,6 +418,7 @@ pub(super) fn readings(
             early,
             breaks,
             local: local && unit.is_none(),
+            any_suffix,
         };
         part.readings(psl, budget, &mut hosts, &mut out);
         from = i + 1;
@@ -419,6 +434,7 @@ struct Part<'a> {
     early: Option<usize>,
     breaks: &'a [usize],
     local: bool,
+    any_suffix: bool,
 }
 
 impl Part<'_> {
@@ -586,7 +602,7 @@ impl Part<'_> {
         first.start == 0 && last.end == self.text.len() && !needs_reading(self.text)
     }
 
-    /// The text before `end`, whose dots are `dots`, ends in a known suffix.
+    /// The text before `end`, whose dots are `dots`, ends in a suffix that a name may have.
     fn has_suffix(
         &self,
         dots: &[&Unit],
@@ -594,6 +610,9 @@ impl Part<'_> {
         psl: &PublicSuffixes,
         budget: &mut Budget,
     ) -> bool {
+        if self.any_suffix {
+            return true;
+        }
         dots.iter().rev().take(SUFFIX_LABELS).any(|dot| {
             let tail = self.text.get(dot.end..end.at).unwrap_or_default();
             let start = Place {
@@ -627,8 +646,9 @@ impl Part<'_> {
         let Ok(host) = parse_host(name) else {
             return true;
         };
+        let known = has_known_suffix(&host.ascii, psl);
         if host.kind == HostKind::Domain
-            && has_known_suffix(&host.ascii, psl)
+            && (known || self.any_suffix)
             && hosts.insert(host.ascii.clone())
         {
             let quote = |c: char| is_dot(c) || is_end_char(c) || is_cjk_punctuation(c);
@@ -637,6 +657,7 @@ impl Part<'_> {
                 range: from..end.at,
                 host: host.ascii,
                 whole: around.into_iter().flatten().all(|t| t.chars().all(quote)),
+                known,
             });
         }
         true

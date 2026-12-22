@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! Nothing that could not be checked reads as a clean result: every issue on every path to it, and
+//! the texts and QR codes whose disguised or cut names once gave one.
+
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckListsInput, CheckReport, IssueCode, Level, ListInput, ListSlot,
+    MissingWhy, check_qr, check_text,
+};
+use korin_core::filter::{DomainSet, MatchKind};
+
+use Level::{Danger, Empty, NoMatch, Unchecked};
+
+const KPS1: &[u8] = b"KPS1\nco\nco.uk\ncom\nes\nexample\ntest\nuk\n";
+const BRANDS: &[u8] =
+    br#"{"version":1,"brands":[{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"]}]}"#;
+
+fn lists_without(listed: &[&str], absent: Option<(ListSlot, MissingWhy)>) -> CheckLists {
+    let kfl = |names: &[&str]| {
+        DomainSet::build_with_key(
+            [7; 16],
+            names.iter().map(|n| (n.to_string(), MatchKind::Suffix)),
+        )
+        .to_bytes()
+        .expect("serialises")
+    };
+    let (phishing, empty) = (kfl(listed), kfl(&[]));
+    let input = |slot, bytes| match absent {
+        Some((absent, MissingWhy::NotGiven)) if absent == slot => ListInput::NotGiven,
+        Some((absent, _)) if absent == slot => ListInput::Unreadable,
+        _ => ListInput::Bytes(bytes),
+    };
+    CheckLists::load(CheckListsInput {
+        phishing: input(ListSlot::Phishing, phishing.as_slice()),
+        malware: input(ListSlot::Malware, empty.as_slice()),
+        shorteners: input(ListSlot::Shorteners, empty.as_slice()),
+        hosting: input(ListSlot::Hosting, empty.as_slice()),
+        psl: input(ListSlot::Psl, KPS1),
+        brands: input(ListSlot::Brands, BRANDS),
+        params: input(ListSlot::Params, b"utm_*\n"),
+        allow: Vec::new(),
+        never_block: Vec::new(),
+    })
+}
+
+fn lists(listed: &[&str]) -> CheckLists {
+    let lists = lists_without(listed, None);
+    assert!(lists.missing().is_empty(), "every list loads");
+    lists
+}
+
+fn later() -> Instant {
+    Instant::now() + Duration::from_secs(600)
+}
+
+fn text(lists: &CheckLists, t: &str) -> CheckReport {
+    check_text(lists, t, later(), &CheckLimits::default())
+}
+
+fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
+    check_qr(lists, payload, later(), &CheckLimits::default()).expect("within the limit")
+}
+
+/// `t` pasted, as a whole QR code and as the note of a contact.
+fn everywhere(
+    lists: &CheckLists,
+    t: &str,
+    deadline: Instant,
+    limits: &CheckLimits,
+) -> Vec<CheckReport> {
+    let message = format!("SMSTO:600111222:{t}");
+    let qr = |payload: &str| check_qr(lists, payload, deadline, limits).expect("within the limit");
+    vec![check_text(lists, t, deadline, limits), qr(t), qr(&message)]
+}
+
+/// The reports that must say `code`, one for each way to it. A new code does not compile until it
+/// is here.
+fn reports_with(code: IssueCode) -> Vec<CheckReport> {
+    let all = lists(&[]);
+    let default = CheckLimits::default();
+    let small = CheckLimits {
+        link_bytes: 60,
+        ..CheckLimits::default()
+    };
+    let on_every_path = |texts: &[&str], limits: &CheckLimits| -> Vec<CheckReport> {
+        texts
+            .iter()
+            .flat_map(|t| everywhere(&all, t, later(), limits))
+            .collect()
+    };
+    let long = "a".repeat(70);
+    match code {
+        // It only stops the cleaning of links.
+        IssueCode::ListMissing(ListSlot::Params) | IssueCode::ListUnreadable(ListSlot::Params) => {
+            Vec::new()
+        }
+        IssueCode::ListMissing(slot) | IssueCode::ListUnreadable(slot) => {
+            let why = match code {
+                IssueCode::ListMissing(_) => MissingWhy::NotGiven,
+                _ => MissingWhy::Unreadable,
+            };
+            let some = lists_without(&[], Some((slot, why)));
+            let mut out = everywhere(&some, "https://tienda.test/a", later(), &default);
+            if matches!(slot, ListSlot::Phishing | ListSlot::Malware) {
+                // The name is only looked up: no card says which list is missing.
+                out.push(text(&some, "Mira phish.\ntest hoy"));
+            }
+            out
+        }
+        IssueCode::TooManyItems => {
+            let names = |n: usize| (0..n).fold(String::new(), |t, i| t + &format!("a{i}.test "));
+            let mut out = on_every_path(&[&names(21)], &default);
+            out.push(qr(
+                &all,
+                &(0..21).fold("MECARD:N:Ana;".to_string(), |t, i| {
+                    t + &format!("URL:a{i}.test;")
+                }),
+            ));
+            // More readings than are looked up, and more bytes of them.
+            let names: String = (0..900).map(|n| format!("a{n}\nb.test ")).collect();
+            out.push(text(&all, &names));
+            out.push(text(&all, &format!("{} fin", "%61.\nb".repeat(9_000))));
+            out
+        }
+        IssueCode::LinkTooLong => on_every_path(
+            &[
+                &format!("https://tienda.test/{long}"),
+                &format!("Oferta/https://tienda.test/{long} otra.test"),
+                &format!("banco.test/r?u=https://tienda.test/{long}"),
+            ],
+            &small,
+        ),
+        IssueCode::BadHost => on_every_path(&["https://a!b.test/ tienda.test"], &default),
+        IssueCode::Unparsable => on_every_path(
+            &[
+                "https://[::1/ tienda.test",
+                "Oferta/ph%zish.test tienda.test",
+                "Mira https://phi\nsh.test/a y tienda.test",
+                "Mira https://ph\n%zish.test/a y tienda.test",
+            ],
+            &default,
+        ),
+        IssueCode::TimeLimit => {
+            let past = Instant::now();
+            // Items, readings that are no item, and nothing at all.
+            ["https://tienda.test", "Mira phish.\ntest hoy", "Hola"]
+                .into_iter()
+                .flat_map(|t| everywhere(&all, t, past, &default))
+                .collect()
+        }
+        IssueCode::BareDomainsNotSearched => {
+            let some = lists_without(&[], Some((ListSlot::Psl, MissingWhy::NotGiven)));
+            everywhere(&some, "tienda.test", later(), &default)
+        }
+        IssueCode::WifiPasswordHoldsAddress => vec![
+            qr(&all, "WIFI:T:WPA;S:Casa;P:tienda.test;;"),
+            qr(&all, "WIFI:T:WPA;S:Casa;P:phi\nsh.test;;"),
+        ],
+        IssueCode::TextTooLong => vec![text(&all, &"a ".repeat(default.text_bytes))],
+        IssueCode::ReportTooLarge => {
+            // Only the written report is cut.
+            let link = |i| format!("https://a{i}.test/{} ", "\u{1}".repeat(4_000));
+            let report = text(&all, &(0..15).map(link).collect::<String>());
+            assert!(report.complete, "the cut is made when it is written");
+            let json: serde_json::Value = serde_json::from_str(&report.to_json()).expect("JSON");
+            assert_eq!(json["issues"][0], code.code());
+            assert_eq!(json["complete"], false);
+            assert_eq!(json["level"], "unchecked");
+            Vec::new()
+        }
+    }
+}
+
+/// Every issue, on every path to it, leaves the check not complete, and the report says which one.
+#[test]
+fn every_issue_on_every_path_is_never_complete() {
+    for code in IssueCode::all() {
+        for (path, r) in reports_with(code).into_iter().enumerate() {
+            let said = r.issues.contains(&code) || r.items.iter().any(|i| i.issues.contains(&code));
+            assert!(
+                said && !r.complete && r.level == Unchecked,
+                "{code:?}, path {path}: {r:#?}"
+            );
+        }
+    }
+}
+
+/// A check with nothing to show that is not complete says so: never «nothing to check».
+#[test]
+fn nothing_found_and_not_complete_is_unchecked() {
+    let lists = lists(&[]);
+    let past = Instant::now();
+    for r in everywhere(&lists, "Hola", past, &CheckLimits::default()) {
+        assert!(r.items.is_empty());
+        assert_eq!((r.level, r.complete), (Unchecked, false));
+        assert_eq!(r.issues, [IssueCode::TimeLimit]);
+    }
+    let r = text(&lists, "Hola");
+    assert_eq!((r.level, r.complete), (Empty, true));
+}
+
+type Row<'a> = (&'a str, &'a str, Level, bool);
+
+fn assert_rows(rows: &[Row<'_>], check: fn(&CheckLists, &str) -> CheckReport) {
+    for (listed, t, level, complete) in rows {
+        let listed: Vec<&str> = Some(*listed)
+            .filter(|l| !l.is_empty())
+            .into_iter()
+            .collect();
+        let r = check(&lists(&listed), t);
+        assert_eq!(
+            (r.level, r.complete),
+            (*level, *complete),
+            "{listed:?} {:?}: {:#?}",
+            t.chars().take(200).collect::<String>(),
+            r.items
+                .iter()
+                .map(|i| (i.text.chars().take(80).collect::<String>(), i.level))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+/// A word before a slash is no address: what follows is not its path. And a link too long to read
+/// is never left out, wherever it is.
+#[test]
+fn what_follows_a_word_and_a_slash_is_not_a_path() {
+    let long = "a".repeat(4_100);
+    let rows = [
+        ("Oferta/https://phish.test/?t=", " Consultas: tienda.test"),
+        ("Oferta/https://phish.test/?t=", ""),
+        ("Oferta|https://phish.test/?t=", " tienda.test"),
+        ("\u{61F}/https://phish.test/?t=", " tienda.test"),
+        ("banco.test/r?u=https://phish.test/", ""),
+        ("tienda.test/https://phish.test/", " tienda.test"),
+    ];
+    for (before, after) in rows {
+        let t = format!("{before}{long}{after}");
+        for listed in ["phish.test", ""] {
+            let r = text(
+                &lists(&[listed].map(|l| if l.is_empty() { "otra.test" } else { l })),
+                &t,
+            );
+            assert!(!r.complete && r.level != NoMatch, "{before}: {:?}", r.level);
+        }
+    }
+    assert_rows(
+        &[
+            (
+                "",
+                "Oferta/https://banco.test@exa%20mple.test/a tienda.test",
+                Unchecked,
+                false,
+            ),
+            (
+                "",
+                "Oferta/https://ph%zish.test tienda.test",
+                Unchecked,
+                false,
+            ),
+            ("", "Oferta/ph%zish.test tienda.test", Unchecked, false),
+            ("", "y/ph%zish.test tienda.test", Unchecked, false),
+            ("", "tienda.test,oferta/ph%zish.test", Unchecked, false),
+            ("ph-ish.test", "Oferta/ph\u{FF0D}ish.test", Danger, true),
+            ("", "Oferta/ph\u{FF0D}ish.test", NoMatch, true),
+            // The path of an address that was read.
+            ("", "tienda.test/ph%zish.test", NoMatch, true),
+            ("", "tienda.test:8080/ph%zish.test", NoMatch, true),
+            ("", "https://tienda.test/ph%zish.test", NoMatch, true),
+            // Ordinary words with a slash.
+            ("", "Y/o llama; m\u{E1}s en tienda.test", NoMatch, true),
+            ("", "Info/https://tienda.test, gracias", NoMatch, true),
+        ],
+        text,
+    );
+    let r = text(&lists(&[]), "Oferta/ph\u{FF0D}ish.test");
+    assert_eq!(r.items[0].host.as_deref(), Some("ph-ish.test"));
+}
+
+/// A listed name is found whatever its suffix: after a scheme or `www.` in any disguise, and plain
+/// without one. Not listed, a cut one is never clean.
+#[test]
+fn a_name_needs_no_known_suffix() {
+    let rows = [
+        ("phish.invalid", "phish.invalid", Danger, true),
+        ("phish.invalid", "Mira phish.invalid/a hoy", Danger, true),
+        ("phish.invalid", "ana@phish.invalid", Danger, true),
+        ("phish.invalid", "ftp://phish.invalid/a", Danger, true),
+        ("phish.invalid", "https://phish.invalid/a", Danger, true),
+        (
+            "phish.invalid",
+            "https://phish.invalid.Gracias",
+            Danger,
+            true,
+        ),
+        ("phish.invalid", "Mira phish.invalid.Gracias", Danger, true),
+        (
+            "phish.invalid",
+            "https://ana@\u{1F449}phish.invalid",
+            Danger,
+            true,
+        ),
+        (
+            "phish.invalid",
+            "\u{1F449}www.\u{1F449}phish.invalid",
+            Danger,
+            true,
+        ),
+        ("", "https://\nphish.invalid/a", Unchecked, false),
+        (
+            "phish.invalid",
+            "https:/\n/phi%73h.invalid/a",
+            Danger,
+            false,
+        ),
+        ("", "y/https://\nphish.invalid/a", Unchecked, false),
+        ("", "https://\ntienda.test/a", NoMatch, true),
+        ("", "\u{201C}https:phi\nsh.invalid", Unchecked, false),
+        (
+            "",
+            "ana@tienda.test;https:phi\nsh.invalid",
+            Unchecked,
+            false,
+        ),
+        ("phish.invalid", "https://phi\nsh.invalid/a", Danger, false),
+        ("phish.invalid", "https://phish.inva\nlid/a", Danger, false),
+        ("phish.invalid", "https:phish.inva\nlid/a", Danger, false),
+        ("phish.invalid", "www.phish.inva\nlid/a", Danger, false),
+        (
+            "phish.invalid",
+            "Mira https://phish.inva\nlid/a hoy",
+            Danger,
+            false,
+        ),
+        (
+            "phish.invalid",
+            "https://\u{1F449}phish.invalid",
+            Danger,
+            true,
+        ),
+        (
+            "xn--imal-gga.invalid",
+            "https://i\u{AB}mal.invalid/a",
+            Danger,
+            true,
+        ),
+        ("", "https://phish.inva\nlid/a", Unchecked, false),
+        ("", "https:phish.inva\nlid/a", Unchecked, false),
+        ("", "https://ph\n%zish.test/", Unchecked, false),
+        ("", "https://phi\nsh%20a.test/", Unchecked, false),
+        // Not listed, a word with a dot is no name.
+        ("", "Hola.Gracias", Empty, true),
+        ("", "Versi\u{F3}n 1.2.beta", Empty, true),
+    ];
+    assert_rows(&rows, text);
+    assert_rows(&rows, qr);
+    let with_sign = "https://phish.invalid\u{2122}";
+    for r in [
+        text(&lists(&["phish.invalid"]), with_sign),
+        qr(&lists(&["phish.invalid"]), with_sign),
+    ] {
+        assert_eq!(r.level, Danger);
+    }
+}
+
+/// Lines that are whole names each have their own card in a pasted text; any other name cut by a
+/// line break is never clean.
+#[test]
+fn lines_with_whole_names_are_not_one_cut_name() {
+    assert_rows(
+        &[
+            (
+                "",
+                "Web: https://tienda.test\nfacebook.test/tienda",
+                NoMatch,
+                true,
+            ),
+            ("", "https://tienda.test\ntienda2.test", NoMatch, true),
+            ("", "a.test\nb.test\nc.test", NoMatch, true),
+            ("", "Lista:\na.test\nb.test\nc.test", NoMatch, true),
+            ("", "https://a.test\nb.test\nc.test", NoMatch, true),
+            ("", "Ana\nana@correo.test\ntienda.test", NoMatch, true),
+            ("", "https://tienda.test\nGracias", NoMatch, true),
+            ("", "https://tienda.test\nGracias\nAna", NoMatch, true),
+            ("", "https://tienda.test:443\nGracias", NoMatch, true),
+            ("", "Hola\nAna", Empty, true),
+            ("", "Hola Ana\ntienda.test", NoMatch, true),
+            // The joined name is still looked up.
+            ("a.testb.test", "a.test\nb.test", Danger, true),
+            (
+                "tienda.testgracias",
+                "https://tienda.test\nGracias",
+                Danger,
+                true,
+            ),
+            // It cannot be told from `phi\nsh.test`.
+            ("", "Hola\ntienda.test", Unchecked, false),
+            ("", "phi\nsh.test", Unchecked, false),
+            ("", "Web\nAna\tana.test", Unchecked, false),
+            ("", "Oferta/phi\nsh.test", Unchecked, false),
+            // The other half is no name of its own, or the joined one is a name.
+            ("", "https://banco.es\ntafa.com", NoMatch, true),
+            ("", "https://banco.co\nm/a", Unchecked, false),
+            ("", "https://tienda.test.\nEs", Unchecked, false),
+            ("", "https://phi\nhttps://tienda.test", Unchecked, false),
+        ],
+        text,
+    );
+}
+
+/// A URL field, and a whole code that starts with a scheme and has no space, is one address: a
+/// line break inside its host never gives a clean card.
+#[test]
+fn an_address_in_a_qr_code_is_one_address() {
+    assert_rows(
+        &[
+            ("", "https://banco.es\ntafa.com", Unchecked, false),
+            ("", "https://a.test\nhttps://b.test", Unchecked, false),
+            ("", "https://tienda.test\nGracias", Unchecked, false),
+            ("", "https://ana\n@banco.es\ntafa.com/", Unchecked, false),
+            (
+                "banco.estafa.com",
+                "https://banco.es\ntafa.com",
+                Danger,
+                false,
+            ),
+            ("", "https://tienda.test/a\nb", NoMatch, true),
+            ("", "https://tienda.test\n", NoMatch, true),
+            (
+                "",
+                "MECARD:N:Ana;URL:https\\://banco.es\ntafa.com;;",
+                Unchecked,
+                false,
+            ),
+            (
+                "",
+                "MECARD:N:Ana;URL:banco.es\ntafa.com;;",
+                Unchecked,
+                false,
+            ),
+            (
+                "",
+                "MECARD:N:Ana;EMAIL:ana@banco.es\ntafa.com;;",
+                Unchecked,
+                false,
+            ),
+            // It needs no known suffix.
+            (
+                "ph-ish.invalid",
+                "MECARD:N:Ana;URL:ph\u{FF0D}ish.invalid;;",
+                Danger,
+                true,
+            ),
+            (
+                "phish.invalid",
+                "MECARD:N:Ana;URL:phi\nsh.invalid;;",
+                Danger,
+                false,
+            ),
+            ("", "MECARD:N:Ana;URL:phi\nsh.invalid;;", Unchecked, false),
+            // Read as a text.
+            ("", "a.test\nb.test", NoMatch, true),
+            ("", "Visita https://tienda.test\nGracias", NoMatch, true),
+        ],
+        qr,
+    );
+}
+
+/// The values of a card are read one by one.
+#[test]
+fn each_value_of_a_qr_code_is_read_alone() {
+    let vcard = |lines: &str| format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n{lines}\nEND:VCARD");
+    assert_rows(
+        &[
+            ("", "MECARD:N:Ana;URL:phi\nsh.test;;", Unchecked, false),
+            (
+                "phish.test",
+                "MECARD:N:Ana;URL:phi\nsh.test;;",
+                Danger,
+                false,
+            ),
+            ("", &vcard("URL:phish.\\ntest"), Unchecked, false),
+            ("phish.test", &vcard("URL:phish.\\ntest"), Danger, false),
+            (
+                "",
+                "MECARD:N:Ana;URL:https\\://tienda.test;URL:otra.test;;",
+                NoMatch,
+                true,
+            ),
+            // Nobody joins two values.
+            (
+                "tienda.testotra.test",
+                "MECARD:N:Ana;URL:https\\://tienda.test;URL:otra.test;;",
+                NoMatch,
+                true,
+            ),
+        ],
+        qr,
+    );
+}
+
+/// A percentage is a `%` right after a digit, whatever is before the digits; after a letter,
+/// nobody can read the name.
+#[test]
+fn a_percentage_is_a_percent_sign_after_a_digit() {
+    let rows = [
+        ("", "descuento10%.tienda.test", NoMatch, true),
+        ("", "IVA21%tienda.test", NoMatch, true),
+        ("", "Hasta-50%tienda.test", NoMatch, true),
+        ("tienda.test", "IVA21%tienda.test", Danger, true),
+        ("", "IVA%tienda.test", Unchecked, false),
+        ("", "ph%zish.test", Unchecked, false),
+        ("", "10%ph%zish.test", Unchecked, false),
+        ("", "Entra en %B8%80al.test", Unchecked, false),
+    ];
+    assert_rows(&rows, text);
+    assert_rows(&rows, qr);
+}
+
+/// Two listed names in one text are two cards, and a hosting site does not hide a listed piece of
+/// the same stretch.
+#[test]
+fn every_stretch_has_its_own_card() {
+    let lists = lists(&["phish.test", "malo.test"]);
+    let r = text(&lists, "\u{2122}phish.test y \u{2122}malo.test");
+    for name in ["phish.test", "malo.test"] {
+        assert!(
+            r.items.iter().any(|i| i.text == name && i.level == Danger),
+            "{name}: {:#?}",
+            r.items
+        );
+    }
+}
+
+/// A name as long as a host can be is read in every disguise.
+#[test]
+fn a_disguised_name_may_be_as_long_as_a_host() {
+    let label = "a".repeat(60);
+    let mut name = String::new();
+    for _ in 0..3 {
+        write!(name, "{label}.").expect("a string");
+    }
+    let name = format!("{name}phish.test");
+    assert!(name.len() > 190);
+    let r = text(&lists(&[&name]), &format!("\u{1F449}{name}"));
+    assert_eq!(r.level, Danger, "{:#?}", r.items);
+}

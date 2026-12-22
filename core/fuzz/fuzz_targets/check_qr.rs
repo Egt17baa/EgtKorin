@@ -58,11 +58,12 @@ fn check(payload: &str, limits: &CheckLimits) {
     }
     if s.kind == QrKind::Url {
         // The link, unless a wifi password segment was cut out of it.
-        let head = s.text_for_links.get(..4).unwrap_or_default();
+        let link = s.text_for_links();
+        let head = link.get(..4).unwrap_or_default();
         assert!(head.eq_ignore_ascii_case("http"));
-        assert!(!s.text_for_links.chars().any(char::is_whitespace));
+        assert!(!s.text_for_links().chars().any(char::is_whitespace));
     }
-    assert!(s.text_for_links.len() <= payload.len());
+    assert!(s.text_for_links().len() <= payload.len());
     assert!(s.issues.is_empty() || s.issues == [IssueCode::WifiPasswordHoldsAddress]);
     // The check screen shows the raw content only when `redacted` is false (Task 22, C-1).
     if s.kind == QrKind::Wifi || !s.issues.is_empty() {
@@ -82,7 +83,7 @@ fn no_password(payload: &str, psl: Option<&PublicSuffixes>) {
 /// Whether a listed `evil.shop` can never come out «Sin coincidencias»: the issue is raised, or the
 /// text for links still shows it to the list check.
 fn reaches_the_lists(s: &QrSummary, psl: &PublicSuffixes) -> bool {
-    let found = extract(&s.text_for_links, Some(psl), &CheckLimits::default());
+    let found = extract(&s.text_for_links(), Some(psl), &CheckLimits::default());
     !s.issues.is_empty()
         || found.more > 0
         || found
@@ -96,9 +97,8 @@ fn hidden_link(payload: &str, psl: Option<&PublicSuffixes>) {
     let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
     let debug = format!("{s:?}");
     assert!(!debug.contains(SENTINEL), "{payload:?} leaked: {debug}");
-    assert_eq!(
-        s.issues,
-        [IssueCode::WifiPasswordHoldsAddress],
+    assert!(
+        s.issues.contains(&IssueCode::WifiPasswordHoldsAddress),
         "{payload:?}: {debug}"
     );
     assert_ne!(level_of(&s.signals, &s.issues, 1), Level::NoMatch);
@@ -250,7 +250,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let note = format!("Mira {}{marker}{}; {LINK}", plain(a), plain(b));
     let s = classify_qr(&note, psl, &CheckLimits::default()).expect("within the limit");
-    assert!(s.text_for_links.contains(LINK), "{note:?}: {s:?}");
+    assert!(s.text_for_links().contains(LINK), "{note:?}: {s:?}");
     assert!(s.issues.is_empty(), "{note:?}: {s:?}");
 
     // No listed domain below the list check: written after a wifi mention, in any shape.
