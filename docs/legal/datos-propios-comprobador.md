@@ -101,7 +101,7 @@
 | `correos-express` | `correosexpress.com` | <https://www.correosexpress.es/> | 2026-12-22 | la página de inicio del titular en www.correosexpress.es declara la dirección https://s.correosexpress.com; además, www.correosexpress.com redirige a www.correosexpress.es |
 | `seur` | `seur.com` | <https://www.seur.com/> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título; «Copyright © SEUR» |
 | `mrw` | `mrw.es` | <https://www.mrw.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
-| `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-20 | página de inicio servida por el dominio, con la marca en el título |
+| `dhl` | `dhl.com` | <https://www.dhl.com/es-es/home.html> | 2026-12-22 | página de inicio servida por el dominio, título «Página de inicio - Logística global y envíos internacionales España»; declara «DHL» como nombre del sitio (`og:site_name`) |
 | `dhl` | `dhl.es` | <https://www.dhl.com/es-es/home.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a clientesparcel.dhl.es; además, www.dhl.es redirige a www.dhl.com/es-es/home.html |
 | `dhl` | `dhlparcel.es` | <https://dhlparcel.es/> | 2026-12-22 | por https redirige a www.dhl.com/es-es/ecommerce/home.html («Home - DHL eCommerce - España») |
 | `dhl` | `dhl.co.uk` | <https://www.dhl.com/gb-en/ecommerce/uk/international-parcel-delivery/international-shipping-faqs.html> | 2026-12-22 | la página del titular en www.dhl.com enlaza a parcel.dhl.co.uk |
@@ -123,7 +123,7 @@
 | `shein` | `shein.com` | <https://www.shein.com/> | 2026-12-22 | redirige a us.shein.com, tienda con la marca en el título |
 | `temu` | `temu.com` | <https://www.temu.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `ebay` | `ebay.es` | <https://www.ebay.es/help/home> | 2026-12-22 | página de ayuda servida por el dominio, título «Atención al cliente de eBay», pie «Copyright © 1995-2026 eBay Inc. Todos los derechos reservados.» |
-| `ebay` | `ebay.com` | <https://pages.ebay.com/securitycenter/> | 2026-12-20 | página servida por pages.ebay.com, título «eBay Security Center - Homepage \| eBay.com» (el inicio de www.ebay.com pide verificación anti-bots) |
+| `ebay` | `ebay.com` | <https://pages.ebay.com/securitycenter/> | 2026-12-22 | página servida por pages.ebay.com, título «eBay Security Center - Homepage \| eBay.com» |
 | `ebay` | `ebay.at` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.at |
 | `ebay` | `ebay.be` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye benl.ebay.be |
 | `ebay` | `ebay.ca` | <https://developer.ebay.com/api-docs/commerce/taxonomy/static/supportedmarketplaces.html> | 2026-12-22 | la documentación del titular en developer.ebay.com lista sus sitios por país; incluye ebay.ca |
@@ -189,7 +189,7 @@
 | `unicaja` | `unicajabanco.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `unicaja` | `unicaja.es` | <https://www.unicajabanco.es/es/particulares> | 2026-12-22 | la página de inicio del titular en www.unicajabanco.es enlaza a store.unicaja.es; además, www.unicaja.es redirige a www.unicajabanco.es/es/particulares |
 | `unicaja` | `unicajabanco.com` | <https://www.unicajabanco.com/es> | 2026-12-22 | web corporativa, título «Unicaja - Web Corporativa» |
-| `kutxabank` | `kutxabank.es` | <https://portal.kutxabank.es/> | 2026-12-20 | selector de idioma del portal, con la marca en el título |
+| `kutxabank` | `kutxabank.es` | <https://crt.sh/?id=24593817924> | 2026-12-22 | un certificado de los registros públicos (crt.sh, n.º 24593817924), emitido para «KUTXABANK SOCIEDAD ANONIMA», cubre kutxabank.es y www.kutxabank.es |
 | `abanca` | `abanca.com` | <https://www.abanca.com/es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `abanca` | `abanca.es` | <https://www.abanca.es/> | 2026-12-22 | redirige a www.abanca.com (a su página «pagina-no-disponible» desde la red de la consulta) |
 | `ibercaja` | `ibercaja.es` | <https://www.ibercaja.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -290,7 +290,7 @@
 | `telegram` | `telegram.org` | <https://telegram.org/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `booking` | `booking.com` | <https://www.booking.com/.well-known/security.txt> | 2026-12-22 | verificación indirecta (la página de inicio pide verificación anti-bots): security.txt servido por el dominio, línea «Contact: mailto:appsecurity@booking.com» |
 | `airbnb` | `airbnb.es` | <https://www.airbnb.es/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
-| `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-20 | redirige a es.airbnb.com |
+| `airbnb` | `airbnb.com` | <https://www.airbnb.com/> | 2026-12-22 | página de inicio servida por el dominio, título «Airbnb: Vacation Rentals, Cabins, Beach Houses, Unique Homes & Experiences» |
 | `dropbox` | `dropbox.com` | <https://www.dropbox.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
 | `dropbox` | `dropbox.jobs` | <https://jobs.dropbox.com/> | 2026-12-22 | la dirección de empleo del titular en jobs.dropbox.com redirige a www.dropbox.jobs |
 | `docusign` | `docusign.com` | <https://www.docusign.com/> | 2026-12-22 | página de inicio servida por el dominio, con la marca en el título |
@@ -368,7 +368,7 @@
 | `aena` | `aena.es` | <https://www.aena.es/> | 2026-12-22 | redirige a /es/pasajeros/pasajeros.html, título «Información para nuestros pasajeros \| Aena» |
 | `metro-de-madrid` | `metromadrid.es` | <https://www.metromadrid.es/> | 2026-12-22 | redirige a /es, título «Página principal \| Metro de Madrid» |
 | `tmb` | `tmb.cat` | <https://www.tmb.cat/> | 2026-12-22 | página de inicio servida por el dominio, título «TMB – metro bus Barcelona \| Transports Metropolitans de Barcelona» |
-| `metro-bilbao` | `metrobilbao.eus` | <https://www.metrobilbao.eus/> | 2026-12-20 | redirige a /es, título «Metro Bilbao» |
+| `metro-bilbao` | `metrobilbao.eus` | <https://www.metrobilbao.eus/> | 2026-12-22 | página de inicio servida por el dominio, título «Metro Bilbao» |
 | `metrovalencia` | `metrovalencia.es` | <https://www.metrovalencia.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Home - Metrovalencia» |
 | `metrovalencia` | `fgv.es` | <https://www.fgv.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Home - FGV» |
 | `metro-de-sevilla` | `metro-sevilla.es` | <https://www.metro-sevilla.es/> | 2026-12-22 | página de inicio servida por el dominio, título «Metro de Sevilla» |
