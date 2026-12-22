@@ -112,21 +112,21 @@ impl Complete {
     /// Notes in `doubts`, as doubts of the whole check, that a text was not plain, or not judged
     /// whole, or that a listed name is in view; the check is complete if there is no doubt.
     pub(crate) fn of(gate: &Gate, net: &Net, doubts: &mut Doubts) -> Complete {
-        if gate.late || net.late {
+        if gate.late || net.late() {
             doubts.note(IssueCode::TimeLimit);
         }
-        if net.unread {
+        if net.is_unread() {
             doubts.note(IssueCode::TextTooLong);
         }
-        if net.in_hidden {
+        if net.in_hidden() {
             doubts.note(IssueCode::WifiPasswordHoldsAddress);
         }
         // A name in a password is said already, and better.
-        if net.hit && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
+        if net.hit() && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
             doubts.note(IssueCode::Unparsable);
         }
         // Past the bounds of the net nobody reads the rest of the text.
-        if net.over || !gate.odd.is_empty() {
+        if net.over() || !gate.odd.is_empty() {
             doubts.note(IssueCode::Unparsable);
         }
         Complete(doubts.is_empty())

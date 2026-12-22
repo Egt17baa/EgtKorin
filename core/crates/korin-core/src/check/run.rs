@@ -388,7 +388,7 @@ fn run(
         is_spared: &|name, listed| lists.is_spared(name, listed),
     };
     let net = Net::of(&texts, &asked, &mut clock);
-    if net.asked {
+    if net.asked() {
         doubts.note_item(&danger_list_issues(lists));
     }
     let (more, read) = (extracted.more, (&scan.gate, &net));

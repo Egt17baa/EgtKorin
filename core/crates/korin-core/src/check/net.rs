@@ -66,21 +66,21 @@ pub(crate) struct Lists<'a> {
     pub(crate) is_spared: &'a dyn Fn(&str, &str) -> bool,
 }
 
-/// What was found in the texts of one check. Only [`Net::of`] says that nothing was. It has no
-/// `Debug`, and it does not keep what it found.
+/// What was found in the texts of one check. Only [`Net::of`] says that nothing was, and nobody else
+/// writes what it says. It has no `Debug`, and it does not keep what it found.
 pub(crate) struct Net {
     /// A listed name is in view.
-    pub(crate) hit: bool,
+    hit: bool,
     /// And it is in what the code hides.
-    pub(crate) in_hidden: bool,
+    in_hidden: bool,
     /// Something was asked that may be a name, not a figure.
-    pub(crate) asked: bool,
+    asked: bool,
     /// The deadline passed before the end.
-    pub(crate) late: bool,
+    late: bool,
     /// There was too much to ask.
-    pub(crate) over: bool,
+    over: bool,
     /// The text was too long, and nobody read it.
-    pub(crate) unread: bool,
+    unread: bool,
     left: usize,
 }
 
@@ -131,6 +131,36 @@ impl Net {
             }
         }
         net
+    }
+
+    /// A listed name is in view.
+    pub(crate) fn hit(&self) -> bool {
+        self.hit
+    }
+
+    /// And it is in what the code hides.
+    pub(crate) fn in_hidden(&self) -> bool {
+        self.in_hidden
+    }
+
+    /// Something was asked that may be a name, not a figure.
+    pub(crate) fn asked(&self) -> bool {
+        self.asked
+    }
+
+    /// The deadline passed before the end.
+    pub(crate) fn late(&self) -> bool {
+        self.late
+    }
+
+    /// There was too much to ask.
+    pub(crate) fn over(&self) -> bool {
+        self.over
+    }
+
+    /// The text was too long, and nobody read it.
+    pub(crate) fn is_unread(&self) -> bool {
+        self.unread
     }
 
     fn is_done(&self) -> bool {
