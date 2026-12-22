@@ -1113,7 +1113,9 @@ impl Contact {
 
 /// `MECARD:`: `KEY:VALUE` segments separated by `;`, escaped like `WIFI:`. `N` (the first one),
 /// `TEL`, `EMAIL` and `URL` are fields; every other value (a `NOTE`, an `ADR`…), and a segment with
-/// no key, is text that a contacts app may show, and goes to the links. Each segment is redacted whole (a `P:` MECARD key included) before it is split and unescaped.
+/// no key or with a key that is more than a word, is text that a contacts app may show, and goes to
+/// the links. Each segment is redacted whole (a `P:` MECARD key included) before it is split and
+/// unescaped.
 fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let mut contact = Contact::default();
     // A wifi text in a value goes on over the card's next segments, as a reader of the card sees it.
@@ -1137,7 +1139,12 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             "TEL" => Contact::add(&mut contact.tels, &value),
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
-            _ => out.link(&value),
+            _ => {
+                if !is_word(key) {
+                    out.link(&unescape(key));
+                }
+                out.link(&value);
+            }
         }
     }
     contact.emit(out)
@@ -1146,11 +1153,12 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// A vCard (2.1, 3.0 or 4.0): lines unfolded (a line starting with a space or a tab continues the
 /// one before), a group prefix (`item1.`) dropped. `FN`, else `N` (its non-empty components joined
 /// by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are fields. Every other value (a
-/// `NOTE`, an `ADR`…), and the parameters (`;TYPE=…`) that are more than words, go to the links;
-/// but not a picture, a sound or a key ([`BINARY`]) in base64. Any other value in an encoding that
-/// nobody decodes leaves the check not complete ([`IssueCode::Unparsable`]). Without an `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines
-/// unfolded), a property whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a
-/// premium-rate `TEL` still raises its signal), and each value is redacted before it is unescaped.
+/// `NOTE`, an `ADR`…), and a name with parameters (`;TYPE=…`) that is more than words, go to the
+/// links; but not a picture, a sound or a key ([`BINARY`]) in base64. Any other value in an encoding
+/// that nobody decodes leaves the check not complete ([`IssueCode::Unparsable`]). Without an
+/// `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines unfolded), a property
+/// whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a premium-rate `TEL` still
+/// raises its signal), and each value is redacted before it is unescaped.
 fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     let lines = unfolded(body);
     if !lines
@@ -1185,9 +1193,10 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         }
         let value = out.clean(value, End::Wide);
-        if !is_word(parameters) {
-            let parameters = out.clean(parameters, End::Wide);
-            out.link(&vcard_unescape(&parameters));
+        if !is_word(&head.replace('.', "")) || !is_word(parameters) {
+            // More than a name, its group (`item1.`) and words.
+            let head = out.clean(head, End::Wide);
+            out.link(&vcard_unescape(&head));
         }
         if is_encoded(parameters, &value) {
             if BINARY.contains(&name.as_str()) && is_base64(&value) {
@@ -1676,6 +1685,9 @@ fn query_links(query: &str, out: &mut Out<'_>) {
         if armed && has_p_key(name, in_run) {
             out.hide(text);
         } else {
+            if !is_word(name) && !value.is_empty() {
+                out.link(name);
+            }
             out.link(text);
         }
     }
