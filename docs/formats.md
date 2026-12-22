@@ -827,7 +827,7 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `too_many_items` | más enlaces o dominios, o más lecturas de un nombre (§ Informe, «Un nombre se lee entero»), que el límite: solo se comprobaron los primeros |
 | `link_too_long` | un enlace más largo que el límite |
 | `bad_host` | un host que el URL Standard acepta pero que no es un nombre DNS |
-| `unparsable` | un enlace que un navegador no abriría, o un nombre con un escape `%XX`, con un carácter que UTS-46 cambia o con un salto de línea dentro que no se puede leer (§ Informe, «Un nombre se lee entero») |
+| `unparsable` | un enlace que un navegador no abriría, o un nombre con un escape `%XX` o un `%` roto, con un carácter que UTS-46 cambia o con un salto de línea dentro que no se puede leer (§ Informe, «Un nombre se lee entero») |
 | `time_limit` | se acabó el plazo |
 | `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
 | `wifi_password_holds_address` | QR: la contraseña de un wifi, que nunca se muestra, lleva un enlace, un dominio o un correo (Tarea 9) |
@@ -1162,24 +1162,31 @@ Siempre estas claves, en este orden, y ninguna más:
     en un carácter que UTS-46 cambia o ignora, en un símbolo, en un cambio de escritura). Un trozo solo se
     añade, tras los demás elementos, si está en una lista de peligro: `™phish.test` y `phish.test™` dan
     `danger` con `phish.test` en la lista. Sin ella, `phish.test™` queda sin comprobar.
-  - **Un escape que no deja ser host a la tira** según la norma de URL (un espacio, una `/`, un byte que no es
-    UTF-8) y no esconde parte de un nombre: nadie abre la tira entera, y sus trozos son nombres corrientes
-    (`50%descuento.test` da `descuento.test`). Lo que no es un escape corta como cualquier otro carácter
-    (`50%off.example` da `off.example`). Sin PSL no se buscan nombres sueltos.
+  - **Un escape que no deja ser host a la tira** según la norma de URL (un espacio, una `/`) y no esconde
+    parte de un nombre: nadie abre la tira entera, y se lee el texto que dicen sus escapes, donde un espacio
+    o una `/` separan igual que escritos. `factura%202026.zip` da `2026.zip`, y `exa%20mple.test`, `mple.test`:
+    un elemento nunca es un corte en crudo (`202026.zip`), un nombre que nadie escribió.
+  - **Un `%` roto**, sin dos cifras hexadecimales detrás o con bytes que no son UTF-8, seguido de más nombre:
+    con una letra a su izquierda nadie puede leer el nombre, y la tira entera sale con `unparsable`
+    (`ph%zish.test`, `phish%2.test`), como con esquema. Con solo cifras, o nada, a su izquierda es un signo de
+    tanto por ciento, y el nombre empieza tras él: `50%off.test` da `off.test` y `50%descuento.test`,
+    `descuento.test`. Sin PSL no se buscan nombres sueltos.
   - **Tras la primera `/`, `?` o `#`** de una dirección sin esquema, un escape no dice nada de su host:
-    `tienda.example/buscar?q=camisa%20roja` da lo mismo que con `https://`. Un nombre de una lista de peligro
-    escrito ahí se busca igual.
+    `tienda.example/buscar?q=camisa%20roja` da lo mismo que con `https://`. Lo escrito ahí se lee ya
+    descodificado (`?u=https%3A%2F%2Fsocio.test` da `socio.test`), y un nombre de una lista de peligro se
+    busca igual.
   - **Un símbolo** que cabe en un nombre (un emoji, un guion largo, `«`), la puntuación china y japonesa y
     el cambio a una escritura sin espacios siguen acabando el nombre, porque se escriben a su lado. El
     nombre entero, con ellos, se busca también, y se añade si está en alguna lista (`list_*`, `shortener`,
     `hosting`, `user_content_host`); si el texto no tiene ningún otro elemento, es su elemento.
   - **Un tabulador o un salto de línea** dentro de un nombre: un navegador los quita de una dirección. El
-    nombre unido se busca en las listas tras un esquema o `www.`, y cuando el texto no tiene ningún espacio
-    (un QR, un enlace compartido). Si no está en ninguna, es un elemento con `unparsable` y sus trozos no
-    salen con `nomatch`. Las líneas de un mensaje corriente no se unen, ni una línea que empieza su propio
-    enlace se une a la anterior.
-  - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo, da
-    `too_many_items`.
+    nombre unido se busca siempre en las listas de peligro, también entre las líneas de un mensaje
+    corriente, donde no dice nada si no está en ninguna. Tras un esquema o `www.`, y al principio de un
+    texto sin ningún espacio (un QR, un enlace compartido), el nombre cortado es además un elemento con
+    `unparsable` y sus trozos no salen con `nomatch`; pero una línea que empieza su propio enlace no
+    continúa el nombre anterior.
+  - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
+    (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (salvo con `link_too_long`) con las etiquetas válidas de su host, desde la derecha hasta la primera
