@@ -612,9 +612,12 @@ fn config_allow_over_limit_rejected() {
     let mut over = at_limit;
     over.push("one-more.example".into());
     cfg["allow"] = over.into();
-    let err = parse_filter_config(&cfg.to_string()).unwrap_err().message;
+    let err = parse_filter_config(&cfg.to_string()).unwrap_err();
+    // CORE-P09: a limit of this app, not a broken content.
+    assert_eq!(err.kind, korin_jni::api::ErrorKind::Limit);
     assert!(
-        err.starts_with("invalid filter config: allow has more than 10000 entries"),
+        err.message
+            .starts_with("invalid filter config: allow has more than 10000 entries"),
         "{err}"
     );
 }

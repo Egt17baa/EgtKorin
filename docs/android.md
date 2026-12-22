@@ -1441,6 +1441,20 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
   el correcto justo después de cada cambio. Lo que hay hoy es `FilterEndToEndTest` y la prueba de estrés, en verde
   en las tres imágenes.
 
+*Comprobador de enlaces, mensajes y QR (Plan 5c; en el móvil del titular, con listas publicadas):*
+
+- **Tiempo de una comprobación** con las listas reales → el resultado sale en 5 s como mucho, y un dominio de prueba
+  que está en la lista da «Peligro», no «No se pudo comprobar del todo».
+- **QR de enlace fabricado, leído con la cámara** → enseña el enlace leído y el resultado de su dominio.
+- **QR de wifi fabricado, leído con la cámara** → dice que es una red wifi y no enseña la contraseña.
+- **Negar el permiso de cámara** → sale la frase que lo explica y «Elegir imagen con QR».
+- **Pantalla de captura** → solo se ven textos de EgtKorin; al salir, se apaga el indicador de cámara.
+- **Foto real de un QR** (un cartel, un papel arrugado, poca luz), elegida como imagen → lo lee, o dice que no pudo;
+  nunca un resultado bueno sin haberlo leído.
+- **«Compartir»** un mensaje desde WhatsApp, Gmail y el navegador → se abre el comprobador con ese texto.
+- **«Comprobar con EgtKorin»** al seleccionar texto en Chrome y en Mensajes → igual.
+- **TalkBack** → lee el nivel, los motivos y el límite del resultado, en ese orden, y se llega a todos los botones.
+
 *Origen, avisos y memoria (cierre del Plan 5a; con un móvil real):*
 
 - **Origen de cada tienda de la tabla de «Tiendas conocidas»:** con cada una (Play, F-Droid y sus clientes, Amazon,

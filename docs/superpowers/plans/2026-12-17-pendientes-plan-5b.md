@@ -29,8 +29,8 @@ Un menor nuevo que aparezca después se añade aquí con su id y se amplía la l
 | P6-05 | Ninguna release desde un commit anterior a la Tarea 7c una vez publicada Echap (procedimiento de «Publicar») | Echap, condición abierta | Plan 6 |
 | P6-06 | La lista manual de `docs/android.md` («Comprobaciones manuales pendientes»), que se ejecuta en móviles reales antes de la primera release; y las comprobaciones de release que `release.yml` no hace (las de P6-01) | CI I2, android.md | Plan 6 |
 | P6-07 | `media_store_insert_seen_within_30s` (§15): los textos prometen tiempo real solo para `Download` por `FileObserver` (legal I2); la ruta de MediaStore no se promete, y la prueba va a la lista del emulador | decisiones 6 §15 y §19.2; decisiones-7 §12.2 | Cerrado (en el 5b, no en el Plan 6: fila 4 de la matriz del tiempo real, `RealtimeMatrixTest.row04_media_store_insert_by_another_app`, commit 2165beb; decisiones-7 §12.2) |
-| 5C-01 | Vigilante automático de licencias (aprobado el 2026-12-17, diseño §13); sirve también a la revisión semestral de Echap (g) | decisiones 6 §19.2 | Plan 5c |
-| 5C-02 | Cualquier fila de las tablas de clasificación que nombre el comprobador de enlaces | decisiones 6 §19.2 | Plan 5c |
+| 5C-01 | Vigilante automático de licencias (aprobado el 2026-12-17, diseño §13); sirve también a la revisión semestral de Echap (g) | decisiones 6 §19.2 | Cerrado (2026-12-20: f32016d, `licence-watch.yml`, cada semana; prueba `scripts/test_licence_watch.py`) |
+| 5C-02 | Cualquier fila de las tablas de clasificación que nombre el comprobador de enlaces | decisiones 6 §19.2 | Cerrado (2026-12-22: ninguna fila de las tablas de clasificación queda abierta sobre el comprobador; las de su motor son CORE-P06, P08, P09 y P28, cerradas; prueba `test_no_row_waits_for_plan_5c`) |
 | II-01 | El resto del diseño de «protección contra apps espía» (C1 (ii) del dictamen `2026-12-12-revision-final-plan-5b.md`) | decisiones 6 §19.2 | Plan (ii) |
 | II-02 | Cerrar la puerta de Echap: cambiar la línea marcador `Seguridad de las víctimas: abierta` por `cerrada` en la ficha de Echap y quitar su condición de la lista. Por defecto en vigor: después del 5c y antes del Plan 6; Echap sin publicar hasta entonces (sigue siendo decisión del titular) | decisiones 6 §19.2, CI I1 | Plan (ii) |
 | LEG-01 | (f) el aviso legal futuro lleva la salvedad sobre datos de terceros | Echap, condición abierta | plan del aviso legal |
@@ -83,10 +83,10 @@ pasada de `core/` que el Plan 6 recoge, salvo donde la tabla nombra el 5c.
 |---|---|---|---|
 | CORE-P04 | `loop_.rs` fija la política de `has_alternative`: comentario presente; nombrar «política» al próximo cambio de `tunnel` | 3c | Plan 6 |
 | CORE-P05 | `MEMORY` en `PointerRecovery` = «no casa» (lado Kotlin del tipo de error) | T8 m1 | Cerrado (re-triage 2026-12-17: `lists/PointerRecovery.kt:191-193`, `transient = !kind.judgesInput`, MEMORY es no concluyente, nunca «no casa»; Tarea 26 I1; `ListsRecoveryTest.kt:500` «$kind is not a bad signature») |
-| CORE-P06 | Comodines `_ => ErrorKind::Content` sobre enums exhaustivos en `korin-jni` (`api.rs:166, 681, 1237, 1692`): `match` exhaustivos | T8 m2 | Plan 5c (primer cambio de `korin-jni`) |
+| CORE-P06 | Comodines `_ => ErrorKind::Content` sobre enums exhaustivos en `korin-jni` (`api.rs:166, 681, 1237, 1692`): `match` exhaustivos | T8 m2 | Cerrado (2026-12-20: df45885, `match` exhaustivos; solo queda `_` en `TunnelError`, que es `#[non_exhaustive]`, y da `Internal`; prueba `every_api_error_has_its_kind`) |
 | CORE-P07 | Frase de `RuntimeException` en `formats.md:1413` | T8 m3 | Plan 6 (lote de docs) |
-| CORE-P08 | `PartialEq<str>` de `ApiError` compara solo el mensaje: nota en su doc | T8 m4 | Plan 5c |
-| CORE-P09 | `allow has more than 10000 entries` sale como `content` | T8 m5 | Plan 5c (§11 bis.1) |
+| CORE-P08 | `PartialEq<str>` de `ApiError` compara solo el mensaje: nota en su doc | T8 m4 | Cerrado (2026-12-20: df45885, nota en la documentación de `PartialEq<str>`; sin prueba, es un comentario) |
+| CORE-P09 | `allow has more than 10000 entries` sale como `content` | T8 m5 | Cerrado (2026-12-20: df45885, sale como `Limit`; prueba `config_allow_over_limit_rejected`) |
 | CORE-P10 | Manifiesto y `lib/<abi>` por nombre mostrado (parcial: `names.any`, `unicode_path`) | T9 m2 | Plan 6 (endurecimiento del motor) |
 | CORE-P11 | Huecos del reloj (SHA de entrada, visitante, bloques deflate vacíos); trabajo fuera del reloj tras vencer (`encode_file_reply`, SHA por entrada; CORE-N1) | T9 m4 | Plan 6 (medir en un dispositivo lento; hashear dentro de `read_entry`) |
 | CORE-P12 | `TimedOut` como centinela | T9 m5 | Plan 6 (endurecimiento del motor) |
@@ -99,7 +99,7 @@ pasada de `core/` que el Plan 6 recoge, salvo donde la tabla nombra el 5c.
 | CORE-P25 | **Important** (re-triage 2026-12-17). Regla de nombre en 255 bytes (`scan/names.rs:25-35`; Kotlin manda hasta 1024 unidades, `FileScanEngine.kt:437`); y la regla de doble extensión (`scan/rules.rs:93-102`) se evita con espacios (ASCII, U+2003, U+00A0, U+3000) antes del último punto: «Sin coincidencias» completo. Arreglo: recortar espacios Unicode (más U+200B, U+FEFF, U+2060) y puntos finales de los dos últimos segmentos, y aplicar la regla también a los últimos 255 bytes; pruebas rojas: `factura.pdf .apk`, `factura.pdf\u{2003}\u{2003}.apk`, `factura.pdf\u{00A0}.apk`, 300 «a» + `.pdf.apk`, y la ruta de entrada de archivo (`file.rs:611`); fuzz de `names`/`file` antes del cierre | auditoría M4, final m1 | Cerrado (2026-12-19: 0eeafe8 5aee7d4 d7c121d 74b3763; prueba `names.rs::padded_double_extension_detected`, `file_scan.rs::padded_double_extension_in_entry_name` y `FileScanEngineTest.a_name_over_the_bound_keeps_its_tail_and_is_partial`) |
 | CORE-P26 | Semillas e invariantes del fuzz | auditoría M5 | Plan 6 (fuzz) |
 | CORE-P27 | Reserva infalible de hasta 64 MiB (`archive.rs:822`): `try_reserve_exact`; confirmar en un dispositivo de 32 bits | auditoría M6 | Plan 6 (endurecimiento del motor) |
-| CORE-P28 | Filas CSV con `#` sin contar (solo `korin build`) | auditoría M7 | Plan 5c (próxima fuente CSV o cambio de `korin build`) |
+| CORE-P28 | Filas CSV con `#` sin contar (solo `korin build`) | auditoría M7 | Cerrado (2026-12-20: 7da5846, la fila cuenta en `skipped`; prueba `csv_comment_rows_are_counted`) |
 | CORE-P30 | Invariante `executable.len() == entries.len()` sin afirmar en el fuzz | T29 m-2 | Plan 6 (fuzz) |
 | CORE-N1 | Trabajo fuera del reloj tras vencer: medir el margen de B1 con 8 000 entradas de ruta larga (= CORE-P11) | final m2 | Plan 6 |
 | CORE-N2 | `HashSet256::from_bytes_with_reserve` (`#[doc(hidden)]`) en la API pública: ponerla detrás de `cfg(any(test, feature = "test-hooks"))` | final m3 | Plan 6 |

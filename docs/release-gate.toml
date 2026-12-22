@@ -194,3 +194,31 @@ what = "Pregunta abierta: ninguna prueba en seco ejercita las comprobaciones de 
 source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (FP-6 paso 5, pregunta abierta); decisiones 7 §88.1"
 closed = false
 evidence = ""
+
+[[item]]
+id = "P5C-SNAPSHOT-KINDS"
+what = "La instantánea de listas del APK contiene los tipos shorteners, hosting y psl, además de los anteriores (abierto hasta la primera publicación desde main)"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (Tarea 25, paso 4); 2026-12-19-pendientes-plan-5c.md (5CP-01)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P5C-SOURCE-OFFER"
+what = "La release del APK adjunta el list-licences.json y los paquetes de fuente (source-<kind>-<16 hex>.tar.gz) de las listas copyleft de su instantánea"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (Tarea 25, paso 4); 2026-12-19-pendientes-plan-5c.md (5CP-02)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P5C-QR-LIBS-OSV"
+what = "OSV vuelto a mirar para com.journeyapps:zxing-android-embedded 4.3.0 y com.google.zxing:core 3.5.4 en la cabeza de la V1: sin avisos conocidos, o cada uno juzgado"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (Tarea 25, paso 4); 2026-12-19-pendientes-plan-5c.md (5CP-03)"
+closed = false
+evidence = ""
+
+[[item]]
+id = "P5C-LISTS-AGE"
+what = "Las listas de la instantánea se publicaron como mucho 6 días antes de compilar la release (hoy la compilación no pone edad máxima)"
+source = "docs/superpowers/plans/2026-12-19-plan-5c-comprobador-de-phishing.md (Tarea 25, paso 4); 2026-12-19-pendientes-plan-5c.md (5CP-04)"
+closed = false
+evidence = ""

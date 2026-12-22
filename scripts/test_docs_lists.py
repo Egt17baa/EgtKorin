@@ -17,6 +17,7 @@ from test_data_files import echap_open_conditions, flat, legal_section  # noqa: 
 ROOT = Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "docs" / "android.md"
 PENDIENTES = ROOT / "docs" / "superpowers" / "plans" / "2026-12-17-pendientes-plan-5b.md"
+PENDIENTES_5C = ROOT / "docs" / "superpowers" / "plans" / "2026-12-19-pendientes-plan-5c.md"
 
 # The nine lines of Plan 5b Task 29 Step 3 (final review of Plan 5b, CI I2): each key opens a bullet of the list.
 MANUAL_LINES = (
@@ -182,6 +183,30 @@ def parked_important(text):
     """Ids of Important rows whose home is neither the final wave nor Cerrado and that record no «ACEPTADO»."""
     return [i for i, home in important_rows(text).items()
             if not home.startswith(("FIX-IN-5B (final wave)", "Cerrado")) and "ACEPTADO" not in home]
+
+
+class PendientesPlan5c(unittest.TestCase):
+    """Plan 5c Task 25 Step 4: every parked row has a home, and the rows the 5b left to this plan are closed."""
+    HOMES_5C = ("V1", "D1", "Plan (ii)", "Plan 6", "titular")
+
+    def setUp(self):
+        self.text = PENDIENTES_5C.read_text(encoding="utf-8")
+
+    def test_every_row_has_a_home(self):
+        found = {m[0]: m[1] for m in re.findall(r"^\| (5CP-\d+) \|.*\| ([^|]+) \|$", self.text, re.M)}
+        self.assertEqual(len(re.findall(r"^\| 5CP-", self.text, re.M)), len(found))
+        self.assertGreaterEqual(len(found), 13)
+        self.assertEqual({}, {i: h for i, h in found.items() if not h.startswith(self.HOMES_5C)})
+
+    def test_every_gate_id_it_names_is_in_the_gate(self):
+        named = re.findall(r"puerta `([A-Z0-9-]+)`", self.text)
+        self.assertEqual(4, len(named))
+        gate = (ROOT / "docs" / "release-gate.toml").read_text(encoding="utf-8")
+        self.assertEqual([], [i for i in named if 'id = "%s"' % i not in gate])
+
+    def test_no_row_waits_for_plan_5c(self):
+        found = rows(PENDIENTES.read_text(encoding="utf-8"))
+        self.assertEqual([], [i for i, h in found.items() if h.startswith("Plan 5c")])
 
 
 class PendientesPlan5b(unittest.TestCase):
@@ -591,6 +616,14 @@ class ReleaseGateV1(unittest.TestCase):
         self.item("FP6-LISTS-NEVER-BLOCK", "lists.yml se activa solo sobre una cabeza de main",
                   "data/never-block.txt", "servicio de contraseñas filtradas (api.pwnedpasswords.com)",
                   "ese cambio llega primero a main")
+
+    def test_release_gate_has_plan_5c_release_items(self):
+        self.item("P5C-SNAPSHOT-KINDS", "shorteners, hosting y psl")
+        self.item("P5C-SOURCE-OFFER", "list-licences.json", "listas copyleft de su instantánea")
+        self.item("P5C-LISTS-AGE", "como mucho 6 días antes de compilar la release")
+
+    def test_release_gate_has_camera_dependency_osv_item(self):
+        self.item("P5C-QR-LIBS-OSV", "OSV", "com.journeyapps:zxing-android-embedded 4.3.0", "com.google.zxing:core 3.5.4")
 
     def test_release_gate_has_privacy_checker_item(self):
         self.item("P6-PRIVACY-CHECKER", "docs/legal/privacidad.md", "en español y en inglés",
