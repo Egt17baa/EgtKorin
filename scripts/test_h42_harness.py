@@ -125,15 +125,16 @@ class ClaimWaitTest(unittest.TestCase):
         in order and with nothing between them, so that neither a branch nor a walk asked for earlier slips in."""
         body = fun(MATRIX, "    fun row11_messaging_folders() =")
         self.assertIn("            val folders = MESSAGING.map { prepareFolder(it) }\n"
-                      "            assertNoFolderUnwatched(startWatch(), folders)\n            // ", body)
+                      "            startWatch { first -> assertNoFolderUnwatched(first, folders) }\n            // ", body)
         judge = fun(MATRIX, "        fun assertNoFolderUnwatched(")
-        self.assertIn("            val unwatched = folders.filter { it.path !in first.folders }\n", judge)
-        self.assertRegex(judge, r"\n            assertTrue\(\n[^\n]*\n                unwatched\.isEmpty\(\),\n            \)")
-        for branch in ("if (", "return", "home()", "coverage", "||"):
+        self.assertIn("            val deaf = folders.filterNot(InotifyProbe::watching)\n"  # the kernel first (§145.7)
+                      "            val unwatched = folders.filter { it.path !in first.folders }\n", judge)
+        for what in ("unwatched", "deaf"):
+            self.assertRegex(judge, r"\n            assertTrue\(\n[^\n]*\n                %s\.isEmpty\(\),\n            \)" % what)
+        for branch in ("if (", "return", "home()", "coverage", "||", "/*"):
             self.assertNotIn(branch, judge)
-        start = fun(MATRIX, "    private fun startWatch(): FilesModuleState {")
-        self.assertIn("\n        val first = awaitClaim(true, STEP_TIMEOUT_MS, null)\n", start)
-        self.assertTrue(start.endswith("\n        return first"))
+        start = fun(MATRIX, "    private fun startWatch(atFirstClaim: (FilesModuleState) -> Unit = {}) {")
+        self.assertIn("\n        awaitStartWindow()\n        atFirstClaim(awaitClaim(true, STEP_TIMEOUT_MS, null))\n", start)
         wait = fun(MATRIX, "    private fun awaitClaim(")
         self.assertTrue(wait.endswith("            read = home().value.files\n            Claim.of(read).shown == shown\n"
                                       "        }\n        return read"))

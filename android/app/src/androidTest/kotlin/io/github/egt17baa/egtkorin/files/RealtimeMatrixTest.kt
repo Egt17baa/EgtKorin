@@ -440,7 +440,7 @@ class RealtimeMatrixTest {
     fun row11_messaging_folders() =
         row(11, "messaging_folders", ROW_BOUND_MS) {
             val folders = MESSAGING.map { prepareFolder(it) }
-            assertNoFolderUnwatched(startWatch(), folders)
+            startWatch { first -> assertNoFolderUnwatched(first, folders) }
             // Director decisions-7 §42.2 H-9 (facts run b26a714, 34 and 35): a recovery that defers a folder changed
             // within X reads an honest «parcial» for up to 3 s (§25.3.4); the arrival starts once «Tiempo real» is
             // back, bounded, as in row 7. Review h42 m-8: the coverage is read after it, while the watch reads
@@ -707,17 +707,23 @@ class RealtimeMatrixTest {
          * Row 11, before the notice it sends (director decisions-7 §142.4): that notice, or a late one of MediaStore,
          * makes the watch walk its folders again and would mend a folder left out before the row looks. So what is
          * judged is [first], the very state whose «Tiempo real» ended the wait of [startWatch]: claim and folders of
-         * one read, and never a read after it.
+         * one read. The state only says what the watch believes, so the kernel is asked at once too (§145.7): a
+         * folder it does not watch is deaf (R-111), a red of its own.
          */
         fun assertNoFolderUnwatched(
             first: FilesModuleState,
             folders: List<File>,
         ) {
+            val deaf = folders.filterNot(InotifyProbe::watching)
             val unwatched = folders.filter { it.path !in first.folders }
-            note("first_claim_unwatched=${unwatched.size}")
+            note("first_claim_unwatched=${unwatched.size} first_claim_deaf=${deaf.size}")
             assertTrue(
                 "«Tiempo real» first shown over messaging folders not watched: $unwatched; read: ${claimInputs(first)}",
                 unwatched.isEmpty(),
+            )
+            assertTrue(
+                "«Tiempo real» first shown over messaging folders the kernel does not watch (R-111): $deaf",
+                deaf.isEmpty(),
             )
         }
 
@@ -828,9 +834,9 @@ class RealtimeMatrixTest {
      * The module on, real time on, the filter off: `FileWatchService` hosts a new watch (real time off and on again
      * makes one, which reads the trigger flags and the folders that exist now), which must claim REALTIME; then the
      * queue goes quiet.
-     * Returns the state of the Files tab that first read «Tiempo real».
+     * [atFirstClaim] judges the state of the Files tab that first read «Tiempo real», before anything else waits.
      */
-    private fun startWatch(): FilesModuleState {
+    private fun startWatch(atFirstClaim: (FilesModuleState) -> Unit = {}) {
         assertTrue(
             "«Acceso a todos los archivos»: `appops set ${context.packageName} MANAGE_EXTERNAL_STORAGE allow`",
             graph.storageAccess.check(),
@@ -853,12 +859,11 @@ class RealtimeMatrixTest {
             home().value.files.hashListAt != null
         }
         awaitStartWindow()
-        val first = awaitClaim(true, STEP_TIMEOUT_MS, null)
+        atFirstClaim(awaitClaim(true, STEP_TIMEOUT_MS, null))
         // Review m1: the host's start recovery (FileWatchHost.start) runs at once and is not seen from here; its
         // quiet time passes before the idle window, so that it never counts as a trigger of the arrival.
         SystemClock.sleep(FileWatchHost.RECOVERY_QUIET_MS)
         awaitQuiet()
-        return first
     }
 
     /** The home screen's state, from `MainActivity`'s own view model: the state the Files tab draws. */
