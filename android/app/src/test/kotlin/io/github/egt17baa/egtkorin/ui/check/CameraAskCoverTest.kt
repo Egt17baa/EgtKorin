@@ -400,7 +400,7 @@ class CameraAskCoverTest {
 
     /** The image button and this one tapped almost together: the tap comes when the screen is already paused. */
     @Test
-    fun a_tap_when_already_paused_leaves_no_flag_once_in_front() {
+    fun a_tap_when_already_paused_does_nothing() {
         grantCamera()
         for ((entry, intent) in entries) {
             val controller = opened(entry, intent)
@@ -410,10 +410,27 @@ class CameraAskCoverTest {
             controller.underTheDialog()
             assertTrue("${entry.simpleName}: taken", click())
             compose.waitForIdle()
-            captureStarted(controller.get())
-            assertTrue("${entry.simpleName}: tapped", secure(controller.get()))
+            assertNull("${entry.simpleName}: started", shadowOf(controller.get()).nextStartedActivityForResult)
+            assertFalse("${entry.simpleName}: covered", secure(controller.get()))
             controller.inFrontAgain()
-            assertFalse("${entry.simpleName}: in front, no result", secure(controller.get()))
+            // The next tap, in front, scans.
+            captureOver(controller)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    /** The focus alone, lost and back before the capture is on top, is not the way back. */
+    @Test
+    fun the_focus_back_without_a_pause_keeps_the_flag() {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            tap(R.string.check_qr_scan)
+            controller.windowFocusChanged(false)
+            compose.waitForIdle()
+            controller.windowFocusChanged(true)
+            compose.waitForIdle()
+            assertTrue(entry.simpleName, secure(controller.get()))
             controller.pause().stop().destroy()
         }
     }

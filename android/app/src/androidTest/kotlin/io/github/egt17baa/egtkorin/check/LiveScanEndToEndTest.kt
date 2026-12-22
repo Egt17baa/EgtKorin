@@ -151,8 +151,9 @@ class LiveScanEndToEndTest {
      * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread».
      *
      * Then the same with the flag taken off after the tap (`recents_thumbnail_uncovered`): a «yes» there shows that
-     * this scene can keep the text, so that the «no» of the case is the cover's. Any other answer is a warning, not a
-     * red: on that version the «no» proves nothing about the cover.
+     * this scene can keep the text, so that the «no» of the case is the cover's. A «no» or an
+     * «unread» there is a warning, not a red: on that version the «no» of the case proves nothing about the cover. A
+     * step of it that fails is a red, with the case already logged.
      */
     @Test
     fun recents_thumbnail_right_after_the_scan_tap() {

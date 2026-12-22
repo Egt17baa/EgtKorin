@@ -474,16 +474,16 @@ fun CheckRoute(
     }
     val scan = {
         val granted = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        // Something already on top (the picker, tapped just before): its way back could not be told from the capture's.
+        val inFront = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         // Refused for good, nothing is launched and this screen stays in front: no cover.
         when {
             !granted && !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
-            !cover.begin() -> Unit
+            !inFront || !cover.begin() -> Unit
             granted -> startScan()
             askAgain() -> explaining = true
             else -> request(false)
         }
-        // A tap handled when something is already on top (the picker's, tapped just before): no pause will follow it.
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) cover.paused()
     }
     CheckRouteContent(vm, state, back, scan.takeIf { hasCamera })
 }

@@ -30,6 +30,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** Who watches the files, and what follows each decision (spec Plan 5b §5.4, §6 M10; Task 19). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -363,6 +364,8 @@ class WatchCoordinatorTest {
             runCurrent()
             assertEquals(WatchMode.STOPPED, f.coordinator.mode.value)
             assertEquals(WorkInfo.State.ENQUEUED, settledState(work))
+            val periodic = work.getWorkInfosForUniqueWork(FileScanScheduler.PERIODIC_WORK).get().single()
+            assertEquals(TimeUnit.MINUTES.toMillis(15), periodic.periodicityInfo?.repeatIntervalMillis)
         }
         // A periodic check that cannot be enqueued: never STOPPED [S14].
         val failing =
