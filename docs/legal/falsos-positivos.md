@@ -138,12 +138,15 @@ que llevar cada mensaje, y para una web listada por error remite al formulario �
 > **Para una solicitud de protección de datos** (acceso, rectificación, supresión, oposición u otra), di qué
 > derecho ejerces y sobre qué dato (por ejemplo, un dominio que te identifica).
 >
-> **Qué pasa con los datos de tu mensaje.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto: este
-> buzón, que está en Gmail, un servicio de Google. Se usan solo para atender tu mensaje, por interés legítimo (art.
-> 6.1.f RGPD) o, si es una solicitud de protección de datos, por obligación legal (art. 6.1.c RGPD). Se conservan
-> mientras dure el caso y el plazo de prescripción de las acciones que pudieran derivarse. Puedes ejercer aquí tus
-> derechos de acceso, rectificación, supresión, oposición y limitación, y reclamar ante la Agencia Española de
-> Protección de Datos (aepd.es).
+> **Qué pasa con los datos de tu mensaje.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto:
+> este buzón, que está en Gmail, un servicio de Google. Para preparar la respuesta, el responsable usa además un
+> servicio de asistente de inteligencia artificial, que puede leer tu mensaje; Google y ese servicio pueden tratar
+> los datos fuera del Espacio Económico Europeo, con una decisión de adecuación o cláusulas contractuales tipo de
+> la Comisión Europea. Se usan solo para atender tu mensaje, por interés legítimo (art. 6.1.f RGPD) o, si es una
+> solicitud de protección de datos, por obligación legal (art. 6.1.c RGPD). Se conservan mientras dure el caso y
+> el plazo de prescripción de las acciones que pudieran derivarse. Puedes ejercer aquí tus derechos de acceso,
+> rectificación, supresión, oposición y limitación, y reclamar ante la Agencia Española de Protección de Datos
+> (aepd.es).
 >
 > Un mensaje que no es ninguna de esas tres cosas puede no recibir más respuesta que esta. EgtKorin es un proyecto
 > personal sin ánimo de lucro.
@@ -194,12 +197,15 @@ que llevar cada mensaje, y para una web listada por error remite al formulario �
 > **For a data protection request** (access, rectification, erasure, objection or another), say which right you
 > exercise and about which data (for example, a domain that identifies you).
 >
-> **What happens with the data in your message.** Controller: Egt17baa, pseudonym of the project's owner; contact: this
-> mailbox, which is on Gmail, a Google service. The data are used only to handle your message, on the basis of
-> legitimate interest (Art. 6(1)(f) GDPR) or, for a data protection request, of a legal obligation (Art. 6(1)(c) GDPR).
-> They are kept while the case lasts and for the limitation period of any legal action that could arise from it. You
-> can exercise here your rights of access, rectification, erasure, objection and restriction, and complain to the
-> Spanish data protection authority, Agencia Española de Protección de Datos (aepd.es).
+> **What happens with the data in your message.** Controller: Egt17baa, pseudonym of the project's owner; contact:
+> this mailbox, which is on Gmail, a Google service. To prepare the reply, the controller also uses an artificial
+> intelligence assistant service, which may read your message; Google and that service may process the data
+> outside the European Economic Area, under an adequacy decision or standard contractual clauses of the European
+> Commission. The data are used only to handle your message, on the basis of legitimate interest (Art. 6(1)(f)
+> GDPR) or, for a data protection request, of a legal obligation (Art. 6(1)(c) GDPR). They are kept while the case
+> lasts and for the limitation period of any legal action that could arise from it. You can exercise here your
+> rights of access, rectification, erasure, objection and restriction, and complain to the Spanish data protection
+> authority, Agencia Española de Protección de Datos (aepd.es).
 >
 > A message that is none of those three things may get no reply other than this one. EgtKorin is a personal, non-profit
 > project.
@@ -465,13 +471,16 @@ alone never removes a domain».
 ## 8. Datos personales
 
 > **Datos personales del canal.** Responsable: Egt17baa, seudónimo del titular del proyecto; contacto:
-> seguridad.egt17baa@gmail.com. Finalidad: responder a los avisos de falsos positivos y a las reclamaciones, y limitar
-> el abuso del canal. Base jurídica: interés legítimo (art. 6.1.f RGPD). Datos: el nombre de la cuenta de GitHub que
-> abre el aviso y el dominio avisado; en el buzón, lo que contenga el mensaje. Conservación: el aviso queda público en
-> GitHub, que es responsable independiente de su plataforma; los correos del buzón se conservan mientras dure el caso
-> y el plazo de prescripción de las acciones que pudieran derivarse. Derechos (acceso, rectificación, supresión,
-> oposición, limitación): por seguridad.egt17baa@gmail.com; también puedes reclamar ante la Agencia Española de
-> Protección de Datos (aepd.es).
+> seguridad.egt17baa@gmail.com. Finalidad: responder a los avisos de falsos positivos y a las reclamaciones, y
+> limitar el abuso del canal. Base jurídica: interés legítimo (art. 6.1.f RGPD). Datos: el nombre de la cuenta de
+> GitHub que abre el aviso y el dominio avisado; en el buzón, lo que contenga el mensaje. Destinatarios de los
+> mensajes del buzón: Google (Gmail) y un servicio de asistente de inteligencia artificial que el responsable usa
+> para preparar la respuesta y que puede leerlos; ambos pueden tratar los datos fuera del Espacio Económico Europeo,
+> con una decisión de adecuación o cláusulas contractuales tipo de la Comisión Europea. Conservación: el aviso queda
+> público en GitHub, que es responsable independiente de su plataforma; los correos del buzón se conservan mientras
+> dure el caso y el plazo de prescripción de las acciones que pudieran derivarse. Derechos (acceso, rectificación,
+> supresión, oposición, limitación): por seguridad.egt17baa@gmail.com; también puedes reclamar ante la Agencia
+> Española de Protección de Datos (aepd.es).
 
 ## 9. Límites dichos tal cual
 
