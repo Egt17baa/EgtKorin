@@ -238,7 +238,8 @@ class CheckViewModelTest {
         // One thing of the screen is saved, and it says nothing of what was checked: whether the camera is asked for.
         val (covers, others) = sources.listFiles().orEmpty().partition { it.name == "CameraAskCover.kt" }
         val cover = covers.single().readText()
-        assertEquals(1, Regex("rememberSaveable\\(").findAll(cover).count())
+        // The import and the one use, in any form (`rememberSaveable { … }` too).
+        assertEquals(2, Regex("rememberSaveable").findAll(cover).count())
         assertTrue("only a yes or no", "Saver<CameraAskCover, Boolean>(" in cover && "save = { it.asked }" in cover)
         for (word in listOf("SavedStateHandle", "safeLog(", "Log.")) assertFalse(word, word in cover)
         val text = others.joinToString("\n") { it.readText() }

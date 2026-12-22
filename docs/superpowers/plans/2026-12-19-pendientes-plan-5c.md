@@ -49,11 +49,13 @@ Dichos tal cual; ninguno convierte algo no comprobado en un resultado bueno.
 - Un mensaje legítimo que habla de una tarjeta bloqueada y no nombra al banco puede dar «Precaución», también con la
   web del propio banco.
 - Con dos códigos en el recuadro, la cámara lee uno; una imagen con dos dice «varios».
-- La biblioteca de la cámara no publica versiones desde 2021 y usa la API antigua de cámara. Sus avisos de seguridad se
-  vigilan en `dependencies.yml`. Si un Android futuro quita esa API, sale un error de cámara y se puede elegir una
-  imagen.
+- La biblioteca de la cámara no publica versiones desde 2021 y usa la API antigua de cámara, también con targetSdk 37.
+  Sus avisos de seguridad se vigilan en `dependencies.yml`. Si un Android futuro quita esa API, sale un error de cámara
+  y se puede elegir una imagen.
 - El antivirus de apps no se analiza a sí mismo, así que no dice nada del permiso de cámara de EgtKorin.
 - Un dominio retirado como falso positivo que después nombra otra fuente sigue fuera de la lista hasta 7 días.
+- Todas las retiradas llevan la misma forma de referencia, pero eso no impide toda inferencia (por las fechas o por un
+  aviso público anterior). Lo que se garantiza es que ningún texto público dice la causa de una retirada.
 - Una web legítima poco conocida que una fuente nombra por error sigue saliendo como peligro hasta que se corrige. Para
   eso están el canal de avisos y «Permitir este dominio».
 - La V1 sale sin lista de webs de malware, y la app lo dice.
