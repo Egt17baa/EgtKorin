@@ -380,7 +380,7 @@ Estado tras el dictamen del abogado digital (`docs/legal/fuentes-de-datos.md`,
 | Anuncios | Lista propia del proyecto + ShadowWhisperer BlockLists (Ads) + Anudeep's Blacklist (adservers) | Apache-2.0 + Unlicense + MIT | Aprobadas |
 | Rastreo | Lista propia del proyecto + ShadowWhisperer BlockLists (Tracking) + Perflyst PiHoleBlocklist (Android Tracking, Session Replay) | Apache-2.0 + Unlicense + MIT | Aprobadas |
 | Phishing | CERT Polska Warning List (NASK-PIB) | Licencia propia (excepción nominativa del §5) | Aprobada |
-| Phishing | Phishing.Database (mitchellkrogza) | MIT del repositorio; orígenes no declarados | Rechazada (no verificable) |
+| Phishing | Phishing.Database (mitchellkrogza) | MIT (repositorio) | Rechazada (ver su ficha) |
 | Malware (dominios) | ShadowWhisperer BlockLists (Malware) | Unlicense | Aprobada |
 | Malware/phishing URL | URLhaus (abuse.ch) | Ya no es CC0: uso libre solo sin ánimo de lucro, sin obras derivadas sin consentimiento (condiciones de abuse.ch actualizadas el 21-10-2026) | Rechazada (2026-12-04) |
 | Hashes de malware (apps y archivos) | MalwareBazaar (abuse.ch) | Igual que URLhaus | Rechazada (2026-12-04) |

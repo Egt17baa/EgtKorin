@@ -43,7 +43,7 @@ Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en 
    - CERT Polska y ESET malware-ioc: **excepciones con nombre** (permitidas).
    - Phishing.Database: **rechazada** (se volvió a verificar el 6-dic y sigue rechazada).
    - Fuentes MIT/Apache aprobadas el 6-dic y excepción AdGuard cname-trackers: ver §6.
-   - «Tampoco quiero que me demanden por coger algo que no es posible cogerlo»: ante la duda, fuera.
+   - Solo entran fuentes con licencia comprobada.
    - La función «huella digital» se **descartó**.
 8. **Licencias de dependencias** (spec §5): directas solo Apache-2.0 o MIT; indirectas además
    BSD-2/3, ISC, Zlib, 0BSD, Unicode-3.0.
@@ -221,7 +221,7 @@ usa sdkmanager; sin releases nuevas. **Tarea 7 terminada.**
 ### Fuentes de datos (decisiones del usuario, 2026-12-06)
 - Phishing.Database: se volvió a verificar y **sigue rechazada**. Dictamen en
   `docs/legal/dictamenes/2026-12-06-phishing-database-reverificacion.md`.
-- Orden del usuario: «llenar lo máximo posible de bases de datos MIT y Apache v2 que sí se pueda», y además: «Tampoco quiero que me demanden por coger algo que no es posible cogerlo». Ante cualquier duda razonable, la fuente queda fuera.
+- Orden del usuario: «llenar lo máximo posible de bases de datos MIT y Apache v2 que sí se pueda». Solo entran fuentes con licencia comprobada.
 - **Aprobadas para el Plan 4** (dictamen del 2026-12-06, no publicado: `docs/legal/fuentes-de-datos.md` §10.7; fichas en su §7):
   - durablenapkin/scamblocklist, con resta de NorwegianList;
   - infinitytec scams-and-phishing;
