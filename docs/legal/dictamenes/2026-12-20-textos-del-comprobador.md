@@ -144,9 +144,8 @@ debe ir acompañado de `shield_detail_no_list` (§9, C6).
 
 ### 4.2 `malware` (webs)
 
-- **Sin fuente en esta versión.** `ublock-badware` está fuera (su admisión dependía de una revisión propia, entrada
-  por entrada, y la categoría quedó retirada el 20 de diciembre de 2026). `check_signal_list_malware`,
-  `danger_title_malware`, `allow_danger_text_malware` y `category_malware` no se muestran.
+- **Sin fuente en esta versión.** `ublock-badware` está fuera de la V1 (decisión del titular; no valora la fuente).
+  `check_signal_list_malware`, `danger_title_malware`, `allow_danger_text_malware` y `category_malware` no se muestran.
 - La app dice que falta la lista: `shield_detail_no_list` («Sin lista disponible: Webs de malware») y
   `module_status_no_list`, en lugar de «Activo».
 - **Para una fuente futura:** el texto del tipo («coincide con una entrada de la lista de malware conocido que usa

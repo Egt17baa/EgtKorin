@@ -381,8 +381,7 @@ CC BY 4.0 o CC0. Por eso **AdAway (CC Attribution 3.0) sigue rechazada.**
   relativo a infracciones. Se mitiga con la redacción neutra («figura en la lista X»), que no
   atribuye un delito a nadie, y con la corrección rápida.
 - **Condiciones:**
-  - solo dominios o hashes: nunca URL con ruta o parámetros, WHOIS, correos, nombres ni teléfonos
-    (la CallShield ya se rechazó por esto);
+  - solo dominios o hashes: nunca URL con ruta o parámetros, WHOIS, correos, nombres ni teléfonos;
   - una petición de oposición de una persona física se atiende añadiendo el dominio a
     `never-block` en la siguiente compilación, si no hay un motivo de seguridad claro y actual;
   - la ficha de la fuente anota si la lista contiene, por su naturaleza, dominios de particulares.

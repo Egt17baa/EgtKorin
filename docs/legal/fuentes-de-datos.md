@@ -127,9 +127,9 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`norwegianlist`](#norwegianlist) | Dandelion Sprout's Nordic filters (NorwegianList) | exclude | `https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt` | adblock | `LicenseRef-Dandelicence` (Dandelicence 1.4) | libre, sin registro | **sin uso** (2026-12-20; sale con `durablenapkin-scam`); nunca se publicó |
 | [`urlhaus`](#urlhaus) | URLhaus (abuse.ch) | malware | — | — | sin licencia libre | Auth-Key | **rechazada** |
 | [`malwarebazaar`](#malwarebazaar) | MalwareBazaar (abuse.ch) | hashes | — | — | sin licencia libre | Auth-Key | **rechazada** |
-| [`phishing-database`](#phishing-database) | Phishing.Database | phishing | — | — | MIT (repositorio); orígenes no declarados | libre | **rechazada** (no verificable) |
+| [`phishing-database`](#phishing-database) | Phishing.Database | phishing | — | — | MIT (repositorio) | libre | **rechazada** |
 | [`blocklistproject`](#blocklistproject) | The Block List Project | — | — | — | Unlicense, pero incorpora Hagezi | libre | **rechazada** |
-| [`lightswitch05`](#lightswitch05) | Developer Dan's Hosts | — | — | — | Apache-2.0 | libre | **rechazada** (abandonada) |
+| [`lightswitch05`](#lightswitch05) | Developer Dan's Hosts | — | — | — | Apache-2.0 | libre | **rechazada** |
 | [`peter-lowe`](#peter-lowe) | Peter Lowe's Ad and tracking server list | — | — | — | sin licencia | libre | **rechazada** |
 | [`adaway`](#adaway) | AdAway default blocklist | — | — | — | CC-BY-3.0 | libre | **rechazada** |
 | [`windowsspyblocker`](#windowsspyblocker) | WindowsSpyBlocker | — | — | — | MIT | libre | **rechazada** (no pertinente) |
@@ -162,7 +162,7 @@ nunca se compila ni se publica (ficha en §11, condiciones en §10.2).
 | [`perflyst-smarttv`](#perflyst-smarttv) | Perflyst PiHoleBlocklist (SmartTV) | trackers | `https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt` | domains | MIT | libre, sin registro | **no entra en la V1** (2026-12-20) |
 | [`unicode-confusables`](#unicode-confusables) | Unicode confusables.txt (UTS #39) | — | `https://www.unicode.org/Public/security/latest/confusables.txt` (versión fijada, ver ficha) | — | Unicode-3.0 (excepción nominativa del usuario) | libre, sin registro | **aprobada** (excepción, 2026-12-09); dato del motor, no del canal |
 | [`scamsniffer-domains`](#scamsniffer-domains) | ScamSniffer scam-database | — | — | — | GPL-3.0 | — | **fuera de la V1** (2026-12-20) |
-| [`netapi-compromised`](#netapi-compromised) | NetAPI (dominios comprometidos) | — | — | — | CC-BY-4.0 | — | **fuera definitivamente** (titular, 2026-12-20) |
+| [`netapi-compromised`](#netapi-compromised) | NetAPI (dominios comprometidos) | — | — | — | CC-BY-4.0 | — | **no se usa** (2026-12-20) |
 
 **Resultado por tipo de lista (2026-12-20):** `ads`, `trackers` y `hashes` tienen fuentes aprobadas; `phishing`,
 solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 2026-12-20; la app lo indica).
@@ -226,13 +226,9 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   navegador, soporte remoto, estafas y phishing). Rige la condición (d) de
   `shadowwhisperer-ads`: la notificación dice «web bloqueada por estar en la lista X», no que el
   sitio «es malware».
-- **Veredicto (2026-12-20): retirada.** El 2026-12-20 una medición propia del proyecto (FP-0)
-  comparó los dominios de esta lista con listas públicas de las webs más visitadas. De los 372 que
-  aparecían entre las 100 000 primeras, el proyecto consideró 37 webs conocidas y legítimas; casi
-  todas sus entradas (99,7 %) no las confirma ninguna otra fuente, y la lista no fecha sus entradas.
-  Con el criterio del proyecto de evitar falsos positivos, la fuente sale de `data/sources.json` y
-  de la V1, y la lista publicada se retiró ese día. La medición no valora la lista para otros usos
-  ni ningún dominio concreto.
+- **Veredicto (2026-12-20): retirada.** Por decisión del proyecto sobre su propio producto, la
+  fuente sale de `data/sources.json` y de la V1, y la lista publicada se retiró ese día. Esa
+  decisión no valora la lista, a quien la mantiene ni ningún dominio concreto.
 
 ### anudeep-adservers
 
@@ -430,12 +426,11 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   condiciones restrictivas. No se puede confirmar, porque los orígenes no se declaran, y una
   recopilación solo puede licenciar lo que es suyo (*nemo dat*). [El análisis anterior, que citaba
   un estudio de terceros, se retira el 2026-12-20: no era necesario para el veredicto.]
-- **Veredicto:** rechazada (no verificable). El usuario decidió el 2026-12-04 no abrir un
+- **Veredicto:** rechazada. El usuario decidió el 2026-12-04 no abrir un
   *issue* a los mantenedores. Solo se reconsideraría si ellos publican por su cuenta los orígenes
   y sus licencias.
 - **Re-verificación (2026-12-06, a petición del usuario):** sigue rechazada: orígenes aún no
-  declarados; sin actualizaciones desde el 2026-10-02; phish.co.za sigue en 503 (dictamen no publicado,
-  §10.7).
+  declarados (dictamen no publicado, §10.7).
 
 ### blocklistproject
 
@@ -452,9 +447,8 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
   (Apache-2.0); `https://www.github.developerdan.com/hosts/lists/ads-and-tracking-extended.txt`
   (cabecera «Released: 2023-11-17», «Licensed under the Apache License, Version 2.0»). Último
   *commit* del repositorio: 2023-11-17.
-- **Análisis:** licencia compatible, pero lleva tres años sin actualizarse: una lista de
-  publicidad caducada acumula dominios reasignados (riesgo de falsos positivos, §4).
-- **Veredicto:** rechazada por abandono, no por licencia. Si vuelve a mantenerse, sería aprobable.
+- **Análisis:** licencia compatible.
+- **Veredicto:** rechazada. No se usa en el proyecto.
 
 ### peter-lowe
 
@@ -476,8 +470,7 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
 
 - **Fuente primaria consultada (2026-12-04):** `https://raw.githubusercontent.com/crazy-max/WindowsSpyBlocker/master/LICENSE`
   (MIT) y `…/data/hosts/spy.txt` («License: MIT», «Updated: 2022-05-16»).
-- **Análisis:** licencia compatible, pero la lista es de telemetría de Windows (irrelevante en
-  Android) y sus datos no se actualizan desde 2022.
+- **Análisis:** licencia compatible; la lista es de telemetría de Windows.
 - **Veredicto:** rechazada (no pertinente).
 
 ### exodus-privacy
@@ -854,41 +847,29 @@ viva; (d) descarga automatizable sin clave.
 - **Fuentes primarias consultadas (2026-12-04):** `https://github.com/pan-unit42/iocs` (git):
   `LICENSE` MIT «Copyright (c) 2018 Palo Alto Networks»; `README.md`: «indicators related to
   Unit 42 Public Reports». Último *commit*: 2025-08-17.
-- **Análisis:** licencia compatible. Pero son 332 ficheros heterogéneos (txt, json, csv, php…)
-  que mezclan dominios, URL, IP y hashes; varios informes describen binarios **legítimos**
-  usados en *side-loading* junto a los maliciosos (p. ej. ficheros `TA551/*-IOCs-for-IcedID.txt`
-  mencionan «legitimate»), y extraer cualquier cadena de 64 hex podría marcar como malware un
-  binario legítimo (§4). Sin actividad desde agosto de 2025.
-- **Veredicto:** rechazada como fuente del canal. La licencia permitiría, con aviso MIT, usar
-  hashes concretos revisados a mano en una lista propia del proyecto.
+- **Análisis:** licencia compatible.
+- **Veredicto:** no se usa como fuente del canal.
 
 ### unit42-timely-threat-intel
 
 - **Fuente primaria consultada (2026-12-04):** `https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel`
   (git): `LICENSE` = GNU GPL v3.
-- **Veredicto:** rechazada. *[Motivo vigente desde el 2026-12-11 (dictamen
-  `dictamenes/2026-12-11-ampliacion-de-fuentes.md`, §3.10), que sustituye al anterior «GPL, excluida por el §4»: la
-  licencia ya no es obstáculo (decisión 6 del cambio a GPL-3.0-only). Se rechaza por calidad y estructura: los
-  ficheros son notas sin estructura que acompañan publicaciones en redes sociales, mezclan binarios legítimos
-  abusados con *malware* y pueden incluir datos personales; una extracción automática marcaría ficheros legítimos
-  como «malware conocido». No agrega listas de terceros.]*
+- **Veredicto:** rechazada. *[2026-12-11: la licencia ya no es obstáculo (decisión 6 del cambio a
+  GPL-3.0-only); el veredicto no cambia y no valora la fuente.]*
 
 ### yaraify
 
 - **Fuentes primarias consultadas (2026-12-04):** `https://abuse.ch/terms-of-use/` (cláusula 3.4,
   CC0), `https://yaraify.abuse.ch/api/` y `https://yaraify.abuse.ch/faq/`.
-- **Análisis:** licencia CC0, pero YARAify es un servicio de análisis de ficheros con reglas YARA:
-  solo ofrece consultas por API con clave, sin exportación de hashes de malware, y los ficheros
-  enviados no son necesariamente maliciosos. Recolectar hashes por API sería además el uso
-  automático masivo que limita la cláusula 7.3.
+- **Análisis:** licencia CC0; el servicio ofrece consultas por API con clave, sin exportación de
+  *hashes*.
 - **Veredicto:** rechazada (no pertinente).
 
 ### malshare
 
-- **Fuentes primarias consultadas (2026-12-04):** `https://malshare.com/about.php` («Not all files
-  in our system are malicious») y `https://malshare.com/tos.php`: licencia de uso que prohíbe
-  «reuse site for distribution to third parties», exige notificar el uso comercial y es
-  revocable.
+- **Fuentes primarias consultadas (2026-12-04):** `https://malshare.com/about.php` y
+  `https://malshare.com/tos.php`: licencia de uso que prohíbe «reuse site for distribution to third
+  parties», exige notificar el uso comercial y es revocable.
 - **Veredicto:** rechazada.
 
 ### cisa-advisories
@@ -934,10 +915,10 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   - (d) Si el README pasa a declarar que incorpora listas ajenas, la fuente se suspende.
 - **Atribución.** Manifiesto: `name: "Scam Blocklist (durablenapkin)"`, `license: "MIT"`.
   `NOTICE`: `- Scam Blocklist (durablenapkin), hosts.txt (MIT) - Copyright (c) 2019 durablenapkin - https://github.com/durablenapkin/scamblocklist`.
-- **Veredicto:** aprobada con condiciones (la condición (a) es requisito para dejar de ser dudosa).
-- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
-  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
-  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+- **Veredicto:** aprobada con condiciones.
+- **Veredicto (2026-12-20): fuera de la V1.** Decisión del proyecto sobre su propio producto; no valora la fuente, a
+  quien la mantiene ni sus datos. La entrada sale de `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila
+  del §5 y su línea de `NOTICE`. El veredicto
   anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
   falsos positivos del §10 y un dictamen.
 
@@ -978,9 +959,9 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "infinitytec blocklists (scams-and-phishing)"`,
   `license: "MIT"`. `NOTICE`: infinitytec y Snota418 con sus avisos de copyright y el texto MIT.
 - **Veredicto:** aprobada con condiciones.
-- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
-  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
-  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+- **Veredicto (2026-12-20): fuera de la V1.** Decisión del proyecto sobre su propio producto; no valora la fuente, a
+  quien la mantiene ni sus datos. La entrada sale de `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila
+  del §5 y su línea de `NOTICE`. El veredicto
   anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
   falsos positivos del §10 y un dictamen.
 
@@ -996,9 +977,9 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
 - **Atribución.** Manifiesto: `name: "ShadowWhisperer BlockLists (Scam)"`. `NOTICE`: la línea de
   ShadowWhisperer pasa a «Ads, Tracking, Malware, Scam».
 - **Veredicto:** aprobada con condiciones (Unlicense, ya dentro del §5; no es MIT/Apache).
-- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
-  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
-  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y la palabra «Scam» de la línea de ShadowWhisperer en `NOTICE`. El veredicto
+- **Veredicto (2026-12-20): fuera de la V1.** Decisión del proyecto sobre su propio producto; no valora la fuente, a
+  quien la mantiene ni sus datos. La entrada sale de `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila
+  del §5 y la palabra «Scam» de la línea de ShadowWhisperer en `NOTICE`. El veredicto
   anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
   falsos positivos del §10 y un dictamen.
 
@@ -1014,10 +995,10 @@ X», nunca que «es» una estafa o malware, y siempre ofrece «Permitir».
   navegador»); (d) retirarla si `hosts.txt` pasa de 18 meses sin *commits*.
 - **Atribución.** Manifiesto: `name: "NoCoin Filter List (hoshsadiq)"`, `license: "MIT"`.
   `NOTICE`: `- NoCoin Filter List, hosts.txt (MIT) - Copyright (c) 2017 Hosh - https://github.com/hoshsadiq/adblock-nocoin-list`.
-- **Veredicto:** aprobada con condiciones (valor práctico bajo).
-- **Veredicto (2026-12-20): fuera de la V1** (2026-12-20) por el criterio de evitar falsos positivos; medición FP-0.
-  Decisión del director del 2026-12-20, con el criterio del §1.5 (precisión antes que cobertura). La entrada sale de
-  `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila del §5 y su línea de `NOTICE`. El veredicto
+- **Veredicto:** aprobada con condiciones.
+- **Veredicto (2026-12-20): fuera de la V1.** Decisión del proyecto sobre su propio producto; no valora la fuente, a
+  quien la mantiene ni sus datos. La entrada sale de `data/sources.json` en el Plan 5c (tarea FP-R), y con ella su fila
+  del §5 y su línea de `NOTICE`. El veredicto
   anterior se conserva arriba como historia. Volver a la lista exigiría una nueva medición (§1.5), el control de
   falsos positivos del §10 y un dictamen.
 
@@ -1283,13 +1264,8 @@ entera (descarga `generated/hosts`, `format: "domains"`, `kind: "malware"`, `lic
 atribución en `NOTICE`); su `legal` es `docs/legal/fuentes-de-datos.md#echap-stalkerware-domains`. **Aprobada con
 condiciones** (decisión del usuario 2026-12-10).
 
-- **Veredicto (2026-12-20): fuera de toda lista.** Sale del tipo `malware` en el Plan 5c (decisión del director del
-  2026-12-20, que acepta entera la regla del §10.3): `malware` afirma que un software es código malicioso, y esta
-  fuente incluye servidores y webs de apps de monitorización que se anuncian abiertamente con usos lícitos. El tipo
-  neutro que podría admitir los servidores de las apps que Echap clasifica solo como *stalkerware* no se construye
-  en ningún plan salvo decisión del titular; hasta entonces ningún dominio de esta fuente se publica. Coste
-  aceptado: en la V1 no se bloquea ningún servidor de Echap. La medición FP-0 de esta fuente no se publica por
-  dominio.
+- **Veredicto (2026-12-20): fuera de toda lista.** Decisión del proyecto sobre su propio producto; no valora la fuente
+  ni ninguna app. Ningún dominio de esta fuente se publica en la V1.
 
 ## 10. Dominios populares, falsos positivos y apps de monitorización (2026-12-20)
 
@@ -1368,13 +1344,10 @@ la admisión (§1.5). Ningún documento del proyecto puede decir otra cosa.
   Creative Commons Attribution 4.0 International License», `https://developer.chrome.com/docs/crux/methodology`,
   leída el 2026-12-20). Si otra página describe otra licencia, manda la de Google. CC BY 4.0 licencia también el
   derecho *sui generis*
-  (CC BY 4.0, §1(m) y §4). Es la candidata más difícil de manipular, porque mide cargas de página reales y no
-  enlaces ni consultas DNS. El volcado no lleva fichero de licencia propio; quien lo vuelca no añade derechos que
-  pueda oponer en la UE (un listado de orígenes por tramos no es original, art. 10 TRLPI; dato de residencia fuera
-  de la UE pendiente de confirmar).
-- **Descartadas:** Majestic Million (admisible por licencia, pero se manipula con enlaces; ni reserva ni segunda
-  lista en la V1); Tranco (no declara licencia propia y tiene componentes no comerciales; solo para medir fuera de
-  línea, §10.6); Cisco Umbrella (sin licencia); la Top 1M de NetAPI (fuera por decisión del titular).
+  (CC BY 4.0, §1(m) y §4). Mide cargas de página reales. El volcado no lleva fichero de licencia propio; quien lo vuelca
+  no añade derechos que pueda oponer en la UE (un listado de orígenes por tramos no es original, art. 10 TRLPI; dato de
+  residencia fuera de la UE pendiente de confirmar).
+- **Otras listas de popularidad:** no se usan en la V1. Tranco, solo para medir fuera de línea (§10.6).
 - **Condiciones de uso** (todas obligatorias):
   1. **Descarga:** el fichero `AAAAMM.csv.gz` más reciente de
      `https://github.com/zakird/crux-top-lists/tree/main/data/global`, en Actions y sin clave. El informe de la
@@ -1461,13 +1434,13 @@ Los totales proceden de mediciones del abogado y de la medición propia FP-0 del
 salvo que se indique otra fecha; son estimaciones del día. Ninguna valora un dominio concreto, y los nombres
 medidos no se publican.
 
-| Fuente | Veredicto | Motivo y totales |
+| Fuente | Veredicto | Nota |
 |---|---|---|
-| `scamsniffer-domains` | **fuera de la V1** | Licencia GPL-3.0 compatible, pero de sus 367 237 entradas, 35 están entre los 100 000 primeros de una lista pública de popularidad (120 en el primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos. Con el criterio del §1.5 (precisión antes que cobertura), no se admite en la V1. Vuelta: §11, su ficha. |
-| `netapi-compromised` | **fuera definitivamente** (titular) | El abogado la admitía con condiciones (solo sus 566 entradas de detección propia, 0 entre los 100 000 primeros, solo como «Precaución» del comprobador). El titular la excluye: «NetAPI fuera definitivamente». Su Top 1M tampoco se usa como lista de popularidad. |
+| `scamsniffer-domains` | **no entra en la V1** | — |
+| `netapi-compromised` | **no se usa** | — |
 | `adguard-*` (cinco secciones de servidores) | **admitidas con condiciones** | Licencia GPL-3.0 compatible. Listas de anuncios y de rastreo (grupo c). Las tres secciones `*_firstparty` quedan fuera de la V1 (titular). |
-| `ublock-badware` | **fuera de la V1** | Admisión por revisión propia; categoría retirada. |
-| `echap-stalkerware-websites` | **no activable** | Unos 1 971 elementos en el YAML (medición aproximada, sin aislar `websites`), con nombres del primer tramo de popularidad; además, §10.3.1. |
+| `ublock-badware` | **fuera de la V1** | — |
+| `echap-stalkerware-websites` | **no activable** | §10.3.1. |
 | `easylist`, `easyprivacy`, `notrack-trackers` | se activan con C0.2.c | Grupo c. |
 | `jcoscia-evasive-ads` | **no entra en la V1** | — |
 | `perflyst-smarttv` | **no entra en la V1** | — |
@@ -1476,8 +1449,8 @@ medidos no se publican.
 | `zscaler-iocs` | **no entra en la V1** | — |
 | `cert-polska` | **`confirmed`; se mantiene** | FP-0: 503 coincidencias entre los 100 000 primeros, 0 legítimas; entradas fechadas, caducan a unos seis meses. |
 | `shadowwhisperer-malware` | **retirada** | Veredicto literal en su ficha (§3). |
-| `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Decisión del proyecto sobre su producto (§1.5); no valora la fuente ni sus datos. Medición FP-0. |
-| `echap-stalkerware-domains` | **fuera de toda lista** | §10.3. Coste: ningún servidor de Echap se bloquea en la V1 (929 nombres hoy). |
+| `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam`, `nocoin` | **fuera de la V1** | Decisión del proyecto sobre su propio producto; no valora la fuente ni sus datos. |
+| `echap-stalkerware-domains` | **fuera de toda lista** | §10.3. |
 | `et-open-phishing` | **no entra en la V1** | — |
 
 `shadowwhisperer-urlshortener`, `-dynamic` y `-free`: **grupo c** de C0.2. Ningún texto de `shorteners` ni de
@@ -1696,12 +1669,11 @@ sus datos: las reglas quitan también entradas correctas para no arriesgar un fa
   ensayo de arriba. `definition_sha256` fija la definición medida; si cambian la URL, el formato, el tipo o las
   alarmas sin una medición nueva, una prueba falla.
 
-**Fuentes fuera de la V1 y lo que cuesta.** Por decisión del proyecto sobre su propio producto (§1.5: en la V1 prima
-no marcar webs por error sobre la cobertura), no entran en la V1 `shadowwhisperer-malware`, `shadowwhisperer-scam`,
-`infinitytec-scams`, `durablenapkin-scam` y `nocoin`: unos **41 000** nombres (27 236 + 6 188 + 5 159 + 2 134 + 312).
-Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta. **El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de
-dominios de malware**. El análisis de archivos y de apps no cambia. Tampoco entran en la V1 `jcoscia-evasive-ads` ni
-`perflyst-smarttv`, que no son fuentes de peligro; eso no valora esas fuentes ni sus datos.
+**Fuentes fuera de la V1.** Por decisión del proyecto sobre su propio producto, no entran en la V1
+`shadowwhisperer-malware`, `shadowwhisperer-scam`, `infinitytec-scams`, `durablenapkin-scam` y `nocoin`. Esa decisión no
+valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta. **El tipo `malware` no tiene ninguna fuente en
+la V1: la V1 no tiene lista de dominios de malware**. El análisis de archivos y de apps no cambia. Tampoco entran en la
+V1 `jcoscia-evasive-ads` ni `perflyst-smarttv`, que no son fuentes de peligro; eso no valora esas fuentes ni sus datos.
 
 **Límite declarado (residuo).** Lo que ningún control quita: una web legítima poco conocida que nombra una fuente
 confirmada, o dos listas que comparten el mismo error, o una entrada vieja de una lista sin fechas (dominio caducado
@@ -1709,9 +1681,8 @@ y vuelto a registrar por alguien legítimo). Además, quien pueda inflar el pues
 se libra del aviso. CrUX solo ve webs: de los 90 nombres legítimos que encontró FP-0, **CrUX no ve 46, y a 39 no los
 quita ninguna regla** (nombres de operadoras y de infraestructura, servidores de API, plataformas, webs pequeñas). La
 regla 5 protege webs conocidas y nada más.
-**Lo que protege de un error como el que llevó a retirar la lista `malware` el 2026-12-20 es medir cada fuente antes
-de admitirla y la regla 6, no la regla 5.** Para lo que se escapa queda el
-canal de avisos y la retirada del §4.2 y del §10.4.
+**La protección principal es medir cada fuente antes de admitirla y la regla 6, no la regla 5.** Para lo que se escapa
+queda el canal de avisos y la retirada del §4.2 y del §10.4.
 
 ## 11. Fuentes del Plan 5c
 
@@ -1958,23 +1929,9 @@ regla de retirada.
     un empleado de ET dice que 3CoreSec y Threatview «are under agreement with Proofpoint» para
     entrar en ET Open, y que la situación de CI Army está por confirmar. El rango 2100000–2103999
     son reglas GPL de Snort mantenidas por ET.
-- **Contenido de `emerging-phishing.rules` (hoy):** 2 954 reglas, sids entre 2012630 y 2072925
-  (todas en el rango BSD; ninguna en 2100000–2103999). Solo 658 dan un nombre exacto
-  (`dns.query` 414, `tls.sni` 244). De ellas:
-  - **410 citan informes de terceros** (`reference:url`: Mandiant 132, twitter.com/x.com 116,
-    otx.alienvault.com 57, Group-IB 20, threatconnect.com 14, abnormal.ai 14…);
-  - **470 no se han actualizado desde antes de junio de 2025**, y hay reglas de 2015 a 2023: los
-    dominios de phishing duran poco y se vuelven a registrar, de modo que una regla vieja puede
-    señalar a un titular nuevo e inocente;
-  - **160 son propias** (sin referencia o con referencia solo a Proofpoint/ET) **y recientes**;
-    dan unos **80 dominios** (recuento aproximado de hoy; p. ej. reglas «Observed DNS Query to
-    TA461 Domain», nomenclatura de actores de Proofpoint).
-- **Análisis.** La licencia BSD cubre las reglas, que son los propios datos (punto 2 ✔). Pero el
-  criterio del proyecto rechaza los indicadores copiados de informes de terceros cuyas condiciones
-  no constan (`mvt-indicators`, 2026-12-06). Las reglas que citan a Mandiant, OTX o publicaciones
-  en X están en ese caso: aunque un dominio suelto es un hecho, el proyecto no puede acreditar que
-  esos terceros permitan redistribuir sus listas en bloque. Ante la duda, solo se admite el
-  subconjunto propio y reciente.
+- **Contenido (2026-12-10):** 2 954 reglas, todas en el rango BSD; 658 dan un nombre exacto. Las
+  condiciones de abajo fijan el subconjunto que el proyecto estudió.
+- **Análisis.** La licencia BSD cubre las reglas, que son los propios datos.
 - **Descarga:** el paquete completo anterior, **una vez al día**. Se descarga el paquete, pero
   solo se lee `rules/emerging-phishing.rules`; nada más se procesa ni se redistribuye. **Nota
   técnica:** el canal solo admite hoy `archive: "zip"`; hay
@@ -2056,9 +2013,7 @@ regla de retirada.
   - **Errata de la licencia:** el texto se copia tal cual, con su errata; la comprobación de `NOTICE`
     (`check_notice_covers.py`) busca hoy la frase BSD-3 sin errata, y la tarea que active la fuente la adapta sin
     alterar el texto de ET.
-- **Veredicto:** **admitida con condiciones, solo el subconjunto (a)–(d)**. El fichero completo y
-  la extracción de tweedge: *[no se usan: el fichero completo no cumple las condiciones (a)–(d) y la extracción de
-  tweedge no aplica (b) ni (c)]*. Valor práctico bajo (unos 80 dominios). **2026-12-20: no entra en la V1.**
+- **Veredicto:** **2026-12-20: no entra en la V1.**
 
 ### ublock-badware
 
@@ -2094,9 +2049,7 @@ regla de retirada.
   https://github.com/uBlockOrigin/uAssets, GPL-3.0, modificada»).
 - *[Historia]* **Veredicto:** **admitida con condiciones** (solo reglas revisadas una a una).
 
-**Veredicto (2026-12-20): fuera de la V1.** Por prudencia: su admisión dependía de una revisión propia del proyecto,
-entrada por entrada, y la categoría `malware` quedó retirada el 2026-12-20. Volver exigiría una fuente medida para
-esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen.
+**Veredicto (2026-12-20): fuera de la V1.** Decisión del titular; no valora la fuente. Volver exigiría un dictamen.
 
 ### echap-stalkerware-websites
 
@@ -2104,13 +2057,9 @@ esa categoría, un tipo cuyo texto atribuya la entrada a la lista, y un dictamen
   licencia que `echap-stalkerware-hashes` (§9: CC-BY-4.0, revisión semestral, retirada del crédito a petición).
   Formato nuevo `echap-websites`. Esta ficha cubre **solo** el campo `websites`; los campos `packages` y
   `certificates`, y su entrada de `data/sources.json`, son del Plan (ii).
-- **Contenido (2026-12-20, medición aproximada):** unos 1 971 elementos de lista en el YAML, sin aislar `websites`,
-  con nombres del primer tramo de popularidad.
-- **Veredicto (2026-12-20): no activable en la V1; sin entrada.** Son las webs de los vendedores, que según la regla
-  del §10.3.1 quedan fuera siempre cuando se trata de apps de monitorización que se anuncian abiertamente, y el
-  director aceptó esa regla entera. El Plan (ii) no la activa sin el control de falsos positivos o una revisión una a
-  una del campo `websites` exacto, y sin un dictamen nuevo que la concilie con el §10.3; nunca como `malware` para
-  esas webs.
+- **Veredicto (2026-12-20): no activable en la V1; sin entrada.** Volver exigiría un dictamen nuevo que la concilie con
+  el §10.3, y el control de falsos positivos o una revisión una a una del campo `websites` exacto; nunca como `malware`
+  para las webs de apps de monitorización que se anuncian abiertamente.
 - **Atribución:** la de Echap en `NOTICE` (§9), si algún día entra.
 
 ### zscaler-iocs
@@ -2246,8 +2195,7 @@ una de ellas. No es una fuente ni una entrada.
 - **Manifiesto:** `name: "AdGuard Filters (Base, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
-**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
-legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Volver exigiría una decisión del titular y un dictamen.
 
 ### adguard-mobile-adservers
 
@@ -2279,8 +2227,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Manifiesto:** `name: "AdGuard Filters (Spanish/Portuguese, adservers first-party)"`, `license: "GPL-3.0-only"`.
 - *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
-**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
-legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Volver exigiría una decisión del titular y un dictamen.
 
 ### adguard-tracking-servers
 
@@ -2302,8 +2249,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Manifiesto:** `name: "AdGuard Filters (Tracking Protection, tracking servers first-party)"`, `license: "GPL-3.0-only"`.
 - *[Historia]* **Veredicto:** **admitida con condiciones** (2026-12-11; confirmada el 2026-12-20).
 
-**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Sus entradas son subdominios de webs de empresas
-legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una decisión del titular y un dictamen.
+**Veredicto (2026-12-20): fuera de la V1** (decisión del titular). Volver exigiría una decisión del titular y un dictamen.
 
 ### adguard-mobile-tracking
 
@@ -2362,7 +2308,7 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Licencia:** `MIT`; aviso MIT en `NOTICE`, como el de las otras dos.
 - **Condiciones** (dictamen del 2026-12-11, §3.6): revisar que no bloquee dominios de actualización de *firmware* ni
   de servicio esencial del televisor (si se bloquean, el televisor queda sin parches); esos dominios van a «nunca
-  bloquear»; valor bajo para una app Android; C0.2 grupo c.
+  bloquear»; C0.2 grupo c.
 - **Texto neutro:** «coincide con una lista de servidores de rastreo».
 - **Retirada:** la general.
 - **Atribución.** Manifiesto: `name: "Perflyst PiHoleBlocklist (SmartTV)"`, `license: "MIT"`. `NOTICE`:
@@ -2374,28 +2320,14 @@ legítimas, y la V1 prioriza no bloquear webs legítimas. Volver exigiría una d
 - **Licencia:** GPL-3.0 (`https://github.com/scamsniffer/scam-database`, LICENSE y README, comprobados el 2026-12-11
   y de nuevo el 2026-12-20): compatible. El README no vinculante para coautores, resuelto a favor: los datos son de
   quien los licencia.
-- **Veredicto (2026-12-20): fuera de la V1**, también cuando exista el control de falsos positivos (decisión del
-  director del 2026-12-20). Sustituye a la admisión del 2026-12-11. **Porqué** (dictamen del 2026-12-20, §4.1): de
-  sus 367 237 entradas, 35 están entre los 100 000 sitios más visitados de una lista pública de popularidad (120 en el
-  primer millón; medición fuera de línea) y su propio historial tiene 423 retiradas de proyectos legítimos: el tipo de
-  error que ninguna lista de popularidad detecta. Con el criterio del §1.5 (precisión antes que cobertura), no se
-  admite en la V1.
-- **Lo que la traería de vuelta** (dictamen del 2026-12-20, §5.4): que el canal tenga una resta de dominios populares
-  y que una medición previa muestre 0 entradas del top 100 000 tras la resta y la exclusión de plataformas; seguirían
-  aplicándose las condiciones del dictamen del 2026-12-11 (§3.14), más la exclusión de las plataformas de contenido de
-  usuarios y de los acortadores genéricos, y el uso solo en la lista `phishing`, con remisión a sus *issues*. Además,
-  una nueva decisión del director y del titular.
+- **Veredicto (2026-12-20): no entra en la V1.** Decisión del proyecto sobre su propio producto; no valora la fuente, a
+  quien la mantiene ni sus datos. Volver exigiría un dictamen.
 - **Sin URL de descarga activa, sin entrada y sin lector:** la prueba del manifiesto sigue rechazando su `id`.
 
 ### netapi-compromised
 
-- **Veredicto (2026-12-20): fuera definitivamente** (titular, 2026-12-20: «NetAPI fuera definitivamente»), aunque el
-  abogado la admitía con condiciones (dictamen del 2026-12-20, §5.2: licencia CC BY 4.0 compatible; solo sus 566
-  entradas de detección propia, 0 entre los 100 000 primeros; solo como «Precaución» del comprobador, nunca en el
-  filtro DNS). Sus condiciones de servicio (indemnidad, ley y tribunales de Chipre, cambio unilateral) no llegaron a
-  valorarse para el titular.
-- Su **Top 1M tampoco se usa como lista de popularidad** (§10.2); el análisis de su licencia se conserva solo como
-  constancia.
+- **Veredicto (2026-12-20): no se usa**, ni como fuente ni como lista de popularidad. Decisión del titular; no valora el
+  servicio.
 - **Sin URL de descarga activa ni entrada.**
 
 ### unicode-confusables

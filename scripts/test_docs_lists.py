@@ -627,13 +627,13 @@ FP_SECTION_NEEDLES = (
     "máx(10; 2 × medido + 5)", "máx(0,005; 2 × medido, redondeado al alza a la milésima)",
     # The dry run, in totals.
     "**130 972**", "**380**", "regla 5: 374", "**0,29 %**", "**0** problemas",
-    # The five sources out of V1 and their cost; malware without any source (R-137; amendment 70).
+    # The five sources out of V1; malware without any source (R-137; amendment 70). Their status, never a reason.
     "`shadowwhisperer-malware`", "`shadowwhisperer-scam`", "`infinitytec-scams`", "`durablenapkin-scam`", "`nocoin`",
-    "**41 000**", "El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de dominios de malware",
+    "Por decisión del proyecto sobre su propio producto, no entran en la V1",
+    "El tipo `malware` no tiene ninguna fuente en la V1: la V1 no tiene lista de dominios de malware",
     # R-133, said as it is (§69.2), and the accepted cost of rule 5 on cert-polska.
     "Lo que ningún control quita", "**CrUX no ve 46, y a 39 no los quita ninguna regla**",
-    "**Lo que protege de un error como el que llevó a retirar la lista `malware` el 2026-12-20 es medir cada fuente "
-    "antes de admitirla y la regla 6, no la regla 5.**",
+    "**La protección principal es medir cada fuente antes de admitirla y la regla 6, no la regla 5.**",
     # Counsel's lote 5c final, point 4: totals next to a source's name are no assessment of it.
     "Que el control quite una entrada no significa que la fuente se haya equivocado ni es una valoración de la fuente o "
     "de sus datos", "Esa decisión no valora esas fuentes, a quienes las mantienen ni ninguna entrada concreta.",
