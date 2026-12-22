@@ -1581,8 +1581,9 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
     y sus padres hasta `R(E)`, nunca más arriba (así `evil.pages.dev` es su propia cadena con `pages.dev` en
     `hosting`, y `x.firebaseio.com` con `firebaseio.com` en `--tenancy`).
   - **Reglas de peligro**, en este orden; la entrada sale por la primera que la toca, que es la que se cuenta:
-    (1) `E` es un sufijo público o el apex de una plataforma de `hosting` o de `--tenancy`; (1b) `E` es una
-    dirección IP literal (todas sus etiquetas numéricas, en decimal o `0x…`, o una IPv6); (2) `E` está en
+    (1) `E` es un sufijo público o el apex de una plataforma de `hosting` o de `--tenancy`, o una
+    entrada de **sufijo** que es padre de uno (la exacta sobre ese padre se queda); (1b) `E` es una dirección
+    IP literal (todas sus etiquetas numéricas, en decimal o `0x…`, o una IPv6); (2) `E` está en
     `--exact-user-content`; (3) un nombre de la cadena está en never-block o es un dominio oficial de
     `--brands` (los nombres protegidos cubren así sus subdominios hasta `R(E)`; el §100.8 extiende los dominios
     oficiales a los tipos de peligro), o `E` es una entrada de sufijo padre de un nombre protegido; (4) `R(E)`
@@ -1784,7 +1785,8 @@ korin lists build --sources <sources.json> --downloads <dir> --own <data/lists> 
   `--own-exact hosting=`, `--tenancy` o `--exact-user-content`. De una regla `*.nombre` se preguntan los nombres
   que la cumplen y que traen las fuentes de peligro (y `nombre`, solo si es un dominio de primer nivel); el de una
   excepción `!nombre` no se pregunta. Con uno solo, la compilación falla con 2 (`danger_list_shared_name`), con el
-  recuento por tipo y nunca los nombres. No mira las entradas de sufijo que son **padre** de uno de esos nombres.
+  recuento por tipo y nunca los nombres. No mira las entradas de sufijo que son **padre** de uno de esos nombres:
+  las de un sufijo público, `hosting` o `--tenancy` las quita antes la regla 1, sin hacer fallar la compilación.
 - **Volcado para la puerta de salida (`--dump-entries`, plan 5c Tarea FP-4)**: directorio que **nunca** puede
   estar dentro de `--out` (error 1, la misma comprobación que `--fp-report`). Con la compilación correcta, escribe
   `<tipo>.txt` de cada tipo de peligro (`phishing`, `malware`), de `shorteners` y `hosting` y de `ads` y `trackers`

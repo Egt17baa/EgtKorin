@@ -147,6 +147,10 @@ class Psl:
     def __init__(self, exact=(), wildcard=(), exception=()):
         self.exact, self.wildcard, self.exception = set(exact), set(wildcard), set(exception)
 
+    def suffix_parents(self):
+        """Every name with a public suffix of the list under it; `*.name` puts one under `name` itself."""
+        return {p for n in self.exact | self.wildcard for p in proper_parents(n)} | self.wildcard
+
     def _prevailing(self, name):
         """(labels of the public suffix, whether a rule of the list gave it), or None for an empty name."""
         labels = name.split(".")
@@ -371,6 +375,8 @@ class Rules:
         self.hosting = {h for h in hosting if psl.is_known_suffix(h)
                         or not any(n in self.protected for n in [h] + proper_parents(h))}
         self.protected_parents = {p for n in self.protected for p in proper_parents(n)}
+        # A suffix entry above a public suffix or a platform would block the sites of everyone under it (rule 1).
+        self.shared_parents = psl.suffix_parents() | {p for h in self.hosting for p in proper_parents(h)}
         self.exact = set(exact_user_content)
         self.tlds = {r[4:] for r in restricted if r.startswith("tld:")}
         self.cc2 = {r[4:] for r in restricted if r.startswith("cc2:")}
@@ -427,6 +433,8 @@ class Rules:
         r = self.registrable(name)
         if r is None:
             return "1b" if is_ip_literal(name) else "1"
+        if suffix and name in self.shared_parents:
+            return "1"
         if name in self.exact:
             return "2"
         chain = self.chain(name, r)

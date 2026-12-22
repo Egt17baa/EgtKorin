@@ -51,6 +51,8 @@ storage.googleapis.com	phishing	1
 evil.pages.dev	phishing	-
 x.firebaseio.com	phishing	-
 bucket.storage.googleapis.com	phishing	-
+||googleapis.com^	phishing	1
+googleapis.com	phishing	-
 x.github.io	phishing	-
 23.109.87.170	phishing	1b
 0x7f.1	malware	1b

@@ -285,6 +285,19 @@ impl PublicSuffixes {
             .is_some_and(|p| p.explicit && p.suffix_labels == p.labels)
     }
 
+    /// Every name that has a public suffix of the list under it, with repeats: the proper parents
+    /// of each rule and, for `*.name`, `name` too. An exception adds none (it names no suffix).
+    pub fn suffix_parents(&self) -> impl Iterator<Item = &str> {
+        let exact = (0..self.exact.len()).map(|i| (self.exact.name(i), false));
+        let wildcard = (0..self.wildcard.len()).map(|i| (self.wildcard.name(i), true));
+        exact.chain(wildcard).flat_map(|(name, own)| {
+            let above = name
+                .match_indices('.')
+                .filter_map(|(dot, _)| name.get(dot + 1..));
+            own.then_some(name).into_iter().chain(above)
+        })
+    }
+
     fn prevailing(&self, name: &str) -> Option<Prevailing> {
         let mut starts = [0u8; MAX_LABELS];
         let labels = label_starts(name, &mut starts)?;

@@ -22,7 +22,8 @@ pub type Entry = (String, MatchKind);
 /// reported ([`FpRule::label`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FpRule {
-    /// «1»: a public suffix, or the apex of a `hosting` platform or of the tenancy file.
+    /// «1»: a public suffix, or the apex of a `hosting` platform or of the tenancy file, or a
+    /// suffix entry that is a parent of one.
     SuffixOrPlatform,
     /// «1b»: an IP address (addresses are reassigned).
     IpLiteral,
@@ -155,6 +156,8 @@ pub struct FpContext {
     data: FpData,
     /// Proper parents of never-block names and official brand domains (rule 3, suffix entries).
     protected_parents: HashSet<String>,
+    /// Proper parents of the public suffixes and of the platform apexes (rule 1, suffix entries).
+    shared_parents: HashSet<String>,
     /// Rule 5 (empty while the popularity list is pending).
     popular: Popular,
     /// Proper parents of official brand domains (group (c)).
@@ -180,6 +183,8 @@ impl FpContext {
     pub fn new(psl: PublicSuffixes, data: FpData) -> FpContext {
         let protected_parents =
             parents_of(data.never_block.iter().chain(data.brand_official.iter()));
+        let mut shared_parents = parents_of(data.hosting.iter().chain(data.tenancy.iter()));
+        shared_parents.extend(psl.suffix_parents().map(str::to_owned));
         let brand_parents = parents_of(data.brand_official.iter());
         let mut rule7_parents: HashMap<String, String> = HashMap::new();
         for line in data.false_positives.keys() {
@@ -198,6 +203,7 @@ impl FpContext {
             psl,
             data,
             protected_parents,
+            shared_parents,
             brand_parents,
             rule7_parents,
             popular: Popular::default(),
@@ -342,6 +348,11 @@ pub fn danger_removal(
         return removal(rule, name, ctx.popular.rank(name));
     };
     let chain_rank = popularity_rank(ctx, name, &r);
+    // A suffix entry above a public suffix or a platform would reach the sites of everyone under
+    // it. An exact entry on the same name blocks only that name: it stays.
+    if *kind == MatchKind::Suffix && ctx.shared_parents.contains(name) {
+        return removal(FpRule::SuffixOrPlatform, name, chain_rank);
+    }
     if ctx.data.exact_user_content.contains(name) {
         return removal(FpRule::ExactUserContent, name, chain_rank);
     }
@@ -1119,6 +1130,44 @@ mod tests {
         let plain = ctx(|_| {});
         assert_eq!(danger_rule(&plain, &exact("pages.dev"), None), None);
         assert_eq!(danger_rule(&plain, &exact("web.app"), None), None);
+    }
+
+    #[test]
+    fn suffix_entry_parent_of_a_public_suffix_or_platform_is_removed() {
+        let psl = "// ===BEGIN ICANN DOMAINS===\ntest\n*.region.nube.test\n!libre.zona.test\n*.zona.test\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\nsitios.casa.test\n// ===END PRIVATE DOMAINS===\n";
+        let psl = PublicSuffixes::from_kps1(&kps1_from_psl_dat(psl).unwrap()).unwrap();
+        let data = FpData {
+            hosting: set(&["blogs.uno.test"]),
+            tenancy: set(&["apps.eu.dos.test"]),
+            ..FpData::default()
+        };
+        let c = FpContext::new(psl, data);
+        for name in [
+            "casa.test",
+            "nube.test",
+            "region.nube.test",
+            "zona.test",
+            "uno.test",
+            "dos.test",
+            "eu.dos.test",
+        ] {
+            assert_eq!(
+                danger_rule(&c, &suffix(name), None),
+                Some(FpRule::SuffixOrPlatform),
+                "{name}"
+            );
+            // An exact entry of the parent blocks only the parent itself: it stays.
+            assert_eq!(danger_rule(&c, &exact(name), None), None, "{name}");
+        }
+        // A name beside or under them has nothing shared below it.
+        for name in [
+            "otra.test",
+            "ana.blogs.uno.test",
+            "ana.sitios.casa.test",
+            "libre.zona.test",
+        ] {
+            assert_eq!(danger_rule(&c, &suffix(name), None), None, "{name}");
+        }
     }
 
     #[test]
