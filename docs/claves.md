@@ -7,7 +7,7 @@ mezclarse nunca (más una tercera, solo para la APK de prueba, apartado 3):
 |---|---|---|---|
 | **Clave de las listas** (Ed25519) | Firma `manifest.json` de la release `lists-current`; la app solo acepta listas con esa firma | Secreto `LISTS_SIGNING_KEY` del entorno de GitHub `lists` (solo rama `main`) + 2 copias fuera de línea | Se genera otra y se publica una app nueva que la acepte |
 | **Clave de la APK** (keystore PKCS12) | Firma la APK; Android solo deja actualizar una app firmada con la misma clave | Cuatro secretos `APK_*` del entorno de GitHub `release` (solo etiquetas `v*`) + 2 copias fuera de línea | **No se puede actualizar la app**: los usuarios tendrían que desinstalar y reinstalar |
-| **Clave de prueba** (keystore PKCS12) | Firma la APK «EgtKorin (prueba)» que se compila en cada `push` a `main`, para instalar una encima de otra | Clavero + cuatro secretos `PRUEBA_*` del entorno de GitHub `prueba` (solo rama `main`) | Se genera otra; la app de prueba se desinstala y se instala de nuevo (se pierden sus ajustes) |
+| **Clave de prueba** (keystore PKCS12) | Firma la APK «EgtKorin (prueba)» que se compila en cada `push` a `main`, para instalar una encima de otra | Gestor de contraseñas del titular + cuatro secretos `PRUEBA_*` del entorno de GitHub `prueba` (solo rama `main`) | Se genera otra; la app de prueba se desinstala y se instala de nuevo (se pierden sus ajustes) |
 
 Reglas comunes:
 
@@ -446,7 +446,7 @@ Abra una terminal en una carpeta de trabajo y copie esta orden tal cual:
 keytool -genkeypair -keystore egtkorin-prueba.p12 -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias clave-prueba -dname "CN=Egt17baa"
 ```
 
-`keytool` le pedirá una contraseña (dos veces). Cree antes en Clavero una contraseña **nueva**, larga y
+`keytool` le pedirá una contraseña (dos veces). Cree antes en su gestor de contraseñas una contraseña **nueva**, larga y
 aleatoria (no use la de la clave de publicación) y péguela. En este tipo de fichero (PKCS12) la contraseña
 de la clave es la misma que la del fichero.
 
@@ -454,9 +454,9 @@ El nombre interno de la clave (el «alias») es `clave-prueba`. Es a propósito 
 ningún nombre de fichero ni de artefacto: GitHub tapa con `***` en los registros cualquier texto igual a un
 secreto, y con otro alias taparía, por ejemplo, el nombre de la APK.
 
-### 3.2 Guardar en Clavero
+### 3.2 Guardar en su gestor de contraseñas
 
-Cree en Clavero una entrada llamada «EgtKorin – clave de prueba de la APK» y guarde en ella:
+Cree en su gestor de contraseñas una entrada llamada «EgtKorin – clave de prueba de la APK» y guarde en ella:
 
 - el fichero `egtkorin-prueba.p12` (como adjunto),
 - la contraseña,
@@ -491,7 +491,7 @@ printf 'clave-prueba' | gh secret set PRUEBA_KEY_ALIAS --env prueba
 ```
 
 - La primera guarda el fichero de la clave convertido a texto (base64).
-- La segunda y la tercera le piden un valor: pegue en las dos la misma contraseña de Clavero y pulse Intro.
+- La segunda y la tercera le piden un valor: pegue en las dos la misma contraseña de su gestor de contraseñas y pulse Intro.
 - La cuarta guarda el alias.
 
 En macOS cambie la primera orden por esta:
@@ -507,7 +507,7 @@ En Windows (PowerShell), por esta:
 ```
 
 Para comprobarlo, en **Settings → Environments → prueba** deben verse los cuatro secretos (GitHub nunca
-muestra su valor). Al final, borre `egtkorin-prueba.p12` de su equipo: la copia buena está en Clavero.
+muestra su valor). Al final, borre `egtkorin-prueba.p12` de su equipo: la copia buena está en su gestor de contraseñas.
 
 El job `prueba-sign-main` (único que referencia `PRUEBA_*`, solo en `push` a `main`) escribe el keystore
 desde base64 con `umask 077` en `$RUNNER_TEMP`, firma con `apksigner` (v2 y v3) pasando las contraseñas por
@@ -517,7 +517,7 @@ avisa (`::warning::`), no sube APK firmada y **no** hace fallar la CI.
 ### 3.4 Rotación
 
 Cuando quiera cambiarla (o si sospecha que se ha filtrado): genere otra (3.1), sustituya la entrada de
-Clavero (3.2) y los cuatro secretos (3.3, `gh secret set` sobrescribe). La siguiente APK de `main` lleva la
+su gestor de contraseñas (3.2) y los cuatro secretos (3.3, `gh secret set` sobrescribe). La siguiente APK de `main` lleva la
 firma nueva: Android no la instala encima de la anterior, así que desinstale «EgtKorin (prueba)» (se pierden
 sus ajustes, excepciones y registro; la app publicada no se toca) e instale la nueva. No hace falta lineage
 (`apksigner rotate`) para la variante de prueba.
@@ -543,5 +543,5 @@ Acciones que solo usted puede hacer:
       actualización de todas las listas (1.6). Si una ejecución remite a «Recuperación», ver 1.11.
 - [ ] Generar el keystore de la APK (2.1), crear el entorno `release` con los cuatro secretos `APK_*` (2.2), dos copias
       cifradas fuera de línea, y publicar la huella en el README (2.3).
-- [ ] Generar la clave de prueba (3.1), guardarla en Clavero (3.2) y crear el entorno `prueba` (solo `main`)
+- [ ] Generar la clave de prueba (3.1), guardarla en su gestor de contraseñas (3.2) y crear el entorno `prueba` (solo `main`)
       con los cuatro secretos `PRUEBA_*` (3.3).

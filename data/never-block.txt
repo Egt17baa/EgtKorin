@@ -31,5 +31,5 @@ apple.com
 microsoft.com
 wikipedia.org
 
-# Owner's password manager (Clavero) checks leaked passwords here: never cut it by a third-party list
+# The password manager Clavero checks leaked passwords here: never cut it by a third-party list
 api.pwnedpasswords.com

@@ -73,7 +73,7 @@ etiqueta `v*` ni versión publicada en este plan (eso sigue siendo el Plan 6, co
 
 Todas las órdenes permanentes del traspaso siguen vigentes (español; Doctor Rust para todo el Rust;
 plugins del usuario; commits sin `Co-Authored-By` y sin reescribir lo subido; sin PR salvo petición;
-secretos solo en Clavero y GitHub; «no quiero que el motor falle»; política de licencias: directas
+secretos solo en el gestor de contraseñas del titular y GitHub; «no quiero que el motor falle»; política de licencias: directas
 Apache-2.0/MIT, indirectas también BSD-2/3, ISC, Zlib, 0BSD, Unicode-3.0; JUnit solo en pruebas).
 
 Técnicas:
@@ -231,7 +231,7 @@ Actualizador: WorkManager (única opción sensata; spec v1 §8).
 - Se añade una **variante de prueba** con:
   - identificador propio (`io.github.egt17baa.egtkorin.prueba`) y nombre visible «EgtKorin
     (prueba)», para que **nunca** pueda sustituir a la app publicada;
-  - **clave de firma de prueba fija**, generada por el usuario y guardada en Clavero y como secreto
+  - **clave de firma de prueba fija**, generada por el usuario y guardada en el gestor de contraseñas del titular y como secreto
     de GitHub en un entorno `prueba` restringido a `main` (mismo esquema que `release` y `lists`).
     Solo se firma en ejecuciones de `main`; en las ramas se sigue usando la clave de depuración
     efímera. (Decisión mía, revisable.)

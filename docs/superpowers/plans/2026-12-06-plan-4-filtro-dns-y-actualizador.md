@@ -339,7 +339,7 @@ Base de datos y DataStore en almacenamiento interno, excluidos de copias (Tarea 
 **Spec:** §6.7. Skills: `seguridad-criptografia-movil`.
 
 **Ficheros:** `android/app/build.gradle.kts`, `.github/workflows/android.yml`, `docs/android.md`,
-`docs/claves.md` (clave de prueba: generar, guardar en Clavero y en el secreto del entorno
+`docs/claves.md` (clave de prueba: generar, guardar en el gestor de contraseñas del titular y en el secreto del entorno
 `prueba`; rotar), `android/app/src/prueba/res/values/strings.xml` (nombre visible).
 
 **Interfaces (Produces):** tipo de compilación `prueba` que hereda de `release`
@@ -355,7 +355,7 @@ referencia `PRUEBA_*`.
   `package: name='io.github.egt17baa.egtkorin.prueba'`, `debuggable` ausente y el nombre visible;
   y con `apksigner verify --print-certs` que la APK de rama está firmada.
 - [ ] **Paso 2: Implementar** variante, job y documentación (pasos para el usuario: generar el
-  keystore, Clavero, crear entorno `prueba` limitado a `main`, `gh secret set --env prueba`).
+  keystore, guardarlo en el gestor de contraseñas del titular, crear entorno `prueba` limitado a `main`, `gh secret set --env prueba`).
 - [ ] **Paso 3: Verificar** en la rama: artefacto descargable, firmado con clave efímera, 30 días.
 - [ ] **Paso 4: Commit** `ci(android): installable test variant with a fixed signing key on main`.
 

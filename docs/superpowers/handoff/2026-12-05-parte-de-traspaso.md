@@ -52,7 +52,7 @@ Léelo entero antes de tocar el repositorio. Todo lo que aquí se cita está en 
 9. **«No quiero que el motor falle»** (5-dic): el motor debe ser robusto; la pantalla de «motor no
    disponible» es solo red de seguridad. Se añadió al plan: prueba en emulador (Tarea 6) y
    fuzzing/propiedades del puente JNI (Tarea 8).
-10. **Secretos**: viven solo en **Clavero** (bóveda del usuario) y en los secretos de GitHub. Nunca
+10. **Secretos**: viven solo en el gestor de contraseñas del usuario y en los secretos de GitHub. Nunca
     imprimirlos, commitearlos ni escribirlos fuera de un fichero temporal 0600.
 
 ## 3. Datos fijos (públicos)

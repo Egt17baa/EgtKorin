@@ -271,10 +271,9 @@ ejecuciones del caso de nombres no UTF-8. Ninguna de las tres puede poner una fi
 
 **Su orden de hoy:** los Menores muy raros no se apuntan, salvo que se puedan explotar, puedan borrar o dañar sus
 datos, dejen cambiar o infectar un archivo sin que se note, o hagan parecer limpio algo peligroso. Se aplica desde hoy
-(decisiones 7 §58.1). Tampoco hay una sección «Uso junto a Clavero» en la documentación pública, como usted pidió. El nombre de Clavero
-aparece, sin cambios, en `docs/claves.md` (donde se guarda la contraseña de la clave de prueba), en un comentario de
-`data/never-block.txt`, en dos comentarios de pruebas de «Guardar como» (`LookOracleTest.kt:163`,
-`scripts/test_save_as.py:4`) y en planes, diseños y traspasos anteriores. No se quita nada.
+(decisiones 7 §58.1). Tampoco hay una sección «Uso junto a Clavero» en la documentación pública, como usted pidió. El
+nombre de Clavero aparece solo como compatibilidad: en un comentario de `data/never-block.txt` y en dos comentarios de
+pruebas de «Guardar como» (`LookOracleTest.kt:163`, `scripts/test_save_as.py:4`).
 
 ## 10. Una pregunta para usted
 

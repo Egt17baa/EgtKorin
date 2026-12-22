@@ -532,8 +532,8 @@ Presente en todo el proyecto. Entregables de la v1:
    de un negocio). Un particular que publica software libre sin anuncios,
    compras, donaciones, patrocinios ni negocio vinculado no presta una
    actividad económica: **no le aplica el art. 10** y puede publicar con el
-   seudónimo Egt17baa, sin nombre, domicilio ni NIF. Vale igual para
-   EgtKorin y para Clavero.
+   seudónimo Egt17baa, sin nombre, domicilio ni NIF. Vale para
+   EgtKorin.
    - Lo que lo cambiaría: cualquier ingreso o beneficio ligado al proyecto
      (donaciones, GitHub Sponsors, anuncios, versión de pago, usarlo para
      captar clientes de un negocio). Antes de añadir algo así, revisar de
