@@ -1519,6 +1519,7 @@ jobs:
             -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
           require_passed LiveScanEndToEndTest recents_thumbnail_right_after_the_scan_tap
           checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'
+          checker_measure 'recents_thumbnail_uncovered case=.*' 'shows_text=(no|unread)'
           if [ "$MATRIX_CAMERA" = "none" ]; then
             require_passed LiveScanEndToEndTest no_camera_row_never_gives_a_result
             checker_measure 'has_camera_any=.*' 'nothing is marked here'

@@ -52,6 +52,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckHeading
@@ -430,6 +432,7 @@ fun CheckRoute(
     val activity = LocalActivity.current
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     val cover = rememberCameraAskCover()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scanned = { result: LiveQrResult ->
         cover.end()
         vm.onLiveScan(result)
@@ -479,6 +482,8 @@ fun CheckRoute(
             askAgain() -> explaining = true
             else -> request(false)
         }
+        // A tap handled when something is already on top (the picker's, tapped just before): no pause will follow it.
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) cover.paused()
     }
     CheckRouteContent(vm, state, back, scan.takeIf { hasCamera })
 }

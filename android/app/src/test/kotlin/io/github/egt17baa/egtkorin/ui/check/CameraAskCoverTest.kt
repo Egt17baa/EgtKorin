@@ -398,6 +398,21 @@ class CameraAskCoverTest {
         assertTrue(secure(activity))
     }
 
+    /** The image button and this one tapped almost together: the tap comes when the screen is already paused. */
+    @Test
+    fun a_tap_when_already_paused_leaves_no_flag_once_in_front() {
+        grantCamera()
+        for ((entry, intent) in entries) {
+            val controller = opened(entry, intent)
+            controller.underTheDialog()
+            tap(R.string.check_qr_scan)
+            assertTrue("${entry.simpleName}: tapped", secure(controller.get()))
+            controller.inFrontAgain()
+            assertFalse("${entry.simpleName}: in front, no result", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
     // ---- the permission request ----
 
     @Test

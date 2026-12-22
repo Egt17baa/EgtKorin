@@ -10,8 +10,11 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.system.OsConstants
+import android.view.WindowManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.core.KorinNative
@@ -143,9 +146,13 @@ class LiveScanEndToEndTest {
     /**
      * Home right after the tap on «Escanear QR» with the permission given, over a shared text: the capture is on top of
      * the task and has no window yet. So that this is certain and not a race, `:scan` is started by an earlier scan and
-     * then stopped (SIGSTOP) until the image is read: it cannot make a window. Android draws no starting window for a
-     * process that runs, so nothing else hides the entry either. Logged and judged as the case above; a run where the
+     * then stopped (SIGSTOP) until the image is read: it cannot make a window. Android is expected to draw no starting
+     * window for a process that runs (not measured). Logged and judged as the case above; a run where the
      * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread».
+     *
+     * Then the same with the flag taken off after the tap (`recents_thumbnail_uncovered`): a «yes» there shows that
+     * this scene can keep the text, so that the «no» of the case is the cover's. Any other answer is a warning, not a
+     * red: on that version the «no» proves nothing about the cover.
      */
     @Test
     fun recents_thumbnail_right_after_the_scan_tap() {
@@ -154,6 +161,11 @@ class LiveScanEndToEndTest {
         // After it: opening the other app again also clears the task the capture was left in.
         val control = ForeignApp.controlLook(ui)
         RecentsThumbnail.report(control, mapOf("home_after_the_scan_tap_over_share" to look))
+        val uncovered = homeRightAfterTheScanTap(uncover = true)
+        // Leaves no capture behind for the next test.
+        ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = false)
+        val sdk = Build.VERSION.SDK_INT
+        E2e.log("recents_thumbnail_uncovered case=home_after_the_scan_tap $uncovered sdk=$sdk")
         passed("measured with :scan stopped")
     }
 
@@ -513,8 +525,28 @@ class LiveScanEndToEndTest {
         return if (ui.nodes().mapNotNull { it.text }.containsAll(buttons)) RecentsThumbnail.frame(ui) else null
     }
 
-    /** The thumbnail of a share's task, Home pressed at once after the tap, with a `:scan` that cannot go on. */
-    private fun homeRightAfterTheScanTap(): ThumbnailLook {
+    /** `FLAG_SECURE` taken off the share's window; whether it was there. */
+    private fun uncoverShare(): Boolean {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        var was = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            listOf(Stage.RESUMED, Stage.PAUSED, Stage.STOPPED)
+                .flatMap(monitor::getActivitiesInStage)
+                .filterIsInstance<ShareActivity>()
+                .forEach { share ->
+                    was = was || share.window.attributes.flags and flag != 0
+                    share.window.clearFlags(flag)
+                }
+        }
+        return was
+    }
+
+    /**
+     * The thumbnail of a share's task, Home pressed at once after the tap, with a `:scan` that cannot go on; with
+     * [uncover], without the flag that the tap put.
+     */
+    private fun homeRightAfterTheScanTap(uncover: Boolean = false): ThumbnailLook {
         val scan = idleScan()
         Process.sendSignal(scan, OsConstants.SIGSTOP)
         try {
@@ -529,11 +561,17 @@ class LiveScanEndToEndTest {
             val before = frame ?: return ThumbnailLook(null, BUTTONS_APART)
             val task = RecentsThumbnail.taskOf(SHARE)
             var tapped = false
-            val look = RecentsThumbnail.take(task, before) { tapped = button?.let(ui::clickNow) == true }
+            var uncovered = false
+            val look =
+                RecentsThumbnail.take(task, before) {
+                    tapped = button?.let(ui::clickNow) == true
+                    if (uncover) uncovered = uncoverShare()
+                }
             val over = RecentsThumbnail.taskOf(CAPTURE)
             val state = stateOf(scan)
-            val heldBack = tapped && over == task && state == STOPPED
-            val why = "why=capture_not_held_back tapped=$tapped task=$task capture_in=$over scan=$state"
+            val heldBack = tapped && uncovered == uncover && over == task && state == STOPPED
+            val why = "why=capture_not_held_back tapped=$tapped uncovered=$uncovered " +
+                    "task=$task capture_in=$over scan=$state"
             return if (heldBack) look else ThumbnailLook(null, "$why ($look)")
         } finally {
             Process.sendSignal(scan, OsConstants.SIGCONT)
