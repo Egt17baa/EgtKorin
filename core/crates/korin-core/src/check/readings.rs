@@ -208,6 +208,10 @@ pub(super) struct Piece {
     /// An `@` comes before it, and after it.
     pub(super) after_at: bool,
     pub(super) before_at: bool,
+    /// An escaped tab or line break comes before it.
+    pub(super) after_break: bool,
+    /// An escaped `%` comes before it: it starts with what was still escaped.
+    pub(super) escaped: bool,
 }
 
 /// The [`RunKind`] of `run`.
@@ -233,14 +237,16 @@ pub(super) fn pieces(run: &str) -> Vec<Piece> {
 /// either. One right after a digit (`50%off.example`, `IVA21%tienda.example`), or with no letter
 /// before it, is a percent sign, and the name after it starts there.
 fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
-    let new = |text: &str, shown, after_at| Piece {
+    let new = |text: &str, shown, says: &str| Piece {
         text: text.to_string(),
         shown,
-        after_at,
+        after_at: says == "@",
+        after_break: matches!(says, "\t" | "\n" | "\r"),
+        escaped: says == "%",
         before_at: false,
     };
     let (mut out, mut broken, mut letters) = (Vec::new(), false, false);
-    let mut piece = new("", true, false);
+    let mut piece = new("", true, "");
     // A digit as written: one of an escape (`%B8%80x.example`, `%30%zx.example`) makes no percentage.
     let mut after_digit = false;
     for unit in units {
@@ -258,13 +264,13 @@ fn pieces_of(run: &str, units: &[Unit]) -> (Vec<Piece>, bool) {
         let next = if unit.escape && text.chars().all(says) {
             letters = false;
             piece.before_at = text == "@";
-            new("", true, piece.before_at)
+            new("", true, &text)
         } else {
             let shown = after_digit || !letters;
             broken |= !shown;
             let after = written.trim_start_matches('%');
             letters |= after.contains(char::is_alphabetic);
-            new(after, shown, false)
+            new(after, shown, "")
         };
         after_digit = !unit.escape && next.text.ends_with(|c: char| c.is_ascii_digit());
         out.push(std::mem::replace(&mut piece, next));

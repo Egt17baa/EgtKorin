@@ -252,6 +252,9 @@ pub(crate) struct ItemSpan {
     pub(crate) items: Vec<usize>,
 }
 
+/// Times that a name in the path of an address may be escaped and still be looked up.
+const MAX_ESCAPES: usize = 8;
+
 /// Readings of one text looked up in the lists, at most.
 const MAX_ASKED: usize = 512;
 
@@ -561,9 +564,6 @@ fn is_cut(
     psl: &PublicSuffixes,
 ) -> bool {
     let is_whole = |line: Range<usize>| is_known_name(stretch.get(line).unwrap_or_default(), psl);
-    let mut start = 0usize;
-    for (n, &at) in breaks.iter().enumerate() {
-        let end = breaks.get(n + 1).copied().unwrap_or(stretch.len());
     let goes_on = |before: Range<usize>, after: Range<usize>| {
         let line = |line: Range<usize>| decoded_host(stretch.get(line).unwrap_or_default());
         let joins = |c: char| is_dot(c) || c == '-';
@@ -572,6 +572,9 @@ fn is_cut(
                 .trim_start_matches(is_ignored)
                 .starts_with(joins)
     };
+    let mut start = 0usize;
+    for (n, &at) in breaks.iter().enumerate() {
+        let end = breaks.get(n + 1).copied().unwrap_or(stretch.len());
         let joined = found
             .iter()
             .any(|f| f.known && f.range.start < at && at < f.range.end);
@@ -992,6 +995,7 @@ fn scan(
             i += c.len_utf8();
         }
     }
+    out.look_for_escaped_breaks(text);
     let kept = &out.kept;
     out.asked
         .retain(|asked| !kept.contains_key(&asked.raw.text));
@@ -1041,6 +1045,27 @@ fn push_pieces(
     out: &mut Collector,
 ) {
     for (n, piece) in pieces.iter().enumerate() {
+        if piece.escaped {
+            // What is left of an escape of an escape (`%252Fphish.example`) starts no name.
+            let mut rest = piece.text.as_str();
+            for _ in 0..MAX_ESCAPES {
+                out.look_for_parts(rest);
+                match rest.split_at_checked(2) {
+                    Some((hex, after)) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                        rest = after
+                    }
+                    _ => break,
+                }
+            }
+            continue;
+        }
+        // In a path, a name that a break cuts is a piece of another one
+        // (`look_for_escaped_breaks`).
+        let before_break = pieces.get(n + 1).is_some_and(|next| next.after_break);
+        if cut == Cut::Anywhere && (piece.after_break || before_break) {
+            out.look_for_parts(&piece.text);
+            continue;
+        }
         let mut email = piece.after_at || (email && n == 0);
         let local = piece.before_at || (local && n + 1 == pieces.len());
         if !piece.shown {
@@ -1208,6 +1233,36 @@ impl Collector {
         let whole = [stretch, stretch.trim_matches(sign)];
         for name in whole.into_iter().chain(stretch.split(sign)) {
             self.look_for(name);
+        }
+    }
+
+    /// Looks for the names across an escaped tab or line break (`p%0Ahish.example`), which a browser
+    /// removes from an address once something has decoded it.
+    fn look_for_escaped_breaks(&mut self, text: &str) {
+        let is_escape = |code: &str| {
+            ["09", "0A", "0D"]
+                .iter()
+                .any(|b| code.eq_ignore_ascii_case(b))
+        };
+        for stretch in text.split_whitespace() {
+            let mut parts = stretch.split('%');
+            let mut without = parts.next().unwrap_or_default().to_string();
+            let mut found = false;
+            for part in parts {
+                match part.split_at_checked(2) {
+                    Some((code, after)) if is_escape(code) => {
+                        found = true;
+                        without.push_str(after);
+                    }
+                    _ => {
+                        without.push('%');
+                        without.push_str(part);
+                    }
+                }
+            }
+            if found {
+                self.look_for_parts(&decoded_host(&without));
+            }
         }
     }
 

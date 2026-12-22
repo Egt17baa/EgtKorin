@@ -952,3 +952,32 @@ fn a_host_that_nobody_reads_is_never_clean_however_long_the_link() {
         }
     }
 }
+
+/// The path of an address may hold another one. Read as it is escaped, a break inside its name does
+/// not hide it; and a piece of what is still escaped is no name of the text.
+#[test]
+fn an_address_escaped_in_a_path_is_asked_and_gives_no_piece() {
+    let (clean, listed) = (lists(&[]), lists(&["phish.test"]));
+    for link in [
+        "banco.test/r?u=https://p%0Ahish.test",
+        "https://banco.test/r?u=https://p%0D%0Ahish.test",
+        "banco.test/r?u=https%3A%2F%2Fp%09hish.test%2Fa",
+        "market://details?id=x&url=https%253A%252F%252Fphish.test",
+        "banco.test/r?u=https%253A%252F%252Fphish.test",
+        "banco.test/r?u=https%25253A%25252F%25252Fphish.test%25252Fa",
+    ] {
+        for check in [text, qr] {
+            let r = check(&listed, link);
+            assert_eq!(r.level, Danger, "{link}: {r:#?}");
+            let r = check(&clean, link);
+            for item in &r.items {
+                let whole = ["banco.test", "phish.test"].iter().any(|name| {
+                    item.text == *name
+                        || item.text == format!("https://{name}")
+                        || item.text == link
+                });
+                assert!(whole || item.level != NoMatch, "{link}: {r:#?}");
+            }
+        }
+    }
+}
