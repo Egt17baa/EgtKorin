@@ -532,6 +532,59 @@ fn an_address_in_a_qr_code_is_one_address() {
     );
 }
 
+/// The value of a form that is an address, and any value that starts with a scheme, is one address
+/// too, whatever form it comes in. A message that starts with one and has a space is a message.
+#[test]
+fn an_address_in_any_field_of_a_qr_code_is_one_address() {
+    let vcard = |line: &str| format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n{line}\nEND:VCARD");
+    let link = "https://banco.test\ntafa.test";
+    let codes = [
+        format!("URL:{link}"),
+        format!("uri: {link}"),
+        "URL:banco.test\ntafa.test".to_string(),
+        format!("URLTO:Web:{link}"),
+        "URLTO:Web:banco.test\ntafa.test".to_string(),
+        format!("MEBKM:TITLE:Web;URL:{};;", mecard_escaped(link)),
+        "MEBKM:TITLE:Web; URL:banco.test\ntafa.test;;".to_string(),
+        "MATMSG:TO:ana@banco.test\ntafa.test;SUB:Hola;BODY:Hola;;".to_string(),
+        "BIZCARD:N:Ana;E:ana@banco.test\ntafa.test;;".to_string(),
+        format!("MECARD:N:Ana; URL:{};;", mecard_escaped(link)),
+        format!("MECARD:URL :{};;", mecard_escaped(link)),
+        format!("MECARD:N:Ana;NOTE:{};;", mecard_escaped(link)),
+        "bitcoin:abc?r=https%3A%2F%2Fbanco.test%0Atafa.test".to_string(),
+        "sms:600111222?body=https%3A%2F%2Fbanco.test%0Atafa.test".to_string(),
+        format!("SMSTO:600111222:{link}"),
+        "geo:1,2?q=https%3A%2F%2Fbanco.test%0Atafa.test".to_string(),
+        vcard("IMPP:https://banco.test\\ntafa.test"),
+        vcard("SOURCE:https://banco.test\\ntafa.test"),
+        "BEGIN:VEVENT\nURL:https://banco.test\\ntafa.test\nEND:VEVENT".to_string(),
+        "BEGIN:VCALENDAR\nURL:banco.test\\ntafa.test\nEND:VCALENDAR".to_string(),
+    ];
+    let (clean, listed) = (lists(&[]), lists(&["banco.testtafa.test"]));
+    for code in &codes {
+        let r = qr(&clean, code);
+        assert_eq!(
+            (r.level, r.complete()),
+            (Unchecked, false),
+            "{code:?}: {r:#?}"
+        );
+        assert!(
+            r.items.iter().all(|i| i.level != NoMatch),
+            "{code:?}: {r:#?}"
+        );
+        assert_eq!(qr(&listed, code).level, Danger, "{code:?}");
+    }
+    assert_rows(
+        &[(
+            "",
+            "SMSTO:600111222:https://banco.test\ntafa.test y gracias",
+            NoMatch,
+            true,
+        )],
+        qr,
+    );
+}
+
 /// The values of a card are read one by one.
 #[test]
 fn each_value_of_a_qr_code_is_read_alone() {

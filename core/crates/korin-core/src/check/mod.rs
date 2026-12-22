@@ -55,7 +55,7 @@ pub mod verdict;
 pub use clean::{CleanOutcome, clean_url};
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
-pub use extract::{Extracted, ItemSource, QrValue, RawItem, extract, item_spans};
+pub use extract::{Extracted, ItemSource, QrRead, QrValue, RawItem, extract, item_spans};
 pub use fold::fold_for_match;
 pub use limits::CheckLimits;
 pub use lists::{

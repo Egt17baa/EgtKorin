@@ -59,7 +59,7 @@
 
 use super::clock::Clock;
 use super::extract::{
-    Asked, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
+    Asked, QrRead, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
 };
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
@@ -263,17 +263,10 @@ pub fn classify_qr(
         text.hidden = std::mem::take(&mut out.hidden);
         text.issues = std::mem::take(&mut out.issues);
         let link = text.clean(payload, End::Exact);
-        if is_one_address(&link) {
-            text.address(&link);
+        if fields_of_text(&link, &mut text).is_some() {
+            text.value(&link, QrRead::Whole);
         } else {
             text.link(&link);
-        }
-        if CARDS.iter().any(|c| strip_prefix_ci(body, c).is_some()) {
-            // An app that reads it as a card joins its folded lines and drops its escapes.
-            let read = vcard_unescape(&unfolded(&link).join("\n"));
-            if read != *link {
-                text.link(&read);
-            }
         }
         out = text;
         QrKind::Text
@@ -406,14 +399,21 @@ impl<'l> Out<'l> {
         self.signals.push((code, part.to_string()));
     }
 
-    /// A part of the content for the links, read as a message. Empty parts are dropped.
+    /// A part of the content for the links, read as a message, unless it starts with a scheme and has
+    /// no space: that is one address. Empty parts are dropped.
     fn link(&mut self, text: &str) {
-        self.value(text, false);
+        let one = is_one_address(text);
+        let read = if one {
+            QrRead::Address
+        } else {
+            QrRead::Message
+        };
+        self.value(text, read);
     }
 
     /// A part of the content that is one address.
     fn address(&mut self, text: &str) {
-        self.value(text, true);
+        self.value(text, QrRead::Address);
     }
 
     /// The parameters of a phone number or of a place, unless they are only words.
@@ -423,10 +423,10 @@ impl<'l> Out<'l> {
         }
     }
 
-    fn value(&mut self, text: &str, address: bool) {
+    fn value(&mut self, text: &str, read: QrRead) {
         if !text.is_empty() {
             let text = text.to_string();
-            self.links.push(QrValue { text, address });
+            self.links.push(QrValue { text, read });
         }
     }
 
@@ -1134,7 +1134,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         };
         let value = unescape(value);
-        match key.to_ascii_uppercase().as_str() {
+        match key.trim().to_ascii_uppercase().as_str() {
             "N" if contact.name.is_none() && !value.trim().is_empty() => {
                 contact.name = Some(value.trim().to_string());
             }
@@ -1142,7 +1142,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
             _ => {
-                if !is_word(key) {
+                if !is_word(key.trim()) {
                     out.link(&unescape(key));
                 }
                 out.link(&value);
@@ -1171,9 +1171,15 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     }
     // A marker split by a fold shows only in the unfolded line.
     out.armed = out.armed || lines.iter().any(|l| has_wifi_marker(l));
+    properties(&lines, out).emit(out)
+}
+
+/// The properties of a vCard, or of a calendar event, whose unfolded lines are `lines`: the fields of
+/// a contact are returned, and the rest goes to the links.
+fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
     let mut contact = Contact::default();
     let mut n_name = None;
-    for line in &lines {
+    for line in lines {
         let Some((head, value)) = line.split_once(':') else {
             let text = out.clean(line, End::Wide);
             out.link(&vcard_unescape(&text));
@@ -1242,12 +1248,74 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     } else if let Some(name) = n_name {
         out.link(&name);
     }
-    contact.emit(out)
+    contact
 }
 
-/// The contents with fields that are read as a text here, and by some apps as a card: a contact that
-/// cannot be read as one, a calendar event, a bookmark, a message.
-const CARDS: [&str; 5] = ["MECARD:", "BEGIN:", "MEBKM:", "MATMSG:", "BIZCARD:"];
+/// The forms of `KEY:VALUE;` segments that are a text here and a bookmark, a mail or a contact for
+/// some apps, each with its keys whose value is an address.
+const SEGMENTED: [(&str, &[&str]); 4] = [
+    ("MECARD:", &["URL", "EMAIL"]),
+    ("MEBKM:", &["URL"]),
+    ("MATMSG:", &["TO"]),
+    ("BIZCARD:", &["E"]),
+];
+
+/// Reads the values of `text`, a content that is of no other kind but that some apps read by its
+/// fields: `URL:` and `URI:`, `URLTO:title:url`, the [`SEGMENTED`] forms, and the lines that start
+/// with `BEGIN:` (a calendar event, a contact that cannot be read as one). `None` for any other text.
+fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
+    let body = text.trim().trim_start_matches('\u{feff}').trim_start();
+    // With a space it is a sentence.
+    let is_address = |url: &str| {
+        let space = |c: char| c.is_whitespace() && !matches!(c, '\t' | '\n' | '\r');
+        !url.is_empty() && !url.contains(space)
+    };
+    let url = strip_prefix_ci(body, "URL:").or_else(|| strip_prefix_ci(body, "URI:"));
+    if let Some(url) = url.map(str::trim).filter(|url| is_address(url)) {
+        out.address(url);
+        return Some(());
+    }
+    if let Some((title, url)) = strip_prefix_ci(body, "URLTO:").and_then(|r| r.split_once(':'))
+        && is_address(url.trim())
+    {
+        out.link(title);
+        out.address(url.trim());
+        return Some(());
+    }
+    for (prefix, addresses) in SEGMENTED {
+        let Some(rest) = strip_prefix_ci(body, prefix) else {
+            continue;
+        };
+        for segment in split_unescaped(rest, ';') {
+            let Some((key, value)) = split_key(segment) else {
+                out.link(&unescape(segment));
+                continue;
+            };
+            let (key, value) = (key.trim(), unescape(value));
+            if addresses.iter().any(|k| key.eq_ignore_ascii_case(k)) {
+                out.address(value.trim());
+            } else {
+                if !is_word(key) {
+                    out.link(&unescape(key));
+                }
+                out.link(&value);
+            }
+        }
+        return Some(());
+    }
+    let kind = strip_prefix_ci(first_line(body), "BEGIN:")?;
+    if kind.is_empty() || !kind.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let contact = properties(&unfolded(body), out);
+    for text in contact.name.iter().chain(&contact.tels) {
+        out.link(text);
+    }
+    for address in contact.emails.iter().chain(&contact.urls) {
+        out.address(address);
+    }
+    Some(())
+}
 
 /// The lines of a vCard, or of a calendar event: one that starts with a space or a tab goes on with
 /// the one before.

@@ -455,7 +455,7 @@ fn contact_without_name_phone_mail_or_url_is_text() {
     ] {
         let s = qr(payload);
         assert_eq!(s.kind, QrKind::Text, "{payload:?}");
-        assert_eq!(s.text_for_links(), payload);
+        assert!(s.text_for_links().ends_with(payload));
     }
 }
 

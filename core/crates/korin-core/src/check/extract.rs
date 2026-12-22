@@ -533,7 +533,7 @@ fn scheme_len(text: &str) -> Option<usize> {
     (slash || web_scheme(text).is_some()).then_some(end + 1)
 }
 
-/// `text`, the whole content of a QR code, is one address: it starts with a scheme and has no space
+/// `text`, a value of a QR code, is one address: it starts with a scheme and has no space
 /// but tabs and line breaks.
 pub(super) fn is_one_address(text: &str) -> bool {
     let joined = Joined::new(text.trim());
@@ -708,13 +708,25 @@ impl Scan {
     }
 }
 
-/// A text of a QR code to read, and whether it is one address (a URL, an e-mail) or a message.
+/// How a text of a QR code is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QrRead {
+    /// As a message.
+    Message,
+    /// As one address (a URL, an e-mail): a tab or a line break inside its host is no end of it.
+    Address,
+    /// The whole content of a form whose values are read one by one: only the danger lists are
+    /// asked about the names in it.
+    Whole,
+}
+
+/// A text of a QR code to read, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrValue {
     /// The text, never empty.
     pub text: String,
-    /// It is one address: a tab or a line break inside its host is no end of it.
-    pub address: bool,
+    /// How it is read.
+    pub read: QrRead,
 }
 
 /// The scans of the values of a QR code, each read alone, together.
@@ -726,8 +738,13 @@ pub(crate) fn scan_values(
 ) -> Scan {
     let mut all = extract_with_spans("", psl, limits, clock);
     for value in values {
+        if value.read == QrRead::Whole {
+            all.gate.ask(&value.text);
+            continue;
+        }
+        let address = value.read == QrRead::Address;
         let mut scan = extract_with_spans(&value.text, psl, limits, clock);
-        scan.join_breaks(&value.text, value.address, psl, limits, clock);
+        scan.join_breaks(&value.text, address, psl, limits, clock);
         all.append(scan, limits);
     }
     all

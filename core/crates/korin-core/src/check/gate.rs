@@ -50,6 +50,8 @@ const SCHEMES: [&str; 2] = ["https://", "http://"];
 pub(crate) struct Gate {
     /// The stretches that are not plain.
     odd: Vec<String>,
+    /// Texts that are not judged, only looked at for names.
+    asked: Vec<String>,
     /// The deadline passed before every stretch was judged.
     late: bool,
 }
@@ -59,6 +61,7 @@ impl Gate {
     pub(crate) fn of(text: &str, link_bytes: usize, clock: &mut Clock) -> Gate {
         let mut gate = Gate {
             odd: Vec::new(),
+            asked: Vec::new(),
             late: false,
         };
         for stretch in text.split_whitespace() {
@@ -76,12 +79,21 @@ impl Gate {
     /// Adds what the gate said of another text of the same check.
     pub(crate) fn add(&mut self, other: Gate) {
         self.odd.extend(other.odd);
+        self.asked.extend(other.asked);
         self.late |= other.late;
     }
 
-    /// For each stretch that is not plain, the pieces of it that a reader could take for a name.
+    /// Adds a text of the same check that is not judged: only its names are looked up.
+    pub(crate) fn ask(&mut self, text: &str) {
+        let stretches = text.split_whitespace().map(str::to_string);
+        self.asked.extend(stretches);
+    }
+
+    /// For each stretch that is not plain, or not judged, the pieces of it that a reader could take
+    /// for a name.
     pub(crate) fn odd_names(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
-        self.odd.iter().map(|stretch| names_in(stretch))
+        let stretches = self.odd.iter().chain(&self.asked);
+        stretches.map(|stretch| names_in(stretch))
     }
 }
 
