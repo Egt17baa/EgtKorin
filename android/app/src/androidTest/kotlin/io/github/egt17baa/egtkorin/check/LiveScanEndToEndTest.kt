@@ -110,10 +110,12 @@ class LiveScanEndToEndTest {
      * Task 23's emulator rows N1: what the recents thumbnail keeps of the other app's task when the permission dialog
      * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry), and
      * of the app's own task with that dialog over its checker. Logged (`recents_thumbnail case=…`) with a control of
-     * its own; a «yes» goes to the director and is not decided or fixed here, and an «unread» fails.
+     * its own; a «yes» goes to the director and is not decided or fixed here, and an «unread» fails. On the row without
+     * a camera it is logged as omitted, which CI requires there.
      */
     @Test
     fun recents_thumbnail_with_something_over_an_entry() {
+        if (camera() == NO_CAMERA) omitted("the row without a camera never asks for its permission")
         phase(ASK)
         val looks = LinkedHashMap<String, ThumbnailLook>()
         val control = ForeignApp.controlLook(ui)
@@ -407,6 +409,12 @@ class LiveScanEndToEndTest {
     private fun phase(wanted: String) {
         val now = InstrumentationRegistry.getArguments().getString(PHASE_ARGUMENT)
         assumeTrue("CI's run `-e $PHASE_ARGUMENT $wanted` only", now == wanted)
+    }
+
+    /** Ends the test as omitted because of [why], never as passed: CI tells it from one that did not run. */
+    private fun omitted(why: String) {
+        E2e.log("$TEST omitted ${testName.methodName}: $why (API ${Build.VERSION.SDK_INT})")
+        assumeTrue(why, false)
     }
 
     private fun camera(): String = argument("e2eCamera", "the camera of this emulator")

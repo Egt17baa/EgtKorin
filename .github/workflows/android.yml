@@ -1333,6 +1333,26 @@ jobs:
               fi
             done
           }
+          # On a row that cannot run a test, the test says so itself: «$1 omitted <test>: <reason>» in the log of the
+          # last run. Neither that nor «passed» is a test that did not run, and «passed» there is not true: both red.
+          require_omitted() {
+            local cls="$1" logged why t
+            shift
+            logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+            for t in "$@"; do
+              why="$(sed -n "s/.*$cls omitted $t: *\([^ ].*\)/\1/p" <<<"$logged" | sed -n 1p)"
+              if grep -q "$cls passed $t:" <<<"$logged"; then
+                echo "::error::$cls.$t logged that it passed on a row that cannot run it"
+                fail_check "$cls.$t"
+              elif [ -z "$why" ]; then
+                echo "::error::$cls.$t did not log why it was omitted (not run)"
+                fail_check "$cls.$t"
+              else
+                echo "::notice::API $sdk: omitted, not passed: $cls.$t: $why"
+                echo "- omitted, API $sdk: $cls.$t: $why" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+          }
           # A run whose expected end is the app's death at an armed fault point of the debug build: «Process
           # crashed», the test's mark ($2) logged, and the declared kill of the main process alone ($1 the step's
           # name; the rest are am instrument's arguments).
@@ -1518,6 +1538,7 @@ jobs:
             -e e2eCamera "$MATRIX_CAMERA" -e e2eListsKey "$lists_key"
           if [ "$MATRIX_CAMERA" = "none" ]; then
             require_passed LiveScanEndToEndTest no_camera_row_never_gives_a_result
+            require_omitted LiveScanEndToEndTest recents_thumbnail_with_something_over_an_entry
             checker_measure 'has_camera_any=.*' 'nothing is marked here'
           else
             require_passed LiveScanEndToEndTest camera_granted_reaches_the_capture_screen_in_scan \

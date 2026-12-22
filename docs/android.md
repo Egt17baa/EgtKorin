@@ -3103,7 +3103,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   comprobado: compara cada texto con su imagen en pantalla. Un «yes» es para el director y sale como aviso; un «unread»
   (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada. Si Android no
   escribió ninguna, la línea dice qué había en la carpeta antes y después (nombres, tamaños y fechas) y qué otras carpetas
-  de miniaturas existen.
+  de miniaturas existen. En la fila sin cámara, el caso del diálogo del permiso se registra como omitido con su motivo
+  (`LiveScanEndToEndTest omitted …`) y CI lo exige con `require_omitted`: omitido no es «pasado» ni «no ejecutado».
 
 ### Caché de dependencias en CI
 

@@ -125,5 +125,44 @@ class CheckerMeasure(unittest.TestCase):
         self.assertIn("went_on", out)
 
 
+class Omitted(unittest.TestCase):
+    """The row without a camera: a case it cannot run is omitted with a reason; not run, or passed, is red."""
+
+    def said(self, log):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "log").write_text(log)
+            body = "\n".join([
+                "set -euo pipefail", "sdk=36", "GITHUB_STEP_SUMMARY=%s/summary" % tmp, "touch %s/summary" % tmp,
+                "adb() { cat %s/log; }" % tmp, 'fail_check() { echo "RED $1"; }', function(smoke(), "require_omitted"),
+                "require_omitted ATest a_case", "echo went_on"])
+            done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=True)
+            return done.stdout, (tmp / "summary").read_text()
+
+    def test_omitted_with_a_reason_is_told_and_not_red(self):
+        out, summary = self.said("I EgtKorinE2E: ATest start a_case\nI EgtKorinE2E: ATest omitted a_case: no camera\n")
+        self.assertEqual("::notice::API 36: omitted, not passed: ATest.a_case: no camera\nwent_on\n", out)
+        self.assertEqual("- omitted, API 36: ATest.a_case: no camera\n", summary)
+
+    def test_not_run_no_reason_another_case_and_passed_are_red(self):
+        for log in ("", "ATest start a_case\n", "ATest omitted a_case:\n", "ATest omitted a_case_b: no camera\n",
+                    "ATest passed a_case: x\n", "ATest omitted a_case: no camera\nATest passed a_case: x\n"):
+            with self.subTest(log=log):
+                out, summary = self.said(log)
+                self.assertIn("RED ATest.a_case\n", out)
+                self.assertIn("went_on", out)
+                self.assertEqual("", summary)
+
+    def test_only_the_row_without_a_camera_omits_and_the_others_require_the_case(self):
+        case = "recents_thumbnail_with_something_over_an_entry"
+        calls = re.findall(r"^ *require_omitted (\S+) (.*)$", smoke(), flags=re.M)
+        self.assertEqual([("LiveScanEndToEndTest", case)], calls)
+        without = smoke().split('if [ "$MATRIX_CAMERA" = "none" ]; then\n')
+        self.assertEqual(2, len(without))
+        self.assertIn("require_omitted", without[1].split("else\n")[0])
+        asked = smoke().split('if [ "$MATRIX_CAMERA" != "none" ]; then\n')[1]
+        self.assertRegex(asked, r"^(?:.*\n){1,5} *require_passed LiveScanEndToEndTest [a-z_]+ \\\n *" + case)
+
+
 if __name__ == "__main__":
     unittest.main()
