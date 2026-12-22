@@ -20,7 +20,9 @@
 //!   complete.
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
-//!   ([`Fault::CleanCut`]). The lines of any other text are never joined ([`Fault::Joined`]).
+//!   ([`Fault::CleanCut`]). Across the lines of any other text only the first half does.
+//! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`): nobody can read the
+//!   name ([`Fault::Unreadable`]).
 //! - **The path says nothing about the host** ([`path_fault`]): when the host part is plain, the
 //!   result without a scheme is as complete as with one.
 // Each of its users takes a part of it.
@@ -47,8 +49,6 @@ pub enum Fault {
     CleanPiece,
     /// A complete good result about the pieces of a name cut by a tab or a line break.
     CleanCut,
-    /// Two lines of an ordinary message read as one name.
-    Joined,
     /// A complete good result about a name nobody can read.
     Unreadable,
     /// Less complete without a scheme than with one, for something in the path.
@@ -74,7 +74,7 @@ pub struct Frame {
 
 const SCHEMES: [&str; 3] = ["", "https://", "www."];
 const USERS: [&str; 3] = ["", "banco.test@", "ana:clave@"];
-const BEFORE: [&str; 13] = [
+const BEFORE: [&str; 18] = [
     "",
     "Entra en ",
     "\u{1F449}",
@@ -83,6 +83,11 @@ const BEFORE: [&str; 13] = [
     "\"",
     "\u{A1}",
     "\u{2014}",
+    "*",
+    "'",
+    "Web:",
+    "\u{2705}",
+    "\u{1F517} \u{2192}",
     // Letters of other scripts.
     "\u{770B}\u{770B}",
     "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}",
@@ -91,13 +96,22 @@ const BEFORE: [&str; 13] = [
     "\u{2121}",
     "\u{2033}",
 ];
-const AFTER: [&str; 22] = [
+const AFTER: [&str; 31] = [
     "",
     "/acceso",
     " hoy",
     "/acceso hoy",
     "?x=1",
+    ":443",
     ":8080/x",
+    ":8080, mira",
+    ".",
+    ";",
+    ":",
+    "'",
+    "*",
+    "\u{1F512}",
+    "\u{26A0}\u{FE0F}",
     ", mira",
     "!",
     ")",
@@ -245,6 +259,8 @@ struct Mark {
     whole: bool,
     /// An escape that hides a character of a name, not one that no host can hold.
     hides: bool,
+    /// The character, unless its escapes are no text.
+    text: Option<char>,
 }
 
 /// The escapes and signs of `text`: every `%XX` (the ones that are one character together, one
@@ -272,6 +288,7 @@ fn marks(text: &str) -> Vec<Mark> {
                     end,
                     whole,
                     hides: whole,
+                    text: Some(c),
                 });
             }
             at = end;
@@ -290,6 +307,7 @@ fn marks(text: &str) -> Vec<Mark> {
         };
         let bytes: Option<Vec<u8>> = (0..len).map(|i| hex(at + 3 * i)).collect();
         let decoded = bytes.and_then(|b| String::from_utf8(b).ok());
+        let text = decoded.as_deref().and_then(|d| d.chars().next());
         let (len, hides) = match decoded.as_deref().and_then(|d| d.chars().next()) {
             Some(d) => (
                 len,
@@ -306,6 +324,7 @@ fn marks(text: &str) -> Vec<Mark> {
             end: at + 3 * len,
             whole: true,
             hides,
+            text,
         });
         at += 3 * len;
     }
@@ -370,13 +389,7 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     let joins = link || spans.count() == 1;
     for lists in listed {
         let report = check(lists, &text);
-        if cut && !joins {
-            // Its lines apart may be bad news of their own.
-            let apart = text.replace(is_break, " ");
-            if report.level == Level::Danger && check(lists, &apart).level != Level::Danger {
-                out.push(Fault::Joined);
-            }
-        } else if report.level != Level::Danger {
+        if report.level != Level::Danger {
             out.push(Fault::Missed(match report.level {
                 Level::NoMatch if report.complete => Instead::NoMatch,
                 Level::Empty if report.complete => Instead::Empty,
@@ -395,11 +408,55 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
             out.push(Fault::Unreadable);
         }
     }
+    if !cut && is_good(&report) && has_broken_percent(name) {
+        out.push(Fault::Unreadable);
+    }
     if has_clean_piece(&text, frame, &report) {
         out.push(Fault::CleanPiece);
     }
     out.dedup();
     out
+}
+
+/// `name`, in ASCII and under `.test`, has a `%` between a letter and a name character that is no
+/// escape, or whose escapes are no text. A space, a `/` or another such sign written as an escape
+/// starts another word.
+fn has_broken_percent(name: &str) -> bool {
+    if !name.is_ascii() || !name.ends_with(".test") {
+        return false;
+    }
+    let marks = marks(name);
+    let mut letter = false;
+    let mut at = 0;
+    while let Some(c) = name.get(at..).and_then(|r| r.chars().next()) {
+        if c != '%' {
+            letter |= c.is_ascii_alphabetic();
+            at += 1;
+            continue;
+        }
+        let Some(mark) = marks.iter().find(|m| m.start == at) else {
+            let after = name.get(at + 1..).unwrap_or_default();
+            if letter && after.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+                return true;
+            }
+            at += 1;
+            continue;
+        };
+        if mark
+            .text
+            .is_none_or(|c| c.is_control() && !c.is_whitespace())
+        {
+            if letter {
+                return true;
+            }
+            // A percent sign: what follows it is written.
+            at += 1;
+            continue;
+        }
+        letter = (mark.hides && letter) || mark.text.is_some_and(char::is_alphabetic);
+        at = mark.end;
+    }
+    false
 }
 
 /// An item of `report` says «Sin coincidencias» about a piece of the host part of `text` cut at a

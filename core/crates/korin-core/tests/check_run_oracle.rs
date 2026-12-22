@@ -252,6 +252,90 @@ fn no_reading_is_missed_and_no_piece_is_clean_for_every_character() {
     assert_none(&all);
 }
 
+/// Names with two odd characters at once, each anywhere in the name, `count` of them.
+fn two_characters(units: &[String], count: usize, seed: usize) -> Vec<String> {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64 ^ seed as u64;
+    let mut pick = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 16) as usize % below
+    };
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let mut name = ["phish.test", "acceso.phish.test"][pick(2)].to_string();
+        for _ in 0..2 {
+            let at = loop {
+                let at = pick(name.len());
+                if name.is_char_boundary(at) {
+                    break at;
+                }
+            };
+            let unit = &units[pick(units.len())];
+            // Now and then instead of the character there.
+            let len = name[at..].chars().next().map_or(0, char::len_utf8);
+            let end = if pick(3) == 0 { at + len } else { at };
+            name.replace_range(at..end, unit);
+        }
+        // Two dots in a row, or one at an end, may be the end of a sentence.
+        let bare: String = name.chars().filter(|c| !"\t\n\r".contains(*c)).collect();
+        let dots = ['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'];
+        if bare.starts_with(dots) || bare.ends_with(dots) || bare.contains([' ', '/', '?', '#']) {
+            continue;
+        }
+        let frame = Frame::nth(pick(Frame::COUNT));
+        let host = host_of(&name, frame, psl);
+        let listed = host.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+        let listed: Vec<&CheckLists> = listed.iter().collect();
+        for fault in faults(&name, frame, &listed, &clean) {
+            found.push(format!("{fault:?} {:?}", frame.text(&name)));
+        }
+    }
+    found
+}
+
+fn assert_no_faults(found: &[String]) {
+    let shown = found.iter().take(60).cloned().collect::<Vec<_>>();
+    assert!(found.is_empty(), "{}\n{}", found.len(), shown.join("\n"));
+}
+
+/// The characters of the pairs: every sequence and the signs that are no letter, one in `one_in`.
+fn odd_units(one_in: u32) -> Vec<String> {
+    let odd = ('\u{80}'..=char::MAX)
+        .filter(|&c| !c.is_alphanumeric() && u32::from(c).is_multiple_of(one_in) && is_swept(c));
+    let letters = "\u{F1}\u{E9}\u{44F}\u{770B}\u{2160}\u{FF50}\u{1D429}\u{212A}".chars();
+    sequences()
+        .chain(odd.chain(letters).map(String::from))
+        .chain(["%zi", "%", "%4", "\t", "\n", "\r"].map(String::from))
+        .collect()
+}
+
+#[test]
+fn no_reading_is_missed_with_two_odd_characters() {
+    assert_no_faults(&two_characters(&odd_units(7), 5_000, 1));
+}
+
+/// Many more of them. Run in release by `core.yml`.
+#[test]
+#[ignore = "many pairs: run in release"]
+fn no_reading_is_missed_with_two_odd_characters_many() {
+    let units = odd_units(1);
+    let found = std::thread::scope(|scope| {
+        let units = &units;
+        let parts: Vec<_> = (0..4)
+            .map(|t| scope.spawn(move || two_characters(units, 100_000, 100 + t)))
+            .collect();
+        let mut found = Vec::new();
+        for part in parts {
+            found.extend(part.join().expect("a part of the pairs"));
+        }
+        found
+    });
+    assert_no_faults(&found);
+}
+
 /// Names split by symbols, by a change of script, by escapes and by line breaks at once, most of
 /// them found by the fuzz targets, which make the same check, in every frame.
 #[test]
@@ -275,6 +359,10 @@ fn no_reading_is_missed_about_mixed_names() {
         "ph\u{FF0D}i\nsh.test",
         "ph%69\tsh.te\r\nst",
         "i\u{2764}\nmal.test",
+        "ph%zish.test",
+        "ph%deish.test",
+        "ph%2\u{2122}.test",
+        "50%off.ph%zish.test",
     ] {
         for frame in (0..Frame::COUNT).map(Frame::nth) {
             let host = host_of(name, frame, psl);
@@ -286,6 +374,5 @@ fn no_reading_is_missed_about_mixed_names() {
         }
         assert_agrees(name);
     }
-    let shown = found.iter().take(60).cloned().collect::<Vec<_>>();
-    assert!(found.is_empty(), "{}\n{}", found.len(), shown.join("\n"));
+    assert_no_faults(&found);
 }

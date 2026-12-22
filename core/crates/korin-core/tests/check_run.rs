@@ -1063,12 +1063,12 @@ fn disguised_names_are_read_whole_or_not_checked() {
             true,
             &[("b.phish.test", Danger), ("a\u{2013}b.phish.test", Danger)],
         ),
-        // The escapes make it no host and hide nothing: its pieces are ordinary names.
+        // The escapes make it no host and hide nothing: it is read as the decoded text.
         (
             "exa%20mple.test/a",
             NoMatch,
             true,
-            &[("20mple.test", NoMatch)],
+            &[("mple.test", NoMatch)],
         ),
         // Not escapes, and names with no dot, as before.
         ("50%off.example", NoMatch, true, &[("off.example", NoMatch)]),
@@ -1200,8 +1200,16 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
         ("", "https://phi\nsh.test/acceso", Unchecked, false),
         ("", "phish.\ntest/a", Unchecked, false),
         ("", "phi\nsh.test/acceso", Unchecked, false),
-        // The lines of an ordinary message are not joined, and a line that starts a link is another one.
-        ("phish.test", "Mira phi\nsh.test hoy", NoMatch, true),
+        // In an ordinary message the name across a line break is looked up too, and nothing more.
+        ("phish.test", "Mira phi\nsh.test hoy", Danger, true),
+        ("phish.test", "Mira phish.\ntest hoy", Danger, true),
+        (
+            "phish.test",
+            "Entra en banco.test/a?b=phi\tsh.test y ya",
+            Danger,
+            true,
+        ),
+        ("", "Mira phi\nsh.test hoy", NoMatch, true),
         ("", "https://tienda.test\nGracias por todo", NoMatch, true),
         ("", "Hola Ana\ntienda.test", NoMatch, true),
         ("", "https://a.test\nhttps://b.test", NoMatch, true),
@@ -1247,9 +1255,22 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
         ("phish.test", "phish.test%40banco.test", Danger, true),
         ("phish.test", "%70hish.test%20hoy", Danger, false),
         ("", "%70hish.test%20hoy", Unchecked, false),
-        // A `%` that is no escape ends a name with no scheme.
-        ("", "ph%zish.test", NoMatch, true),
+        // A `%` that is no escape, or no text, after a letter: nobody can read the name.
+        ("", "ph%zish.test", Unchecked, false),
+        ("zish.test", "ph%zish.test", Danger, false),
+        ("", "Mira ph%zish.test/a hoy", Unchecked, false),
+        ("", "ana@ph%zish.test", Unchecked, false),
+        ("", "ph%deish.test", Unchecked, false),
+        ("", "phish%2.test", Unchecked, false),
+        ("", "phish%.test", Unchecked, false),
+        ("", "phish.tes%7", Unchecked, false),
         ("", "https://ph%zish.test/", Unchecked, false),
+        // With digits before it, or nothing, it is a percent sign.
+        ("", "50%off.test", NoMatch, true),
+        ("off.test", "50%off.test", Danger, true),
+        ("", "Oferta%2050%descuento.test", NoMatch, true),
+        ("", "%zzphish.test", NoMatch, true),
+        ("", "tienda.test/x%zish.test", NoMatch, true),
         // Longer than a host may be written.
         (
             "xn--imal-lw4b.test",
@@ -1310,7 +1331,78 @@ fn bad_news_comes_from_any_reading_and_good_news_from_the_whole() {
     }
 }
 
-/// The values of a QR card are written one in a line, and are not one address.
+/// A card names what the escapes say, never a text cut in the middle of one: nobody wrote
+/// `202026.zip`. A space or a `/` ends a name when it is written as an escape too.
+#[test]
+fn a_card_shows_the_decoded_piece() {
+    use Level::{Danger, NoMatch, Unchecked};
+    let lists = Data {
+        psl: b"KPS1\nes\nexample\nmd\ntest\nzip\n".to_vec(),
+        ..Data::default()
+    }
+    .load();
+    let rows: &[(&str, &[(&str, Level)])] = &[
+        ("factura%202026.zip", &[("2026.zip", NoMatch)]),
+        ("exa%20mple.test/a", &[("mple.test", NoMatch)]),
+        ("Baja manual%20de%20uso.md", &[("uso.md", NoMatch)]),
+        ("reunion.pdf%20adjunto.test", &[("adjunto.test", NoMatch)]),
+        ("tienda.test%20", &[("tienda.test", NoMatch)]),
+        ("ana%20lopez@correo.test", &[("correo.test", NoMatch)]),
+        ("ana@correo.test%20hoy", &[("correo.test", NoMatch)]),
+        ("uno.test%40banco.test", &[("banco.test", NoMatch)]),
+        ("50%descuento.test", &[("descuento.test", NoMatch)]),
+        (
+            "tienda.test/r?u=https%3A%2F%2Fsocio.test%2Fpromo",
+            &[("tienda.test", NoMatch), ("socio.test", NoMatch)],
+        ),
+        (
+            "tienda.test/r?u=x%20phi%73h.example",
+            &[("tienda.test", NoMatch)],
+        ),
+        (
+            "%70hish.test%20hoy",
+            &[("%70hish.test%20hoy", Unchecked), ("phish.test", Danger)],
+        ),
+        (
+            "tienda.test/r?u=https%3A%2F%2Fphish%2Etest%2Fa",
+            &[("tienda.test", NoMatch), ("phish.test", Danger)],
+        ),
+    ];
+    for (t, items) in rows {
+        for r in [text(&lists, t), qr(&lists, t)] {
+            let got: Vec<_> = r.items.iter().map(|i| (i.text.as_str(), i.level)).collect();
+            assert_eq!(got, *items, "{t:?}");
+        }
+    }
+}
+
+/// Whoever writes the text chooses how many names go across a line break: past the bound on them
+/// the check is not complete, wherever the listed one is.
+#[test]
+fn too_many_names_across_line_breaks_are_never_complete() {
+    let lists = Data::default().load();
+    let many: String = (0..900).map(|n| format!("a{n}\nb.test ")).collect();
+    for t in [
+        many.clone(),
+        format!("{many}phi\nsh.test"),
+        format!("{}phi\nsh.test hoy", "a\nb ".repeat(15_000)),
+        format!("{} fin", "%61.\nb".repeat(9_000)),
+    ] {
+        let r = text(&lists, &t);
+        assert!(
+            !r.complete || r.level == Level::Danger,
+            "{t:.20}: {:?}",
+            r.level
+        );
+    }
+    // A long ordinary message is not near it.
+    let prose = "Hola Ana, te escribo\nporque el pedido.\nSaludos de tu tienda\n";
+    let r = text(&lists, &prose.repeat(1_000));
+    assert_eq!((r.level, r.complete), (Level::Empty, true));
+}
+
+/// The values of a QR card are written one in a line, and are not one address: only a listed name
+/// is looked for across them.
 #[test]
 fn the_values_of_a_qr_card_are_not_joined() {
     let lists = Data::default().load();

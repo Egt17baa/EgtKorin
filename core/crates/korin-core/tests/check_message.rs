@@ -1736,6 +1736,26 @@ fn many_line_breaks_stay_fast() {
     assert_eq!(ask(&report, "otra.test"), None);
 }
 
+/// Many signs in the path of an address, and many names across line breaks: each run and each break
+/// is read once, not once for each name.
+#[test]
+fn many_signs_in_a_path_and_many_cut_names_stay_fast() {
+    for (before, piece) in [
+        ("otra.test/", "a\u{2122}"),
+        ("otra.test/", "\u{5D0}\u{2122}."),
+        ("ana@otra.test/", "@a\u{2122}"),
+        ("", "@a\n"),
+        ("", "a\nb.test "),
+        ("https://otra.test/", "a\n@a\n"),
+    ] {
+        let text = format!("{before}{}", piece.repeat(65_000 / piece.len()));
+        let start = Instant::now();
+        let _ = check_default(&text);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(5), "{piece:?}: {took:?}");
+    }
+}
+
 /// Director §113.2: `delivery` B gains «podido/pudo entregar» and «podido/pudo ser entregado»
 /// (never a bare «entregar»), `health_card` B gains «renovacion».
 #[test]
