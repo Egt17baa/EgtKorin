@@ -81,6 +81,20 @@
 //!   `http://www.evil.example`, and `请点击evil.example查看` gives `evil.example`. A bare name split
 //!   that way (no dot between the parts) is also looked at joined: `中国evil.example` gives
 //!   `中国evil.example` and `evil.example`.
+//! - **A name is read as a browser reads the host of a link** ([`parse_host`]: percent-decoded, then
+//!   UTS-46), whole. A percent escape (`%` and two hexadecimal digits) and a character UTS-46 maps to
+//!   something a name can hold, or ignores, are part of the name, never its end, in a bare name, an
+//!   e-mail domain and the leading name of a link: `%70hish.example`, `phish%2Eexample` and
+//!   `ph\u{2064}ish.example` are one item each, as written. With a PSL, a name with one is an item
+//!   if it reads as a name with a known suffix; and also if nobody can read it but it may be a name
+//!   (`exa%20mple.example`; a code point UTS-46 maps to a text with a dot, `phish\u{2024}example`): that
+//!   item counts as unreadable. No item is a piece of it. `%` without two hexadecimal digits ends a
+//!   name, as any other character does (`50%off.example` gives `off.example`), and a run with no
+//!   dot (`50%de`) is no name. Without a PSL a bare name is not searched, as above.
+//! - **A symbol that a name can hold** (an emoji, a dash, a quote such as `«`) or Chinese and Japanese
+//!   punctuation still ends a name or a link, since people write it beside one. The whole name a
+//!   browser would read with it, and the one across a change of script, is only a reading for the
+//!   check to ask the lists about (`Scan::asked`); [`Extracted`] does not have it.
 //! - The full stops `。．｡` count as `.`; in a domain or e-mail item they are written as `.`. A
 //!   link is kept as written: [`crate::check::parse_url`] maps them.
 //! - Two equal items count once. The first [`CheckLimits::items`] distinct items are kept in text
@@ -95,10 +109,14 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
-use crate::check::url::{HostKind, parse_host};
+use crate::check::url::{
+    HostKind, RejectedHost, UrlError, decoded_host, escape_len, is_full_stop, parse_host,
+    rejected_host,
+};
 
 /// Where an item was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,7 +165,7 @@ pub struct RawItem {
 }
 
 /// What [`extract`] found.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
     /// At most [`CheckLimits::items`] items, distinct, in text order.
     pub items: Vec<RawItem>,
@@ -172,7 +190,7 @@ const FILE_EXTENSIONS: [&str; 36] = [
 /// Finds the links, bare domains and e-mail domains of `text` (see the module documentation).
 #[must_use]
 pub fn extract(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> Extracted {
-    scan(text, psl, limits, None)
+    scan(text, psl, limits, None).extracted
 }
 
 /// The byte ranges of `text` written as a link, a bare domain or an e-mail address, by the same
@@ -194,7 +212,7 @@ pub fn item_spans(
     limits: &CheckLimits,
 ) -> Vec<Range<usize>> {
     extract_with_spans(text, psl, limits)
-        .1
+        .spans
         .into_iter()
         .map(|s| s.range)
         .collect()
@@ -208,15 +226,33 @@ pub(crate) struct ItemSpan {
     pub(crate) items: Vec<usize>,
 }
 
-/// [`extract`] and the ranges of [`item_spans`] with their items, in one pass.
+/// [`extract`], the ranges of [`item_spans`] with their items and what only the check needs, in
+/// one pass.
+#[derive(Debug, Default)]
+pub(crate) struct Scan {
+    pub(crate) extracted: Extracted,
+    pub(crate) spans: Vec<ItemSpan>,
+    /// Indices in [`Extracted::items`] of the items that count as unreadable although their host
+    /// parses: written with a disguise, they are no public name, but a part of them is.
+    pub(crate) unread: HashSet<usize>,
+    /// Readings to ask the lists about without showing them unless a list has something to say:
+    /// names a browser opens that hold a symbol, or a boundary between scripts, where the items
+    /// end. At most [`CheckLimits::items`].
+    pub(crate) asked: Vec<RawItem>,
+    /// There were more readings than `asked` holds.
+    pub(crate) asked_more: bool,
+}
+
+/// [`extract`] with its spans and the rest of [`Scan`].
 pub(crate) fn extract_with_spans(
     text: &str,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
-) -> (Extracted, Vec<ItemSpan>) {
+) -> Scan {
     let mut spans = Vec::new();
-    let extracted = scan(text, psl, limits, Some(&mut spans));
-    (extracted, spans)
+    let mut scan = scan(text, psl, limits, Some(&mut spans));
+    scan.spans = spans;
+    scan
 }
 
 /// Appends `range` and the items `out` recorded for it to `spans`, merged with every last one it
@@ -242,13 +278,14 @@ fn scan(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
     mut spans: Option<&mut Vec<ItemSpan>>,
-) -> Extracted {
+) -> Scan {
     let mut out = Collector::new(limits.items);
     out.record = spans.is_some();
     let mut ahead = Ahead::default();
     let mut i = 0usize;
     let mut prev: Option<char> = None;
     let mut joined_until = 0usize;
+    let mut wide_until = 0usize;
     while let Some(rest) = text.get(i..) {
         let Some(c) = rest.chars().next() else { break };
         let pushes = out.pushes;
@@ -265,7 +302,25 @@ fn scan(
             }
             prev = last;
             i = end;
-        } else if is_label_char(c) {
+            continue;
+        }
+        if let Some(psl) = psl
+            && i >= wide_until
+            && !is_dot(c)
+            && wide_unit(rest, c).is_some()
+        {
+            // The whole name a browser would read here, past the symbols and the changes of script
+            // where the items end; once per name, so the work stays linear.
+            let len = wide_len(rest);
+            wide_until = i + len;
+            let wide = rest.get(..len).unwrap_or_default();
+            if !text.get(wide_until..).is_some_and(starts_email_domain)
+                && len > run_len(rest, false)
+            {
+                ask_wide(wide, psl, &mut out);
+            }
+        }
+        if name_unit(rest, c).is_some() {
             let end = i + run_len(rest, false);
             if i >= joined_until {
                 // `中国evil.example`: a name split where a script written without spaces touches
@@ -326,10 +381,18 @@ fn scan(
             i += c.len_utf8();
         }
     }
-    Extracted {
-        items: out.items,
-        more: out.more,
-        bare_domains_searched: psl.is_some(),
+    let kept = &out.kept;
+    out.asked.retain(|raw| !kept.contains_key(&raw.text));
+    Scan {
+        extracted: Extracted {
+            items: out.items,
+            more: out.more,
+            bare_domains_searched: psl.is_some(),
+        },
+        spans: Vec::new(),
+        unread: out.unread,
+        asked: out.asked,
+        asked_more: out.asked_more,
     }
 }
 
@@ -351,6 +414,10 @@ struct Collector {
     keys: [RandomState; 2],
     more: usize,
     limit: usize,
+    /// See [`Scan::unread`], [`Scan::asked`] and [`Scan::asked_more`].
+    unread: HashSet<usize>,
+    asked: Vec<RawItem>,
+    asked_more: bool,
 }
 
 impl Collector {
@@ -372,6 +439,30 @@ impl Collector {
             keys: [RandomState::new(), RandomState::new()],
             more: 0,
             limit,
+            unread: HashSet::new(),
+            asked: Vec::new(),
+            asked_more: false,
+        }
+    }
+
+    /// Pushes an item that nobody can read as a whole ([`Scan::unread`]).
+    fn push_unread(&mut self, text: Cow<'_, str>, source: ItemSource) {
+        self.push(Cow::Borrowed(text.as_ref()), source);
+        if let Some(&at) = self.kept.get(text.as_ref()) {
+            self.unread.insert(at);
+        }
+    }
+
+    /// Adds a reading to ask the lists about ([`Scan::asked`]).
+    fn ask(&mut self, text: Cow<'_, str>, source: ItemSource) {
+        if self.asked.iter().any(|raw| raw.text == text) {
+            return;
+        }
+        if self.asked.len() < self.limit {
+            let text = text.into_owned();
+            self.asked.push(RawItem { text, source });
+        } else {
+            self.asked_more = true;
         }
     }
 
@@ -411,6 +502,8 @@ struct Ahead {
     separator_at: Option<usize>,
     stop_from: usize,
     stop_at: Option<usize>,
+    host_stop_from: usize,
+    host_stop_at: Option<usize>,
     /// The last `@` of the host part of a cut link.
     host_at: LastAt,
     /// The last `@` of the host part of an uncut link.
@@ -425,6 +518,8 @@ struct Ahead {
     piece_at: Option<usize>,
     /// The end of the uncut host part whose reading without its last label was last tried.
     shorter_uncut_for: Option<usize>,
+    /// The end of the authority last asked about past the cut of its link.
+    asked_until: Option<usize>,
 }
 
 /// The last `@` of a stretch of text, and whether its host was already written as an item.
@@ -512,6 +607,24 @@ impl Ahead {
                         .unwrap_or_else(|| text.len().saturating_sub(at));
                 self.stop_from = at;
                 self.stop_at = Some(stop);
+                stop
+            }
+        }
+    }
+
+    /// The first `/`, `?`, `#`, `\` or white space at or after `at`, or the end of the text.
+    fn host_stop(&mut self, text: &str, at: usize) -> usize {
+        match self.host_stop_at {
+            Some(stop) if self.host_stop_from <= at && at <= stop => stop,
+            _ => {
+                let ends = |c: char| is_separator(c) || c.is_whitespace();
+                let stop = at
+                    + text
+                        .get(at..)
+                        .and_then(|r| r.find(ends))
+                        .unwrap_or_else(|| text.len().saturating_sub(at));
+                self.host_stop_from = at;
+                self.host_stop_at = Some(stop);
                 stop
             }
         }
@@ -618,7 +731,14 @@ fn take_link(
     // the same end, and the copies would add up to quadratic work).
     let whole = plain_host || start >= ahead.whole_until;
     if whole && let Some(link) = trim_link(raw, prefix.len) {
-        out.push(as_written(kind, link), ItemSource::Link);
+        let name = raw.get(name_from..name_end).unwrap_or_default();
+        if psl.is_some_and(|psl| {
+            needs_reading(name) && matches!(read_name(name, psl), Reading::Unread { .. })
+        }) {
+            out.push_unread(as_written(kind, link), ItemSource::Link);
+        } else {
+            out.push(as_written(kind, link), ItemSource::Link);
+        }
     }
     // `https://evil.example.Gracias`: the leading name without a glued last word.
     let before_name = match kind {
@@ -630,6 +750,12 @@ fn take_link(
     let uncut_len = ahead.uncut_end(text, start).saturating_sub(start);
     // A script written without spaces cut the link inside its host part.
     let cut_in_host = len < uncut_len && len <= separator;
+    if (cut_in_host || uncut_len <= separator)
+        && let Some(psl) = psl
+    {
+        let cut = start + len.min(uncut_len);
+        ask_past_cut(text, start + name_from, cut, before_name, psl, ahead, out);
+    }
     if uncut_len <= separator {
         // `https://paypal.com"@evil.example/`, `」@`, `：443@`, chained (`"@b"@`, `"@"@`): whatever
         // ended the uncut link inside its host part, a browser given the whole text reads on.
@@ -722,6 +848,34 @@ fn take_link(
     (next, text.get(..next).and_then(|t| t.chars().next_back()))
 }
 
+/// `https://ph«ish.example/`, `https://ph、ish.example/`, `https://ph👉x中ish.example/`: something a
+/// browser takes as part of the host ended the link before `text[cut..]`, inside its host. The
+/// whole host is one more reading to ask the lists about: `authority_from` is where the authority
+/// starts, and it runs to the first `/`, `?`, `#`, `\` or white space. Once per end of an
+/// authority, so the work stays linear.
+fn ask_past_cut(
+    text: &str,
+    authority_from: usize,
+    cut: usize,
+    before: &str,
+    psl: &PublicSuffixes,
+    ahead: &mut Ahead,
+    out: &mut Collector,
+) {
+    let stop = ahead.host_stop(text, cut);
+    if stop == cut || ahead.asked_until.replace(stop) == Some(stop) {
+        return;
+    }
+    let authority = text.get(authority_from..stop).unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = host.split_once(':').map_or(host, |(host, _)| host);
+    if has_dot(host) && matches!(read_name(host, psl), Reading::Name) {
+        out.ask(Cow::Owned(format!("{before}{host}")), ItemSource::Link);
+    }
+}
+
 /// Pushes the host after the `@` at `text[at]`, up to `end`, as a link with `plain_scheme`.
 fn push_host_after(
     text: &str,
@@ -767,18 +921,126 @@ fn push_host_without_last_label(
         return;
     };
     let glued = last_label_looks_glued(name);
-    if is_shorter_name(&normalize_dots(name), &normalize_dots(shorter), glued, psl) {
+    if is_shorter_name(name, shorter, glued, psl) {
         out.push(Cow::Owned(format!("{before}{shorter}")), ItemSource::Link);
     }
 }
 
-/// `shorter`, the name before the last dot of `name` (dots written `.`), is a name of its own and
+/// `shorter`, the name before the last dot of `name` (both as written), is a name of its own and
 /// the last label of `name` a glued word: `shorter` has a dot and a known suffix, and `name` has
 /// no known suffix or its last label looks `glued` on (see [`last_label_looks_glued`]).
 fn is_shorter_name(name: &str, shorter: &str, glued: bool, psl: &PublicSuffixes) -> bool {
-    shorter.contains('.')
-        && (glued || !has_known_suffix(name, psl))
-        && has_known_suffix(shorter, psl)
+    has_dot(shorter) && (glued || !ends_in_suffix(name, psl)) && ends_in_suffix(shorter, psl)
+}
+
+/// `name`, as written, ends in a suffix the PSL knows with something before it, whether or not
+/// what comes before can be read.
+fn ends_in_suffix(name: &str, psl: &PublicSuffixes) -> bool {
+    if needs_reading(name) {
+        matches!(
+            read_name(name, psl),
+            Reading::Name | Reading::Unread { suffix: true }
+        )
+    } else {
+        has_known_suffix(&normalize_dots(name), psl)
+    }
+}
+
+/// What [`parse_host`] makes of a name written with escapes or with characters UTS-46 maps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// A name with a known suffix.
+    Name,
+    /// It cannot be read, and it is not clear that it is no name: its last label cannot be read
+    /// either, or it ends in a known `suffix`, or a part of it cut at one of those characters does.
+    Unread { suffix: bool },
+    /// No name with a known suffix.
+    Other,
+}
+
+/// Reads `name` whole, never cut at an escape or at a mapped character, as a browser reads the
+/// host of a link.
+fn read_name(name: &str, psl: &PublicSuffixes) -> Reading {
+    // A part between two of those characters, on its own.
+    let part_is_a_name = || {
+        name_parts(name)
+            .iter()
+            .any(|part| has_known_suffix(&normalize_dots(part.trim_matches(is_dot)), psl))
+    };
+    match parse_host(name) {
+        Ok(host) if host.kind != HostKind::Domain => Reading::Other,
+        Ok(host) if has_known_suffix(&host.ascii, psl) => Reading::Name,
+        Ok(_) if part_is_a_name() => Reading::Unread { suffix: false },
+        Ok(_) => Reading::Other,
+        Err(UrlError::TooLong) => Reading::Unread { suffix: false },
+        Err(_) => {
+            let shown: String = decoded_host(name)
+                .chars()
+                .map(|c| if has_mapped_dot(c) { '.' } else { c })
+                .collect();
+            let shown = shown.trim_end_matches(is_dot);
+            if !shown.contains(is_dot) {
+                return Reading::Other;
+            }
+            match rejected_host(shown) {
+                None => Reading::Unread { suffix: false },
+                Some(RejectedHost::Whole(host)) if has_known_suffix(&host.ascii, psl) => {
+                    Reading::Unread { suffix: true }
+                }
+                Some(RejectedHost::Tail(tail)) if has_known_suffix(&format!("a.{tail}"), psl) => {
+                    Reading::Unread { suffix: true }
+                }
+                Some(_) if part_is_a_name() => Reading::Unread { suffix: false },
+                Some(_) => Reading::Other,
+            }
+        }
+    }
+}
+
+/// `name` split at its escapes and at its characters that are not label characters or dots.
+fn name_parts(name: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut from = 0usize;
+    let mut skip = 0usize;
+    for (at, c) in name.char_indices() {
+        if at < skip || is_label_char(c) || is_dot(c) {
+            continue;
+        }
+        let len = name.get(at..).and_then(escape_len).unwrap_or(c.len_utf8());
+        parts.push(name.get(from..at).unwrap_or_default());
+        skip = at + len;
+        from = skip;
+    }
+    parts.push(name.get(from..).unwrap_or_default());
+    parts
+}
+
+/// `name` has something its labels cannot be read without: an escape, or a character other than a
+/// label character and a dot, or one UTS-46 maps to a text with a dot.
+fn needs_reading(name: &str) -> bool {
+    name.chars()
+        .any(|c| has_mapped_dot(c) || !(is_label_char(c) || is_dot(c)))
+}
+
+/// `name` may have a dot, however it is written.
+fn has_dot(name: &str) -> bool {
+    let dot = |c: char| is_dot(c) || has_mapped_dot(c);
+    name.contains(dot) || (name.contains('%') && decoded_host(name).contains(dot))
+}
+
+/// Adds the readings of `wide` ([`wide_len`]) to ask about: each part between two dots in a row
+/// that is a name with a known suffix, or is one without the quotes and brackets around it.
+fn ask_wide(wide: &str, psl: &PublicSuffixes, out: &mut Collector) {
+    let quote = |c: char| is_dot(c) || is_end_char(c) || is_cjk_punctuation(c);
+    for part in parts_between_dots(wide) {
+        let name = part.trim_matches(is_dot);
+        for name in [name, name.trim_matches(quote)] {
+            if has_dot(name) && matches!(read_name(name, psl), Reading::Name) {
+                out.ask(Cow::Borrowed(name), ItemSource::Domain);
+                break;
+            }
+        }
+    }
 }
 
 /// The last label of `name` (as written, no outer dots) looks like a word glued on after a
@@ -868,13 +1130,18 @@ fn push_read_on_host(
     }
 }
 
-/// The end of the leading name of the host part `raw[from..host_end]`: its label characters and
-/// dots, up to an `http:` or `https:` and a slash, which starts a link of its own.
+/// The end of the leading name of the host part `raw[from..host_end]`: its units ([`name_unit`])
+/// and dots, up to an `http:` or `https:` and a slash, which starts a link of its own.
 fn leading_name_end(raw: &str, from: usize, host_end: usize) -> usize {
     let part = raw.get(from..host_end).unwrap_or_default();
+    let mut skip = 0usize;
     for (at, c) in part.char_indices() {
-        if !(is_label_char(c) || is_dot(c)) {
-            return from + at;
+        if at < skip || is_dot(c) {
+            continue;
+        }
+        match part.get(at..).and_then(|r| name_unit(r, c)) {
+            Some(len) => skip = at + len,
+            None => return from + at,
         }
         if matches!(c, 'h' | 'H')
             && raw
@@ -946,7 +1213,15 @@ fn is_end_char(c: char) -> bool {
 fn link_len(rest: &str, spaceless_cut: bool) -> usize {
     // The last character was a letter or digit of a script written with spaces (or `。` after one).
     let mut spaced_tail = false;
+    // The host part, where a name is never cut at an escape, and the end of the last escape in it.
+    let host_from = http_prefix_len(rest, true).unwrap_or(0);
+    let mut in_host = true;
+    let mut escaped_until = 0usize;
     for (at, c) in rest.char_indices() {
+        in_host &= at < host_from || !is_separator(c);
+        if in_host && let Some(len) = rest.get(at..).and_then(escape_len) {
+            escaped_until = at + len;
+        }
         let markdown = c == ']'
             && rest
                 .get(at + 1..)
@@ -960,7 +1235,7 @@ fn link_len(rest: &str, spaceless_cut: bool) -> usize {
             return at;
         }
         if !is_ideographic_stop(c) {
-            spaced_tail = is_label_char(c) && !is_spaceless(c);
+            spaced_tail = is_label_char(c) && !is_spaceless(c) && at >= escaped_until;
         }
     }
     rest.len()
@@ -999,9 +1274,9 @@ fn trim_link(raw: &str, prefix_len: usize) -> Option<&str> {
     (link.len() > prefix_len).then_some(link)
 }
 
-/// Bytes of the run of label characters and dots that starts `rest`. It stops before an `http:`
-/// or `https:` and a slash inside it, which starts a link, and where a script written without
-/// spaces touches another one directly or across `。`/`｡`.
+/// Bytes of the run of name units ([`name_unit`]) and dots that starts `rest`. It stops before an
+/// `http:` or `https:` and a slash inside it, which starts a link, and where a script written
+/// without spaces touches another one directly or across `。`/`｡`.
 ///
 /// With `join_adjacent`, a switch between such a script and another one with no dot between them
 /// does not end the run (only one across `。`/`｡` does): the joined reading of a split name.
@@ -1009,14 +1284,19 @@ fn run_len(rest: &str, join_adjacent: bool) -> usize {
     let mut last_spaceless: Option<bool> = None;
     let mut dot = false;
     let mut stop = false;
+    let mut skip = 0usize;
     for (at, c) in rest.char_indices() {
+        if at < skip {
+            continue;
+        }
         if is_dot(c) {
             dot = true;
             stop |= is_ideographic_stop(c);
             continue;
         }
-        if !is_label_char(c) {
-            return at;
+        match rest.get(at..).and_then(|r| name_unit(r, c)) {
+            Some(len) => skip = at + len,
+            None => return at,
         }
         if at > 0
             && matches!(c, 'h' | 'H')
@@ -1026,6 +1306,13 @@ fn run_len(rest: &str, join_adjacent: bool) -> usize {
                 .is_some()
         {
             return at;
+        }
+        if !is_label_char(c) {
+            // An escape or a mapped character: a name is never cut there, on either side.
+            last_spaceless = None;
+            dot = false;
+            stop = false;
+            continue;
         }
         let spaceless = is_spaceless(c);
         let cuts = if join_adjacent {
@@ -1041,6 +1328,106 @@ fn run_len(rest: &str, join_adjacent: bool) -> usize {
         stop = false;
     }
     rest.len()
+}
+
+/// Bytes of the longest stretch at the start of `rest` that a browser could read as one host:
+/// like [`run_len`], but past every change of script and past the symbols a name can hold.
+fn wide_len(rest: &str) -> usize {
+    let mut skip = 0usize;
+    for (at, c) in rest.char_indices() {
+        if at < skip || is_dot(c) {
+            continue;
+        }
+        let Some(here) = rest.get(at..) else { break };
+        let link = at > 0 && matches!(c, 'h' | 'H') && http_prefix_len(here, false).is_some();
+        match wide_unit(here, c) {
+            Some(len) if !link => skip = at + len,
+            _ => return at,
+        }
+    }
+    rest.len()
+}
+
+/// Bytes of the unit of a name that starts `rest`, whose first character is `c`: a label character,
+/// a percent escape, or a character UTS-46 maps or ignores inside a name. A name is never cut at
+/// the last two.
+fn name_unit(rest: &str, c: char) -> Option<usize> {
+    if c == '%' {
+        return escape_len(rest);
+    }
+    (is_label_char(c) || use_in_name(c) == UseInName::Mapped).then_some(c.len_utf8())
+}
+
+/// [`name_unit`], or a symbol a name can hold.
+fn wide_unit(rest: &str, c: char) -> Option<usize> {
+    name_unit(rest, c).or_else(|| (use_in_name(c) == UseInName::Symbol).then_some(c.len_utf8()))
+}
+
+/// What a character that is neither a label character nor a dot does inside a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UseInName {
+    /// It ends the name: ASCII, or a character no name can hold.
+    Ends,
+    /// UTS-46 maps it to something a name can hold, or ignores it: with it, the name is another
+    /// one than it looks.
+    Mapped,
+    /// A name can hold it as it is (an emoji, a dash, a quote): people write it beside a name too,
+    /// so the name is read both without it and with it.
+    Symbol,
+}
+
+/// The [`UseInName`] of `c`, as [`parse_host`] itself reads it between two letters, of a script
+/// written from left to right or of one written from right to left. Chinese and Japanese punctuation ends a link, so it is never [`UseInName::Mapped`].
+fn use_in_name(c: char) -> UseInName {
+    /// The answers for the first two planes, each found once (0: not yet).
+    static KNOWN: [AtomicU8; 0x2_0000] = [const { AtomicU8::new(0) }; 0x2_0000];
+    if c.is_ascii() || is_label_char(c) || is_dot(c) || c.is_whitespace() {
+        return UseInName::Ends;
+    }
+    let known = usize::try_from(u32::from(c))
+        .ok()
+        .and_then(|at| KNOWN.get(at));
+    match known.map_or(0, |k| k.load(Ordering::Relaxed)) {
+        1 => return UseInName::Ends,
+        2 => return UseInName::Mapped,
+        3 => return UseInName::Symbol,
+        _ => {}
+    }
+    let used = if has_mapped_dot(c) {
+        UseInName::Mapped
+    } else {
+        [format!("a{c}b"), format!("\u{5D0}{c}\u{5D1}")]
+            .into_iter()
+            .find_map(|probe| parse_host(&probe).ok().map(|host| host.unicode == probe))
+            .map_or(UseInName::Ends, |as_it_is| {
+                if as_it_is || is_cjk_punctuation(c) {
+                    UseInName::Symbol
+                } else {
+                    UseInName::Mapped
+                }
+            })
+    };
+    if let Some(known) = known {
+        let code = match used {
+            UseInName::Ends => 1,
+            UseInName::Mapped => 2,
+            UseInName::Symbol => 3,
+        };
+        known.store(code, Ordering::Relaxed);
+    }
+    used
+}
+
+/// The characters UTS-46 maps to a text with one dot at its end that are not full stops
+/// ([`is_dot`]): `․` U+2024, `﹒` U+FE52, the numbers with a full stop, `㏂`, `㏇` and `㏘`.
+/// [`parse_host`] refuses a name with one, and a browser may read the dot. (`‥`, `…` and their
+/// vertical forms are only dots in a row, where a name ends.)
+fn has_mapped_dot(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2024}' | '\u{FE52}' | '\u{2488}'
+            ..='\u{249B}' | '\u{1F100}' | '\u{33C2}' | '\u{33C7}' | '\u{33D8}'
+    )
 }
 
 /// Pushes the parts of a run (between two or more dots) that are bare domains. When the run is the
@@ -1060,6 +1447,10 @@ fn push_bare_domains(run: &str, local_part: bool, psl: &PublicSuffixes, out: &mu
 /// outer dots and with its dots written `.`, if it has a known suffix. Also the name before its
 /// last dot, when the last label is a glued word (see [`is_shorter_name`]).
 fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
+    if needs_reading(part) {
+        push_read_name(part, ItemSource::Domain, psl, out);
+        return;
+    }
     let written = part.trim_matches(is_dot);
     let glued = last_label_looks_glued(written);
     let normal = normalize_dots(written);
@@ -1079,6 +1470,49 @@ fn push_bare_domain(part: &str, psl: &PublicSuffixes, out: &mut Collector) {
     }
 }
 
+/// [`push_bare_domain`] for a part that [`needs_reading`]: the part whole if it is a name with a
+/// known suffix or cannot be read ([`Reading`]), never a piece of it cut at an escape or at a
+/// mapped character; and the name before its last written dot, when the last label is a glued word.
+/// Says whether it pushed anything.
+fn push_read_name(
+    part: &str,
+    source: ItemSource,
+    psl: &PublicSuffixes,
+    out: &mut Collector,
+) -> bool {
+    let outer = |c: char| is_dot(c) || matches!(c, '\u{2024}' | '\u{FE52}');
+    let written = part.trim_matches(outer);
+    if !needs_reading(written) {
+        push_bare_domain(written, psl, out);
+        return true;
+    }
+    let mut push = |name: &str| {
+        let text = normalize_dots(name).into_owned();
+        match read_name(name, psl) {
+            Reading::Name => out.push(Cow::Owned(text), source),
+            Reading::Unread { .. } => out.push_unread(Cow::Owned(text), source),
+            Reading::Other => return false,
+        }
+        true
+    };
+    let whole = push(written);
+    let shorter = written
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| is_dot(c))
+        .and_then(|(dot, _)| written.get(..dot))
+        .map(|shorter| shorter.trim_end_matches(is_dot))
+        .filter(|shorter| is_shorter_name(written, shorter, last_label_looks_glued(written), psl));
+    match shorter {
+        Some(shorter) if needs_reading(shorter) => push(shorter) || whole,
+        Some(shorter) => {
+            out.push(Cow::Owned(normalize_dots(shorter).into_owned()), source);
+            true
+        }
+        None => whole,
+    }
+}
+
 /// Pushes the domain of an e-mail, from the run after its `@`: its part before two or more dots,
 /// without its trailing dots, with at least two labels, and with a PSL a known suffix or a last
 /// label that looks like a TLD. With a PSL, the parts after it are bare domain candidates.
@@ -1087,6 +1521,15 @@ fn push_email_domain(run: &str, psl: Option<&PublicSuffixes>, out: &mut Collecto
     let written = parts.next().unwrap_or_default().trim_end_matches(is_dot);
     let normal = normalize_dots(written);
     let name = normal.as_ref();
+    if let Some(psl) = psl
+        && needs_reading(written)
+        && push_read_name(written, ItemSource::Email, psl, out)
+    {
+        for part in parts {
+            push_bare_domain(part, psl, out);
+        }
+        return;
+    }
     let known = psl.map(|psl| has_known_suffix(name, psl));
     let tld_rule = known == Some(false) && name.rsplit('.').next().is_some_and(looks_like_tld);
     let kept = name.contains('.') && (psl.is_none() || known == Some(true) || tld_rule);
@@ -1183,9 +1626,9 @@ fn normalize_dots(run: &str) -> Cow<'_, str> {
     }
 }
 
-/// `.` and the full stops UTS-46 maps to it: `。` U+3002, `．` U+FF0E, `｡` U+FF61.
+/// `.` and the full stops a host's labels are separated at, too (see [`is_full_stop`]).
 fn is_dot(c: char) -> bool {
-    matches!(c, '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}')
+    is_full_stop(c)
 }
 
 /// A character of a domain label as typed: a letter or digit of any script, `-`, `_`, a combining

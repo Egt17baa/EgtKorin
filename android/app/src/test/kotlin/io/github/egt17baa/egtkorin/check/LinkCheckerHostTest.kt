@@ -12,7 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
@@ -22,6 +24,8 @@ import java.io.File
  * lists is never «Sin coincidencias».
  */
 class LinkCheckerHostTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     @Before
     fun libraryLoads() {
         // Never skips, as KorinNativeHostTest: Gradle builds the library (task buildHostKorinJni).
@@ -78,7 +82,71 @@ class LinkCheckerHostTest {
         assertFalse(outcome.toString().contains("Secreto-123"))
     }
 
+    /**
+     * What a browser reads as one host is one card: a name with an escape is read whole, and one nobody can read says
+     * so, with «Peligro» if a list names what can be read of it. No card is about a piece of it, neither «Sin
+     * coincidencias» nor a «Dominio real» nobody wrote.
+     */
+    @Test
+    fun a_name_with_an_escape_is_one_card_and_never_a_clean_piece() {
+        val read = CheckHeading.DANGER to "phish.test"
+        val danger = CheckHeading.DANGER to null
+        val unchecked = CheckHeading.UNCHECKED to null
+        val cards =
+            mapOf(
+                "%70hish.test/acceso" to read,
+                "https://%70hish.test/acceso" to read,
+                "https://exa%20mple.test/" to unchecked,
+                "https://exa%20mple.phish.test/acceso" to danger,
+                "https://exa%20mple.%70hish.test/acceso" to danger,
+                "https://exa%20mple.phish%2Etest/acceso" to danger,
+                "https://www.banco.com%20x.%70hish.test/acceso" to danger,
+                "exa%20mple.%70hish.test/acceso" to danger,
+                "http://[::01.2.3.4]/" to unchecked,
+                "http://[::ffff:01.2.3.4]/x" to unchecked,
+                "https://banco.test@[::01.2.3.4]/x" to unchecked,
+            )
+        val lists = smallLists()
+        for ((text, card) in cards) {
+            for (qr in listOf(false, true)) {
+                val result = runBlocking { checker(lists).run { if (qr) checkQr(text) else checkText(text) } }
+                val outcome = (result as CheckResult.Done).outcome
+                val shown = outcome.links.map { outcome.headingOf(it) to it.registrable }
+                assertEquals("$text (QR: $qr)", listOf(card), shown)
+                assertEquals("$text (QR: $qr)", card.first, outcome.heading())
+                assertEquals("$text (QR: $qr)", card != read, "unparsable" in outcome.links.single().issues)
+            }
+        }
+    }
+
+    /** Current lists of every kind: `phish.test` with its subdomains is phishing, and the others are empty. */
+    private fun smallLists(): ActiveLists {
+        fun file(
+            kind: String,
+            bytes: ByteArray,
+        ) = kind to tmp.newFile(kind).apply { writeBytes(bytes) }
+
+        val files =
+            mapOf(
+                file("phishing", PHISHING_KFL.hexToByteArray()),
+                file("malware", EMPTY_KFL.hexToByteArray()),
+                file("shorteners", EMPTY_KFL.hexToByteArray()),
+                file("hosting", EMPTY_KFL.hexToByteArray()),
+                file("psl", "KPS1\ncom\nes\ntest\n".toByteArray()),
+            )
+        return ActiveLists(System.currentTimeMillis() / MS_PER_S, files, files.keys, emptySet())
+    }
+
     private companion object {
         val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", "psl")
+        const val MS_PER_S = 1_000L
+
+        /** KFL2 (docs/formats.md) of `||phish.test^`, `||sub.listado.test^` and `exacto.test`, with the key `07…07`. */
+        const val PHISHING_KFL =
+            "4b464c320200000003000000070707070707070707070707070707070300000000000000" +
+                "c4d9c7af5477ab2a1dca3668252cf9c85f97ef6b0703bbfc"
+
+        /** The same with no entry. */
+        const val EMPTY_KFL = "4b464c320200000000000000070707070707070707070707070707070000000000000000"
     }
 }

@@ -816,6 +816,21 @@ fn text_of_64_kib_runs_under_200_ms() {
         "x@a.com.Es ".repeat(limits.text_bytes / 11),
         format!("{}Es", "a.".repeat(limits.text_bytes / 2 - 8)),
         "a..".repeat(limits.text_bytes / 3),
+        // Escapes, mapped characters and symbols, where a name is read whole.
+        "%70".repeat(limits.text_bytes / 3),
+        "%2E".repeat(limits.text_bytes / 3),
+        "%70a.es ".repeat(limits.text_bytes / 8),
+        "%20a.es,".repeat(limits.text_bytes / 8),
+        format!("{}es", "%70.".repeat(limits.text_bytes / 4 - 1)),
+        "a\u{2122}".repeat(limits.text_bytes / 4),
+        "a\u{2024}".repeat(limits.text_bytes / 4),
+        "\u{1F449}a.es".repeat(limits.text_bytes / 8),
+        "\u{1F449}.".repeat(limits.text_bytes / 5),
+        "a\u{1F449}中".repeat(limits.text_bytes / 8),
+        "https://a\u{1F449}中".repeat(limits.text_bytes / 16),
+        "www.a\u{AB}".repeat(limits.text_bytes / 7),
+        "http:a%70中,".repeat(limits.text_bytes / 13),
+        "https:a\u{1F449}中@".repeat(limits.text_bytes / 15),
     ] {
         let start = std::time::Instant::now();
         let _ = extract(&hostile, Some(&psl), &limits);

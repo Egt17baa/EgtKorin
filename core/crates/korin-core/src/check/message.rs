@@ -57,7 +57,7 @@ use std::sync::LazyLock;
 
 use super::confusables::skeleton;
 use super::data::{Brand, is_name_alnum};
-use super::extract::{Extracted, ItemSource, ItemSpan, extract_with_spans};
+use super::extract::{Extracted, ItemSource, ItemSpan, Scan, extract_with_spans};
 use super::fold::{fold_for_match, is_combining_accent, is_hangul_filler, is_invisible_in_text};
 use super::limits::{CheckLimits, MIN_LOOKALIKE_TOKEN_CHARS};
 use super::lists::{CheckLists, ListSlot};
@@ -554,18 +554,18 @@ struct Found {
 /// them. Empty without `marcas.json`.
 #[must_use]
 pub fn message_context(text: &str, lists: &CheckLists, limits: &CheckLimits) -> MessageContext {
-    let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
-    context_of(text, &extracted, &spans, lists, limits)
+    let scan = extract_with_spans(text, lists.psl(), limits);
+    context_of(text, &scan, lists, limits)
 }
 
 /// [`message_context`] from the items of `text` already found.
 pub(crate) fn context_of(
     text: &str,
-    extracted: &Extracted,
-    spans: &[ItemSpan],
+    scan: &Scan,
     lists: &CheckLists,
     limits: &CheckLimits,
 ) -> MessageContext {
+    let (extracted, spans) = (&scan.extracted, scan.spans.as_slice());
     let masked = mask(text, spans);
     let ranges: Vec<Range<usize>> = words(&masked).collect();
     let folded: Vec<String> = ranges

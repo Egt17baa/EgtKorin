@@ -14,8 +14,18 @@
 //!   [`parse_host`] and is analyzed with no scheme of its own (never as an `http://` link, which
 //!   would always raise [`SignalCode::Http`](super::SignalCode::Http)). One that does not parse is
 //!   «unchecked», with [`IssueCode::LinkTooLong`], [`IssueCode::Unparsable`] or
-//!   [`IssueCode::BadHost`]. Then the [`analyzers`](super::analyzers), the user's note
+//!   [`IssueCode::BadHost`], and so is a name written with an escape or a mapped character that
+//!   nobody can read. The danger lists are still asked about the labels of its host that are valid,
+//!   from the right up to the first one that is not: what comes before counts as one label, so a
+//!   suffix entry covers it and an exact one only a whole valid host. A match is «Danger» and the
+//!   issue stays. For any other item, the [`analyzers`](super::analyzers), the user's note
 //!   ([`CheckLists::user_allows`]) and, for a link, [`clean_url`].
+//! - **Nothing good about a part.** When the item of a stretch of the text cannot be read, the other
+//!   items of that stretch (`https://banco.test` in `https://banco.test@[::01.2.3.4]/x`) are left out
+//!   if they say [`Level::NoMatch`]; any other level is shown.
+//! - **Readings past a symbol.** A name a browser would read across a symbol or a change of script,
+//!   where the items end, is checked too, and added after the items only when a list names it. With
+//!   no item in the text, those readings are its items.
 //! - **Deadline.** It is looked at before each item. Once it has passed, that item and every one
 //!   after it are reported unchecked with [`IssueCode::TimeLimit`], and the report gets
 //!   [`IssueCode::TimeLimit`] too.
@@ -32,19 +42,25 @@
 //!   design, [`CheckLists::notes`]. Every report of the context has them, whatever its level; they
 //!   are not issues and never change the level or `complete`.
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
 
 use super::clean::{CleanOutcome, clean_url};
-use super::extract::{Extracted, ItemSource, RawItem, extract, extract_with_spans};
+use super::extract::{ItemSource, ItemSpan, RawItem, Scan, extract_with_spans};
 use super::limits::CheckLimits;
 use super::lists::CheckLists;
 use super::message::{MessageContext, context_of, message_analyzers};
 use super::qr::{QrError, QrKind, classify_qr};
-use super::signals::{CheckedItem, IssueCode, Severity, Signal, analyze, cut};
-use super::url::{HostKind, ParsedUrl, Scheme, UrlError, parse_host, parse_url};
+use super::signals::{
+    CheckedItem, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
+};
+use super::url::{
+    HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, parse_host, parse_url, rejected_host,
+    rejected_link_host,
+};
 use super::verdict::{Level, level_of};
 
 /// Bytes of [`CheckReport::to_json`] at most.
@@ -130,9 +146,9 @@ pub fn check_text(
         let issues = vec![IssueCode::TextTooLong];
         return assemble(Vec::new(), &[], 0, None, issues, lists.notes());
     }
-    let (extracted, spans) = extract_with_spans(text, lists.psl(), limits);
-    let msg = context_of(text, &extracted, &spans, lists, limits);
-    run(lists, text, extracted, deadline, limits, Source::Text(&msg))
+    let scan = extract_with_spans(text, lists.psl(), limits);
+    let msg = context_of(text, &scan, lists, limits);
+    run(lists, text, scan, deadline, limits, Source::Text(&msg))
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -148,7 +164,7 @@ pub fn check_qr(
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
     let summary = classify_qr(payload, lists.psl(), limits)?;
-    let extracted = extract(&summary.text_for_links, lists.psl(), limits);
+    let scan = extract_with_spans(&summary.text_for_links, lists.psl(), limits);
     let qr = QrReport {
         kind: summary.kind,
         fields: group(summary.fields),
@@ -158,7 +174,7 @@ pub fn check_qr(
     Ok(run(
         lists,
         &summary.text_for_links,
-        extracted,
+        scan,
         deadline,
         limits,
         Source::Qr(qr, summary.issues),
@@ -173,11 +189,11 @@ enum Source<'m> {
     Qr(QrReport, Vec<IssueCode>),
 }
 
-/// The items of `extracted` checked, then the report.
+/// The items of `scan` checked, then the report.
 fn run(
     lists: &CheckLists,
     text: &str,
-    extracted: Extracted,
+    scan: Scan,
     deadline: Instant,
     limits: &CheckLimits,
     source: Source<'_>,
@@ -186,17 +202,23 @@ fn run(
         Source::Text(msg) => (Some(msg), None, Vec::new()),
         Source::Qr(qr, issues) => (None, Some(qr), issues),
     };
+    let (mut extracted, mut asked) = (scan.extracted, scan.asked);
+    if extracted.items.is_empty() {
+        // Nothing else to show: the names with a symbol are the items of the text.
+        extracted.items = std::mem::take(&mut asked);
+    }
     let mut issues = Vec::new();
     // Nothing can be missed in a text with nothing in it.
     if !extracted.bare_domains_searched && !text.trim().is_empty() {
         issues.push(IssueCode::BareDomainsNotSearched);
     }
-    if extracted.more > 0 {
+    if extracted.more > 0 || scan.asked_more {
         issues.push(IssueCode::TooManyItems);
     }
     let mut timed_out = false;
     let mut items = Vec::with_capacity(extracted.items.len());
     let mut signals = Vec::new();
+    let mut unread = scan.unread;
     for (index, raw) in extracted.items.into_iter().enumerate() {
         timed_out = timed_out || Instant::now() >= deadline;
         let (item, all) = if timed_out {
@@ -204,10 +226,32 @@ fn run(
         } else {
             // Each item reads the message without the name it gives itself (director §108.1).
             let own = msg.map(|m| m.for_item(index));
-            check_item(&raw, lists, limits, own.as_ref())
+            match read_item(&raw, unread.contains(&index), limits) {
+                Ok(url) => check_item(&raw, url, lists, limits, own.as_ref()),
+                Err(issue) => {
+                    unread.insert(index);
+                    check_unread(&raw, issue, lists, limits)
+                }
+            }
         };
         signals.extend(all);
         items.push(item);
+    }
+    let mut items = without_parts_of_unread(items, &scan.spans, &unread);
+    // The readings a browser may make past the end of an item: shown only when a list names them.
+    for raw in &asked {
+        timed_out = timed_out || Instant::now() >= deadline;
+        if timed_out {
+            break;
+        }
+        let Ok(url) = parse_item(raw, limits) else {
+            continue;
+        };
+        let (item, all) = check_item(raw, url, lists, limits, None);
+        if all.iter().any(|s| is_list_match(s.code)) {
+            signals.extend(all);
+            items.push(item);
+        }
     }
     if timed_out {
         issues.push(IssueCode::TimeLimit);
@@ -218,6 +262,46 @@ fn run(
         }
     }
     assemble(items, &signals, extracted.more, qr, issues, lists.notes())
+}
+
+/// `items` without the ones that say «Sin coincidencias» about a part of a stretch of the text
+/// whose own item nobody could read (`unread`, indices in `items`): the part is not what a browser
+/// opens. An item that another stretch gives too stays, and so does any other level.
+fn without_parts_of_unread(
+    items: Vec<ItemReport>,
+    spans: &[ItemSpan],
+    unread: &HashSet<usize>,
+) -> Vec<ItemReport> {
+    let (mut hidden, mut elsewhere) = (HashSet::new(), HashSet::new());
+    for span in spans {
+        let of_unread = span.items.iter().any(|i| unread.contains(i));
+        let set = if of_unread {
+            &mut hidden
+        } else {
+            &mut elsewhere
+        };
+        set.extend(span.items.iter().copied());
+    }
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(i, item)| {
+            item.level != Level::NoMatch || !hidden.contains(i) || elsewhere.contains(i)
+        })
+        .map(|(_, item)| item)
+        .collect()
+}
+
+/// A signal that comes from a list of domains.
+fn is_list_match(code: SignalCode) -> bool {
+    matches!(
+        code,
+        SignalCode::ListPhishing
+            | SignalCode::ListMalware
+            | SignalCode::Shortener
+            | SignalCode::Hosting
+            | SignalCode::UserContentHost
+    )
 }
 
 /// The report of these items, whose signals before any cut are `signals`.
@@ -246,8 +330,6 @@ fn assemble(
     }
 }
 
-/// Checks one item; returns its report and its signals before any cut. With the context of the
-/// message (`check_text` only), the message analyzers then append to a link or domain item.
 /// `raw` parsed: a link by [`parse_url`]; a domain or an e-mail domain as a host with no scheme
 /// of the user's (`https` raises no scheme signal).
 pub(crate) fn parse_item(raw: &RawItem, limits: &CheckLimits) -> Result<ParsedUrl, UrlError> {
@@ -264,23 +346,56 @@ pub(crate) fn parse_item(raw: &RawItem, limits: &CheckLimits) -> Result<ParsedUr
     }
 }
 
+/// [`parse_item`], or the issue of an item that cannot be read: one that does not parse, or that
+/// counts as such (`unread`, [`Scan::unread`]).
+fn read_item(raw: &RawItem, unread: bool, limits: &CheckLimits) -> Result<ParsedUrl, IssueCode> {
+    match parse_item(raw, limits) {
+        Ok(_) if unread => Err(IssueCode::Unparsable),
+        Ok(url) => Ok(url),
+        Err(UrlError::TooLong) => Err(IssueCode::LinkTooLong),
+        Err(UrlError::Unparsable) => Err(IssueCode::Unparsable),
+        Err(UrlError::BadHost) => Err(IssueCode::BadHost),
+    }
+}
+
+/// An item that cannot be read, for `issue`: unchecked, unless a danger list names what can still
+/// be read of its host ([`RejectedHost`]). The labels before a tail count as one label that no
+/// entry has, so a suffix entry matches as for any subdomain and an exact entry never does.
+fn check_unread(
+    raw: &RawItem,
+    issue: IssueCode,
+    lists: &CheckLists,
+    limits: &CheckLimits,
+) -> (ItemReport, Vec<Signal>) {
+    let mut report = unchecked(raw, issue, limits);
+    let host = match raw.source {
+        ItemSource::Link => rejected_link_host(&raw.text, limits),
+        ItemSource::Domain | ItemSource::Email => rejected_host(&raw.text),
+    };
+    let (name, shown) = match host {
+        None => return (report, Vec::new()),
+        Some(RejectedHost::Whole(host)) => (host.ascii, host.unicode),
+        Some(RejectedHost::Tail(tail)) => {
+            let shown = parse_host(&tail).map_or_else(|_| tail.clone(), |h| h.unicode);
+            (format!("*.{tail}"), shown)
+        }
+    };
+    let signals = list_signals(&name, &shown, lists);
+    report.level = level_of(&signals, &report.issues, 1);
+    report.signals = bounded(&signals, limits);
+    (report, signals)
+}
+
+/// Checks one item, parsed as `url`; returns its report and its signals before any cut. With the
+/// context of the message (`check_text` only), the message analyzers then append to a link or
+/// domain item.
 fn check_item(
     raw: &RawItem,
+    url: ParsedUrl,
     lists: &CheckLists,
     limits: &CheckLimits,
     msg: Option<&MessageContext>,
 ) -> (ItemReport, Vec<Signal>) {
-    let url = match parse_item(raw, limits) {
-        Ok(url) => url,
-        Err(e) => {
-            let issue = match e {
-                UrlError::TooLong => IssueCode::LinkTooLong,
-                UrlError::Unparsable => IssueCode::Unparsable,
-                UrlError::BadHost => IssueCode::BadHost,
-            };
-            return (unchecked(raw, issue, limits), Vec::new());
-        }
-    };
     let item = CheckedItem::new(url, lists);
     let mut findings = analyze(&item, lists);
     if let Some(msg) = msg

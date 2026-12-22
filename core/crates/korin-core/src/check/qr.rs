@@ -51,7 +51,7 @@
 //!
 //! The work is linear in the content, which [`CheckLimits::qr_bytes`] bounds before anything else.
 
-use super::extract::extract;
+use super::extract::extract_with_spans;
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
@@ -432,17 +432,24 @@ impl<'l> Out<'l> {
             for line in payload.lines() {
                 let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
-            let shown = extract(&text_for_links, psl, self.limits);
+            let shown = extract_with_spans(&text_for_links, psl, self.limits);
             for piece in &raw {
                 let mut variants = Vec::new();
                 hide_into(&mut variants, piece);
                 // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already:
                 // every address in it is one the links show.
                 hidden.extend(variants.into_iter().filter(|v| {
-                    let found = extract(v, psl, self.limits);
+                    let scan = extract_with_spans(v, psl, self.limits);
+                    let found = scan.extracted;
+                    let is_asked = |i| shown.asked.contains(i) || shown.extracted.items.contains(i);
                     found.items.is_empty()
                         || found.more > 0
-                        || !found.items.iter().all(|i| shown.items.contains(i))
+                        || scan.asked_more
+                        || !found
+                            .items
+                            .iter()
+                            .all(|i| shown.extracted.items.contains(i))
+                        || !scan.asked.iter().all(is_asked)
                 }));
             }
         }
@@ -478,8 +485,9 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
 /// a password like `casa.pepe` raises it too.
 fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
-    let found = extract(text, psl, limits);
-    if !found.items.is_empty() || found.more > 0 {
+    let scan = extract_with_spans(text, psl, limits);
+    let found = scan.extracted;
+    if !found.items.is_empty() || found.more > 0 || !scan.asked.is_empty() || scan.asked_more {
         return true;
     }
     if psl.is_some() {

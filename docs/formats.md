@@ -644,7 +644,7 @@ dominio; `asks_action` también si es una dirección IP (revisión m-2). Ninguna
   través de los caracteres que no se ven y de los acentos combinantes `U+0300`–`U+036F`, y acaban en
   su última letra, dígito o acento. «Los que no se ven» (`is_invisible_in_text`, §106.1) son los que
   `extract` ignora dentro de un nombre (`U+00AD`, `U+034F`, `U+180B`–`U+180F`, `U+200B`–`U+200D`,
-  `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los que UTS-46 ignora), los controles de dirección
+  `U+2060`, `U+FE00`–`U+FE0F`, `U+FEFF`: los más corrientes de los que UTS-46 ignora), los controles de dirección
   `U+200E`, `U+200F`, `U+061C`, `U+202A`–`U+202E`, `U+2066`–`U+2069` **y** los demás que no se pintan
   (revisión I-1 del commit 3): `U+2061`–`U+2064`, `U+206A`–`U+206F`, `U+E0000`–`U+E0FFF` (etiquetas y
   selectores de variación suplementarios), `U+1BCA0`–`U+1BCA3`, `U+17B4`–`U+17B5`,
@@ -827,7 +827,7 @@ Un problema deja incompleta la comprobación, o un elemento de ella.
 | `too_many_items` | más enlaces o dominios que el límite: solo se comprobaron los primeros |
 | `link_too_long` | un enlace más largo que el límite |
 | `bad_host` | un host que el URL Standard acepta pero que no es un nombre DNS |
-| `unparsable` | un enlace que un navegador no abriría |
+| `unparsable` | un enlace que un navegador no abriría, o un nombre con un escape `%XX` o con un carácter que UTS-46 cambia que no se puede leer (§ Informe, «Un nombre se lee entero») |
 | `time_limit` | se acabó el plazo |
 | `bare_domains_not_searched` | no se buscaron los dominios sueltos del texto (sin PSL) |
 | `wifi_password_holds_address` | QR: la contraseña de un wifi, que nunca se muestra, lleva un enlace, un dominio o un correo (Tarea 9) |
@@ -995,7 +995,8 @@ lo que sale pasa antes por la redacción del wifi (abajo).
   `level_of` da `unchecked` (o `caution` si hay una señal de precaución, o `danger` si hay una de
   peligro), nunca `nomatch`. Así, un enlace o dominio del contenido o sigue entero en
   `text_for_links`, donde se comprueba contra las listas, o da este problema; la redacción nunca lo
-  deja en «Sin coincidencias». Un segmento de clave `P` de una línea del contenido que ningún valor
+  deja en «Sin coincidencias». Cuentan también las lecturas a través de un símbolo (§ Informe, «Un nombre
+  se lee entero»). Un segmento de clave `P` de una línea del contenido que ningún valor
   ha conservado solo se salta si cada dirección que `check::extract` encuentra en él la encuentra
   también en `text_for_links`. Sin PSL, una palabra con forma de dominio (etiquetas unidas por puntos,
   también los ideográficos y de ancho completo `。`, `｡` y `．`, la última de dos o más letras) lo da
@@ -1148,8 +1149,29 @@ Siempre estas claves, en este orden, y ninguna más:
   limpieza del enlace (§ Limpieza del enlace): `status`, `url` (solo con `cleaned`) y `removed`.
 - **Un dominio suelto o de correo** se comprueba sin esquema propio, nunca como un enlace `http://`
   (arrastre 4), y su `clean` es `not_applicable`.
+- **Un nombre se lee entero**, igual en un texto que en un enlace: descodificando los `%XX` y después
+  con UTS-46, como lee un navegador el host de un enlace. Ni un escape válido (`%` y dos cifras
+  hexadecimales) ni un carácter que UTS-46 cambia o ignora (`™`, `U+2064`…) cortan un nombre suelto, el
+  dominio de un correo o el nombre inicial de un enlace: `%70hish.test/acceso` y `phish%2Etest` son el
+  elemento `domain` `%70hish.test` o `phish%2Etest`, con `host` `phish.test`. Si una tira así, con algún
+  punto, no se puede leer y puede ser un nombre (`exa%20mple.test`; `phish․test`, con `U+2024`, y los
+  demás caracteres que UTS-46 cambia por un texto acabado en punto), el elemento sale con `unparsable`;
+  nunca hay un elemento que sea un trozo de ella. Lo que no es un escape corta como cualquier otro
+  carácter (`50%off.example` da `off.example`), y sin PSL no se buscan nombres sueltos.
+  Un **símbolo** que cabe en un nombre (un emoji, un guion largo, `«`), la puntuación china y japonesa y
+  el cambio a una escritura sin espacios siguen acabando el nombre, porque se escriben a su lado. El
+  nombre entero, con ellos, se comprueba también, y solo se añade, tras los demás elementos, si está en
+  alguna lista (`list_*`, `shortener`, `hosting`, `user_content_host`); si el texto no tiene ningún otro
+  elemento, es su elemento. Con más de 20 lecturas así sale `too_many_items`.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
-  host, y `clean` `not_cleaned` (`not_applicable` en un dominio).
+  host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
+  así (salvo con `link_too_long`) con las etiquetas válidas de su host, desde la derecha hasta la primera
+  que no lo es; lo que queda delante cuenta como una sola etiqueta que nadie sabe leer: una entrada con
+  subdominios la cubre y una exacta solo coincide con un host entero válido (por ejemplo, el de un enlace
+  con un puerto imposible). Si coinciden, el elemento es `danger`, con su señal (`part`, la parte leída),
+  **y conserva el problema**, sin host ni dominio registrable. Los demás elementos del mismo tramo del
+  texto (`https://banco.test` en `https://banco.test@[::01.2.3.4]/x`) no salen si dicen `nomatch`: no se
+  da una buena noticia de un trozo de algo sin comprobar. Con cualquier otro nivel sí salen.
 - **Tamaño**: a lo sumo **256 KiB** (`MAX_REPORT_BYTES`). Si no cabe, se quitan elementos del final, se
   suman a `more`, se añade `report_too_large` y `complete` es falso; un nivel `nomatch` o `empty` pasa
   a `unchecked`.

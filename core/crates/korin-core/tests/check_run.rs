@@ -906,3 +906,219 @@ fn oversized_report_keeps_the_unchecked_item_that_decided_the_level() {
     assert_eq!(last["level"], "unchecked");
     assert_eq!(last["issues"], serde_json::json!(["unparsable"]));
 }
+
+/// A text, its level, whether the check is complete, and its items with their levels.
+type Row<'a> = (&'a str, Level, bool, &'a [(&'a str, Level)]);
+
+/// Rows of names written with an escape or with a character a browser maps or ignores, alone and in
+/// a link nobody can read: the level, whether it is complete, and every item with its own level.
+/// `phish.test` is a suffix entry and `exacto.test` an exact one. A QR code's text gives the same.
+#[test]
+fn disguised_names_are_read_whole_or_not_checked() {
+    use Level::{Caution, Danger, NoMatch, Unchecked};
+    let lists = Data {
+        phishing: kfl(&[("phish.test", Suffix), ("exacto.test", Exact)]),
+        ..Data::default()
+    }
+    .load();
+    let rows: &[Row] = &[
+        // Read as a browser reads the host of a link.
+        (
+            "%70hish.test/acceso",
+            Danger,
+            true,
+            &[("%70hish.test", Danger)],
+        ),
+        (
+            "Entra en %65xacto.test hoy",
+            Danger,
+            true,
+            &[("%65xacto.test", Danger)],
+        ),
+        ("phish%2Etest/a", Danger, true, &[("phish%2Etest", Danger)]),
+        ("x@%70hish.test", Danger, true, &[("%70hish.test", Danger)]),
+        (
+            "%70hish.test.Gracias",
+            Danger,
+            true,
+            &[("%70hish.test", Danger)],
+        ),
+        (
+            "ph\u{2064}ish.test",
+            Danger,
+            true,
+            &[("ph\u{2064}ish.test", Danger)],
+        ),
+        (
+            "https://%70hish.test/x",
+            Danger,
+            true,
+            &[("https://%70hish.test/x", Danger)],
+        ),
+        (
+            "%74ienda.test/a",
+            NoMatch,
+            true,
+            &[("%74ienda.test", NoMatch)],
+        ),
+        // Not readable: never a clean result, and nothing said about a part.
+        (
+            "exa%20mple.test/a",
+            Unchecked,
+            false,
+            &[("exa%20mple.test", Unchecked)],
+        ),
+        (
+            "%2570hish.test/a",
+            Unchecked,
+            false,
+            &[("%2570hish.test", Unchecked)],
+        ),
+        (
+            "phish\u{2024}test",
+            Unchecked,
+            false,
+            &[("phish\u{2024}test", Unchecked)],
+        ),
+        (
+            "https://exa%20mple.test/",
+            Unchecked,
+            false,
+            &[("https://exa%20mple.test/", Unchecked)],
+        ),
+        (
+            "https://banco.test@[::01.2.3.4]/x",
+            Unchecked,
+            false,
+            &[("https://banco.test@[::01.2.3.4]/x", Unchecked)],
+        ),
+        (
+            "http://[::ffff:01.2.3.4]/x",
+            Unchecked,
+            false,
+            &[("http://[::ffff:01.2.3.4]/x", Unchecked)],
+        ),
+        // The lists are asked about the labels that can be read: a suffix entry covers them…
+        (
+            "exa%20mple.%70hish.test/a",
+            Danger,
+            false,
+            &[("exa%20mple.%70hish.test", Danger)],
+        ),
+        (
+            "https://exa%20mple.phish%2Etest/a",
+            Danger,
+            false,
+            &[("https://exa%20mple.phish%2Etest/a", Danger)],
+        ),
+        (
+            "https://www.banco.com%20x.%70hish.test/a",
+            Danger,
+            false,
+            &[("https://www.banco.com%20x.%70hish.test/a", Danger)],
+        ),
+        // … an exact one only a whole host.
+        (
+            "https://exa%20mple.exacto.test/",
+            Unchecked,
+            false,
+            &[("https://exa%20mple.exacto.test/", Unchecked)],
+        ),
+        (
+            "https://%65xacto.test:99999/",
+            Danger,
+            false,
+            &[("https://%65xacto.test:99999/", Danger)],
+        ),
+        // A reading of an unreadable link that has something to say is still shown.
+        (
+            "https://phish.test@[::01.2.3.4]/x",
+            Danger,
+            false,
+            &[
+                ("https://phish.test@[::01.2.3.4]/x", Unchecked),
+                ("https://phish.test", Danger),
+            ],
+        ),
+        // … and so is the same name written elsewhere in the text.
+        (
+            "https://banco.test@[::01.2.3.4]/x https://banco.test",
+            Unchecked,
+            false,
+            &[
+                ("https://banco.test@[::01.2.3.4]/x", Unchecked),
+                ("https://banco.test", NoMatch),
+            ],
+        ),
+        // A symbol beside a name ends it; the name with it is shown only when a list names it.
+        (
+            "\u{1F449}phish.test",
+            Danger,
+            true,
+            &[("phish.test", Danger)],
+        ),
+        (
+            "\u{AB}tienda.test\u{BB}",
+            NoMatch,
+            true,
+            &[("tienda.test", NoMatch)],
+        ),
+        (
+            "a\u{2013}b.phish.test",
+            Danger,
+            true,
+            &[("b.phish.test", Danger), ("a\u{2013}b.phish.test", Danger)],
+        ),
+        // Not escapes, and names with no dot, as before.
+        ("50%off.example", NoMatch, true, &[("off.example", NoMatch)]),
+        (
+            "50%de descuento en tienda.test",
+            NoMatch,
+            true,
+            &[("tienda.test", NoMatch)],
+        ),
+        (
+            "tienda.test/foto%20playa.jpg",
+            NoMatch,
+            true,
+            &[("tienda.test", NoMatch)],
+        ),
+        (
+            "http://tienda.test",
+            Caution,
+            true,
+            &[("http://tienda.test", Caution)],
+        ),
+    ];
+    for (t, level, complete, items) in rows {
+        for r in [text(&lists, t), qr(&lists, t)] {
+            let got: Vec<(&str, Level)> =
+                r.items.iter().map(|i| (i.text.as_str(), i.level)).collect();
+            assert_eq!(
+                (r.level, r.complete, got.as_slice()),
+                (*level, *complete, *items),
+                "{t:?}"
+            );
+            for i in r.items.iter().filter(|i| i.host.is_none()) {
+                assert!(i.registrable.is_none(), "{t:?}");
+                assert!(!i.issues.is_empty(), "{t:?}");
+                assert!(!matches!(i.clean, CleanOutcome::Cleaned { .. }), "{t:?}");
+            }
+        }
+    }
+}
+
+/// An address with a symbol, or an escape, in the hidden password of a wifi still raises its issue.
+#[test]
+fn disguised_address_in_a_wifi_password_is_a_report_issue() {
+    let lists = Data::default().load();
+    for password in ["%70hish.test", "ph%2Eish.test", "ph\u{AB}ish.test"] {
+        let r = qr(&lists, &format!("WIFI:S:net;T:WPA;P:{password};;"));
+        assert_eq!(
+            r.issues,
+            vec![IssueCode::WifiPasswordHoldsAddress],
+            "{password}"
+        );
+        assert!(!r.complete, "{password}");
+    }
+}

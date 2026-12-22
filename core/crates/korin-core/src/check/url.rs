@@ -182,23 +182,10 @@ pub fn parse_url(input: &str, limits: &CheckLimits) -> Result<ParsedUrl, UrlErro
     // Where the path, query and fragment start.
     let mut rest_start = after_scheme;
     if let Some(default_port) = default_port {
-        let tail = input.get(after_scheme..).ok_or(UrlError::Unparsable)?;
-        let auth_start = after_scheme + (tail.len() - tail.trim_start_matches(['/', '\\']).len());
-        let auth_tail = input.get(auth_start..).ok_or(UrlError::Unparsable)?;
-        let auth_len = auth_tail
-            .find(['/', '\\', '?', '#'])
-            .unwrap_or(auth_tail.len());
-        let authority = auth_tail.get(..auth_len).ok_or(UrlError::Unparsable)?;
-        rest_start = auth_start + auth_len;
-
-        let host_port = match authority.rfind('@') {
-            Some(at) => {
-                userinfo = true;
-                authority.get(at + 1..).ok_or(UrlError::Unparsable)?
-            }
-            None => authority,
-        };
-        let (host_text, port_text) = split_port(host_port);
+        let authority = authority(&input, after_scheme).ok_or(UrlError::Unparsable)?;
+        rest_start = authority.end;
+        userinfo = authority.userinfo;
+        let (host_text, port_text) = split_port(authority.host_port);
         if host_text.is_empty() {
             return Err(UrlError::Unparsable);
         }
@@ -271,6 +258,104 @@ pub fn parse_host(raw: &str) -> Result<Host, UrlError> {
         kind: HostKind::Domain,
         typed_xn: typed_xn(&decoded, name),
     })
+}
+
+/// The authority of a special URL.
+struct Authority<'a> {
+    /// There is an `@` before the host.
+    userinfo: bool,
+    /// What comes after the last `@`.
+    host_port: &'a str,
+    /// Where the path, query and fragment start in the input.
+    end: usize,
+}
+
+/// The authority of `input`, whose scheme's `:` ends at `after_scheme`: after any run of `/` and
+/// `\`, up to the next `/`, `\`, `?` or `#`.
+fn authority(input: &str, after_scheme: usize) -> Option<Authority<'_>> {
+    let tail = input.get(after_scheme..)?;
+    let auth_tail = tail.trim_start_matches(['/', '\\']);
+    let auth_start = after_scheme + (tail.len() - auth_tail.len());
+    let auth_len = auth_tail
+        .find(['/', '\\', '?', '#'])
+        .unwrap_or(auth_tail.len());
+    let authority = auth_tail.get(..auth_len)?;
+    let at = authority.rfind('@');
+    Some(Authority {
+        userinfo: at.is_some(),
+        host_port: authority.get(at.map_or(0, |at| at + 1)..)?,
+        end: auth_start + auth_len,
+    })
+}
+
+/// What can still be asked to the lists about a host that [`parse_url`] or [`parse_host`] rejects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RejectedHost {
+    /// The host itself is a whole valid name (only the port is wrong).
+    Whole(Host),
+    /// The labels that are valid, from the right up to the first one that is not (ASCII, joined by
+    /// dots). What comes before them is one label that nobody can read.
+    Tail(String),
+}
+
+/// The host of a link that [`parse_url`] rejects (not one it finds too long), as far as it can be
+/// read. `None` for a link with no host, an address, or a last label that is not valid.
+pub(crate) fn rejected_link_host(input: &str, limits: &CheckLimits) -> Option<RejectedHost> {
+    if input.len() > limits.link_bytes {
+        return None;
+    }
+    let input = clean(input);
+    let colon = scheme_end(&input)?;
+    classify(input.get(..colon)?.to_ascii_lowercase()).1?;
+    rejected_host(split_port(authority(&input, colon + 1)?.host_port).0)
+}
+
+/// [`rejected_link_host`] for a host on its own.
+pub(crate) fn rejected_host(raw: &str) -> Option<RejectedHost> {
+    if raw.len() > MAX_HOST_INPUT_BYTES || raw.starts_with('[') {
+        return None;
+    }
+    if let Ok(host) = parse_host(raw) {
+        return matches!(host.kind, HostKind::Domain).then_some(RejectedHost::Whole(host));
+    }
+    let decoded = percent_decode(raw.as_bytes());
+    let decoded = String::from_utf8_lossy(&decoded);
+    let name = decoded.strip_suffix(is_full_stop).unwrap_or(&decoded);
+    let mut tail = String::new();
+    for label in name.rsplit(is_full_stop) {
+        let Some(ascii) = idna::domain_to_ascii_cow(label.as_bytes(), idna::AsciiDenyList::URL)
+            .ok()
+            .filter(|ascii| !ascii.contains('.') && is_dns_name(ascii))
+        else {
+            break;
+        };
+        // One label of at least one byte is still to come before the tail.
+        if tail.len() + ascii.len() + 3 > MAX_NAME_BYTES {
+            break;
+        }
+        tail = if tail.is_empty() {
+            ascii.into_owned()
+        } else {
+            format!("{ascii}.{tail}")
+        };
+    }
+    (!tail.is_empty()).then_some(RejectedHost::Tail(tail))
+}
+
+/// `.` and the full stops that separate labels like it: `。` U+3002, `．` U+FF0E, `｡` U+FF61.
+pub(crate) fn is_full_stop(c: char) -> bool {
+    matches!(c, '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}')
+}
+
+/// The bytes of the percent escape (`%` and two hex digits) that starts `rest`, if one does.
+pub(crate) fn escape_len(rest: &str) -> Option<usize> {
+    let hex = |i: usize| rest.as_bytes().get(i).is_some_and(u8::is_ascii_hexdigit);
+    (rest.starts_with('%') && hex(1) && hex(2)).then_some(3)
+}
+
+/// `raw` percent-decoded as [`parse_host`] decodes it; what is not UTF-8 is U+FFFD.
+pub(crate) fn decoded_host(raw: &str) -> String {
+    String::from_utf8_lossy(&percent_decode(raw.as_bytes())).into_owned()
 }
 
 /// Trims leading and trailing C0 controls and spaces and removes every ASCII tab and newline.
@@ -424,7 +509,7 @@ fn typed_xn(decoded: &[u8], ascii: &str) -> bool {
         return false;
     }
     String::from_utf8_lossy(decoded)
-        .split(['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'])
+        .split(is_full_stop)
         .any(|label| {
             let mut probe = Vec::with_capacity(label.len() + 1);
             probe.push(b'a');
