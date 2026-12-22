@@ -83,7 +83,7 @@ class CheckEndToEndTest {
             ui.openChecker()
             val texts = ui.check(LISTED)
             ui.assertHeading(R.string.check_level_danger, texts)
-            assertTrue("the list's sentence", ui.string(R.string.check_signal_list_phishing) in texts)
+            assertTrue("the list's sentence in $texts", ui.string(R.string.check_signal_list_phishing) in texts)
             // The control of the reading: another link of the same screen is not in the list.
             val clean = ui.check(CLEAN)
             ui.assertHeading(R.string.check_level_no_match, clean)
@@ -96,12 +96,9 @@ class CheckEndToEndTest {
     fun shared_text_from_another_app_is_checked() {
         ui.flow("a shared link checked") {
             E2e.wakeAndUnlock()
-            val out =
-                E2e.shellWithErrors(
-                    "am start -W -a android.intent.action.SEND -t text/plain " +
-                        "--es android.intent.extra.TEXT $LISTED -n $SHARE",
-                )
-            assertFalse("the share did not start: $out", "Error" in out)
+            startActivity(
+                "-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT $LISTED -n $SHARE",
+            )
             ui.assertHeading(R.string.check_level_danger, ui.awaitAnswer())
             assertTrue("on the share's screen", ShareActivity::class.java.simpleName in E2e.resumedActivities())
         }
@@ -193,7 +190,7 @@ class CheckEndToEndTest {
         ui.flow("a unique link checked") {
             ui.openChecker()
             val texts = ui.check("https://$host/x")
-            assertTrue("the link was checked", texts.any { host in it })
+            assertTrue("the link was checked: $texts", texts.any { host in it })
         }
         ui.close()
         E2e.shell("input keyevent KEYCODE_HOME")
@@ -265,7 +262,7 @@ class CheckEndToEndTest {
                     R.string.check_level_danger_detail,
                     R.string.check_signal_list_phishing,
                 ).map { texts.indexOf(ui.string(it)) }
-            assertTrue("heading, detail and reason on screen: $answer", answer.none { it < 0 })
+            assertTrue("heading, detail and reason on screen: $answer in $texts", answer.none { it < 0 })
             assertEquals("heading, detail, reason", answer.sorted(), answer)
             ui.toTop()
             val heading = ui.find("the result's heading") { it.text == ui.string(R.string.check_level_danger) }

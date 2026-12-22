@@ -47,6 +47,9 @@ internal class CheckUi(
     private val opened = mutableListOf<Activity>()
     private val anr = E2e.ForeignAnrGuard(test)
 
+    /** What the last [click] did, for a failure after it. */
+    private var lastClick = "none"
+
     init {
         // The permission dialog's buttons and the photo picker are found by their view ids first.
         val service = automation.serviceInfo
@@ -101,6 +104,8 @@ internal class CheckUi(
         while (target != null && !target.isClickable) target = target.parent
         val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         if (!clicked) E2e.shell("input tap ${found.bounds.centerX()} ${found.bounds.centerY()}")
+        val how = if (clicked) "action" else "tap (clickable: ${target != null})"
+        lastClick = "$what «${found.text ?: found.description}» at ${found.bounds} by $how"
         SystemClock.sleep(SETTLE_MS)
     }
 
@@ -175,10 +180,21 @@ internal class CheckUi(
         return all.toList()
     }
 
+    /**
+     * The active window as it is now. `UiAutomation` keeps the nodes it read until an accessibility event says they
+     * changed, and Compose sends none while the only service is this one (`isEnabled` in its
+     * `AndroidComposeViewAccessibilityDelegateCompat`): without the clearing, a screen already left is read again and
+     * again (Task 24, CI round 1).
+     */
+    private fun root(): AccessibilityNodeInfo? {
+        automation.clearCache()
+        return automation.rootInActiveWindow
+    }
+
     /** The visible nodes of the active window, parents before children, as TalkBack goes through them. */
     fun nodes(): List<ScreenNode> {
         val found = mutableListOf<ScreenNode>()
-        val stack = ArrayDeque(listOfNotNull(automation.rootInActiveWindow))
+        val stack = ArrayDeque(listOfNotNull(root()))
         while (stack.isNotEmpty() && found.size < MAX_NODES) {
             val node = stack.removeLast()
             if (node.isVisibleToUser) found += ScreenNode(node)
@@ -198,11 +214,23 @@ internal class CheckUi(
             .filter { it.info.isScrollable && !it.info.isEditable }
             .maxByOrNull { it.bounds.height() }
 
-    /** Scrolls [scrollArea]; false at its end. */
+    /** Scrolls [scrollArea]; false at its end. The scroll may be animated: the next one starts where this one ended. */
     private fun scroll(action: Int): Boolean {
         val scrolled = scrollArea()?.info?.performAction(action) == true
-        if (scrolled) SystemClock.sleep(SCROLL_MS)
+        if (scrolled) awaitStill()
         return scrolled
+    }
+
+    /** Waits until two readings in a row show the same at the same places, [STILL_MS] at most. */
+    fun awaitStill() {
+        val deadline = SystemClock.elapsedRealtime() + STILL_MS
+        var last: List<Any?>
+        var now: List<Any?> = emptyList()
+        do {
+            last = now
+            SystemClock.sleep(POLL_MS)
+            now = nodes().map { Triple(it.text, it.description, it.bounds) }
+        } while (now != last && SystemClock.elapsedRealtime() < deadline)
     }
 
     /** Taps the system's permission button whose view id ends in one of [ids], or whose text matches [text]. */
@@ -224,7 +252,7 @@ internal class CheckUi(
     }
 
     fun activePackage(): String =
-        automation.rootInActiveWindow
+        root()
             ?.packageName
             ?.toString()
             .orEmpty()
@@ -232,7 +260,8 @@ internal class CheckUi(
     /** What is on screen, for a failure. The tests' own texts are made up; no list's names are shown by the checker. */
     fun diagnostics(): String {
         val shown = nodes().mapNotNull { it.text ?: it.description }.take(MAX_SHOWN).joinToString(" | ")
-        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\nwindow ${activePackage()}: $shown"
+        return "API ${Build.VERSION.SDK_INT}; ${E2e.resumedActivities()}\nlast click: $lastClick\n" +
+            "window ${activePackage()}: $shown"
     }
 
     /**
@@ -264,7 +293,7 @@ internal class CheckUi(
         /** A QR read ends within 40 s and a check within 5 s (their own bounds). */
         const val ANSWER_MS = 60_000L
         const val SETTLE_MS = 700L
-        private const val SCROLL_MS = 350L
+        private const val STILL_MS = 5_000L
         private const val POLL_MS = 250L
         private const val MAX_NODES = 2_000
         private const val MAX_PAGES = 30

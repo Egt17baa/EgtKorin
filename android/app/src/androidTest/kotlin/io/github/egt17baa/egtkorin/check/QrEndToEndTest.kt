@@ -106,7 +106,7 @@ class QrEndToEndTest {
             pickNewest()
             val texts = ui.awaitAnswer()
             ui.assertHeading(R.string.check_level_danger, texts)
-            assertTrue("what the code holds is shown", ui.string(R.string.check_content_read) in texts)
+            assertTrue("what the code holds is shown: $texts", ui.string(R.string.check_content_read) in texts)
         }
         passed("danger for the code's link")
     }
@@ -138,12 +138,10 @@ class QrEndToEndTest {
             E2e.wakeAndUnlock()
             val cut = put("doc-cut", good.copyOf(good.size / 2))
             grant("doc-cut")
-            val out =
-                E2e.shellWithErrors(
-                    "am start -W -a android.intent.action.SEND -t image/png " +
-                        "--eu android.intent.extra.STREAM $cut -n ${CheckEndToEndTest.SHARE}",
-                )
-            assertFalse("the share did not start: $out", "Error" in out)
+            startActivity(
+                "-a android.intent.action.SEND -t image/png " +
+                    "--eu android.intent.extra.STREAM $cut -n ${CheckEndToEndTest.SHARE}",
+            )
             ui.click(R.string.check_share_image_read_qr)
             ui.assertNoResult(ui.awaitAnswer(), R.string.check_qr_unreadable)
         }
@@ -322,12 +320,16 @@ class QrEndToEndTest {
     /** The newest image of the picker: the first large tile with a photo's description, then «Añadir» when it asks. */
     private fun pickNewest() {
         val width = context.resources.displayMetrics.widthPixels
-        ui.click("an image in the photo picker") { node ->
+        val image = { node: ScreenNode ->
             val tile = node.bounds.width() >= width / TILES && node.bounds.height() >= width / TILES
             // Only what can be tapped, itself or what holds it: a container may speak of photos too.
             val taps = node.info.isClickable || node.info.parent?.isClickable == true
             tile && taps && node.description?.let(PHOTO::containsMatchIn) == true
         }
+        // The picker loads in parts, and a banner may come above the grid and move it: tapped once it stands still.
+        ui.find("an image in the photo picker", wanted = image)
+        ui.awaitStill()
+        ui.click("an image in the photo picker", image)
         E2e.waitUntil("back in the app", CheckUi.STEP_MS, pollMs = CONFIRM_POLL_MS, diagnose = ui::diagnostics) {
             val back = ui.activePackage() == context.packageName
             if (!back) {

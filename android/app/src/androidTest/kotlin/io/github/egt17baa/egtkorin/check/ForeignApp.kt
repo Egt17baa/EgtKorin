@@ -3,7 +3,16 @@
 package io.github.egt17baa.egtkorin.check
 
 import io.github.egt17baa.egtkorin.filter.E2e
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+
+/**
+ * `am start -W` with [arguments] (it adds FLAG_ACTIVITY_NEW_TASK itself). Only its «Status:» line says that something
+ * was started: an option it does not know ends in an exception without the word «Error».
+ */
+internal fun startActivity(arguments: String) {
+    val out = E2e.shellWithErrors("am start -W $arguments")
+    assertTrue("`am start` started nothing: $out", "Status: " in out && "Error" !in out)
+}
 
 /** «Another app» ([ForeignAppActivity], in its own task), as the tests open it. */
 internal object ForeignApp {
@@ -15,12 +24,10 @@ internal object ForeignApp {
     ) {
         E2e.wakeAndUnlock()
         val target = if (share) " --es ${ForeignAppActivity.EXTRA_SHARE_TO} ${CheckEndToEndTest.SHARE}" else ""
-        val out =
-            E2e.shellWithErrors(
-                "am start -W --activity-clear-task --activity-new-task " +
-                    "--es ${ForeignAppActivity.EXTRA_TEXT} $text$target -n ${CheckEndToEndTest.FOREIGN}",
-            )
-        assertFalse("the other app did not start: $out", "Error" in out)
+        startActivity(
+            "--activity-clear-task --es ${ForeignAppActivity.EXTRA_TEXT} $text$target " +
+                "-n ${CheckEndToEndTest.FOREIGN}",
+        )
         if (!share) ui.find("the other app's text") { it.info.isEditable && it.text == text }
     }
 

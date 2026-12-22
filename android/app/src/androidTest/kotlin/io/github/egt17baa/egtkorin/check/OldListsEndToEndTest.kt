@@ -49,7 +49,7 @@ class OldListsEndToEndTest {
             val texts = ui.check(CheckEndToEndTest.CLEAN)
             ui.assertHeading(R.string.check_level_unchecked, texts)
             assertFalse("never «sin coincidencias»", ui.string(R.string.check_level_no_match) in texts)
-            assertTrue("the reason is on screen", ui.string(R.string.check_lists_old) in texts)
+            assertTrue("the reason is on screen: $texts", ui.string(R.string.check_lists_old) in texts)
         }
         // «Peligro» does not wait for new lists.
         assertEquals(ui.string(R.string.check_level_danger), headingOf(CheckEndToEndTest.LISTED))

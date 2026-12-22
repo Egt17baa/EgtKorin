@@ -463,9 +463,11 @@ class LiveScanEndToEndTest {
             ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = true)
             ui.awaitAnswer()
             val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
+            // The answer was read to its end: back up, where the buttons are.
+            ui.toTop()
             buttons.forEach { button -> ui.find("the button «$button»") { it.text == button } }
             // Both on screen at once, or [cover] would scroll it after its picture was taken.
-            if (ui.texts().containsAll(buttons)) {
+            if (ui.nodes().mapNotNull { it.text }.containsAll(buttons)) {
                 frame = RecentsThumbnail.frame(ui)
                 cover()
             }

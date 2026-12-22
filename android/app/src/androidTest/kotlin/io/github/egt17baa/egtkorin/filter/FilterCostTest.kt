@@ -13,6 +13,7 @@ import io.github.egt17baa.egtkorin.core.KorinNative
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -32,6 +33,8 @@ class FilterCostTest {
 
     @Test
     fun filter_load_with_enlarged_ads_and_trackers_is_bounded() {
+        // The memory is read before the engine starts: nothing else has loaded the library yet.
+        assertTrue("libkorin_jni.so did not load", KorinNative.loader.ensureLoaded().isSuccess)
         val lists = big.load()
         val inputs = stubInputs(E2e.stubResolver(), lists)
         val bytes = LOADED.sumOf { lists.files.getValue(it).length() }
