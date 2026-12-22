@@ -25,11 +25,12 @@ import java.util.concurrent.TimeUnit
 /**
  * The host the engine reads in a link against the one Chromium opens (Plan 5c Task 24 Step 3; director §63.5.2, R-129):
  * `new URL(x).hostname` in a `WebView` of this test APK (the app has none), with no network, for each web link of
- * `host_corpus.tsv` and [MUTATIONS] mutations of them from a fixed seed ([HostCorpus]). A difference is Important and
- * goes to the director with the link, the two hosts and the version; it is not fixed in place. A link the standard
- * refuses and Chromium takes is a class of its own ([HostParity.REFUSED_BY_THE_STANDARD]), and the app must say of each
- * one that it could not check it ([assertNotChecked]). The corpus has only
- * names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation of one.
+ * `host_corpus.tsv` and [HostCorpus.MUTATIONS] mutations of them from a fixed seed ([HostCorpus]). A difference is
+ * Important and goes to the director with the link, the two hosts and the version; it is not fixed in place. A link the
+ * standard refuses and Chromium takes is a class of its own ([HostParity.REFUSED_BY_THE_STANDARD]) if it is one of
+ * [HostParity.REFUSED_LINKS], and the app must say of each one that it could not check it ([assertNotChecked]). The
+ * corpus has only names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation
+ * of one.
  */
 @RunWith(AndroidJUnit4::class)
 class HostParityTest {
@@ -42,8 +43,8 @@ class HostParityTest {
         val rows = HostCorpus.parse(shellBytes("cat $corpus").toString(Charsets.UTF_8))
         val bases = rows.map { it.link }.filter(HostCorpus::isWeb)
         assertTrue("the corpus has web links: ${bases.size} of ${rows.size}", bases.size >= MIN_BASES)
-        val links = bases + HostCorpus.mutations(bases, MUTATIONS, SEED)
-        E2e.log("HostParityTest seed=$SEED corpus=${bases.size} mutations=$MUTATIONS")
+        val links = bases + HostCorpus.mutations(bases, HostCorpus.MUTATIONS, HostCorpus.SEED)
+        E2e.log("HostParityTest seed=${HostCorpus.SEED} corpus=${bases.size} mutations=${HostCorpus.MUTATIONS}")
 
         val chromium = chromiumHosts(links)
         assertEquals("an answer for each link", links.size, chromium.size)
@@ -165,8 +166,6 @@ class HostParityTest {
     private companion object {
         /** In no list. */
         const val CLEAN = "https://sitio-cualquiera.test/pagina"
-        const val SEED = 20_261_219L
-        const val MUTATIONS = 2_000
         const val MIN_BASES = 40
 
         /** 857 of 2 056 with this seed when it was written (the rest are not one link, or no DNS name). */
