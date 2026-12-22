@@ -1041,6 +1041,9 @@ fn a_slow_password_does_not_outlive_the_deadline() {
     let code = "WIFI:S:casa;T:WPA;P:clave-larga;;";
     let r = check_qr(&listed, code, past, &CheckLimits::default()).expect("fits");
     assert_eq!(r.issues, [IssueCode::TimeLimit], "{r:#?}");
+    let long = format!("WIFI:S:casa;T:WPA;P:{}phish.test;;", "a ".repeat(1_000));
+    let r = check_qr(&listed, &long, past, &CheckLimits::default()).expect("fits");
+    assert_eq!(r.issues, [IssueCode::TimeLimit], "{r:#?}");
     // And it takes no time from the cards.
     let code = slow("https://phish.test/a\nWIFI:S:c;", &encoded);
     let deadline = Instant::now() + Duration::from_millis(300);
@@ -1105,6 +1108,25 @@ fn a_name_that_only_the_net_sees_needs_the_danger_lists() {
         // A figure is no name.
         let r = qr(&lists, "WIFI:S:casa;T:WPA;P:clave_1.5;;");
         assert!(r.complete(), "{r:#?}");
+    }
+}
+
+/// Whenever the deadline passes, a password that nobody could read is no good result.
+#[test]
+fn no_deadline_makes_a_password_good() {
+    let clean = lists(&[]);
+    for code in [
+        "WIFI:S:casa;T:WPA;P:ph%zish.test;;".to_string(),
+        format!("WIFI:S:casa;T:WPA;P:{}ph%zish.test;;", "hola ".repeat(40)),
+    ] {
+        let start = Instant::now();
+        assert!(!qr(&clean, &code).complete(), "{code:.60}");
+        let whole = start.elapsed();
+        for part in 0..600 {
+            let deadline = Instant::now() + whole * part / 500;
+            let r = check_qr(&clean, &code, deadline, &CheckLimits::default()).expect("fits");
+            assert!(!r.complete(), "{part}: {code:.60}: {r:#?}");
+        }
     }
 }
 

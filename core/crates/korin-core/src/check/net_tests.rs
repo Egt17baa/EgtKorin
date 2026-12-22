@@ -168,6 +168,8 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
         "WIFI:T:WPA;S:casa;P:x_phi\\%2573h.test_;;",
         "https://a.test/?text=ph=2569sh=252Etest",
         "https://a.test/?text=Hola\\nph%2569sh.test",
+        "https://a.test/?text=phish=E3\n=80=82test",
+        "WIFI:S:x_phi=3D\n73h.test_;T:WPA;P:x;;",
     ] {
         if is_good(&qr(&listed, code)) {
             good.push(("QR", code));
@@ -250,6 +252,7 @@ fn a_name_that_is_never_blocked_is_not_the_listed_one() {
             "mail.phish.test",
             "good.mail.phish.test",
             "_good.phish.test_",
+            "a..good.phish.test",
             "good.phish.test_x",
             "good.phish.test-x",
             "good.phish.test.com",
@@ -265,17 +268,20 @@ fn a_name_that_is_never_blocked_is_not_the_listed_one() {
                 !good(text, false) && !good(text, true),
                 "{kind:?}: {text:?}"
             );
+            // In a path the gate says nothing.
+            let text = format!("https://tienda.test/{text}");
+            assert!(
+                !good(&text, false) && !good(&text, true),
+                "{kind:?}: {text:?}"
+            );
         }
         // Nor what a reader of codes gets.
         assert!(!good(r"MECARD:N:Ana;NOTE:x\good.phish.test;;", true));
     }
-    // What is only not listed is not spared, nor what another list has.
-    let lists = lists_without(
-        &["phish.test", "a.phish.test"],
-        MatchKind::Exact,
-        &["test.es", "phish.test.es"],
-    );
-    assert!(!is_good(&pasted(&lists, "https://b.phish.test")));
+    // Not by a never-blocked name above the listed one, nor what another entry has.
+    let above = lists_without(&["phish.mi.test"], MatchKind::Exact, &["mi.test"]);
+    assert!(is_good(&pasted(&above, "https://good.mi.test")));
+    assert!(!is_good(&pasted(&above, "https://good.phish.mi.test")));
     let both = lists_without(
         &["phish.test", "good.phish.test", "very.good.phish.test"],
         MatchKind::Exact,
