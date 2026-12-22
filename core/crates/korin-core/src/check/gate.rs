@@ -118,9 +118,6 @@ impl Complete {
         if net.unread {
             doubts.note(IssueCode::TextTooLong);
         }
-        if net.over {
-            doubts.note(IssueCode::TooManyItems);
-        }
         if net.in_hidden {
             doubts.note(IssueCode::WifiPasswordHoldsAddress);
         }
@@ -128,7 +125,8 @@ impl Complete {
         if net.hit && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
             doubts.note(IssueCode::Unparsable);
         }
-        if !gate.odd.is_empty() {
+        // Past the bounds of the net nobody reads the rest of the text.
+        if net.over || !gate.odd.is_empty() {
             doubts.note(IssueCode::Unparsable);
         }
         Complete(doubts.is_empty())

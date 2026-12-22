@@ -360,7 +360,8 @@ fn too_much_to_ask_is_not_complete() {
     let long = "a.".repeat(30_000);
     assert!(net_of(&[&long], false, &|_| false, &mut Clock::endless()).over);
     let report = pasted(&clean, &long);
-    assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
+    // It says nothing of the number of links.
+    assert!(!report.complete() && report.issues.contains(&IssueCode::Unparsable));
     let mut late = Clock::until(std::time::Instant::now());
     assert!(net_of(&[&long], false, &|_| false, &mut late).late);
     // It takes nothing from the cards.
@@ -413,7 +414,12 @@ fn too_many_decodings_are_not_complete() {
     assert!(pasted(&clean, &escaped(3)).complete());
     assert!(qr(&clean, &escaped(3)).complete());
     let report = pasted(&clean, &escaped(READINGS));
-    assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
+    assert!(!report.complete());
+    assert_eq!(report.issues, [IssueCode::Unparsable]);
+    // Nor is a short card with every kind of escape in it one with too many links.
+    let card = "BEGIN:VCARD\nFN:Ana\nNOTE:a%2526b x=5C \\\\ \\n =C3=A1\n b\nURL:https://tienda.test\nEND:VCARD";
+    let report = qr(&clean, card);
+    assert_eq!(report.issues, [IssueCode::Unparsable]);
 }
 
 /// With nothing listed in a text the net changes nothing: it has no doubt of its own.
