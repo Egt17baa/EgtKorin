@@ -136,8 +136,9 @@ fn vcard_urls_go_to_links() {
     assert_eq!(all(&s, "url"), vec!["https://shop.example/oferta"]);
     assert!(s.text_for_links().contains("https://shop.example/oferta"));
     assert!(s.text_for_links().contains("ana@correo.example"));
-    // Only the name, phones, e-mails and URLs: the note is not a field.
-    assert!(!format!("{s:?}").contains("llama ya"));
+    // Only the name, phones, e-mails and URLs are fields: the note is only read.
+    assert!(!format!("{:?}", s.fields).contains("llama ya"));
+    assert!(s.text_for_links().contains("llama ya"));
     assert!(s.signals.is_empty());
 }
 
@@ -1223,7 +1224,8 @@ proptest! {
         for sig in &s.signals {
             prop_assert!(sig.part.len() <= part);
         }
-        prop_assert!(s.text_for_links().len() <= payload.len());
+        // A card that is read as a text is read without its escapes too.
+        prop_assert!(s.text_for_links().len() <= 2 * payload.len() + 1);
         for c in codes(&s) {
             match c {
                 SignalCode::QrWifiOpen | SignalCode::QrWifiWeak => prop_assert_eq!(s.kind, QrKind::Wifi),

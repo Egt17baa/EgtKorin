@@ -480,7 +480,10 @@ fn run(alternatives: &Alternatives, count: usize, seed: u64) -> Outcome {
                 "URL",
                 Some(format!("MECARD:N:Ana;URL:{};;", escaped(&text))),
             ),
-            ("message", Some(format!("SMSTO:600111222:{text}"))),
+            (
+                "note",
+                Some(format!("MECARD:N:Ana;NOTE:{};;", escaped(&text))),
+            ),
         ];
         // They do not fit in a QR code.
         ways.truncate(if is_long { 1 } else { 4 });

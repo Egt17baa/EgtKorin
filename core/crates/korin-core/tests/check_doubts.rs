@@ -64,6 +64,12 @@ fn qr(lists: &CheckLists, payload: &str) -> CheckReport {
     check_qr(lists, payload, later(), &CheckLimits::default()).expect("within the limit")
 }
 
+fn mecard_escaped(t: &str) -> String {
+    t.chars()
+        .flat_map(|c| r"\;:".contains(c).then_some('\\').into_iter().chain([c]))
+        .collect()
+}
+
 /// `t` pasted, as a whole QR code and as the note of a contact.
 fn everywhere(
     lists: &CheckLists,
@@ -71,9 +77,9 @@ fn everywhere(
     deadline: Instant,
     limits: &CheckLimits,
 ) -> Vec<CheckReport> {
-    let message = format!("SMSTO:600111222:{t}");
+    let note = format!("MECARD:N:Ana;NOTE:{};;", mecard_escaped(t));
     let qr = |payload: &str| check_qr(lists, payload, deadline, limits).expect("within the limit");
-    vec![check_text(lists, t, deadline, limits), qr(t), qr(&message)]
+    vec![check_text(lists, t, deadline, limits), qr(t), qr(&note)]
 }
 
 /// The reports that must say `code`, one for each way to it. A new code does not compile until it
@@ -547,4 +553,76 @@ fn a_disguised_name_may_be_as_long_as_a_host() {
     assert!(name.len() > 190);
     let r = text(&lists(&[&name]), &format!("\u{1F449}{name}"));
     assert_eq!(r.level, Danger, "{:#?}", r.items);
+}
+
+/// A note, or any other text a contacts, calendar or mail app shows, is read as a message; a value
+/// in an encoding nobody decoded is never clean.
+#[test]
+fn every_value_of_a_qr_code_is_read() {
+    let vcard = |lines: &str| format!("BEGIN:VCARD\nVERSION:3.0\nFN:Ana\n{lines}\nEND:VCARD");
+    let sepa = |name: &str, remittance: &str| {
+        format!("BCD\n002\n1\nSCT\n\n{name}\nES00\nEUR1\n{remittance}\n\n\n")
+    };
+    let link = "https://phish.test/";
+    let escaped = "https%3A%2F%2Fphish.test%2F";
+    let payloads = [
+        format!("MECARD:N:Ana;NOTE:{};;", mecard_escaped(link)),
+        format!("MECARD:NOTE:{};;", r"phi\sh\.test"),
+        r"MEBKM:TITLE:Web;URL:https\://phi\sh.test;;".to_string(),
+        "BEGIN:VEVENT\nDESCRIPTION:Entra en https://phi\n sh.test/\nEND:VEVENT".to_string(),
+        "BEGIN:VEVENT\nLOCATION:Calle 1 \\nphish.test\nEND:VEVENT".to_string(),
+        format!("MECARD:N:Ana;ORG:{};;", "phish.test"),
+        "MECARD:N:phish.test;;".to_string(),
+        "MECARD:N:Ana;phish.test;;".to_string(),
+        "MECARD:N:Ana;TEL:phish.test;;".to_string(),
+        vcard(&format!("NOTE:{link}")),
+        vcard(&format!("item1.X-CUALQUIERA:{link}")),
+        vcard("ORG:phish.test"),
+        vcard("N:phish.test;Ana"),
+        vcard("ADR;LABEL=\"phish.test\":;;Calle"),
+        vcard("VERSION:phish.test"),
+        vcard("LOGO;VALUE=uri:https://phish.test/a.png"),
+        vcard("phish.test"),
+        "BEGIN:VCARD\nNOTE:phish.test\nEND:VCARD".to_string(),
+        format!("sms:600111222?body=Hola&x={escaped}"),
+        "sms:600111222;x=phish.test".to_string(),
+        "tel:600111222;x=phish.test".to_string(),
+        "mailto:ana@tienda.test?cc=ana@phish.test".to_string(),
+        "mailto:ana@tienda.test?bcc=ana@phish.test".to_string(),
+        "mailto:ana@tienda.test?body=Hola&body=phish.test".to_string(),
+        "geo:40.1,-3.7;x=phish.test".to_string(),
+        format!("geo:40.1,-3.7?q=Madrid&z={escaped}"),
+        "bitcoin:abc123?phish.test".to_string(),
+        "ethereum:phish.test".to_string(),
+        "ethereum:0xabc/phish.test".to_string(),
+        sepa("phish.test", ""),
+        sepa("Ana", "phish.test"),
+        "WIFI:T:phish.test;S:Casa;;".to_string(),
+    ];
+    let (listed, clean) = (lists(&["phish.test"]), lists(&[]));
+    for payload in &payloads {
+        let r = qr(&listed, payload);
+        assert_eq!(r.level, Danger, "{payload:?}: {r:#?}");
+        assert!(qr(&clean, payload).complete, "{payload:?}");
+    }
+    for encoded in [
+        "URL;ENCODING=QUOTED-PRINTABLE:https=3A//phish=2Etest/",
+        "NOTE;QUOTED-PRINTABLE:phish=2Etest",
+        "NOTE;CHARSET=UTF-8;ENCODING=quoted-printable:Hola=20Ana=\nmal",
+        "NOTE;ENCODING=b:cGhpc2gudGVzdA==",
+        "URL;BASE64:cGhpc2gudGVzdA==",
+        "NOTE:data:text/plain;base64,cGhpc2gudGVzdA==",
+    ] {
+        let r = qr(&listed, &vcard(encoded));
+        assert!(!r.complete && r.level != Empty, "{encoded}: {r:#?}");
+    }
+    // A picture holds no address.
+    for picture in [
+        "PHOTO;ENCODING=b;TYPE=JPEG:cGhpc2gudGVzdA==",
+        "PHOTO;ENCODING=BASE64;JPEG:cGhpc2gudGVzdA==\n cGhpc2gudGVzdA==",
+        "PHOTO:data:image/jpeg;base64,cGhpc2gudGVzdA==",
+    ] {
+        let r = qr(&listed, &vcard(picture));
+        assert_eq!((r.level, r.complete), (Empty, true), "{picture}: {r:#?}");
+    }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The content of a QR code once read (spec 5c §2.3, «QR que no es un enlace»): what it is, the
-//! fields worth showing, the signals it raises and the text whose links the checker analyzes
+//! fields worth showing, the signals it raises and the values whose links the checker analyzes
 //! (`docs/formats.md`, «Contenido de un QR»). Reading the QR from the image is not done here
 //! (ZXing, in the app's isolated process): this module gets its text, as untrusted as any other.
 //!
@@ -19,6 +19,12 @@
 //! White space and a byte order mark around the content are not looked at to tell the kind.
 //! Anything else is [`QrKind::Text`], and so is any of the forms above that does not read as one:
 //! the safe side is a text, all of which goes to [`QrSummary::values`].
+//!
+//! **Every value of every form is read, unless it is written here that it is not**: a key nobody
+//! knows is read as a message. A URL or an e-mail field is one address. Not read: the wifi password
+//! (below); numbers of a phone, coordinates and accounts, once it is known that they are; the fixed
+//! values of a contact or a transfer; a picture, a sound or a key inside a contact. A value in an
+//! encoding that nobody decodes here raises [`IssueCode::Unparsable`].
 //!
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:
@@ -160,8 +166,8 @@ pub struct QrSummary {
     /// whole content for a [`QrKind::Text`], the link for a [`QrKind::Url`], and otherwise the
     /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message).
     pub values: Vec<QrValue>,
-    /// The problems that keep the result from being the clean one: at most one,
-    /// [`IssueCode::WifiPasswordHoldsAddress`].
+    /// The problems that keep the result from being the clean one: [`IssueCode::Unparsable`] for a
+    /// value in an encoding that nobody decodes, and [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
     /// Whether the raw content may hold a wifi password this summary left out: it is a
     /// [`QrKind::Wifi`], it or one of its values holds a `WIFI` marker (with the white space and
@@ -254,11 +260,19 @@ pub fn classify_qr(
         let mut text = Out::new(limits, out.armed);
         text.whole_run = out.whole_run;
         text.hidden = std::mem::take(&mut out.hidden);
+        text.issues = std::mem::take(&mut out.issues);
         let link = text.clean(payload, End::Exact);
         if is_one_address(&link) {
             text.address(&link);
         } else {
             text.link(&link);
+        }
+        if CARDS.iter().any(|c| strip_prefix_ci(body, c).is_some()) {
+            // An app that reads it as a card joins its folded lines and drops its escapes.
+            let read = vcard_unescape(&unfolded(&link).join("\n"));
+            if read != *link {
+                text.link(&read);
+            }
         }
         out = text;
         QrKind::Text
@@ -318,6 +332,8 @@ struct Out<'l> {
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
+    /// What could not be read.
+    issues: Vec<IssueCode>,
 }
 
 impl<'l> Out<'l> {
@@ -330,6 +346,13 @@ impl<'l> Out<'l> {
             signals: Vec::new(),
             links: Vec::new(),
             hidden: Vec::new(),
+            issues: Vec::new(),
+        }
+    }
+
+    fn doubt(&mut self, issue: IssueCode) {
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
         }
     }
 
@@ -390,6 +413,13 @@ impl<'l> Out<'l> {
     /// A part of the content that is one address.
     fn address(&mut self, text: &str) {
         self.value(text, true);
+    }
+
+    /// The parameters of a phone number or of a place, unless they are only words.
+    fn parameters(&mut self, text: &str) {
+        if !is_word(text) {
+            self.link(&percent_decode(text));
+        }
     }
 
     fn value(&mut self, text: &str, address: bool) {
@@ -479,11 +509,10 @@ impl<'l> Out<'l> {
                 }));
             }
         }
-        let issues = if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
-            vec![IssueCode::WifiPasswordHoldsAddress]
-        } else {
-            Vec::new()
-        };
+        let mut issues = self.issues;
+        if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
+            issues.push(IssueCode::WifiPasswordHoldsAddress);
+        }
         let redacted = kind == QrKind::Wifi || armed || !hidden.is_empty();
         QrSummary {
             kind,
@@ -990,10 +1019,11 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
             }
         }
     }
-    if let Some(h) = hidden {
-        out.field("hidden", &h);
+    if let Some(h) = &hidden {
+        out.field("hidden", h);
     }
-    for value in &enterprise {
+    let shown = security.iter().chain(&hidden).filter(|v| !is_word(v));
+    for value in enterprise.iter().chain(shown) {
         out.link(value);
     }
     let tail = out.clean(tail, End::Exact);
@@ -1048,11 +1078,15 @@ impl Contact {
         }
         if let Some(name) = &self.name {
             out.field("name", name);
+            out.link(name);
         }
         for tel in &self.tels {
             match normalize_number(tel) {
                 Some(n) => out.phone("tel", &n),
-                None => out.repeated("tel", tel),
+                None => {
+                    out.repeated("tel", tel);
+                    out.link(tel);
+                }
             }
         }
         if self.hidden_premium {
@@ -1078,8 +1112,8 @@ impl Contact {
 }
 
 /// `MECARD:`: `KEY:VALUE` segments separated by `;`, escaped like `WIFI:`. `N` (the first one),
-/// `TEL`, `EMAIL` and `URL` are read; every other key, and a segment with no key, is skipped. Each
-/// segment is redacted whole (a `P:` MECARD key included) before it is split and unescaped.
+/// `TEL`, `EMAIL` and `URL` are fields; every other value (a `NOTE`, an `ADR`…), and a segment with
+/// no key, is text that a contacts app may show, and goes to the links. Each segment is redacted whole (a `P:` MECARD key included) before it is split and unescaped.
 fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let mut contact = Contact::default();
     // A wifi text in a value goes on over the card's next segments, as a reader of the card sees it.
@@ -1092,6 +1126,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
         let segment = rest.get(a..b).unwrap_or_default();
         let segment = out.clean_in(segment, End::Exact, &runs_within(&runs, a, b));
         let Some((key, value)) = split_key(&segment) else {
+            out.link(&unescape(&segment));
             continue;
         };
         let value = unescape(value);
@@ -1102,27 +1137,22 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
             "TEL" => Contact::add(&mut contact.tels, &value),
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
-            _ => {}
+            _ => out.link(&value),
         }
     }
     contact.emit(out)
 }
 
 /// A vCard (2.1, 3.0 or 4.0): lines unfolded (a line starting with a space or a tab continues the
-/// one before), a group prefix (`item1.`) and parameters (`;TYPE=…`) dropped. `FN`, else `N` (its
-/// non-empty components joined by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are
-/// read. Without an `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines
+/// one before), a group prefix (`item1.`) dropped. `FN`, else `N` (its non-empty components joined
+/// by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are fields. Every other value (a
+/// `NOTE`, an `ADR`…), and the parameters (`;TYPE=…`) that are more than words, go to the links;
+/// but not a picture, a sound or a key ([`BINARY`]) in base64. Any other value in an encoding that
+/// nobody decodes leaves the check not complete ([`IssueCode::Unparsable`]). Without an `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines
 /// unfolded), a property whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a
 /// premium-rate `TEL` still raises its signal), and each value is redacted before it is unescaped.
 fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
-    let mut lines: Vec<String> = Vec::new();
-    for raw in body.split('\n') {
-        let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
-            (Some(more), Some(last)) => last.push_str(more),
-            _ => lines.push(raw.to_string()),
-        }
-    }
+    let lines = unfolded(body);
     if !lines
         .iter()
         .any(|l| l.trim().eq_ignore_ascii_case("END:VCARD"))
@@ -1135,9 +1165,11 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     let mut n_name = None;
     for line in &lines {
         let Some((head, value)) = line.split_once(':') else {
+            let text = out.clean(line, End::Wide);
+            out.link(&vcard_unescape(&text));
             continue;
         };
-        let name = head.split(';').next().unwrap_or_default();
+        let (name, parameters) = head.split_once(';').unwrap_or((head, ""));
         let name = name
             .rsplit('.')
             .next()
@@ -1153,7 +1185,20 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         }
         let value = out.clean(value, End::Wide);
+        let encoded = is_encoded(parameters, &value);
+        if encoded && BINARY.contains(&name.as_str()) {
+            continue;
+        }
+        if encoded {
+            // It is searched as it is written, and nobody can say what it reads as.
+            out.doubt(IssueCode::Unparsable);
+        }
+        if !is_word(parameters) {
+            let parameters = out.clean(parameters, End::Wide);
+            out.link(&vcard_unescape(&parameters));
+        }
         match name.as_str() {
+            "BEGIN" | "END" | "VERSION" if is_structure(&value) => {}
             "FN" if contact.name.is_none() => {
                 let v = vcard_unescape(&value);
                 if !v.trim().is_empty() {
@@ -1179,13 +1224,62 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             }
             "EMAIL" => Contact::add(&mut contact.emails, &vcard_unescape(&value)),
             "URL" => Contact::add(&mut contact.urls, &vcard_unescape(&value)),
-            _ => {}
+            _ => out.link(&vcard_unescape(&value)),
         }
     }
     if contact.name.is_none() {
         contact.name = n_name;
+    } else if let Some(name) = n_name {
+        out.link(&name);
     }
     contact.emit(out)
+}
+
+/// The contents with fields that are read as a text here, and by some apps as a card: a contact that
+/// cannot be read as one, a calendar event, a bookmark, a message.
+const CARDS: [&str; 5] = ["MECARD:", "BEGIN:", "MEBKM:", "MATMSG:", "BIZCARD:"];
+
+/// The lines of a vCard, or of a calendar event: one that starts with a space or a tab goes on with
+/// the one before.
+fn unfolded(body: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in body.split('\n') {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
+            (Some(more), Some(last)) => last.push_str(more),
+            _ => lines.push(raw.to_string()),
+        }
+    }
+    lines
+}
+
+/// The properties of a vCard that hold a picture, a sound or a key.
+const BINARY: [&str; 4] = ["PHOTO", "LOGO", "SOUND", "KEY"];
+
+/// The value of a vCard property is written in quoted-printable or base64 (`ENCODING=…`, or the
+/// name alone in a vCard 2.1; a `data:` value with `;base64`), which nobody decodes here.
+fn is_encoded(parameters: &str, value: &str) -> bool {
+    let named = parameters.split([';', ',']).any(|parameter| {
+        let (key, encoding) = parameter.split_once('=').unwrap_or(("ENCODING", parameter));
+        let encoding = encoding.trim().trim_matches('"');
+        key.trim().eq_ignore_ascii_case("ENCODING")
+            && ["QUOTED-PRINTABLE", "BASE64", "B", "Q"]
+                .iter()
+                .any(|e| encoding.eq_ignore_ascii_case(e))
+    });
+    named || strip_prefix_ci(value.trim(), "data:").is_some()
+}
+
+/// The value of a `BEGIN`, `END` or `VERSION` line of a vCard.
+fn is_structure(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("VCARD") || ["2.1", "3.0", "4.0"].contains(&value)
+}
+
+/// `text` has only ASCII letters, digits, `-`, `=`, `,` and `;`: no address.
+fn is_word(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-=,;".contains(&b))
 }
 
 /// vCard escapes: `\n` and `\N` are a line break, `\` before anything else is that character.
@@ -1226,7 +1320,7 @@ fn smsto(rest: &str, out: &mut Out<'_>) -> Option<()> {
 }
 
 /// `sms:number[,number…][?body=…]` (RFC 5724; also `mms:`). Each number may carry `;` parameters,
-/// which are dropped. Every number must read as one. A URI is redacted whole before it is split
+/// which go to the links as every value of the query does. Every number must read as one. A URI is redacted whole before it is split
 /// and decoded ([`End::Wide`]): its `?`, `&` and `=` end no password.
 fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
@@ -1234,16 +1328,17 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let (recipients, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut numbers = Vec::new();
     for recipient in recipients.split(',') {
-        let number = recipient.split(';').next().unwrap_or_default();
+        let (number, parameters) = recipient.split_once(';').unwrap_or((recipient, ""));
         numbers.push(normalize_number(&percent_decode(number))?);
+        out.parameters(parameters);
     }
     for number in &numbers {
         out.phone("number", number);
     }
     if let Some(body) = param(query, "body").filter(|b| !b.is_empty()) {
         out.field("message", &body);
-        out.link(&body);
     }
+    query_links(query, out);
     Some(())
 }
 
@@ -1251,9 +1346,10 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
 fn tel(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
     let rest: &str = &cleaned;
-    let number = rest.split(';').next().unwrap_or_default();
+    let (number, parameters) = rest.split_once(';').unwrap_or((rest, ""));
     let number = normalize_number(&percent_decode(number))?;
     out.phone("number", &number);
+    out.parameters(parameters);
     Some(())
 }
 
@@ -1327,11 +1423,15 @@ fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     if let Some(subject) = param(query, "subject").filter(|s| !s.is_empty()) {
         out.field("subject", &subject);
-        out.link(&subject);
     }
-    if let Some(body) = param(query, "body") {
-        out.link(&body);
+    for (key, value) in params(query) {
+        if ["cc", "bcc"].iter().any(|k| key.eq_ignore_ascii_case(k)) {
+            for address in percent_decode(value).split(',') {
+                out.address(address.trim());
+            }
+        }
     }
+    query_links(query, out);
     Some(())
 }
 
@@ -1342,7 +1442,7 @@ fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
     let rest: &str = &cleaned;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let coordinates = path.split(';').next().unwrap_or_default();
+    let (coordinates, parameters) = path.split_once(';').unwrap_or((path, ""));
     let parts: Vec<&str> = coordinates.split(',').collect();
     if !(2..=3).contains(&parts.len()) || !parts.iter().all(|p| is_decimal(p)) {
         return None;
@@ -1355,8 +1455,9 @@ fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
     out.field("coordinates", coordinates);
     if let Some(q) = param(query, "q").filter(|q| !q.is_empty()) {
         out.field("query", &q);
-        out.link(&q);
     }
+    out.parameters(parameters);
+    query_links(query, out);
     Some(())
 }
 
@@ -1415,6 +1516,7 @@ fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     out.field("method", "ethereum");
     out.field("recipient", &recipient);
+    out.link(&percent_decode(path));
     query_links(query, out);
     Some(())
 }
@@ -1422,8 +1524,8 @@ fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// The SEPA credit transfer QR (EPC069-12, «Quick Response Code: guidelines to enable data
 /// capture for the initiation of a SEPA credit transfer»): lines `BCD`, version `001` or `002`,
 /// character set, `SCT` or `INST`, BIC, the recipient's name (not empty), the IBAN (letters and
-/// digits, at most 34), then amount, purpose, reference, text and information. The text and the
-/// information go to the links. Each line is redacted on its own.
+/// digits, at most 34), then amount, purpose, reference, text and information. Every line
+/// but the fixed ones and the IBAN goes to the links. Each line is redacted on its own.
 fn sepa(body: &str, out: &mut Out<'_>) -> Option<()> {
     let lines: Vec<String> = body
         .split('\n')
@@ -1446,10 +1548,13 @@ fn sepa(body: &str, out: &mut Out<'_>) -> Option<()> {
     out.field("method", "sepa");
     out.field("recipient", name);
     out.field("account", iban);
-    for i in [10, 11] {
-        if let Some(text) = line(i) {
-            out.link(text.trim());
-        }
+    // Not the fixed lines nor the account.
+    for (_, text) in lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| ![0, 1, 3, 6].contains(i))
+    {
+        out.link(text.trim());
     }
     Some(())
 }
@@ -1559,10 +1664,12 @@ fn query_links(query: &str, out: &mut Out<'_>) {
             .any(|(k, v)| has_wifi_marker(k) || has_wifi_marker(v));
     let in_run = !wifi_runs(&percent_decode(query)).is_empty();
     for (name, value) in &pairs {
+        // A name alone (`?phish.example`) is all there is to show.
+        let text = if value.is_empty() { name } else { value };
         if armed && has_p_key(name, in_run) {
-            out.hide(value);
+            out.hide(text);
         } else {
-            out.link(value);
+            out.link(text);
         }
     }
 }

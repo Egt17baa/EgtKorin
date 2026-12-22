@@ -63,8 +63,10 @@ fn check(payload: &str, limits: &CheckLimits) {
         assert!(head.eq_ignore_ascii_case("http"));
         assert!(!s.text_for_links().chars().any(char::is_whitespace));
     }
-    assert!(s.text_for_links().len() <= payload.len());
-    assert!(s.issues.is_empty() || s.issues == [IssueCode::WifiPasswordHoldsAddress]);
+    // A card that is read as a text is read without its escapes too.
+    assert!(s.text_for_links().len() <= 2 * payload.len() + 1);
+    let expected = [IssueCode::Unparsable, IssueCode::WifiPasswordHoldsAddress];
+    assert!(s.issues.iter().all(|issue| expected.contains(issue)));
     // The check screen shows the raw content only when `redacted` is false (Task 22, C-1).
     if s.kind == QrKind::Wifi || !s.issues.is_empty() {
         assert!(s.redacted, "{payload:?}: {s:?}");
