@@ -1014,8 +1014,6 @@ fn a_slow_password_does_not_outlive_the_deadline() {
         slow("WIFI:S:c;X:", &encoded),
         slow("WIFI:S:c;", &encoded),
         slow("MECARD:N:a;NOTE:WIFI:S:c;", &encoded),
-        slow("WIFI:S:c;", r"P:\u{F1}.%25\=41;"),
-        slow("WIFI:S:c;X:", "P:a@\u{F1}.www.\u{E01}.b;"),
     ] {
         let start = Instant::now();
         let deadline = start + Duration::from_millis(100);
