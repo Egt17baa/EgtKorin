@@ -707,13 +707,16 @@ Están fuera de la tarea de la app (`taskAffinity=""`), pero Android las abre de
 texto seleccionado se pide con resultado, y la hoja de compartir no abre una tarea nueva), donde `excludeFromRecents`
 no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por eso las dos llaman a
 `setRecentsScreenshotEnabled(false)`: el sistema no hace captura de la pantalla para Recientes, así que la miniatura no
-enseña ni guarda en disco el texto comprobado ni el veredicto. Eso vale mientras la actividad de arriba es la de
-EgtKorin. Con el diálogo del permiso de cámara encima, la de arriba es la del sistema; por eso, solo mientras Android
-hace esa pregunta, la ventana del comprobador lleva `FLAG_SECURE`, también en la tarea propia de la app
-(`CameraAskCover`, dentro de `CheckRoute`, que usan las tres pantallas): se pone antes de lanzar la petición, se quita
-con cualquier respuesta, al salir de la pantalla o cuando esta vuelve a tener el foco sin respuesta, y se conserva si
-Android recrea la actividad con la pregunta abierta. En cualquier otro momento se puede hacer una captura del
-resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+enseña ni guarda en disco el texto comprobado ni el veredicto. Eso vale mientras la actividad de arriba es la del
+comprobador. Tras tocar «Escanear QR» deja de serlo: encima está el diálogo del permiso de cámara, que es del sistema, o
+la captura, que no tiene ventana hasta que arranca `:scan`. Por eso la ventana del comprobador lleva `FLAG_SECURE` desde
+ese toque hasta que la captura vuelve o la pantalla está otra vez delante, con pregunta del permiso o sin ella, también
+en la tarea propia de la app (`CameraAskCover`, dentro de `CheckRoute`, que usan las tres pantallas). Se pone antes de
+lanzar nada (también con la explicación previa de EgtKorin abierta) y no se quita entre el permiso concedido y la
+captura. Se quita con «Ahora no», con un permiso negado, con cualquier resultado de la captura (código, cancelada, Atrás,
+fallo de la cámara, sin cámara), si la captura no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el
+foco sin respuesta (por ejemplo, si muere `:scan`); y se conserva si Android recrea la actividad con el diálogo o la
+captura encima. En cualquier otro momento se puede hacer una captura del resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,
@@ -1457,6 +1460,10 @@ Plan 6 la recoge antes de la primera release). Una línea por comprobación: qu�
 - **Recientes con la pregunta del permiso de cámara abierta**: con un texto comprobado, tocar «Escanear QR», no
   responder y abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo desde «Compartir», desde
   «Comprobar con EgtKorin» y desde la app; después, responder → la captura de pantalla del resultado vuelve a funcionar.
+- **Recientes nada más tocar «Escanear QR»**, con el permiso ya concedido: con un texto comprobado, tocar el botón e ir a
+  Inicio enseguida, antes de ver la cámara; abrir Recientes → la miniatura no enseña el texto ni el resultado. Repetirlo
+  desde «Compartir», desde «Comprobar con EgtKorin» y desde la app; después, volver, salir de la cámara con Atrás y hacer
+  una captura de pantalla → funciona.
 - **Pantalla de captura** → solo se ven textos de EgtKorin; al salir, se apaga el indicador de cámara.
 - **Foto real de un QR** (un cartel, un papel arrugado, poca luz), elegida como imagen → lo lee, o dice que no pudo;
   nunca un resultado bueno sin haberlo leído.
@@ -3103,8 +3110,13 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   comprobado: compara cada texto con su imagen en pantalla. Un «yes» es para el director y sale como aviso; un «unread»
   (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada. Si Android no
   escribió ninguna, la línea dice qué había en la carpeta antes y después (nombres, tamaños y fechas) y qué otras carpetas
-  de miniaturas existen. En la fila sin cámara, el caso del diálogo del permiso se registra como omitido con su motivo
-  (`LiveScanEndToEndTest omitted …`) y CI lo exige con `require_omitted`: omitido no es «pasado» ni «no ejecutado».
+  de miniaturas existen. Los casos de `LiveScanEndToEndTest` corren en todas las filas, también en la 36, que no tiene
+  cámara pero sí el botón (`camera.any`) y pide el permiso: con el diálogo del permiso o el selector de fotos encima
+  (`permission_dialog_over_share`, `permission_dialog_over_own_checker`, `photo_picker_over_share`), y con Inicio justo
+  después de tocar «Escanear QR» con el permiso concedido (`home_after_the_scan_tap_over_share`). En este último, `:scan`
+  se arranca antes y se detiene con SIGSTOP hasta leer la miniatura, así que la captura está encima y no puede tener
+  ventana; si no fue así, el caso es «unread». No mide el arranque en frío de `:scan`, donde Android puede poner además
+  su propia pantalla de inicio.
 
 ### Caché de dependencias en CI
 
