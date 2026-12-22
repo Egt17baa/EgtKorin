@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
+import io.github.egt17baa.egtkorin.ui.check.CheckTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -260,6 +261,31 @@ class CheckReportTest {
         for (link in outcome.links) {
             assertEquals(link.text, CheckHeading.UNCHECKED, outcome.headingOf(link))
             assertFalse(link.text, outcome.isCompleteFor(link))
+        }
+    }
+
+    /**
+     * What the engine says when only its last net saw a listed name: a doubt of the whole report, with no card (`Entra
+     * en phish.test-Oferta.Corre`) or beside one with no match (`https://tienda.test/phish.test?utm_source=x`), whose
+     * clean link is not offered either. Nothing of either reads as clean.
+     */
+    @Test
+    fun a_doubt_of_the_last_net_is_never_clean_with_or_without_a_card() {
+        for ((json, cards) in listOf(NET_REPORT_WITHOUT_CARD to 0, NET_REPORT_WITH_CARD to 1)) {
+            val outcome = parse(json)
+            assertEquals(CheckLevel.UNCHECKED, outcome.level)
+            assertFalse(outcome.complete)
+            assertEquals(listOf("unparsable"), outcome.issues)
+            assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+            assertEquals(cards, outcome.links.size)
+            for (link in outcome.links) {
+                assertTrue(link.issues.isEmpty())
+                assertEquals(CheckTexts.CLEANED, link.cleanStatus)
+                assertEquals(CheckLevel.UNCHECKED, link.level)
+                assertEquals(CheckHeading.UNCHECKED, outcome.headingOf(link))
+                assertFalse(outcome.isCompleteFor(link))
+                assertFalse(CheckTexts.showsCopyClean(outcome, link))
+            }
         }
     }
 
@@ -622,3 +648,16 @@ class CheckReportTest {
             )
     }
 }
+
+/** The engine's report for `Entra en phish.test-Oferta.Corre`, with `phish.test` listed, printed by the engine itself. */
+internal const val NET_REPORT_WITHOUT_CARD =
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[],""" +
+        """"notes":[]}"""
+
+/** The same for `https://tienda.test/phish.test?utm_source=x`. */
+internal const val NET_REPORT_WITH_CARD =
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[""" +
+        """{"text":"https://tienda.test/phish.test?utm_source=x","source":"link","level":"nomatch",""" +
+        """"host":"tienda.test","host_unicode":"tienda.test","registrable":"tienda.test","signals":[],"issues":[],""" +
+        """"allowed_by_user":false,"clean":{"status":"cleaned","url":"https://tienda.test/phish.test",""" +
+        """"removed":["utm_source"]}}],"notes":[]}"""

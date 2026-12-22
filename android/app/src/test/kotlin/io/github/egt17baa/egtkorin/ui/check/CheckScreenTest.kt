@@ -32,6 +32,8 @@ import io.github.egt17baa.egtkorin.check.CheckReportParser
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.CheckSignal
 import io.github.egt17baa.egtkorin.check.CheckedLink
+import io.github.egt17baa.egtkorin.check.NET_REPORT_WITHOUT_CARD
+import io.github.egt17baa.egtkorin.check.NET_REPORT_WITH_CARD
 import io.github.egt17baa.egtkorin.check.QrInfo
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.Severity
@@ -40,6 +42,7 @@ import io.github.egt17baa.egtkorin.ui.check.CheckTexts.headingText
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.Formats
+import io.github.egt17baa.egtkorin.ui.ListsAgeState
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -304,6 +307,36 @@ class CheckScreenTest {
         showResult(o)
 
         assertNotShown(str(R.string.check_copy_clean_link))
+    }
+
+    /** Neither the heading, nor a card, nor a button says that nothing was found, or that there was nothing to check. */
+    private fun assertDoubtAndNothingClean() {
+        assertShown(str(R.string.check_level_unchecked))
+        assertShown(str(R.string.check_issue_unparsable))
+        for (id in listOf(
+            R.string.check_level_no_match,
+            R.string.check_level_no_match_detail,
+            R.string.check_level_nothing_found,
+            R.string.check_level_nothing_found_detail,
+            R.string.check_copy_clean_link,
+        )) {
+            assertNotShown(str(id))
+        }
+    }
+
+    @Test
+    fun a_doubt_of_the_last_net_without_a_card_is_not_clean_on_screen() {
+        showResult(CheckReportParser.parse(NET_REPORT_WITHOUT_CARD, ListsAgeState.CURRENT))
+
+        assertDoubtAndNothingClean()
+    }
+
+    @Test
+    fun a_doubt_of_the_last_net_beside_a_card_is_not_clean_on_screen() {
+        showResult(CheckReportParser.parse(NET_REPORT_WITH_CARD, ListsAgeState.CURRENT))
+
+        assertDoubtAndNothingClean()
+        assertShown("tienda.test/phish.test")
     }
 
     @Test
