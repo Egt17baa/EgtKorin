@@ -12,7 +12,7 @@ use korin_core::check::{
 };
 use korin_core::filter::{DomainSet, MatchKind};
 
-use Level::{Danger, Empty, NoMatch, Unchecked};
+use Level::{Caution, Danger, Empty, NoMatch, Unchecked};
 
 const KPS1: &[u8] = b"KPS1\nco\nco.uk\ncom\nes\nexample\ntest\nuk\n";
 const BRANDS: &[u8] =
