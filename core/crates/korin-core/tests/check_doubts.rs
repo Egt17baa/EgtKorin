@@ -1001,6 +1001,43 @@ fn a_listed_name_in_a_password_is_said_whatever_its_suffix() {
     }
 }
 
+/// What a code hides is searched with the time and the questions of its check, not with its own.
+#[test]
+fn a_slow_password_does_not_outlive_the_deadline() {
+    let listed = lists(&["phish.test"]);
+    let slow = |head: &str, piece: &str| {
+        let times = (4_091 - head.len()) / piece.len();
+        format!("{head}{}", piece.repeat(times))
+    };
+    let encoded = format!(r"P:{}%2525252561\=3D41;", "\u{F1}.".repeat(20));
+    for code in [
+        slow("WIFI:S:c;X:", &encoded),
+        slow("WIFI:S:c;", &encoded),
+        slow("MECARD:N:a;NOTE:WIFI:S:c;", &encoded),
+        slow("WIFI:S:c;", r"P:\u{F1}.%25\=41;"),
+        slow("WIFI:S:c;X:", "P:a@\u{F1}.www.\u{E01}.b;"),
+    ] {
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(100);
+        let r = check_qr(&listed, &code, deadline, &CheckLimits::default()).expect("fits");
+        // Far more than it needs, for a busy machine without optimisations.
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}: {code:.60}");
+        assert!(!r.complete() && r.level != NoMatch, "{code:.60}: {r:#?}");
+        assert!(!format!("{r:?}").contains("%25"), "{code:.60}: {r:#?}");
+    }
+    // Late is not «it holds an address»: nobody knows.
+    let past = Instant::now();
+    let code = "WIFI:S:casa;T:WPA;P:clave-larga;;";
+    let r = check_qr(&listed, code, past, &CheckLimits::default()).expect("fits");
+    assert_eq!(r.issues, [IssueCode::TimeLimit], "{r:#?}");
+    // And it takes no time from the cards.
+    let code = slow("https://phish.test/a\nWIFI:S:c;", &encoded);
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let r = check_qr(&listed, &code, deadline, &CheckLimits::default()).expect("fits");
+    assert_eq!((r.level, r.complete()), (Danger, false), "{r:#?}");
+}
+
 /// The group and the name of a property of a contact are text when nobody knows them.
 #[test]
 fn a_name_before_the_colon_of_a_property_is_read() {

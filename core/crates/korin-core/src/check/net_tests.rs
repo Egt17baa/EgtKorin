@@ -7,9 +7,20 @@ use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, lists_withou
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
 
+/// The net of `texts`, nothing hidden and nothing said by a card.
+fn net_of(texts: &[&str], code: bool, is_listed: &dyn Fn(&str) -> bool, clock: &mut Clock) -> Net {
+    let texts = Texts {
+        read: texts.to_vec(),
+        hidden: Vec::new(),
+        code,
+    };
+    let is_said = &|_: &str| false;
+    Net::of(&texts, &Lists { is_listed, is_said }, clock)
+}
+
 /// The net of one text, whose only listed name is `listed`.
 fn hits(listed: &str, text: &str, code: bool) -> bool {
-    Net::of(&[text], code, &|name| name == listed, &mut Clock::endless()).hit
+    net_of(&[text], code, &|name| name == listed, &mut Clock::endless()).hit
 }
 
 // --- Texts that were a good result with the name in them ----------------------------------------
@@ -271,11 +282,11 @@ fn what_is_not_in_view() {
 fn too_much_to_ask_is_not_complete() {
     let clean = lists(&[], MatchKind::Exact);
     let long = "a.".repeat(30_000);
-    assert!(Net::of(&[&long], false, &|_| false, &mut Clock::endless()).over);
+    assert!(net_of(&[&long], false, &|_| false, &mut Clock::endless()).over);
     let report = pasted(&clean, &long);
     assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
     let mut late = Clock::until(std::time::Instant::now());
-    assert!(Net::of(&[&long], false, &|_| false, &mut late).late);
+    assert!(net_of(&[&long], false, &|_| false, &mut late).late);
     // It takes nothing from the cards.
     let listed = lists(&["phish.test"], MatchKind::Exact);
     let report = pasted(&listed, &format!("{long} https://phish.test/a"));
@@ -284,8 +295,37 @@ fn too_much_to_ask_is_not_complete() {
     let message =
         "Pedido 12.345 de 1.250,50\u{20AC} en www.mi-tienda.test/a.b, llega el 22.12.2026.\n";
     let message = message.repeat(65_536 / message.len());
-    let net = Net::of(&[&message], false, &|_| false, &mut Clock::endless());
+    let net = net_of(&[&message], false, &|_| false, &mut Clock::endless());
     assert!(!net.over && net.left > QUESTIONS / 2, "{} left", net.left);
+}
+
+/// What a code hides and what it shows are asked with the same questions, the hidden first.
+#[test]
+fn the_questions_of_a_check_are_shared() {
+    let half = |letter: &str| format!("{letter}.").repeat(500);
+    let (hidden, read) = (half("a"), half("b"));
+    let used = |texts: &[&str]| {
+        let net = net_of(texts, true, &|_| false, &mut Clock::endless());
+        (net.over, QUESTIONS - net.left)
+    };
+    assert!(!used(&[&hidden]).0 && used(&[&hidden]).1 > QUESTIONS / 2);
+    let lists = Lists {
+        is_listed: &|name| name == "phish.test",
+        is_said: &|_| true,
+    };
+    let of = |hidden: &str, read: &str| {
+        let texts = Texts {
+            hidden: vec![hidden],
+            read: vec![read],
+            code: true,
+        };
+        Net::of(&texts, &lists, &mut Clock::endless())
+    };
+    assert!(of(&hidden, &read).over);
+    // A card that names it says nothing of the password.
+    let net = of("x_phish.test_", "casa");
+    assert!(net.hit && net.in_hidden);
+    assert!(!of("casa", "x_phish.test_").hit);
 }
 
 /// An escape of an escape of an escape, and so on, is not decoded to the end.
@@ -325,7 +365,7 @@ fn an_ordinary_text_passes_the_net() {
     let listed = |name: &str| ["phish.test", "seur-envio.test"].contains(&name);
     for text in &texts {
         for code in [false, true] {
-            let net = Net::of(&[text], code, &listed, &mut Clock::endless());
+            let net = net_of(&[text], code, &listed, &mut Clock::endless());
             assert!(!(net.hit || net.late || net.over || net.unread), "{text:?}");
         }
     }
@@ -488,7 +528,7 @@ impl Judge {
     /// there was too much to read.
     fn see(&self, text: &str, code: bool) {
         let is_listed = |name: &str| self.names.iter().any(|listed| listed == name);
-        let net = Net::of(&[text], code, &is_listed, &mut Clock::endless());
+        let net = net_of(&[text], code, &is_listed, &mut Clock::endless());
         if net.over {
             self.over.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

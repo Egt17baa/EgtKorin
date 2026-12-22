@@ -121,6 +121,9 @@ impl Complete {
         if net.over {
             doubts.note(IssueCode::TooManyItems);
         }
+        if net.in_hidden {
+            doubts.note(IssueCode::WifiPasswordHoldsAddress);
+        }
         // A name in a password is said already, and better.
         if net.hit && !doubts.has(IssueCode::WifiPasswordHoldsAddress) {
             doubts.note(IssueCode::Unparsable);

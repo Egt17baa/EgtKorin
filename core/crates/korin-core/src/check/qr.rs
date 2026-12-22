@@ -68,10 +68,9 @@
 
 use super::clock::Clock;
 use super::extract::{
-    Asked, QrRead, QrValue, extract_with_spans, has_known_suffix, is_one_address, scan_values,
+    Asked, QrRead, QrValue, Scan, extract_with_spans, has_known_suffix, is_one_address, scan_values,
 };
 use super::limits::CheckLimits;
-use super::net::Net;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
 use std::borrow::Cow;
@@ -222,17 +221,20 @@ pub fn classify_qr(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Result<QrSummary, QrError> {
-    classify_with(payload, psl, limits, &|_| false)
+    let (mut summary, mut hidden) = classify_with(payload, limits)?;
+    let mut clock = Clock::endless();
+    if hidden.holds_address(&summary.values, psl, limits, &|_| false, &mut clock) {
+        summary.issues.push(IssueCode::WifiPasswordHoldsAddress);
+    }
+    Ok(summary)
 }
 
-/// [`classify_qr`]; a name that `is_listed` in a possible wifi password is an address too, whatever
-/// its suffix.
+/// [`classify_qr`], but what the content hides is given to be searched later, with the clock of a
+/// check and after its cards: [`IssueCode::WifiPasswordHoldsAddress`] is never in the summary.
 pub(crate) fn classify_with(
     payload: &str,
-    psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
-    is_listed: &dyn Fn(&str) -> bool,
-) -> Result<QrSummary, QrError> {
+) -> Result<(QrSummary, Hidden), QrError> {
     if payload.len() > limits.qr_bytes {
         return Err(QrError::TooLarge);
     }
@@ -304,7 +306,7 @@ pub(crate) fn classify_with(
         }
         kind = QrKind::Wifi;
     }
-    Ok(out.finish(kind, payload, psl, is_listed))
+    Ok(out.finish(kind, payload))
 }
 
 /// The signal of an open or WEP network as ZXing reads a `WIFI:` content (`rest`, after the
@@ -479,9 +481,9 @@ impl<'l> Out<'l> {
 
     /// The summary: every value redacted once more ([`redact`], as it leaves, after its form's
     /// escapes), then cut to `part_bytes`; the signals once each and at most `signals_per_item`;
-    /// the links; and [`IssueCode::WifiPasswordHoldsAddress`] when anything
-    /// left out as a possible password holds a link, a domain or an e-mail address
-    /// ([`holds_address`]), so that a link hidden in a password never makes the result look clean.
+    /// the links; and everything left out as a possible password, to be searched for a link, a domain
+    /// or an e-mail address ([`Hidden::holds_address`]), so that a link hidden in a password never
+    /// makes the result look clean.
     ///
     /// When the content or any of its values holds a `WIFI` marker (a percent-encoded one shows
     /// only once decoded), every value is redacted, wherever the marker is: the parse may have
@@ -489,13 +491,7 @@ impl<'l> Out<'l> {
     /// only to collect what is left out: a password segment that no parsed value kept (a MECARD
     /// segment with no key) is searched too, unless every address [`extract`] finds in it is one
     /// it finds in the text for links.
-    fn finish(
-        mut self,
-        kind: QrKind,
-        payload: &str,
-        psl: Option<&PublicSuffixes>,
-        is_listed: &dyn Fn(&str) -> bool,
-    ) -> QrSummary {
+    fn finish(mut self, kind: QrKind, payload: &str) -> (QrSummary, Hidden) {
         let part = self.limits.part_bytes;
         let armed = self.armed
             || has_wifi_marker(payload)
@@ -534,53 +530,89 @@ impl<'l> Out<'l> {
         };
         let values = scrub_all(self.links);
         let folded = scrub_all(self.folded);
+        let mut of_lines = Vec::new();
         if armed {
             let mut raw = Vec::new();
             for line in payload.lines() {
                 let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
-            let shown = scan_values(&values, psl, self.limits, &mut Clock::endless());
             for piece in &raw {
-                let mut variants = Vec::new();
-                hide_into(&mut variants, piece);
-                // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already:
-                // every address in it is one the links show.
-                hidden.extend(variants.into_iter().filter(|v| {
-                    let scan = extract_with_spans(v, psl, self.limits, &mut Clock::endless());
-                    let found = scan.extracted;
-                    let is_asked = |a: &Asked| {
-                        shown.asked.iter().any(|shown| shown.raw == a.raw)
-                            || shown.extracted.items.contains(&a.raw)
-                    };
-                    found.items.is_empty()
-                        || found.more > 0
-                        || (psl.is_some() && !scan.doubts.is_empty())
-                        || !found
-                            .items
-                            .iter()
-                            .all(|i| shown.extracted.items.contains(i))
-                        || !scan.asked.iter().all(is_asked)
-                }));
+                hide_into(&mut of_lines, piece);
             }
         }
-        let mut issues = self.issues;
-        if hidden
-            .iter()
-            .any(|h| holds_address(h, psl, self.limits, is_listed))
-        {
-            issues.push(IssueCode::WifiPasswordHoldsAddress);
-        }
-        let redacted = kind == QrKind::Wifi || armed || !hidden.is_empty();
-        QrSummary {
+        let summary = QrSummary {
             kind,
             fields,
             signals,
             values,
             folded,
-            issues,
-            redacted,
-        }
+            issues: self.issues,
+            redacted: kind == QrKind::Wifi || armed || !hidden.is_empty(),
+        };
+        let texts = hidden;
+        (summary, Hidden { texts, of_lines })
     }
+}
+
+/// What a content hides because it may hold a wifi password: each piece as written, unescaped and
+/// percent-decoded. It is only searched, and it has no `Debug`: nobody may show it.
+#[derive(Default)]
+pub(crate) struct Hidden {
+    texts: Vec<String>,
+    /// The pieces of the lines of the content. A value may have kept them.
+    of_lines: Vec<String>,
+}
+
+impl Hidden {
+    /// Whether anything hidden holds an address ([`holds_address`]), searched until `clock` says to
+    /// stop: then nobody knows, unless one was found, and the check is late. What the links of
+    /// `values` show is forgotten: it is analyzed there already.
+    pub(crate) fn holds_address(
+        &mut self,
+        values: &[QrValue],
+        psl: Option<&PublicSuffixes>,
+        limits: &CheckLimits,
+        is_listed: &dyn Fn(&str) -> bool,
+        clock: &mut Clock,
+    ) -> bool {
+        if !self.of_lines.is_empty() {
+            let shown = scan_values(values, psl, limits, clock);
+            for text in std::mem::take(&mut self.of_lines) {
+                // A segment a value kept (a vCard `TYPE=VOIP:` URL): every address in it is one the
+                // links show. Past the deadline nobody knows.
+                if clock.is_late() || !is_shown(&text, &shown, psl, limits, clock) {
+                    self.texts.push(text);
+                }
+            }
+        }
+        let mut texts = self.texts.iter();
+        texts.any(|text| holds_address(text, psl, limits, is_listed, clock))
+    }
+
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.texts.iter().map(String::as_str)
+    }
+}
+
+/// Every address of `text`, and there is one, is in `shown`.
+fn is_shown(
+    text: &str,
+    shown: &Scan,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    clock: &mut Clock,
+) -> bool {
+    let scan = extract_with_spans(text, psl, limits, clock);
+    let found = scan.extracted;
+    let is_asked = |a: &Asked| {
+        shown.asked.iter().any(|shown| shown.raw == a.raw) || shown.extracted.items.contains(&a.raw)
+    };
+    let mut items = found.items.iter();
+    !found.items.is_empty()
+        && found.more == 0
+        && (psl.is_none() || scan.doubts.is_empty())
+        && items.all(|i| shown.extracted.items.contains(i))
+        && scan.asked.iter().all(is_asked)
 }
 
 /// Appends to `hidden` a possible password as written, unescaped and percent-decoded.
@@ -597,31 +629,26 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// PSL (no bare domain can be told), a word shaped like a domain (labels joined by dots, the
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
 /// a password like `casa.pepe` raises it too. A name that `is_listed` counts whatever
-/// its suffix.
+/// its suffix. Not what `clock` did not let anyone read: that check is late.
 fn holds_address(
     text: &str,
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
     is_listed: &dyn Fn(&str) -> bool,
+    clock: &mut Clock,
 ) -> bool {
-    let mut clock = Clock::endless();
-    let mut scan = extract_with_spans(text, psl, limits, &mut clock);
-    scan.join_breaks(text, true, psl, limits, &mut clock);
-    let net = Net::of(&[text], true, is_listed, &mut clock);
+    let mut scan = extract_with_spans(text, psl, limits, clock);
+    scan.join_breaks(text, true, psl, limits, clock);
     let found = scan.extracted;
     let is_name = |asked: &Asked| {
         psl.is_some_and(|psl| has_known_suffix(&asked.host, psl)) || is_listed(&asked.host)
     };
-    if !found.items.is_empty()
-        || scan.asked.iter().any(is_name)
-        || net.hit
-        || net.over
-        || (psl.is_some() && !scan.doubts.is_empty())
-    {
+    if !found.items.is_empty() || scan.asked.iter().any(is_name) {
         return true;
     }
     if psl.is_some() {
-        return false;
+        // Past the deadline the doubt may be only that one.
+        return !scan.doubts.is_empty() && !clock.is_late();
     }
     let visible: String = text
         .chars()

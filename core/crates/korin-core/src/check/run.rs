@@ -71,13 +71,15 @@ use serde::ser::{SerializeMap, Serializer};
 use super::clean::{CleanOutcome, clean_url};
 use super::clock::Clock;
 use super::doubts::Doubts;
-use super::extract::{Asked, ItemSource, ItemSpan, RawItem, Scan, extract_with_spans, scan_values};
+use super::extract::{
+    Asked, ItemSource, ItemSpan, QrValue, RawItem, Scan, extract_with_spans, scan_values,
+};
 use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
-use super::net::Net;
-use super::qr::{QrError, QrKind, classify_with};
+use super::net::{Lists, Net, Texts};
+use super::qr::{Hidden, QrError, QrKind, classify_with};
 use super::signals::{
     CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
 };
@@ -184,7 +186,15 @@ pub fn check_text(
     // Past the deadline no item is read, so the context says nothing.
     let msg = (!clock.is_late()).then(|| context_of(text, &scan, lists, limits));
     scan.join_breaks(text, false, lists.psl(), limits, &mut clock);
-    run(lists, &[text], scan, clock, limits, msg.as_ref(), None)
+    let received = Received {
+        texts: Texts {
+            read: vec![text],
+            ..Texts::default()
+        },
+        hidden: Hidden::default(),
+        values: &[],
+    };
+    run(lists, received, scan, clock, limits, msg.as_ref(), None)
 }
 
 /// Checks a QR code's content `payload` with `lists` until `deadline` (see the
@@ -199,10 +209,8 @@ pub fn check_qr(
     deadline: Instant,
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
-    // A password is never shown, so a listed name in it can only be said there.
-    let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();
-    let summary = classify_with(payload, lists.psl(), limits, &is_listed)?;
     let mut clock = Clock::until(deadline);
+    let (summary, hidden) = classify_with(payload, limits)?;
     let mut scan = scan_values(&summary.values, lists.psl(), limits, &mut clock);
     if !summary.folded.is_empty() {
         let folded = scan_values(&summary.folded, lists.psl(), limits, &mut clock);
@@ -219,18 +227,35 @@ pub fn check_qr(
     };
     // The whole content too, so that nothing that was left out goes without the net.
     let values = summary.values.iter().chain(&summary.folded);
-    let texts: Vec<&str> = std::iter::once(payload)
-        .chain(values.map(|value| value.text.as_str()))
-        .collect();
+    let read = std::iter::once(payload).chain(values.map(|value| value.text.as_str()));
+    let received = Received {
+        texts: Texts {
+            read: read.collect(),
+            code: true,
+            ..Texts::default()
+        },
+        hidden,
+        values: &summary.values,
+    };
     // No message analyzer runs.
-    Ok(run(lists, &texts, scan, clock, limits, None, Some(qr)))
+    Ok(run(lists, received, scan, clock, limits, None, Some(qr)))
 }
 
-/// The items of `scan` checked, then the report. `texts` are all the texts received, `msg` is the context of a message, for the message
+/// What a check received.
+struct Received<'a> {
+    /// The texts for the net, without the hidden ones.
+    texts: Texts<'a>,
+    /// What a QR code hides because it may hold a wifi password.
+    hidden: Hidden,
+    /// The values of a QR code.
+    values: &'a [QrValue],
+}
+
+/// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
 /// analyzers, and `qr` the content of a QR code.
 fn run(
     lists: &CheckLists,
-    texts: &[&str],
+    received: Received,
     scan: Scan,
     mut clock: Clock,
     limits: &CheckLimits,
@@ -342,13 +367,26 @@ fn run(
             }
         }
     }
-    is_late(&mut doubts);
-    let net = Net::of(
-        texts,
-        qr.is_some(),
-        &|name| lists.is_danger_entry(name) && !is_said(name, &signals),
-        &mut clock,
-    );
+    // What is hidden comes after the cards, so that a slow password takes no time from them. It is
+    // never shown, so an address in it can only be said here.
+    let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();
+    let Received {
+        mut hidden,
+        values,
+        mut texts,
+    } = received;
+    if hidden.holds_address(values, lists.psl(), limits, &is_listed, &mut clock) {
+        doubts.note(IssueCode::WifiPasswordHoldsAddress);
+    }
+    if clock.is_late() {
+        doubts.note(IssueCode::TimeLimit);
+    }
+    texts.hidden = hidden.texts().collect();
+    let asked = Lists {
+        is_listed: &|name| lists.is_danger_entry(name),
+        is_said: &|name| is_said(name, &signals),
+    };
+    let net = Net::of(&texts, &asked, &mut clock);
     if net.asked {
         doubts.note_item(&danger_list_issues(lists));
     }

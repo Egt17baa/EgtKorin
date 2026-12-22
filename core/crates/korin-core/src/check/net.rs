@@ -46,11 +46,31 @@ const BREAKS: [char; 3] = ['\t', '\n', '\r'];
 /// Characters of a decomposed text that may be one when composed.
 const DECOMPOSED: usize = 4;
 
+/// The texts of one check.
+#[derive(Default)]
+pub(crate) struct Texts<'a> {
+    /// What a QR code hides because it may hold a wifi password.
+    pub(crate) hidden: Vec<&'a str>,
+    pub(crate) read: Vec<&'a str>,
+    /// They are of a QR code.
+    pub(crate) code: bool,
+}
+
+/// What the net asks of a name, lower-case and in ASCII.
+pub(crate) struct Lists<'a> {
+    /// It is an entry of a danger list.
+    pub(crate) is_listed: &'a dyn Fn(&str) -> bool,
+    /// A card says so already. It does not count for what is hidden.
+    pub(crate) is_said: &'a dyn Fn(&str) -> bool,
+}
+
 /// What was found in the texts of one check. Only [`Net::of`] says that nothing was. It has no
 /// `Debug`, and it does not keep what it found.
 pub(crate) struct Net {
     /// A listed name is in view.
     pub(crate) hit: bool,
+    /// And it is in what the code hides.
+    pub(crate) in_hidden: bool,
     /// Something was asked that may be a name, not a figure.
     pub(crate) asked: bool,
     /// The deadline passed before the end.
@@ -67,6 +87,7 @@ impl Net {
     pub(crate) fn unread() -> Net {
         Net {
             hit: false,
+            in_hidden: false,
             asked: false,
             late: false,
             over: false,
@@ -75,14 +96,9 @@ impl Net {
         }
     }
 
-    /// Looks in `texts`, the ones of a QR code if `code`, for a name that `is_listed`, until `clock`
-    /// says to stop. The names given are lower-case, in ASCII.
-    pub(crate) fn of(
-        texts: &[&str],
-        code: bool,
-        is_listed: &dyn Fn(&str) -> bool,
-        clock: &mut Clock,
-    ) -> Net {
+    /// Looks in `texts` for a name of `lists`, until `clock` says to stop. What is hidden shares the
+    /// clock and the questions with the rest.
+    pub(crate) fn of(texts: &Texts, lists: &Lists, clock: &mut Clock) -> Net {
         let mut net = Net {
             unread: false,
             left: QUESTIONS,
@@ -90,7 +106,10 @@ impl Net {
         };
         let mut map = Map::default();
         let mut seen: HashSet<String> = HashSet::new();
-        for text in texts {
+        let hidden = texts.hidden.iter().map(|text| (text, true));
+        for (text, hidden) in hidden.chain(texts.read.iter().map(|text| (text, false))) {
+            let is_asked =
+                |name: &str| (lists.is_listed)(name) && (hidden || !(lists.is_said)(name));
             // Each reading is decoded in every way in its turn.
             let mut waiting = vec![(*text).to_string()];
             let mut read = 0;
@@ -101,12 +120,13 @@ impl Net {
                 read += 1;
                 net.over |= read > READINGS;
                 if !net.is_done() {
-                    net.look_in(&reading, &mut map, is_listed, clock);
+                    net.look_in(&reading, &mut map, &is_asked, clock);
+                    net.in_hidden = net.hit && hidden;
                 }
                 if net.is_done() {
                     return net;
                 }
-                waiting.extend(readings(&reading, code));
+                waiting.extend(readings(&reading, texts.code));
                 seen.insert(reading);
             }
         }
