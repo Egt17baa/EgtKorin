@@ -906,7 +906,7 @@ Acortadores cuyos subdominios llevan enlaces propios del proveedor: cuentan como
 
 ## Exclusiones de «Precaución» (`data/no-precaucion.txt`)
 
-Sin entradas: el comprobador no usa todavía ninguna fuente ajena de acortadores o alojamientos.
+Sin entradas.
 
 ## Parámetros de rastreo (`data/parametros-de-rastreo.txt`)
 

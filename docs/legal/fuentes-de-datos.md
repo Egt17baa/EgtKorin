@@ -650,8 +650,6 @@ solo `cert-polska`; `malware` no tiene ninguna fuente en la V1 (retirada del 202
    > retira, deja de coincidir desde la publicación siguiente. El canal automático de avisos cubre solo dominios: un
    > aviso sobre una app no recibe respuesta automática. El proyecto revisa sus fuentes de *hashes* cada seis meses.
    > Una reclamación formal va por seguridad.egt17baa@gmail.com.
-
-   Este texto lo lee el abogado digital en la Tarea 19 del Plan 5c antes de su publicación en la app.
 8. **Datos personales en las listas.** Un dominio puede ser dato personal (art. 4.1 RGPD). Base: interés legítimo en la
    seguridad de las redes y de la información (art. 6.1.f y considerando 49 RGPD). Información: este documento y el
    README (art. 14.5.b). Minimización: en la app y en las listas compiladas solo se guarda el nombre de dominio, el
