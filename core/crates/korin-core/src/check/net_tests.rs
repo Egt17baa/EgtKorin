@@ -110,6 +110,55 @@ fn a_listed_name_in_any_part_of_a_code_is_never_a_good_result() {
     assert!(good.is_empty(), "{} good results: {good:#?}", good.len());
 }
 
+/// A reader decodes, and the one that opens what it found decodes again.
+#[test]
+fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
+    let punycode = parse_host("\u{F1}andu.test").expect("a host").ascii;
+    let listed = lists(&["phish.test", &punycode], MatchKind::Exact);
+    let mut good = Vec::new();
+    for text in [
+        "https://a.test/?text=https%3A%2F%2Fph%2569sh.test",
+        "https://a.test/r?u=https%3A%2F%2Fph%2569sh.test",
+        "https://a.test/?text=phish%252Etest",
+        "https://a.test/?text=ph%25252569sh%2Etest",
+        // The side is what is written, not what it is read as.
+        "https://a.test/?text=phish\u{FF0E}test\u{2122}",
+        "https://a.test/?text=\u{2460}phish\u{FF0E}test",
+        "https://a.test/?text=Hola%E2%80%8Bphi%C2%ADsh.test",
+        "https://a.test/?text=\u{2460}phi%25C2%25ADsh\u{FF0E}test\u{2122}",
+        // A letter and its mark.
+        "https://a.test/?text=n\u{303}andu.test",
+        "https://a.test/?text=https%3A%2F%2Fn%CC%83andu.test",
+        "https://a.test/?text=n%25CC%2583andu.test\u{2122}",
+        // A break inside an escape.
+        "https://a.test/?text=%7\n0hish.test\u{E9}",
+        "https://a.test/?text=%2\r\n5\t70hish.test\u{E9}",
+    ] {
+        for (how, report) in [("pasted", pasted(&listed, text)), ("QR", qr(&listed, text))] {
+            if is_good(&report) {
+                good.push((how, text));
+            }
+        }
+    }
+    for code in [
+        "WIFI:T:WPA;S:n\u{303}andu.test_;P:x;;",
+        "WIFI:T:WPA;S:x_phi%25\\73h.test_;P:x;;",
+        "WIFI:T:WPA;S:casa;P:x_phi\\%2573h.test_;;",
+        "https://a.test/?text=ph=2569sh=252Etest",
+        "https://a.test/?text=Hola\\nph%2569sh.test",
+    ] {
+        if is_good(&qr(&listed, code)) {
+            good.push(("QR", code));
+        }
+    }
+    // What is ignored does not count for how long a name may be.
+    let long = format!("https://a.test/?text=phi{}sh.test", "%C2%AD".repeat(300));
+    if is_good(&pasted(&listed, &long)) {
+        good.push(("pasted", &long));
+    }
+    assert!(good.is_empty(), "{} good results: {good:#?}", good.len());
+}
+
 /// The doubt is one of the whole report. Neither the name nor the password is said.
 #[test]
 fn the_net_only_adds_a_doubt() {
@@ -152,6 +201,7 @@ fn what_is_in_view() {
         ("a-b.c_d.test", "x-A-b.c_D.Test-x"),
         ("a1.b2.test", "0.a1.b2.test.0"),
         ("phish.test", "a%2Dphish.test%2Da"),
+        ("phish.test", "a%252Dph%69sh%2525252Etest"),
         ("\u{F1}andu.test", "XN--andu-FQA.test"),
         // In its Unicode form, composed or not.
         ("\u{F1}andu.test", "x_\u{F1}andu.test_x"),
@@ -197,7 +247,7 @@ fn what_is_not_in_view() {
         "phish-.test",
         "phishtest",
         "test.phish",
-        "phish%252Etest",
+        "phish%252Ftest",
     ] {
         assert!(!hits("phish.test", text, true), "{text:?}");
     }
@@ -218,14 +268,25 @@ fn too_much_to_ask_is_not_complete() {
     assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
     let mut late = Clock::until(std::time::Instant::now());
     assert!(Net::of(&[&long], false, &|_| false, &mut late).late);
+    // It takes nothing from the cards.
+    let listed = lists(&["phish.test"], MatchKind::Exact);
+    let report = pasted(&listed, &format!("{long} https://phish.test/a"));
+    assert_eq!((report.level, report.complete()), (Level::Danger, false));
     // A long ordinary message is well inside.
     let message =
         "Pedido 12.345 de 1.250,50\u{20AC} en www.mi-tienda.test/a.b, llega el 22.12.2026.\n";
     let message = message.repeat(65_536 / message.len());
     let net = Net::of(&[&message], false, &|_| false, &mut Clock::endless());
-    assert!(
-        !net.over && net.left > BUDGET_BYTES / 3,
-        "{} left",
-        net.left
-    );
+    assert!(!net.over && net.left > QUESTIONS / 2, "{} left", net.left);
+}
+
+/// An escape of an escape of an escape, and so on, is not decoded to the end.
+#[test]
+fn too_many_decodings_are_not_complete() {
+    let clean = lists(&[], MatchKind::Exact);
+    let escaped = |times: usize| format!("https://a.test/?a=%{}41", "25".repeat(times));
+    assert!(pasted(&clean, &escaped(3)).complete());
+    assert!(qr(&clean, &escaped(3)).complete());
+    let report = pasted(&clean, &escaped(READINGS));
+    assert!(!report.complete() && report.issues.contains(&IssueCode::TooManyItems));
 }

@@ -9,35 +9,35 @@
 //! at each side the edge of the text or anything but an ASCII letter or digit. A dot, a hyphen and an
 //! underscore are sides too: `phish.test` is in view in `x_phish.test-Oferta.Corre`. It is looked for
 //! in every text received (of a QR code, its whole content and each of its values), as it is and
-//! decoded once ([`readings`]), and there:
+//! decoded, again and again until nothing changes ([`readings`]), and there:
 //!
 //! - white space other than U+0020 may be anywhere, and is a side too;
 //! - each character is read as the Standard maps it (case, width, compatibility forms, its dots), and
 //!   as nothing if the Standard ignores it. What is not ASCII as written is a side, whatever it reads
 //!   as: `①phish.test`, `ªphish.test`.
 //!
-//! A name with a character that is not ASCII is looked up in its Punycode form. At its sides there is
-//! anything but a letter.
+//! A name with a character that is not ASCII is looked up as the Standard reads it whole, with each
+//! letter and its marks composed and in its Punycode form. At its sides there is anything but a letter.
 //!
 //! Not in view: a letter or a digit glued to the name (it is another name), a U+0020 inside it, a
 //! name written backwards, or with letters that only look like its own.
 //!
 //! The lists cannot be walked, only asked, so every stretch between two sides is a question. The
-//! questions of one check are bounded ([`BUDGET_BYTES`]), and so is the time ([`Clock`]): past
-//! either, the check is not complete.
+//! questions of one check ([`QUESTIONS`]), the readings of a text ([`READINGS`]) and the time
+//! ([`Clock`]) are bounded: past any of them, the check is not complete. It comes after everything
+//! else, so it takes no time from the cards.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::clock::Clock;
 use super::url::parse_host;
 
-/// Bytes asked about in one check, with [`QUESTION_BYTES`] more for each question. A long message
-/// with a link or a price in each line needs a tenth.
-const BUDGET_BYTES: usize = 4 * 1024 * 1024;
-/// What a question costs besides its bytes.
-const QUESTION_BYTES: usize = 32;
-/// What a question costs, times its bytes, when the name has to be read as the Standard does.
-const UNICODE_COST: usize = 16;
+/// Questions of one check, at most. A long ordinary text needs a fifth.
+const QUESTIONS: usize = 100_000;
+/// How many questions one counts for when the name is not ASCII, and has to be read whole.
+const UNICODE_COST: usize = 8;
+/// Readings of one text, at most.
+const READINGS: usize = 64;
 /// Characters of a name and of a label, at most.
 const NAME: usize = 253;
 const LABEL: usize = 63;
@@ -83,21 +83,29 @@ impl Net {
     ) -> Net {
         let mut net = Net {
             unread: false,
-            left: BUDGET_BYTES,
+            left: QUESTIONS,
             ..Net::unread()
         };
         let mut map = Map::default();
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for text in texts {
-            for reading in readings(text, code) {
+            // Each reading is decoded in every way in its turn.
+            let mut waiting = vec![(*text).to_string()];
+            let mut read = 0;
+            while let Some(reading) = waiting.pop() {
                 if seen.contains(&reading) {
                     continue;
                 }
-                net.look_in(&reading, &mut map, is_listed, clock);
+                read += 1;
+                net.over |= read > READINGS;
+                if !net.is_done() {
+                    net.look_in(&reading, &mut map, is_listed, clock);
+                }
                 if net.is_done() {
                     return net;
                 }
-                seen.push(reading);
+                waiting.extend(readings(&reading, code));
+                seen.insert(reading);
             }
         }
         net
@@ -117,6 +125,10 @@ impl Net {
         let mut run = Run::default();
         let mut gap = false;
         for c in text.chars() {
+            if clock.step() {
+                self.late = true;
+                return;
+            }
             if c != ' ' && c.is_whitespace() {
                 gap = true;
                 continue;
@@ -199,7 +211,7 @@ impl Net {
     }
 
     fn ask(&mut self, name: &str, ascii: bool, is_listed: &dyn Fn(&str) -> bool) {
-        let cost = (name.len() + QUESTION_BYTES) * if ascii { 1 } else { UNICODE_COST };
+        let cost = if ascii { 1 } else { UNICODE_COST };
         let Some(left) = self.left.checked_sub(cost) else {
             self.over = true;
             return;
@@ -294,31 +306,24 @@ fn read_char(c: char) -> String {
     }
 }
 
-/// `text` as it is, and as each reader that decodes it once has it: with `%XX`, and in a QR code
-/// (`code`) also with `=XX` and its soft line breaks, with `\` escapes, and without the folds of the
-/// lines of a card.
+/// `text` as each reader that decodes it once has it: with `%XX`, and in a QR code (`code`) also with
+/// `=XX` and its soft line breaks, with `\` escapes, and without the folds of the lines of a card.
 fn readings(text: &str, code: bool) -> Vec<String> {
-    let mut out = vec![text.to_string()];
-    if code {
-        out.push(
-            text.replace("\r\n", "\n")
-                .replace("\n ", "")
-                .replace("\n\t", ""),
-        );
+    let mut out = Vec::new();
+    if text.contains('%') {
+        out.push(decoded(text, '%'));
     }
-    for at in 0..out.len() {
-        let text = out.get(at).cloned().unwrap_or_default();
-        if text.contains('%') {
-            out.push(decoded(&text, '%'));
-        }
-        if code && text.contains('=') {
-            let text = text.replace("=\r\n", "").replace("=\n", "");
-            out.push(decoded(&text, '='));
-        }
-        if code && text.contains('\\') {
-            out.push(unescaped(&text, true));
-            out.push(unescaped(&text, false));
-        }
+    if code && text.contains('=') {
+        let text = text.replace("=\r\n", "").replace("=\n", "");
+        out.push(decoded(&text, '='));
+    }
+    if code && text.contains('\\') {
+        out.push(unescaped(text, true));
+        out.push(unescaped(text, false));
+    }
+    if code && text.contains(['\n', '\r']) {
+        let text = text.replace("\r\n", "\n");
+        out.push(text.replace("\n ", "").replace("\n\t", ""));
     }
     out
 }
