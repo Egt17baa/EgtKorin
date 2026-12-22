@@ -811,6 +811,49 @@ fn every_value_of_a_qr_code_is_read() {
     }
 }
 
+/// A line of a card that goes on in the next one is read without the space that says so, and with
+/// it, as a reader of vCard 2.1 does. If the names are not the same, nobody can say which is right.
+#[test]
+fn a_folded_line_is_read_with_its_space_and_without_it() {
+    let card = |version: &str, lines: &str| {
+        format!("BEGIN:VCARD\nVERSION:{version}\nFN:Ana\n{lines}\nEND:VCARD")
+    };
+    let event = |lines: &str| format!("BEGIN:VEVENT\nSUMMARY:Hola\n{lines}\nEND:VEVENT");
+    let (listed, clean) = (lists(&["phish.test"]), lists(&[]));
+    for lines in [
+        "NOTE:Entra en\n phish.test hoy",
+        "ORG:Banco\n phish.test",
+        "NOTE:Web\n\tphish.test",
+        "ADR:;;Calle 1\n phish.test;;",
+        "NOTE:Entra en\n https://phish.test\n hoy",
+        "NOTE:Entra en phish.test\n hoy",
+        "NOTE:Entra en https://phi\n sh.test/",
+        "URL:https://phi\r\n sh.test/",
+        "EMAIL:ana@phish.test\n x",
+    ] {
+        for code in [card("2.1", lines), card("3.0", lines), event(lines)] {
+            let r = qr(&listed, &code);
+            assert_eq!((r.level, r.complete()), (Danger, false), "{code:?}: {r:#?}");
+            let r = qr(&clean, &code);
+            assert_eq!(
+                (r.level, r.complete()),
+                (Unchecked, false),
+                "{code:?}: {r:#?}"
+            );
+        }
+    }
+    // The names are the same: the fold is in a path, or between words.
+    for (lines, level) in [
+        ("URL:https://banco.test/una/ruta/lar\n ga", NoMatch),
+        ("NOTE:Hola, soy A\n na y vendo pan", Empty),
+        ("NOTE:Mira banco.test y\n luego llama", NoMatch),
+        ("PHOTO;ENCODING=b:cGhpc2gu\n dGVzdA==", Empty),
+    ] {
+        let r = qr(&clean, &card("3.0", lines));
+        assert_eq!((r.level, r.complete()), (level, true), "{lines:?}: {r:#?}");
+    }
+}
+
 /// Whatever starts on each side of a line break, the name that a browser reads across it is asked.
 #[test]
 fn a_name_across_a_break_is_asked_whatever_starts_on_each_side() {

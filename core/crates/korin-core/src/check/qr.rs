@@ -167,6 +167,10 @@ pub struct QrSummary {
     /// whole content for a [`QrKind::Text`], the link for a [`QrKind::Url`], and otherwise the
     /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message).
     pub values: Vec<QrValue>,
+    /// The same texts of a card with folded lines, as a reader that keeps the space of each fold has
+    /// them (vCard 2.1); empty for any other content. Only the danger lists are asked about them, but
+    /// the check is not complete if their names are not the same.
+    pub folded: Vec<QrValue>,
     /// The problems that keep the result from being the clean one: [`IssueCode::Unparsable`] for a
     /// value in an encoding that nobody decodes, and [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
@@ -323,6 +327,8 @@ struct Out<'l> {
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
     links: Vec<QrValue>,
+    /// The links as the other reading of the folded lines has them ([`QrSummary::folded`]).
+    folded: Vec<QrValue>,
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
@@ -339,6 +345,7 @@ impl<'l> Out<'l> {
             fields: Vec::new(),
             signals: Vec::new(),
             links: Vec::new(),
+            folded: Vec::new(),
             hidden: Vec::new(),
             issues: Vec::new(),
         }
@@ -458,7 +465,11 @@ impl<'l> Out<'l> {
         let armed = self.armed
             || has_wifi_marker(payload)
             || self.fields.iter().any(|(_, v)| has_wifi_marker(v))
-            || self.links.iter().any(|v| has_wifi_marker(&v.text));
+            || self
+                .links
+                .iter()
+                .chain(&self.folded)
+                .any(|v| has_wifi_marker(&v.text));
         let mut hidden = std::mem::take(&mut self.hidden);
         let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
             if armed {
@@ -479,11 +490,15 @@ impl<'l> Out<'l> {
                 signals.push(signal);
             }
         }
-        let mut values = self.links;
-        for value in &mut values {
-            value.text = scrub(&value.text, &mut hidden);
-        }
-        values.retain(|v| !v.text.is_empty());
+        let mut scrub_all = |mut values: Vec<QrValue>| {
+            for value in &mut values {
+                value.text = scrub(&value.text, &mut hidden);
+            }
+            values.retain(|v| !v.text.is_empty());
+            values
+        };
+        let values = scrub_all(self.links);
+        let folded = scrub_all(self.folded);
         if armed {
             let mut raw = Vec::new();
             for line in payload.lines() {
@@ -523,6 +538,7 @@ impl<'l> Out<'l> {
             fields,
             signals,
             values,
+            folded,
             issues,
             redacted,
         }
@@ -1108,6 +1124,16 @@ impl Contact {
         Some(())
     }
 
+    /// Leaves its values for the links, with no field.
+    fn link(&self, out: &mut Out<'_>) {
+        for text in self.name.iter().chain(&self.tels) {
+            out.link(text);
+        }
+        for address in self.emails.iter().chain(&self.urls) {
+            out.address(address);
+        }
+    }
+
     fn add(list: &mut Vec<String>, value: &str) {
         let value = value.trim();
         if !value.is_empty() {
@@ -1165,7 +1191,7 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
 /// whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a premium-rate `TEL` still
 /// raises its signal), and each value is redacted before it is unescaped.
 fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
-    let lines = unfolded(body);
+    let lines = unfolded(body, false);
     if !lines
         .iter()
         .any(|l| l.trim().eq_ignore_ascii_case("END:VCARD"))
@@ -1174,7 +1200,25 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     }
     // A marker split by a fold shows only in the unfolded line.
     out.armed = out.armed || lines.iter().any(|l| has_wifi_marker(l));
+    read_folded(body, &lines, out);
     properties(&lines, out).emit(out)
+}
+
+/// Reads `body`, a card whose lines without the space of each fold are `lines`, with that space, into
+/// [`Out::folded`].
+fn read_folded(body: &str, lines: &[String], out: &mut Out<'_>) {
+    let folded = unfolded(body, true);
+    if folded == lines {
+        return;
+    }
+    let mut other = Out::new(out.limits, out.armed);
+    let contact = properties(&folded, &mut other);
+    contact.link(&mut other);
+    out.folded = other.links;
+    out.hidden.append(&mut other.hidden);
+    for issue in other.issues {
+        out.doubt(issue);
+    }
 }
 
 /// The properties of a vCard, or of a calendar event, whose unfolded lines are `lines`: the fields of
@@ -1312,24 +1356,20 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
     if kind.is_empty() || !kind.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
         return None;
     }
-    let contact = properties(&unfolded(body), out);
-    for text in contact.name.iter().chain(&contact.tels) {
-        out.link(text);
-    }
-    for address in contact.emails.iter().chain(&contact.urls) {
-        out.address(address);
-    }
+    let lines = unfolded(body, false);
+    read_folded(body, &lines, out);
+    properties(&lines, out).link(out);
     Some(())
 }
 
 /// The lines of a vCard, or of a calendar event: one that starts with a space or a tab goes on with
-/// the one before.
-fn unfolded(body: &str) -> Vec<String> {
+/// the one before, without that space or tab, or, with `keep`, with it.
+fn unfolded(body: &str, keep: bool) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for raw in body.split('\n') {
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
-            (Some(more), Some(last)) => last.push_str(more),
+            (Some(more), Some(last)) => last.push_str(if keep { raw } else { more }),
             _ => lines.push(raw.to_string()),
         }
     }

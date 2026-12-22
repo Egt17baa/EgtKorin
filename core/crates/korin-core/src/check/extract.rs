@@ -137,6 +137,7 @@ use crate::check::psl::PublicSuffixes;
 use crate::check::readings::{
     Budget, Found, Piece, RunKind, hidden_dot_name, holds_a_name, kind_of_run, pieces, readings,
 };
+use crate::check::run::parse_item;
 use crate::check::signals::IssueCode;
 use crate::check::url::{
     HostKind, RejectedHost, UrlError, decoded_host, escape_len, is_full_stop, parse_host,
@@ -682,6 +683,38 @@ impl Scan {
         self.gate.add(other.gate);
     }
 
+    /// Adds `other`, the scan of another reading of the same content: its names are only looked up in
+    /// the danger lists, and if they are not the same ones nobody can say which reading is right.
+    pub(crate) fn add_reading(&mut self, other: Scan, limits: &CheckLimits) {
+        let names = |scan: &Scan| -> BTreeSet<String> {
+            let hosts = scan.extracted.items.iter().map(|raw| host_of(raw, limits));
+            hosts.collect()
+        };
+        if names(self) != names(&other) {
+            self.doubts.note_item(&[IssueCode::Unparsable]);
+        }
+        let mut stretch = self.asked.last().map_or(0, |asked| asked.stretch);
+        for raw in other.extracted.items {
+            stretch += 1;
+            self.asked.push(Asked {
+                host: host_of(&raw, limits),
+                raw,
+                whole: false,
+                quiet: true,
+                stretch,
+            });
+        }
+        self.asked
+            .extend(other.asked.into_iter().map(|asked| Asked {
+                whole: false,
+                quiet: true,
+                stretch: stretch + 1 + asked.stretch,
+                ..asked
+            }));
+        self.doubts.add(other.doubts);
+        self.gate.add(other.gate);
+    }
+
     /// Adds `item`, a name cut by a break and written at `range`, as one that nobody can read, to
     /// the stretches of its pieces.
     fn push_cut_name(&mut self, range: Range<usize>, item: RawItem, limits: &CheckLimits) {
@@ -706,6 +739,12 @@ impl Scan {
             self.spans.sort_by_key(|span| span.range.start);
         }
     }
+}
+
+/// The host of `raw` as the lists have it, or `raw` as written if it has none that can be read.
+fn host_of(raw: &RawItem, limits: &CheckLimits) -> String {
+    let host = parse_item(raw, limits).ok().and_then(|url| url.host);
+    host.map_or_else(|| raw.text.clone(), |host| host.ascii)
 }
 
 /// How a text of a QR code is read.

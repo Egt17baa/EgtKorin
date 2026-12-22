@@ -192,6 +192,10 @@ pub fn check_qr(
     let summary = classify_qr(payload, lists.psl(), limits)?;
     let mut clock = Clock::until(deadline);
     let mut scan = scan_values(&summary.values, lists.psl(), limits, &mut clock);
+    if !summary.folded.is_empty() {
+        let folded = scan_values(&summary.folded, lists.psl(), limits, &mut clock);
+        scan.add_reading(folded, limits);
+    }
     for issue in summary.issues {
         scan.doubts.note(issue);
     }
