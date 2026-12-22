@@ -64,6 +64,7 @@ use super::extract::{
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
+use super::url::parse_host;
 use std::borrow::Cow;
 
 /// Values of one repeated key ([`QrSummary::fields`]) at most: the phones, e-mails and URLs of a
@@ -210,6 +211,17 @@ pub fn classify_qr(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Result<QrSummary, QrError> {
+    classify_with(payload, psl, limits, &|_| false)
+}
+
+/// [`classify_qr`]; a name that `is_listed` in a possible wifi password is an address too, whatever
+/// its suffix.
+pub(crate) fn classify_with(
+    payload: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    is_listed: &dyn Fn(&str) -> bool,
+) -> Result<QrSummary, QrError> {
     if payload.len() > limits.qr_bytes {
         return Err(QrError::TooLarge);
     }
@@ -281,7 +293,7 @@ pub fn classify_qr(
         }
         kind = QrKind::Wifi;
     }
-    Ok(out.finish(kind, payload, psl))
+    Ok(out.finish(kind, payload, psl, is_listed))
 }
 
 /// The signal of an open or WEP network as ZXing reads a `WIFI:` content (`rest`, after the
@@ -460,7 +472,13 @@ impl<'l> Out<'l> {
     /// only to collect what is left out: a password segment that no parsed value kept (a MECARD
     /// segment with no key) is searched too, unless every address [`extract`] finds in it is one
     /// it finds in the text for links.
-    fn finish(mut self, kind: QrKind, payload: &str, psl: Option<&PublicSuffixes>) -> QrSummary {
+    fn finish(
+        mut self,
+        kind: QrKind,
+        payload: &str,
+        psl: Option<&PublicSuffixes>,
+        is_listed: &dyn Fn(&str) -> bool,
+    ) -> QrSummary {
         let part = self.limits.part_bytes;
         let armed = self.armed
             || has_wifi_marker(payload)
@@ -529,7 +547,10 @@ impl<'l> Out<'l> {
             }
         }
         let mut issues = self.issues;
-        if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
+        if hidden
+            .iter()
+            .any(|h| holds_address(h, psl, self.limits, is_listed))
+        {
             issues.push(IssueCode::WifiPasswordHoldsAddress);
         }
         let redacted = kind == QrKind::Wifi || armed || !hidden.is_empty();
@@ -558,13 +579,22 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// an e-mail address: what [`extract`] finds in it with the same PSL and limits, or, without a
 /// PSL (no bare domain can be told), a word shaped like a domain (labels joined by dots, the
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
-/// a password like `casa.pepe` raises it too.
-fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
+/// a password like `casa.pepe` raises it too. A name that `is_listed` counts whatever
+/// its suffix.
+fn holds_address(
+    text: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    is_listed: &dyn Fn(&str) -> bool,
+) -> bool {
     let mut clock = Clock::endless();
     let mut scan = extract_with_spans(text, psl, limits, &mut clock);
     scan.join_breaks(text, true, psl, limits, &mut clock);
     let found = scan.extracted;
-    let is_name = |asked: &Asked| psl.is_some_and(|psl| has_known_suffix(&asked.host, psl));
+    let is_name = |asked: &Asked| {
+        psl.is_some_and(|psl| has_known_suffix(&asked.host, psl)) || is_listed(&asked.host)
+    };
+    let is_odd_name = |name: &str| parse_host(name).is_ok_and(|host| is_listed(&host.ascii));
     if !found.items.is_empty()
         || scan.asked.iter().any(is_name)
         || (psl.is_some() && !scan.doubts.is_empty())

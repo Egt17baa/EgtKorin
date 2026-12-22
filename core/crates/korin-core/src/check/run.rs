@@ -73,7 +73,7 @@ use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
 use super::message::{MessageContext, context_of, message_analyzers};
-use super::qr::{QrError, QrKind, classify_qr};
+use super::qr::{QrError, QrKind, classify_with};
 use super::signals::{
     CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
 };
@@ -189,7 +189,9 @@ pub fn check_qr(
     deadline: Instant,
     limits: &CheckLimits,
 ) -> Result<CheckReport, QrError> {
-    let summary = classify_qr(payload, lists.psl(), limits)?;
+    // A password is never shown, so a listed name in it can only be said there.
+    let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();
+    let summary = classify_with(payload, lists.psl(), limits, &is_listed)?;
     let mut clock = Clock::until(deadline);
     let mut scan = scan_values(&summary.values, lists.psl(), limits, &mut clock);
     if !summary.folded.is_empty() {

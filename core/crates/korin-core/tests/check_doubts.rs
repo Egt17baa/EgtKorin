@@ -981,3 +981,22 @@ fn an_address_escaped_in_a_path_is_asked_and_gives_no_piece() {
         }
     }
 }
+
+/// A name in a wifi password that a list names is an address, whatever its suffix.
+#[test]
+fn a_listed_name_in_a_password_is_said_whatever_its_suffix() {
+    let listed = lists(&["phish.invalid"]);
+    for (password, holds) in [
+        ("phish.invalid", true),
+        ("ver phish.invalid", true),
+        ("phi\nsh.invalid", true),
+        ("x\u{2764}phish.invalid", true),
+        ("casa.invalid", false),
+    ] {
+        let r = qr(&listed, &format!("WIFI:S:casa;T:WPA;P:{password};;"));
+        let said = r.issues.contains(&IssueCode::WifiPasswordHoldsAddress);
+        assert_eq!(said, holds, "{password}: {r:#?}");
+        assert_eq!(r.complete(), !holds, "{password}: {r:#?}");
+        assert!(!format!("{r:?}").contains("phish"), "{password}: {r:#?}");
+    }
+}
