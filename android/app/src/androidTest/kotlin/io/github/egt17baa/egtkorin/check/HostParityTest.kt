@@ -7,8 +7,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.AppGraph
+import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.filter.E2e
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -23,7 +26,9 @@ import java.util.concurrent.TimeUnit
  * The host the engine reads in a link against the one Chromium opens (Plan 5c Task 24 Step 3; director §63.5.2, R-129):
  * `new URL(x).hostname` in a `WebView` of this test APK (the app has none), with no network, for each web link of
  * `host_corpus.tsv` and [MUTATIONS] mutations of them from a fixed seed ([HostCorpus]). A difference is Important and
- * goes to the director with the link, the two hosts and the version; it is not fixed in place. The corpus has only
+ * goes to the director with the link, the two hosts and the version; it is not fixed in place. A link the standard
+ * refuses and Chromium takes is a class of its own ([HostParity.REFUSED_BY_THE_STANDARD]), and the app must say of each
+ * one that it could not check it ([assertNotChecked]). The corpus has only
  * names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation of one.
  */
 @RunWith(AndroidJUnit4::class)
@@ -44,6 +49,7 @@ class HostParityTest {
         assertEquals("an answer for each link", links.size, chromium.size)
         val counts = sortedMapOf<HostParity, Int>()
         val different = mutableListOf<String>()
+        val refused = mutableListOf<String>()
         val check = KorinNative.nativeCheckOpen(CheckConfig.of(null, emptyList(), emptyList(), null, null, 0).json)
         try {
             links.zip(chromium).forEach { (link, theirs) ->
@@ -55,6 +61,7 @@ class HostParityTest {
                 val count = items.length() + report.getInt("more")
                 val parity = HostParity.of(link, count, first?.textOrNull("text"), ours, issues, theirs)
                 counts.merge(parity, 1, Int::plus)
+                if (parity == HostParity.REFUSED_BY_THE_STANDARD) refused += link
                 if (parity == HostParity.DIFFERENT) different += "${JSONObject.quote(link)}: $ours, Chromium $theirs"
             }
         } finally {
@@ -64,9 +71,48 @@ class HostParityTest {
         different.forEach { E2e.log("HostParityTest different $it") }
         assertTrue("too few compared: $counts", counts.getOrDefault(HostParity.SAME, 0) >= MIN_COMPARED)
         assertEquals("differences: to the director, with these links: $different", 0, different.size)
+        assertNotChecked(refused)
         E2e.log(
             "HostParityTest passed engine_host_equals_chromium_url_parser: $counts (API ${Build.VERSION.SDK_INT})",
         )
+    }
+
+    /**
+     * With current lists, where a link can be «Sin coincidencias» (the control says so), each of [links] is a card with
+     * no host that says the link could not be read, and no card of its text is «Sin coincidencias».
+     */
+    private fun assertNotChecked(links: List<String>) {
+        val graph = (instrumentation.targetContext.applicationContext as EgtKorinApplication).graph
+        val lists = E2eCheckLists(graph)
+        lists.install()
+        try {
+            val control = outcomeOf(graph, CLEAN)
+            assertEquals("the control", listOf(CheckHeading.NO_MATCH), control.links.map(control::headingOf))
+            for (link in links) {
+                val outcome = outcomeOf(graph, link)
+                val own = outcome.links.filter { it.text == link }
+                assertTrue(
+                    "read, or not said: ${JSONObject.quote(link)}",
+                    own.size == 1 && own.all { it.hostAscii == null && "unparsable" in it.issues },
+                )
+                assertTrue(
+                    "a clean card: ${JSONObject.quote(link)}",
+                    outcome.links.none { it.level == CheckLevel.NO_MATCH },
+                )
+            }
+        } finally {
+            lists.restore()
+        }
+        E2e.log("HostParityTest refused by the standard and not checked: ${links.size}")
+    }
+
+    private fun outcomeOf(
+        graph: AppGraph,
+        text: String,
+    ): CheckOutcome {
+        val result = runBlocking { graph.linkChecker.checkText(text) }
+        assertTrue("no result for ${JSONObject.quote(text)}: $result", result is CheckResult.Done)
+        return (result as CheckResult.Done).outcome
     }
 
     /** Chromium's host of each of [links], or null where `new URL` throws or gives an empty one. */
@@ -117,6 +163,8 @@ class HostParityTest {
     private fun JSONObject.textOrNull(key: String): String? = if (isNull(key)) null else getString(key)
 
     private companion object {
+        /** In no list. */
+        const val CLEAN = "https://sitio-cualquiera.test/pagina"
         const val SEED = 20_261_219L
         const val MUTATIONS = 2_000
         const val MIN_BASES = 40

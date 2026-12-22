@@ -70,7 +70,11 @@ class HostCorpusTest {
         assertEquals(HostParity.SAME, of(null, null, issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of("a.example", "b.example"))
         assertEquals(HostParity.DIFFERENT, of("a.example", null))
-        assertEquals(HostParity.DIFFERENT, of(null, "a.example", issues = listOf("unparsable")))
+        assertEquals(HostParity.DIFFERENT, of(null, "a.example"))
+        assertEquals(HostParity.DIFFERENT, of("a.example", "b.example", issues = listOf("unparsable")))
+        val refused = HostParity.REFUSED_BY_THE_STANDARD
+        assertEquals(refused, of(null, "a.example", issues = listOf("unparsable")))
+        assertEquals(refused, of(null, "a.example", items = 2, issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of("a.example", "a.example.."))
         assertEquals(HostParity.NOT_A_DNS_NAME, of(null, "a..example", issues = listOf("bad_host")))
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "a.example", items = 2))

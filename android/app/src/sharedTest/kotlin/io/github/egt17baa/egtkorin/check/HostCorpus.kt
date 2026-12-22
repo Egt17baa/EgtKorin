@@ -139,6 +139,13 @@ internal enum class HostParity {
      * «Comprobador»). It names no host and the link is never «Sin coincidencias», so there is nothing to compare.
      */
     NOT_A_DNS_NAME,
+
+    /**
+     * The engine read no host, with `unparsable`, and Chromium gives one: the URL Standard refuses the link and
+     * Chromium does not (`https://exa%20mple.test/`). Accepted only because the app says it could not check it:
+     * `HostParityTest` asserts that for each one.
+     */
+    REFUSED_BY_THE_STANDARD,
     ;
 
     companion object {
@@ -157,6 +164,7 @@ internal enum class HostParity {
             chromium: String?,
         ): HostParity =
             when {
+                text == link && engine == null && "unparsable" in issues && chromium != null -> REFUSED_BY_THE_STANDARD
                 items != 1 || text != link -> NOT_ONE_ITEM
                 engine == null && "bad_host" in issues && chromium != null -> NOT_A_DNS_NAME
                 engine?.let(::plain) == chromium?.let(::plain) -> SAME
