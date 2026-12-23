@@ -970,6 +970,35 @@ nunca un resultado completo: `QUOTED-PRINTABLE` en cualquier propiedad de un con
 en una que no sea de las cuatro de arriba, y una palabra `data:…,…` en cualquier valor de cualquier forma,
 salvo las imágenes y los sonidos de la tabla de arriba (puede ser una página entera).
 
+**Formas que nunca son un resultado completo** (`check/form.rs`). Los lectores de contactos, de eventos y de
+códigos no parten todos igual algunos textos, y ninguna lectura más los seguiría a todos. En un QR decide la
+forma del contenido entero, haya o no un nombre de una lista: con una de estas, los `issues` llevan
+`unparsable`. Las lecturas siguen y solo añaden peligro o dudas.
+
+| Forma | Ejemplo |
+|---|---|
+| un escape cortado: un `=`, un final de línea tras él y, después, dos cifras hexadecimales. Entre medias, y entre las dos cifras, puede haber más `=`, más finales, espacios, tabuladores, caracteres de control y `\`. El `=` puede estar escrito como otro escape (`=3D`, `%3D`, `%253D`), y entonces basta un pliegue detrás; también el final de línea, pero como `%0A`, `%0D` o `\n` no cuenta si no hay otro. No lo es el nombre de una propiedad al principio de su línea (`=⏎BDAY:`, tras el último `=` de una foto) | `=70=⏎=68`, `Total =⏎82 euros` |
+| `QUOTED-PRINTABLE` a la vista | `NOTE;ENCODING=QUOTED-PRINTABLE:=48` |
+| una tarjeta (`BEGIN:V` a la vista) que no empieza el contenido con una línea entera, tras espacios y una marca BOM, o con un pliegue detrás de esa línea | `Hola⏎BEGIN:VCARD⏎…` |
+| una tarjeta con una cabecera (lo que va antes de los primeros `:` de una línea, sin sus pliegues) que lleva un carácter de control, `\`, `^` o un número impar de comillas | `URL;X-A="a:b":…` |
+| una tarjeta que declara un juego de caracteres que no es UTF-8 ni US-ASCII | `N;CHARSET=ISO-8859-1:…` |
+| una tarjeta con un `FN` cuyo valor empieza por `=`, lo declare o no | `FN:=61=62` |
+| una tarjeta que declara base64 en algo que no es `PHOTO`, `LOGO`, `SOUND` ni `KEY`, o en una de ellas con un valor que lleva otra cosa que caracteres de base64 | `NOTE;ENCODING=B:SG9sYQ==` |
+| un lugar (`geo:`) con un final de línea dentro | `geo:1,2⏎Hola` |
+
+«A la vista» es sin los caracteres hasta el espacio ni los de U+007F a U+009F, sin distinguir mayúsculas y con las
+cuatro letras que Java toma por una de ASCII (`İ`, `ı`, `ſ` y el signo kelvin). El coste se acepta: los contactos con
+acentos que exporta Android en vCard 2.1 (en quoted-printable), los que declaran otro juego de caracteres,
+`ADR;LABEL="Calle: portal"`, un `ALTREP="http://…"`, y un enlace o un wifi seguido de un contacto salen sin
+comprobar del todo.
+
+**Una dirección declarada en varias líneas.** `URL:`, `URI:`, `URLTO:` y el `URL` de `MEBKM:`, `MECARD:` o una
+tarjeta son una sola dirección para quien los abre. Si llevan dentro un tabulador o un final de línea, también se
+leen unidos (en una tarjeta, con el espacio de cada pliegue y sin él), con `http://` delante si no tienen esquema: el
+host que abriría un navegador tiene que ser el de una tarjeta, y si hay algo delante de su `@`, esa tarjeta tiene que
+ser al menos `caution`. Si no, los `issues` llevan `unparsable`: `URL:https://banco.test⏎x@otro.test/`,
+`URL:banco.test⇥@⇥3232235777/`.
+
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
 anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como
 vCard 2.1; y sin él, con un CR solo también como final de línea y sin las líneas vacías, como los contactos de
@@ -1292,11 +1321,13 @@ Siempre estas claves, en este orden, y ninguna más:
     abre y que pueden salir limpios:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
     - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
-    - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`.
+    - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
+      dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si el contenido dice que es una dirección (`URL:`,
+      § Contenido de un QR).
 
     Y un enlace cortado antes de la `@`, cuyo host de verdad sí tiene tarjeta, puede salir como dos direcciones, sin
     el aviso del nombre delante de la `@`: `Entra en https://banco.test⏎x@otro.test/`, y también sin espacios y en
-    un QR (`https://banco.test⏎x@otro.test/`).
+    un QR (`https://banco.test⏎x@otro.test/`), si no dice que es una dirección (`URL:`).
     Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
     navegador uniría las líneas; las tarjetas nombran los dominios de cada una. Y en un mensaje con
     espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
@@ -1338,11 +1369,12 @@ Siempre estas claves, en este orden, y ninguna más:
   `phish.test-Oferta.Corre` y `_phish.test_5G`.
   - Mira todos los textos recibidos: el texto pegado y, de un QR, el contenido entero y cada valor, también la
     contraseña de un wifi.
-  - Lee el texto como está y descodificado, una y otra vez hasta que nada cambia: `%XX` y, en un QR, también
+  - Lee el texto como está y descodificado, y otra vez cada texto que sale, hasta el tope de lecturas: `%XX` y, en un QR, también
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
-    las líneas plegadas.
+    las líneas plegadas. No están todas las maneras de unir las líneas alrededor de un `=`: por eso un QR con un
+    escape que corta un final de línea nunca es completo por su forma (§ Contenido de un QR).
   - En un QR, una línea acaba en un LF, en un CRLF o en un CR solo, y también en varios CR. Un **pliegue** es ese
-    final y el espacio o el tabulador que lo sigue, con o sin líneas vacías entre medias; un **salto blando**, un
+    final y el espacio o el tabulador que lo sigue, también tras líneas vacías si no corta un escape; un **salto blando**, un
     `=` y ese final, con o sin espacios entre los dos. Donde había uno queda una marca, que se lee de las dos
     maneras: como si no hubiera nada (`phi⏎ sh.test` es `phish.test`) y como el borde de un nombre
     (`hola⏎ phish.test`). Un tabulador vertical o un salto de página del propio texto solo es un borde.
@@ -1396,7 +1428,9 @@ Siempre estas claves, en este orden, y ninguna más:
     entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
     `\` o una línea plegada, que solo se leen en un QR; en un QR, lo
-    que sigue a un `=` y un CR solo hasta el LF, que algún programa se salta entero (`ph=␍xx⏎ish.test`);
+    que sigue a un `=` y un CR solo hasta el LF, que algún programa se salta entero (`Hola ph=␍xx⏎ish.test`);
+    en un QR, lo que dicen los bytes en base64 de un `PHOTO`, un `LOGO`, un `SOUND` o un `KEY`, que un lector da a
+    quien enseña la imagen, toca el sonido o guarda la clave;
     y las partes de un nombre en dos campos de una tarjeta.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
