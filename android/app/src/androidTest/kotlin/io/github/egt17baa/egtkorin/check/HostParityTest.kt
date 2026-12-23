@@ -26,11 +26,10 @@ import java.util.concurrent.TimeUnit
  * The host the engine reads in a link against the one Chromium opens (Plan 5c Task 24 Step 3; director §63.5.2, R-129):
  * `new URL(x).hostname` in a `WebView` of this test APK (the app has none), with no network, for each web link of
  * `host_corpus.tsv` and [HostCorpus.MUTATIONS] mutations of them from a fixed seed ([HostCorpus]). A difference is
- * Important and goes to the director with the link, the two hosts and the version; it is not fixed in place. A link the
- * standard refuses and Chromium takes is a class of its own ([HostParity.REFUSED_BY_THE_STANDARD]) if it is one of
- * [HostParity.REFUSED_LINKS], and the app must say of each one that it could not check it ([assertNotChecked]). The
- * corpus has only names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation
- * of one.
+ * Important and goes to the director with the link, the two hosts and the version; it is not fixed in place. Every link
+ * where only Chromium has a host is in a class of that kind ([HostParity.onlyTheBrowser]) or is a difference, and the
+ * app must never say that one is clean ([assertNeverClean]). The corpus has only names under `.example` and `.test`, so
+ * a link may be logged: it is one of them, or a random mutation of one.
  */
 @RunWith(AndroidJUnit4::class)
 class HostParityTest {
@@ -48,9 +47,11 @@ class HostParityTest {
 
         val chromium = chromiumHosts(links)
         assertEquals("an answer for each link", links.size, chromium.size)
-        val counts = sortedMapOf<HostParity, Int>()
+        val version = WebView.getCurrentWebViewPackage()?.versionName
+        // Every class, with its zero too.
+        val counts = HostParity.entries.associateWithTo(sortedMapOf()) { 0 }
         val different = mutableListOf<String>()
-        val refused = mutableListOf<String>()
+        val onlyTheBrowser = mutableListOf<Pair<String, HostParity>>()
         val check = KorinNative.nativeCheckOpen(CheckConfig.of(null, emptyList(), emptyList(), null, null, 0).json)
         try {
             links.zip(chromium).forEach { (link, theirs) ->
@@ -60,51 +61,60 @@ class HostParityTest {
                 val ours = first?.textOrNull("host")
                 val issues = first?.getJSONArray("issues")?.let { all -> List(all.length(), all::getString) }.orEmpty()
                 val count = items.length() + report.getInt("more")
-                val parity = HostParity.of(link, count, first?.textOrNull("text"), ours, issues, theirs)
+                val anyHost = List(items.length(), items::getJSONObject).any { !it.isNull("host") }
+                val parity = HostParity.of(link, count, first?.textOrNull("text"), ours, anyHost, issues, theirs)
                 counts.merge(parity, 1, Int::plus)
-                if (parity == HostParity.REFUSED_BY_THE_STANDARD) refused += link
+                if (parity.onlyTheBrowser) onlyTheBrowser += link to parity
                 if (parity == HostParity.DIFFERENT) different += "${JSONObject.quote(link)}: $ours, Chromium $theirs"
             }
         } finally {
             KorinNative.nativeCheckClose(check)
         }
-        E2e.log("HostParityTest counts=$counts webview=${WebView.getCurrentWebViewPackage()?.versionName}")
+        E2e.log("HostParityTest counts=$counts webview=$version")
         different.forEach { E2e.log("HostParityTest different $it") }
         assertTrue("too few compared: $counts", counts.getOrDefault(HostParity.SAME, 0) >= MIN_COMPARED)
+        // Both are looked at before either fails: a clean one is the worse news.
+        assertNeverClean(onlyTheBrowser)
         assertEquals("differences: to the director, with these links: $different", 0, different.size)
-        assertNotChecked(refused)
         E2e.log(
-            "HostParityTest passed engine_host_equals_chromium_url_parser: $counts (API ${Build.VERSION.SDK_INT})",
+            "HostParityTest passed engine_host_equals_chromium_url_parser: $counts webview=$version " +
+                "(API ${Build.VERSION.SDK_INT})",
         )
     }
 
     /**
-     * With current lists, where a link can be «Sin coincidencias» (the control says so), each of [links] is a card with
-     * no host that says the link could not be read, and no card of its text is «Sin coincidencias».
+     * With current lists, where a link can be «Sin coincidencias» (the control says so), neither the result of any of
+     * [links] nor a card of it is; and where its class names an issue ([HostParity.said]), the link is a card with no
+     * host that says it. Those whose result is that there are no links to check are counted apart in the log.
      */
-    private fun assertNotChecked(links: List<String>) {
+    private fun assertNeverClean(links: List<Pair<String, HostParity>>) {
         val graph = (instrumentation.targetContext.applicationContext as EgtKorinApplication).graph
         val lists = E2eCheckLists(graph)
+        val clean = mutableListOf<String>()
+        val notSaid = mutableListOf<String>()
+        val nothingFound = mutableListOf<String>()
         lists.install()
         try {
             val control = outcomeOf(graph, CLEAN)
             assertEquals("the control", listOf(CheckHeading.NO_MATCH), control.links.map(control::headingOf))
-            for (link in links) {
+            for ((link, parity) in links) {
                 val outcome = outcomeOf(graph, link)
+                val named = "$parity ${JSONObject.quote(link)}"
+                val headings = outcome.links.map(outcome::headingOf) + outcome.heading()
+                if (CheckHeading.NO_MATCH in headings) clean += named
+                if (outcome.heading() == CheckHeading.NOTHING_FOUND) nothingFound += named
                 val own = outcome.links.filter { it.text == link }
-                assertTrue(
-                    "read, or not said: ${JSONObject.quote(link)}",
-                    own.size == 1 && own.all { it.hostAscii == null && "unparsable" in it.issues },
-                )
-                assertTrue(
-                    "a clean card: ${JSONObject.quote(link)}",
-                    outcome.links.none { it.level == CheckLevel.NO_MATCH },
-                )
+                val told = own.size == 1 && own.all { it.hostAscii == null && parity.said in it.issues }
+                val noLevel = outcome.links.none { it.level == CheckLevel.NO_MATCH }
+                if (parity.said != null && !(told && noLevel)) notSaid += named
             }
         } finally {
             lists.restore()
         }
-        E2e.log("HostParityTest refused by the standard and not checked: ${links.size}")
+        E2e.log("HostParityTest only_the_browser=${links.size} clean=${clean.size} no_links=${nothingFound.size}")
+        nothingFound.forEach { E2e.log("HostParityTest no_links $it") }
+        assertEquals("clean, and a browser opens it", emptyList<String>(), clean)
+        assertEquals("read, or not said that it was not", emptyList<String>(), notSaid)
     }
 
     private fun outcomeOf(

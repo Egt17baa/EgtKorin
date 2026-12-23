@@ -127,29 +127,46 @@ internal object HostCorpus {
     private val HEX_ESCAPE = Regex("u\\{([0-9A-F]+)\\}")
 }
 
-/** What the engine's report and Chromium's `new URL(x).hostname` say of one link (Plan 5c Task 24 Step 3). */
-internal enum class HostParity {
+/**
+ * What the engine's report and Chromium's `new URL(x).hostname` say of one link (Plan 5c Task 24 Step 3). A class
+ * where only the browser has a host ([onlyTheBrowser]) is accepted because the app never says such a link is clean, and
+ * `HostParityTest` asserts it for every link of every class of that kind. [said]: the issue with which the link's own
+ * card tells that it was not read, for the classes where there is one.
+ */
+internal enum class HostParity(
+    val onlyTheBrowser: Boolean = false,
+    val said: String? = null,
+) {
     /** Both open the same host, or both none. */
     SAME,
 
     /** One opens a host the other does not: Important, to the director. */
     DIFFERENT,
 
-    /** The engine read other links or none in the text, or cut it: there is no host of `x` to compare. */
+    /** The engine read other links in the text, or cut it: there is no host of `x` to compare. */
     NOT_ONE_ITEM,
+
+    /** The report has not one card with a host (it may have no card at all), and Chromium opens one. */
+    NO_HOST_READ(onlyTheBrowser = true),
 
     /**
      * The engine refused with `bad_host`: a host the URL Standard takes and DNS does not (docs/formats.md,
-     * «Comprobador»). It names no host and the link is never «Sin coincidencias», so there is nothing to compare.
+     * «Comprobador»). It names no host, so there is nothing to compare.
      */
-    NOT_A_DNS_NAME,
+    NOT_A_DNS_NAME(onlyTheBrowser = true, said = "bad_host"),
 
     /**
      * One of [REFUSED_LINKS], and the engine read no host, with `unparsable`: the URL Standard refuses the link and
-     * Chromium gives a host. Accepted only because the app says it could not check it: `HostParityTest` asserts that
-     * for each one. Any other link that Chromium reads and the engine does not is [DIFFERENT].
+     * Chromium gives a host. Any other link that Chromium reads and the engine does not is [DIFFERENT].
      */
-    REFUSED_BY_THE_STANDARD,
+    REFUSED_BY_THE_STANDARD(onlyTheBrowser = true, said = "unparsable"),
+
+    /**
+     * [ENCODED_BAR_LINK], which the engine did not read, and [ENCODED_BAR_HOST]: a Chromium from before the URL
+     * Standard forbade `|` in a host keeps it encoded. Seen with WebView 113; from 124 on both refuse the link. With
+     * any other host of Chromium's the link is [DIFFERENT].
+     */
+    ENCODED_BAR(onlyTheBrowser = true, said = "unparsable"),
     ;
 
     companion object {
@@ -176,10 +193,15 @@ internal enum class HostParity {
                 "https://exa%20mple.test/%b8",
             )
 
+        /** The one link of `HostParityTest` with an encoded bar in its host, exactly as the seed makes it. */
+        const val ENCODED_BAR_LINK = "HTTPS://WWW.Banco.Example.%7cejemplo.test"
+        const val ENCODED_BAR_HOST = "www.banco.example.%7Cejemplo.test"
+
         /**
-         * [items] is how many links the engine's report has, [text] and [engine] the first one's text and host, and
-         * [issues] its issues; [chromium] is the browser's host or null. Brackets of an IPv6 and one final dot (which
-         * the engine drops, `host_corpus.tsv`) are left out of the comparison.
+         * [items] is how many links the engine's report has, [text] and [engine] the first one's text and host,
+         * [anyHost] whether any of them has a host, and [issues] the first one's issues; [chromium] is the browser's
+         * host or null. Brackets of an IPv6 and one final dot (which the engine drops, `host_corpus.tsv`) are left out
+         * of the comparison.
          */
         @Suppress("LongParameterList") // The two sides of one comparison, as each parser gave them.
         fun of(
@@ -187,19 +209,31 @@ internal enum class HostParity {
             items: Int,
             text: String?,
             engine: String?,
+            anyHost: Boolean,
             issues: List<String>,
             chromium: String?,
         ): HostParity {
-            val onlyChromium = text == link && engine == null && "unparsable" in issues && chromium != null
+            val onlyChromium = !anyHost && chromium != null
+            val unread = text == link && engine == null && "unparsable" in issues
             return when {
-                onlyChromium && link in REFUSED_LINKS -> REFUSED_BY_THE_STANDARD
-                onlyChromium -> DIFFERENT
-                items != 1 || text != link -> NOT_ONE_ITEM
-                engine == null && "bad_host" in issues && chromium != null -> NOT_A_DNS_NAME
+                unread && chromium != null -> if (onlyChromium) ofUnread(link, chromium) else DIFFERENT
+                items != 1 || text != link -> if (onlyChromium) NO_HOST_READ else NOT_ONE_ITEM
+                onlyChromium && "bad_host" in issues -> NOT_A_DNS_NAME
                 engine?.let(::plain) == chromium?.let(::plain) -> SAME
                 else -> DIFFERENT
             }
         }
+
+        /** A [link] the engine says it could not read, with no host anywhere, and Chromium opens at [chromium]. */
+        private fun ofUnread(
+            link: String,
+            chromium: String,
+        ): HostParity =
+            when {
+                link in REFUSED_LINKS -> REFUSED_BY_THE_STANDARD
+                link == ENCODED_BAR_LINK && chromium == ENCODED_BAR_HOST -> ENCODED_BAR
+                else -> DIFFERENT
+            }
 
         private fun plain(host: String): String = host.removeSuffix(".").removeSurrounding("[", "]")
     }

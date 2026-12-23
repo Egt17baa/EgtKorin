@@ -63,7 +63,8 @@ class HostCorpusTest {
             items: Int = 1,
             text: String? = link,
             issues: List<String> = emptyList(),
-        ) = HostParity.of(link, items, text, engine, issues, chromium)
+            anyHost: Boolean = engine != null,
+        ) = HostParity.of(link, items, text, engine, anyHost, issues, chromium)
         assertEquals(HostParity.SAME, of("a.example", "a.example"))
         assertEquals(HostParity.SAME, of("a.example", "a.example."))
         assertEquals(HostParity.SAME, of("::1", "[::1]"))
@@ -79,6 +80,9 @@ class HostCorpusTest {
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "a.example", items = 2))
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "b.example", text = "https://a.example"))
         assertEquals(HostParity.NOT_ONE_ITEM, of(null, null, items = 0, text = null))
+        assertEquals(HostParity.NO_HOST_READ, of(null, "a.example", items = 0, text = null))
+        assertEquals(HostParity.NO_HOST_READ, of(null, "a.example", items = 2))
+        assertEquals(HostParity.NOT_ONE_ITEM, of(null, "a.example", items = 2, anyHost = true))
     }
 
     /** The links the standard refuses and Chromium takes are named one by one, and each is still compared. */
@@ -93,12 +97,70 @@ class HostCorpusTest {
                 engine: String?,
                 chromium: String?,
                 issues: List<String>,
-            ) = HostParity.of(link, 1, link, engine, issues, chromium)
+            ) = HostParity.of(link, 1, link, engine, engine != null, issues, chromium)
             assertEquals(HostParity.REFUSED_BY_THE_STANDARD, of(null, "a.example", listOf("unparsable")))
             assertEquals(HostParity.DIFFERENT, of(null, "a.example", emptyList()))
             assertEquals(HostParity.DIFFERENT, of("b.example", "a.example", listOf("unparsable")))
             assertEquals(HostParity.SAME, of(null, null, listOf("unparsable")))
         }
         assertEquals("comparisons it accepts", 19, compared.count { it in HostParity.REFUSED_LINKS })
+    }
+
+    /** One link, and only with the host an old Chromium gives it, `%7C` and all. */
+    @Test
+    fun an_encoded_bar_in_the_host_is_a_class_of_that_link_and_that_host() {
+        val bases = rows.map { it.link }.filter(HostCorpus::isWeb)
+        val compared = bases + HostCorpus.mutations(bases, HostCorpus.MUTATIONS, HostCorpus.SEED)
+        val (link, host) = HostParity.ENCODED_BAR_LINK to HostParity.ENCODED_BAR_HOST
+        assertEquals("compared once", 1, compared.count { it == link })
+
+        fun of(
+            chromium: String?,
+            engine: String? = null,
+            of: String = link,
+            issues: List<String> = listOf("unparsable"),
+        ) = HostParity.of(of, 1, of, engine, engine != null, issues, chromium)
+        assertEquals(HostParity.ENCODED_BAR, of(host))
+        assertEquals("a current Chromium", HostParity.SAME, of(null))
+        assertEquals("another host", HostParity.DIFFERENT, of("www.banco.example"))
+        assertEquals("the bar itself", HostParity.DIFFERENT, of("www.banco.example.|ejemplo.test"))
+        assertEquals("another link", HostParity.DIFFERENT, of(host, of = "https://www.banco.example.%7cejemplo.test/"))
+        assertEquals("not said", HostParity.DIFFERENT, of(host, issues = emptyList()))
+        assertEquals("a host of the engine's", HostParity.DIFFERENT, of(host, engine = "www.banco.example"))
+    }
+
+    /**
+     * Whatever the report and the browser say: no host in the report and one in the browser is a difference, or a
+     * class whose links `HostParityTest` checks that are never clean; and only that is such a class.
+     */
+    @Test
+    fun a_host_only_the_browser_has_is_a_difference_or_a_class_checked_not_to_be_clean() {
+        val links = listOf("https://a.example/", HostParity.ENCODED_BAR_LINK, HostParity.REFUSED_LINKS.first())
+        val texts = links + null + "https://b.example/"
+        val said = listOf(emptyList(), listOf("unparsable"), listOf("bad_host"), listOf("unparsable", "bad_host"))
+        val hosts = listOf(null to false, null to true, "a.example" to true)
+        val reports =
+            texts.flatMap { text -> said.flatMap { issues -> hosts.map { Triple(text, issues, it) } } }
+        val opened = listOf(null, "a.example", HostParity.ENCODED_BAR_HOST)
+        val browsers = links.flatMap { link -> opened.map { link to it } }
+        val seen = mutableSetOf<HostParity>()
+
+        fun check(
+            items: Int,
+            browser: Pair<String, String?>,
+            report: Triple<String?, List<String>, Pair<String?, Boolean>>,
+        ) {
+            val (link, chromium) = browser
+            val (text, issues, host) = report
+            val (engine, anyHost) = host
+            val parity = HostParity.of(link, items, text, engine, anyHost, issues, chromium)
+            seen += parity
+            val onlyTheBrowser = !anyHost && chromium != null
+            val case = "$items $browser $report: $parity"
+            if (parity.onlyTheBrowser) assertTrue(case, onlyTheBrowser)
+            if (onlyTheBrowser) assertTrue(case, parity.onlyTheBrowser || parity == HostParity.DIFFERENT)
+        }
+        (0..2).forEach { items -> browsers.forEach { browser -> reports.forEach { check(items, browser, it) } } }
+        assertEquals("every class was made", HostParity.entries.toSet(), seen)
     }
 }
