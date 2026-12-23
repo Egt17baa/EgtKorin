@@ -450,8 +450,10 @@ impl Joined {
 
     /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
     /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read. At the
-    /// end of the text it is without the signs that no card has there.
-    fn opened(&self, part: &Range<usize>) -> Option<Option<String>> {
+    /// end of the text it is without the signs that no card has there. Without `one` the text is one of a
+    /// message with spaces, and only an IP address, however it is written, is said: it may be any server,
+    /// and in a line of a message a user or a name that no suffix ends is an ordinary word.
+    fn opened(&self, part: &Range<usize>, one: bool) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
         let from = written.rfind('@').map_or(0, |at| at + 1);
         let mut name = written.get(from..)?;
@@ -466,9 +468,9 @@ impl Joined {
             return None;
         }
         match parse_host(name) {
-            Ok(host) => Some(Some(host.ascii)),
-            Err(UrlError::Unparsable) => None,
-            Err(_) => Some(None),
+            Ok(host) if one || host.kind != HostKind::Domain => Some(Some(host.ascii)),
+            Err(UrlError::TooLong | UrlError::BadHost) if one => Some(None),
+            _ => None,
         }
     }
 
@@ -650,8 +652,8 @@ impl Scan {
                 let joined = Joined::new(part.trim_end_matches(space));
                 let mut from = 0usize;
                 for mut host in joined.host_parts(one, address) {
-                    if one && host.scheme {
-                        self.opened.extend(joined.opened(&host.range));
+                    if host.scheme {
+                        self.opened.extend(joined.opened(&host.range, one));
                     }
                     host.scheme |= address;
                     // The name may start before the link: `\u{2122}www.phi⏎sh.example`.

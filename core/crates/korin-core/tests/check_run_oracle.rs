@@ -254,6 +254,33 @@ fn only_a_host_with_no_dot_goes_unseen_in_a_text_with_spaces() {
     assert!(r.issues.contains(&IssueCode::Unparsable), "{r:#?}");
 }
 
+/// An IP address that a browser opens after a user with breaks is no good result in any text, however it
+/// is written.
+#[test]
+fn no_address_goes_unseen_after_a_user_with_breaks() {
+    let clean = lists([]);
+    for at in 0..Frame::COUNT {
+        let frame = Frame::nth(at);
+        if !frame.user.contains('\n') || !frame.is_link() {
+            continue;
+        }
+        for name in [
+            "3232235777",
+            "0x7f.1",
+            "[::1]",
+            "192.168.1.1",
+            "0300.0250.257",
+        ] {
+            assert_eq!(
+                faults(name, frame, &[], &clean),
+                [],
+                "{:?}",
+                frame.text(name)
+            );
+        }
+    }
+}
+
 /// A part of the sweep: the sequences, every ASCII character, one in 11 of the others below U+3100
 /// that are not letters or digits, one in 997 of all, and the signs people write.
 #[test]

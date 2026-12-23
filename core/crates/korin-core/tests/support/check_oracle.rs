@@ -267,12 +267,12 @@ pub fn host_of(name: &str, frame: Frame, psl: &PublicSuffixes) -> Option<String>
 }
 
 /// The host after a user with breaks, in a text with spaces, has no card and no doubt, however long the
-/// link is: a number, or one that is not two labels with a dot between them. Its lines are read as the
-/// ones of a message. A name of two labels is never one of them, readable or not.
+/// link is, if it is not two labels with a dot between them. Its lines are read as the ones of a message.
+/// A name of two labels is never one of them, readable or not, nor is an IP address.
 pub fn is_unseen(name: &str, frame: Frame, text: &str) -> bool {
     let host = frame.host(name);
     let is_none = match parse_host(&host) {
-        Ok(host) => host.kind != HostKind::Domain || !host.ascii.contains('.'),
+        Ok(host) => host.kind == HostKind::Domain && !host.ascii.contains('.'),
         Err(_) => {
             let dotted = host.replace("%2E", ".").replace("%2e", ".");
             let mut labels = dotted.split(['.', '\u{3002}', '\u{FF0E}', '\u{FF61}']);
@@ -464,6 +464,24 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
         let read = |lists| check_until_done(lists, &long, &limits);
         if listed.iter().chain([&clean]).any(|l| is_good(&read(l))) {
             out.push(Fault::Long);
+        }
+    }
+    // In any text, an IP address that a browser opens has a card, or the result is not good.
+    let opens_ip = frame.user.ends_with(is_break)
+        && frame.is_link()
+        && matches!(frame.after, "" | "/acceso" | " hoy");
+    if opens_ip
+        && let Ok(ip) = parse_host(&frame.host(name))
+        && ip.kind != HostKind::Domain
+    {
+        let report = check(clean, &text);
+        if is_good(&report)
+            && report
+                .items
+                .iter()
+                .all(|item| item.host.as_ref() != Some(&ip.ascii))
+        {
+            out.push(Fault::NotShown);
         }
     }
     if frame.before.is_empty() && host.is_some() {

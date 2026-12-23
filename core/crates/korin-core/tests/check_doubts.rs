@@ -960,6 +960,33 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
             );
         }
     }
+    // In a text with spaces only an IP address is said, in any writing.
+    for link in [
+        "Entra en https://banco.test\t@\n3232235777/",
+        "Entra en https://banco.test\t@\n0x7f.1",
+        "Entra en https://banco.test\t@\n0x7f.1.",
+        "Entra en www.banco.test\r\n@\r\n[::1]/a hoy",
+        "https://banco.test\t@\n3405803781/a b",
+    ] {
+        for r in [text(&clean, link), qr(&clean, link)] {
+            assert!(!r.complete() && r.level != NoMatch, "{link:?}: {r:#?}");
+            assert!(
+                r.issues.contains(&IssueCode::Unparsable),
+                "{link:?}: {r:#?}"
+            );
+        }
+    }
+    for (link, level) in [
+        ("Mira https://tienda.test\n@Ana", NoMatch),
+        ("Mira https://tienda.test\n@ana_99, gracias", NoMatch),
+        ("Mira https://tienda.test\n600123123", NoMatch),
+        ("Tu acceso: https://tienda.test\nClave:p@ss1!", NoMatch),
+        // It has a card, and a number is a caution.
+        ("Mira https://tienda.test\n@1234567", Caution),
+    ] {
+        let r = text(&clean, link);
+        assert_eq!((r.level, r.complete()), (level, true), "{link:?}: {r:#?}");
+    }
     // Its host has a card, or its lines are whole names or words after one.
     for link in [
         "https://banco.test\n@tienda",
