@@ -23,13 +23,13 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The host the engine reads in a link against the one Chromium opens (Plan 5c Task 24 Step 3; director §63.5.2,
- * R-129): `new URL(x).hostname` in a `WebView` of this test APK (the app has none), with no network, for each web link
- * of `host_corpus.tsv` and [HostCorpus.MUTATIONS] mutations of them from a fixed seed ([HostCorpus]). A difference is
- * Important and goes to the director with the link, the two hosts and the version; it is not fixed in place. Every
- * link where Chromium opens a host that no card shows is in a class of that kind ([HostParity.notShown]) or is a
- * difference, and the app must never say that one is clean ([assertNeverClean]). The corpus has only names under
- * `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation of one.
+ * The host the engine reads in a link against the one Chromium opens: `new URL(x).hostname` in a `WebView` of this test
+ * APK (the app has none), with no network, for each web link of `host_corpus.tsv` and [HostCorpus.MUTATIONS] mutations
+ * of them from a fixed seed ([HostCorpus]). A difference is told with the link, the two hosts and the version; it is
+ * not fixed in place. Every link where Chromium opens a host that no card shows is in a class of that kind
+ * ([HostParity.notShown]) or is a difference, and the app must never say that one is clean ([assertNeverClean]). The
+ * corpus has only names under `.example` and `.test`, so a link may be logged: it is one of them, or a random mutation
+ * of one.
  */
 @RunWith(AndroidJUnit4::class)
 class HostParityTest {
