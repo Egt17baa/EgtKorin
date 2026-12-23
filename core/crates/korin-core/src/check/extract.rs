@@ -462,6 +462,19 @@ impl Joined {
         }
         let end = name.rfind(']').map_or(0, |at| at + 1);
         let port = name.get(end..)?.find(':');
+        // No browser opens a port that starts with another sign, wherever the text is cut after it. But
+        // it may be cut at a break, and then there is no port.
+        if let Some(at) = port.map(|at| end + at) {
+            let is_digit = |c: char| c.is_ascii_digit();
+            let port = name.get(at + 1..)?;
+            let colon = part.start + from + at;
+            if !port.is_empty()
+                && !port.starts_with(is_digit)
+                && self.inside(&(colon..colon + 2)).next().is_none()
+            {
+                return None;
+            }
+        }
         let name = name.get(..port.map_or(name.len(), |at| end + at))?;
         let start = part.start + from;
         if self.breaks.is_empty() || self.inside(&(start..start + name.len())).next().is_some() {
@@ -559,11 +572,16 @@ fn web_scheme(text: &str) -> Option<&'static str> {
 }
 
 /// The bytes of the scheme that `text` starts with, its `:` included: one of the web, or any with a
-/// slash after it.
+/// slash after it. A `\` is a slash only for the ones that a browser knows: `C:\Users` has none.
 fn scheme_len(text: &str) -> Option<usize> {
     let end = text.find([':', '/', '\\', '?', '#'])?;
     let rest = text.get(end..)?;
-    let slash = rest.starts_with(':') && rest.chars().nth(1).is_some_and(is_separator);
+    let scheme = text.get(..end).unwrap_or_default();
+    let is_known = ["ftp", "ws", "wss", "file"]
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(scheme));
+    let is_slash = |c: char| is_separator(c) && (c != '\\' || is_known);
+    let slash = rest.starts_with(':') && rest.chars().nth(1).is_some_and(is_slash);
     (slash || web_scheme(text).is_some()).then_some(end + 1)
 }
 
