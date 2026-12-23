@@ -680,18 +680,24 @@ fn the_report_of_a_part_of_the_form() {
             contact("NOTE;CHARSET=ISO-8859-1:hola"),
             contact("NOTE;CHARSET=UTF-8:hola"),
         ),
+        (
+            contact("NOTE;CHARSET=US-ASCII:a\u{f1}o"),
+            contact("NOTE;CHARSET=US-ASCII:hola"),
+        ),
+        // A head that goes on in the next line.
+        (contact("TITLE;X=a\nNOTE:hola"), contact("TITLE\nNOTE:hola")),
         // A sign in a head.
         (contact("NOTE;X=^a:hola"), contact("NOTE;X=a:hola")),
         // A `"` with no pair.
         (contact("NOTE;X=\"a:hola"), contact("NOTE;X=\"a\":hola")),
         // A picture with something that is no base64.
         (
-            contact("PHOTO;ENCODING=B:aGk=."),
+            contact("PHOTO;ENCODING=B:data:image/png;base64,aGk="),
             contact("PHOTO;ENCODING=B:aGk="),
         ),
         // `=0A` is the end of a line in an escape, and after one that is not written.
-        ("Hola =\n3=0A adios".into(), "Hola =3 adios".into()),
-        ("Hola =\n=0A adios".into(), "Hola = adios".into()),
+        ("Hola =\n3=0A hola".into(), "Hola =3 hola".into()),
+        ("Hola =\n=0A hola".into(), "Hola = hola".into()),
         // What starts with two digits and is no property.
         (
             contact("NOTE:hola=\nBAILE:1"),
