@@ -54,6 +54,8 @@ const SPACE: &str = "\u{85}";
 const SEAMS: [char; 2] = [SEAM, LINE_SEAM];
 /// What may be in an escape for who drops the breaks of an address first.
 const DROPPED: [char; 5] = [SEAM, LINE_SEAM, '\t', '\n', '\r'];
+/// Characters of the end of a text that say if a coded escape goes on after it: up to three codes.
+const CODED: usize = 8;
 /// What starts an escape.
 const SIGNS: [char; 3] = ['%', '=', '\\'];
 /// Characters of a decomposed text that may be one when composed.
@@ -431,12 +433,11 @@ fn read_char(c: char) -> String {
 /// `phish.test%` for who cuts the text at the line.
 fn readings(text: &str, code: bool) -> Vec<String> {
     let has_breaks = text.contains(BREAKS);
-    if code && has_breaks {
-        // One with a seam in the place of each fold that is in no escape: a name in view for who keeps
-        // them is in view there too.
-        let folds = unfolded(text, Folds::Closed);
-        if folds != text {
-            return vec![tidy(&folds)];
+    if code {
+        // Every other reading of a code is already so.
+        let plain = settled(text);
+        if plain != text {
+            return vec![plain];
         }
     }
     let mut out = Vec::new();
@@ -457,12 +458,27 @@ fn readings(text: &str, code: bool) -> Vec<String> {
             // The `=` before the other ends may be of an escape.
             let written = joined(text, Ends::Written);
             out.push(decoded(&written, '=', false));
+            if written != soft && written.contains(BREAKS) {
+                out.push(decoded(&written, '=', true));
+            }
             // What is left together may be another: who joins the lines until there is none drops it too.
             let again = joined(&written, Ends::Written);
             if again != written {
                 out.push(decoded(&again, '=', false));
+                if again.contains(BREAKS) {
+                    out.push(decoded(&again, '=', true));
+                }
             }
-            out.push(decoded(&joined(text, Ends::Lf), '=', true));
+            let by_lf = joined(text, Ends::Lf);
+            // A `=` that is left there ends its line.
+            if by_lf != written && by_lf != text && has_cut_escape(&by_lf) {
+                out.push(decoded(&by_lf, '=', false));
+            }
+            // And it may be of an escape, among others that go one after another.
+            let again = joined(&by_lf, Ends::Lf);
+            if again != by_lf && has_cut_escape(&again) {
+                out.push(decoded(&again, '=', true));
+            }
             if soft.contains(BREAKS) {
                 out.push(decoded(&soft, '=', true));
             }
@@ -477,15 +493,48 @@ fn readings(text: &str, code: bool) -> Vec<String> {
         out.push(unescaped(text, false));
     }
     if code && has_breaks {
-        out.push(unfolded(text, Folds::Lf));
         out.push(unfolded(text, Folds::All));
     }
-    out.iter().map(|text| tidy(text)).collect()
+    let settle = |text: &String| {
+        if code { settled(text) } else { tidy(text) }
+    };
+    out.iter().map(settle).collect()
+}
+
+/// `text` with a seam in the place of each fold that is in no escape, and of each `\` that is only
+/// before a character: a name in view for who keeps them is in view there too.
+fn settled(text: &str) -> String {
+    let text = if text.contains(BREAKS) {
+        unfolded(text, Folds::Closed)
+    } else {
+        text.to_string()
+    };
+    tidy(&unescaped_plain(&text))
+}
+
+/// `text` with a [`SEAM`] for each `\` that is not beside another, nor before a line break, written or
+/// not, nor before a `u`, nor in another escape.
+fn unescaped_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, c)) = chars.next() {
+        let is_plain = c == '\\'
+            && !out.ends_with('\\')
+            && chars.peek().is_some_and(|(next, c)| {
+                let is_other = !DROPPED.contains(c) && !SIGNS.contains(c) && !"nNuU ".contains(*c);
+                is_other && !is_open(&out, text.get(*next..).unwrap_or_default())
+            });
+        out.push(if is_plain { SEAM } else { c });
+    }
+    out
 }
 
 /// An escape that `before` ends in may go on in `after`: who drops what is between them reads another
 /// character there, and not what comes after it.
 fn is_open(before: &str, after: &str) -> bool {
+    // A soft break may have blanks after its `=`, and other folds.
+    let sign = before.trim_end_matches([' ', '\t', '\n', '\r', SEAM, LINE_SEAM]);
+    let before = if sign.ends_with('=') { sign } else { before };
     let mut last = before.chars().rev().filter(|c| !DROPPED.contains(c));
     let last = [last.next(), last.next(), last.next()].map(Option::unwrap_or_default);
     let after = after
@@ -494,10 +543,37 @@ fn is_open(before: &str, after: &str) -> bool {
     let after = after.trim_start_matches(DROPPED);
     let is_sign = |c: char| c == '%' || c == '=';
     let is_half = is_sign(last[0]) || (is_sign(last[1]) && last[0].is_ascii_hexdigit());
+    let is_coded = is_half_of_coded(before) && starts_coded_digit(after);
     let goes_on = |c: char| c.is_ascii_hexdigit() || SIGNS.contains(&c);
     last[0] == '\\'
+        || is_coded
         || (is_half && after.starts_with(goes_on))
         || (is_sign(last[2]) && after.starts_with(SIGNS))
+}
+
+/// `text` ends in half an escape, the sign or the digit of which is written as another one (`=3D6`,
+/// `%25`, `=253D`, `=3D=36`).
+fn is_half_of_coded(text: &str) -> bool {
+    let last = text.chars().rev().filter(|c| !DROPPED.contains(c));
+    let last: Vec<char> = last.take(CODED).collect();
+    let is_sign = |c: &char| "%=".contains(*c);
+    let is_coded = |mut last: &[char]| {
+        while let [low, high, rest @ ..] = last
+            && matches!((high, low), ('3', 'D' | 'd') | ('2', '5'))
+        {
+            last = rest;
+        }
+        last.first().is_some_and(is_sign)
+    };
+    let without_digit = match last.as_slice() {
+        [low, '3', sign, rest @ ..] if low.is_ascii_digit() && is_sign(sign) => Some(rest),
+        [low, '4' | '6', sign, rest @ ..] if ('1'..='6').contains(low) && is_sign(sign) => {
+            Some(rest)
+        }
+        [digit, rest @ ..] if digit.is_ascii_hexdigit() => Some(rest),
+        _ => None,
+    };
+    is_coded(&last) || without_digit.is_some_and(is_coded)
 }
 
 /// An escape of `text` is not the same without a soft break: the `=` of that one is its own, or is in it.
@@ -513,12 +589,41 @@ fn has_broken_escape(text: &str) -> bool {
     })
 }
 
-/// In `soft`, without its soft breaks, one of them was between a `=` and a digit.
-fn has_new_escape(soft: &str) -> bool {
-    soft.split('=').skip(1).any(|after| {
-        let next = after.strip_prefix(LINE_SEAM);
-        next.is_some_and(|next| next.starts_with(|c: char| c.is_ascii_hexdigit()))
+/// A line of `text` ends with a `=`, and what comes after it may be the digits of an escape.
+fn has_cut_escape(text: &str) -> bool {
+    let blanks = [' ', '\t', '\n', '\r', SEAM, LINE_SEAM];
+    text.split('=').skip(1).any(|after| {
+        let next = after.trim_start_matches(blanks);
+        let blank = after.strip_suffix(next).unwrap_or_default();
+        blank.contains(['\n', '\r']) && starts_digit(next)
     })
+}
+
+/// In `soft`, without its soft breaks, one of them was in an escape, or in one written as others.
+fn has_new_escape(soft: &str) -> bool {
+    let mut parts = soft.split_inclusive(LINE_SEAM).peekable();
+    let mut is_new = false;
+    while let Some(before) = parts.next() {
+        let after = parts
+            .peek()
+            .map_or("", |after| after.trim_start_matches(DROPPED));
+        is_new |= starts_coded_digit(after) && is_half_of_coded(before);
+    }
+    is_new
+}
+
+/// `text` starts with a hexadecimal digit, or with one written as an escape, or as an escape of one.
+fn starts_coded_digit(text: &str) -> bool {
+    match text.strip_prefix(['%', '=']) {
+        Some(code) => code.starts_with(['2', '3', '4', '6']),
+        None => text.starts_with(|c: char| c.is_ascii_hexdigit()),
+    }
+}
+
+/// `text` starts with a hexadecimal digit, or with an escape that may be one.
+fn starts_digit(text: &str) -> bool {
+    let is_digit = |c: char| c.is_ascii_hexdigit();
+    text.strip_prefix('%').unwrap_or(text).starts_with(is_digit)
 }
 
 /// A `=` and a hexadecimal digit start `text`.
@@ -534,7 +639,8 @@ enum Ends {
     Any,
     /// The same, but a seam only if no escape goes on after it.
     Written,
-    /// The same, but a seam or a CR alone only if no escape goes on after it.
+    /// The same, but a CR alone, or blanks before the end, only after no other `=` and if no escape goes
+    /// on after it.
     Lf,
 }
 
@@ -552,23 +658,29 @@ fn joined(text: &str, ends: Ends) -> String {
             let mut is_half = || c.is_ascii_hexdigit() && last.next() == Some('=');
             c == '=' || (ends == Ends::Written && is_half())
         });
-        // The next `=` may go too.
+        // The other `=` after it may go too.
         let is_escape = || {
             if is_second {
                 return false;
             }
-            let next = after.trim_start_matches(DROPPED);
-            let next = next.strip_prefix('=').unwrap_or(next);
-            let next = next.trim_start_matches([' ', '\t', '\n', '\r', SEAM, LINE_SEAM]);
-            next.starts_with(|c: char| c.is_ascii_hexdigit())
+            let blanks = [' ', '\t', '\n', '\r', SEAM, LINE_SEAM];
+            // The next one has its own escape.
+            if starts_code(after.trim_start_matches(blanks)) {
+                return false;
+            }
+            starts_digit(after.trim_start_matches(|c| c == '=' || blanks.contains(&c)))
         };
-        let is_lf = end.trim_start_matches('\r').starts_with('\n');
+        let is_lf = after
+            .trim_start_matches([SEAM, LINE_SEAM, '\r'])
+            .starts_with('\n');
         let next = match line_end(end) {
-            Some(_) if ends == Ends::Lf && !is_lf && is_escape() => None,
+            Some(_) if ends == Ends::Lf && !is_lf && (is_second || is_escape()) => None,
             None if ends != Ends::Any && is_escape() => None,
+            // The seam of a fold, or the last one of some with blanks between them.
             None => after
-                .trim_start_matches([' ', '\t'])
-                .strip_prefix(LINE_SEAM),
+                .strip_suffix(end)
+                .and_then(|blank| blank.rfind(LINE_SEAM))
+                .and_then(|at| after.get(at + LINE_SEAM.len_utf8()..)),
             next => next,
         };
         rest = if let Some(next) = next {
@@ -600,8 +712,7 @@ fn joined(text: &str, ends: Ends) -> String {
 enum Folds {
     /// The ones that no escape goes across.
     Closed,
-    /// The ones with a LF: not every reader ends a line at a CR alone.
-    Lf,
+    /// Every one.
     All,
 }
 
@@ -643,10 +754,15 @@ fn unfolded(text: &str, folds: Folds) -> String {
             next = more;
             empty += 1;
         }
-        let fold = next.trim_start_matches(SEAMS).strip_prefix([' ', '\t']);
+        let fold = next.trim_start_matches(SEAMS);
+        // For who drops the tabs first, the blank of the fold is the space after them.
+        let after_tabs = fold.trim_start_matches('\t');
+        let after_tabs = after_tabs
+            .strip_prefix(' ')
+            .filter(|_| fold.starts_with('\t'));
+        let fold = after_tabs.or_else(|| fold.strip_prefix([' ', '\t']));
         let fold = fold.filter(|next| match folds {
             Folds::Closed => !is_open(&out, next),
-            Folds::Lf => after.trim_start_matches('\r').starts_with('\n'),
             Folds::All => true,
         });
         rest = if let Some(next) = fold {
@@ -682,7 +798,8 @@ fn tidy(text: &str) -> String {
         while let Some(more) = chars.next_if(|c| SEAMS.contains(c)) {
             is_line |= more == LINE_SEAM;
         }
-        if is_line && out.trim_end_matches([' ', '\t']).ends_with('=') {
+        let blanks = [' ', '\t', SEAM, LINE_SEAM];
+        if is_line && out.trim_end_matches(blanks).ends_with('=') {
             out.push(LINE_SEAM);
         } else if out.ends_with(is_kept) && chars.peek().is_some_and(|c| is_kept(*c)) {
             out.push(SEAM);

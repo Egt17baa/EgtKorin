@@ -1767,6 +1767,33 @@ fn each_end_of_a_line_is_one_of_a_fold_and_of_a_soft_break() {
     assert!(good.is_empty(), "{good:#?}");
 }
 
+/// Some ends of a line in a row, with blanks or other `=` among them, are not the same for each reader:
+/// one of them may be of a soft break, another of a fold, and another cut an escape or a name.
+#[test]
+fn some_ends_of_a_line_among_other_signs_hide_no_name() {
+    let mut good = good_codes(&[
+        "https://a.test/g=6F=6=\rFd=2E=70hish.test",
+        "https://a.test/a=6=\nfd.phish=2Etest",
+        "https://a.test/phish=2E=74=65=73=\r%37%34",
+        "https://a.test/phis=68===\r\r2Etest",
+        "https://a.test/#/phis%== \r\n \r\n68\n.test",
+        "https://a.test/=70=\t\r\n68i=73=68=2E=74es==\r\n74",
+        "https://a.test/phish.=\n\t=\r\r\n=\r\r\n74est",
+        "https://a.test/phish=\n = \r\n\r\nE3=80=82test",
+        "https://a.test/phish.te=\r\n \t \n\tst",
+        "https://a.test/phish%=\n  \r\n\t2etest",
+        "https://a.test/a=3D6\n\tFd=3D2Ephish=3D2Etest",
+        "https://a.test/o=3D=36=\r\r\n=46=64.phish=2Etest",
+        "https://a.test/phish.=\r7\\4=C2===\r\n\r\r\nAD=65=73t",
+    ]);
+    let lists = lists_of(&[("b2.test", MatchKind::Suffix)], &[], &["a1.b2.test"]);
+    let text = "https://a.test/?text=Hola%0A\r\t\n \n \t a1.b2.test 30 dias";
+    if is_good(&qr(&lists, text)) {
+        good.push(text);
+    }
+    assert!(good.is_empty(), "{good:#?}");
+}
+
 /// White space that a text has, written or as an escape, is still a side of a name.
 #[test]
 fn a_vertical_tab_is_a_side_and_no_escape_goes_across_it() {
