@@ -1760,6 +1760,9 @@ fn each_end_of_a_line_is_one_of_a_fold_and_of_a_soft_break() {
         "MECARD:N:Ana;NOTE:Hola\n phi\r\n sh.test;;",
         "https://a.test/ph= \r\nish.test",
         "https://a.test/ph=\t\nish.test",
+        // One fold after another, and a soft break that cuts an escape and is after another `=`.
+        "https://a.test/phish.t\r\r\n \r\t est",
+        "https://a.test/#phish%2et%==\r\r\r\n65s%74%2530 30 dias",
     ]);
     assert!(good.is_empty(), "{good:#?}");
 }
