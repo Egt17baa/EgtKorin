@@ -772,6 +772,7 @@ detekt {
         "src/release/kotlin",
         "src/prueba/kotlin",
         "src/test/kotlin",
+        "src/testDebug/kotlin",
         "src/androidTest/kotlin",
         "src/sharedTest/kotlin",
     )
@@ -786,9 +787,10 @@ ktlint {
     filter { exclude { it.file.path.contains("${File.separator}build${File.separator}generated${File.separator}") } }
 }
 // The plugin reads each source set's folders when it is made, before src/sharedTest/kotlin is added: its check over
-// the JVM tests also reads that folder.
+// the JVM tests also reads that folder. This source() replaces the folders of the task, unlike the one of Gradle's
+// SourceTask, so it names all of them.
 tasks.withType<org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask>().configureEach {
-    if (name.endsWith("OverTestSourceSet")) source("src/sharedTest/kotlin")
+    if (name.endsWith("OverTestSourceSet")) source("src/test/java", "src/test/kotlin", "src/sharedTest/kotlin")
 }
 
 licensee {
