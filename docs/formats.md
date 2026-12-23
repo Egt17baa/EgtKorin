@@ -888,8 +888,8 @@ parámetros, no añade señales ni problemas y nunca cambia el nivel; el informe
 `check::classify_qr(contenido, psl, límites)` dice qué es el texto de un QR ya leído (lo lee ZXing
 en el proceso aislado; aquí llega como texto no fiable), los campos que se muestran, sus señales, sus
 problemas (`issues`), los valores cuyos enlaces se comprueban (`values`; aquí, `text_for_links` es
-todos ellos menos los que solo se juzgan) y, en una tarjeta con líneas plegadas, los mismos valores con
-la otra lectura del pliegue (`folded`). Un contenido de más de `qr_bytes` (4 096) bytes es el
+todos ellos menos los que solo se juzgan) y, en una tarjeta, los mismos valores con las otras lecturas de
+sus líneas, si no dan lo mismo (`folded`). Un contenido de más de `qr_bytes` (4 096) bytes es el
 error `QrError::TooLarge` («QR content longer than the limit»), antes de leer nada más.
 
 El tipo se decide por el comienzo del contenido, sin mirar los espacios ni la marca de orden de bytes
@@ -971,9 +971,10 @@ en una que no sea de las cuatro de arriba, y una palabra `data:…,…` en cualq
 salvo las imágenes y los sonidos de la tabla de arriba (puede ser una página entera).
 
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
-anterior) se leen de dos maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar, y con él, como
-vCard 2.1. Los campos y los elementos salen de la primera. Los nombres de la segunda se buscan en las listas
-de peligro, y si las dos no dan los mismos nombres el informe lleva `unparsable`.
+anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como
+vCard 2.1; y sin él, con un CR solo también como final de línea y sin las líneas vacías, como los contactos de
+Android. Los campos y los elementos salen de la primera. Los nombres de las otras se buscan en las listas de
+peligro, y si alguna no da los mismos nombres que la primera el informe lleva `unparsable`.
 
 - **`fields`** es una lista ordenada de pares (clave, valor); cada valor, como mucho `part_bytes`
   (256) bytes, cortado en un límite de carácter. `tel`, `email`, `url`, `number` y `to` pueden
@@ -1281,17 +1282,27 @@ Siempre estas claves, en este orden, y ninguna más:
     `Hola⏎tienda.test` y `Hola⏎www.tienda.test`, que no se distinguen de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
     que no es un nombre con sufijo conocido. En **una dirección de un QR** (§ Contenido de un QR) no hay
     excepciones: su host con un salto dentro nunca es limpio.
-    Si los saltos de un texto sin ningún espacio no están dentro del host que abre un navegador (tras la última
-    `@`), ese host tiene que ser el de alguna tarjeta. Si no lo es, los `issues` del informe llevan `unparsable`:
-    de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
+    Tras un esquema o `www.`, si los saltos no están dentro del host que abre un navegador (tras la última
+    `@`), en un texto sin ningún espacio ese host tiene que ser el de alguna tarjeta. Al final del texto se
+    compara sin los signos que una tarjeta tampoco lleva ahí (`https://tienda.test⏎(@ana)`). Si no lo es, los
+    `issues` del informe llevan `unparsable`: de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
     host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
-    Un texto con espacios no tiene esta regla: `Entra en https://banco.test⇥@⏎ple/` sigue limpio.
+    En un texto con espacios, la regla solo vale si ese host es una dirección IP, escrita como sea
+    (`Entra en https://banco.test⇥@⏎0x7f.1`). Quedan tres enlaces de los que ninguna tarjeta dice el host que se
+    abre y que pueden salir limpios:
+    - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
+    - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
+    - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`.
+
+    Y un enlace cortado antes de la `@`, cuyo host de verdad sí tiene tarjeta, puede salir como dos direcciones, sin
+    el aviso del nombre delante de la `@`: `Entra en https://banco.test⏎x@otro.test/`, y también sin espacios y en
+    un QR (`https://banco.test⏎x@otro.test/`).
     Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
     navegador uniría las líneas; las tarjetas nombran los dominios de cada una. Y en un mensaje con
     espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
   - **Dos puntos finales** (`https://www.ejemplo.test..`): los puntos no entran en el enlace, y la tarjeta es de
-    `www.ejemplo.test`. Se acepta: es el mismo nombre salvo por los puntos finales, y la tarjeta muestra el host
-    que se abre.
+    `www.ejemplo.test`. Un navegador abre `www.ejemplo.test..`, con los dos puntos. Se acepta: es el mismo nombre
+    salvo por ellos, y con dos no es un nombre que exista en el DNS.
   - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
     (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
 - **Una dirección escrita con sencillez** (`check/gate.rs`, la puerta). Un informe solo es completo si todo lo
@@ -1329,15 +1340,16 @@ Siempre estas claves, en este orden, y ninguna más:
     contraseña de un wifi.
   - Lee el texto como está y descodificado, una y otra vez hasta que nada cambia: `%XX` y, en un QR, también
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
-    las líneas plegadas. Un pliegue es un LF o un CRLF y el espacio o el tabulador que lo sigue; un salto blando,
-    un `=` al final de una línea. Todos se buscan en el texto tal como llega y se quitan en una sola pasada: quitar
-    uno no cambia los demás saltos, y lo que deja junto solo es otro en la lectura siguiente. Una línea también
-    puede acabar con más de un CR (`\r\r\n`): el salto blando los quita todos, y el pliegue se lee quitando uno y
-    quitándolos todos. Un `\n` escrito con saltos entre la `\` y la `n` se lee también entero. Un navegador
-    quita los tabuladores y los saltos de línea antes de descodificar: pueden ir dentro de un escape de `%XX` o
-    de `=XX` y entre los escapes de un mismo carácter (`%E3⏎%80%82` es un punto). Es siempre otra lectura,
-    además de la de quien corta el texto en la línea: de `phish.test%⏎30` lee `phish.test0` y `phish.test%`, con el nombre a la vista. En los demás sitios separan, porque sin ellos la
-    línea siguiente quedaría pegada al nombre.
+    las líneas plegadas.
+  - En un QR, una línea acaba en un LF, en un CRLF o en un CR solo, y también en varios CR. Un **pliegue** es ese
+    final y el espacio o el tabulador que lo sigue, con o sin líneas vacías entre medias; un **salto blando**, un
+    `=` y ese final, con o sin espacios entre los dos. Donde había uno queda una marca, que se lee de las dos
+    maneras: como si no hubiera nada (`phi⏎ sh.test` es `phish.test`) y como el borde de un nombre
+    (`hola⏎ phish.test`). Un tabulador vertical o un salto de página del propio texto solo es un borde.
+  - Un navegador quita los tabuladores y los saltos de línea antes de descodificar: pueden ir dentro de un
+    escape y entre los de un mismo carácter (`%E3⏎%80%82` es un punto). Es siempre otra lectura, además de la de
+    quien corta el texto en la línea: de `phish.test%⏎30` lee `phish.test0` y `phish.test%`, con el nombre a la
+    vista. En los demás sitios separan, porque sin ellos la línea siguiente quedaría pegada al nombre.
   - **`\uXXXX` en un QR no se descodifica**: gastaría el doble de lecturas. En su lugar, un QR con `\`, `u` y
     cuatro cifras hexadecimales en cualquiera de sus lecturas, también con tabuladores, saltos de línea u otras
     `\` entre medias, nunca es completo (`unparsable`), haya o no un nombre de la lista. Por eso sale sin comprobar
@@ -1383,12 +1395,9 @@ Siempre estas claves, en este orden, y ninguna más:
     cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
     entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
-    `\` o una línea plegada, que solo se leen en un QR; en un QR, un CR solo como final de línea (`phi⏎ sh.test`
-    con un CR), y un pliegue o un salto blando que solo aparece cuando ya se han quitado los demás saltos y se
-    descodifica uno escrito como `%0A`; en un QR, saltos
-    blandos y duros mezclados entre los escapes `=XX` de un mismo carácter o dentro de uno
-    (`phish=E3=⏎=80⏎=82test`, `phish=E3=⏎=8⇥0=82test`); en un nombre codificado dos veces, un salto o un tabulador que
-    hay que quitar y otro que corta el texto (`https://wa.me/?text=xx%2520phish%25⇥2Etest%⏎30`); y las partes de un nombre en dos campos de una tarjeta.
+    `\` o una línea plegada, que solo se leen en un QR; en un QR, lo
+    que sigue a un `=` y un CR solo hasta el LF, que algún programa se salta entero (`ph=␍xx⏎ish.test`);
+    y las partes de un nombre en dos campos de una tarjeta.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera
