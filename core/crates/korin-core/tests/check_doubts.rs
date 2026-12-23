@@ -866,6 +866,50 @@ fn a_folded_line_is_read_with_its_space_and_without_it() {
     }
 }
 
+/// The contacts of Android end a line at a CR too, alone, and go past the empty lines: a line that goes
+/// on after one is read as they do, and if the names are not the same, nobody can say which is right.
+#[test]
+fn a_card_is_read_as_who_ends_its_lines_at_a_carriage_return_does() {
+    let (listed, clean) = (lists(&["phish.test"]), lists(&[]));
+    let card = |version: &str, lines: &str| {
+        format!("BEGIN:VCARD\r\nVERSION:{version}\r\nFN:Ana\r\n{lines}\r\nEND:VCARD")
+    };
+    let event = |lines: &str| format!("BEGIN:VEVENT\r\nSUMMARY:Hola\r\n{lines}\r\nEND:VEVENT");
+    for lines in [
+        "URL:https://phi\r sh.test/a",
+        "URL:https://phi\r\tsh.test/a",
+        "URL:https://phi\r\r sh.test/a",
+        "URL:https://phi\r\n\r sh.test/a",
+        "URL:https://phi\r\n\r\n sh.test/a",
+        "URL:https://phi\n\n sh.test/a",
+        "NOTE:https://phi\r sh.test/a",
+        "NOTE:Entra en phi\r sh.test hoy",
+        "NOTE:https://a.test/phi\r sh.test",
+        "DESCRIPTION:https://phi\r sh.test/a",
+    ] {
+        let codes = [card("2.1", lines), card("3.0", lines), event(lines)];
+        let by_cr = codes.clone().map(|code| code.replace("\r\n", "\r"));
+        for code in codes.iter().chain(&by_cr) {
+            let r = qr(&listed, code);
+            assert!(!r.complete() && r.level != NoMatch, "{code:?}: {r:#?}");
+            // The other one of the last two names is in a path, and both have the card of the host.
+            if !lines.contains("a.test/phi") {
+                let r = qr(&clean, code);
+                assert!(!r.complete() && r.level != NoMatch, "{code:?}: {r:#?}");
+            }
+        }
+    }
+    // Its names are the same.
+    for (lines, level) in [
+        ("URL:https://banco.test/una/ruta/lar\r ga", NoMatch),
+        ("NOTE:Hola, soy A\r na y vendo pan", Empty),
+        ("NOTE:Mira banco.test y\r\n\r\n luego llama", NoMatch),
+    ] {
+        let r = qr(&clean, &card("3.0", lines));
+        assert_eq!((r.level, r.complete()), (level, true), "{lines:?}: {r:#?}");
+    }
+}
+
 /// Whatever starts on each side of a line break, the name that a browser reads across it is asked.
 #[test]
 fn a_name_across_a_break_is_asked_whatever_starts_on_each_side() {

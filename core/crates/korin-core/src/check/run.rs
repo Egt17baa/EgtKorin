@@ -212,8 +212,8 @@ pub fn check_qr(
     let mut clock = Clock::until(deadline);
     let (summary, hidden) = classify_with(payload, limits)?;
     let mut scan = scan_values(&summary.values, lists.psl(), limits, &mut clock);
-    if !summary.folded.is_empty() {
-        let folded = scan_values(&summary.folded, lists.psl(), limits, &mut clock);
+    for folded in &summary.folded {
+        let folded = scan_values(folded, lists.psl(), limits, &mut clock);
         scan.add_reading(folded, limits);
     }
     for issue in summary.issues {
@@ -226,7 +226,7 @@ pub fn check_qr(
         redacted: summary.redacted,
     };
     // The whole content too, so that nothing that was left out goes without the net.
-    let values = summary.values.iter().chain(&summary.folded);
+    let values = summary.values.iter().chain(summary.folded.iter().flatten());
     let read = std::iter::once(payload).chain(values.map(|value| value.text.as_str()));
     let received = Received {
         texts: Texts {

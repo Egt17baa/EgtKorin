@@ -599,10 +599,15 @@ fn too_many_decodings_are_not_complete() {
     let report = pasted(&clean, &escaped(READINGS));
     assert!(!report.complete());
     assert_eq!(report.issues, [IssueCode::Unparsable]);
-    // Nor is a short card with every kind of escape in it one with too many links.
-    let card = "BEGIN:VCARD\nFN:Ana\nNOTE:a%2526b x=5C \\\\ \\n =C3=A1\n b\nURL:https://tienda.test\nEND:VCARD";
-    let report = qr(&clean, card);
-    assert_eq!(report.issues, [IssueCode::Unparsable]);
+    // A short card with every kind of escape in it is read whole. With breaks among them it is too much
+    // to read, but it is not one with too many links.
+    let card = |note: &str| {
+        let lines = format!("FN:Ana\nNOTE:{note}\nURL:https://tienda.test");
+        qr(&clean, &format!("BEGIN:VCARD\n{lines}\nEND:VCARD"))
+    };
+    assert_eq!(card("a%2526b x=5C \\\\ \\n =C3=A1\n b").issues, []);
+    let dense = card("a%25%\n32%\t36b x=5=\nC \\\\ \\\\n =C3=\r\nA1%2\n5%3\n0=\r3\t0");
+    assert_eq!(dense.issues, [IssueCode::Unparsable]);
 }
 
 /// With nothing listed in a text the net changes nothing: it has no doubt of its own.
@@ -1538,6 +1543,50 @@ fn a_soft_break_may_have_two_carriage_returns() {
         "https://a.test/phish==\r\n\n2Etest",
     ]);
     assert!(good.is_empty(), "{good:#?}");
+}
+
+/// A line ends at a CR too, in a fold and in a soft break; a fold may have only the ends of one reader,
+/// in a text with others; and a `=` may have blanks before the end of its line.
+#[test]
+fn each_end_of_a_line_is_one_of_a_fold_and_of_a_soft_break() {
+    let good = good_codes(&[
+        "https://a.test/phi\r sh.test",
+        "https://a.test/phi\r\tsh.test",
+        "https://a.test/phi\r\r sh.test",
+        "https://a.test/phi\r\n\r sh.test",
+        "https://a.test/%70hi\r sh.test\r 30",
+        "WIFI:T:WPA;S:casa;P:phi\r sh.test;;",
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\r\nNOTE:https://a.test/phi\r sh.test\r\nEND:VCARD",
+        "BEGIN:VEVENT\r\nSUMMARY:Hola\r\nDESCRIPTION:https://a.test/phi\r sh.test\r\nEND:VEVENT",
+        "https://a.test/phi=\rsh.test",
+        "https://a.test/=70h=\r=69sh.test",
+        // Nothing says that it is quoted-printable, and the contacts of Android read it so.
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:=70=68=69=73=\r=68=2E=74=65=73=74\r\nEND:VCARD",
+        // Only the CRLF is of a fold for some, and what is after the LF is not glued.
+        "https://a.test/phi\r\n sh.test\n 30",
+        "MECARD:N:Ana;NOTE:Hola\n phi\r\n sh.test;;",
+        "https://a.test/ph= \r\nish.test",
+        "https://a.test/ph=\t\nish.test",
+    ]);
+    assert!(good.is_empty(), "{good:#?}");
+}
+
+/// White space that a text has, written or as an escape, is still a side of a name.
+#[test]
+fn a_vertical_tab_is_a_side_and_no_escape_goes_across_it() {
+    let lists = lists_of(
+        &[("phish.test", MatchKind::Suffix)],
+        &[],
+        &["good.phish.test"],
+    );
+    for c in ["\u{B}", "%0B", "=0B", "\u{C}", "%0C", "=0C"] {
+        for text in [
+            format!("https://a.test/good.{c}phish.test"),
+            format!("https://a.test/%70hish.test%{c}30"),
+        ] {
+            assert!(!is_good(&qr(&lists, &text)), "{text:?}");
+        }
+    }
 }
 
 /// Who drops the breaks of an address first has a `\n` where one was between its two characters.

@@ -25,8 +25,8 @@
 //! has no space, is one address. Not read: the wifi password (below); numbers of a phone, coordinates
 //! and accounts, once it is known that they are; the fixed values of a contact or a transfer; a
 //! picture, a sound or a key inside a contact in base64. A value in an encoding that nobody decodes
-//! here, a `data:` address included, raises [`IssueCode::Unparsable`]. The lines of a folded card are
-//! read with and without the space of the fold ([`QrSummary::folded`]). A text that some apps read by
+//! here, a `data:` address included, raises [`IssueCode::Unparsable`]. The lines of a card are
+//! read as each reader of them does ([`QrSummary::folded`]). A text that some apps read by
 //! its fields (`URL:`, `MEBKM:`, a calendar event…) is read by them here too, and still as a whole.
 //!
 //! **How a value is written** is judged by `check::gate` one value at a time: only the known keys, the
@@ -176,10 +176,11 @@ pub struct QrSummary {
     /// whole content for a [`QrKind::Text`], the link for a [`QrKind::Url`], and otherwise the
     /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message).
     pub values: Vec<QrValue>,
-    /// The same texts of a card with folded lines, as a reader that keeps the space of each fold has
-    /// them (vCard 2.1); empty for any other content. Only the danger lists are asked about them, but
-    /// the check is not complete if their names are not the same.
-    pub folded: Vec<QrValue>,
+    /// The same texts of a card, as each other reader of its lines has them, if they are not the same:
+    /// one that keeps the space of each fold (vCard 2.1), and one that ends a line at a CR too and goes
+    /// past the empty ones (the contacts of Android). None for any other content. Only the danger lists
+    /// are asked about them, but the check is not complete if their names are not the same.
+    pub folded: Vec<Vec<QrValue>>,
     /// The problems that keep the result from being the clean one: [`IssueCode::Unparsable`] for a
     /// value in an encoding that nobody decodes, and [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
@@ -352,8 +353,8 @@ struct Out<'l> {
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
     links: Vec<QrValue>,
-    /// The links as the other reading of the folded lines has them ([`QrSummary::folded`]).
-    folded: Vec<QrValue>,
+    /// The links as the other readings of the lines have them ([`QrSummary::folded`]).
+    folded: Vec<Vec<QrValue>>,
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
@@ -499,7 +500,7 @@ impl<'l> Out<'l> {
             || self
                 .links
                 .iter()
-                .chain(&self.folded)
+                .chain(self.folded.iter().flatten())
                 .any(|v| has_wifi_marker(&v.text));
         let mut hidden = std::mem::take(&mut self.hidden);
         let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
@@ -529,7 +530,7 @@ impl<'l> Out<'l> {
             values
         };
         let values = scrub_all(self.links);
-        let folded = scrub_all(self.folded);
+        let folded = self.folded.into_iter().map(&mut scrub_all).collect();
         let mut of_lines = Vec::new();
         if armed {
             let mut raw = Vec::new();
@@ -1276,17 +1277,29 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     properties(&lines, out).emit(out)
 }
 
-/// Reads `body`, a card whose lines without the space of each fold are `lines`, with that space, into
-/// [`Out::folded`].
+/// Reads `body`, a card whose lines without the space of each fold are `lines`, as the other readers of
+/// its lines do, into [`Out::folded`].
 fn read_folded(body: &str, lines: &[String], out: &mut Out<'_>) {
     let folded = unfolded(body, true);
-    if folded == lines {
-        return;
+    if folded != lines {
+        read_other(&folded, out);
     }
-    let mut other = Out::new(out.limits, out.armed);
-    let contact = properties(&folded, &mut other);
+    let by_cr = lines_by_cr(body);
+    if !by_cr
+        .iter()
+        .eq(lines.iter().filter(|line| !line.is_empty()))
+    {
+        read_other(&by_cr, out);
+    }
+}
+
+/// Reads `lines`, the ones of a card for another reader, into [`Out::folded`].
+fn read_other(lines: &[String], out: &mut Out<'_>) {
+    let armed = out.armed || lines.iter().any(|l| has_wifi_marker(l));
+    let mut other = Out::new(out.limits, armed);
+    let contact = properties(lines, &mut other);
     contact.link(&mut other);
-    out.folded = other.links;
+    out.folded.push(other.links);
     out.hidden.append(&mut other.hidden);
     for issue in other.issues {
         out.doubt(issue);
@@ -1450,8 +1463,17 @@ fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
         }
         return Some(());
     }
-    let kind = strip_prefix_ci(first_line(body), "BEGIN:")?;
-    if kind.is_empty() || !kind.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
+    let is_card = |line: &str| {
+        let kind = strip_prefix_ci(line, "BEGIN:");
+        let is_word = |kind: &str| kind.trim().bytes().all(|b| b.is_ascii_alphanumeric());
+        kind.is_some_and(|kind| !kind.is_empty() && is_word(kind))
+    };
+    if !is_card(first_line(body)) {
+        // A text here, and a card for who ends a line at a CR.
+        let lines = lines_by_cr(body);
+        if lines.first().is_some_and(|line| is_card(line)) {
+            read_other(&lines, out);
+        }
         return None;
     }
     let lines = unfolded(body, false);
@@ -1495,6 +1517,13 @@ fn unfolded(body: &str, keep: bool) -> Vec<String> {
         }
     }
     lines
+}
+
+/// [`unfolded`], as the contacts of Android read a vCard 3.0 or 4.0: a CR ends a line too, with a LF
+/// after it or not, and the empty lines are none, so a fold may come after some.
+fn lines_by_cr(body: &str) -> Vec<String> {
+    let lines: Vec<&str> = body.split(['\n', '\r']).filter(|l| !l.is_empty()).collect();
+    unfolded(&lines.join("\n"), false)
 }
 
 /// The properties of a contact (vCard 2.1 to 4.0) and of a calendar event. The name of any other one
