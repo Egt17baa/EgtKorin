@@ -715,7 +715,7 @@ una sola puerta, `LaunchCover`, dentro de `CheckRoute`, que usan las tres pantal
 app): la ventana lleva `FLAG_SECURE` desde el toque hasta que llega la respuesta o la pantalla está otra vez delante.
 `LaunchDoorTest` falla si otro archivo de `ui/check`, o `ShareActivity`, usa una de las formas de lanzar que conoce. Eso
 solo mira nuestro código: no prueba que no haya más ventanas, porque Android abre algunas desde el campo de texto sin
-ninguna llamada nuestra. Una de ellas era el autorrelleno: su servicio recibía el texto del campo y podía abrir encima su
+ninguna llamada nuestra. Una de ellas era el autorrelleno: su servicio podía recibir el texto del campo y abrir encima su
 propia pantalla (un desbloqueo) desde la misma actividad, sin pasar por la puerta. El campo del comprobador está por eso
 fuera del autorrelleno en las tres pantallas (`ContentDataType.None` y sin «Autocompletar» en su barra), y
 `NoAutofillTest` comprueba en la JVM que a Android no se le dice nada de él; con un servicio real no se ha probado. La
@@ -3148,7 +3148,7 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   medir. La entrada de la barra se ejecuta desde la prueba, sin tocar la pantalla.
 - **Sin la protección** (`recents_thumbnail_uncovered case=… says=…`). El selector de fotos, la app de la selección y el
   toque de «Escanear QR» se repiten en todas las filas quitando la bandera a propósito. Solo un «yes» ahí, un «no» en el
-  caso de antes y los dos controles en «yes» prueban que la protección actúa. Un «no» sale como aviso y no prueba nada de
+  caso de antes y el control de cada una de las dos pruebas en «yes» prueban que la protección actúa. Un «no» sale como aviso y no prueba nada de
   ella: solo que esa versión no lo enseña (`this_version_does_not_show_it`). Para el selector de fotos, la fila que lo
   prueba es la 36, la única donde se vio el texto antes de protegerlo; un «no» ahí queda sin explicar
   (`nothing_proven_it_was_shown_here_before`). Si el toque no había puesto la bandera, la prueba falla, y un texto visto se

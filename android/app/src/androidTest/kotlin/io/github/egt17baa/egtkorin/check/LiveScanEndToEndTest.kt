@@ -585,9 +585,10 @@ class LiveScanEndToEndTest {
         assertTrue("«$READER» taken", onMain { toolbar.choose(READER) })
     }
 
+    /** By its own word too: the other app of the tests, under the share, is of the same package. */
     private fun awaitTheReader() =
         E2e.waitUntil("the other app over the share", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
-            ui.activePackage() == CheckEndToEndTest.TEST_PACKAGE
+            ui.activePackage() == CheckEndToEndTest.TEST_PACKAGE && ui.nodes().any { it.text == READER_WORD }
         }
 
     /** The screen as it is from its start, where the text field is. */
@@ -768,6 +769,9 @@ class LiveScanEndToEndTest {
 
         /** The label of [ReaderActivity] in the test's manifest. */
         const val READER = "Lector e2e"
+
+        /** What [ReaderActivity] shows. */
+        const val READER_WORD = "Lector"
 
         /** Android 16's image showed the text under the picker before the app covered it. */
         const val PICKER_SHOWN_IN = Build.VERSION_CODES.BAKLAVA
