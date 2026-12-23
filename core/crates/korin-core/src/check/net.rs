@@ -649,6 +649,9 @@ enum Ends {
 fn joined(text: &str, ends: Ends) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    // What is left of the text after the last run of `=` and blanks, and if a digit starts it. Every `=` of
+    // the run asks for it, and it is looked for once.
+    let mut run: Option<(usize, bool)> = None;
     while let Some((before, after)) = rest.split_once('=') {
         out.push_str(before);
         let end = after.trim_start_matches([' ', '\t', SEAM, LINE_SEAM]);
@@ -659,7 +662,7 @@ fn joined(text: &str, ends: Ends) -> String {
             c == '=' || (ends == Ends::Written && is_half())
         });
         // The other `=` after it may go too.
-        let is_escape = || {
+        let mut is_escape = || {
             if is_second {
                 return false;
             }
@@ -668,7 +671,15 @@ fn joined(text: &str, ends: Ends) -> String {
             if starts_code(after.trim_start_matches(blanks)) {
                 return false;
             }
-            starts_digit(after.trim_start_matches(|c| c == '=' || blanks.contains(&c)))
+            match run {
+                Some((left, starts)) if left <= after.len() => starts,
+                _ => {
+                    let left = after.trim_start_matches(|c| c == '=' || blanks.contains(&c));
+                    let starts = starts_digit(left);
+                    run = Some((left.len(), starts));
+                    starts
+                }
+            }
         };
         let is_lf = after
             .trim_start_matches([SEAM, LINE_SEAM, '\r'])

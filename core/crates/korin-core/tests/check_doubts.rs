@@ -1203,6 +1203,45 @@ fn a_slow_password_does_not_outlive_the_deadline() {
     assert_eq!((r.level, r.complete()), (Danger, false), "{r:#?}");
 }
 
+/// A text full of ends of a line that may go or not has many readings, and each one goes over it once.
+#[test]
+fn a_text_full_of_soft_ends_does_not_outlive_the_deadline() {
+    let listed = lists(&["phish.test"]);
+    let limits = CheckLimits::default();
+    let code = |start: &str, end: &str, size: usize| {
+        let times = (size - start.len() - end.len()) / 2;
+        format!("{start}{}{end}", "= ".repeat(times))
+    };
+    for (start, end) in [
+        ("BEGIN:VCARD\nVERSION:3.0\nN:Ana\nNOTE:", "\nEND:VCARD"),
+        (
+            "BEGIN:VEVENT\nDTSTART:20261224\nDESCRIPTION:",
+            "\nEND:VEVENT",
+        ),
+    ] {
+        let long = code(start, end, limits.qr_bytes);
+        let begun = Instant::now();
+        let deadline = begun + Duration::from_millis(1);
+        let r = check_qr(&listed, &long, deadline, &limits).expect("fits");
+        // Far more than it needs, for a busy machine without optimisations.
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}: {start:?}");
+        assert!(r.issues.contains(&IssueCode::TimeLimit), "{r:#?}");
+        assert_eq!((r.level, r.complete()), (Unchecked, false), "{r:#?}");
+        // And with all the time, it does not go up with the square of the size.
+        let best = |text: &str| {
+            let time = || {
+                let begun = Instant::now();
+                let _ = qr(&listed, text);
+                begun.elapsed()
+            };
+            (0..3).map(|_| time()).min().expect("three times")
+        };
+        let (short, long) = (best(&code(start, end, limits.qr_bytes / 8)), best(&long));
+        assert!(long < short * 24, "{start:?}: {short:?}, then {long:?}");
+    }
+}
+
 /// Some apps read `\n` as a line break in these codes too: a name may end there.
 #[test]
 fn a_line_break_of_a_field_ends_a_name() {
