@@ -5,11 +5,9 @@
 package io.github.egt17baa.egtkorin.ui.check
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -52,8 +50,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckHeading
@@ -417,9 +413,9 @@ private val LIST_KINDS = listOf("phishing", "malware", "shorteners", "hosting", 
  * The screen with its view model and the system around it: the clipboard (read only on «Pegar»), the photo picker
  * and the camera. «Escanear QR» exists only on a phone with a camera; a tap checks `CAMERA` and, without it, asks
  * Android (the system dialog; `check_camera_rationale` only when Android asks to explain), and starts [liveScan]
- * only once it is granted; from the tap until the way back the window is covered ([CameraAskCover]). Refused, refused
- * for good (never asked again in a loop) or a camera that fails: the fallback sentence, with «Elegir imagen con QR» in
- * view; the picker never opens by itself.
+ * only once it is granted. Refused, refused for good (never asked again in a loop) or a camera that fails: the
+ * fallback sentence, with «Elegir imagen con QR» in view; the picker never opens by itself. Whatever goes over this
+ * screen goes through [LaunchCover], which covers the window from the tap until the way back.
  */
 @Composable
 fun CheckRoute(
@@ -431,31 +427,21 @@ fun CheckRoute(
     val context = LocalContext.current
     val activity = LocalActivity.current
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
-    val cover = rememberCameraAskCover()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val scanned = { result: LiveQrResult ->
-        cover.end()
-        vm.onLiveScan(result)
-    }
-    val scanner = rememberLauncherForActivityResult(liveScan.contract, scanned)
-    val startScan = {
-        cover.launching()
-        launched({ scanner.launch(Unit) }) { scanned(LiveQrResult.CameraError) }
-    }
+    val cover = rememberLaunchCover()
+    val scanner = rememberCoveredLauncher(cover, liveScan.contract, vm::onLiveScan)
+    val startScan = { scanner.launch(Unit) { vm.onLiveScan(LiveQrResult.CameraError) } }
     val askAgain = { activity?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true }
     // Whether this request followed Android's own wish to explain. Only then does a refusal with no wish to explain
     // left mean «never ask again»; without it, the dialog may have been closed without a choice (review of Task 22,
     // M-2), and the button may ask again: once per tap, never in a loop.
     var afterRationale by remember { mutableStateOf(false) }
     val permission =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) cover.end()
+        rememberCoveredLauncher(cover, ActivityResultContracts.RequestPermission()) { granted ->
             vm.onCameraPermission(granted, askAgainAllowed = askAgain() || !afterRationale)
             if (granted) startScan()
         }
     val request = { followsRationale: Boolean ->
         afterRationale = followsRationale
-        cover.launching()
         permission.launch(Manifest.permission.CAMERA)
     }
     var explaining by remember { mutableStateOf(false) }
@@ -474,18 +460,16 @@ fun CheckRoute(
     }
     val scan = {
         val granted = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        // Something already on top (the picker, tapped just before): its way back could not be told from the capture's.
-        val inFront = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         // Refused for good, nothing is launched and this screen stays in front: no cover.
         when {
             !granted && !state.cameraAskAgain -> vm.onCameraPermission(granted = false, askAgainAllowed = false)
-            !inFront || !cover.begin() -> Unit
+            !cover.begin() -> Unit
             granted -> startScan()
             askAgain() -> explaining = true
             else -> request(false)
         }
     }
-    CheckRouteContent(vm, state, back, scan.takeIf { hasCamera })
+    CoveredStarts(cover) { CheckRouteContent(vm, state, cover, back, scan.takeIf { hasCamera }) }
 }
 
 /**
@@ -507,12 +491,13 @@ fun CheckEntryRoute(
 private fun CheckRouteContent(
     vm: CheckViewModel,
     state: CheckUiState,
+    cover: LaunchCover,
     back: () -> Unit,
     onScan: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::checkImage) }
+        rememberCoveredLauncher(cover, ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::checkImage) }
     val actions =
         CheckActions(
             onText = vm::setText,
@@ -520,7 +505,7 @@ private fun CheckRouteContent(
             onPaste = { vm.paste { clipboardText(context.getSystemService(ClipboardManager::class.java)) } },
             onPickImage = {
                 val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                launched({ picker.launch(request) }) {}
+                if (cover.begin()) picker.launch(request)
             },
             onScan = onScan,
             onCopyClean = vm::copyClean,
@@ -557,16 +542,4 @@ private fun CameraRationale(
             }
         },
     )
-}
-
-/** Runs [launch]; [otherwise] when no app answers it. */
-private inline fun launched(
-    launch: () -> Unit,
-    otherwise: () -> Unit,
-) {
-    try {
-        launch()
-    } catch (_: ActivityNotFoundException) {
-        otherwise()
-    }
 }
