@@ -710,16 +710,21 @@ no actúa: esa tarea sigue en Recientes con la pantalla de EgtKorin encima. Por 
 enseña ni guarda en disco el texto comprobado ni el veredicto. Eso vale mientras la actividad de arriba es la del
 comprobador. Deja de serlo cuando otra ventana se pone encima: el diálogo del permiso de cámara, que es del sistema; la
 captura, que no tiene ventana hasta que arranca `:scan`; el selector de fotos; o la app que se elige en la barra de una
-selección del campo de texto (`PROCESS_TEXT`, que Compose abre por su cuenta). Por eso todo lo que se pone encima del
-comprobador pasa por una sola puerta, `LaunchCover`, dentro de `CheckRoute`, que usan las tres pantallas (también la de la
-tarea propia de la app): la ventana lleva `FLAG_SECURE` desde el toque hasta que llega la respuesta o la pantalla está
-otra vez delante. `LaunchDoorTest` falla si otro archivo de `ui/check`, o `ShareActivity`, lanza algo por su cuenta. La
+selección del campo de texto (`PROCESS_TEXT`, que Compose abre por su cuenta). Por eso esos cuatro lanzamientos pasan por
+una sola puerta, `LaunchCover`, dentro de `CheckRoute`, que usan las tres pantallas (también la de la tarea propia de la
+app): la ventana lleva `FLAG_SECURE` desde el toque hasta que llega la respuesta o la pantalla está otra vez delante.
+`LaunchDoorTest` falla si otro archivo de `ui/check`, o `ShareActivity`, usa una de las formas de lanzar que conoce. Eso
+solo mira nuestro código: no prueba que no haya más ventanas, porque Android abre algunas desde el campo de texto sin
+ninguna llamada nuestra. Una de ellas era el autorrelleno: su servicio recibía el texto del campo y podía abrir encima su
+propia pantalla (un desbloqueo) desde la misma actividad, sin pasar por la puerta. El campo del comprobador está por eso
+fuera del autorrelleno en las tres pantallas (`ContentDataType.None` y sin «Autocompletar» en su barra), y
+`NoAutofillTest` comprueba en la JVM que a Android no se le dice nada de él; con un servicio real no se ha probado. La
 bandera se pone antes de lanzar nada (también con la explicación previa de EgtKorin abierta) y no se quita entre el
 permiso concedido y la captura. Se quita con «Ahora no», con un permiso negado, con cualquier resultado de la captura
 (código, cancelada, Atrás, fallo de la cámara, sin cámara) o del selector (imagen elegida, cancelado, Atrás), si lo
 lanzado no se pudo abrir, al salir de la pantalla, o cuando esta vuelve a tener el foco sin respuesta (por ejemplo, si
-muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. Hay una ventana encima
-como mucho: con una en marcha, otro toque no lanza nada. En cualquier otro momento se puede hacer una captura del resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
+muere `:scan`, o tras la otra app); y se conserva si Android recrea la actividad con algo encima. La puerta abre una
+ventana como mucho: con una en marcha, otro toque no lanza nada. En cualquier otro momento se puede hacer una captura del resultado. La actividad de captura de la cámara (`ScanCaptureActivity`, proceso `:scan`) **no** está exportada:
 solo la abre el botón «Escanear QR» de la app, y devuelve un texto que pasa por el comprobador como cualquier otro.
 Los únicos otros componentes exportados son de WorkManager y de `profileinstaller`, protegidos por
 permisos que solo tienen el sistema y `adb`. Nada que desactive la protección, cambie listas o excepciones, o mueva,

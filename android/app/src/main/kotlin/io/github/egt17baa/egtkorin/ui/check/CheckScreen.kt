@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,9 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -139,7 +143,7 @@ private fun Input(
             onValueChange = actions.onText,
             label = { Text(stringResource(R.string.check_input_hint)) },
             minLines = 3,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().noAutofill(),
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = actions.onPaste, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
@@ -159,6 +163,16 @@ private fun Input(
         }
     }
 }
+
+/**
+ * This text field left out of Android's autofill. A service would get the checked text from it, and could put its own
+ * screen (an unlock) over this one from the activity itself, with no call of ours for [LaunchCover] to see. Both parts
+ * are needed: with no type of data Compose never tells Android of the field, but its toolbar would still offer to fill
+ * it, and that asks for it anyway. `importantForAutofill` on a view above does not do it: Compose does not look at it.
+ */
+private fun Modifier.noAutofill(): Modifier =
+    filterTextContextMenuComponents { it.key != TextContextMenuKeys.AutofillKey }
+        .semantics { contentDataType = ContentDataType.None }
 
 @Composable
 private fun Notice(text: String) {

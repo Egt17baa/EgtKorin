@@ -27,15 +27,16 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
- * The one door of the checker's screens to any window over them: the camera's request, the capture, the photo picker
- * and another app opened for the text selected in the field. `FLAG_SECURE` is on this [window] from the tap until the
+ * The one door of the checker's screens to the windows they put over themselves: the camera's request, the capture, the
+ * photo picker and another app opened for the text selected in the field. `FLAG_SECURE` is on this [window] from the tap until the
  * answer comes or this screen is in front again. What was launched is then the activity on top of the task (even
  * before it has a window), so the image Android keeps of the task for the recents is not ruled by
  * [keepOutOfRecentsThumbnail], and would hold the checked text and its verdict. At any other time the person can take
  * a screenshot of the result.
  *
- * Nothing else in this package launches anything (`LaunchDoorTest`): a launcher is a [CoveredLauncher], and what the
- * text field starts by itself goes through [CoveredContext].
+ * A launcher in this package is a [CoveredLauncher] (`LaunchDoorTest`), and the app that the text field starts by itself
+ * goes through [CoveredContext]. A window that Android puts here with no call of ours does not: the field is kept out of
+ * the autofill for that (`NoAutofillTest`).
  */
 internal class LaunchCover(
     private val window: Window?,
