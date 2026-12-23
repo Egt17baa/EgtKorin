@@ -1899,7 +1899,7 @@ fn breaks_anywhere(count: u64, in_escapes: bool, is_dense: bool) {
             split[2].fetch_add(usize::from(code && !has_form && is_open), Relaxed);
             if !is_good(&report) {
                 opened.fetch_add(1, Relaxed);
-            } else if is_open && !has_form {
+            } else if is_open {
                 let row = format!(
                     "QR: {code}, {:?}, {:?}: {text:?}",
                     entries.danger, entries.never
