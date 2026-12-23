@@ -622,6 +622,11 @@ fn an_address_that_a_code_declares_is_never_good_without_its_card() {
         card("NOTE:ho\n\n la http://ana@otro.test/a"),
         card("GEO:https://ejemplo.test;@3232235777"),
         card("NOTE:https:https://ana@otro.test/a"),
+        // So does ZXing, after an end of a line that is written.
+        card("NOTE:Hola\\nhttps://3232235777\\.banco.test/"),
+        card("NOTE:Hola\\Nhttps://otro.test\\.banco.test/"),
+        "BEGIN:VEVENT\nDTSTART:20261224\nDESCRIPTION:a\\nhttp://otro.test\\.a.test/\nEND:VEVENT"
+            .into(),
         // The calendar of Android leaves the `\`, and a browser ends the host there.
         "BEGIN:VEVENT\nSUMMARY:a\nDESCRIPTION:https://otro.test\\.banco.test/\nEND:VEVENT".into(),
     ];

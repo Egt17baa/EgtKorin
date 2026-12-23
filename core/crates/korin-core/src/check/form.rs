@@ -660,12 +660,15 @@ pub(super) fn linked_addresses(payload: &str) -> Vec<String> {
         fields
     } else if seen(payload).contains("begin:v") {
         let new = joined_lines(payload).join("\n");
+        // ZXing goes on only after a CR LF, and leaves the `\` of any other sign.
+        let zxing = payload.replace("\r\n ", "").replace("\r\n\t", "");
+        let written = zxing.replace("\\n", "\n").replace("\\N", "\n");
         vec![
             without_slashes(&new, |c| Some(break_or(c))),
             new,
             lines_ended_once(payload).join("\n"),
-            // ZXing goes on only after a CR LF.
-            payload.replace("\r\n ", "").replace("\r\n\t", ""),
+            zxing,
+            without_slashes(&written, |c| matches!(c, ',' | ';' | '\\').then_some(c)),
         ]
     } else {
         vec![payload.to_string()]

@@ -678,6 +678,9 @@ pub fn linked_addresses(text: &str) -> Vec<String> {
         texts.push(unescaped_new(&texts[0]));
         // ZXing goes on only after a CR LF.
         texts.push(text.replace("\r\n ", "").replace("\r\n\t", ""));
+        // It takes out the ends of a line that are written, and then the `\` of only three signs.
+        let ended = texts[3].replace("\\n", "\n").replace("\\N", "\n");
+        texts.push(unescaped(&ended, |c| ",;\\".contains(c).then_some(c)));
     }
     // Who shows one of these has it field by field.
     let marks = ["MECARD:", "MEBKM:", "BIZCARD:", "MATMSG:", "WIFI:"];
