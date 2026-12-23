@@ -1321,7 +1321,11 @@ Siempre estas claves, en este orden, y ninguna más:
     contraseña de un wifi.
   - Lee el texto como está y descodificado, una y otra vez hasta que nada cambia: `%XX` y, en un QR, también
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
-    las líneas plegadas. Un navegador quita los tabuladores y los saltos de línea antes de descodificar: pueden
+    las líneas plegadas. Un pliegue es un LF o un CRLF y el espacio o el tabulador que lo sigue; un salto blando,
+    un `=` al final de una línea. Todos se buscan en el texto tal como llega y se quitan en una sola pasada: quitar
+    uno no cambia los demás saltos, y lo que deja junto solo es otro en la lectura siguiente. Una línea también
+    puede acabar con más de un CR (`\r\r\n`): el salto blando los quita todos, y el pliegue se lee quitando uno y
+    quitándolos todos. Un `\n` escrito con saltos entre la `\` y la `n` se lee también entero. Un navegador quita los tabuladores y los saltos de línea antes de descodificar: pueden
     ir dentro de un escape de `%XX` o de `=XX` y entre los escapes de un mismo carácter (`%E3⏎%80%82` es un
     punto). Es siempre otra lectura, además de la de quien corta el texto en la línea: de `phish.test%⏎30` lee
     `phish.test0` y `phish.test%`, con el nombre a la vista. En los demás sitios separan, porque sin ellos la
@@ -1371,7 +1375,9 @@ Siempre estas claves, en este orden, y ninguna más:
     cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
     entidad HTML (`phish&#46;test`); en un texto pegado, el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
-    `\` o una línea plegada, que solo se leen en un QR; en un QR, saltos
+    `\` o una línea plegada, que solo se leen en un QR; en un QR, un CR solo como final de línea (`phi⏎ sh.test`
+    con un CR), y un pliegue o un salto blando que solo aparece cuando ya se han quitado los demás saltos y se
+    descodifica uno escrito como `%0A` (`p⏎%0A` y, en otra línea, ` .es`); en un QR, saltos
     blandos y duros mezclados entre los escapes `=XX` de un mismo carácter o dentro de uno
     (`phish=E3=⏎=80⏎=82test`, `phish=E3=⏎=8⇥0=82test`); en un nombre codificado dos veces, un salto o un tabulador que
     hay que quitar y otro que corta el texto (`https://wa.me/?text=xx%2520phish%25⇥2Etest%⏎30`); y las partes de un nombre en dos campos de una tarjeta.
