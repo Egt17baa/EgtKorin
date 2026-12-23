@@ -8,7 +8,8 @@ use super::confusables::skeleton;
 
 /// The characters that do not show: the soft hyphen, the combining grapheme joiner, the Mongolian
 /// free variation selectors, the zero-width space, non-joiner and joiner, the word joiner, the
-/// variation selectors and the BOM: the code points UTS-46 **ignores**. The extractor ignores
+/// variation selectors and the BOM: the common ones among the code points UTS-46 **ignores** (the
+/// extractor reads the rest, such as U+2064, as [`crate::check::parse_host`] does). It ignores
 /// them inside a link (`check::extract`), so that one inside a name does not hide the name a
 /// browser opens; the message matcher skips them too, through [`is_invisible_in_text`].
 pub(crate) fn is_zero_width(c: char) -> bool {
@@ -28,9 +29,9 @@ pub(crate) fn is_zero_width(c: char) -> bool {
 /// invisible operators U+2061–U+2064, the deprecated format characters U+206A–U+206F, the tags
 /// U+E0000–U+E0FFF (with the variation selectors supplement), the shorthand format controls
 /// U+1BCA0–U+1BCA3, the Khmer inherent vowels U+17B4–U+17B5 and the musical format controls
-/// U+1D173–U+1D17A. The extractor ignores only those
-/// of [`is_zero_width`] and still ends a host at the others (UTS-46 disallows the controls: a name
-/// no browser opens is not checked as if it were another); only the words of a message,
+/// U+1D173–U+1D17A. The extractor ignores those
+/// UTS-46 ignores and still ends a host at the others (UTS-46 disallows the controls: a name no
+/// browser opens is not checked as if it were another); only the words of a message,
 /// [`fold_for_match`] and the trim of the sender line skip them.
 pub(crate) fn is_invisible_in_text(c: char) -> bool {
     is_zero_width(c)

@@ -4,12 +4,18 @@
 //! `check::parse_url` and `check::parse_host` over arbitrary text (bytes read
 //! as lossy UTF-8): never a panic; a parsed host is a domain that
 //! `domain::normalize` keeps as is, or an IP address.
+//!
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
+//! made from the input, bad news comes from any reading and good news only from the whole.
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use korin_core::check::limits::MAX_HOST_INPUT_BYTES;
 use korin_core::check::{CheckLimits, Host, HostKind, UrlError, parse_host, parse_url};
 use korin_core::domain::normalize;
 use libfuzzer_sys::fuzz_target;
+
+#[path = "../../crates/korin-core/tests/support/check_oracle.rs"]
+mod check_oracle;
 
 fn check_host(host: &Host) {
     match host.kind {
@@ -44,6 +50,7 @@ fn check_host(host: &Host) {
 
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
+    check_oracle::assert_agrees(&text);
     let limits = CheckLimits::default();
     match parse_url(&text, &limits) {
         Ok(url) => {

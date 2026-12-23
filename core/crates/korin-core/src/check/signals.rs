@@ -481,19 +481,27 @@ impl Analyzer for ListsAnalyzer {
         let Some(host) = item.domain() else {
             return;
         };
-        // Each category at most once, in priority order (malware, phishing).
-        for (cat, _) in lists.danger().blocking_entries(&host.ascii) {
-            let code = match cat {
-                Category::Malware => SignalCode::ListMalware,
-                Category::Phishing => SignalCode::ListPhishing,
-                // The danger context has no other list.
-                Category::Trackers | Category::Ads => continue,
-            };
-            out.signal(code, &host.unicode);
-        }
+        out.signals
+            .extend(list_signals(&host.ascii, &host.unicode, lists));
         out.missing(lists, ListSlot::Phishing);
         out.missing(lists, ListSlot::Malware);
     }
+}
+
+/// The danger lists that block `name`, shown as `part`: each at most once, in priority order
+/// (malware, phishing).
+pub(crate) fn list_signals(name: &str, part: &str, lists: &CheckLists) -> Vec<Signal> {
+    lists
+        .danger()
+        .blocking_entries(name)
+        .filter_map(|(cat, _)| match cat {
+            Category::Malware => Some(SignalCode::ListMalware),
+            Category::Phishing => Some(SignalCode::ListPhishing),
+            // The danger context has no other list.
+            Category::Trackers | Category::Ads => None,
+        })
+        .map(|code| Signal::new(code, part))
+        .collect()
 }
 
 /// The scheme: dangerous, unknown (any other than `http` and `https`, `ftp`, `ws` and `wss`

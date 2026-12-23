@@ -292,6 +292,26 @@ impl CheckLists {
         &self.danger
     }
 
+    /// `name`, normalised, is itself an entry of a danger list that no never-block name overrides, and
+    /// not only a subdomain of one.
+    pub(crate) fn is_danger_entry(&self, name: &str) -> bool {
+        let labels = name.split('.').count();
+        let mut entries = self.danger.blocking_entries(name);
+        entries.any(|(_, depth)| usize::from(depth) == labels)
+    }
+
+    /// `name`, normalised, is never blocked, although `listed`, a part of it that a danger list has,
+    /// is: a never-block name longer than `listed` says so, and nothing else blocks it.
+    pub(crate) fn is_spared(&self, name: &str, listed: &str) -> bool {
+        let labels = listed.split('.').count();
+        let is_allowed = |cat| {
+            let depth = self.danger.allow_depth_for(name, cat);
+            depth.is_some_and(|depth| usize::from(depth) > labels)
+        };
+        let mut entries = self.danger.blocking_entries(listed);
+        self.danger.blocking_entry(name).is_none() && entries.all(|(cat, _)| is_allowed(cat))
+    }
+
     /// The user context: no list, the user's exceptions as its allowlist. Only
     /// [`DnsEngine::allow_depth_for`] means anything here.
     #[must_use]

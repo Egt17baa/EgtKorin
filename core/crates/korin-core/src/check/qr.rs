@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 //! The content of a QR code once read (spec 5c §2.3, «QR que no es un enlace»): what it is, the
-//! fields worth showing, the signals it raises and the text whose links the checker analyzes
+//! fields worth showing, the signals it raises and the values whose links the checker analyzes
 //! (`docs/formats.md`, «Contenido de un QR»). Reading the QR from the image is not done here
 //! (ZXing, in the app's isolated process): this module gets its text, as untrusted as any other.
 //!
@@ -18,7 +18,22 @@
 //!
 //! White space and a byte order mark around the content are not looked at to tell the kind.
 //! Anything else is [`QrKind::Text`], and so is any of the forms above that does not read as one:
-//! the safe side is a text, all of which goes to [`QrSummary::text_for_links`].
+//! the safe side is a text, all of which goes to [`QrSummary::values`].
+//!
+//! **Every value of every form is read, unless it is written here that it is not**: a key nobody
+//! knows is read as a message. A URL or an e-mail field, and any value that starts with a scheme and
+//! has no space, is one address. Not read: the wifi password (below); numbers of a phone, coordinates
+//! and accounts, once it is known that they are; the fixed values of a contact or a transfer; a
+//! picture, a sound or a key inside a contact in base64. A value in an encoding that nobody decodes
+//! here, a `data:` address included, raises [`IssueCode::Unparsable`]. The lines of a folded card are
+//! read with and without the space of the fold ([`QrSummary::folded`]). A text that some apps read by
+//! its fields (`URL:`, `MEBKM:`, a calendar event…) is read by them here too, and still as a whole.
+//!
+//! **How a value is written** is judged by `check::gate` one value at a time: only the known keys, the
+//! extensions (`X-…`) and their separators are syntax, and a key that nobody knows is judged with its
+//! value. The name of a wifi, the label of a place and the program that wrote a card (`PRODID`),
+//! which no app opens, are not judged ([`QrRead::Unjudged`]). No listed name in view goes unsaid in
+//! any of them, nor in what is not read: the last net looks at the whole content (`check::net`).
 //!
 //! **The wifi password (`P`) is never returned**, in no field, signal, text for links, `Debug`
 //! output or error, whatever form carries the wifi text:
@@ -51,7 +66,10 @@
 //!
 //! The work is linear in the content, which [`CheckLimits::qr_bytes`] bounds before anything else.
 
-use super::extract::extract;
+use super::clock::Clock;
+use super::extract::{
+    Asked, QrRead, QrValue, Scan, extract_with_spans, has_known_suffix, is_one_address, scan_values,
+};
 use super::limits::CheckLimits;
 use super::psl::PublicSuffixes;
 use super::signals::{IssueCode, Signal, SignalCode, cut};
@@ -154,12 +172,16 @@ pub struct QrSummary {
     /// [`SignalCode::QrPremiumNumber`]), each once, at most [`CheckLimits::signals_per_item`], each
     /// `part` at most [`CheckLimits::part_bytes`] bytes.
     pub signals: Vec<Signal>,
-    /// The text whose links and domains the checker analyzes, never longer than the content: the
+    /// The texts whose links and domains the checker analyzes, each read alone, none empty: the
     /// whole content for a [`QrKind::Text`], the link for a [`QrKind::Url`], and otherwise the
-    /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message), one per line.
-    pub text_for_links: String,
-    /// The problems that keep the result from being the clean one: at most one,
-    /// [`IssueCode::WifiPasswordHoldsAddress`].
+    /// parts that may hold one (an SSID, a contact's URLs and e-mails, a message).
+    pub values: Vec<QrValue>,
+    /// The same texts of a card with folded lines, as a reader that keeps the space of each fold has
+    /// them (vCard 2.1); empty for any other content. Only the danger lists are asked about them, but
+    /// the check is not complete if their names are not the same.
+    pub folded: Vec<QrValue>,
+    /// The problems that keep the result from being the clean one: [`IssueCode::Unparsable`] for a
+    /// value in an encoding that nobody decodes, and [`IssueCode::WifiPasswordHoldsAddress`].
     pub issues: Vec<IssueCode>,
     /// Whether the raw content may hold a wifi password this summary left out: it is a
     /// [`QrKind::Wifi`], it or one of its values holds a `WIFI` marker (with the white space and
@@ -167,6 +189,17 @@ pub struct QrSummary {
     /// password. Whoever shows the
     /// QR then never shows its raw content, only these fields (`docs/formats.md`, «Informe»).
     pub redacted: bool,
+}
+
+impl QrSummary {
+    /// The [`QrSummary::values`], one per line, but the ones that are only judged ([`QrRead::Raw`]):
+    /// their parts are there.
+    #[must_use]
+    pub fn text_for_links(&self) -> String {
+        let values = self.values.iter().filter(|v| v.read != QrRead::Raw);
+        let texts: Vec<&str> = values.map(|v| v.text.as_str()).collect();
+        texts.join("\n")
+    }
 }
 
 /// Why a QR code's content was not classified.
@@ -188,6 +221,20 @@ pub fn classify_qr(
     psl: Option<&PublicSuffixes>,
     limits: &CheckLimits,
 ) -> Result<QrSummary, QrError> {
+    let (mut summary, mut hidden) = classify_with(payload, limits)?;
+    let mut clock = Clock::endless();
+    if hidden.holds_address(&summary.values, psl, limits, &|_| false, &mut clock) {
+        summary.issues.push(IssueCode::WifiPasswordHoldsAddress);
+    }
+    Ok(summary)
+}
+
+/// [`classify_qr`], but what the content hides is given to be searched later, with the clock of a
+/// check and after its cards: [`IssueCode::WifiPasswordHoldsAddress`] is never in the summary.
+pub(crate) fn classify_with(
+    payload: &str,
+    limits: &CheckLimits,
+) -> Result<(QrSummary, Hidden), QrError> {
     if payload.len() > limits.qr_bytes {
         return Err(QrError::TooLarge);
     }
@@ -231,7 +278,7 @@ pub fn classify_qr(
         && !body.chars().any(char::is_whitespace)
     {
         let link = out.clean(body, End::Exact);
-        out.link(&link);
+        out.address(&link);
         Some(QrKind::Url)
     } else {
         None
@@ -243,8 +290,13 @@ pub fn classify_qr(
         let mut text = Out::new(limits, out.armed);
         text.whole_run = out.whole_run;
         text.hidden = std::mem::take(&mut out.hidden);
+        text.issues = std::mem::take(&mut out.issues);
         let link = text.clean(payload, End::Exact);
-        text.link(&link);
+        if fields_of_text(&link, &mut text).is_some() {
+            text.value(&link, QrRead::Whole);
+        } else {
+            text.link(&link);
+        }
         out = text;
         QrKind::Text
     };
@@ -254,7 +306,7 @@ pub fn classify_qr(
         }
         kind = QrKind::Wifi;
     }
-    Ok(out.finish(kind, payload, psl))
+    Ok(out.finish(kind, payload))
 }
 
 /// The signal of an open or WEP network as ZXing reads a `WIFI:` content (`rest`, after the
@@ -299,10 +351,14 @@ struct Out<'l> {
     whole_run: bool,
     fields: Vec<(&'static str, String)>,
     signals: Vec<(SignalCode, String)>,
-    links: Vec<String>,
+    links: Vec<QrValue>,
+    /// The links as the other reading of the folded lines has them ([`QrSummary::folded`]).
+    folded: Vec<QrValue>,
     /// What was left out because it may be a wifi password: never returned, only searched for a
     /// link, a domain or an e-mail address ([`IssueCode::WifiPasswordHoldsAddress`]).
     hidden: Vec<String>,
+    /// What could not be read.
+    issues: Vec<IssueCode>,
 }
 
 impl<'l> Out<'l> {
@@ -314,7 +370,15 @@ impl<'l> Out<'l> {
             fields: Vec::new(),
             signals: Vec::new(),
             links: Vec::new(),
+            folded: Vec::new(),
             hidden: Vec::new(),
+            issues: Vec::new(),
+        }
+    }
+
+    fn doubt(&mut self, issue: IssueCode) {
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
         }
     }
 
@@ -367,10 +431,43 @@ impl<'l> Out<'l> {
         self.signals.push((code, part.to_string()));
     }
 
-    /// A part of the content for the links. Empty parts are dropped.
+    /// A part of the content for the links, read as a message, unless it starts with a scheme and has
+    /// no space: that is one address. Empty parts are dropped.
     fn link(&mut self, text: &str) {
+        let one = is_one_address(text);
+        let read = if one {
+            QrRead::Address
+        } else {
+            QrRead::Message
+        };
+        self.value(text, read);
+    }
+
+    /// A part of the content that no app opens, or whose judgement is another text's
+    /// ([`QrRead::Unjudged`]).
+    fn unjudged(&mut self, text: &str) {
+        self.value(text, QrRead::Unjudged);
+    }
+
+    /// A part of the content that is one address.
+    fn address(&mut self, text: &str) {
+        self.value(text, QrRead::Address);
+    }
+
+    /// The parameters of a phone number or of a place, unless they are only words.
+    fn parameters(&mut self, text: &str) {
+        if !is_word(text) {
+            self.link(&percent_decode(text));
+        }
+    }
+
+    fn value(&mut self, text: &str, read: QrRead) {
+        if read != QrRead::Whole && holds_data(text) {
+            self.doubt(IssueCode::Unparsable);
+        }
         if !text.is_empty() {
-            self.links.push(text.to_string());
+            let text = text.to_string();
+            self.links.push(QrValue { text, read });
         }
     }
 
@@ -384,9 +481,9 @@ impl<'l> Out<'l> {
 
     /// The summary: every value redacted once more ([`redact`], as it leaves, after its form's
     /// escapes), then cut to `part_bytes`; the signals once each and at most `signals_per_item`;
-    /// the links joined by line breaks; and [`IssueCode::WifiPasswordHoldsAddress`] when anything
-    /// left out as a possible password holds a link, a domain or an e-mail address
-    /// ([`holds_address`]), so that a link hidden in a password never makes the result look clean.
+    /// the links; and everything left out as a possible password, to be searched for a link, a domain
+    /// or an e-mail address ([`Hidden::holds_address`]), so that a link hidden in a password never
+    /// makes the result look clean.
     ///
     /// When the content or any of its values holds a `WIFI` marker (a percent-encoded one shows
     /// only once decoded), every value is redacted, wherever the marker is: the parse may have
@@ -394,12 +491,16 @@ impl<'l> Out<'l> {
     /// only to collect what is left out: a password segment that no parsed value kept (a MECARD
     /// segment with no key) is searched too, unless every address [`extract`] finds in it is one
     /// it finds in the text for links.
-    fn finish(mut self, kind: QrKind, payload: &str, psl: Option<&PublicSuffixes>) -> QrSummary {
+    fn finish(mut self, kind: QrKind, payload: &str) -> (QrSummary, Hidden) {
         let part = self.limits.part_bytes;
         let armed = self.armed
             || has_wifi_marker(payload)
             || self.fields.iter().any(|(_, v)| has_wifi_marker(v))
-            || self.links.iter().any(|v| has_wifi_marker(v));
+            || self
+                .links
+                .iter()
+                .chain(&self.folded)
+                .any(|v| has_wifi_marker(&v.text));
         let mut hidden = std::mem::take(&mut self.hidden);
         let scrub = |v: &str, hidden: &mut Vec<String>| -> String {
             if armed {
@@ -420,47 +521,98 @@ impl<'l> Out<'l> {
                 signals.push(signal);
             }
         }
-        let links: Vec<String> = self
-            .links
-            .iter()
-            .map(|v| scrub(v, &mut hidden))
-            .filter(|v| !v.is_empty())
-            .collect();
-        let text_for_links = links.join("\n");
+        let mut scrub_all = |mut values: Vec<QrValue>| {
+            for value in &mut values {
+                value.text = scrub(&value.text, &mut hidden);
+            }
+            values.retain(|v| !v.text.is_empty());
+            values
+        };
+        let values = scrub_all(self.links);
+        let folded = scrub_all(self.folded);
+        let mut of_lines = Vec::new();
         if armed {
             let mut raw = Vec::new();
             for line in payload.lines() {
                 let _ = redact(line, End::Wide, &wifi_runs(line), &mut raw);
             }
-            let shown = extract(&text_for_links, psl, self.limits);
             for piece in &raw {
-                let mut variants = Vec::new();
-                hide_into(&mut variants, piece);
-                // A segment a value kept (a vCard `TYPE=VOIP:` URL) is analyzed as a link already:
-                // every address in it is one the links show.
-                hidden.extend(variants.into_iter().filter(|v| {
-                    let found = extract(v, psl, self.limits);
-                    found.items.is_empty()
-                        || found.more > 0
-                        || !found.items.iter().all(|i| shown.items.contains(i))
-                }));
+                hide_into(&mut of_lines, piece);
             }
         }
-        let issues = if hidden.iter().any(|h| holds_address(h, psl, self.limits)) {
-            vec![IssueCode::WifiPasswordHoldsAddress]
-        } else {
-            Vec::new()
-        };
-        let redacted = kind == QrKind::Wifi || armed || !hidden.is_empty();
-        QrSummary {
+        let summary = QrSummary {
             kind,
             fields,
             signals,
-            text_for_links,
-            issues,
-            redacted,
-        }
+            values,
+            folded,
+            issues: self.issues,
+            redacted: kind == QrKind::Wifi || armed || !hidden.is_empty(),
+        };
+        let texts = hidden;
+        (summary, Hidden { texts, of_lines })
     }
+}
+
+/// What a content hides because it may hold a wifi password: each piece as written, unescaped and
+/// percent-decoded. It is only searched, and it has no `Debug`: nobody may show it.
+#[derive(Default)]
+pub(crate) struct Hidden {
+    texts: Vec<String>,
+    /// The pieces of the lines of the content. A value may have kept them.
+    of_lines: Vec<String>,
+}
+
+impl Hidden {
+    /// Whether anything hidden holds an address ([`holds_address`]), searched until `clock` says to
+    /// stop: then nobody knows, unless one was found, and the check is late. What the links of
+    /// `values` show is forgotten: it is analyzed there already.
+    pub(crate) fn holds_address(
+        &mut self,
+        values: &[QrValue],
+        psl: Option<&PublicSuffixes>,
+        limits: &CheckLimits,
+        is_listed: &dyn Fn(&str) -> bool,
+        clock: &mut Clock,
+    ) -> bool {
+        if !self.of_lines.is_empty() {
+            let shown = scan_values(values, psl, limits, clock);
+            for text in std::mem::take(&mut self.of_lines) {
+                // A segment a value kept (a vCard `TYPE=VOIP:` URL): every address in it is one the
+                // links show. Past the deadline nobody knows.
+                if clock.is_late() || !is_shown(&text, &shown, psl, limits, clock) {
+                    self.texts.push(text);
+                }
+            }
+        }
+        let mut texts = self.texts.iter();
+        texts.any(|text| holds_address(text, psl, limits, is_listed, clock))
+    }
+
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.texts.iter().map(String::as_str)
+    }
+}
+
+/// Every address of `text`, and there is one, is in `shown`.
+fn is_shown(
+    text: &str,
+    shown: &Scan,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    clock: &mut Clock,
+) -> bool {
+    let scan = extract_with_spans(text, psl, limits, clock);
+    let found = scan.extracted;
+    let is_asked = |a: &Asked| {
+        shown.asked.iter().any(|shown| shown.raw == a.raw) || shown.extracted.items.contains(&a.raw)
+    };
+    let mut items = found.items.iter();
+    !found.items.is_empty()
+        && found.more == 0
+        && (psl.is_none() || scan.doubts.is_empty())
+        && items.all(|i| shown.extracted.items.contains(i))
+        && scan.asked.iter().all(is_asked)
 }
 
 /// Appends to `hidden` a possible password as written, unescaped and percent-decoded.
@@ -476,14 +628,27 @@ fn hide_into(hidden: &mut Vec<String>, text: &str) {
 /// an e-mail address: what [`extract`] finds in it with the same PSL and limits, or, without a
 /// PSL (no bare domain can be told), a word shaped like a domain (labels joined by dots, the
 /// ideographic and full-width ones included, the last one of two or more letters). The safe side:
-/// a password like `casa.pepe` raises it too.
-fn holds_address(text: &str, psl: Option<&PublicSuffixes>, limits: &CheckLimits) -> bool {
-    let found = extract(text, psl, limits);
-    if !found.items.is_empty() || found.more > 0 {
+/// a password like `casa.pepe` raises it too. A name that `is_listed` counts whatever
+/// its suffix. Not what `clock` did not let anyone read: that check is late.
+fn holds_address(
+    text: &str,
+    psl: Option<&PublicSuffixes>,
+    limits: &CheckLimits,
+    is_listed: &dyn Fn(&str) -> bool,
+    clock: &mut Clock,
+) -> bool {
+    let mut scan = extract_with_spans(text, psl, limits, clock);
+    scan.join_breaks(text, true, psl, limits, clock);
+    let found = scan.extracted;
+    let is_name = |asked: &Asked| {
+        psl.is_some_and(|psl| has_known_suffix(&asked.host, psl)) || is_listed(&asked.host)
+    };
+    if !found.items.is_empty() || scan.asked.iter().any(is_name) {
         return true;
     }
     if psl.is_some() {
-        return false;
+        // Past the deadline the doubt may be only that one.
+        return !scan.doubts.is_empty() && !clock.is_late();
     }
     let visible: String = text
         .chars()
@@ -939,7 +1104,7 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
         }
     };
     out.field("ssid", &ssid);
-    out.link(&ssid);
+    out.unjudged(&ssid);
     match security.as_deref() {
         None | Some("") => out.signal(SignalCode::QrWifiOpen, &ssid),
         Some(t) => {
@@ -951,10 +1116,11 @@ fn wifi(rest: &str, out: &mut Out<'_>) -> WifiRead {
             }
         }
     }
-    if let Some(h) = hidden {
-        out.field("hidden", &h);
+    if let Some(h) = &hidden {
+        out.field("hidden", h);
     }
-    for value in &enterprise {
+    let shown = security.iter().chain(&hidden).filter(|v| !is_word(v));
+    for value in enterprise.iter().chain(shown) {
         out.link(value);
     }
     let tail = out.clean(tail, End::Exact);
@@ -1009,11 +1175,15 @@ impl Contact {
         }
         if let Some(name) = &self.name {
             out.field("name", name);
+            out.link(name);
         }
         for tel in &self.tels {
             match normalize_number(tel) {
                 Some(n) => out.phone("tel", &n),
-                None => out.repeated("tel", tel),
+                None => {
+                    out.repeated("tel", tel);
+                    out.link(tel);
+                }
             }
         }
         if self.hidden_premium {
@@ -1021,13 +1191,23 @@ impl Contact {
         }
         for email in &self.emails {
             out.repeated("email", email);
-            out.link(email);
+            out.address(email);
         }
         for url in &self.urls {
             out.repeated("url", url);
-            out.link(url);
+            out.address(url);
         }
         Some(())
+    }
+
+    /// Leaves its values for the links, with no field.
+    fn link(&self, out: &mut Out<'_>) {
+        for text in self.name.iter().chain(&self.tels) {
+            out.link(text);
+        }
+        for address in self.emails.iter().chain(&self.urls) {
+            out.address(address);
+        }
     }
 
     fn add(list: &mut Vec<String>, value: &str) {
@@ -1039,8 +1219,10 @@ impl Contact {
 }
 
 /// `MECARD:`: `KEY:VALUE` segments separated by `;`, escaped like `WIFI:`. `N` (the first one),
-/// `TEL`, `EMAIL` and `URL` are read; every other key, and a segment with no key, is skipped. Each
-/// segment is redacted whole (a `P:` MECARD key included) before it is split and unescaped.
+/// `TEL`, `EMAIL` and `URL` are fields; every other value (a `NOTE`, an `ADR`…), and a segment with
+/// no key or with a key that is more than a word, is text that a contacts app may show, and goes to
+/// the links. Each segment is redacted whole (a `P:` MECARD key included) before it is split and
+/// unescaped.
 fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let mut contact = Contact::default();
     // A wifi text in a value goes on over the card's next segments, as a reader of the card sees it.
@@ -1053,37 +1235,35 @@ fn mecard(rest: &str, out: &mut Out<'_>) -> Option<()> {
         let segment = rest.get(a..b).unwrap_or_default();
         let segment = out.clean_in(segment, End::Exact, &runs_within(&runs, a, b));
         let Some((key, value)) = split_key(&segment) else {
+            out.link(&unescape(&segment));
             continue;
         };
         let value = unescape(value);
-        match key.to_ascii_uppercase().as_str() {
+        match key.trim().to_ascii_uppercase().as_str() {
             "N" if contact.name.is_none() && !value.trim().is_empty() => {
                 contact.name = Some(value.trim().to_string());
             }
             "TEL" => Contact::add(&mut contact.tels, &value),
             "EMAIL" => Contact::add(&mut contact.emails, &value),
             "URL" => Contact::add(&mut contact.urls, &value),
-            _ => {}
+            _ if is_syntax(key.trim(), MECARD_KEYS) => out.link(&value),
+            _ => unknown_segment(&segment, key, &value, out),
         }
     }
     contact.emit(out)
 }
 
 /// A vCard (2.1, 3.0 or 4.0): lines unfolded (a line starting with a space or a tab continues the
-/// one before), a group prefix (`item1.`) and parameters (`;TYPE=…`) dropped. `FN`, else `N` (its
-/// non-empty components joined by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are
-/// read. Without an `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines
-/// unfolded), a property whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a
-/// premium-rate `TEL` still raises its signal), and each value is redacted before it is unescaped.
+/// one before), a group prefix (`item1.`) dropped. `FN`, else `N` (its non-empty components joined
+/// by spaces), `TEL` (without a `tel:` prefix), `EMAIL` and `URL` are fields. Every other value (a
+/// `NOTE`, an `ADR`…), and a name with parameters (`;TYPE=…`) that is more than words, go to the
+/// links; but not a picture or a sound ([`is_media`]), nor a key, in base64. Any other value in an encoding
+/// that nobody decodes leaves the check not complete ([`IssueCode::Unparsable`]). Without an
+/// `END:VCARD` line it is malformed. With a `WIFI` marker in it (its lines unfolded), a property
+/// whose head ends with a `P` key ([`head_ends_with_p_key`]) is hidden (a premium-rate `TEL` still
+/// raises its signal), and each value is redacted before it is unescaped.
 fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
-    let mut lines: Vec<String> = Vec::new();
-    for raw in body.split('\n') {
-        let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
-            (Some(more), Some(last)) => last.push_str(more),
-            _ => lines.push(raw.to_string()),
-        }
-    }
+    let lines = unfolded(body, false);
     if !lines
         .iter()
         .any(|l| l.trim().eq_ignore_ascii_case("END:VCARD"))
@@ -1092,13 +1272,40 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
     }
     // A marker split by a fold shows only in the unfolded line.
     out.armed = out.armed || lines.iter().any(|l| has_wifi_marker(l));
+    read_folded(body, &lines, out);
+    properties(&lines, out).emit(out)
+}
+
+/// Reads `body`, a card whose lines without the space of each fold are `lines`, with that space, into
+/// [`Out::folded`].
+fn read_folded(body: &str, lines: &[String], out: &mut Out<'_>) {
+    let folded = unfolded(body, true);
+    if folded == lines {
+        return;
+    }
+    let mut other = Out::new(out.limits, out.armed);
+    let contact = properties(&folded, &mut other);
+    contact.link(&mut other);
+    out.folded = other.links;
+    out.hidden.append(&mut other.hidden);
+    for issue in other.issues {
+        out.doubt(issue);
+    }
+}
+
+/// The properties of a vCard, or of a calendar event, whose unfolded lines are `lines`: the fields of
+/// a contact are returned, and the rest goes to the links.
+fn properties(lines: &[String], out: &mut Out<'_>) -> Contact {
     let mut contact = Contact::default();
     let mut n_name = None;
-    for line in &lines {
+    for line in lines {
         let Some((head, value)) = line.split_once(':') else {
+            let text = out.clean(line, End::Wide);
+            out.link(&vcard_unescape(&text));
             continue;
         };
-        let name = head.split(';').next().unwrap_or_default();
+        let (name, parameters) = head.split_once(';').unwrap_or((head, ""));
+        let full_name = name;
         let name = name
             .rsplit('.')
             .next()
@@ -1114,7 +1321,38 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             continue;
         }
         let value = out.clean(value, End::Wide);
+        // What is syntax: the group of an app and a known name.
+        let (group, _) = full_name.rsplit_once('.').unwrap_or_default();
+        let own = if is_group(group) {
+            head.get(group.len() + 1..).unwrap_or_default()
+        } else {
+            head
+        };
+        let known = is_syntax(&name, PROPERTIES) && (group.is_empty() || is_group(group));
+        let head = vcard_unescape(&out.clean(head, End::Wide));
+        if own.contains('.') || !is_word(own) {
+            // More than a name and words.
+            out.link(&head);
+        } else {
+            out.value(&head, QrRead::Whole);
+        }
+        if !known {
+            let own = out.clean(own, End::Wide).into_owned();
+            out.value(&vcard_unescape(&format!("{own}:{value}")), QrRead::Raw);
+        }
+        let encoding = encoding(parameters);
+        if encoding != Encoding::Quoted && MEDIA.contains(&name.as_str()) && is_media(&value) {
+            continue;
+        }
+        if encoding != Encoding::None {
+            if encoding == Encoding::Base64 && name == "KEY" && is_base64(&value) {
+                continue;
+            }
+            // It is searched as it is written, and nobody can say what it reads as.
+            out.doubt(IssueCode::Unparsable);
+        }
         match name.as_str() {
+            "BEGIN" | "END" | "VERSION" if is_structure(&value) => {}
             "FN" if contact.name.is_none() => {
                 let v = vcard_unescape(&value);
                 if !v.trim().is_empty() {
@@ -1140,13 +1378,234 @@ fn vcard(body: &str, out: &mut Out<'_>) -> Option<()> {
             }
             "EMAIL" => Contact::add(&mut contact.emails, &vcard_unescape(&value)),
             "URL" => Contact::add(&mut contact.urls, &vcard_unescape(&value)),
-            _ => {}
+            "ADR" | "GEO" | "ORG" if known => {
+                for part in split_unescaped(&value, ';') {
+                    out.link(&vcard_unescape(part));
+                }
+            }
+            // The name of the program that wrote the card.
+            "PRODID" if known => out.unjudged(&vcard_unescape(&value)),
+            _ if known => out.link(&vcard_unescape(&value)),
+            _ => out.unjudged(&vcard_unescape(&value)),
         }
     }
     if contact.name.is_none() {
         contact.name = n_name;
+    } else if let Some(name) = n_name {
+        out.link(&name);
     }
-    contact.emit(out)
+    contact
+}
+
+/// The forms of `KEY:VALUE;` segments that are a text here and a bookmark, a mail or a contact for
+/// some apps, each with its keys and the ones whose value is an address.
+const SEGMENTED: [(&str, &str, &str); 4] = [
+    ("MECARD:", MECARD_KEYS, " EMAIL URL "),
+    ("MEBKM:", " TITLE URL ", " URL "),
+    ("MATMSG:", " BODY SUB TO ", " TO "),
+    ("BIZCARD:", " A B C E F M N T X ", " E "),
+];
+
+/// A segment with a key that nobody knows: the whole of it is text, and its value may be read alone.
+fn unknown_segment(segment: &str, key: &str, value: &str, out: &mut Out<'_>) {
+    out.value(&unescape(segment), QrRead::Raw);
+    if !is_word(key.trim()) {
+        out.unjudged(&unescape(key));
+    }
+    out.unjudged(value);
+}
+
+/// Reads the values of `text`, a content that is of no other kind but that some apps read by its
+/// fields: `URL:` and `URI:`, `URLTO:title:url`, the [`SEGMENTED`] forms, and the lines that start
+/// with `BEGIN:` (a calendar event, a contact that cannot be read as one). `None` for any other text.
+fn fields_of_text(text: &str, out: &mut Out<'_>) -> Option<()> {
+    let body = text.trim().trim_start_matches('\u{feff}').trim_start();
+    // With a space it is a sentence.
+    let is_address = |url: &str| {
+        let space = |c: char| c.is_whitespace() && !matches!(c, '\t' | '\n' | '\r');
+        !url.is_empty() && !url.contains(space)
+    };
+    let url = strip_prefix_ci(body, "URL:").or_else(|| strip_prefix_ci(body, "URI:"));
+    if let Some(url) = url.map(str::trim).filter(|url| is_address(url)) {
+        out.address(url);
+        return Some(());
+    }
+    if let Some((title, url)) = strip_prefix_ci(body, "URLTO:").and_then(|r| r.split_once(':'))
+        && is_address(url.trim())
+    {
+        out.link(title);
+        out.address(url.trim());
+        return Some(());
+    }
+    for (prefix, keys, addresses) in SEGMENTED {
+        let Some(rest) = strip_prefix_ci(body, prefix) else {
+            continue;
+        };
+        for segment in split_unescaped(rest, ';') {
+            read_segment(segment, keys, addresses, unescape, out);
+            // Some apps read `\n` as a line break.
+            if unescape(segment) != vcard_unescape(segment) {
+                read_segment(segment, keys, addresses, vcard_unescape, out);
+            }
+        }
+        return Some(());
+    }
+    let kind = strip_prefix_ci(first_line(body), "BEGIN:")?;
+    if kind.is_empty() || !kind.trim().bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let lines = unfolded(body, false);
+    read_folded(body, &lines, out);
+    properties(&lines, out).link(out);
+    Some(())
+}
+
+/// Reads a segment of a [`SEGMENTED`] form with those `keys` and `addresses`, its escapes read with
+/// `read`.
+fn read_segment(
+    segment: &str,
+    keys: &str,
+    addresses: &str,
+    read: fn(&str) -> String,
+    out: &mut Out<'_>,
+) {
+    let Some((key, value)) = split_key(segment) else {
+        out.link(&read(segment));
+        return;
+    };
+    let value = read(value);
+    if is_known(key.trim(), addresses) {
+        out.address(value.trim());
+    } else if is_syntax(key.trim(), keys) {
+        out.link(&value);
+    } else {
+        unknown_segment(segment, key, &value, out);
+    }
+}
+
+/// The lines of a vCard, or of a calendar event: one that starts with a space or a tab goes on with
+/// the one before, without that space or tab, or, with `keep`, with it.
+fn unfolded(body: &str, keep: bool) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for raw in body.split('\n') {
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        match (raw.strip_prefix([' ', '\t']), lines.last_mut()) {
+            (Some(more), Some(last)) => last.push_str(if keep { raw } else { more }),
+            _ => lines.push(raw.to_string()),
+        }
+    }
+    lines
+}
+
+/// The properties of a contact (vCard 2.1 to 4.0) and of a calendar event. The name of any other one
+/// is text, like its value.
+const PROPERTIES: &str = " ADR AGENT ANNIVERSARY BDAY CALADRURI CALURI CATEGORIES CLASS CLIENTPIDMAP \
+    EMAIL FBURL FN GENDER GEO IMPP KEY KIND LABEL LANG LOGO MAILER MEMBER N NAME NICKNAME NOTE ORG PHOTO \
+    PRODID PROFILE RELATED REV ROLE SORT-STRING SOUND SOURCE TEL TITLE TZ UID URL VERSION XML \
+    ACTION ATTACH ATTENDEE BEGIN CALSCALE COMMENT CONTACT CREATED DESCRIPTION DTEND DTSTAMP DTSTART DUE \
+    DURATION END EXDATE LAST-MODIFIED LOCATION METHOD ORGANIZER PRIORITY RDATE RECURRENCE-ID RESOURCES \
+    RRULE SEQUENCE STATUS SUMMARY TRANSP TRIGGER TZID TZNAME TZOFFSETFROM TZOFFSETTO TZURL ";
+/// The keys of a MECARD.
+const MECARD_KEYS: &str = " ADR BDAY EMAIL MEMO N NICKNAME NOTE ORG SOUND TEL TEL-AV URL ";
+/// The keys of the query of a phone number, a mail, a place or a payment.
+const QUERY_KEYS: &str = " ADDRESS AMOUNT BCC BODY CC EXP GAS GASLIMIT GASPRICE IN-REPLY-TO LABEL \
+    LIGHTNING MESSAGE Q R SUBJECT TIME TO UINT256 VALUE Z ";
+
+/// `key`, whatever its letter case, is one of `keys`, each between spaces.
+fn is_known(key: &str, keys: &str) -> bool {
+    !key.is_empty()
+        && !key.contains(' ')
+        && keys.contains(&format!(" {} ", key.to_ascii_uppercase()))
+}
+
+/// `key` is a word that an app writes, and no text of a person: one of `keys`, or an extension (`X-`
+/// and ASCII letters, digits and hyphens).
+fn is_syntax(key: &str, keys: &str) -> bool {
+    let is_extension = strip_prefix_ci(key, "X-").is_some_and(|name| {
+        let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        !name.is_empty() && name.bytes().all(is_word)
+    });
+    is_extension || is_known(key, keys)
+}
+
+/// `group` is what an app writes before the name of a property to join it to another (`item1`).
+fn is_group(group: &str) -> bool {
+    strip_prefix_ci(group, "item").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The properties of a vCard that hold a picture or a sound.
+const MEDIA: [&str; 3] = ["PHOTO", "LOGO", "SOUND"];
+
+/// How the value of a vCard property is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    /// As it reads.
+    None,
+    /// In base64.
+    Base64,
+    /// In quoted-printable, whatever else it says too.
+    Quoted,
+}
+
+/// The encoding that the parameters of a vCard property name: `ENCODING=…`, or the name alone in a
+/// vCard 2.1. Nobody decodes it here.
+fn encoding(parameters: &str) -> Encoding {
+    let mut found = Encoding::None;
+    for parameter in parameters.split([';', ',']) {
+        let (key, name) = parameter.split_once('=').unwrap_or(("ENCODING", parameter));
+        let name = name.trim().trim_matches('"');
+        let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+        if !key.trim().eq_ignore_ascii_case("ENCODING") {
+            continue;
+        }
+        if is(&["QUOTED-PRINTABLE", "Q"]) {
+            return Encoding::Quoted;
+        }
+        if is(&["BASE64", "B"]) {
+            found = Encoding::Base64;
+        }
+    }
+    found
+}
+
+/// `value` has only the characters of base64: no address can be written in it.
+fn is_base64(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"+/= \t".contains(&b))
+}
+
+/// `value` is a picture or a sound in base64, alone or in a `data:` address of an `image/` or an
+/// `audio/` type. Not an SVG picture, which may hold links.
+fn is_media(value: &str) -> bool {
+    let is_type = |name: &str| {
+        let name = strip_prefix_ci(name, "image/").or_else(|| strip_prefix_ci(name, "audio/"));
+        let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+        name.is_some_and(|name| !name.is_empty() && name.bytes().all(is_word))
+    };
+    let data = strip_prefix_ci(value, "data:").and_then(|rest| rest.split_once(";base64,"));
+    match data {
+        Some((name, data)) => is_type(name) && is_base64(data),
+        None => is_base64(value),
+    }
+}
+
+/// A word of `text` is a `data:` address: a whole page may be written in it.
+fn holds_data(text: &str) -> bool {
+    text.split_whitespace()
+        .any(|word| strip_prefix_ci(word, "data:").is_some_and(|rest| rest.contains(',')))
+}
+
+/// The value of a `BEGIN`, `END` or `VERSION` line of a vCard.
+fn is_structure(value: &str) -> bool {
+    let value = value.trim();
+    value.eq_ignore_ascii_case("VCARD") || ["2.1", "3.0", "4.0"].contains(&value)
+}
+
+/// `text` has only ASCII letters, digits, `-`, `=`, `,` and `;`: no address.
+fn is_word(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-=,;".contains(&b))
 }
 
 /// vCard escapes: `\n` and `\N` are a line break, `\` before anything else is that character.
@@ -1187,7 +1646,7 @@ fn smsto(rest: &str, out: &mut Out<'_>) -> Option<()> {
 }
 
 /// `sms:number[,number…][?body=…]` (RFC 5724; also `mms:`). Each number may carry `;` parameters,
-/// which are dropped. Every number must read as one. A URI is redacted whole before it is split
+/// which go to the links as every value of the query does. Every number must read as one. A URI is redacted whole before it is split
 /// and decoded ([`End::Wide`]): its `?`, `&` and `=` end no password.
 fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
@@ -1195,16 +1654,17 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let (recipients, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut numbers = Vec::new();
     for recipient in recipients.split(',') {
-        let number = recipient.split(';').next().unwrap_or_default();
+        let (number, parameters) = recipient.split_once(';').unwrap_or((recipient, ""));
         numbers.push(normalize_number(&percent_decode(number))?);
+        out.parameters(parameters);
     }
     for number in &numbers {
         out.phone("number", number);
     }
     if let Some(body) = param(query, "body").filter(|b| !b.is_empty()) {
         out.field("message", &body);
-        out.link(&body);
     }
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1212,9 +1672,10 @@ fn sms_uri(rest: &str, out: &mut Out<'_>) -> Option<()> {
 fn tel(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
     let rest: &str = &cleaned;
-    let number = rest.split(';').next().unwrap_or_default();
+    let (number, parameters) = rest.split_once(';').unwrap_or((rest, ""));
     let number = normalize_number(&percent_decode(number))?;
     out.phone("number", &number);
+    out.parameters(parameters);
     Some(())
 }
 
@@ -1284,15 +1745,19 @@ fn mailto(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     for a in &to {
         out.repeated("to", a);
-        out.link(a);
+        out.address(a);
     }
     if let Some(subject) = param(query, "subject").filter(|s| !s.is_empty()) {
         out.field("subject", &subject);
-        out.link(&subject);
     }
-    if let Some(body) = param(query, "body") {
-        out.link(&body);
+    for (key, value) in params(query) {
+        if ["cc", "bcc"].iter().any(|k| key.eq_ignore_ascii_case(k)) {
+            for address in percent_decode(value).split(',') {
+                out.address(address.trim());
+            }
+        }
     }
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1303,7 +1768,7 @@ fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
     let cleaned = out.clean(rest, End::Wide);
     let rest: &str = &cleaned;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let coordinates = path.split(';').next().unwrap_or_default();
+    let (coordinates, parameters) = path.split_once(';').unwrap_or((path, ""));
     let parts: Vec<&str> = coordinates.split(',').collect();
     if !(2..=3).contains(&parts.len()) || !parts.iter().all(|p| is_decimal(p)) {
         return None;
@@ -1316,8 +1781,9 @@ fn geo(rest: &str, out: &mut Out<'_>) -> Option<()> {
     out.field("coordinates", coordinates);
     if let Some(q) = param(query, "q").filter(|q| !q.is_empty()) {
         out.field("query", &q);
-        out.link(&q);
     }
+    out.parameters(parameters);
+    query_links(query, true, out);
     Some(())
 }
 
@@ -1348,7 +1814,7 @@ fn bitcoin(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     out.field("method", "bitcoin");
     out.field("recipient", address);
-    query_links(query, out);
+    query_links(query, false, out);
     Some(())
 }
 
@@ -1376,15 +1842,16 @@ fn ethereum(rest: &str, out: &mut Out<'_>) -> Option<()> {
     }
     out.field("method", "ethereum");
     out.field("recipient", &recipient);
-    query_links(query, out);
+    out.link(&percent_decode(path));
+    query_links(query, false, out);
     Some(())
 }
 
 /// The SEPA credit transfer QR (EPC069-12, «Quick Response Code: guidelines to enable data
 /// capture for the initiation of a SEPA credit transfer»): lines `BCD`, version `001` or `002`,
 /// character set, `SCT` or `INST`, BIC, the recipient's name (not empty), the IBAN (letters and
-/// digits, at most 34), then amount, purpose, reference, text and information. The text and the
-/// information go to the links. Each line is redacted on its own.
+/// digits, at most 34), then amount, purpose, reference, text and information. Every line
+/// but the fixed ones and the IBAN goes to the links. Each line is redacted on its own.
 fn sepa(body: &str, out: &mut Out<'_>) -> Option<()> {
     let lines: Vec<String> = body
         .split('\n')
@@ -1407,10 +1874,13 @@ fn sepa(body: &str, out: &mut Out<'_>) -> Option<()> {
     out.field("method", "sepa");
     out.field("recipient", name);
     out.field("account", iban);
-    for i in [10, 11] {
-        if let Some(text) = line(i) {
-            out.link(text.trim());
-        }
+    // Not the fixed lines nor the account.
+    for (_, text) in lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| ![0, 1, 3, 6].contains(i))
+    {
+        out.link(text.trim());
     }
     Some(())
 }
@@ -1507,10 +1977,10 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Every value of a query, percent-decoded, for the links. When the query, once decoded, holds a
+/// Every value of a query, percent-decoded, for the links; the `q` of a `place` is only its label. When the query, once decoded, holds a
 /// `WIFI` marker, a value whose decoded name holds a `P` key (`xP%3A=secret`) is dropped: the `=`
 /// split its password off the key. (A key written as it is, `P:=secret`, was cut before.)
-fn query_links(query: &str, out: &mut Out<'_>) {
+fn query_links(query: &str, place: bool, out: &mut Out<'_>) {
     let pairs: Vec<(String, String)> = params(query)
         .map(|(k, v)| (percent_decode(k), percent_decode(v)))
         .collect();
@@ -1520,10 +1990,25 @@ fn query_links(query: &str, out: &mut Out<'_>) {
             .any(|(k, v)| has_wifi_marker(k) || has_wifi_marker(v));
     let in_run = !wifi_runs(&percent_decode(query)).is_empty();
     for (name, value) in &pairs {
+        // A name alone (`?phish.example`) is all there is to show.
+        let text = if value.is_empty() { name } else { value };
         if armed && has_p_key(name, in_run) {
-            out.hide(value);
+            out.hide(text);
         } else {
-            out.link(value);
+            if value.is_empty() {
+                out.link(name);
+            } else if name.eq_ignore_ascii_case("q") && place {
+                // The label of a place.
+                out.unjudged(value);
+            } else if is_syntax(name, QUERY_KEYS) {
+                out.link(value);
+            } else {
+                if !is_word(name) {
+                    out.unjudged(name);
+                }
+                out.value(&format!("{name}={value}"), QrRead::Raw);
+                out.unjudged(value);
+            }
         }
     }
 }

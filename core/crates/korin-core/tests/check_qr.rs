@@ -38,7 +38,7 @@ fn codes(s: &QrSummary) -> Vec<SignalCode> {
 fn assert_no_secret(s: &QrSummary, secret: &str) {
     let debug = format!("{s:?}");
     assert!(!debug.contains(secret), "{secret:?} leaked: {debug}");
-    assert!(!s.text_for_links.contains(secret));
+    assert!(!s.text_for_links().contains(secret));
     for (_, v) in &s.fields {
         assert!(!v.contains(secret));
     }
@@ -134,10 +134,11 @@ fn vcard_urls_go_to_links() {
     assert_eq!(all(&s, "tel"), vec!["+34600112233"]);
     assert_eq!(all(&s, "email"), vec!["ana@correo.example"]);
     assert_eq!(all(&s, "url"), vec!["https://shop.example/oferta"]);
-    assert!(s.text_for_links.contains("https://shop.example/oferta"));
-    assert!(s.text_for_links.contains("ana@correo.example"));
-    // Only the name, phones, e-mails and URLs: the note is not a field.
-    assert!(!format!("{s:?}").contains("llama ya"));
+    assert!(s.text_for_links().contains("https://shop.example/oferta"));
+    assert!(s.text_for_links().contains("ana@correo.example"));
+    // Only the name, phones, e-mails and URLs are fields: the note is only read.
+    assert!(!format!("{:?}", s.fields).contains("llama ya"));
+    assert!(s.text_for_links().contains("llama ya"));
     assert!(s.signals.is_empty());
 }
 
@@ -181,7 +182,7 @@ fn plain_text_is_text() {
     assert_eq!(s.kind, QrKind::Text);
     assert!(s.fields.is_empty());
     assert!(s.signals.is_empty());
-    assert_eq!(s.text_for_links, text);
+    assert_eq!(s.text_for_links(), text);
 }
 
 // --- Kinds and codes --------------------------------------------------------------------------
@@ -230,7 +231,7 @@ fn wifi_wpa_has_no_signal_and_hidden_is_a_field() {
         vec!["ssid", "security", "hidden"]
     );
     // The SSID goes to the links (a network named after a site); nothing else of the wifi does.
-    assert_eq!(s.text_for_links, "Casa");
+    assert_eq!(s.text_for_links(), "Casa");
 }
 
 /// The WPA2-Enterprise and WPA3 values (`E A I PH2 R K`) are no fields, but they go to the links:
@@ -243,11 +244,11 @@ fn wifi_eap_values_go_to_links() {
         s.fields.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
         vec!["ssid", "security"]
     );
-    assert_eq!(s.text_for_links, "Uni\nPEAP\nMSCHAPV2\nanon\nalumno");
+    assert_eq!(s.text_for_links(), "Uni\nPEAP\nMSCHAPV2\nanon\nalumno");
     assert_no_secret(&s, "pw-eap-1");
     let s = qr("WIFI:S:n;T:WPA2-EAP;I:https://evil.example/login;;");
     assert_eq!(s.kind, QrKind::Wifi);
-    assert!(s.text_for_links.contains("https://evil.example/login"));
+    assert!(s.text_for_links().contains("https://evil.example/login"));
     assert!(s.issues.is_empty());
 }
 
@@ -259,7 +260,7 @@ fn wifi_without_ssid_is_text_without_password() {
     let s = qr("WIFI:T:WPA;P:Sup3rSecret;;");
     assert_eq!(s.kind, QrKind::Text);
     assert_no_secret(&s, "Sup3rSecret");
-    assert!(s.text_for_links.contains("WPA"));
+    assert!(s.text_for_links().contains("WPA"));
 }
 
 #[test]
@@ -306,9 +307,9 @@ fn malformed_wifi_keeps_what_comes_before_the_password() {
     // ZXing reads an open network here (`S:` and no `T:`).
     assert_eq!(s.kind, QrKind::Wifi);
     assert!(s.fields.is_empty());
-    assert!(s.text_for_links.contains("login.example"));
+    assert!(s.text_for_links().contains("login.example"));
     // After the password nothing is kept: it may be part of the password.
-    assert!(!s.text_for_links.contains("later.example"));
+    assert!(!s.text_for_links().contains("later.example"));
 }
 
 #[test]
@@ -379,14 +380,14 @@ fn sms_forms_are_read() {
         Some("Gana un premio en https://premio.example")
     );
     assert_eq!(codes(&s), vec![SignalCode::QrPremiumNumber]);
-    assert!(s.text_for_links.contains("https://premio.example"));
+    assert!(s.text_for_links().contains("https://premio.example"));
 
     let s = qr("sms:905123456,+34600111222?body=Vota%20ya%20en%20vota.example");
     assert_eq!(s.kind, QrKind::Sms);
     assert_eq!(all(&s, "number"), vec!["905123456", "+34600111222"]);
     assert_eq!(field(&s, "message"), Some("Vota ya en vota.example"));
     assert_eq!(codes(&s), vec![SignalCode::QrPremiumNumber]);
-    assert!(s.text_for_links.contains("vota.example"));
+    assert!(s.text_for_links().contains("vota.example"));
 
     let s = qr("smsto:600111222");
     assert_eq!(s.kind, QrKind::Sms);
@@ -405,7 +406,7 @@ fn bad_numbers_are_text() {
     ] {
         let s = qr(payload);
         assert_eq!(s.kind, QrKind::Text, "{payload}");
-        assert_eq!(s.text_for_links, payload);
+        assert_eq!(s.text_for_links(), payload);
     }
 }
 
@@ -427,9 +428,9 @@ fn mecard_is_a_contact() {
     assert_eq!(all(&s, "tel"), vec!["600112233"]);
     assert_eq!(all(&s, "email"), vec!["ana@correo.example"]);
     assert_eq!(all(&s, "url"), vec!["shop.example"]);
-    assert!(s.text_for_links.contains("shop.example"));
-    assert!(s.text_for_links.contains("ana@correo.example"));
-    assert!(!s.text_for_links.contains("600112233"));
+    assert!(s.text_for_links().contains("shop.example"));
+    assert!(s.text_for_links().contains("ana@correo.example"));
+    assert!(!s.text_for_links().contains("600112233"));
 }
 
 #[test]
@@ -454,7 +455,7 @@ fn contact_without_name_phone_mail_or_url_is_text() {
     ] {
         let s = qr(payload);
         assert_eq!(s.kind, QrKind::Text, "{payload:?}");
-        assert_eq!(s.text_for_links, payload);
+        assert!(s.text_for_links().ends_with(payload));
     }
 }
 
@@ -471,7 +472,7 @@ fn repeated_fields_are_capped() {
         korin_core::check::qr::MAX_REPEATED_FIELD
     );
     // Every URL still goes to the links.
-    assert!(s.text_for_links.contains("https://s19.example"));
+    assert!(s.text_for_links().contains("https://s19.example"));
 }
 
 /// Plan Step 1: the first five values of a repeated key are kept, in order; the sixth is not.
@@ -506,8 +507,8 @@ fn mailto_is_email() {
     assert_eq!(s.kind, QrKind::Email);
     assert_eq!(field(&s, "to"), Some("soporte@banco.example"));
     assert_eq!(field(&s, "subject"), Some("Urgente"));
-    assert!(s.text_for_links.contains("soporte@banco.example"));
-    assert!(s.text_for_links.contains("https://banco.example.test/"));
+    assert!(s.text_for_links().contains("soporte@banco.example"));
+    assert!(s.text_for_links().contains("https://banco.example.test/"));
     assert_eq!(qr("mailto:").kind, QrKind::Text);
     assert_eq!(qr("mailto:?to=a%40b.example").kind, QrKind::Email);
 }
@@ -544,7 +545,7 @@ fn crypto_payments_name_the_recipient() {
         Some("bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh")
     );
     assert_eq!(s.fields.len(), 2);
-    assert!(s.text_for_links.contains("https://pay.example/i"));
+    assert!(s.text_for_links().contains("https://pay.example/i"));
 
     let s = qr("ethereum:pay-0xfb6916095ca1df60bb79Ce92ce3ea74c37c5d359@1?value=2.014e18");
     assert_eq!(s.kind, QrKind::Payment);
@@ -586,12 +587,12 @@ fn http_links_are_url() {
     let s = qr("  HTTPS://banco.example.test/login \n");
     assert_eq!(s.kind, QrKind::Url);
     assert!(s.fields.is_empty());
-    assert_eq!(s.text_for_links, "HTTPS://banco.example.test/login");
+    assert_eq!(s.text_for_links(), "HTTPS://banco.example.test/login");
     assert_eq!(qr("http://a.example").kind, QrKind::Url);
     // A link followed by more text is a text with a link in it.
     let t = "https://a.example y más";
     assert_eq!(qr(t).kind, QrKind::Text);
-    assert_eq!(qr(t).text_for_links, t);
+    assert_eq!(qr(t).text_for_links(), t);
     assert_eq!(qr("www.a.example").kind, QrKind::Text);
 }
 
@@ -767,15 +768,15 @@ fn embedded_wifi_redaction_keeps_links() {
     let s = qr("Wifi del bar: WIFI:S:Bar;T:WPA;P:pw-zz9;; carta en http://carta.example/menu");
     assert_eq!(s.kind, QrKind::Text);
     assert_no_secret(&s, "pw-zz9");
-    assert!(s.text_for_links.contains("http://carta.example/menu"));
-    assert!(s.text_for_links.contains("S:Bar"));
+    assert!(s.text_for_links().contains("http://carta.example/menu"));
+    assert!(s.text_for_links().contains("S:Bar"));
     // `wifi:` in the userinfo of a link is not a wifi text with a password: the host stays.
     let s = qr("https://wifi:pass@evil.example/login");
     assert_eq!(s.kind, QrKind::Url);
-    assert_eq!(s.text_for_links, "https://wifi:pass@evil.example/login");
+    assert_eq!(s.text_for_links(), "https://wifi:pass@evil.example/login");
     let s = qr("https://shop.example/x?WIFI:S:net;P:pw-zz9;;");
     assert!(
-        s.text_for_links
+        s.text_for_links()
             .starts_with("https://shop.example/x?WIFI:S:net;")
     );
     assert_no_secret(&s, "pw-zz9");
@@ -795,7 +796,7 @@ fn malformed_wifi_fallback_keeps_only_leading_s_t_h() {
     ] {
         let s = qr(payload);
         assert_eq!(s.kind, QrKind::Text, "{payload}");
-        assert_eq!(s.text_for_links, "S:net\nT:WPA", "{payload}");
+        assert_eq!(s.text_for_links(), "S:net\nT:WPA", "{payload}");
         assert_no_secret(&s, "secret");
     }
 }
@@ -806,7 +807,7 @@ fn text_after_wifi_terminator_stays_wifi_and_goes_to_links() {
     let s = qr("WIFI:S:n;T:WPA;P:pw-zz9;;https://evil.example");
     assert_eq!(s.kind, QrKind::Wifi);
     assert_eq!(field(&s, "ssid"), Some("n"));
-    assert_eq!(s.text_for_links, "n\nhttps://evil.example");
+    assert_eq!(s.text_for_links(), "n\nhttps://evil.example");
     assert_no_secret(&s, "pw-zz9");
     // A password after the terminator is still a password.
     let s = qr("WIFI:S:n;T:WPA;;P:pw-zz9;;");
@@ -945,9 +946,9 @@ fn wifi_text_never_hides_a_link() {
         let s = qr(payload);
         assert_eq!(s.kind, kind, "{payload}");
         assert!(
-            s.text_for_links.contains(link),
+            s.text_for_links().contains(link),
             "{payload}: {:?}",
-            s.text_for_links
+            s.text_for_links()
         );
         assert!(s.issues.is_empty(), "{payload}");
     }
@@ -993,7 +994,7 @@ fn shop_psl() -> PublicSuffixes {
 /// Whether the result can never be «Sin coincidencias» for a listed `host`: either the text for
 /// links still shows it to the list check, or the issue is raised.
 fn host_reaches_the_lists(s: &QrSummary, psl: &PublicSuffixes, host: &str) -> bool {
-    let found = extract(&s.text_for_links, Some(psl), &CheckLimits::default());
+    let found = extract(&s.text_for_links(), Some(psl), &CheckLimits::default());
     !s.issues.is_empty()
         || found.more > 0
         || found
@@ -1025,9 +1026,9 @@ fn capital_p_inside_a_host_never_hides_a_listed_domain() {
         for psl in [None, Some(&psl)] {
             let s = classify_qr(payload, psl, &CheckLimits::default()).expect("within the limit");
             assert!(
-                s.text_for_links.contains(shown),
+                s.text_for_links().contains(shown),
                 "{payload}: {:?}",
-                s.text_for_links
+                s.text_for_links()
             );
             assert!(s.issues.is_empty(), "{payload}");
         }
@@ -1040,7 +1041,7 @@ fn capital_p_inside_a_host_never_hides_a_listed_domain() {
         &CheckLimits::default(),
     )
     .expect("ok");
-    assert!(s.text_for_links.contains("WWW.EVIL.SHOP:8080/LOGIN"));
+    assert!(s.text_for_links().contains("WWW.EVIL.SHOP:8080/LOGIN"));
     let s = qr(r"MECARD:N:x;URL:WIFI\:S\:n;URL:WWW.EVIL.SHOP:8080;;");
     assert_eq!(all(&s, "url"), vec!["WIFI:S:n", "WWW.EVIL.SHOP:8080"]);
     for payload in [
@@ -1089,9 +1090,9 @@ fn wifi_mention_never_cuts_an_app_link() {
     ] {
         let s = qr(payload);
         assert!(
-            s.text_for_links.contains(link),
+            s.text_for_links().contains(link),
             "{payload}: {:?}",
-            s.text_for_links
+            s.text_for_links()
         );
         assert!(s.issues.is_empty(), "{payload}");
         assert_no_secret(&s, "pw;");
@@ -1137,7 +1138,7 @@ fn hidden_piece_inside_a_visible_link_still_counts() {
     for psl in [None, Some(&psl)] {
         let s = classify_qr(payload, psl, &CheckLimits::default()).expect("ok");
         assert_eq!(s.issues, vec![IssueCode::WifiPasswordHoldsAddress]);
-        assert!(!s.text_for_links.contains("https://evil.example"));
+        assert!(!s.text_for_links().contains("https://evil.example"));
     }
 }
 
@@ -1207,7 +1208,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2000))]
 
     /// Any text: no panic; every field and part within `part_bytes`; the text for links never
-    /// longer than the content; a QR-only signal only where it belongs.
+    /// longer than its bound; a QR-only signal only where it belongs.
     #[test]
     fn any_text_is_bounded(
         prefix in prop::sample::select(PREFIXES.to_vec()),
@@ -1223,7 +1224,9 @@ proptest! {
         for sig in &s.signals {
             prop_assert!(sig.part.len() <= part);
         }
-        prop_assert!(s.text_for_links.len() <= payload.len());
+        // A card that is read as a text is read without its escapes too, and its segments with an
+        // escaped line break in two ways.
+        prop_assert!(s.text_for_links().len() <= 3 * payload.len() + 1);
         for c in codes(&s) {
             match c {
                 SignalCode::QrWifiOpen | SignalCode::QrWifiWeak => prop_assert_eq!(s.kind, QrKind::Wifi),

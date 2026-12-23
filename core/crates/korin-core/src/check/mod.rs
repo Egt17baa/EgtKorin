@@ -12,6 +12,9 @@
 //!   [`Extracted`]).
 //! - [`fold`]: the folding that compares brand names with the words of a message
 //!   ([`fold_for_match`]).
+//! - `clock`: the deadline of one check, shared by everything that reads its text.
+//! - `gate`: the gate of plain writing, which every text of a complete check has passed.
+//! - `net`: the last net, which looks for the listed names in view that nothing else has named.
 //! - [`limits`]: the bounds every input is held to ([`CheckLimits`]).
 //! - [`lists`]: the lists one check reads, with the DNS filter's own matching rules
 //!   ([`CheckLists`]).
@@ -21,6 +24,7 @@
 //!   [`kps1_from_psl_dat`]).
 //! - [`qr`]: the content of a QR code once read, with the wifi password never returned
 //!   ([`classify_qr`], [`QrSummary`], [`QrKind`]).
+//! - `readings`: every name a stretch of text can be read as, and which one may be clean.
 //! - [`run`]: the whole check of a text or a QR code's content and its JSON report
 //!   ([`check_text`], [`check_qr`], [`CheckReport`]).
 //! - [`scripts`]: a coarse script of each character and mixed-script labels ([`script_of`],
@@ -31,15 +35,20 @@
 //! - [`verdict`]: the level aggregator ([`Level`], [`level_of`]).
 
 pub mod clean;
+mod clock;
 pub mod confusables;
 pub mod data;
+mod doubts;
 pub mod extract;
 pub mod fold;
+mod gate;
 pub mod limits;
 pub mod lists;
 pub mod message;
+mod net;
 pub mod psl;
 pub mod qr;
+mod readings;
 pub mod run;
 pub mod scripts;
 pub mod signals;
@@ -49,7 +58,7 @@ pub mod verdict;
 pub use clean::{CleanOutcome, clean_url};
 pub use confusables::{CONFUSABLES_SHA256, CONFUSABLES_VERSION, skeleton};
 pub use data::{Brand, CheckDataError, TrackingParams, parse_brands, parse_tracking_params};
-pub use extract::{Extracted, ItemSource, RawItem, extract, item_spans};
+pub use extract::{Extracted, ItemSource, QrRead, QrValue, RawItem, extract, item_spans};
 pub use fold::fold_for_match;
 pub use limits::CheckLimits;
 pub use lists::{

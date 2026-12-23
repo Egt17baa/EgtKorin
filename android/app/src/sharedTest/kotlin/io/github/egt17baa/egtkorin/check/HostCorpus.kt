@@ -110,6 +110,10 @@ internal object HostCorpus {
 
     private fun MatchResult.hex(): Int = groupValues[1].toInt(HEX)
 
+    /** What `HostParityTest` compares besides the corpus. */
+    const val SEED = 20_261_219L
+    const val MUTATIONS = 2_000
+
     private const val REJECTED = "!"
     private const val MAX_STEPS = 3
     private const val MAX_PARTS = 4
@@ -139,9 +143,39 @@ internal enum class HostParity {
      * «Comprobador»). It names no host and the link is never «Sin coincidencias», so there is nothing to compare.
      */
     NOT_A_DNS_NAME,
+
+    /**
+     * One of [REFUSED_LINKS], and the engine read no host, with `unparsable`: the URL Standard refuses the link and
+     * Chromium gives a host. Accepted only because the app says it could not check it: `HostParityTest` asserts that
+     * for each one. Any other link that Chromium reads and the engine does not is [DIFFERENT].
+     */
+    REFUSED_BY_THE_STANDARD,
     ;
 
     companion object {
+        /**
+         * Exactly the links of `HostParityTest` (the corpus and the mutations of its seed) that the URL Standard
+         * refuses and Chromium takes: a space in the name, or an IPv4 with a leading zero inside an IPv6. Seen with
+         * WebView 124, 145 and 149.
+         */
+        val REFUSED_LINKS: Set<String> =
+            setOf(
+                "hTtp://[::01.2.3.4]/",
+                "httPs://exa%20mple.test/",
+                "http://[::01.2.3.4]/",
+                "httpS://exa%20mple.test/",
+                "https://\\exa%20mple.test/",
+                "https://eXa%20mple.test./",
+                "https://eXa%20mple.te\u3002st/",
+                "https://exa%20Mple.test/",
+                "https://exa%20mpLe.test./",
+                "https://exa%20mple.t%7a\\est/",
+                "https://exa%20mple.teSt./",
+                "https://exa%20mple.te\\s%f3t/",
+                "https://exa%20mple.test/",
+                "https://exa%20mple.test/%b8",
+            )
+
         /**
          * [items] is how many links the engine's report has, [text] and [engine] the first one's text and host, and
          * [issues] its issues; [chromium] is the browser's host or null. Brackets of an IPv6 and one final dot (which
@@ -155,13 +189,17 @@ internal enum class HostParity {
             engine: String?,
             issues: List<String>,
             chromium: String?,
-        ): HostParity =
-            when {
+        ): HostParity {
+            val onlyChromium = text == link && engine == null && "unparsable" in issues && chromium != null
+            return when {
+                onlyChromium && link in REFUSED_LINKS -> REFUSED_BY_THE_STANDARD
+                onlyChromium -> DIFFERENT
                 items != 1 || text != link -> NOT_ONE_ITEM
                 engine == null && "bad_host" in issues && chromium != null -> NOT_A_DNS_NAME
                 engine?.let(::plain) == chromium?.let(::plain) -> SAME
                 else -> DIFFERENT
             }
+        }
 
         private fun plain(host: String): String = host.removeSuffix(".").removeSurrounding("[", "]")
     }

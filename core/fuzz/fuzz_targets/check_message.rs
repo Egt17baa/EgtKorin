@@ -9,15 +9,21 @@
 //! (never an e-mail), never on a host official of a brand the message names for that item
 //! (review m-4, director §108.1),
 //! at most one of each code per item; every `part` within `part_bytes`.
+//!
+//! And the oracle of `check_oracle`, shared with the sweep `check_run_oracle.rs`: about a name
+//! made from the input, bad news comes from any reading and good news only from the whole.
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use korin_core::check::{
     CheckLimits, CheckLists, CheckListsInput, ItemSource, ListInput, SignalCode, check_text,
-    item_spans, message_context, parse_brands,
+    extract, item_spans, message_context, parse_brands,
 };
 use korin_core::filter::{DomainSet, MatchKind};
 use libfuzzer_sys::fuzz_target;
+
+#[path = "../../crates/korin-core/tests/support/check_oracle.rs"]
+mod check_oracle;
 
 const KPS1: &str = "KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n";
 const BRANDS: &str = r#"{"version":1,"brands":[{"id":"paquetix","tokens":["paquetix","pqx"],"domains":["paquetix.test"],"homonyms":["paquetix-ciudad.test"],"names":["Paquetix","Ejem"]},{"id":"ejemplo","tokens":["ejemplo"],"domains":["ejemplo.test"],"names_cased":["Ejemplo","EJM"]}]}"#;
@@ -53,6 +59,7 @@ fuzz_target!(|data: &[u8]| {
         Some((json, text)) if parse_brands(json).is_ok() => (json, text),
         _ => (BRANDS, input.as_ref()),
     };
+    check_oracle::assert_agrees(text);
     let lists = CheckLists::load(CheckListsInput {
         phishing: ListInput::Bytes(&EMPTY),
         malware: ListInput::Bytes(&EMPTY),
@@ -81,7 +88,14 @@ fuzz_target!(|data: &[u8]| {
         Instant::now() + Duration::from_secs(3600),
         &limits,
     );
-    for (index, item) in report.items.iter().enumerate() {
+    // The report leaves out some items (a part of one that cannot be read) and adds others (a name
+    // with a symbol that a list names), so its items are found by their text.
+    let found = extract(text, lists.psl(), &limits);
+    for item in &report.items {
+        let index = found.items.iter().position(|i| i.text == item.text);
+        let Some(index) = index else {
+            continue;
+        };
         // The message as this item reads it, without the name it gives itself (§108.1).
         let own = msg.for_item(index);
         for code in MESSAGE_CODES {

@@ -104,6 +104,47 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/message-timing.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/message-timing.log" \
             || { echo "::error::message_of_64_kib_with_real_brands_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
+      # Bad news from any reading of a name, good news only from the whole (tests/support/check_oracle.rs): every
+      # Unicode character and every %XX, in four positions of a listed name, with an exact and a suffix entry, each
+      # in 8 of the oracle's frames chosen by a fixed seed (the fuzz targets read any name in any frame). Ignored in
+      # debug builds, where a part of it runs always; some three minutes in release on 4 cores.
+      # Also many names with two odd characters each. The step requires the two tests to have run and passed.
+      - name: every reading of a disguised name, every character (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_run_oracle -- --ignored --exact \
+            no_reading_is_missed_and_no_piece_is_clean_for_every_character no_reading_is_missed_with_two_odd_characters_many \
+            2>&1 | tee "$RUNNER_TEMP/run-oracle.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/run-oracle.log" \
+            || { echo "::error::the two whole sweeps of check_run_oracle did not run (no test matched a name)"; exit 1; }
+      # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
+      # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. And the
+      # last net (net.rs): no listed name in view, in any place of a text or of a QR code and however it is encoded,
+      # gives a good result. Ignored in debug builds, where a part of the three runs always; some fifteen minutes in
+      # release on 4 cores.
+      - name: the gate of plain writing and the last net, every sign and every code point (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
+            check::gate::tests::every_plain_shape_of_a_listed_name_is_danger check::gate::tests::no_code_point_glued_to_a_listed_name_gives_a_good_result \
+            check::net::tests::a_listed_name_in_every_place_is_never_a_good_result \
+            2>&1 | tee "$RUNNER_TEMP/gate.log"
+          grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$RUNNER_TEMP/gate.log" \
+            || { echo "::error::the three whole tests of the gate and of the net did not run (no test matched a name)"; exit 1; }
+      # The third judge of the link check: texts and QR codes with a disguised link, made in Python with its own
+      # Unicode table (scripts/disguised_links.py; a failure says that table's version). A few seconds here; the
+      # check-model job runs many more, by hand.
+      - name: generated links (release)
+        run: |
+          set -euo pipefail
+          python3 scripts/disguised_links.py 1 40000 > "$RUNNER_TEMP/generated.tsv"
+          cd core
+          KORIN_GENERATED="$RUNNER_TEMP/generated.tsv" cargo test --locked --release -p korin-core --test check_generated -- --ignored --exact no_generated_link_is_missed \
+            2>&1 | tee "$RUNNER_TEMP/generated.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/generated.log" \
+            || { echo "::error::no_generated_link_is_missed did not run (no test matched the name)"; exit 1; }
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the
@@ -331,6 +372,45 @@ jobs:
                 cargo "+$NIGHTLY" fuzz run "$t" "corpus/$t" "seeds/$t" -- -max_total_time="$FUZZ_SECONDS" ;;
               *) cargo "+$NIGHTLY" fuzz run "$t" -- -max_total_time="$FUZZ_SECONDS" ;;
             esac
+          done
+  # A second judge of the link check, apart from the oracle: a model of what a browser opens and millions of
+  # texts around a disguised name (tests/check_run_model.rs). The core job runs a small part on every push.
+  check-model:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+      - name: millions of texts against the model of a browser (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_run_model -- --ignored --nocapture --exact a_listed_name_the_model_opens_is_never_missed_in_millions_of_texts \
+            2>&1 | tee "$RUNNER_TEMP/check-model.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/check-model.log" \
+            || { echo "::error::the whole run of check_run_model did not run (no test matched the name)"; exit 1; }
+      - name: two million generated links (release)
+        run: |
+          set -euo pipefail
+          cd core
+          for seed in 2 3 4 5 6; do
+            python3 ../scripts/disguised_links.py "$seed" 400000 > "$RUNNER_TEMP/generated.tsv"
+            KORIN_GENERATED="$RUNNER_TEMP/generated.tsv" cargo test --locked --release -p korin-core --test check_generated -- --ignored --exact no_generated_link_is_missed \
+              2>&1 | tee "$RUNNER_TEMP/generated.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/generated.log" \
+              || { echo "::error::no_generated_link_is_missed did not run (no test matched the name)"; exit 1; }
           done
   # The core job skips the weekly schedule, so check new RUSTSEC advisories
   # against the locked graph there.

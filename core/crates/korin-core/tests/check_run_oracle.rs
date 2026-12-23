@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+//! Bad news from any reading, good news only from the whole (`support/check_oracle.rs`), about a
+//! listed name written with every Unicode character and every `%XX` in four positions. Each one is
+//! read in a few of the oracle's frames (userinfo, glued text, tails), chosen by a fixed seed; the
+//! fuzz targets read any name in any frame. The whole sweep is `#[ignore]`d and runs in release in
+//! `core.yml`; a part of it runs always.
+
+use std::collections::BTreeMap;
+
+use korin_core::check::{CheckLists, parse_host};
+use korin_core::filter::MatchKind;
+
+#[path = "support/check_oracle.rs"]
+mod check_oracle;
+use check_oracle::{
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, lists, path_fault, right_of,
+};
+
+/// Where the character is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Position {
+    /// At the start of the first label.
+    Start,
+    /// Inside the first label.
+    Inside,
+    /// Instead of the dot before the suffix.
+    Dot,
+    /// Inside the suffix.
+    Suffix,
+    /// Beside the dot, inside the name (tab and line breaks only).
+    BesideDot,
+}
+
+const POSITIONS: [Position; 4] = [
+    Position::Start,
+    Position::Inside,
+    Position::Dot,
+    Position::Suffix,
+];
+
+/// The name written with `unit` at `position`: `phish.test` for the exact entry, a subdomain of it
+/// for the suffix entry. With `other`, under a suffix that is not in the list.
+fn written(unit: &str, position: Position, kind: MatchKind, other: bool) -> String {
+    let (start, middle) = match kind {
+        MatchKind::Exact => ("ph", "ish"),
+        MatchKind::Suffix => ("ac", "ceso.phish"),
+    };
+    let (te, st) = if other { ("inva", "lid") } else { ("te", "st") };
+    match position {
+        Position::Start => format!("{unit}{start}{middle}.{te}{st}"),
+        Position::Inside => format!("{start}{unit}{middle}.{te}{st}"),
+        Position::Dot => format!("{start}{middle}{unit}{te}{st}"),
+        Position::Suffix => format!("{start}{middle}.{te}{unit}{st}"),
+        Position::BesideDot => format!("{start}{middle}.{unit}{te}{st}"),
+    }
+}
+
+/// What a unit is, for the counts.
+fn class(unit: &str) -> &'static str {
+    if unit.starts_with('%') {
+        return "escape";
+    }
+    if unit.contains(['\t', '\n', '\r']) {
+        return "tab or line break";
+    }
+    let probe = format!("a{unit}b");
+    let alnum = unit.chars().all(char::is_alphanumeric);
+    match parse_host(&probe) {
+        Ok(h) if h.unicode == probe && alnum => "letter",
+        Ok(h) if h.unicode == probe => "valid symbol",
+        Ok(h) if h.unicode == "ab" => "ignored",
+        Ok(_) if alnum => "mapped letter",
+        Ok(_) => "mapped sign",
+        Err(_) => "rejected alone",
+    }
+}
+
+type Counts = BTreeMap<(Fault, &'static str, Position, String), (usize, String)>;
+
+/// The names with one of `units`, each in `frames` frames.
+fn sweep(units: &[String], frames: usize) -> Counts {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let fixed = [MatchKind::Exact, MatchKind::Suffix].map(|k| lists([("phish.test", k)]));
+    let pieces = lists(["ish.test", "ceso.phish.test"].map(|n| (n, MatchKind::Exact)));
+    let is_fixed =
+        |h: &str| ["phish.test", "acceso.phish.test", "www.acceso.phish.test"].contains(&h);
+    let mut counts = Counts::new();
+    for units in units.chunks(512) {
+        let mut cases = Vec::new();
+        for unit in units {
+            let seed = unit.bytes().fold(20_261_222usize, |h, b| {
+                h.wrapping_mul(131).wrapping_add(usize::from(b))
+            });
+            let cut = unit.contains(['\t', '\n', '\r']);
+            let beside = cut.then_some(Position::BesideDot);
+            for (p, position) in POSITIONS.into_iter().chain(beside).enumerate() {
+                for f in 0..frames {
+                    let pick = seed.wrapping_add((p * frames + f).wrapping_mul(7_919));
+                    let kind = [MatchKind::Exact, MatchKind::Suffix][(pick / 3) % 2];
+                    let frame = Frame::nth(pick);
+                    // Only a link needs no suffix of the list.
+                    let other = frame.is_link() && (pick / 6).is_multiple_of(4);
+                    let name = written(unit, position, kind, other);
+                    let host = host_of(&name, frame, psl);
+                    cases.push((unit, position, kind, frame, name, host));
+                }
+            }
+        }
+        // The hosts that are not the fixed names, all in one list: it does not have the fixed ones.
+        let others: Vec<(&str, MatchKind)> = cases
+            .iter()
+            .filter_map(|(.., host)| host.as_deref())
+            .filter(|h| !is_fixed(h) && !h.ends_with(".phish.test"))
+            .map(|h| (h, MatchKind::Exact))
+            .collect();
+        let others = lists(others);
+        for (unit, position, kind, frame, name, host) in &cases {
+            let mut listed: Vec<&CheckLists> = Vec::new();
+            match host.as_deref() {
+                Some("phish.test") => listed.push(&fixed[0]),
+                Some(h) if h.ends_with(".phish.test") && *kind == MatchKind::Suffix => {
+                    listed.push(&fixed[1]);
+                }
+                Some(h) if h.ends_with("phish.test") && *position != Position::Start => {
+                    listed.push(&fixed[1]);
+                }
+                Some(h) if !h.ends_with(".phish.test") => listed.push(&others),
+                _ => {}
+            }
+            match right_of(name) {
+                Some("phish.test") => listed.push(&fixed[0]),
+                Some("ish.test" | "ceso.phish.test") => listed.push(&pieces),
+                _ => {}
+            }
+            if listed.is_empty() && !name.contains(HIDDEN_DOTS) {
+                continue;
+            }
+            for fault in faults(name, *frame, &listed, &clean) {
+                let row = counts
+                    .entry((fault, class(unit), *position, frame.class()))
+                    .or_insert_with(|| (0, frame.text(name)));
+                row.0 += 1;
+            }
+        }
+        for unit in units {
+            for rest in [format!("/r?u={unit}x.test"), format!("?q=x{unit}y.test")] {
+                if let Some(fault) = path_fault("banco.test", &rest, &clean) {
+                    let row = counts
+                        .entry((fault, class(unit), Position::Inside, "path".into()))
+                        .or_insert_with(|| (0, rest));
+                    row.0 += 1;
+                }
+            }
+        }
+    }
+    counts
+}
+
+fn assert_none(counts: &Counts) {
+    let total: usize = counts.values().map(|(n, _)| n).sum();
+    let mut by_class: BTreeMap<(Fault, &str), usize> = BTreeMap::new();
+    for ((fault, class, ..), (n, _)) in counts {
+        *by_class.entry((*fault, class)).or_default() += n;
+    }
+    let by_class: Vec<String> = by_class
+        .iter()
+        .map(|((fault, class), n)| format!("{fault:?} | {class} | {n}"))
+        .collect();
+    let rows: Vec<String> = counts
+        .iter()
+        .map(|((fault, class, position, frame), (n, example))| {
+            format!("{fault:?} | {class} | {position:?} | {frame} | {n} | {example:?}")
+        })
+        .collect();
+    assert!(
+        counts.is_empty(),
+        "{total} disagreements\n{}\n\n{}",
+        by_class.join("\n"),
+        rows.join("\n")
+    );
+}
+
+/// Every `%XX` in both letter cases, some characters written with more than one, and the line break
+/// of two characters.
+fn sequences() -> impl Iterator<Item = String> {
+    let escaped = |c: char| -> String {
+        let mut bytes = [0; 4];
+        let bytes = c.encode_utf8(&mut bytes).bytes();
+        bytes.map(|b| format!("%{b:02X}")).collect()
+    };
+    let signs = "\u{F1}\u{AD}\u{2122}\u{3002}\u{FF0D}\u{1F449}\u{770B}\u{2064}";
+    (0..=255u8)
+        .flat_map(|b| [format!("%{b:02X}"), format!("%{b:02x}")])
+        .chain(signs.chars().map(escaped))
+        .chain(["\r\n".to_string(), "\n\n".to_string()])
+}
+
+/// The characters no host can hold say nothing about a reading: only a few of them are swept.
+fn is_swept(c: char) -> bool {
+    c.is_ascii()
+        || HIDDEN_DOTS.contains(&c)
+        || u32::from(c).is_multiple_of(499)
+        || !matches!(class(c.encode_utf8(&mut [0; 4])), "rejected alone")
+}
+
+/// A part of the sweep: the sequences, every ASCII character, one in 11 of the others below U+3100
+/// that are not letters or digits, one in 997 of all, and the signs people write.
+#[test]
+fn no_reading_is_missed_and_no_piece_is_clean() {
+    let some = ('\u{0}'..=char::MAX)
+        .filter(|&c| {
+            let one_in = |n: u32| u32::from(c).is_multiple_of(n);
+            c.is_ascii()
+                || HIDDEN_DOTS.contains(&c)
+                || "\u{FF0D}\u{FF3F}\u{2122}\u{2121}\u{2116}\u{2033}\u{2064}\u{AD}\u{200B}\u{2460}"
+                    .contains(c)
+                || c < '\u{3100}' && !c.is_alphanumeric() && one_in(11)
+                || one_in(997)
+        })
+        .map(String::from);
+    let units: Vec<String> = sequences().chain(some).collect();
+    assert_none(&sweep(&units, 6));
+}
+
+/// The whole sweep: every character a host can hold. Run in release by `core.yml`.
+#[test]
+#[ignore = "every Unicode character: run in release"]
+fn no_reading_is_missed_and_no_piece_is_clean_for_every_character() {
+    let frames = std::env::var("ORACLE_FRAMES").map_or(8, |n| n.parse().expect("a number"));
+    let units: Vec<String> = sequences()
+        .chain(
+            ('\u{0}'..=char::MAX)
+                .filter(|&c| is_swept(c))
+                .map(String::from),
+        )
+        .collect();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut all = Counts::new();
+    std::thread::scope(|scope| {
+        // Interleaved, so that each thread gets its share of each kind of character.
+        let parts: Vec<_> = (0..threads)
+            .map(|t| {
+                let part: Vec<String> = units.iter().skip(t).step_by(threads).cloned().collect();
+                scope.spawn(move || sweep(&part, frames))
+            })
+            .collect();
+        for part in parts {
+            for (key, (n, example)) in part.join().expect("a part of the sweep") {
+                all.entry(key).or_insert_with(|| (0, example)).0 += n;
+            }
+        }
+    });
+    assert_none(&all);
+}
+
+/// Names with two odd characters at once, each anywhere in the name, `count` of them.
+fn two_characters(units: &[String], count: usize, seed: usize) -> Vec<String> {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64 ^ seed as u64;
+    let mut pick = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 16) as usize % below
+    };
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let mut name = ["phish.test", "acceso.phish.test", "phish.invalid"][pick(3)].to_string();
+        for _ in 0..2 {
+            let at = loop {
+                let at = pick(name.len());
+                if name.is_char_boundary(at) {
+                    break at;
+                }
+            };
+            let unit = &units[pick(units.len())];
+            // Now and then instead of the character there.
+            let len = name[at..].chars().next().map_or(0, char::len_utf8);
+            let end = if pick(3) == 0 { at + len } else { at };
+            name.replace_range(at..end, unit);
+        }
+        // Two dots in a row, or one at an end, may be the end of a sentence.
+        let bare: String = name.chars().filter(|c| !"\t\n\r".contains(*c)).collect();
+        let dots = ['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'];
+        let plain = bare
+            .replace(['\u{2024}', '\u{FE52}'], ".")
+            .replace(dots, ".");
+        if plain.contains("..")
+            || bare.starts_with(dots)
+            || bare.ends_with(dots)
+            || bare.contains([' ', '/', '?', '#'])
+        {
+            continue;
+        }
+        let frame = Frame::nth(pick(Frame::COUNT));
+        let host = host_of(&name, frame, psl);
+        let listed = host.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+        let listed: Vec<&CheckLists> = listed.iter().collect();
+        for fault in faults(&name, frame, &listed, &clean) {
+            found.push(format!("{fault:?} {:?}", frame.text(&name)));
+        }
+    }
+    found
+}
+
+fn assert_no_faults(found: &[String]) {
+    let shown = found.iter().take(60).cloned().collect::<Vec<_>>();
+    assert!(found.is_empty(), "{}\n{}", found.len(), shown.join("\n"));
+}
+
+/// The characters of the pairs: every sequence and the signs that are no letter, one in `one_in`.
+fn odd_units(one_in: u32) -> Vec<String> {
+    let odd = ('\u{80}'..=char::MAX)
+        .filter(|&c| !c.is_alphanumeric() && u32::from(c).is_multiple_of(one_in) && is_swept(c));
+    let letters = "\u{F1}\u{E9}\u{44F}\u{770B}\u{2160}\u{FF50}\u{1D429}\u{212A}".chars();
+    sequences()
+        .chain(odd.chain(letters).map(String::from))
+        .chain(["%zi", "%", "%%", "%.%", "%4", "\t", "\n", "\r"].map(String::from))
+        .collect()
+}
+
+#[test]
+fn no_reading_is_missed_with_two_odd_characters() {
+    assert_no_faults(&two_characters(&odd_units(7), 5_000, 1));
+}
+
+/// Many more of them (`ORACLE_PAIRS` in each of four threads). Run in release by `core.yml`.
+#[test]
+#[ignore = "many pairs: run in release"]
+fn no_reading_is_missed_with_two_odd_characters_many() {
+    let units = odd_units(1);
+    let pairs = std::env::var("ORACLE_PAIRS").map_or(100_000, |n| n.parse().expect("a number"));
+    let found = std::thread::scope(|scope| {
+        let units = &units;
+        let parts: Vec<_> = (0..4)
+            .map(|t| scope.spawn(move || two_characters(units, pairs, 100 + t)))
+            .collect();
+        let mut found = Vec::new();
+        for part in parts {
+            found.extend(part.join().expect("a part of the pairs"));
+        }
+        found
+    });
+    assert_no_faults(&found);
+}
+
+/// Names split by symbols, by a change of script, by escapes and by line breaks at once, most of
+/// them found by the fuzz targets, which make the same check, in every frame.
+#[test]
+fn no_reading_is_missed_about_mixed_names() {
+    let clean = lists([]);
+    let psl = clean.psl().expect("the PSL loads");
+    let mut found = Vec::new();
+    for name in [
+        "ph\u{AB}i.\u{70B}.ish.test",
+        "ph\u{AB}iwww.\u{70B}.ish.test",
+        "ph%33\u{3C27}ish.test",
+        "ph%2E\u{2F8B}ish.test",
+        "ph\u{1F449}c\u{600B}es.ish.test",
+        "ph\u{600B}es.\u{1F449}ish.test",
+        "ph\u{1F449}ish\u{600B}es\u{27D1}ish.test",
+        "ph.%69sh\u{200B}%2Etest",
+        "%70%68\u{FE52}test",
+        "50%25off.test",
+        "exa%20mple.%70hish.test",
+        "%70h\u{FF0D}ish.test",
+        "ph\u{FF0D}i\nsh.test",
+        "ph%69\tsh.te\r\nst",
+        "i\u{2764}\nmal.test",
+        "ph%zish.test",
+        "ph%deish.test",
+        "acceso.\u{33C2}\u{1F405}hish.test",
+        "ph\u{2488}\u{1F405}ish.test",
+        "ph\u{2024}\u{1F405}ish.test",
+        "ph%%ish.test",
+        "ph%.%%ish.test",
+        "ph%2\u{2122}.test",
+        "50%off.ph%zish.test",
+    ] {
+        for frame in (0..Frame::COUNT).map(Frame::nth) {
+            let host = host_of(name, frame, psl);
+            let listed = host.map(|h| lists([(h.as_str(), MatchKind::Exact)]));
+            let listed: Vec<&CheckLists> = listed.iter().collect();
+            for fault in faults(name, frame, &listed, &clean) {
+                found.push(format!("{fault:?} {:?}", frame.text(name)));
+            }
+        }
+        assert_agrees(name);
+    }
+    assert_no_faults(&found);
+}

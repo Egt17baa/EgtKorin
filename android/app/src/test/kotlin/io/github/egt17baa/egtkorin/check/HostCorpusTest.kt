@@ -70,11 +70,35 @@ class HostCorpusTest {
         assertEquals(HostParity.SAME, of(null, null, issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of("a.example", "b.example"))
         assertEquals(HostParity.DIFFERENT, of("a.example", null))
+        assertEquals(HostParity.DIFFERENT, of(null, "a.example"))
+        assertEquals(HostParity.DIFFERENT, of("a.example", "b.example", issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of(null, "a.example", issues = listOf("unparsable")))
+        assertEquals(HostParity.DIFFERENT, of(null, "a.example", items = 2, issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of("a.example", "a.example.."))
         assertEquals(HostParity.NOT_A_DNS_NAME, of(null, "a..example", issues = listOf("bad_host")))
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "a.example", items = 2))
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "b.example", text = "https://a.example"))
         assertEquals(HostParity.NOT_ONE_ITEM, of(null, null, items = 0, text = null))
+    }
+
+    /** The links the standard refuses and Chromium takes are named one by one, and each is still compared. */
+    @Test
+    fun only_the_named_links_are_refused_by_the_standard() {
+        val bases = rows.map { it.link }.filter(HostCorpus::isWeb)
+        val compared = bases + HostCorpus.mutations(bases, HostCorpus.MUTATIONS, HostCorpus.SEED)
+        for (link in HostParity.REFUSED_LINKS) {
+            assertTrue(link, link in compared)
+
+            fun of(
+                engine: String?,
+                chromium: String?,
+                issues: List<String>,
+            ) = HostParity.of(link, 1, link, engine, issues, chromium)
+            assertEquals(HostParity.REFUSED_BY_THE_STANDARD, of(null, "a.example", listOf("unparsable")))
+            assertEquals(HostParity.DIFFERENT, of(null, "a.example", emptyList()))
+            assertEquals(HostParity.DIFFERENT, of("b.example", "a.example", listOf("unparsable")))
+            assertEquals(HostParity.SAME, of(null, null, listOf("unparsable")))
+        }
+        assertEquals("comparisons it accepts", 19, compared.count { it in HostParity.REFUSED_LINKS })
     }
 }

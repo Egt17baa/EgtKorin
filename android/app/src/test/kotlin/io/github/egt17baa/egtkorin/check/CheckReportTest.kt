@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
+import io.github.egt17baa.egtkorin.ui.check.CheckTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -85,6 +86,18 @@ class CheckReportTest {
         val outcome = parse(report(level = "empty", items = emptyList()))
         assertEquals(CheckLevel.NOTHING_FOUND, outcome.level)
         assertEquals(CheckHeading.NOTHING_FOUND, outcome.heading())
+    }
+
+    /** A doubt with no card to show it (a cut name, a part of a code nobody decoded): never «no hay enlaces». */
+    @Test
+    fun nothing_found_in_an_incomplete_check_is_unchecked() {
+        for (issues in listOf(listOf("unparsable"), listOf("too_many_items"), listOf("time_limit"), emptyList())) {
+            for (level in listOf("unchecked", "empty")) {
+                val outcome = parse(report(level, complete = false, issues = issues, items = emptyList()))
+                assertEquals("$level $issues", CheckLevel.UNCHECKED, outcome.level)
+                assertEquals("$level $issues", CheckHeading.UNCHECKED, outcome.heading())
+            }
+        }
     }
 
     // --- lists age (Invariant 1: «las listas tienen edad CURRENT en el momento de mostrarlo») ------------------
@@ -232,6 +245,46 @@ class CheckReportTest {
             for (link in outcome.links) {
                 assertNotEquals(link.text, CheckHeading.NO_MATCH, outcome.headingOf(link))
                 assertFalse(link.text, outcome.isCompleteFor(link))
+            }
+        }
+    }
+
+    /**
+     * `https://1️⃣tienda.test y https://ph%zish.test`: the engine finds the first link badly written too, and says so in
+     * the whole report, so its card is not «Sin coincidencias» next to the one that could not be read.
+     */
+    @Test
+    fun a_doubt_about_how_the_text_is_written_reaches_every_card() {
+        val outcome = parse(ODD_WRITING_REPORT)
+        assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+        assertEquals(2, outcome.links.size)
+        for (link in outcome.links) {
+            assertEquals(link.text, CheckHeading.UNCHECKED, outcome.headingOf(link))
+            assertFalse(link.text, outcome.isCompleteFor(link))
+        }
+    }
+
+    /**
+     * What the engine says when only its last net saw a listed name: a doubt of the whole report, with no card (`Entra
+     * en phish.test-Oferta.Corre`) or beside one with no match (`https://tienda.test/phish.test?utm_source=x`), whose
+     * clean link is not offered either. Nothing of either reads as clean.
+     */
+    @Test
+    fun a_doubt_of_the_last_net_is_never_clean_with_or_without_a_card() {
+        for ((json, cards) in listOf(NET_REPORT_WITHOUT_CARD to 0, NET_REPORT_WITH_CARD to 1)) {
+            val outcome = parse(json)
+            assertEquals(CheckLevel.UNCHECKED, outcome.level)
+            assertFalse(outcome.complete)
+            assertEquals(listOf("unparsable"), outcome.issues)
+            assertEquals(CheckHeading.UNCHECKED, outcome.heading())
+            assertEquals(cards, outcome.links.size)
+            for (link in outcome.links) {
+                assertTrue(link.issues.isEmpty())
+                assertEquals(CheckTexts.CLEANED, link.cleanStatus)
+                assertEquals(CheckLevel.UNCHECKED, link.level)
+                assertEquals(CheckHeading.UNCHECKED, outcome.headingOf(link))
+                assertFalse(outcome.isCompleteFor(link))
+                assertFalse(CheckTexts.showsCopyClean(outcome, link))
             }
         }
     }
@@ -506,6 +559,17 @@ class CheckReportTest {
                 """{"code":"brand_in_path","severity":"caution","part":"pppaquetix"}],""" +
                 """"issues":[],"allowed_by_user":false,"clean":{"status":"unchanged","url":null,"removed":[]}}]}"""
 
+        /** The engine's report for `https://1️⃣tienda.test y https://ph%zish.test`, printed by the engine itself. */
+        const val ODD_WRITING_REPORT =
+            """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,""" +
+                """"items":[{"text":"https://1️⃣tienda.test","source":"link","level":"nomatch",""" +
+                """"host":"xn--1tienda-ef8c.test","host_unicode":"1⃣tienda.test",""" +
+                """"registrable":"xn--1tienda-ef8c.test","signals":[],"issues":[],"allowed_by_user":false,""" +
+                """"clean":{"status":"unchanged","url":null,"removed":[]}},""" +
+                """{"text":"https://ph%zish.test","source":"link","level":"unchecked","host":null,""" +
+                """"host_unicode":null,"registrable":null,"signals":[],"issues":["unparsable"],""" +
+                """"allowed_by_user":false,"clean":{"status":"not_cleaned","url":null,"removed":[]}}],"notes":[]}"""
+
         /**
          * docs/formats.md, «Códigos del informe», copied row by row (R-04), plus `asks_action` (Task 10b commit 3,
          * amendment 73), which the plan names before its row lands in the table.
@@ -584,3 +648,16 @@ class CheckReportTest {
             )
     }
 }
+
+/** The engine's report for `Entra en phish.test-Oferta.Corre`, with `phish.test` listed, printed by the engine itself. */
+internal const val NET_REPORT_WITHOUT_CARD =
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[],""" +
+        """"notes":[]}"""
+
+/** The same for `https://tienda.test/phish.test?utm_source=x`. */
+internal const val NET_REPORT_WITH_CARD =
+    """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[""" +
+        """{"text":"https://tienda.test/phish.test?utm_source=x","source":"link","level":"nomatch",""" +
+        """"host":"tienda.test","host_unicode":"tienda.test","registrable":"tienda.test","signals":[],"issues":[],""" +
+        """"allowed_by_user":false,"clean":{"status":"cleaned","url":"https://tienda.test/phish.test",""" +
+        """"removed":["utm_source"]}}],"notes":[]}"""
