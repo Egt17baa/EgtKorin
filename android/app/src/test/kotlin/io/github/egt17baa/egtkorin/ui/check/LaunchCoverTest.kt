@@ -5,7 +5,6 @@ package io.github.egt17baa.egtkorin.ui.check
 import android.Manifest
 import android.app.Activity
 import android.app.Application
-import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -16,7 +15,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.WindowManager
-import android.widget.Magnifier
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
@@ -24,28 +22,22 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.viewModels
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuComponent
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
-import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
-import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
-import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInputSelection
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.google.zxing.client.android.Intents
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckLevel
 import io.github.egt17baa.egtkorin.check.CheckResult
+import io.github.egt17baa.egtkorin.check.SelectionToolbar
 import io.github.egt17baa.egtkorin.scan.LIVE_QR_FORMAT
 import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_CAMERA_ERROR
 import io.github.egt17baa.egtkorin.scan.LIVE_QR_RESULT_NO_CAMERA
@@ -53,14 +45,12 @@ import io.github.egt17baa.egtkorin.scan.zxing.ScanCaptureActivity
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
-import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -71,8 +61,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
 /**
@@ -80,14 +68,14 @@ import org.robolectric.util.ReflectionHelpers
  * that puts another window over this one (the camera's request, the capture, the photo picker, an app for the selected
  * text), before anything is launched, until its answer or the screen is in front again, and through a recreation. Each
  * way back has its test: a flag left on would take from the person their own screenshot of a result. What the recents
- * image then holds is measured on the emulators (`recents_thumbnail case=permission_dialog_…`, `case=photo_picker_…`
- * and `case=home_after_the_scan_tap_…`).
+ * image then holds is measured on the emulators (`recents_thumbnail case=permission_dialog_…`, `case=photo_picker_…`,
+ * `case=process_text_app_…` and `case=home_after_the_scan_tap_…`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(
     sdk = [35],
     application = Application::class,
-    shadows = [RecentsScreenshotShadow::class, NoMagnifierShadow::class],
+    shadows = [RecentsScreenshotShadow::class],
 )
 class LaunchCoverTest {
     @get:Rule
@@ -582,89 +570,133 @@ class LaunchCoverTest {
 
     // ---- another app for the text selected in the field ----
 
-    /** The app's own screen with [TEXT] in the field, all of it selected, and what the selection's toolbar offers. */
-    private fun withASelection(): Pair<ActivityController<ComponentActivity>, List<TextContextMenuComponent>> {
-        val other = ComponentName("other.app", "other.app.Reader")
+    private val reader = ComponentName("other.app", "other.app.Reader")
+
+    private fun installReader() {
         val filter = IntentFilter(Intent.ACTION_PROCESS_TEXT)
         filter.addCategory(Intent.CATEGORY_DEFAULT)
         filter.addDataType("text/plain")
         shadowOf(context.packageManager).addOrUpdateActivity(
             ActivityInfo().apply {
-                packageName = other.packageName
-                name = other.className
+                packageName = reader.packageName
+                name = reader.className
                 nonLocalizedLabel = READER
                 exported = true
             },
         )
-        shadowOf(context.packageManager).addIntentFilterForActivity(other, filter)
-        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        var menu: TextContextMenuDataProvider? = null
-        val toolbar =
-            object : TextContextMenuProvider {
-                override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
-                    menu = dataProvider
-                    awaitCancellation()
-                }
-            }
-        val model = CheckFakes().vm().also { it.setText(TEXT) }
-        controller.get().setContent {
-            CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar) {
-                AuroraTheme { CheckRoute(model, ZxingLiveQrScan(), {}) }
-            }
-        }
-        compose.waitForIdle()
+        shadowOf(context.packageManager).addIntentFilterForActivity(reader, filter)
+    }
+
+    /** [entry] with [TEXT] in its field, all of it selected, and the toolbar Android shows for the selection. */
+    private fun <A : ComponentActivity> withASelection(
+        entry: Class<A>,
+        intent: Intent,
+    ): Pair<ActivityController<A>, SelectionToolbar> {
+        installReader()
+        val controller = opened(entry, intent)
         controller.windowFocusChanged(true)
-        compose.onNodeWithText(TEXT).performTouchInput { longClick() }
-        compose.onNodeWithText(TEXT).performTextInputSelection(TextRange(0, TEXT.length))
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextReplacement(TEXT)
+        val toolbar = SelectionToolbar(controller.get().window)
+        // Only the action an accessibility service has for it, as on the emulators.
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, TEXT.length, false) }
         compose.waitForIdle()
-        return controller to checkNotNull(menu) { "no toolbar" }.data().components
+        assertTrue("${entry.simpleName}: ${toolbar.offered()}", READER in toolbar.offered())
+        assertFalse("${entry.simpleName}: selected", secure(controller.get()))
+        return controller to toolbar
     }
 
     /** Taps the entry of the other app in the selection's toolbar, which starts it over this screen. */
-    private fun openTheOtherApp(components: List<TextContextMenuComponent>) {
-        val item = components.filterIsInstance<TextContextMenuItem>().single { it.label == READER }
-        val session =
-            object : TextContextMenuSession {
-                override fun close() = Unit
-            }
-        item.onClick(session)
+    private fun SelectionToolbar.openTheOtherApp() {
+        assertTrue(choose(READER))
         compose.waitForIdle()
+    }
+
+    /** On top of [entry], opened from its selection. */
+    private fun <A : ComponentActivity> readerOver(
+        entry: Class<A>,
+        intent: Intent,
+    ): ActivityController<A> {
+        val (controller, toolbar) = withASelection(entry, intent)
+        toolbar.openTheOtherApp()
+        val started = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(entry.simpleName, reader, started?.component)
+        assertEquals(entry.simpleName, TEXT, started?.getStringExtra(Intent.EXTRA_PROCESS_TEXT))
+        assertTrue("${entry.simpleName}: tapped", secure(controller.get()))
+        controller.underTheDialog()
+        assertTrue("${entry.simpleName}: under the other app", secure(controller.get()))
+        return controller
     }
 
     @Test
     fun an_app_opened_for_the_selected_text_is_covered_until_this_screen_is_in_front() {
-        val (controller, offered) = withASelection()
-        val activity = controller.get()
-        assertFalse("selected", secure(activity))
-        openTheOtherApp(offered)
-        assertEquals(Intent.ACTION_PROCESS_TEXT, shadowOf(activity).nextStartedActivity?.action)
-        assertTrue("tapped", secure(activity))
-        controller.underTheDialog()
-        assertTrue("under the other app", secure(activity))
-        controller.inFrontAgain()
-        assertFalse("in front again", secure(activity))
+        for ((entry, intent) in entries) {
+            val controller = readerOver(entry, intent)
+            controller.resume()
+            compose.waitForIdle()
+            assertTrue("${entry.simpleName}: resumed under it", secure(controller.get()))
+            controller.windowFocusChanged(true)
+            compose.waitForIdle()
+            assertFalse("${entry.simpleName}: in front again", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    /**
+     * A rotation or the end of this process under the other app: covered until this screen is in front, and not after
+     * it. The share is left out of the second, as with the picker.
+     */
+    @Test
+    fun recreated_under_the_other_app_keeps_the_flag_until_this_screen_is_in_front() {
+        for (rotation in listOf(true, false)) {
+            for ((entry, intent) in entries.filter { rotation || it.first != ShareActivity::class.java }) {
+                val case = "${entry.simpleName} rotation=$rotation"
+                val next = readerOver(entry, intent).recreated(intent, dialogOnTop = true, rotation = rotation)
+                assertTrue("$case: recreated under the other app", secure(next.get()))
+                val again = next.recreated(intent, dialogOnTop = true, rotation = rotation)
+                assertTrue("$case: and once more", secure(again.get()))
+                again.inFrontAgain()
+                assertFalse("$case: in front again", secure(again.get()))
+                val after = again.recreated(intent, dialogOnTop = false, rotation = rotation)
+                assertFalse("$case: recreated later", secure(after.get()))
+                after.pause().stop().destroy()
+            }
+        }
     }
 
     /** In a split screen the other app may open on the other side: this one is never paused, only loses the focus. */
     @Test
     fun an_app_opened_beside_this_screen_is_covered_until_the_focus_is_back() {
-        val (controller, offered) = withASelection()
-        openTheOtherApp(offered)
-        controller.windowFocusChanged(false)
-        compose.waitForIdle()
-        assertTrue("the other side has the focus", secure(controller.get()))
-        controller.windowFocusChanged(true)
-        compose.waitForIdle()
-        assertFalse("the focus is back", secure(controller.get()))
+        for ((entry, intent) in entries) {
+            val (controller, toolbar) = withASelection(entry, intent)
+            toolbar.openTheOtherApp()
+            controller.windowFocusChanged(false)
+            compose.waitForIdle()
+            assertTrue("${entry.simpleName}: the other side has the focus", secure(controller.get()))
+            controller.windowFocusChanged(true)
+            compose.waitForIdle()
+            assertFalse("${entry.simpleName}: the focus is back", secure(controller.get()))
+            controller.pause().stop().destroy()
+        }
     }
 
+    /** Uninstalled with the toolbar open: nothing opens, this screen goes on as it was and the buttons work. */
     @Test
-    fun an_app_that_is_gone_leaves_no_flag() {
-        val (controller, offered) = withASelection()
-        shadowOf(context.packageManager).removeActivity(ComponentName("other.app", "other.app.Reader"))
-        shadowOf(context.applicationContext as Application).checkActivities(true)
-        assertThrows(ActivityNotFoundException::class.java) { openTheOtherApp(offered) }
-        assertFalse(secure(controller.get()))
+    fun an_app_that_is_gone_leaves_the_screen_as_it_was() {
+        for ((entry, intent) in entries) {
+            val (controller, toolbar) = withASelection(entry, intent)
+            shadowOf(context.packageManager).removeActivity(reader)
+            val app = shadowOf(context.applicationContext as Application)
+            app.checkActivities(true)
+            app.clearNextStartedActivities()
+            toolbar.openTheOtherApp()
+            assertNull(entry.simpleName, shadowOf(controller.get()).nextStartedActivity)
+            assertFalse("${entry.simpleName}: not started", secure(controller.get()))
+            compose.onNode(hasSetTextAction()).assertTextContains(TEXT)
+            app.checkActivities(false)
+            pickerOver(controller)
+            controller.pause().stop().destroy()
+        }
     }
 
     // ---- the permission request ----
@@ -811,29 +843,4 @@ internal class OwnChecker : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { AuroraTheme { CheckRoute(model, ZxingLiveQrScan(), {}) } }
     }
-}
-
-/** The magnifier of a long touch on a text draws on a surface, which Robolectric does not have. */
-@Implements(Magnifier::class)
-@Suppress("UnusedParameter") // The signatures Robolectric looks for.
-internal class NoMagnifierShadow {
-    @Implementation
-    fun show(
-        x: Float,
-        y: Float,
-    ) = Unit
-
-    @Implementation
-    fun show(
-        x: Float,
-        y: Float,
-        magnifierX: Float,
-        magnifierY: Float,
-    ) = Unit
-
-    @Implementation
-    fun update() = Unit
-
-    @Implementation
-    fun dismiss() = Unit
 }

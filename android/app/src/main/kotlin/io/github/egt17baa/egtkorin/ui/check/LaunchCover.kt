@@ -28,11 +28,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * The one door of the checker's screens to the windows they put over themselves: the camera's request, the capture, the
- * photo picker and another app opened for the text selected in the field. `FLAG_SECURE` is on this [window] from the tap until the
- * answer comes or this screen is in front again. What was launched is then the activity on top of the task (even
- * before it has a window), so the image Android keeps of the task for the recents is not ruled by
- * [keepOutOfRecentsThumbnail], and would hold the checked text and its verdict. At any other time the person can take
- * a screenshot of the result.
+ * photo picker and another app opened for the text selected in the field. `FLAG_SECURE` is on this [window] from the tap
+ * until the answer comes or this screen is in front again. What was launched is then the activity on top of the task
+ * (even before it has a window), so the image Android keeps of the task for the recents is not ruled by
+ * [keepOutOfRecentsThumbnail], and would hold the checked text and its verdict. At any other time the person can take a
+ * screenshot of the result.
  *
  * A launcher in this package is a [CoveredLauncher] (`LaunchDoorTest`), and the app that the text field starts by itself
  * goes through [CoveredContext]. A window that Android puts here with no call of ours does not: the field is kept out of
@@ -197,7 +197,12 @@ private class CoveredContext(
         options: Bundle?,
     ) {
         // One window at a time, as for the buttons: a second tap starts nothing.
-        if (cover.begin()) cover.launch(answers = false) { super.startActivity(intent, options) }
+        if (!cover.begin()) return
+        try {
+            cover.launch(answers = false) { super.startActivity(intent, options) }
+        } catch (_: ActivityNotFoundException) {
+            // Uninstalled since the toolbar listed it. Compose does not catch it: the app would crash on the tap.
+        }
     }
 }
 

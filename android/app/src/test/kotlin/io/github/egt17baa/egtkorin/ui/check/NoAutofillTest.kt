@@ -50,7 +50,7 @@ import org.robolectric.shadows.ShadowAutofillManager
 @Config(
     sdk = [35],
     application = Application::class,
-    shadows = [RecentsScreenshotShadow::class, NoMagnifierShadow::class, AutofillCalls::class],
+    shadows = [RecentsScreenshotShadow::class, AutofillCalls::class],
 )
 class NoAutofillTest {
     @get:Rule
