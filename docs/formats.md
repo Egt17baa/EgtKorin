@@ -296,7 +296,7 @@ una vez y tras verificar su firma, pero no debe cargarse en un camino en el que 
   si falta alguna, queda abierta o no hay ninguna regla, `BadMagic`; un marcador fuera de sitio o una
   regla fuera de las dos secciones es `BadRule { line }`;
 - quita los comentarios (`//`) y las líneas vacías: llevan nombres y correos de personas y no entran en
-  la app (C0.4);
+  la app (`docs/legal/fuentes-de-datos.md` §4.8);
 - lee cada regla hasta el primer espacio, como dice el formato de la PSL, y la pasa por
   `check::parse_host` (Unicode a punycode, mayúsculas a minúsculas); como en cualquier host, los
   puntos U+3002, U+FF0E y U+FF61 separan etiquetas igual que `.`; una regla que no da un dominio, o
@@ -2137,7 +2137,7 @@ recuentos», nunca silencio) y la compilación siguiente (`--previous-counts`, p
 `retirada_relisted_since`). Nunca llevan un nombre, una referencia `retirada:` ni el motivo de una línea. Un
 `entries-<kind>.txt` suelto en `--dir` nunca se sube.
 
-**Licencia de cada lista** (Plan 5c, tarea 13; dictamen `2026-12-11-ampliacion-de-fuentes`, §5; `fuentes-de-datos.md`
+**Licencia de cada lista** (Plan 5c, tarea 13; dictamen del 2026-12-11, no publicado; `docs/legal/fuentes-de-datos.md`
 §10.8). `output_licence` la calcula con las licencias de las fuentes de la lista en el manifiesto: solo permisivas
 (MIT, Apache-2.0, BSD-2/3-Clause, ISC, CC0-1.0, Unlicense, CC-BY-4.0, la política de CERT Polska) o ninguna →
 `Apache-2.0`; algún `GPL-3.0-only` o `GPL-3.0-or-later` → `GPL-3.0-only`; `CC-BY-SA-4.0` sin GPL → `CC-BY-SA-4.0`;
