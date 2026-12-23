@@ -7,14 +7,18 @@
 //! `core.yml`; a part of it runs always.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
-use korin_core::check::{CheckLists, parse_host};
+use korin_core::check::{
+    CheckLimits, CheckLists, CheckReport, IssueCode, Level, check_text, parse_host,
+};
 use korin_core::filter::MatchKind;
 
 #[path = "support/check_oracle.rs"]
 mod check_oracle;
 use check_oracle::{
-    Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, lists, path_fault, right_of,
+    Fault, Frame, HIDDEN_DOTS, assert_agrees, faults, host_of, is_unseen, lists, path_fault,
+    right_of,
 };
 
 /// Where the character is written.
@@ -203,6 +207,51 @@ fn is_swept(c: char) -> bool {
         || HIDDEN_DOTS.contains(&c)
         || u32::from(c).is_multiple_of(499)
         || !matches!(class(c.encode_utf8(&mut [0; 4])), "rejected alone")
+}
+
+/// What the oracle lets pass after a user with breaks, in a text with spaces, and nothing else: a host
+/// with no dot, or that no browser opens. A name of two labels that nobody can read is not one of them.
+#[test]
+fn only_a_host_with_no_dot_goes_unseen_in_a_text_with_spaces() {
+    let clean = lists([]);
+    let frame = Frame {
+        before: "Entra en ",
+        scheme: "https://",
+        user: "banco.test\t@\n",
+        after: "/acceso",
+    };
+    let read = |text: &str| -> CheckReport {
+        let later = Instant::now() + Duration::from_secs(600);
+        check_text(&clean, text, later, &CheckLimits::default())
+    };
+    // The last three are no host for a browser.
+    for name in ["ple", "ejemplo-pago", "PLE", "ph%zish", "a%20b", "a..test"] {
+        let text = frame.text(name);
+        assert!(is_unseen(name, frame, &text), "{name}");
+        // It shows the name before the `@`, and is clean.
+        let r = read(&text);
+        assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
+        assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
+        let alone = text.replace("Entra en ", "");
+        assert!(!is_unseen(name, frame, &alone), "{name}");
+    }
+    // Of a name of two labels, only the suffix that nobody knows goes unseen.
+    let r = read(&frame.text("phish.invalid"));
+    assert_eq!((r.level, r.complete()), (Level::NoMatch, true), "{r:#?}");
+    for name in [
+        "ph%zish.test",
+        "a%20b.test",
+        "a|b.test",
+        "a.b%zz",
+        "phish.test",
+        "phish.invalid",
+    ] {
+        let text = frame.text(name);
+        assert!(!is_unseen(name, frame, &text), "{name}");
+        assert_eq!(faults(name, frame, &[], &clean), [], "{name}");
+    }
+    let r = read(&frame.text("ph%zish.test"));
+    assert!(r.issues.contains(&IssueCode::Unparsable), "{r:#?}");
 }
 
 /// A part of the sweep: the sequences, every ASCII character, one in 11 of the others below U+3100
