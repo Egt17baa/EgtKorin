@@ -21,7 +21,7 @@ use qr_cards::{Family, PROBES, axes, card, combinations};
 use qr_form::{
     cuts_an_escape, declared_addresses, declares_a_charset, declares_base64,
     has_a_card_that_does_not_start_it, has_a_strange_head, has_an_escaped_name,
-    is_a_place_in_lines, is_card, names_quoted_printable,
+    is_a_place_in_lines, is_card, linked_addresses, names_quoted_printable,
 };
 
 const FAMILIES: [Family; 3] = [Family::Contact, Family::Event, Family::Other];
@@ -323,38 +323,133 @@ fn a_declared_base64_that_is_no_picture() {
     assert!(!declares_base64("NOTE;ENCODING=B:aGk="));
 }
 
+/// Each address that `text` declares, for its readers.
+fn declared(text: &str) -> Vec<String> {
+    let all = declared_addresses(text).into_iter();
+    all.map(|declared| declared.address).collect()
+}
+
 #[test]
-fn an_address_is_read_without_the_ends_of_its_lines() {
+fn a_declared_address_is_the_one_that_its_reader_gives() {
     for (text, read) in [
+        // A browser goes past the ends of lines and the tabs.
         (
             "URL:https://a.test\nx@b.test/",
-            vec!["https://a.testx@b.test/"],
+            &["https://a.testx@b.test/"][..],
         ),
-        (
-            "uri:a.test\t@\t3232235777/",
-            vec!["http://a.test@3232235777/"],
-        ),
+        ("uri:a.test\t@\t3232235777/", &["http://a.test@3232235777/"]),
         (
             "URLTO::https://a.test\nx@b.test/",
-            vec!["https://a.testx@b.test/"],
+            &["https://a.testx@b.test/"],
         ),
+        ("URL:https://a.test\n", &["https://a.test"]),
+        // `http://` goes before one with no scheme, or with a port for one.
+        ("URL: a.test @b.test/", &["http://a.test @b.test/"]),
+        ("URL:a.test:8080/x", &["http://a.test:8080/x"]),
+        ("URL:mailto:ana@a.test", &["mailto:ana@a.test"]),
+        // No `\` goes here.
+        (
+            "URL:https://a.test\nx\\@b.test",
+            &["https://a.testx\\@b.test"],
+        ),
+        // In these it goes, and only `URL:` is one.
         (
             "MEBKM:TITLE:a;URL:https\\://a.t\nest;;",
-            vec!["https://a.test"],
+            &["https://a.test"],
         ),
         (
             "MECARD:N:Ana;URL:a.t\test;EMAIL:a@b.test;;",
-            vec!["http://a.test"],
+            &["http://a.test"],
         ),
-        ("MECARD:N:Ana;\nURL:a.test;\nEMAIL:a@b.test;;", vec![]),
-        ("URL:https://a.test\n", vec![]),
-        ("https://a.test\nana@a.test", vec![]),
+        (
+            "MECARD:NOTE:url:a.test/URL:b.test;URL:c.test;;",
+            &["http://b.test", "http://c.test"],
+        ),
+        ("https://a.test/x", &["https://a.test/x"]),
+        ("https://a.test\nana@a.test", &[]),
+        ("Hola", &[]),
     ] {
-        assert_eq!(declared_addresses(text), read, "{text:?}");
+        assert_eq!(declared(text), read, "{text:?}");
     }
-    let read = declared_addresses(&contact("URL:https://a.te\n st/\nEMAIL:a@b.test"));
-    assert_eq!(read, ["https://a.te st/", "https://a.test/"]);
-    assert!(declared_addresses(&contact("URL:https://a.test\nEMAIL:a@b.test")).is_empty());
+    for (line, read) in [
+        (
+            "URL:https://a.te\n st/\nEMAIL:a@b.test",
+            &["https://a.te st/", "https://a.test/"][..],
+        ),
+        // `\n` is the end of a line for some, and for others `\` is one, or nothing.
+        (
+            "item1.URL:https://a.test\\nx@b.test/",
+            &["https://a.test\\nx@b.test/", "https://a.testx@b.test/"],
+        ),
+        // ZXing ends the head in the next line.
+        ("URL;X=a\nNOTE:b.test", &["http://b.test"]),
+        // And opens what is after the scheme.
+        (
+            "URL;VALUE=uri:https://a.test/",
+            &["http:////a.test/", "https://a.test/"],
+        ),
+    ] {
+        assert_eq!(declared(&contact(line)), read, "{line:?}");
+    }
+}
+
+/// Only in a contact is a mail one, and a word is a web in what is a contact or an event.
+#[test]
+fn what_a_person_writes_as_a_web() {
+    let is = |text: &str| {
+        let all = declared_addresses(text);
+        let one = all.first().expect("an address");
+        (one.in_card, one.is_mail)
+    };
+    assert_eq!(is(&contact("URL:ana.ruiz@a.test")), (true, true));
+    assert_eq!(is("MECARD:N:Ana;URL:ana@a.test;;"), (true, true));
+    assert_eq!(
+        is("BEGIN:VEVENT\nURL:ana@a.test\nEND:VEVENT"),
+        (true, false)
+    );
+    assert_eq!(is("URL:ana@a.test"), (false, false));
+    for value in [
+        "http://ana@a.test",
+        "ana@a.test/",
+        "ana@a.test:80",
+        "a b@a.test",
+        "@a.test",
+    ] {
+        assert_eq!(
+            is(&contact(&format!("URL:{value}"))),
+            (true, false),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_link_of_a_text_ends_with_its_host() {
+    for (text, read) in [
+        (
+            "Hola http://ana@a.test/x, https:\\//b.test.",
+            &["http://ana@a.test", "https://b.test"][..],
+        ),
+        ("https:https://ana@a.test/", &["https://ana@a.test"]),
+        (
+            "https://a.test, https://b.test\u{bb} xhttps://c.test",
+            &["https://a.test", "https://b.test"],
+        ),
+        ("https://a\\.test", &["https://a"]),
+        (
+            "BIZCARD:N:a;X:Hola;http://ana@a\\.test;;",
+            &["http://ana@a.test"],
+        ),
+        // A contact of another phone, after it.
+        (
+            "BIZCARD:N:a;;\r\nMEMORY:http://a;b@c.test\r\n",
+            &["http://a", "http://a;b@c.test"],
+        ),
+    ] {
+        assert_eq!(linked_addresses(text), read, "{text:?}");
+    }
+    let note = contact("NOTE:ho\n\n la http://ana@a.test/");
+    assert_eq!(linked_addresses(&note), ["http://ana@a.test"]);
 }
 
 /// The texts of `rows` whose result is a good one: complete, with no danger.
@@ -465,6 +560,160 @@ fn an_address_with_a_user_across_a_line_is_never_good() {
         "BEGIN:VCARD\nVERSION:3.0\nN:Ana\nURL:banco.test\t@\t3232235777/\nEND:VCARD",
     ]);
     assert!(good.is_empty(), "{good:#?}");
+}
+
+/// Each reader gives an address that a browser opens somewhere no card says, or with a user that nothing
+/// says.
+#[test]
+fn an_address_that_a_code_declares_is_never_good_without_its_card() {
+    let card = |line: &str| contact(line);
+    let texts = [
+        // The end of a line that is written: Android 3.0 and 4.0, and ZXing.
+        card("URL:https://ejemplo.test\\nx@otro.test/"),
+        card("URL:ejemplo.test\\nx@otro.test/"),
+        card("URL:banco.test\\n@\\n3232235777/"),
+        // A blank before the `@`.
+        "URL:ejemplo.test @3232235777/".into(),
+        "URL:https://ejemplo.test @3232235777/".into(),
+        "URL:ejemplo.test\u{3000}@3232235777/".into(),
+        "URL:https://ejemplo.test x@otro.test/".into(),
+        "MECARD:N:Ana;URL:ejemplo.test @3232235777/;;".into(),
+        "MECARD:N:Ana;URL:https://ejemplo.test x@otro.test/;;".into(),
+        card("URL:ejemplo.test @3232235777/"),
+        // An IP, however it is written.
+        "URL:3232235777/a".into(),
+        "URL:192.168.1.1".into(),
+        "URL:0x7f.1/a".into(),
+        "URL:127.1/a".into(),
+        "URL:[::1]/".into(),
+        "MECARD:N:Ana;URL:3232235777/a;;".into(),
+        card("URL:3232235777/a"),
+        card("URL:600123123"),
+        "URL:ana@3232235777/".into(),
+        card("URL:ana@3232235777"),
+        // A name with no dot, where the reader opens it.
+        "URL:router/a".into(),
+        "URLTO:a:router/".into(),
+        "MEBKM:TITLE:a;URL:router;;".into(),
+        // A user.
+        "URL:banco.test@otro.test/".into(),
+        "URL:ana@otro.test".into(),
+        card("URL:banco.test@otro.test"),
+        card("URL:ana@otro.test/a"),
+        card("URL:www.banco.test@router"),
+        // A head that ends in the next line: ZXing.
+        card("URL;X=a\nNOTE:banco.test\t@\t3232235777/"),
+        card("URL;TYPE=WORK\nNOTE:3232235777/"),
+        card("URL;TYPE=WORK\nNOTE:ejemplo.test @3232235777/"),
+        card("URL;X=a\nNOTE:https://ejemplo.test\\nx@otro.test/"),
+        card("item1.tel;X=a\nNOTE:600"),
+        // Another `URL:` in a field: ZXing.
+        "MECARD:N:Ana;NOTE:url:banco.test/URL:banco.test\t@\t3232235777/;;".into(),
+        "MECARD:N:Ana;NOTE:url:ejemplo.test/URL:ot\nro.test/;;".into(),
+        // No `\` goes from this one: ZXing.
+        "URL:https://banco.test\nx\\@ ejemplo.test".into(),
+        // A link of a text that its reader shows whole.
+        "BIZCARD:N:a;;\r\nMEMORY:Hola; http://192.168.1.1/\r\n".into(),
+        "BIZCARD:N:a;;\r\nMEMORY:;https://ejemplo.test@otro.test/\r\n".into(),
+        card("NOTE:ho\n\n la http://ana@otro.test/a"),
+        card("GEO:https://ejemplo.test;@3232235777"),
+        card("NOTE:https:https://ana@otro.test/a"),
+        // The calendar of Android leaves the `\`, and a browser ends the host there.
+        "BEGIN:VEVENT\nSUMMARY:a\nDESCRIPTION:https://otro.test\\.banco.test/\nEND:VEVENT".into(),
+    ];
+    let good = good(&texts.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(good.is_empty(), "{good:#?}");
+}
+
+/// What a person writes as the web of a contact is no address, and opens nothing that no card says.
+#[test]
+fn a_contact_with_no_web_is_good() {
+    let mut texts: Vec<String> = Vec::new();
+    for value in [
+        "ana@correo.test",
+        "ana.ruiz@correo.test",
+        "@tallerruiz",
+        "facebook/tallerruiz",
+        "n/a",
+        "N/A",
+        "-",
+        "ninguna",
+        "No tiene web",
+        "",
+        "router/a",
+        "https://www.taller.test/@ana?u=ana@correo.test",
+        "https\\://www.taller.test",
+        "mailto:ana@correo.test",
+    ] {
+        texts.push(contact(&format!("URL:{value}")));
+        texts.push(format!("MECARD:N:Ana;URL:{value};TEL:600123123;;"));
+    }
+    // The ends of its lines are the ones of who wrote it.
+    texts.push(contact("ADR:;;Calle Mayor 3\nBajo;Bilbao;;48001;"));
+    texts.push("BEGIN:VEVENT\nSUMMARY:Cita\nURL:n/a\nEND:VEVENT".into());
+    texts.push("URL:https://www.taller.test/@ana?u=ana@correo.test".into());
+    texts.push("MECARD:N:Ana;URL:https\\://taller.test;EMAIL:ana@correo.test;;".into());
+    texts.push(contact(
+        "NOTE:Web \u{ab}https://taller.test\u{bb}, o https://taller.test; hola",
+    ));
+    let rows: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let good = good(&rows);
+    let bad: Vec<_> = rows.iter().filter(|row| !good.contains(row)).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The whole report of a text of some parts of the form, and of one beside it: the engine and its model may
+/// be wrong together.
+#[test]
+fn the_report_of_a_part_of_the_form() {
+    let lists = lists();
+    let json = |start: &str, kind: &str, fields: &str| {
+        format!(
+            "{{\"version\":1,{start},\"more\":0,\"qr\":{{\"kind\":\"{kind}\",\"fields\":{{{fields}}},\"signals\":[],\"redacted\":false}},\"items\":[],\"notes\":[]}}"
+        )
+    };
+    let bad = "\"level\":\"unchecked\",\"complete\":false,\"issues\":[\"unparsable\"]";
+    let good = "\"level\":\"empty\",\"complete\":true,\"issues\":[]";
+    for (text, beside) in [
+        // Another character set.
+        (
+            contact("NOTE;CHARSET=ISO-8859-1:hola"),
+            contact("NOTE;CHARSET=UTF-8:hola"),
+        ),
+        // A sign in a head.
+        (contact("NOTE;X=^a:hola"), contact("NOTE;X=a:hola")),
+        // A `"` with no pair.
+        (contact("NOTE;X=\"a:hola"), contact("NOTE;X=\"a\":hola")),
+        // A picture with something that is no base64.
+        (
+            contact("PHOTO;ENCODING=B:aGk=."),
+            contact("PHOTO;ENCODING=B:aGk="),
+        ),
+        // `=0A` is the end of a line in an escape, and after one that is not written.
+        ("Hola =\n3=0A adios".into(), "Hola =3 adios".into()),
+        ("Hola =\n=0A adios".into(), "Hola = adios".into()),
+        // What starts with two digits and is no property.
+        (
+            contact("NOTE:hola=\nBAILE:1"),
+            contact("NOTE:hola=\nBDAY:1"),
+        ),
+    ] {
+        let (kind, fields) = if is_card(&text) {
+            ("contact", "\"name\":[\"Ana\"]")
+        } else {
+            ("text", "")
+        };
+        assert_eq!(
+            qr(&lists, &text).to_json(),
+            json(bad, kind, fields),
+            "{text:?}"
+        );
+        assert_eq!(
+            qr(&lists, &beside).to_json(),
+            json(good, kind, fields),
+            "{beside:?}"
+        );
+    }
 }
 
 /// What `docs/formats.md` says that is good and that some reader, none of a phone, would open; and the

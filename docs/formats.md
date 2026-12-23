@@ -981,7 +981,8 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 | `QUOTED-PRINTABLE` a la vista | `NOTE;ENCODING=QUOTED-PRINTABLE:=48` |
 | una tarjeta (`BEGIN:V` a la vista) que no empieza el contenido con una línea entera, tras espacios y una marca BOM, o con un pliegue detrás de esa línea | `Hola⏎BEGIN:VCARD⏎…` |
 | una tarjeta con una cabecera (lo que va antes de los primeros `:` de una línea, sin sus pliegues) que lleva un carácter de control, `\`, `^` o un número impar de comillas | `URL;X-A="a:b":…` |
-| una tarjeta que declara un juego de caracteres que no es UTF-8 ni US-ASCII | `N;CHARSET=ISO-8859-1:…` |
+| una tarjeta con una línea sin `:` que empieza por una propiedad que busca ZXing (`URL`, `TEL`, `NOTE`…, con su grupo o sin él) y un `;`: su cabecera acaba en la línea siguiente | `URL;TYPE=WORK⏎NOTE:…` |
+| una tarjeta que declara un juego de caracteres que no es UTF-8 ni US-ASCII, o este con caracteres de fuera | `N;CHARSET=ISO-8859-1:…` |
 | una tarjeta con un `FN` cuyo valor empieza por `=`, lo declare o no | `FN:=61=62` |
 | una tarjeta que declara base64 en algo que no es `PHOTO`, `LOGO`, `SOUND` ni `KEY`, o en una de ellas con un valor que lleva otra cosa que caracteres de base64 | `NOTE;ENCODING=B:SG9sYQ==` |
 | un lugar (`geo:`) con un final de línea dentro | `geo:1,2⏎Hola` |
@@ -989,15 +990,36 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 «A la vista» es sin los caracteres hasta el espacio ni los de U+007F a U+009F, sin distinguir mayúsculas y con las
 cuatro letras que Java toma por una de ASCII (`İ`, `ı`, `ſ` y el signo kelvin). El coste se acepta: los contactos con
 acentos que exporta Android en vCard 2.1 (en quoted-printable), los que declaran otro juego de caracteres,
-`ADR;LABEL="Calle: portal"`, un `ALTREP="http://…"`, y un enlace o un wifi seguido de un contacto salen sin
-comprobar del todo.
+`ADR;LABEL="Calle: portal"` y `ADR;LABEL="Calle Mayor 3\nBilbao"`, un `ALTREP="http://…"`, un contacto con un enlace que
+lleva `charset=` (`NOTE:https://tienda.test/?charset=utf-8&b=1`), uno cuya primera línea acaba en un espacio
+(`BEGIN:VCARD ⏎`), y un enlace o un wifi seguido de un contacto salen sin comprobar del todo.
 
-**Una dirección declarada en varias líneas.** `URL:`, `URI:`, `URLTO:` y el `URL` de `MEBKM:`, `MECARD:` o una
-tarjeta son una sola dirección para quien los abre. Si llevan dentro un tabulador o un final de línea, también se
-leen unidos (en una tarjeta, con el espacio de cada pliegue y sin él), con `http://` delante si no tienen esquema: el
-host que abriría un navegador tiene que ser el de una tarjeta, y si hay algo delante de su `@`, esa tarjeta tiene que
-ser al menos `caution`. Si no, los `issues` llevan `unparsable`: `URL:https://banco.test⏎x@otro.test/`,
-`URL:banco.test⇥@⇥3232235777/`.
+**Una dirección declarada** es la de `URL:`, `URI:` y `URLTO:`, la de cada `URL:` de un `MEBKM:` o un `MECARD:`, la
+del `URL` de un contacto o de un evento y un contenido que es solo una dirección. Cada una se juzga como la da cada
+lector de su forma a quien la abre: sin los tabuladores ni los finales de línea, que un navegador quita; en una
+tarjeta, con sus pliegues y con un `\n` escrito como final de línea; en `MEBKM:` y `MECARD:`, sin las `\`, que en un
+`URL:` suelto se quedan; y con `http://` delante si no tiene esquema. Su host, el que abre un navegador, tiene que ser
+el de un elemento del informe, y si lleva un usuario delante de su `@`, ese elemento tiene que llevar `userinfo` o ser
+`danger`. Si no, los `issues` llevan `unparsable`: `URL:https://banco.test⏎x@otro.test/`,
+`URL:banco.test @3232235777/`, `URL:192.168.1.1`, `URL:router/`. No cuentan, porque la persona escribió otra cosa que
+una web:
+
+- en un contacto, el usuario de lo que es solo un correo (`URL:ana.ruiz@correo.test`), si no se lee como un nombre con
+  un sufijo conocido (`URL:banco.test@otro.test` sí cuenta). El dominio del correo tiene su elemento como siempre;
+- en un contacto o en un evento, un host sin punto que no es una dirección IP: `n/a`, `-`, `@taller`, `router/`. Puede
+  salir `empty` y completo.
+
+Coste aceptado: una dirección IP escrita como sea en uno de esos campos, también un número solo
+(`URL:600123123`, que un navegador abre como `35.197.38.243`), un correo en un `URL:` suelto y
+`URL;VALUE=uri:tienda.test:8443`, del que un lector da solo `8443`, salen sin comprobar del todo.
+
+**Un enlace escrito en un texto de un código** (`http://` o `https://`, hasta el final de su host) tiene que cumplir lo
+mismo, sin esas dos excepciones, en las líneas y los campos de cada lector: `NOTE:https:https://ana@otro.test/`, o
+`DESCRIPTION:https://otro.test\.banco.test/`, donde un navegador acaba el host en la `\`. En un texto pegado no se mira.
+Límites: tras la `@`, un host acaba en el primer signo que no lleva ningún nombre (de `https://a.test;b.test/`,
+`a.test`), aunque un lector lo enseñe entero, y cada trozo tiene su elemento; el nombre de un wifi con `'` o un carácter
+invisible dentro de un host no se abre en ningún sitio; y el `+` del texto de un `sms:`, que un lector toma por un
+espacio, se queda como está (un nombre de una lista a su lado se dice igual).
 
 **Las líneas plegadas** de un vCard o de un evento (una que empieza por un espacio o un tabulador sigue a la
 anterior) se leen de tres maneras: sin ese espacio, como dicen vCard 3.0, 4.0 e iCalendar; con él, como
@@ -1322,8 +1344,8 @@ Siempre estas claves, en este orden, y ninguna más:
     - en un texto con espacios, un host sin punto: `Entra en https://banco.test⇥@⏎ple/`;
     - en un texto con espacios, uno con un sufijo que la PSL no tiene: `Entra en https://banco.test⇥@⏎phish.invalid/`;
     - en cualquier texto, también en un QR, uno sin esquema ni `www.`: `banco.test⇥@⏎ple/`. Vale también para una
-      dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si el contenido dice que es una dirección (`URL:`,
-      § Contenido de un QR).
+      dirección IP (`banco.test⇥@⇥3232235777/`). En un QR, no si es una dirección declarada (§ Contenido
+      de un QR).
 
     Y un enlace cortado antes de la `@`, cuyo host de verdad sí tiene tarjeta, puede salir como dos direcciones, sin
     el aviso del nombre delante de la `@`: `Entra en https://banco.test⏎x@otro.test/`, y también sin espacios y en

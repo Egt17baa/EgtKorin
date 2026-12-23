@@ -39,6 +39,9 @@
 //!   always looked up. When it is cut in the host of a link, or in a text without any space, nothing
 //!   good is said about its pieces, unless they are whole names (`is_cut` in `check::extract`). In
 //!   an address of a QR code nothing good is said about them.
+//! - **What a QR code declares.** Each address of a QR code, as its readers give it to who opens it, and
+//!   each link of its texts, has an item with its host, and with the warning of its user if it has one; if
+//!   not, the check is not complete (`declared_addresses` and `linked_addresses` in `check::form`).
 //! - **The path of an address without a scheme.** An item in it that cannot be read is left out: it
 //!   says nothing about the address. A listed name in it is still found, a link that is too long is
 //!   always said, and a word before a slash (`Oferta/`) is no address.
@@ -72,9 +75,10 @@ use super::clean::{CleanOutcome, clean_url};
 use super::clock::Clock;
 use super::doubts::Doubts;
 use super::extract::{
-    Asked, ItemSource, ItemSpan, QrValue, RawItem, Scan, extract_with_spans, scan_values,
+    Asked, ItemSource, ItemSpan, QrValue, RawItem, Reading, Scan, extract_with_spans, read_name,
+    scan_values,
 };
-use super::form::declared_addresses;
+use super::form::{Declared, declared_addresses, linked_addresses};
 use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
@@ -85,8 +89,8 @@ use super::signals::{
     CheckedItem, Findings, IssueCode, Severity, Signal, SignalCode, analyze, cut, list_signals,
 };
 use super::url::{
-    HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, parse_host, parse_url, rejected_host,
-    rejected_link_host,
+    Host, HostKind, ParsedUrl, RejectedHost, Scheme, UrlError, parse_host, parse_url,
+    rejected_host, rejected_link_host,
 };
 use super::verdict::{Level, level_of};
 
@@ -195,6 +199,7 @@ pub fn check_text(
         hidden: Hidden::default(),
         values: &[],
         declared: Vec::new(),
+        linked: Vec::new(),
     };
     run(lists, received, scan, clock, limits, msg.as_ref(), None)
 }
@@ -240,6 +245,7 @@ pub fn check_qr(
         hidden,
         values: &summary.values,
         declared: declared_addresses(payload),
+        linked: linked_addresses(payload),
     };
     // No message analyzer runs.
     Ok(run(lists, received, scan, clock, limits, None, Some(qr)))
@@ -253,8 +259,10 @@ struct Received<'a> {
     hidden: Hidden,
     /// The values of a QR code.
     values: &'a [QrValue],
-    /// The addresses that a QR code declares across lines, as a browser joins them.
-    declared: Vec<String>,
+    /// The addresses that a QR code declares, as its readers give them.
+    declared: Vec<Declared>,
+    /// The links that are written in the texts of a QR code, for who shows them.
+    linked: Vec<String>,
 }
 
 /// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
@@ -379,9 +387,26 @@ fn run(
     if !scan.opened.iter().all(is_shown) {
         doubts.note_item(&[IssueCode::Unparsable]);
     }
-    if !received.declared.iter().all(|a| is_told(a, &items, limits)) {
+    let is_declared_told = |declared: &Declared| {
+        let url = match parse_url(&declared.address, limits) {
+            Ok(url) => url,
+            // A browser opens nothing.
+            Err(error) => return error == UrlError::Unparsable,
+        };
+        let has_user = has_user(&url) && !(declared.is_mail && !is_user_a_site(&url, lists));
+        // A word that a person wrote, and no address in numbers.
+        let is_word = |host: &Host| host.kind == HostKind::Domain && !host.ascii.contains('.');
+        let is_word = declared.in_card && url.host.as_ref().is_some_and(is_word);
+        (is_word && !has_user) || is_told(&url, has_user, &items)
+    };
+    let is_linked_told = |link: &String| {
+        let url = parse_url(link, limits);
+        url.map_or(true, |url| is_told(&url, has_user(&url), &items))
+    };
+    if !received.declared.iter().all(is_declared_told) {
         doubts.note_item(&[IssueCode::Unparsable]);
     }
+    let are_links_told = received.linked.iter().all(is_linked_told);
     // What is hidden comes after the cards, so that a slow password takes no time from them. It is
     // never shown, so an address in it can only be said here.
     let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();
@@ -392,7 +417,10 @@ fn run(
         ..
     } = received;
     if hidden.holds_address(values, lists.psl(), limits, &is_listed, &mut clock) {
+        // It may be the link that no card tells.
         doubts.note(IssueCode::WifiPasswordHoldsAddress);
+    } else if !are_links_told {
+        doubts.note_item(&[IssueCode::Unparsable]);
     }
     if clock.is_late() {
         doubts.note(IssueCode::TimeLimit);
@@ -411,19 +439,38 @@ fn run(
     assemble(items, &signals, more, qr, read, doubts, lists.notes())
 }
 
-/// One of `items` is of the host that a browser opens for `address`, and warns if something is written
-/// before its `@`; or it opens none.
-fn is_told(address: &str, items: &[ItemReport], limits: &CheckLimits) -> bool {
-    let url = match parse_url(address, limits) {
-        Ok(url) => url,
-        Err(error) => return error == UrlError::Unparsable,
-    };
-    let Some(host) = url.host else { return true };
+/// One of `items` is of the host that a browser opens for `url`, and warns of its user if it `has_user`; or
+/// it opens none.
+fn is_told(url: &ParsedUrl, has_user: bool, items: &[ItemReport]) -> bool {
+    let Some(host) = &url.host else { return true };
     let mut cards = items
         .iter()
         .filter(|item| item.host.as_deref() == Some(host.ascii.as_str()));
-    let is_warning = |item: &ItemReport| matches!(item.level, Level::Caution | Level::Danger);
-    cards.any(|item| !url.userinfo || is_warning(item))
+    let is_warning = |item: &ItemReport| {
+        let mut codes = item.signals.iter().map(|signal| signal.code);
+        item.level == Level::Danger || codes.any(|code| code == SignalCode::Userinfo)
+    };
+    cards.any(|item| !has_user || is_warning(item))
+}
+
+/// What is before the last `@` of the authority of `url`.
+fn user_of(url: &ParsedUrl) -> Option<&str> {
+    let (_, rest) = url.input.split_once(':')?;
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let (user, _) = rest.split(['/', '\\', '?', '#']).next()?.rsplit_once('@')?;
+    Some(user)
+}
+
+/// `url` has a user that a browser sends: `@` alone is none.
+fn has_user(url: &ParsedUrl) -> bool {
+    user_of(url).is_some_and(|user| !matches!(user, "" | ":"))
+}
+
+/// The user of `url` may be read as a site: a name with a known suffix, or nobody knows.
+fn is_user_a_site(url: &ParsedUrl, lists: &CheckLists) -> bool {
+    let user = user_of(url).unwrap_or_default();
+    let is_other = |psl| read_name(user, psl) == Reading::Other;
+    !lists.psl().is_some_and(is_other)
 }
 
 /// One of `signals` says that `name`, or a subdomain of it, is dangerous.

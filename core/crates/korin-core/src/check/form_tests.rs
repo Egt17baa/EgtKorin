@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{declared_addresses, is_never_complete};
+use super::{Declared, declared_addresses, is_never_complete, linked_addresses};
 use crate::check::gate::tests::{in_parallel, lists};
 use crate::check::net::tests::breaks_of_a_code;
 use crate::check::qr::{QrKind, classify_qr};
@@ -39,15 +39,24 @@ fn has_a_form(text: &str) -> bool {
     .any(|has| has(text))
 }
 
+fn sorted<T: Ord>(all: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut all: Vec<T> = all.into_iter().collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// The engine and the model differ about `text`.
 fn differ(text: &str) -> bool {
-    let sorted = |mut all: Vec<String>| {
-        all.sort();
-        all.dedup();
-        all
+    let of_model = |declared: qr_form::Declared| {
+        let (in_card, is_mail) = (declared.in_card, declared.is_mail);
+        (declared.address, in_card, is_mail)
     };
+    let of_engine = |declared: Declared| (declared.address, declared.in_card, declared.is_mail);
     is_never_complete(text) != has_a_form(text)
-        || sorted(declared_addresses(text)) != sorted(qr_form::declared_addresses(text))
+        || sorted(declared_addresses(text).into_iter().map(of_engine))
+            != sorted(qr_form::declared_addresses(text).into_iter().map(of_model))
+        || sorted(linked_addresses(text)) != sorted(qr_form::linked_addresses(text))
 }
 
 /// For `text` with a card in view, the engine read it as one, or the report is not complete: no text is
@@ -130,6 +139,7 @@ fn a_long_text_with_a_form_takes_no_long() {
         for end in ["", "g", "BEGIN:VCARD"] {
             let text = part.repeat(4096 / part.len()) + end;
             let _ = (is_never_complete(&text), declared_addresses(&text));
+            let _ = linked_addresses(&text);
         }
     }
     assert!(
