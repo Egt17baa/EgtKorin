@@ -250,8 +250,8 @@ class CheckReportTest {
     }
 
     /**
-     * `https://1️⃣tienda.test y https://ph%zish.test`: the engine finds the first link badly written too, and says so in
-     * the whole report, so its card is not «Sin coincidencias» next to the one that could not be read.
+     * `https://1️⃣tienda.test y https://ph%zish.test`: the engine finds the first link badly written too, and says so
+     * in the whole report, so its card is not «Sin coincidencias» next to the one that could not be read.
      */
     @Test
     fun a_doubt_about_how_the_text_is_written_reaches_every_card() {
@@ -649,7 +649,7 @@ class CheckReportTest {
     }
 }
 
-/** The engine's report for `Entra en phish.test-Oferta.Corre`, with `phish.test` listed, printed by the engine itself. */
+/** The engine's own report for `Entra en phish.test-Oferta.Corre`, with `phish.test` listed, as it prints it. */
 internal const val NET_REPORT_WITHOUT_CARD =
     """{"version":1,"level":"unchecked","complete":false,"issues":["unparsable"],"more":0,"qr":null,"items":[],""" +
         """"notes":[]}"""

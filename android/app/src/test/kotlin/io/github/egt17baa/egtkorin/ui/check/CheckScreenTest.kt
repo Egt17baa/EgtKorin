@@ -309,7 +309,7 @@ class CheckScreenTest {
         assertNotShown(str(R.string.check_copy_clean_link))
     }
 
-    /** Neither the heading, nor a card, nor a button says that nothing was found, or that there was nothing to check. */
+    /** Neither the heading, nor a card, nor a button says that nothing was found or that nothing was to be checked. */
     private fun assertDoubtAndNothingClean() {
         assertShown(str(R.string.check_level_unchecked))
         assertShown(str(R.string.check_issue_unparsable))
