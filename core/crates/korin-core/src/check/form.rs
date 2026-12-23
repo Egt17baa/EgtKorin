@@ -9,7 +9,7 @@
 //! A text has one of these forms if:
 //!
 //! - an escape is cut by the end of a line ([`is_cut`]): a `=`, and after some ends of a line, blanks,
-//!   `\` and other `=`, two hexadecimal digits;
+//!   `\` and other `=`, two hexadecimal digits or the escape of another end;
 //! - `QUOTED-PRINTABLE` is in view: without blanks nor controls, and with the letters that Java takes for
 //!   the ones of ASCII;
 //! - `BEGIN:V` is in view (it is a card) and the text does not start with a whole line of one that no
@@ -133,14 +133,18 @@ enum Step {
 /// What comes at `at`: a `=` or a digit, after what may be between them.
 fn step(chars: &[char], at: usize, mut walk: Walk) -> Step {
     let gap = Gap::of(chars, at);
-    if gap.is_only_blank && !walk.after_sign {
-        return Step::None;
+    // The escape that goes on may be the one of the end of a line: `=⏎=0A`.
+    if (walk.has_end && gap.has_code) || (walk.after_sign && gap.has_code_after_end) {
+        return Step::Cut;
     }
     walk.has_end |= walk.after_sign && gap.has_end;
     let rest = chars.get(gap.to..).unwrap_or_default();
     if let Some(next) = sign(chars, gap.to) {
         walk.after_sign = true;
         return Step::On(next, walk);
+    }
+    if gap.is_only_blank && !walk.after_sign {
+        return Step::None;
     }
     let starts_line = gap.to > at && chars.get(gap.to - 1).is_some_and(|c| ENDS.contains(c));
     if !rest.first().is_some_and(char::is_ascii_hexdigit)
@@ -164,6 +168,10 @@ struct Gap {
     /// It has blanks, and the end of no line however it is written.
     is_only_blank: bool,
     ends_in_blank: bool,
+    /// It has a `=0A` or a `=0D`.
+    has_code: bool,
+    /// It has one after the end of a line that is not written as an escape.
+    has_code_after_end: bool,
 }
 
 impl Gap {
@@ -173,20 +181,25 @@ impl Gap {
             has_end: false,
             is_only_blank: false,
             ends_in_blank: false,
+            has_code: false,
+            has_code_after_end: false,
         };
-        let (mut has_blank, mut is_written) = (false, false);
+        let (mut has_blank, mut is_written, mut has_break) = (false, false, false);
         while let Some(&c) = chars.get(gap.to) {
             let next = chars.get(gap.to + 1);
             if let Some(end) = coded(chars, gap.to, |two| matches!(two, ['0', 'a' | 'd'])) {
                 gap.to = end;
                 gap.has_end |= c == '=';
+                gap.has_code |= c == '=';
+                gap.has_code_after_end |= c == '=' && has_break;
                 (is_written, gap.ends_in_blank) = (true, false);
             } else if c == '\\' && matches!(next, Some('n' | 'N')) {
                 gap.to += 2;
                 (is_written, gap.ends_in_blank) = (true, false);
             } else if c <= ' ' || c == '\\' || is_late_control(c) {
                 gap.to += 1;
-                gap.has_end |= ENDS.contains(&c);
+                has_break |= ENDS.contains(&c);
+                gap.has_end |= has_break;
                 gap.ends_in_blank = BLANKS.contains(&c);
                 has_blank |= gap.ends_in_blank;
             } else {

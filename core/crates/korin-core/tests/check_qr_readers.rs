@@ -209,6 +209,10 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "%3D\r\n 70",
         "=253D\n70",
         "NOTE:a=\n ADR",
+        // The end of a line written as an escape is one too.
+        "tes=\r\n \n =0At",
+        "te=\r\n7\t=\n%0A3t",
+        "ph=\r\n=\r\r\n=0A0A\rish",
         "Total =\n82 euros",
     ] {
         assert!(cuts_an_escape(text), "{text:?}");
@@ -224,6 +228,8 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "PHOTO;ENCODING=b:aGk=\r\nBDAY:1980-05-06\r\nEND:VCARD",
         "PHOTO;ENCODING=b:aGk==\r\nadr;type=home:;;Mayor 3",
         "=70 =68\n=69",
+        "a=0A=0Ab",
+        "a ==0Ab",
         "",
         "=",
     ] {
@@ -433,6 +439,8 @@ fn an_escape_that_the_end_of_a_line_cuts_is_never_good() {
         "https://a.test/phi=C2==\nad=\n\n \n\t73h.test",
         "https://a.test/phi=3D\n\tsh.test",
         "https://a.test/phish=\n=0A2Etest",
+        "https://a.test/?u=phish.tes=\r\n\n \n =0At",
+        "https://a.test/?u=phish.te=\r\n7\t=\n%0A3t",
     ]);
     assert!(good.is_empty(), "{good:#?}");
 }

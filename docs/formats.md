@@ -977,7 +977,7 @@ forma del contenido entero, haya o no un nombre de una lista: con una de estas, 
 
 | Forma | Ejemplo |
 |---|---|
-| un escape cortado: un `=`, un final de línea tras él y, después, dos cifras hexadecimales. Entre medias, y entre las dos cifras, puede haber más `=`, más finales, espacios, tabuladores, caracteres de control y `\`. El `=` puede estar escrito como otro escape (`=3D`, `%3D`, `%253D`), y entonces basta un pliegue detrás; también el final de línea, pero como `%0A`, `%0D` o `\n` no cuenta si no hay otro. No lo es el nombre de una propiedad al principio de su línea (`=⏎BDAY:`, tras el último `=` de una foto) | `=70=⏎=68`, `Total =⏎82 euros` |
+| un escape cortado: un `=`, un final de línea tras él y, después, dos cifras hexadecimales o el escape de otro final (`=0A`, `=0D`). Entre medias, y entre las dos cifras, puede haber más `=`, más finales, espacios, tabuladores, caracteres de control y `\`. El `=` puede estar escrito como otro escape (`=3D`, `%3D`, `%253D`), y entonces basta un pliegue detrás; también el final de línea, pero como `%0A`, `%0D` o `\n` no cuenta si no hay otro. No lo es el nombre de una propiedad al principio de su línea (`=⏎BDAY:`, tras el último `=` de una foto) | `=70=⏎=68`, `Total =⏎82 euros` |
 | `QUOTED-PRINTABLE` a la vista | `NOTE;ENCODING=QUOTED-PRINTABLE:=48` |
 | una tarjeta (`BEGIN:V` a la vista) que no empieza el contenido con una línea entera, tras espacios y una marca BOM, o con un pliegue detrás de esa línea | `Hola⏎BEGIN:VCARD⏎…` |
 | una tarjeta con una cabecera (lo que va antes de los primeros `:` de una línea, sin sus pliegues) que lleva un carácter de control, `\`, `^` o un número impar de comillas | `URL;X-A="a:b":…` |

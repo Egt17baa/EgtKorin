@@ -166,12 +166,27 @@ fn sign_end(chars: &[char], at: usize) -> Option<usize> {
     written.or_else(|| (chars.get(at) == Some(&'=')).then_some(at + 1))
 }
 
+/// The end of a line written as `=0A` or `=0D` in what there may be before an escape goes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Written {
+    None,
+    Alone,
+    /// After one that is not written.
+    AfterAnEnd,
+}
+
 /// What there may be from `at` on that is no `=` and no digit: where it ends, if there is the end of a line
-/// in it that counts alone, if there are blanks and no end, and if a blank is the last one.
-fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool) {
+/// in it that counts alone, if there are blanks and no end, if a blank is the last one, and the escapes.
+fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written) {
     let (mut counts, mut any, mut has_blank, mut is_blank) = (false, false, false, false);
+    let (mut has_end, mut written) = (false, Written::None);
     while let Some(c) = chars.get(at) {
         if let Some(end) = escape_end(chars, at, &[['0', 'A'], ['0', 'D']]) {
+            if *c == '=' && has_end {
+                written = Written::AfterAnEnd;
+            } else if *c == '=' && written == Written::None {
+                written = Written::Alone;
+            }
             (counts, any, is_blank) = (counts || *c == '=', true, false);
             at = end;
             continue;
@@ -187,20 +202,26 @@ fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool) {
         let is_end = *c == '\n' || *c == '\r';
         (counts, any, is_blank) = (counts || is_end, any || is_end, *c == ' ' || *c == '\t');
         has_blank |= is_blank;
+        has_end |= is_end;
         at += 1;
     }
-    (at, counts, has_blank && !any, is_blank)
+    (at, counts, has_blank && !any, is_blank, written)
 }
 
 fn is_cut_after(chars: &[char], from: usize, is_written: bool) -> bool {
     let (mut at, mut digits, mut is_cut, mut after_sign) = (from, 0, false, true);
     while digits < 2 {
-        let (end, counts, only_blank, is_blank) = gap_after(chars, at);
+        let (end, counts, only_blank, is_blank, written) = gap_after(chars, at);
         if at == from && is_written && counts && is_blank {
             return true;
         }
+        // `=⏎=0A` is as `=⏎=70`: the escape that goes on is the one of the end of a line.
+        let is_after = after_sign && written == Written::AfterAnEnd;
+        if is_after || (is_cut && written != Written::None) {
+            return true;
+        }
         is_cut |= after_sign && counts;
-        if only_blank && !after_sign {
+        if only_blank && !after_sign && sign_end(chars, end).is_none() {
             return false;
         }
         let is_line = end > at && matches!(chars[end - 1], '\n' | '\r');
