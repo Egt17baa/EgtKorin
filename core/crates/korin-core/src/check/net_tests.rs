@@ -189,6 +189,18 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
     assert!(good.is_empty(), "{} good results: {good:#?}", good.len());
 }
 
+/// In the whole content a value may be glued to what is before it: `=a1` is a byte there.
+#[test]
+fn a_value_of_a_code_is_read_alone_too() {
+    let listed = lists(&["a1.b2.test"], MatchKind::Exact);
+    assert!(!is_good(&qr(&listed, "geo:1,2?q=a1.b2.te=73t")));
+    // Nor does a soft break end in one way only.
+    let short = lists(&["p.es"], MatchKind::Exact);
+    for code in [".p.e\n=\r\n\ts//", ".p.e\n=\n\ts//"] {
+        assert!(!is_good(&qr(&short, code)), "{code:?}");
+    }
+}
+
 /// Who cuts the link at the line has a `%` of its own at the end, and not an escape that eats the
 /// next digits. The breaks are only dropped in a reading beside that one.
 #[test]
@@ -309,6 +321,8 @@ fn a_name_that_is_never_blocked_is_not_the_listed_one() {
             "good.phish.test-x",
             "good.phish.test.com",
             "good\u{3002}phish.test",
+            "good%2Ephish\u{2024}test",
+            "good.phish\u{3002}test",
             "good.\nphish.test",
             "goo\nd.phish.test",
             "x\u{AD}good.phish.test",
