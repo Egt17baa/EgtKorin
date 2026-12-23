@@ -403,7 +403,9 @@ fn read_char(c: char) -> String {
 /// lines of a card.
 ///
 /// A browser drops every tab and line break first. Here they are only dropped where one would keep
-/// an escape from being read: at the end of a name, the next line would be glued to it.
+/// an escape from being read: at the end of a name, the next line would be glued to it. And always in
+/// another reading: `phish.test%` and `30` in two lines are `phish.test0` for who drops the break, and
+/// `phish.test%` for who cuts the text at the line.
 fn readings(text: &str, code: bool) -> Vec<String> {
     let has_breaks = text.contains(BREAKS);
     let mut out = Vec::new();
@@ -417,6 +419,7 @@ fn readings(text: &str, code: bool) -> Vec<String> {
         let soft = text.replace("=\r\n", "").replace("=\n", "");
         out.push(decoded(&soft, '=', false));
         if has_breaks {
+            out.push(decoded(text, '=', false));
             out.push(decoded(text, '=', true));
         }
     }
@@ -431,14 +434,15 @@ fn readings(text: &str, code: bool) -> Vec<String> {
     out
 }
 
-/// `text` with each `sign` and two hexadecimal digits read as the byte they say, with tabs and line
-/// breaks among them too; and with `join`, between the escapes of one character.
+/// `text` with each `sign` and two hexadecimal digits read as the byte they say. With `join`, with tabs
+/// and line breaks among them too, and between the escapes of one character.
 fn decoded(text: &str, sign: char, join: bool) -> String {
     let bytes = text.as_bytes();
-    // The first byte that is no tab nor line break, and where the next one is.
+    // The first byte that is not dropped, and where the next one is.
     let visible = |from: usize| {
         let rest = bytes.get(from..).unwrap_or_default();
-        let at = rest.iter().position(|b| !b"\t\n\r".contains(b))?;
+        let is_dropped = |b: &u8| join && b"\t\n\r".contains(b);
+        let at = rest.iter().position(|b| !is_dropped(b))?;
         Some((*rest.get(at)?, from + at + 1))
     };
     let digit = |from: usize| {

@@ -24,15 +24,28 @@ pub(in crate::check) fn lists_without(
     kind: MatchKind,
     never: &[&str],
 ) -> CheckLists {
-    let kfl = |names: &[&str]| {
-        DomainSet::build_with_key([7; 16], names.iter().map(|n| (n.to_string(), kind)))
-            .to_bytes()
-            .expect("serialises")
+    let listed: Vec<_> = listed.iter().map(|name| (*name, kind)).collect();
+    lists_of(&listed, &[], never)
+}
+
+/// The lists with these entries of phishing and of malware, and the names that are never blocked.
+pub(in crate::check) fn lists_of(
+    phishing: &[(&str, MatchKind)],
+    malware: &[(&str, MatchKind)],
+    never: &[&str],
+) -> CheckLists {
+    let kfl = |names: &[(&str, MatchKind)]| {
+        DomainSet::build_with_key(
+            [7; 16],
+            names.iter().map(|(n, kind)| (n.to_string(), *kind)),
+        )
+        .to_bytes()
+        .expect("serialises")
     };
     let empty = kfl(&[]);
     let lists = CheckLists::load(CheckListsInput {
-        phishing: ListInput::Bytes(&kfl(listed)),
-        malware: ListInput::Bytes(&empty),
+        phishing: ListInput::Bytes(&kfl(phishing)),
+        malware: ListInput::Bytes(&kfl(malware)),
         shorteners: ListInput::Bytes(&empty),
         hosting: ListInput::Bytes(&empty),
         psl: ListInput::Bytes(b"KPS1\nco.uk\ncom\nes\nexample\ntest\nuk\n"),

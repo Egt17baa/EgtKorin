@@ -1323,7 +1323,9 @@ Siempre estas claves, en este orden, y ninguna más:
     `=XX` con sus saltos de línea blandos, los escapes con `\` (`\n` es un salto de línea y también una letra) y
     las líneas plegadas. Un navegador quita los tabuladores y los saltos de línea antes de descodificar: pueden
     ir dentro de un escape de `%XX` o de `=XX` y entre los escapes de un mismo carácter (`%E3⏎%80%82` es un
-    punto). En los demás sitios separan, porque sin ellos la línea siguiente quedaría pegada al nombre.
+    punto). Es siempre otra lectura, además de la de quien corta el texto en la línea: de `phish.test%⏎30` lee
+    `phish.test0` y `phish.test%`, con el nombre a la vista. En los demás sitios separan, porque sin ellos la
+    línea siguiente quedaría pegada al nombre.
   - Dentro del nombre puede haber cualquier espacio en blanco menos U+0020. Cada carácter cuenta como lo lee
     UTS-46 (mayúsculas, ancho, formas de compatibilidad, puntos; los que ignora, como nada), y el nombre se
     compone (NFC). A los lados cuenta el carácter como está escrito: `①phish.test` y `phish.test™` tienen el
@@ -1365,7 +1367,8 @@ Siempre estas claves, en este orden, y ninguna más:
     cualquier escritura al lado; un nombre escrito al revés o con letras que solo se parecen a las suyas; una
     entidad HTML (`phish&#46;test`); el escape de JSON `phish\u002etest`; `%u002E` (`phish%u002Etest`); el
     nombre en base64 dentro de un parámetro (`?u=cGhpc2gudGVzdA==`); en un texto pegado, `=XX`, un escape con
-    `\` o una línea plegada, que solo se leen en un QR; y las partes de un nombre en dos campos de una tarjeta.
+    `\` o una línea plegada, que solo se leen en un QR; en un QR, saltos blandos y
+    duros mezclados entre los escapes `=XX` de un mismo carácter (`phish=E3=⏎=80⏎=82test`); y las partes de un nombre en dos campos de una tarjeta.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera

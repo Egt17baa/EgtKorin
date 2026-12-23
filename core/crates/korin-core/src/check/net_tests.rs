@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::check::doubts::Doubts;
-use crate::check::gate::tests::{PLAIN, in_parallel, is_good, lists, lists_without, pasted, qr};
+use crate::check::gate::tests::{
+    PLAIN, in_parallel, is_good, lists, lists_of, lists_without, pasted, qr,
+};
 use crate::check::gate::{Complete, Gate};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
@@ -155,6 +157,8 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
         "https://a.test/?text=phish%25E3\n%2580%2582test",
         "https://a.test/?text=phish%25E3\r\n%2580\t%2582test",
         "https://a.test/?text=p%25F0\t%259D\n%2592\r%25BDish.test",
+        // A break inside an escape, and one that cuts a letter in two after the name.
+        "https://a.test/?text=1%C3%B1and%7\n5.test%C3\n%A9",
     ] {
         for (how, report) in [("pasted", pasted(&listed, text)), ("QR", qr(&listed, text))] {
             if is_good(&report) {
@@ -170,6 +174,8 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
         "https://a.test/?text=Hola\\nph%2569sh.test",
         "https://a.test/?text=phish=E3\n=80=82test",
         "WIFI:S:x_phi=3D\n73h.test_;T:WPA;P:x;;",
+        // A soft break, and one inside an escape.
+        "https://a.test/?text=phi=\nsh=2\nEtest",
     ] {
         if is_good(&qr(&listed, code)) {
             good.push(("QR", code));
@@ -179,6 +185,52 @@ fn a_listed_name_decoded_more_than_once_is_never_a_good_result() {
     let long = format!("https://a.test/?text=phi{}sh.test", "%C2%AD".repeat(300));
     if is_good(&pasted(&listed, &long)) {
         good.push(("pasted", &long));
+    }
+    assert!(good.is_empty(), "{} good results: {good:#?}", good.len());
+}
+
+/// Who cuts the link at the line has a `%` of its own at the end, and not an escape that eats the
+/// next digits. The breaks are only dropped in a reading beside that one.
+#[test]
+fn an_escape_cut_by_the_line_hides_no_name() {
+    let listed = lists(&["phish.test", "a1.b2.test"], MatchKind::Exact);
+    let suffix = lists_without(&["phish.test"], MatchKind::Suffix, &["good.phish.test"]);
+    let mut good = Vec::new();
+    for text in [
+        "https://wa.me/?text=Paga%20en%20phish.test%\n30 dias",
+        "https://wa.me/?text=https%3A%2F%2Fphish.test%\n50 euros",
+        "https://wa.me/?text=Paga%20en%20phish.test%6\n1bc",
+        "https://wa.me/?text=Paga%20en%20phish.test%\r\n30 dias",
+        "https://wa.me/?text=Paga%20en%20phish.test%\t30 dias",
+        "https://a.test/?text=phish%2Etest%\n30",
+        "https://a.test/?text=phish%252Etest%25\n30",
+        "https://a.test/?text=50%\na1.b2%2Etest",
+        // And who drops the breaks still has the other one.
+        "https://a.test/?text=xphish.test%\n5Fp%6\n8ish.test%2\nF",
+    ] {
+        for (how, report) in [("pasted", pasted(&listed, text)), ("QR", qr(&listed, text))] {
+            if is_good(&report) {
+                good.push((how, text));
+            }
+        }
+    }
+    for code in [
+        "https://a.test/?text=Paga=20en=20phish.test=\n30 dias",
+        "https://a.test/?text=Paga=20en=20phish.test=3\n0 dias",
+        "https://a.test/?text=phish=2Etest=\r\n30",
+        "https://a.test/?text=50=\na1.b2=2Etest",
+    ] {
+        if is_good(&qr(&listed, code)) {
+            good.push(("QR", code));
+        }
+    }
+    for text in [
+        "https://a.test/go%6\tFd%2=\nEphish.test",
+        "https://a.test/go%6\tFd%2Ephish.test",
+    ] {
+        if is_good(&qr(&suffix, text)) {
+            good.push(("QR, spared", text));
+        }
     }
     assert!(good.is_empty(), "{} good results: {good:#?}", good.len());
 }
@@ -669,6 +721,10 @@ fn encoded(text: &str, code: Code, mut which: impl FnMut() -> bool) -> String {
     out
 }
 
+/// Half an escape at the end of a line, and what would end it at the start of the next one. Who cuts
+/// the text there has whatever is before it.
+const LOOSE: [&str; 5] = ["%\n30", "%6\r\n1bc", "%\t7a", "=\n30", "=6\n1bc"];
+
 /// Which of `texts` (of a QR code, if `true`) are a good result, or are not seen by the net alone.
 struct Judge {
     listed: crate::check::CheckLists,
@@ -851,6 +907,13 @@ fn every_place_of_a_listed_name(whole: bool) {
                     between,
                     encoded(&twice, Code::Percent, || false),
                 ];
+                for loose in LOOSE.iter().filter(|loose| *code || loose.starts_with('%')) {
+                    let named = format!("{c}{name}");
+                    all.push(encoded(&named, Code::Percent, || true) + loose);
+                    if *code {
+                        all.push(encoded(&named, Code::Quoted, || true) + loose);
+                    }
+                }
                 if *code {
                     all.extend([
                         encoded(&bare, Code::Quoted, || true),
@@ -890,6 +953,8 @@ fn a_listed_name_in_any_place_is_never_a_good_result() {
 fn a_listed_name_in_every_place_is_never_a_good_result() {
     every_place_of_a_listed_name(true);
     any_mix_of_writings(3_000_000);
+    breaks_anywhere(3_000_000, false);
+    breaks_anywhere(3_000_000, true);
 }
 
 /// A generator with a fixed seed.
@@ -938,9 +1003,17 @@ fn any_mix(random: &mut Random) -> (String, bool) {
             _ => text.push(c),
         }
     }
-    text.push(after);
+    // In place of the sign after it, half an escape, over the first codes or some of them.
+    let mut loose = (random.below(5) == 0).then(|| {
+        let kinds = if code { LOOSE.len() } else { 3 };
+        (random.below(4), LOOSE[random.below(kinds)])
+    });
+    if loose.is_none() {
+        text.push(after);
+    }
     let mut folds = false;
-    for _ in 0..random.below(4) {
+    let mut is_cut = false;
+    for turn in 0..random.below(4) {
         let how = if code {
             random.of(&[
                 Code::Percent,
@@ -954,6 +1027,13 @@ fn any_mix(random: &mut Random) -> (String, bool) {
             random.of(&[Code::Percent, Code::Broken, Code::Between])
         };
         let one_in = random.of(&[1, 2, 6]);
+        let is_joined = matches!(how, Code::Broken | Code::Between);
+        if let Some((_, half)) = loose.take_if(|(at, _)| *at == turn || is_joined) {
+            text += half;
+            is_cut = true;
+        }
+        // Who drops the breaks of these escapes drops the one of the half too, if it is not in one.
+        let one_in = if is_cut && is_joined { 1 } else { one_in };
         if how == Code::Quoted && before == '\n' {
             // After the `=` of a parameter it would be a soft break, and be dropped with it.
             continue;
@@ -974,6 +1054,9 @@ fn any_mix(random: &mut Random) -> (String, bool) {
         } else {
             text = encoded(&text, how, || random.below(one_in) == 0);
         }
+    }
+    if let Some((_, half)) = loose {
+        text += half;
     }
     let place = if code && random.below(3) > 0 {
         random.of(&CODES)
@@ -999,4 +1082,245 @@ fn any_mix_of_writings(count: u64) {
 #[test]
 fn a_listed_name_in_any_mix_of_writings_is_never_a_good_result() {
     any_mix_of_writings(10_000);
+}
+
+// --- The model of who opens a name: breaks anywhere, and lists of every kind --------------------
+
+/// The names that a text may have, a list may have, or that are never blocked.
+const POOL: [&str; 12] = [
+    "phish.test",
+    "good.phish.test",
+    "very.good.phish.test",
+    "fd.phish.test",
+    "a1.b2.test",
+    "b2.test",
+    "30.b2.test",
+    "p.es",
+    "x.p.es",
+    "ph-ish.test",
+    "tienda.test",
+    "p.co.uk",
+];
+
+/// Entries of the danger lists and names that are never blocked, and what they say of a name: written
+/// here again, and not asked of the engine.
+struct Entries {
+    danger: Vec<(&'static str, MatchKind)>,
+    never: Vec<&'static str>,
+}
+
+impl Entries {
+    fn any(random: &mut Random) -> Entries {
+        let danger = (0..=random.below(4)).map(|_| {
+            let kind = random.of(&[MatchKind::Exact, MatchKind::Suffix]);
+            (random.of(&POOL), kind)
+        });
+        let danger = danger.collect();
+        let never = (0..random.below(4)).map(|_| random.of(&POOL)).collect();
+        Entries { danger, never }
+    }
+
+    /// The longest entry decides, and one that is never blocked wins over one as long as it.
+    fn is_danger(&self, host: &str) -> bool {
+        let is_in = |entry: &str| host == entry || host.ends_with(&format!(".{entry}"));
+        let labels = |entry: &str| entry.split('.').count();
+        let spared = self.never.iter().filter(|entry| is_in(entry));
+        let spared = spared.map(|entry| labels(entry)).max().unwrap_or(0);
+        self.danger.iter().any(|(entry, kind)| {
+            let is_hit = host == *entry || (*kind == MatchKind::Suffix && is_in(entry));
+            is_hit && labels(entry) > spared
+        })
+    }
+}
+
+/// `text` with each `sign` and the two hexadecimal digits right after it as their byte.
+fn read_escapes(text: &str, sign: char) -> String {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let digits = rest.get(1..3).filter(|_| c == sign);
+        let digits = digits.filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+        let (bytes, len) = match digits.and_then(|digits| u8::from_str_radix(digits, 16).ok()) {
+            Some(byte) => (vec![byte], 3),
+            None => (c.to_string().into_bytes(), c.len_utf8()),
+        };
+        out.extend(bytes);
+        rest = &rest[len..];
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What each reader has after one step: with the breaks where they are, or without any.
+fn model_step(text: &str, code: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let without = text.replace(['\t', '\n', '\r'], "");
+    for text in [text, &without] {
+        out.extend([text.to_string(), read_escapes(text, '%')]);
+        if code {
+            let soft = text.replace("=\r\n", "").replace("=\n", "");
+            out.extend([read_escapes(text, '='), read_escapes(&soft, '=')]);
+            let folds = ["\r\n ", "\r\n\t", "\n ", "\n\t"];
+            out.push(
+                folds
+                    .iter()
+                    .fold(text.to_string(), |text, fold| text.replace(fold, "")),
+            );
+            out.push(text.replace("\\n", "\n").replace('\\', ""));
+        }
+    }
+    out
+}
+
+/// A reader of the model, in up to three steps, has a whole host that is dangerous.
+fn model_opens(entries: &Entries, text: &str, code: bool) -> bool {
+    let mut seen: HashSet<String> = HashSet::from([text.to_string()]);
+    let mut last = vec![text.to_string()];
+    for _ in 0..3 {
+        let next = last.iter().flat_map(|text| model_step(text, code));
+        last = next.filter(|text| seen.insert(text.clone())).collect();
+    }
+    seen.iter().any(|text| {
+        let is_other = |c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-';
+        let hosts = text.split(is_other).map(|host| host.trim_matches('.'));
+        hosts.map(str::to_ascii_lowercase).any(|host| {
+            let is_label = |l: &str| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-');
+            host.split('.').all(is_label) && entries.is_danger(&host)
+        })
+    })
+}
+
+/// A text with some names, codes over them, and breaks anywhere; with `in_escapes`, most of them in an
+/// escape.
+fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
+    let code = random.below(2) == 0;
+    let mut text = String::new();
+    for _ in 0..=random.below(4) / 3 {
+        text += random.of(&["", "", "", "", "-", "/", "x", "good.", "go", "50%"]);
+        text += random.of(&POOL);
+        text += random.of(&["", "", "", " 30", "%30", "=30", "/a", "7a", "\n", "%", "&"]);
+    }
+    // One code, or none, or one over another.
+    for _ in 0..random.of(&[0, 1, 1, 1, 1, 2]) {
+        let codes: &[Code] = if code {
+            &[Code::Percent, Code::Percent, Code::Quoted, Code::Backslash]
+        } else {
+            &[Code::Percent]
+        };
+        let one_in = random.of(&[2, 6, 12]);
+        text = encoded(&text, random.of(codes), || random.below(one_in) == 0);
+    }
+    for _ in 0..random.below(4) {
+        let signs = text.match_indices(['%', '=', '\\']);
+        let signs: Vec<usize> = signs.map(|(at, _)| at).collect();
+        let at = if !in_escapes || signs.is_empty() || random.below(3) == 0 {
+            random.below(text.len() + 1)
+        } else {
+            random.of(&signs) + 1 + random.below(3)
+        };
+        let breaks: &[&str] = if code {
+            &["\n", "\t", "\r\n", "\r", "=\n", "=\r\n", "\n "]
+        } else {
+            &["\n", "\t", "\r\n", "\r"]
+        };
+        if text.is_char_boundary(at) {
+            text.insert_str(at, random.of(breaks));
+        }
+    }
+    // Most of them where only the net looks.
+    let places = [
+        "Hola\n{}\nGracias",
+        "https://a.test/?text=Paga%20en%20{}",
+        "https://a.test/?text=Hola%0A{} dias",
+        "https://a.test/{}",
+        "https://a.test/a?b={}&c=1",
+        "https://a.test/#{} 30 dias",
+    ];
+    let place = if code && random.below(4) == 0 {
+        random.of(&CODES)
+    } else {
+        random.of(&places)
+    };
+    (place.replace("{}", &text), code)
+}
+
+/// With the lists at random, no text whose host is dangerous for a reader of the model is a good
+/// result.
+fn breaks_anywhere(count: u64, in_escapes: bool) {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let (opened, over) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let missed = std::sync::Mutex::new(Vec::new());
+    let blocks: Vec<u64> = (0..count / 200).collect();
+    in_parallel(&blocks, |block| {
+        let mut random = Random((block + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        let entries = Entries::any(&mut random);
+        let (malware, phishing) = entries.danger.split_at(random.below(2));
+        let lists = lists_of(phishing, malware, &entries.never);
+        let asked = Lists {
+            is_listed: &|name| lists.is_danger_entry(name),
+            is_said: &|_| false,
+            is_spared: &|name, listed| lists.is_spared(name, listed),
+        };
+        for _ in 0..200 {
+            let (text, code) = breaks_in(&mut random, in_escapes);
+            let texts = Texts {
+                read: vec![&text],
+                hidden: Vec::new(),
+                code,
+            };
+            let net = Net::of(&texts, &asked, &mut Clock::endless());
+            over.fetch_add(usize::from(net.over && !net.hit), Relaxed);
+            let report = if code {
+                qr(&lists, &text)
+            } else {
+                pasted(&lists, &text)
+            };
+            // The model is the slow one: it is asked only of a good result.
+            if !is_good(&report) {
+                opened.fetch_add(1, Relaxed);
+            } else if model_opens(&entries, &text, code) {
+                let row = format!(
+                    "QR: {code}, {:?}, {:?}: {text:?}",
+                    entries.danger, entries.never
+                );
+                missed.lock().expect("no panic").push(row);
+            }
+        }
+    });
+    let (opened, over) = (opened.into_inner(), over.into_inner());
+    let missed = missed.into_inner().expect("no panic");
+    let where_ = if in_escapes { "in escapes" } else { "anywhere" };
+    println!(
+        "breaks {where_}: {count} checks, {} missed, {over} past the bounds, {opened} not good",
+        missed.len()
+    );
+    let shown = missed.iter().take(40).collect::<Vec<_>>();
+    assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
+    // These are the densest texts of all: codes, soft breaks and folds one over another.
+    assert!(
+        over as u64 * 1_000 <= count,
+        "{over} of {count} past the bounds"
+    );
+    assert!(opened as u64 > count / 10, "{opened} of {count} not good");
+}
+
+#[test]
+fn a_name_with_breaks_anywhere_is_never_a_good_result() {
+    let entries = Entries {
+        danger: vec![("phish.test", MatchKind::Suffix)],
+        never: vec!["good.phish.test"],
+    };
+    for (text, opens) in [
+        ("https://a.test/go%6\tFd%2=\nEphish.test", true),
+        (
+            "https://a.test/?text=Paga%20en%20phish.test%\n30 dias",
+            true,
+        ),
+        ("https://a.test/good%2Ephish.test", false),
+        ("https://a.test/%6\n70hish.test", false),
+        ("https://a.test/7phish.test%30", false),
+    ] {
+        assert_eq!(model_opens(&entries, text, true), opens, "{text:?}");
+    }
+    breaks_anywhere(20_000, false);
+    breaks_anywhere(20_000, true);
 }
