@@ -1157,6 +1157,21 @@ fn a_listed_name_in_any_mix_of_writings_is_never_a_good_result() {
 }
 
 // --- The model of who opens a name: breaks anywhere, and lists of every kind --------------------
+//
+// What ends a line, what is a fold and what an escape says come from the source of a reader of each
+// form of a QR code, and not from the engine:
+//
+// - vCard 3.0 and 4.0: the contacts of Android (AOSP `VCardParserImpl_V30`, and `VCardParserImpl_V40`
+//   over it): [`aosp_contact`], [`aosp_unescaped`]; and ZXing (`VCardResultParser`): [`zxing_card`].
+// - vCard 2.1: the contacts of Android (`VCardParserImpl_V21`): [`aosp_old_contact`], and for a name
+//   that looks quoted-printable, although nothing says so, [`aosp_quoted`] (`VCardUtils`). Any other
+//   value says that it is, and its card is never complete; `quoprimime` of Python: [`python_quoted`].
+// - A calendar event: the calendar of Android (`ICalendar`): [`aosp_calendar`]; ZXing
+//   (`VEventResultParser`): [`zxing_card`]; and `icalendar` of Python: [`python_calendar`].
+// - MECARD and WIFI: ZXing (`ResultParser`): [`zxing_unescaped`]. It joins no lines.
+// - An address of any of them: a browser, which drops the tabs and the breaks.
+//
+// Every reader reads every text of a code, whatever its form.
 
 /// The names that a text may have, a list may have, or that are never blocked.
 const POOL: [&str; 15] = [
@@ -1265,6 +1280,135 @@ fn model_joined(text: &str) -> String {
     })
 }
 
+/// The lines of `BufferedReader.readLine` of Java: a LF, a CR or both together end one.
+fn java_lines(text: &str) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut before = ' ';
+    for c in text.chars() {
+        match c {
+            '\n' if before == '\r' => {}
+            '\n' | '\r' => lines.push(String::new()),
+            _ => lines.last_mut().expect("one at least").push(c),
+        }
+        before = c;
+    }
+    lines
+}
+
+/// The empty lines are skipped, and one that starts with a space or a tab goes on with the one before.
+fn aosp_contact(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in java_lines(text).into_iter().filter(|line| !line.is_empty()) {
+        match (line.strip_prefix([' ', '\t']), out.last_mut()) {
+            (Some(more), Some(last)) => last.push_str(more),
+            _ => out.push(line),
+        }
+    }
+    out.join("\n")
+}
+
+/// Only a space goes on with the line before, and an empty line does not.
+fn aosp_old_contact(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in java_lines(text) {
+        match (line.strip_prefix(' '), out.last_mut()) {
+            (Some(more), Some(last)) => last.push_str(more),
+            _ => out.push(line),
+        }
+    }
+    out.join("\n")
+}
+
+/// A line that ends with a `=` goes on with the next one, whatever it is, and then the escapes are read.
+fn aosp_quoted(text: &str) -> String {
+    let lines = java_lines(text).into_iter().map(|line| {
+        let soft = line.strip_suffix('=').map(str::to_string);
+        soft.unwrap_or(line + "\n")
+    });
+    let lines: String = lines.collect();
+    read_escapes(lines.strip_suffix('\n').unwrap_or(&lines), '=')
+}
+
+/// As [`aosp_quoted`], with white space between the `=` and the end of its line. It drops the one of the
+/// other lines too, but nobody unfolds a text after that: here it stays.
+fn python_quoted(text: &str) -> String {
+    let lines = java_lines(text).into_iter().map(|line| {
+        let soft = line.trim_end().strip_suffix('=').map(str::to_string);
+        soft.unwrap_or(line + "\n")
+    });
+    read_escapes(&lines.collect::<String>(), '=')
+}
+
+/// `\r\n` and `\r` are made `\n`, and then each `\n` with a space after it goes.
+fn aosp_calendar(text: &str) -> String {
+    java_lines(text).join("\n").replace("\n ", "")
+}
+
+/// A `\n` is a line break, and any other character is itself.
+fn aosp_unescaped(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        out.push(match (c, chars.clone().next()) {
+            ('\\', Some(next)) => {
+                chars.next();
+                if "nN".contains(next) { '\n' } else { next }
+            }
+            _ => c,
+        });
+    }
+    out
+}
+
+/// Only a CRLF is part of a fold. Then `\n` is a line break, and `\` goes before a `,`, a `;` or a `\`.
+fn zxing_card(text: &str) -> String {
+    let text = text.replace("\r\n ", "").replace("\r\n\t", "");
+    let text = text.replace("\\n", "\n").replace("\\N", "\n");
+    let mut parts = text.split('\\').peekable();
+    let mut out = parts.next().unwrap_or_default().to_string();
+    while let Some(part) = parts.next() {
+        if part.is_empty() && parts.peek().is_some() {
+            out += "\\";
+            out += parts.next().unwrap_or_default();
+            continue;
+        }
+        out += if part.starts_with([',', ';']) {
+            ""
+        } else {
+            "\\"
+        };
+        out += part;
+    }
+    out
+}
+
+/// Any character after a `\` is itself.
+fn zxing_unescaped(text: &str) -> String {
+    let mut escaped = false;
+    let kept = text.chars().filter(|c| {
+        escaped = !escaped && *c == '\\';
+        !escaped
+    });
+    kept.collect()
+}
+
+/// `(\r?\n)+[ \t]` goes.
+fn python_calendar(text: &str) -> String {
+    dropping(text, |chars, at| {
+        if !matches!(chars.get(at + 1), Some(' ' | '\t')) {
+            return at..at;
+        }
+        let mut from = at;
+        loop {
+            from -= usize::from(chars[..from].ends_with(&['\r']));
+            if !chars[..from].ends_with(&['\n']) {
+                return from..at + 2;
+            }
+            from -= 1;
+        }
+    })
+}
+
 /// What each reader has after one step: with the breaks where they are, or without any.
 fn model_step(text: &str, code: bool) -> Vec<String> {
     let mut out = Vec::new();
@@ -1283,6 +1427,20 @@ fn model_step(text: &str, code: bool) -> Vec<String> {
             out.extend([1, usize::MAX].map(|most| model_unfolded(text, most)));
             out.push(text.replace("\\n", "\n").replace('\\', ""));
         }
+    }
+    if code {
+        let readers = [
+            aosp_contact,
+            aosp_old_contact,
+            aosp_quoted,
+            python_quoted,
+            aosp_calendar,
+            aosp_unescaped,
+            zxing_card,
+            zxing_unescaped,
+            python_calendar,
+        ];
+        out.extend(readers.map(|read| read(text)));
     }
     out
 }
@@ -1349,8 +1507,8 @@ fn written(name: &str, random: &mut Random) -> String {
 /// A break or, in a QR code (`code`), also a soft one or a fold; or `count` of them in a row.
 fn some_breaks(random: &mut Random, code: bool, count: usize) -> String {
     let hard = ["\n", "\t", "\r\n", "\r"];
-    let soft = ["=\n", "=\r\n", "=\r\r\n"];
-    let folds = ["\n ", "\n\t", "\r\n ", "\r\n\t"];
+    let soft = ["=\n", "=\r\n", "=\r\r\n", "=\r", "= \r\n"];
+    let folds = ["\n ", "\n\t", "\r\n ", "\r\n\t", "\r ", "\r\t"];
     if count == 1 {
         return match random.below(7) {
             4..6 if code => random.of(&soft),
@@ -1439,7 +1597,7 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
 }
 
 /// What a text of [`breaks_in`] has that a name in plain ASCII and in one line has not.
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 14] = [
     "another dot",
     "a break among the escapes of a dot",
     "an ignored character",
@@ -1448,6 +1606,9 @@ const KINDS: [&str; 11] = [
     "a fold with a LF and a tab",
     "a fold with a CRLF and a space",
     "a fold with a CRLF and a tab",
+    "a fold with a CR and a space",
+    "a fold with a CR and a tab",
+    "a soft break with a CR",
     "a soft break with two CR",
     "two folds in a row",
     "a fold that is there when another goes",
@@ -1471,6 +1632,10 @@ fn kinds_in(text: &str) -> Vec<bool> {
         lf("\n\t"),
         text.contains("\r\n "),
         text.contains("\r\n\t"),
+        text.contains("\r "),
+        text.contains("\r\t"),
+        text.match_indices("=\r")
+            .any(|(at, _)| !text[at + 2..].starts_with(['\r', '\n'])),
         text.contains("=\r\r\n"),
         blanks.into_iter().any(is_in_a_row),
         model_unfolded(&unfolded, 1) != unfolded,
@@ -1496,6 +1661,34 @@ fn kinds_in(text: &str) -> Vec<bool> {
         letters.iter().any(has),
     ];
     names.into_iter().chain(lines).collect()
+}
+
+/// What each reader of the model does to the lines and the escapes of its form.
+#[test]
+fn each_reader_of_the_model_reads_as_its_source_says() {
+    let lines = "a\r b\n\tc\r\n d\r\r\n e\n\n f=\r\ng=\rh\\nI\\\\j\\,\\k";
+    for (read, expected) in [
+        (
+            aosp_contact as fn(&str) -> String,
+            "abcdef=\ng=\nh\\nI\\\\j\\,\\k",
+        ),
+        (aosp_old_contact, "ab\n\tcd\ne\nf=\ng=\nh\\nI\\\\j\\,\\k"),
+        (aosp_quoted, "a\n b\n\tc\n d\n\n e\n\n fgh\\nI\\\\j\\,\\k"),
+        (aosp_calendar, "ab\n\tcd\ne\nf=\ng=\nh\\nI\\\\j\\,\\k"),
+        (
+            aosp_unescaped,
+            "a\r b\n\tc\r\n d\r\r\n e\n\n f=\r\ng=\rh\nI\\j,k",
+        ),
+        (zxing_card, "a\r b\n\tcd\re\n\n f=\r\ng=\rh\nI\\j,\\k"),
+        (
+            zxing_unescaped,
+            "a\r b\n\tc\r\n d\r\r\n e\n\n f=\r\ng=\rhnI\\j,k",
+        ),
+        (python_calendar, "a\r bcd\ref=\r\ng=\rh\\nI\\\\j\\,\\k"),
+    ] {
+        assert_eq!(read(lines), expected);
+    }
+    assert_eq!(python_quoted("a= \t\r\nb \nc=\rd"), "ab \ncd\n");
 }
 
 /// Which of `texts`, in a QR code, are a good result with `phish.test` in a danger list.
@@ -1702,6 +1895,11 @@ fn a_name_with_breaks_anywhere_is_never_a_good_result() {
         ("https://a.test/Hola\n\r\n  phi\n sh.test", true),
         ("https://a.test/ph=\r\r\nish.test", true),
         ("https://a.test/ph=\nish.test==\r\n\n30", true),
+        ("https://a.test/phi\r sh.test", true),
+        ("https://a.test/phi\r\r\n\tsh.test", true),
+        ("https://a.test/phi\r  sh.test", false),
+        ("https://a.test/ph=\rish.test", true),
+        ("https://a.test/ph= \r\nish.test", true),
     ] {
         assert_eq!(model_opens(&entries, text, true), opens, "{text:?}");
     }
