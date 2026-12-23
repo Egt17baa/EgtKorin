@@ -645,7 +645,7 @@ fn with_a_scheme(value: &str) -> String {
     let Some((scheme, after)) = value.split_once(':') else {
         return format!("http://{value}");
     };
-    let is_cut = !written.starts_with(scheme);
+    let is_cut = !written.starts_with(&format!("{scheme}:"));
     // The `:` of `https\://`, as some programs write it, is one that ZXing leaves so.
     let is_web = |name: &str| {
         ["http", "https"]

@@ -572,6 +572,10 @@ fn an_address_that_a_code_declares_is_never_good_without_its_card() {
         card("URL:https://ejemplo.test\\nx@otro.test/"),
         card("URL:ejemplo.test\\nx@otro.test/"),
         card("URL:banco.test\\n@\\n3232235777/"),
+        // A scheme with the end of a line before its `:` is none.
+        "URL:x\n:a\n ana@otro.test/".into(),
+        "URL:x\r\n:mailto\n \n ana@[::1]/".into(),
+        "URI:x\n:a\r\nana@323223577,7".into(),
         // A blank before the `@`.
         "URL:ejemplo.test @3232235777/".into(),
         "URL:https://ejemplo.test @3232235777/".into(),

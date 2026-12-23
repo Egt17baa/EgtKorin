@@ -626,7 +626,7 @@ fn with_scheme(value: &str) -> String {
     let is_sign = |b: u8| b.is_ascii_alphanumeric() || b == b'+' || b == b'-';
     let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme.bytes().all(is_sign)
-        && value.starts_with(scheme);
+        && value.starts_with(&format!("{scheme}:"));
     let port = rest.split('/').next().unwrap_or_default();
     let is_port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
     if is_scheme && !is_port {
