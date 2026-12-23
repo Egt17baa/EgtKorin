@@ -153,7 +153,11 @@ class CameraAskCoverTest {
             ReflectionHelpers.setField(next.get(), "mLastNonConfigurationInstances", kept)
         }
         destroy()
-        next.create(state).start().restoreInstanceState(state).postCreate(state)
+        next
+            .create(state)
+            .start()
+            .restoreInstanceState(state)
+            .postCreate(state)
         beforeItIsShown(next.get())
         next.resume()
         if (dialogOnTop) next.pause()
@@ -277,7 +281,8 @@ class CameraAskCoverTest {
     }
 
     private fun grantCamera() =
-        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.CAMERA)
+        shadowOf(context.applicationContext as Application)
+            .grantPermissions(Manifest.permission.CAMERA)
 
     /** On the three screens: the capture returns with [resultCode] and [data], and the flag goes with its result. */
     private fun clearedWhenTheCaptureReturns(
@@ -489,7 +494,11 @@ class CameraAskCoverTest {
         tap(R.string.check_qr_scan)
         controller.underTheDialog()
         // Home and back with the dialog still there: no focus, still covered.
-        controller.stop().restart().start().resume()
+        controller
+            .stop()
+            .restart()
+            .start()
+            .resume()
         compose.waitForIdle()
         assertTrue("the dialog is still there", secure(controller.get()))
 

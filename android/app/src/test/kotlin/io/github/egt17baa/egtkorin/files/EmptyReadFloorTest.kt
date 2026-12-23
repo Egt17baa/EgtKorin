@@ -89,7 +89,9 @@ class EmptyReadFloorTest {
             }
 
             override fun identity(file: OpenedFile): FileIdentity? =
-                FakeQuarantineFs.identityOf(pathOf.getValue(file.pfd))
+                FakeQuarantineFs.identityOf(
+                    pathOf.getValue(file.pfd),
+                )
 
             override suspend fun hash(file: OpenedFile): FileHash {
                 val f = pathOf.getValue(file.pfd)
@@ -165,7 +167,9 @@ class EmptyReadFloorTest {
     ) = runBlocking { queue(gate).scanPaths(listOf(f.path), ScanCause.WATCH) }
 
     private fun empty(name: String): File =
-        File(root, "Download/$name").apply { parentFile!!.mkdirs() }.apply { createNewFile() }
+        File(root, "Download/$name")
+            .apply { parentFile!!.mkdirs() }
+            .apply { createNewFile() }
 
     private fun row(f: File): FileScanResultEntity = results.rows.value.getValue(f.path)
 

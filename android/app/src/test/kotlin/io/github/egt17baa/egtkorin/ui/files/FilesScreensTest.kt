@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
-import io.github.egt17baa.egtkorin.lists.HashSources
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +39,7 @@ import io.github.egt17baa.egtkorin.data.QuarantineReason
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

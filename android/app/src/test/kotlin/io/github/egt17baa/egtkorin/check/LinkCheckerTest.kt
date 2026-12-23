@@ -541,6 +541,7 @@ class LinkCheckerTest {
     fun lists_allowlist_and_assets_are_read_on_the_io_dispatcher() {
         val pool = Executors.newSingleThreadExecutor { Thread(it, "test-io") }
         val threads = Collections.synchronizedList(mutableListOf<String>())
+
         fun here() = threads.add(Thread.currentThread().name)
         val assets =
             object : CheckerAssets {

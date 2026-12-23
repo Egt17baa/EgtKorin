@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
-import io.github.egt17baa.egtkorin.lists.HashSources
 import android.content.Context
 import android.net.Uri
 import android.os.CancellationSignal
@@ -46,6 +45,7 @@ import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.RestoreResult
 import io.github.egt17baa.egtkorin.files.SaveAsOutcome
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.RecordingLog
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi

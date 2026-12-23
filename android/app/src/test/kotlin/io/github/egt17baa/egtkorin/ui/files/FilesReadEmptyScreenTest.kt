@@ -119,6 +119,7 @@ class FilesReadEmptyScreenTest {
     fun the_line_of_files_read_empty_says_whether_its_list_is_open_and_shows_no_chevron() {
         val empties = listOf(".nomedia", "vacio.bin").map(::readEmptyRow)
         rule.setContent { AuroraTheme { FilesScreen(FilesListState(true, readEmpty = empties)) } }
+
         fun state(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
         val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
         val collapse = SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)

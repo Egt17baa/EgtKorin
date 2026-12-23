@@ -100,9 +100,18 @@ class LogViewModelTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals(listOf("allow:evil.example:[PHISHING]"), controls.calls)
-            assertEquals(setOf(FilterCategory.PHISHING), controls.allowed.value.single().categories)
+            assertEquals(
+                setOf(FilterCategory.PHISHING),
+                controls.allowed.value
+                    .single()
+                    .categories,
+            )
             assertEquals(AllowMessage.Added("evil.example"), vm.state.value.message)
-            assertEquals(listOf(true, false, false), vm.state.value.visible.map { it.allowed })
+            assertEquals(
+                listOf(true, false, false),
+                vm.state.value.visible
+                    .map { it.allowed },
+            )
 
             controls.allowed.value = listOf(AllowedDomainEntity("example", 1))
             testScheduler.advanceUntilIdle()
@@ -122,7 +131,9 @@ class LogViewModelTest {
             vm.close()
         }
 
-    private fun allowedNow(vm: LogViewModel) = vm.state.value.visible.map { it.allowed }
+    private fun allowedNow(vm: LogViewModel) =
+        vm.state.value.visible
+            .map { it.allowed }
 
     /** Allow-categories: an ads block grants ads and trackers, as every exception did; a malware block, malware. */
     @Test

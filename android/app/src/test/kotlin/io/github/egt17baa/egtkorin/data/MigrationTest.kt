@@ -338,7 +338,14 @@ class MigrationTest {
             )
             assertEquals("KNOWN_MALWARE", database.appScans().get("com.x")?.alertedKind)
             assertEquals(RestoredFileEntity("/s/r", "ef".repeat(32), 3), database.restoredFiles().get("/s/r"))
-            assertEquals(1, database.blockEvents().recent(10).first().size)
+            assertEquals(
+                1,
+                database
+                    .blockEvents()
+                    .recent(10)
+                    .first()
+                    .size,
+            )
             val adsAndTrackers = setOf(FilterCategory.ADS, FilterCategory.TRACKERS)
             assertEquals(
                 listOf(

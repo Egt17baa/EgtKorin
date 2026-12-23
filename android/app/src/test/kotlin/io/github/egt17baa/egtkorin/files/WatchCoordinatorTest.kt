@@ -595,11 +595,15 @@ class WatchCoordinatorTest {
             runCurrent()
             assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
             val messaging = File("/sdcard/WhatsApp/Media/WhatsApp Documents")
-            f.runs.made.single().live.value =
+            f.runs.made
+                .single()
+                .live.value =
                 WatchCoverage(listOf(messaging), emptyList(), missing = listOf(DOWNLOAD))
             runCurrent()
             assertEquals(ServiceNotice.STOPPED_PERIODIC_ON, c.serviceNotice.value)
-            f.runs.made.single().live.value = FULL
+            f.runs.made
+                .single()
+                .live.value = FULL
             runCurrent()
             assertEquals(ServiceNotice.WATCHING, c.serviceNotice.value)
         }
@@ -617,12 +621,16 @@ class WatchCoordinatorTest {
             runCurrent()
             assertTrue(c.filterHosting.value)
             val messaging = File("/sdcard/WhatsApp/Media/WhatsApp Documents")
-            f.runs.made.single().live.value =
+            f.runs.made
+                .single()
+                .live.value =
                 WatchCoverage(listOf(messaging), emptyList(), missing = listOf(DOWNLOAD))
             runCurrent()
             assertEquals(WatchOwner.FILTER, c.owner.value)
             assertFalse(c.filterHosting.value)
-            f.runs.made.single().live.value = FULL
+            f.runs.made
+                .single()
+                .live.value = FULL
             runCurrent()
             assertTrue(c.filterHosting.value)
         }

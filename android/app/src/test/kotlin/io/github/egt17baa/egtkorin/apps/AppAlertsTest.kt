@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.apps
 
-import io.github.egt17baa.egtkorin.lists.HashSources
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -19,6 +18,7 @@ import io.github.egt17baa.egtkorin.data.AppVerdict
 import io.github.egt17baa.egtkorin.data.ScanStatus
 import io.github.egt17baa.egtkorin.data.ScannedFile
 import io.github.egt17baa.egtkorin.filter.FilterNotifications
+import io.github.egt17baa.egtkorin.lists.HashSources
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher

@@ -270,7 +270,12 @@ class ManifestSourcesTest {
             val file = File("src/main/res/$dir/strings.xml")
             val factory = DocumentBuilderFactory.newInstance()
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            val strings = factory.newDocumentBuilder().parse(file).documentElement.getElementsByTagName("string")
+            val strings =
+                factory
+                    .newDocumentBuilder()
+                    .parse(file)
+                    .documentElement
+                    .getElementsByTagName("string")
             val values = (0 until strings.length).map { strings.item(it) as Element }
             assertTrue(dir, values.size > MIN_STRINGS)
             values.forEach { s ->

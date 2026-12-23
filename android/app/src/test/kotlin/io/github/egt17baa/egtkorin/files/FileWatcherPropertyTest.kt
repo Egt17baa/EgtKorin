@@ -38,6 +38,7 @@ class FileWatcherPropertyTest {
         val rnd = Random(seed)
         val root: File = tmp.newFolder("s$seed", "Download")
         val outside: File = tmp.newFolder("s$seed", "elsewhere")
+
         /** Each folder's inode as the fake kernel last knew it (a folder gone or moved is still told by it). */
         val lastKey = HashMap<File, Long>()
         val platform = PlatformObservers { d -> PlatformObservers.inodeOf(d) ?: lastKey[d] }

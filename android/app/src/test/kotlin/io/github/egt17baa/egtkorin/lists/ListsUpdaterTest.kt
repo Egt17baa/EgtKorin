@@ -199,7 +199,12 @@ class ListsUpdaterTest {
                 ?.let { Regex("\"\\s*\"").replace(it, "") }
         assertNotNull(line)
         val days = Regex("""may keep using the copy it downloaded for up to (\d+) days after that copy's date\.""")
-        val said = days.find(checkNotNull(line))?.groupValues?.get(1)?.toLong()
+        val said =
+            days
+                .find(checkNotNull(line))
+                ?.groupValues
+                ?.get(1)
+                ?.toLong()
         assertEquals(line, ListsAge.STALE_AFTER_SECONDS, TimeUnit.DAYS.toSeconds(checkNotNull(said) { line }))
     }
 
@@ -298,7 +303,12 @@ class ListsUpdaterTest {
 
     private fun assertDropped(active: ActiveLists) {
         assertEquals(emptyMap<String, File>(), active.kept)
-        val names = checkNotNull(active.files.values.first().parentFile).list().orEmpty().toList()
+        val names =
+            checkNotNull(
+                active.files.values
+                    .first()
+                    .parentFile,
+            ).list().orEmpty().toList()
         assertFalse(names.toString(), names.any { it.startsWith("malware-") || it.startsWith("kept-") })
     }
 
@@ -413,7 +423,13 @@ class ListsUpdaterTest {
         for (list in caution) {
             assertTrue(list.kind, staged.any { (kind, path) -> path.endsWith(list.file) && kind == list.kind })
         }
-        assertTrue(checkNotNull(store.active()).files.getValue("psl").name.matches(Regex("psl-[0-9a-f]{16}\\.kps")))
+        assertTrue(
+            checkNotNull(store.active())
+                .files
+                .getValue("psl")
+                .name
+                .matches(Regex("psl-[0-9a-f]{16}\\.kps")),
+        )
 
         // A psl file that is not a KPS1 list is refused by the load step: a bad file, nothing switched.
         val badPsl = TestList("psl", "KFL2 not a suffix list".toByteArray())

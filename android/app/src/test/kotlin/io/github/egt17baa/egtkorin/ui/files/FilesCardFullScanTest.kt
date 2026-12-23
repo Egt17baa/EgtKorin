@@ -51,7 +51,10 @@ class FilesCardFullScanTest {
 
     @Test
     fun a_pass_at_the_current_version_with_the_module_protecting_says_no_matches() =
-        assertEquals(1, noMatchWords(current))
+        assertEquals(
+            1,
+            noMatchWords(current),
+        )
 
     @Test
     fun a_row_not_yet_compared_with_the_list_installed_now_hides_the_word() =

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.files
 
-import io.github.egt17baa.egtkorin.lists.HashSources
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -26,8 +25,10 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.PipeProvider
 import io.github.egt17baa.egtkorin.files.ProviderGate
+import io.github.egt17baa.egtkorin.lists.HashSources
 import io.github.egt17baa.egtkorin.ui.PICK
 import io.github.egt17baa.egtkorin.ui.PICK_TYPES
+import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -45,7 +46,6 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.xml.parsers.DocumentBuilderFactory
-import kotlinx.coroutines.flow.flowOf
 
 /**
  * «Compartir con EgtKorin» (Plan 5b Task 24, spec §5.8): the intent is hostile input; only the `content://` streams it

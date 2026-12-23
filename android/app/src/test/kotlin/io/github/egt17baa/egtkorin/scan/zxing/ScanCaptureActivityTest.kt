@@ -26,8 +26,8 @@ import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -161,8 +161,13 @@ class ScanCaptureActivityTest {
         // The same decoder: QR normal and inverted, never a Code 128.
         val code = ScanTesting.qr("https://ejemplo.es/")
         val crop = ScanTesting.defaultFrame(view.barcodeView.marginFraction)
+
         fun read(frame: ByteArray) =
-            ScanTesting.readFrames(view.decoderFactory.createDecoder(emptyMap<DecodeHintType, Any>()), frame, crop)
+            ScanTesting.readFrames(
+                view.decoderFactory.createDecoder(emptyMap<DecodeHintType, Any>()),
+                frame,
+                crop,
+            )
         assertEquals("https://ejemplo.es/", read(ScanTesting.frame(code, 6)))
         assertEquals("https://ejemplo.es/", read(ScanTesting.frame(code, 6, inverted = true)))
         assertNull(read(ScanTesting.frame(ScanTesting.code128("EGTKORIN-123"), 4, rowScale = 200)))
@@ -187,7 +192,11 @@ class ScanCaptureActivityTest {
         val asksImage =
             Intent(ScanTesting.app, ScanCaptureActivity::class.java).putExtra(Intents.Scan.BARCODE_IMAGE_ENABLED, true)
         val activity = ScanTesting.created(asksImage).get()
-        val before = activity.cacheDir.list()?.toSet().orEmpty()
+        val before =
+            activity.cacheDir
+                .list()
+                ?.toSet()
+                .orEmpty()
         val payload = "https://ejemplo.es/acceso?id=42&ñ=sí"
         val result =
             Result(payload, payload.toByteArray(), arrayOf(ResultPoint(1f, 1f)), BarcodeFormat.QR_CODE).apply {
@@ -212,7 +221,13 @@ class ScanCaptureActivityTest {
         assertEquals("QR_CODE", shadow.resultIntent.getStringExtra(Intents.Scan.RESULT_FORMAT))
         assertTrue(activity.isFinishing)
         // getBarcodeImagePath was never reached: no frame written to the cache.
-        assertEquals(before, activity.cacheDir.list()?.toSet().orEmpty())
+        assertEquals(
+            before,
+            activity.cacheDir
+                .list()
+                ?.toSet()
+                .orEmpty(),
+        )
         assertFalse(shadow.resultIntent.hasExtra(Intents.Scan.RESULT_BARCODE_IMAGE_PATH))
         assertEquals(LiveQrResult.Text(payload), scanResultOf(shadow.resultCode, shadow.resultIntent))
     }
@@ -220,6 +235,7 @@ class ScanCaptureActivityTest {
     @Test
     fun camera_error_shows_no_library_dialog() {
         val activity = ready()
+
         // Through the library's own path: the preview's state listeners report a camera error.
         @Suppress("UNCHECKED_CAST")
         val listeners =
@@ -272,7 +288,10 @@ class ScanCaptureActivityTest {
     }
 
     private fun parsed(activity: Activity): LiveQrResult =
-        scanResultOf(shadowOf(activity).resultCode, shadowOf(activity).resultIntent)
+        scanResultOf(
+            shadowOf(activity).resultCode,
+            shadowOf(activity).resultIntent,
+        )
 
     private fun visibleTexts(view: View): List<String> =
         when {

@@ -68,7 +68,9 @@ class ShareIntakeTest {
     }
 
     private fun sendText(text: CharSequence): Intent =
-        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, text)
 
     private fun sendStream(
         type: String,
@@ -76,10 +78,15 @@ class ShareIntakeTest {
     ): Intent = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, stream)
 
     private fun share(intent: Intent): ShareActivity =
-        Robolectric.buildActivity(ShareActivity::class.java, intent).setup().get()
+        Robolectric
+            .buildActivity(ShareActivity::class.java, intent)
+            .setup()
+            .get()
 
     private fun modeOf(activity: ShareActivity): ShareMode =
-        ViewModelProvider(activity)[ShareModeViewModel::class.java].mode.value
+        ViewModelProvider(activity)[ShareModeViewModel::class.java]
+            .mode
+            .value
 
     /** The share screen's checker, once its check ended. */
     private fun checked(activity: ShareActivity): CheckViewModel =

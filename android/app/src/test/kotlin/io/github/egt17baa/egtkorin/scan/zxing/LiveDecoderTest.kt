@@ -38,7 +38,9 @@ class LiveDecoderTest {
     }
 
     private fun decoder(): Decoder =
-        activity.captureView!!.decoderFactory.createDecoder(emptyMap<DecodeHintType, Any>())
+        activity.captureView!!
+            .decoderFactory
+            .createDecoder(emptyMap<DecodeHintType, Any>())
 
     /** The activity's frame: the library's default framing rect (the activity sets neither a size nor a margin). */
     private fun crop(): Rect {

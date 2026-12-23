@@ -62,7 +62,11 @@ internal class FakeFilterControls : FilterControls {
         if (name != null && result == AllowResult.ADDED) {
             val others = allowed.value.filter { it.domain != name }
             // As the write path: a union with what the domain had.
-            val had = allowed.value.firstOrNull { it.domain == name }?.categories.orEmpty()
+            val had =
+                allowed.value
+                    .firstOrNull { it.domain == name }
+                    ?.categories
+                    .orEmpty()
             allowed.value = (others + AllowedDomainEntity(name, 1, had + categories)).sortedBy { it.domain }
             calls += if (categories == UserException.DEFAULT) "allow:$name" else "allow:$name:${categories.sorted()}"
         }

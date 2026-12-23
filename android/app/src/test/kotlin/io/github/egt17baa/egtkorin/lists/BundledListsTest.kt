@@ -142,7 +142,12 @@ class BundledListsTest {
         assertEquals(BundledInstall.Installed(newer.generatedAtUnix), installed)
         val active = checkNotNull(store.active())
         assertEquals(setOf("ads", "phishing", "shorteners", "hosting", "psl"), active.files.keys)
-        assertTrue(active.files.getValue("psl").name.endsWith(".kps"))
+        assertTrue(
+            active.files
+                .getValue("psl")
+                .name
+                .endsWith(".kps"),
+        )
         assertEquals(listOf("ads", "phishing", "shorteners", "hosting", "psl"), engine.loads.map { it.first })
         assertTrue(active.files.values.none { it.name.startsWith("later-") })
         val dir = checkNotNull(active.files.getValue("ads").parentFile)

@@ -384,7 +384,10 @@ class FullScanRunnerTest {
         now += HOUR_MS
         runBlocking { runner().run(FullScanKind.WEEKLY) }
 
-        assertTrue(results.rows.value.values.all { it.status == FileStatus.FAILED })
+        assertTrue(
+            results.rows.value.values
+                .all { it.status == FileStatus.FAILED },
+        )
         assertEquals(FilesGap.SOME_UNANALYSED, moduleGap())
     }
 
@@ -396,7 +399,11 @@ class FullScanRunnerTest {
                     settings = flowOf(Settings(filesEnabled = true)),
                     access = flowOf(true),
                     cursor = flowOf(cursor.value),
-                    rows = flowOf(results.rows.value.values.toList()),
+                    rows =
+                        flowOf(
+                            results.rows.value.values
+                                .toList(),
+                        ),
                     hashListAt = flowOf(LIST_AT),
                     analyzerVersion = flowOf(version),
                     canPost = { true },

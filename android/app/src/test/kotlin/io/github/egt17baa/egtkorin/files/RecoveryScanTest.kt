@@ -72,7 +72,11 @@ class RecoveryScanTest {
                 if (d in unreadable || (d in secondFails && secondFails.merge(d, 1, Int::plus)!! > 1)) {
                     null
                 } else {
-                    d.list()?.toList()?.plus(extraNames[d].orEmpty())?.plus(extraOnce.remove(d).orEmpty())
+                    d
+                        .list()
+                        ?.toList()
+                        ?.plus(extraNames[d].orEmpty())
+                        ?.plus(extraOnce.remove(d).orEmpty())
                 }
             },
             hashesListAt = { listAt },
@@ -335,7 +339,8 @@ class RecoveryScanTest {
         assertTrue(there.path !in offered)
 
         unstampable.clear()
-        java.nio.file.Files.createSymbolicLink(File(download, "dangling").toPath(), File(download, "nowhere").toPath())
+        java.nio.file.Files
+            .createSymbolicLink(File(download, "dangling").toPath(), File(download, "nowhere").toPath())
         assertEquals("a dangling link", 0, run().unread)
         there.delete()
         entries[there] = EntryType.GONE

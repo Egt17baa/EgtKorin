@@ -316,10 +316,11 @@ class QrImageDecoderTest {
         val typeBytes = type.toByteArray(Charsets.US_ASCII)
         out.write(typeBytes)
         out.write(body)
-        val crc = CRC32().apply {
-            update(typeBytes)
-            update(body)
-        }
+        val crc =
+            CRC32().apply {
+                update(typeBytes)
+                update(body)
+            }
         out.writeInt(crc.value.toInt())
     }
 }

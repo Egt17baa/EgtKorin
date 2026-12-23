@@ -85,10 +85,18 @@ class LiveQrResultTest {
     @Test
     fun result_image_path_is_ignored() {
         // LiveQrResult has no field for an image: the only data class is Text, with only its payload.
-        val fields = LiveQrResult.Text::class.java.declaredFields.map { it.name }.filterNot { it.startsWith("$") }
+        val fields =
+            LiveQrResult.Text::class.java.declaredFields
+                .map { it.name }
+                .filterNot { it.startsWith("$") }
         assertEquals(listOf("payload"), fields)
-        for (other in listOf(LiveQrResult.Cancelled, LiveQrResult.NoPermission, LiveQrResult.NoCamera,
-            LiveQrResult.CameraError, LiveQrResult.TooLarge)) {
+        for (other in listOf(
+            LiveQrResult.Cancelled,
+            LiveQrResult.NoPermission,
+            LiveQrResult.NoCamera,
+            LiveQrResult.CameraError,
+            LiveQrResult.TooLarge,
+        )) {
             assertTrue(other.javaClass.declaredFields.all { it.name == "INSTANCE" || it.name.startsWith("$") })
         }
     }

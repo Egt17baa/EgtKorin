@@ -486,7 +486,9 @@ class FileAlertsTest {
         val late =
             object : AlertPort by port {
                 override fun active(): List<StatusBarNotification> =
-                    port.active().filter { !lagging || it.id != FileAlerts.ID }
+                    port
+                        .active()
+                        .filter { !lagging || it.id != FileAlerts.ID }
             }
         // No confirmation scope: only the next sweep can find the alert listed.
         val slow = FileAlerts(context, late)

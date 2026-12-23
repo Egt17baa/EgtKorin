@@ -4,8 +4,8 @@ package io.github.egt17baa.egtkorin.files
 
 import android.os.FileObserver
 import android.os.ParcelFileDescriptor
-import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.TestHooks
+import io.github.egt17baa.egtkorin.apps.Published
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.READ_EMPTY
@@ -47,6 +47,7 @@ class ModifyReadsEmptyTest {
     private lateinit var root: File
     private val results = FakeFileScanDao(Cutter())
     private val restored = FakeRestoredFileDao(Cutter())
+
     /** The process's gate, as the queue reads it by default (the app passes nothing). */
     private val looks = LookGate.process
     private val opened = mutableListOf<OpenedFile>()
@@ -70,7 +71,9 @@ class ModifyReadsEmptyTest {
             }
 
             override fun identity(file: OpenedFile): FileIdentity? =
-                FakeQuarantineFs.identityOf(pathOf.getValue(file.pfd))
+                FakeQuarantineFs.identityOf(
+                    pathOf.getValue(file.pfd),
+                )
 
             override suspend fun hash(file: OpenedFile): FileHash {
                 val bytes = pathOf.getValue(file.pfd).readBytes()
@@ -158,7 +161,11 @@ class ModifyReadsEmptyTest {
 
     /** §40.1: the queue told by [gate], its arrivals included. */
     private fun twinQueue(gate: LookGate): FileScanQueue =
-        queue(gate::mayHaveBeenWritten, gate::read, gate.arrivals::firstLook)
+        queue(
+            gate::mayHaveBeenWritten,
+            gate::read,
+            gate.arrivals::firstLook,
+        )
 
     /** How many times [q] said one file cannot explain an arrival ([FileScanQueue.unexplained]) while [block] ran. */
     private fun unexplained(
@@ -221,7 +228,8 @@ class ModifyReadsEmptyTest {
         val q = twinQueue(gate)
         val twin = twinRow(q)
         val other = File(twin.parentFile, "other.tmp").apply { writeText("another file\n") }
-        java.nio.file.Files.move(other.toPath(), twin.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        java.nio.file.Files
+            .move(other.toPath(), twin.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         gate.event(other.path, LookGate.Seen.ENDED)
         gate.event(twin.path, LookGate.Seen.MOVED_IN)
 
@@ -268,8 +276,18 @@ class ModifyReadsEmptyTest {
         f.writeText("payload")
         scan(f)
 
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
-        assertEquals(FileVerdict.NO_MATCH, results.rows.value.getValue(f.path).verdict)
+        assertEquals(
+            FileStatus.COMPLETE,
+            results.rows.value
+                .getValue(f.path)
+                .status,
+        )
+        assertEquals(
+            FileVerdict.NO_MATCH,
+            results.rows.value
+                .getValue(f.path)
+                .verdict,
+        )
     }
 
     @Test
@@ -296,7 +314,12 @@ class ModifyReadsEmptyTest {
         scan(f)
 
         assertEquals(1, looks.premiseBrokenUnder(dir.path))
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertEquals(
+            FileStatus.COMPLETE,
+            results.rows.value
+                .getValue(f.path)
+                .status,
+        )
     }
 
     @Test
@@ -654,7 +677,12 @@ class ModifyReadsEmptyTest {
         val f = File(download, "doc.pdf").apply { writeText("payload") }
         on(FileObserver.MOVED_TO, f.name)
         scanWith(g, f)
-        assertEquals(FileStatus.COMPLETE, results.rows.value.getValue(f.path).status)
+        assertEquals(
+            FileStatus.COMPLETE,
+            results.rows.value
+                .getValue(f.path)
+                .status,
+        )
 
         f.delete()
         on(FileObserver.DELETE, f.name)
@@ -664,7 +692,12 @@ class ModifyReadsEmptyTest {
         scanWith(g, f)
 
         assertNeutralRow(f)
-        assertEquals(0L, results.rows.value.getValue(f.path).size)
+        assertEquals(
+            0L,
+            results.rows.value
+                .getValue(f.path)
+                .size,
+        )
     }
 
     /** Review I-2 (Q0): a gate that cannot be read is «may have been written»: a zero-byte read is never complete. */

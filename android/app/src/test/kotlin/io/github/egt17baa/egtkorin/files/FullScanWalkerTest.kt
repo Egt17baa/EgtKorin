@@ -156,11 +156,16 @@ class FullScanWalkerTest {
         file(root, "zz.txt")
         val listings = AtomicInteger()
         val walker =
-            FullScanWalker({ listOf(root) }, { emptyList() }, maxEntries = 50, listDir = {
-                listings.incrementAndGet()
-                it.list()
-            },
-                looks = quietLooks(),)
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                maxEntries = 50,
+                listDir = {
+                    listings.incrementAndGet()
+                    it.list()
+                },
+                looks = quietLooks(),
+            )
         assertEquals(emptyList<File>(), walker.walk(null).toList())
         assertTrue("a maze of folders ends at the entry cap and says so", walker.truncated)
         assertTrue(listings.get() <= 51)
@@ -195,11 +200,15 @@ class FullScanWalkerTest {
         val listings = AtomicInteger()
         var active = true
         val walker =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = {
-                listings.incrementAndGet()
-                it.list()
-            },
-                looks = quietLooks(),)
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                listDir = {
+                    listings.incrementAndGet()
+                    it.list()
+                },
+                looks = quietLooks(),
+            )
         val walked = mutableListOf<File>()
         for (f in walker.walk(null) { active }) {
             walked += f
@@ -223,11 +232,15 @@ class FullScanWalkerTest {
         val root = tmp.newFolder("storage")
         listOf("a.txt", "bad.txt", "c.txt").forEach { file(root, it) }
         val failing =
-            FullScanWalker({ listOf(root) }, { emptyList() }, readAttributes = {
-                if (it.name == "bad.txt") throw IOException("EACCES")
-                Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            },
-                looks = quietLooks(),)
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                readAttributes = {
+                    if (it.name == "bad.txt") throw IOException("EACCES")
+                    Files.readAttributes(it.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                },
+                looks = quietLooks(),
+            )
         assertEquals(listOf("a.txt", "c.txt"), rel(root, failing.walk(null)))
         assertTrue("an entry that cannot be read leaves the pass incomplete", failing.unlisted)
 
@@ -240,15 +253,19 @@ class FullScanWalkerTest {
         // A file that really vanished since its folder was listed is passed over silently.
         var first = true
         val vanished =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = {
-                if (first) {
-                    first = false
-                    it.list()!! + "gone.txt"
-                } else {
-                    it.list()
-                }
-            },
-                looks = quietLooks(),)
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                listDir = {
+                    if (first) {
+                        first = false
+                        it.list()!! + "gone.txt"
+                    } else {
+                        it.list()
+                    }
+                },
+                looks = quietLooks(),
+            )
         assertEquals(listOf("a.txt", "bad.txt", "c.txt"), rel(root, vanished.walk(null)))
         assertFalse(vanished.unlisted)
     }
@@ -278,11 +295,15 @@ class FullScanWalkerTest {
         file(root, "a.txt")
         val listings = AtomicInteger()
         val ghosts =
-            FullScanWalker({ listOf(root) }, { emptyList() }, listDir = {
-                listings.incrementAndGet()
-                it.list()!! + arrayOf("g1", "g2", "g3")
-            },
-                looks = quietLooks(),)
+            FullScanWalker(
+                { listOf(root) },
+                { emptyList() },
+                listDir = {
+                    listings.incrementAndGet()
+                    it.list()!! + arrayOf("g1", "g2", "g3")
+                },
+                looks = quietLooks(),
+            )
 
         assertEquals(listOf("a.txt"), rel(root, ghosts.walk(null)))
         assertTrue(ghosts.unlisted)

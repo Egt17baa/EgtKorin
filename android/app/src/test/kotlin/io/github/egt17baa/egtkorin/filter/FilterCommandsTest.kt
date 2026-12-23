@@ -192,6 +192,7 @@ class FilterCommandsTest {
 
             assertEquals(AllowResult.ADDED, commands.allow("Bad.Example.", setOf(FilterCategory.MALWARE)))
             until { native.updates.isNotEmpty() }
+
             fun sent() = (native.lastConfig()["allow"] as List<*>).single() as Map<*, *>
             assertEquals(listOf("malware"), sent()["categories"])
 
@@ -199,7 +200,12 @@ class FilterCommandsTest {
             until { native.updates.size >= 2 }
             assertEquals(listOf("ads", "trackers", "malware"), sent()["categories"])
             val merged = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
-            assertEquals(merged, dao.rows.value.single().categories)
+            assertEquals(
+                merged,
+                dao.rows.value
+                    .single()
+                    .categories,
+            )
             follow.cancel()
         }
 }

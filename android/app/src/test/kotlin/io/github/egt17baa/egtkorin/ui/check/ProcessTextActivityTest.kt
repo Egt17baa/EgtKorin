@@ -3,28 +3,24 @@
 package io.github.egt17baa.egtkorin.ui.check
 
 import android.Manifest
-import android.content.pm.PackageManager
-import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.test.core.app.ActivityScenario
-import io.github.egt17baa.egtkorin.R
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Rule
-import org.robolectric.shadow.api.Shadow
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.URLSpan
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.check.CheckLevel
 import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.QrRead
@@ -45,15 +41,19 @@ import io.github.egt17baa.egtkorin.ui.files.ShareMode
 import io.github.egt17baa.egtkorin.ui.files.ShareModeViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import java.io.File
 import java.util.Collections
 
@@ -221,20 +221,21 @@ class ProcessTextActivityTest {
         val scanLabel = context.getString(R.string.check_qr_scan)
 
         // «Comprobar con EgtKorin» without the permission: nothing until the tap; the tap asks for CAMERA only.
-        ActivityScenario.launch<ProcessTextActivity>(
-            processText("https://ejemplo.test/a").setClass(context, ProcessTextActivity::class.java),
-        ).use { scenario ->
-            compose.waitForIdle()
-            scenario.onActivity { assertNoCameraYet(it) }
-            compose.onNodeWithText(scanLabel).performClick()
-            compose.waitForIdle()
-            scenario.onActivity {
-                val request = shadowOf(it).lastRequestedPermission
-                assertNotNull("the tap asks for the camera", request)
-                assertEquals(listOf(Manifest.permission.CAMERA), request!!.requestedPermissions.toList())
-                assertFalse("the capture waits for the answer", scanStarted(it))
+        ActivityScenario
+            .launch<ProcessTextActivity>(
+                processText("https://ejemplo.test/a").setClass(context, ProcessTextActivity::class.java),
+            ).use { scenario ->
+                compose.waitForIdle()
+                scenario.onActivity { assertNoCameraYet(it) }
+                compose.onNodeWithText(scanLabel).performClick()
+                compose.waitForIdle()
+                scenario.onActivity {
+                    val request = shadowOf(it).lastRequestedPermission
+                    assertNotNull("the tap asks for the camera", request)
+                    assertEquals(listOf(Manifest.permission.CAMERA), request!!.requestedPermissions.toList())
+                    assertFalse("the capture waits for the answer", scanStarted(it))
+                }
             }
-        }
 
         // A shared text with the permission already granted: still nothing until the tap; the tap starts the capture.
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
@@ -261,7 +262,9 @@ class ProcessTextActivityTest {
     }
 
     private fun recentsScreenshotOf(activity: Activity): Boolean? =
-        Shadow.extract<RecentsScreenshotShadow>(activity).recentsScreenshot
+        Shadow
+            .extract<RecentsScreenshotShadow>(activity)
+            .recentsScreenshot
 
     private fun assertNoCameraYet(activity: Activity) {
         assertNull("no permission asked without a tap", shadowOf(activity).lastRequestedPermission)

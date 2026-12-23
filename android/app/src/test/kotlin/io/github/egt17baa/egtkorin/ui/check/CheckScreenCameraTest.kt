@@ -55,7 +55,10 @@ class CheckScreenCameraTest {
     private fun route(vm: CheckViewModel) = rule.setContent { AuroraTheme { CheckRoute(vm, ZxingLiveQrScan(), {}) } }
 
     private fun shown(text: String): Boolean =
-        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule
+            .onAllNodesWithText(text, substring = true)
+            .fetchSemanticsNodes()
+            .isNotEmpty()
 
     private fun assertShown(text: String) = assertTrue("not shown: $text", shown(text))
 
@@ -81,7 +84,8 @@ class CheckScreenCameraTest {
             .joinToString(" ") + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
 
     private fun withCamera(on: Boolean) =
-        shadowOf(activity.packageManager).setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, on)
+        shadowOf(activity.packageManager)
+            .setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, on)
 
     private fun answerCamera(
         granted: Boolean,

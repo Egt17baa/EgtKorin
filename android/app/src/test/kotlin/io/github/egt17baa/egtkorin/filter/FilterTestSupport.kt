@@ -314,7 +314,9 @@ internal class FakeAllowedDao : AllowedDomainDao() {
     override suspend fun find(domain: String): AllowedDomainEntity? = rows.value.firstOrNull { it.domain == domain }
 
     fun exceptions(): Flow<List<UserException>> =
-        rows.map { list -> list.map { UserException(it.domain, it.categories) } }
+        rows.map { list ->
+            list.map { UserException(it.domain, it.categories) }
+        }
 }
 
 internal class FakeBlockEventDao : BlockEventDao {

@@ -162,7 +162,11 @@ class FilesViewModelsTest {
             val version = MutableStateFlow<Int?>(1)
             val vm = FilesViewModel(rows, version, listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
-            assertEquals(listOf("a.pdf"), vm.state.value.rows.map { it.name })
+            assertEquals(
+                listOf("a.pdf"),
+                vm.state.value.rows
+                    .map { it.name },
+            )
             assertEquals(1, vm.state.value.noMatch)
             assertEquals(1, vm.state.value.pendingAgain)
 
@@ -187,7 +191,9 @@ class FilesViewModelsTest {
             val vm = FilesViewModel(rows, MutableStateFlow(1), listAt, StandardTestDispatcher(testScheduler), log)
             testScheduler.advanceUntilIdle()
 
-            val listed = vm.state.value.rows.single()
+            val listed =
+                vm.state.value.rows
+                    .single()
             assertEquals("t.apk", listed.name)
             assertTrue(listed.pendingAgain)
             assertNull("no level shown as current", listed.apkRisk)
@@ -223,9 +229,22 @@ class FilesViewModelsTest {
             assertEquals(1, vm.state.value.noMatch)
             assertEquals(3, vm.state.value.notRematched)
             assertFalse(vm.state.value.noHashList)
-            assertEquals(listOf("a.pdf", "t.apk"), vm.state.value.rows.map { it.name })
-            assertEquals("LOW", vm.state.value.rows.last().apkRisk)
-            assertFalse(vm.state.value.rows.last().pendingAgain)
+            assertEquals(
+                listOf("a.pdf", "t.apk"),
+                vm.state.value.rows
+                    .map { it.name },
+            )
+            assertEquals(
+                "LOW",
+                vm.state.value.rows
+                    .last()
+                    .apkRisk,
+            )
+            assertFalse(
+                vm.state.value.rows
+                    .last()
+                    .pendingAgain,
+            )
 
             listAt.value = null
             testScheduler.advanceUntilIdle()

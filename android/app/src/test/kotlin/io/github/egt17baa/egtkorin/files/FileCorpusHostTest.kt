@@ -273,7 +273,11 @@ private class HostPfd private constructor(
     companion object {
         private val fdField = FileDescriptor::class.java.getDeclaredField("fd").apply { isAccessible = true }
         private val unsafe =
-            Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            Class
+                .forName("sun.misc.Unsafe")
+                .getDeclaredField("theUnsafe")
+                .apply { isAccessible = true }
+                .get(null)
         private val allocate = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
 
         fun open(file: File): HostPfd {

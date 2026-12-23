@@ -134,7 +134,9 @@ class AlertSweeperTest : AppScannerFixture() {
             val late =
                 object : AlertPort by port {
                     override fun active(): List<StatusBarNotification> =
-                        port.active().filter { !lagging || it.id != AppAlerts.ID_BASE }
+                        port
+                            .active()
+                            .filter { !lagging || it.id != AppAlerts.ID_BASE }
                 }
             // Its delayed confirmations never run: only the next sweep can find the alert listed.
             appAlerts = AppAlerts(context, late, TestScope())

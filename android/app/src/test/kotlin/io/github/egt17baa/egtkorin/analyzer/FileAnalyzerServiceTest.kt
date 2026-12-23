@@ -241,8 +241,12 @@ class FileAnalyzerServiceTest {
 
     @Test
     fun `qr_decode_answers_out_of_time_at_its_budget - and the watchdog keeps watching the decoder`() {
-        val now = java.util.concurrent.atomic.AtomicLong()
-        val kills = java.util.concurrent.atomic.AtomicInteger()
+        val now =
+            java.util.concurrent.atomic
+                .AtomicLong()
+        val kills =
+            java.util.concurrent.atomic
+                .AtomicInteger()
         val watchdog = AnalyzerWatchdog(nowMs = { now.get() }, kill = { kills.incrementAndGet() })
         val started = java.util.concurrent.CountDownLatch(1)
         val hang = java.util.concurrent.CountDownLatch(1)

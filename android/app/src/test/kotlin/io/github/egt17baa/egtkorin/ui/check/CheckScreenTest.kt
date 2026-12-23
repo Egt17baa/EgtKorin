@@ -38,11 +38,11 @@ import io.github.egt17baa.egtkorin.check.QrInfo
 import io.github.egt17baa.egtkorin.check.QrRead
 import io.github.egt17baa.egtkorin.check.Severity
 import io.github.egt17baa.egtkorin.check.heading
-import io.github.egt17baa.egtkorin.ui.check.CheckTexts.headingText
 import io.github.egt17baa.egtkorin.scan.LiveQrResult
 import io.github.egt17baa.egtkorin.scan.zxing.ZxingLiveQrScan
 import io.github.egt17baa.egtkorin.ui.Formats
 import io.github.egt17baa.egtkorin.ui.ListsAgeState
+import io.github.egt17baa.egtkorin.ui.check.CheckTexts.headingText
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,7 +84,10 @@ class CheckScreenTest {
     private fun route(vm: CheckViewModel) = rule.setContent { AuroraTheme { CheckRoute(vm, ZxingLiveQrScan(), {}) } }
 
     private fun shown(text: String): Boolean =
-        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule
+            .onAllNodesWithText(text, substring = true)
+            .fetchSemanticsNodes()
+            .isNotEmpty()
 
     private fun assertShown(text: String) = assertTrue("not shown: $text", shown(text))
 
@@ -765,7 +768,19 @@ internal fun link(
     removed: List<String> = emptyList(),
     cleanStatus: String = "unchanged",
 ): CheckedLink =
-    CheckedLink(text, level, host, hostUnicode, registrable, signals, issues, allowed, cleanUrl, removed, cleanStatus)
+    CheckedLink(
+        text,
+        level,
+        host,
+        hostUnicode,
+        registrable,
+        signals,
+        issues,
+        allowed,
+        cleanUrl,
+        removed,
+        cleanStatus,
+    )
 
 /** What the engine says of a QR that is a link: no wifi, nothing redacted. */
 private val URL_QR = QrInfo("url", emptyMap(), redacted = false)

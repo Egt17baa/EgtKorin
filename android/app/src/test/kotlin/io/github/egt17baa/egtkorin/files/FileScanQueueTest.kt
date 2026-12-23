@@ -231,9 +231,7 @@ class FileScanQueueTest {
                 Answer.Clean -> FileScanOutcome(hash, analysis(), null, emptyList(), null)
                 Answer.Risky -> FileScanOutcome(hash, analysis(listOf(MACRO)), null, emptyList(), null)
                 Answer.Container -> container(hash, analysis(entries = 2))
-
                 Answer.RiskyContainer -> container(hash, analysis(listOf(MACRO), entries = 2))
-
                 is Answer.ContainerOf -> container(hash, analysis(entries = answer.entries, issues = answer.issues))
                 Answer.PartlyUnreadable -> FileScanOutcome(hash, partlyUnreadable(), null, emptyList(), null)
                 is Answer.Fails -> FileScanOutcome(hash, null, answer.issue, emptyList(), null)

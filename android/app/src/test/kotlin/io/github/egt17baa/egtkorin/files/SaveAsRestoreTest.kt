@@ -115,7 +115,12 @@ class SaveAsRestoreTest {
 
     private fun syncFolder(dir: File) {
         assertEquals(journal, dir)
-        folderSyncs += dir.listFiles().orEmpty().filter { it.isFile }.map { it.readText() }
+        folderSyncs +=
+            dir
+                .listFiles()
+                .orEmpty()
+                .filter { it.isFile }
+                .map { it.readText() }
     }
 
     /** A new process's «Guardar como»: the same journal, nothing remembered. */
@@ -214,7 +219,13 @@ class SaveAsRestoreTest {
     @Test
     fun a_copy_that_no_longer_matches_never_deletes_the_users_document() {
         heldPicked()
-        File(tmp.root, "nobackup/quarantine/" + dao.rows.value.getValue(ID).storedName).writeText("changed")
+        File(
+            tmp.root,
+            "nobackup/quarantine/" +
+                dao.rows.value
+                    .getValue(ID)
+                    .storedName,
+        ).writeText("changed")
         val document = existing()
 
         val outcome = runBlocking { saveAs().restore(ID, document) }
@@ -237,7 +248,12 @@ class SaveAsRestoreTest {
 
         assertTrue(left.isEmpty())
         assertUntouched(document)
-        assertEquals(QuarantineState.HELD, dao.rows.value.getValue(ID).state)
+        assertEquals(
+            QuarantineState.HELD,
+            dao.rows.value
+                .getValue(ID)
+                .state,
+        )
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
 
@@ -273,7 +289,12 @@ class SaveAsRestoreTest {
         assertTrue(left.isEmpty())
         assertTrue("never written into, so never deleted (Rule 1)", documents.deleted.isEmpty())
         assertTrue(fs.documentFiles.getValue(document).exists())
-        assertEquals(QuarantineState.HELD, dao.rows.value.getValue(ID).state)
+        assertEquals(
+            QuarantineState.HELD,
+            dao.rows.value
+                .getValue(ID)
+                .state,
+        )
         assertTrue(journal.listFiles().orEmpty().isEmpty())
     }
 

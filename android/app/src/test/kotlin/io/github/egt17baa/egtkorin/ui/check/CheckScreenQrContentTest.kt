@@ -41,7 +41,10 @@ class CheckScreenQrContentTest {
     ): String = rule.activity.getString(id)
 
     private fun shown(text: String): Boolean =
-        rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        rule
+            .onAllNodesWithText(text, substring = true)
+            .fetchSemanticsNodes()
+            .isNotEmpty()
 
     private fun assertShown(text: String) = assertTrue("not shown: $text", shown(text))
 

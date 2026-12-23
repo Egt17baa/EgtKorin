@@ -47,26 +47,25 @@ class FilesModuleVersionTest {
     private fun sources(
         versionFlow: Flow<Int?> = version,
         volumesFlow: Flow<StorageRootsNow?> = volumes,
-    ) =
-        FilesSources(
-            settings = MutableStateFlow(Settings(filesEnabled = true)),
-            access = MutableStateFlow(true),
-            cursor = cursor,
-            rows = rows,
-            quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
-            watch = MutableStateFlow(WatchMode.REALTIME),
-            stoppedReason = MutableStateFlow(null),
-            coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
-            progress = MutableStateFlow(FileScanProgress.IDLE),
-            fullRunning = MutableStateFlow(false),
-            analyzerUnstable = MutableStateFlow(false),
-            hashListAt = MutableStateFlow(1_700_000_000),
-            canPost = { true },
-            periodicLast = MutableStateFlow(FILES_CHECKED),
-            clock = MutableStateFlow(FILES_NOW),
-            analyzerVersion = versionFlow,
-            volumes = volumesFlow,
-        )
+    ) = FilesSources(
+        settings = MutableStateFlow(Settings(filesEnabled = true)),
+        access = MutableStateFlow(true),
+        cursor = cursor,
+        rows = rows,
+        quarantine = MutableStateFlow(QuarantineUsage.EMPTY),
+        watch = MutableStateFlow(WatchMode.REALTIME),
+        stoppedReason = MutableStateFlow(null),
+        coverage = MutableStateFlow(WatchCoverage(listOf(File("/storage/emulated/0/Download")), emptyList())),
+        progress = MutableStateFlow(FileScanProgress.IDLE),
+        fullRunning = MutableStateFlow(false),
+        analyzerUnstable = MutableStateFlow(false),
+        hashListAt = MutableStateFlow(1_700_000_000),
+        canPost = { true },
+        periodicLast = MutableStateFlow(FILES_CHECKED),
+        clock = MutableStateFlow(FILES_NOW),
+        analyzerVersion = versionFlow,
+        volumes = volumesFlow,
+    )
 
     private fun TestScope.follow(s: FilesSources = sources()): MutableList<FilesModuleState> {
         val seen = mutableListOf<FilesModuleState>()

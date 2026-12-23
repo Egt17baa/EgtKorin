@@ -302,8 +302,10 @@ class InstalledAppsTest {
     @Test
     fun overlay_mode_only_a_real_denial_is_not_allowed() {
         install("com.example.overlay", permissions = mapOf("android.permission.SYSTEM_ALERT_WINDOW" to false))
+
         fun overlay(mode: Int) =
-            checkNotNull(apps(overlayMode = { _, _ -> mode }).facts("com.example.overlay", noCaps)).overlayAllowed
+            checkNotNull(apps(overlayMode = { _, _ -> mode }).facts("com.example.overlay", noCaps))
+                .overlayAllowed
 
         assertEquals(false, overlay(AppOpsManager.MODE_IGNORED))
         assertEquals(false, overlay(AppOpsManager.MODE_ERRORED))

@@ -762,7 +762,13 @@ class AnalyzerClientTest {
                     assertSame(QrCall.Busy, qr)
                     assertTrue("busy within 5 000 + 1 000 ms, took $tookMs", tookMs in QR_QUEUE_WAIT_MS..6_000L)
                     assertEquals("never bound for the QR", 1, binder.binds.get())
-                    assertEquals(0, binder.services.single().qrCalls.get())
+                    assertEquals(
+                        0,
+                        binder.services
+                            .single()
+                            .qrCalls
+                            .get(),
+                    )
                     assertTrue("the file analysis goes on", file.isActive)
                     hang.countDown()
                     assertTrue(file.await() is AnalyzerOutcome.Reply)
@@ -919,7 +925,14 @@ class AnalyzerClientTest {
 
                 assertSame(QrRead.TimedOut, reader.read(Uri.parse("content://org.example.slow/x.png")))
                 assertTrue("ended by the tap + 40 s: ${now - tap}", now - tap <= QR_READ_BOUND_MS)
-                assertEquals("no decoder call past the deadline", 0, binder.services.single().qrCalls.get())
+                assertEquals(
+                    "no decoder call past the deadline",
+                    0,
+                    binder.services
+                        .single()
+                        .qrCalls
+                        .get(),
+                )
             } finally {
                 image.delete()
             }
@@ -953,8 +966,20 @@ class AnalyzerClientTest {
                 hang.countDown()
             }
             assertEquals("the file bound a process of its own", 2, rig.binder.binds.get())
-            assertEquals(0, rig.binder.services.last().qrCalls.get())
-            assertEquals(1, rig.binder.services.last().fileCalls.get())
+            assertEquals(
+                0,
+                rig.binder.services
+                    .last()
+                    .qrCalls
+                    .get(),
+            )
+            assertEquals(
+                1,
+                rig.binder.services
+                    .last()
+                    .fileCalls
+                    .get(),
+            )
         }
 
     @Test

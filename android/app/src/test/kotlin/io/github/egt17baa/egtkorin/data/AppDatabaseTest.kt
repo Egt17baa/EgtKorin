@@ -247,7 +247,14 @@ class AppDatabaseTest {
             // A plain re-add (ads and trackers) keeps the malware grant: never narrowed.
             assertTrue(dao.addIfFits(AllowedDomainEntity("bad.example", addedMs = 2), ok))
             val merged = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.MALWARE)
-            assertEquals(merged, dao.all().first().single { it.domain == "bad.example" }.categories)
+            assertEquals(
+                merged,
+                dao
+                    .all()
+                    .first()
+                    .single { it.domain == "bad.example" }
+                    .categories,
+            )
             // The same grant again adds nothing: not even asked to fit.
             val never = { _: AllowListUsage, _: String, _: Set<FilterCategory> -> error("not asked") }
             assertTrue(dao.addIfFits(AllowedDomainEntity("ads.example", addedMs = 3), never))
@@ -262,7 +269,14 @@ class AppDatabaseTest {
             val others = AllowListPolicy.cost("bad.example", merged) + AllowListPolicy.cost("all.example", all)
             val wanted = setOf(FilterCategory.ADS, FilterCategory.TRACKERS, FilterCategory.PHISHING)
             assertEquals(listOf(Triple(AllowListUsage(2, others.toLong()), "ads.example", wanted)), asked)
-            assertEquals(UserException.DEFAULT, dao.all().first().single { it.domain == "ads.example" }.categories)
+            assertEquals(
+                UserException.DEFAULT,
+                dao
+                    .all()
+                    .first()
+                    .single { it.domain == "ads.example" }
+                    .categories,
+            )
         }
 
     /**
@@ -277,7 +291,14 @@ class AppDatabaseTest {
             )
             val dao = db.allowedDomains()
             val malware = setOf(FilterCategory.MALWARE)
-            assertEquals(malware, dao.all().first().single().categories)
+            assertEquals(
+                malware,
+                dao
+                    .all()
+                    .first()
+                    .single()
+                    .categories,
+            )
             val sent = AllowListPolicy.cost("bad.example", malware)
             assertEquals(AllowListUsage(1, sent.toLong()), dao.usage())
         }

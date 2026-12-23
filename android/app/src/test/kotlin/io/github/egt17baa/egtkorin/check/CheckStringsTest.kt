@@ -34,7 +34,12 @@ class CheckStringsTest {
         assertTrue("missing ${file.absolutePath}", file.isFile)
         val factory = DocumentBuilderFactory.newInstance()
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        val strings = factory.newDocumentBuilder().parse(file).documentElement.getElementsByTagName("string")
+        val strings =
+            factory
+                .newDocumentBuilder()
+                .parse(file)
+                .documentElement
+                .getElementsByTagName("string")
         return (0 until strings.length)
             .map { strings.item(it) as Element }
             .associate { it.getAttribute("name") to it.textContent.replace("\\'", "'") }
@@ -42,7 +47,9 @@ class CheckStringsTest {
 
     /** The checker's own strings: every `check_*` key and [PHISHING_SCOPE]. */
     private fun checkStrings(dir: String) =
-        all(dir).filterKeys { it.startsWith("check_") || it == PHISHING_SCOPE }.toSortedMap()
+        all(dir)
+            .filterKeys { it.startsWith("check_") || it == PHISHING_SCOPE }
+            .toSortedMap()
 
     @Test
     fun check_strings_never_accuse_or_reassure() {
@@ -230,7 +237,12 @@ class CheckStringsTest {
         assertEquals(COUNSEL_READ, digests)
     }
 
-    private fun placeholders(text: String) = Regex("""%\d+\$[sd]""").findAll(text).map { it.value }.sorted().toList()
+    private fun placeholders(text: String) =
+        Regex("""%\d+\$[sd]""")
+            .findAll(text)
+            .map { it.value }
+            .sorted()
+            .toList()
 
     /** `list_missing:<slot>` and `list_unreadable:<slot>` are a template and a slot label (lane L §4.5). */
     private fun issueKey(code: String): String =
@@ -243,13 +255,21 @@ class CheckStringsTest {
     /** The text of each read of Task 21 ([QrRead]); exhaustive, so a new read without a text does not compile. */
     private fun qrReadKey(read: QrRead): String? =
         when (read) {
-            is QrRead.Text -> null // its text is checked like any other input
+            is QrRead.Text -> null
+
+            // its text is checked like any other input
             QrRead.NoCode -> "check_qr_no_code"
+
             is QrRead.Several -> "check_qr_several"
+
             QrRead.Unreadable -> "check_qr_unreadable"
+
             QrRead.TooLarge -> "check_qr_too_large"
+
             QrRead.TimedOut -> "check_qr_timed_out"
+
             QrRead.Unavailable -> "check_qr_unavailable"
+
             QrRead.Busy -> "check_qr_busy"
         }
 

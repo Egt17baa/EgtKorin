@@ -44,6 +44,7 @@ internal class FileCorpus(
         val content = deflate(text("BT /F1 12 Tf 72 712 Td (Factura de la luz) Tj ET\n", 40))
         val out = ByteArrayOutputStream()
         val offsets = mutableListOf<Int>()
+
         fun obj(body: ByteArray) {
             offsets += out.size()
             out.write("${offsets.size} 0 obj\n".toByteArray())
@@ -113,7 +114,12 @@ internal class FileCorpus(
     fun mp4(): File {
         val out = ByteArrayOutputStream()
         out.box("ftyp", "isom".toByteArray() + u32(0x200) + "isomiso2avc1mp41".toByteArray())
-        val mvhd = ByteArray(100).also { it[19] = 0x03; it[18] = 0xE8.toByte(); it[24] = 0x01 }
+        val mvhd =
+            ByteArray(100).also {
+                it[19] = 0x03
+                it[18] = 0xE8.toByte()
+                it[24] = 0x01
+            }
         out.box("moov", ByteArrayOutputStream().apply { box("mvhd", mvhd) }.toByteArray())
         out.box("mdat", Random(7).nextBytes(256 * 1024))
         return write("VID_20261201_101500.mp4", out.toByteArray())
@@ -203,6 +209,7 @@ internal class FileCorpus(
         size: Int,
     ): ByteArray {
         val h = ByteArray(512)
+
         fun put(
             at: Int,
             value: String,
@@ -314,7 +321,12 @@ internal object TestAxml {
         emit(chunks, pool, ids, uri, root)
         chunks.bytes(namespace(0x0101, prefix, uri))
         val body = chunks.bytes()
-        return Le().u16(0x0003).u16(8).u32(8 + body.size).bytes(body).bytes()
+        return Le()
+            .u16(0x0003)
+            .u16(8)
+            .u32(8 + body.size)
+            .bytes(body)
+            .bytes()
     }
 
     private fun intern(
@@ -353,16 +365,26 @@ internal object TestAxml {
 
     private fun stringPool(strings: List<String>): ByteArray {
         val data = Le()
-        val offsets = strings.map { s ->
-            val at = data.size
-            data.u16(s.length)
-            s.forEach { data.u16(it.code) }
-            data.u16(0)
-            at
-        }
+        val offsets =
+            strings.map { s ->
+                val at = data.size
+                data.u16(s.length)
+                s.forEach { data.u16(it.code) }
+                data.u16(0)
+                at
+            }
         while (data.size % 4 != 0) data.u8(0)
         val start = 28 + offsets.size * 4
-        val out = Le().u16(0x0001).u16(28).u32(start + data.size).u32(strings.size).u32(0).u32(0).u32(start).u32(0)
+        val out =
+            Le()
+                .u16(0x0001)
+                .u16(28)
+                .u32(start + data.size)
+                .u32(strings.size)
+                .u32(0)
+                .u32(0)
+                .u32(start)
+                .u32(0)
         offsets.forEach { out.u32(it) }
         return out.bytes(data.bytes()).bytes()
     }
@@ -370,7 +392,12 @@ internal object TestAxml {
     private fun nodeHeader(
         type: Int,
         size: Int,
-    ) = Le().u16(type).u16(16).u32(size).u32(1).u32(NONE)
+    ) = Le()
+        .u16(type)
+        .u16(16)
+        .u32(size)
+        .u32(1)
+        .u32(NONE)
 
     private fun namespace(
         type: Int,
@@ -387,12 +414,25 @@ internal object TestAxml {
     ) {
         val name = pool.indexOf(e.name)
         val start = nodeHeader(0x0102, 16 + 20 + 20 * e.attrs.size).u32(NONE).u32(name)
-        start.u16(20).u16(20).u16(e.attrs.size).u16(0).u16(0).u16(0)
+        start
+            .u16(20)
+            .u16(20)
+            .u16(e.attrs.size)
+            .u16(0)
+            .u16(0)
+            .u16(0)
         for ((a, v) in e.attrs) {
             val id = if (a.plain) 0 else a.resId
             val index = pool.indices.first { pool[it] == a.name && ids[it] == id }
             val value = pool.indexOf(v)
-            start.u32(if (a.plain) NONE else uri).u32(index).u32(value).u16(8).u8(0).u8(0x03).u32(value)
+            start
+                .u32(if (a.plain) NONE else uri)
+                .u32(index)
+                .u32(value)
+                .u16(8)
+                .u8(0)
+                .u8(0x03)
+                .u32(value)
         }
         out.bytes(start.bytes())
         e.children.forEach { emit(out, pool, ids, uri, it) }
@@ -407,20 +447,22 @@ internal object TestDex {
         val typeIdsOff = idsOff + names.size * 4
         val dataOff = typeIdsOff + names.size * 4
         val data = ByteArrayOutputStream()
-        val offsets = names.map { s ->
-            val at = dataOff + data.size()
-            var n = s.length
-            while (n >= 0x80) {
-                data.write((n and 0x7F) or 0x80)
-                n = n ushr 7
+        val offsets =
+            names.map { s ->
+                val at = dataOff + data.size()
+                var n = s.length
+                while (n >= 0x80) {
+                    data.write((n and 0x7F) or 0x80)
+                    n = n ushr 7
+                }
+                data.write(n)
+                data.write(s.toByteArray())
+                data.write(0)
+                at
             }
-            data.write(n)
-            data.write(s.toByteArray())
-            data.write(0)
-            at
-        }
         val b = ByteArray(dataOff)
         "dex\n039\u0000".toByteArray().copyInto(b)
+
         fun put(
             at: Int,
             v: Int,

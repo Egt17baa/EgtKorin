@@ -66,7 +66,8 @@ class OneLookTest {
                 },
                 isFolder = { f ->
                     looked(f)
-                    java.nio.file.Files.isDirectory(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    java.nio.file.Files
+                        .isDirectory(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
                 },
             )
         w.start()

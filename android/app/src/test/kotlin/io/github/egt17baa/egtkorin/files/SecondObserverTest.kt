@@ -124,7 +124,8 @@ class SecondObserverTest {
     fun the_same_folder_by_a_second_path_gets_no_second_observer() {
         val real = tmp.newFolder("storage", "Download")
         val alias = File(tmp.root, "sdcard")
-        java.nio.file.Files.createSymbolicLink(alias.toPath(), real.parentFile.toPath())
+        java.nio.file.Files
+            .createSymbolicLink(alias.toPath(), real.parentFile.toPath())
         val claims = WatchClaims()
         val heard = mutableListOf<File>()
         val first = watcher(real, heard, claims = claims)

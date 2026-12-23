@@ -155,7 +155,13 @@ class CheckReportTest {
         val outcome = parse(report("caution", items = listOf(odd)))
         assertEquals(CheckLevel.CAUTION, outcome.level)
         assertTrue(outcome.complete)
-        assertEquals(CheckSignal("brand_new_rule", Severity.CAUTION, "a.test"), outcome.links.single().signals.single())
+        assertEquals(
+            CheckSignal("brand_new_rule", Severity.CAUTION, "a.test"),
+            outcome.links
+                .single()
+                .signals
+                .single(),
+        )
         val danger = item(level = "danger", signals = listOf(signal("brand_new_danger", "danger")))
         assertEquals(CheckLevel.DANGER, parse(report("danger", items = listOf(danger))).level)
     }
@@ -461,7 +467,14 @@ class CheckReportTest {
         for (code in listOf("brand_named_elsewhere", "brand_in_path", "asks_action")) {
             val link = item(level = "caution", signals = listOf(signal(code, "caution", "Paquetix")))
             val outcome = parse(report("caution", items = listOf(link)))
-            assertEquals(code, CheckSignal(code, Severity.CAUTION, "Paquetix"), outcome.links.single().signals.single())
+            assertEquals(
+                code,
+                CheckSignal(code, Severity.CAUTION, "Paquetix"),
+                outcome.links
+                    .single()
+                    .signals
+                    .single(),
+            )
             assertEquals(code, CheckLevel.CAUTION, outcome.level)
             assertTrue(code, code in CheckReportParser.SIGNAL_CODES)
         }

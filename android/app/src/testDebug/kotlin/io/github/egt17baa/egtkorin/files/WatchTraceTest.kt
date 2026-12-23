@@ -43,9 +43,14 @@ class WatchTraceTest {
             val app = RuntimeEnvironment.getApplication()
             val download = tmp.newFolder("Download")
             val observers = mutableMapOf<File, (Int, String?) -> Unit>()
-            val scope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
+            val scope =
+                CoroutineScope(
+                    backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]),
+                )
             val access = StorageAccess { true }
-            val stamp = { f: File -> if (f.isFile) FileIdentity(1, f.hashCode().toLong(), f.length(), f.lastModified()) else null }
+            val stamp = { f: File ->
+                if (f.isFile) FileIdentity(1, f.hashCode().toLong(), f.length(), f.lastModified()) else null
+            }
             val host =
                 FileWatchHost.create(
                     roots = listOf(WatchedRoot(download, 2)),

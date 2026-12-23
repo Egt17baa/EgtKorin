@@ -43,9 +43,12 @@ internal object ScanTesting {
 
     /** The capture created (not resumed: resuming opens the camera, which the emulator rows check). */
     fun created(
-        intent: Intent = Intent(app, ScanCaptureActivity::class.java),
+        intent: Intent =
+            Intent(app, ScanCaptureActivity::class.java),
     ): ActivityController<ScanCaptureActivity> =
-        Robolectric.buildActivity(ScanCaptureActivity::class.java, intent).create()
+        Robolectric
+            .buildActivity(ScanCaptureActivity::class.java, intent)
+            .create()
 
     /** [text] as a QR code made by ZXing itself, with its 4-module quiet zone. */
     fun qr(text: String): BitMatrix =
@@ -135,7 +138,10 @@ internal object ScanTesting {
         name: String,
         value: Any,
     ) {
-        CaptureManager::class.java.getDeclaredField(name).apply { isAccessible = true }.set(manager, value)
+        CaptureManager::class.java
+            .getDeclaredField(name)
+            .apply { isAccessible = true }
+            .set(manager, value)
     }
 
     /** The orientation the manager locked (-1 until `lockOrientation`), which it also asked of the activity. */

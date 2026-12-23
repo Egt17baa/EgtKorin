@@ -76,7 +76,9 @@ class QrReaderTest {
     private val imageUri: Uri = Uri.parse("content://$AUTHORITY/image.png")
 
     private fun reply(vararg bytes: Int) =
-        QrCall.Done(AnalyzerOutcome.Reply(ByteArray(bytes.size) { bytes[it].toByte() }))
+        QrCall.Done(
+            AnalyzerOutcome.Reply(ByteArray(bytes.size) { bytes[it].toByte() }),
+        )
 
     @Test
     fun the_image_goes_to_the_analyzer_and_its_reply_is_parsed() =
