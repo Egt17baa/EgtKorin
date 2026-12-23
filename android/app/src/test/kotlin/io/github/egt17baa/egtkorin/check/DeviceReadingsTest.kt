@@ -24,7 +24,54 @@ class DeviceReadingsTest {
         assertEquals("shows_text=unread why=no_new_thumbnail", unread.judgedBy(yes).toString())
         for (control in listOf(no, unread)) {
             assertTrue(no.judgedBy(control).toString().startsWith("shows_text=unread why=control"))
+            assertEquals("unread why=control", null, unread.judgedBy(control).shows)
         }
+    }
+
+    /** A bad control takes certainty from a «no», never a leak from the log. */
+    @Test
+    fun a_text_seen_is_a_yes_whatever_the_control_or_the_scene_say() {
+        val no = ThumbnailLook(false, "texts_seen=0")
+        val yes = ThumbnailLook(true, "texts_seen=2")
+        val unread = ThumbnailLook(null, "why=no_new_thumbnail")
+        assertEquals("shows_text=yes control=no texts_seen=2", yes.judgedBy(no).toString())
+        assertEquals("shows_text=yes control=unread texts_seen=2", yes.judgedBy(unread).toString())
+        assertEquals("shows_text=yes why=scene texts_seen=2", yes.unless("why=scene").toString())
+        assertEquals("shows_text=unread why=scene (shows_text=no texts_seen=0)", no.unless("why=scene").toString())
+        assertEquals(null, unread.unless("why=scene").shows)
+        assertEquals(no, no.unless(null))
+        assertEquals("one of the images shows it", yes, ThumbnailLook.worstOf(listOf(no, unread, yes)))
+        assertEquals("one of them was not read", unread, ThumbnailLook.worstOf(listOf(no, unread)))
+        assertEquals(no, ThumbnailLook.worstOf(listOf(no, no)))
+    }
+
+    @Test
+    fun the_texts_seen_are_told_by_the_name_of_the_fixed_ones_and_the_number_of_the_others() {
+        val names = mapOf("Comprobar" to "check_run", "Atrás" to "navigate_back")
+        val content = "https://phishing-ejemplo.test"
+        val seen = listOf("Comprobar", content, "‹ Atrás", "Comprobar $content").map { SeenTexts.nameOf(it, names) }
+        assertEquals(listOf("check_run", null, "navigate_back", null), seen)
+        assertEquals("fixed_seen=[check_run,navigate_back] content_seen=2", SeenTexts.oneLine(seen))
+        assertEquals("fixed_seen=[] content_seen=0", SeenTexts.oneLine(emptyList()))
+    }
+
+    @Test
+    fun the_images_of_a_task_are_found_in_the_folder_and_one_level_down() {
+        val top = "/data/system_ce/0/snapshots/34.jpg"
+        val below = "/data/system_ce/0/snapshots/0f1e-22/34.jpg"
+        val others = "/data/system_ce/0/snapshots/134.jpg\n/data/system_ce/0/snapshots/34_reduced.jpg"
+        assertEquals(listOf(top, below), ThumbnailFiles.of(34, "$top\n$others\n $below \n"))
+        assertEquals(emptyList<String>(), ThumbnailFiles.of(34, "[stderr] find: /x/34.jpg: Permission denied\n"))
+    }
+
+    @Test
+    fun a_folder_is_told_with_the_ones_below_each_with_its_own_newest_files() {
+        val file = "-rw------- 1 system system 20312 2026-12-22 06:10:41.120000000 +0000 34.jpg"
+        val many = List(FolderListing.MOST + 3) { file }.joinToString("\n")
+        val told = FolderListing.perFolder("/s:\ntotal 9\n$many\n\n/s/0f1e:\ntotal 4\n$file\n")
+        assertTrue(told, told.startsWith("/s [34.jpg ") && ", and 3 more] /s/0f1e [34.jpg 20312 " in told)
+        assertEquals("[34.jpg 20312 2026-12-22 06:10:41]", FolderListing.perFolder(file))
+        assertEquals("[]", FolderListing.perFolder(""))
     }
 
     @Test

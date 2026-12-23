@@ -17,13 +17,60 @@ internal class ThumbnailLook(
     val shows: Boolean?,
     val detail: String,
 ) {
-    override fun toString() = "shows_text=${shows?.let { if (it) "yes" else "no" } ?: "unread"} $detail"
+    private val answer = shows?.let { if (it) "yes" else "no" } ?: "unread"
 
-    /** This look, if the [control] of the same run did show its text; otherwise nothing can be said: unread. */
-    fun judgedBy(control: ThumbnailLook): ThumbnailLook {
-        val readable = control.shows == true
-        return if (readable) this else ThumbnailLook(null, "why=control ($this)")
+    override fun toString() = "shows_text=$answer $detail"
+
+    /**
+     * This look, judged by the [control] of the same run: if that did not show its text, a «no» says nothing and is
+     * unread; a text seen stays seen, with what the control was in the detail.
+     */
+    fun judgedBy(control: ThumbnailLook): ThumbnailLook =
+        when {
+            control.shows == true -> this
+            shows == true -> ThumbnailLook(true, "control=${control.answer} $detail")
+            else -> ThumbnailLook(null, "why=control ($this)")
+        }
+
+    /** This look of a scene that was not the wanted one ([why]; null if it was): only a text seen in it counts. */
+    fun unless(why: String?): ThumbnailLook =
+        when {
+            why == null -> this
+            shows == true -> ThumbnailLook(true, "$why $detail")
+            else -> ThumbnailLook(null, "$why ($this)")
+        }
+
+    companion object {
+        /** Of the [looks] of the images of one task, the one that counts: a text seen, or one not read, or none. */
+        fun worstOf(looks: List<ThumbnailLook>): ThumbnailLook =
+            looks.firstOrNull { it.shows == true } ?: looks.firstOrNull { it.shows == null } ?: looks.first()
     }
+}
+
+/** Which texts of a screen were seen in its thumbnail, told without writing any that is not the app's own. */
+internal object SeenTexts {
+    /** The name of the fixed text of the app that [text] is ([names], by their text), or null: it is content. */
+    fun nameOf(
+        text: String,
+        names: Map<String, String>,
+    ): String? = names[text] ?: names[text.removePrefix(BACK)]
+
+    /** The fixed ones by their names and the number of the others: [seen] has [nameOf] each. */
+    fun oneLine(seen: List<String?>): String {
+        val fixed = seen.filterNotNull().joinToString(",", "[", "]")
+        return "fixed_seen=$fixed content_seen=${seen.count { it == null }}"
+    }
+
+    /** What the back button puts before its text. */
+    private const val BACK = "‹ "
+}
+
+/** The images of a task that `find` lists in the thumbnails' folder and in the ones right below it (Android 17). */
+internal object ThumbnailFiles {
+    fun of(
+        task: Int,
+        found: String,
+    ): List<String> = found.lines().map(String::trim).filter { it.startsWith("/") && it.endsWith("/$task.jpg") }
 }
 
 /** A folder as `ls -allt` prints it (newest first), in one short line for the log. */
@@ -35,7 +82,21 @@ internal object FolderListing {
         return lines.take(MOST).joinToString(", ", "[", "$more]") { ENTRY.replace(it, "$4 $1 $2 $3") }
     }
 
+    /** The same of `ls -alltR`: each folder after its path, with its own newest entries, so that none hides another. */
+    fun perFolder(listing: String): String {
+        val folders = mutableListOf<Pair<String, MutableList<String>>>()
+        for (line in listing.lines()) {
+            val header = HEADER.matchEntire(line.trim())
+            if (header != null) folders += "${header.groupValues[1]} " to mutableListOf()
+            if (header == null && folders.isEmpty()) folders += "" to mutableListOf()
+            if (header == null) folders.last().second += line
+        }
+        return folders.joinToString(" ") { (path, lines) -> path + oneLine(lines.joinToString("\n")) }
+    }
+
     const val MOST = 12
+
+    private val HEADER = Regex("(/.*):")
 
     /** Mode, links, owner, group, then size, date, time (its fraction and zone apart: by version) and name. */
     private val ENTRY =

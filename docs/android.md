@@ -3112,19 +3112,25 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 - **Cámara.** La clave `camera` de la matriz fija la cámara trasera de cada fila (`none` en la 36). Cambiar el permiso
   mata el proceso de la app, así que hay una ejecución por estado: `-e e2eCameraPhase ask|fixed|granted`. Leer un QR a
   través de la lente solo se prueba en un móvil real; `virtual_scene_qr_attempt` (37.0) es un intento que nunca da rojo.
-- **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el texto
-  comprobado: compara cada texto con su imagen en pantalla. Un «yes» es para el director y sale como aviso; un «unread»
-  (también si el control, la miniatura de la otra app, no enseña su texto) es un fallo: no se midió nada. Si Android no
-  escribió ninguna, la línea dice qué había en la carpeta antes y después (nombres, tamaños y fechas) y qué otras carpetas
-  de miniaturas existen. Los casos de miniaturas de `LiveScanEndToEndTest` corren en todas las filas, también en la 36, que no tiene
-  cámara pero sí el botón (`camera.any`) y pide el permiso: con el diálogo del permiso o el selector de fotos encima
-  (`permission_dialog_over_share`, `permission_dialog_over_own_checker`, `photo_picker_over_share`), y con Inicio justo
-  después de tocar «Escanear QR» con el permiso concedido (`home_after_the_scan_tap_over_share`). En este último, `:scan`
-  se arranca antes y se detiene con SIGSTOP hasta leer la miniatura, así que la captura está encima y no puede tener
-  ventana; si no fue así, el caso es «unread». No mide el arranque en frío de `:scan`, donde Android puede poner además
-  su propia pantalla de inicio. Después se repite quitando la protección a propósito
-  (`recents_thumbnail_uncovered case=home_after_the_scan_tap`): solo si ahí sale «yes» se sabe que el «no» de antes se
-  debe a la protección; cualquier otra respuesta sale como aviso.
+- **Miniaturas de recientes.** `recents_thumbnail case=… shows_text=yes|no|unread` mide si la miniatura enseña el
+  texto comprobado: compara cada texto con su imagen en pantalla. La app protege todas esas pantallas, así que un
+  «yes» es un fallo, sale también como aviso y se escribe siempre como «yes», aunque el control (la miniatura de la
+  otra app) no enseñe su texto; un «no» con el control malo es «unread», y un «unread» también es un fallo: no se
+  midió nada. `fixed_seen` da los nombres de los textos fijos de la app que se ven y `content_seen` cuántos hay de los
+  demás; el contenido no se escribe nunca. Si un control falla, su miniatura y su captura de pantalla (textos
+  inventados) quedan en `recents-controls/`, dentro del artefacto `realtime-matrix-…` de la fila. La imagen se busca
+  en la carpeta y un nivel por debajo (Android 17 tiene una subcarpeta), y antes se borra ahí la anterior. Si Android
+  no escribió ninguna, la línea dice qué había en la carpeta antes y después (nombres, tamaños y fechas) y qué otras
+  carpetas de miniaturas existen. Los casos de miniaturas de `LiveScanEndToEndTest` corren en todas las filas, también
+  en la 36, que no tiene cámara pero sí el botón (`camera.any`) y pide el permiso: con el diálogo del permiso o el
+  selector de fotos encima (`permission_dialog_over_share`, `permission_dialog_over_own_checker`,
+  `photo_picker_over_share`), y con Inicio justo después de tocar «Escanear QR» con el permiso concedido
+  (`home_after_the_scan_tap_over_share`). En este último, `:scan` se arranca antes y se detiene con SIGSTOP hasta leer
+  la miniatura, así que la captura está encima y no puede tener ventana; si no fue así, el caso es «unread». No mide
+  el arranque en frío de `:scan`, donde Android puede poner además su propia pantalla de inicio. El selector de fotos
+  y este último se repiten quitando la protección a propósito (`recents_thumbnail_uncovered case=…`), en todas las
+  filas: solo si ahí sale «yes» se sabe que el «no» de antes se debe a la protección; cualquier otra respuesta sale
+  como aviso.
 
 ### Caché de dependencias en CI
 

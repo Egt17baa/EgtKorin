@@ -1462,6 +1462,17 @@ jobs:
             bad="$({ grep -E "$2" <<<"$lines" || true; } | { grep -v 'case=control shows_text=yes' || true; })"
             [ -z "$bad" ] || echo "::warning::API $sdk, to the director: ${bad//$'\n'/; }"
           }
+          # The image and the screen of each thumbnail control that did not show its text (made-up texts; the tests keep
+          # them on the device only then), into the folder this job uploads with the real-time matrix. Images only, and
+          # nothing here decides the step: the test of a failed control is red by itself.
+          keep_recents_controls() {
+            local there=/data/local/tmp/egtkorin-recents here="$RUNNER_TEMP/realtime-matrix/recents-controls"
+            adb shell ls "$there" > /dev/null 2>&1 || return 0
+            mkdir -p "$here"
+            timeout 120 adb pull "$there/." "$here" \
+              || echo "::warning::API $sdk: the images of the failed thumbnail controls could not be pulled"
+            find "$here" -type f ! -name '*.png' ! -name '*.jpg' -delete
+          }
           e2e_run "link checker end to end (Plan 5c Task 24)" "$check_test" -e e2eListsKey "$lists_key" \
             -e e2eStubResolver 10.0.2.2
           require_passed CheckEndToEndTest listed_domain_is_danger_end_to_end shared_text_from_another_app_is_checked \
@@ -1481,7 +1492,7 @@ jobs:
           require_passed OldListsEndToEndTest old_lists_never_show_no_match_end_to_end
           e2e_run "host parity with Chromium (Plan 5c Task 24)" "$parity_test" -e e2eHostCorpus "$corpus_on_device"
           require_passed HostParityTest engine_host_equals_chromium_url_parser
-          checker_measure 'HostParityTest (seed|counts|different).*' 'different'
+          checker_measure 'HostParityTest (seed|counts|different|only_the_browser).*' 'different'
           e2e_run "cost of a check with large lists (Plan 5c Task 24)" "$check_cost_test" -e e2eBigLists "$big_on_device"
           require_passed CheckCostTest open_and_one_check_with_big_lists_are_bounded
           checker_measure 'CheckCostTest (cost|peak_mib).*' 'to_director=yes'
@@ -1508,6 +1519,7 @@ jobs:
           require_passed LiveScanEndToEndTest camera_denied_falls_back_to_picker \
             recents_thumbnail_with_something_over_an_entry
           checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'
+          checker_measure 'recents_thumbnail_uncovered case=.*' 'shows_text=(no|unread)'
           if [ "$MATRIX_CAMERA" != "none" ]; then
             camera_state fixed
             e2e_run "camera permission refused for good (Plan 5c Task 24)" "$live_scan_test" -e e2eCameraPhase fixed \
@@ -1534,6 +1546,7 @@ jobs:
             checker_measure 'held_outcome=[a-z_]+' 'held_outcome=taken'
             checker_measure 'released_ms=[0-9]+' 'nothing is marked here'
           fi
+          keep_recents_controls
           camera_state ask
           # Director decisions 6 §11, §14, §16 (I2; re-reviews of 27+28 N1, N6, N7, N8): a FULL app scan started or
           # replaced while the app is in the back and the filter off. Driven from here, outside any instrumentation (an

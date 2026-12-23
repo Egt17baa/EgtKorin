@@ -113,6 +113,11 @@ class CheckerMeasure(unittest.TestCase):
                 self.assertIn("::warning::API 34, to the director: recents_thumbnail case=" + case, out)
         self.assertNotIn("case=control", self.said("control shows_text=yes", "share shows_text=yes")[0])
 
+    def test_a_yes_is_warned_of_when_the_control_failed_too(self):
+        case = "photo_picker_over_share shows_text=yes control=no"
+        out, _ = self.said("control shows_text=no", case)
+        self.assertIn("recents_thumbnail case=" + case, out)
+
     def test_each_call_asks_for_one_measurement(self):
         asked = re.findall(r"^ *checker_measure '([^']+)' ", smoke(), flags=re.M)
         self.assertGreaterEqual(len(asked), 11)
@@ -145,15 +150,18 @@ class RecentsThumbnailOnEveryRow(unittest.TestCase):
         return lines
 
     def missing(self, script):
-        """The cases that some row does not require, or whose lines it does not measure, right after their phase."""
+        """The cases that some row does not require, or whose lines, with the cover and without it, it does not measure
+        right after their phase."""
         lines, found = self.unconditional(script), []
         for phase, case in (("ask", "recents_thumbnail_with_something_over_an_entry"),
                             ("granted", "recents_thumbnail_right_after_the_scan_tap")):
             runs = [i for i, line in enumerate(lines)
                     if line.startswith("e2e_run ") and "-e e2eCameraPhase %s " % phase in line]
-            after = lines[runs[0]:runs[0] + 3] if len(runs) == 1 else ["", "", ""]
+            after = lines[runs[0]:runs[0] + 4] if len(runs) == 1 else [""] * 4
             required = after[1].startswith("require_passed LiveScanEndToEndTest ") and case in after[1].split()
-            if not required or not after[2].startswith("checker_measure 'recents_thumbnail case=.*' "):
+            measured = (after[2] == "checker_measure 'recents_thumbnail case=.*' 'shows_text=(yes|unread)'" and after[3]
+                        == "checker_measure 'recents_thumbnail_uncovered case=.*' 'shows_text=(no|unread)'")
+            if not required or not measured:
                 found.append(case)
         return found
 
@@ -172,6 +180,41 @@ class RecentsThumbnailOnEveryRow(unittest.TestCase):
                 end = script.index("\n", script.index("checker_measure", line)) + 1
                 only = script[:at] + after.lstrip() + script[at:end] + "fi\n" + script[end:]
                 self.assertEqual([case], self.missing(only))
+                uncovered = script.index("checker_measure 'recents_thumbnail_uncovered", at)
+                without = script[:uncovered] + script[script.index("\n", uncovered) + 1:]
+                self.assertEqual([case], self.missing(without))
+
+
+class RecentsControlsKept(unittest.TestCase):
+    """What a failed control leaves on the device goes to the folder the job already uploads, and nothing else does."""
+
+    def run_keep(self, adb):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = "\n".join(["set -euo pipefail", "sdk=36", "RUNNER_TEMP=%s" % tmp, "adb() { %s; }" % adb,
+                              "timeout() { shift; \"$@\"; }", function(smoke(), "keep_recents_controls"),
+                              "keep_recents_controls", "echo went_on"])
+            done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=True)
+            return done.stdout, sorted(str(p.relative_to(tmp)) for p in Path(tmp).rglob("*") if p.is_file())
+
+    def test_they_are_pulled_and_only_images_stay(self):
+        out, kept = self.run_keep('[ "$1" = shell ] || touch "${@: -1}/a-screen.png" "${@: -1}/a-thumbnail-0.jpg" '
+                                  '"${@: -1}/app.apk"')
+        self.assertIn("went_on", out)
+        self.assertEqual(["realtime-matrix/recents-controls/a-screen.png",
+                          "realtime-matrix/recents-controls/a-thumbnail-0.jpg"], kept)
+
+    def test_none_kept_or_a_pull_that_fails_never_ends_the_step(self):
+        self.assertEqual(("went_on\n", []), self.run_keep("false"))
+        out, kept = self.run_keep('[ "$1" = shell ]')
+        self.assertIn("::warning::", out)
+        self.assertEqual([], kept)
+
+    def test_it_runs_on_every_row_after_the_last_thumbnail_and_only_it_writes_there(self):
+        script = smoke()
+        call = script.rindex("\nkeep_recents_controls\n")
+        self.assertGreater(call, script.rindex("checker_measure 'recents_thumbnail"))
+        self.assertIn("keep_recents_controls", RecentsThumbnailOnEveryRow().unconditional(script))
+        self.assertNotIn("realtime-matrix", script.replace(function(script, "keep_recents_controls"), ""))
 
 
 if __name__ == "__main__":

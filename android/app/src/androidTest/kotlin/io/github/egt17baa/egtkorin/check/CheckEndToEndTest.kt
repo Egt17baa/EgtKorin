@@ -275,13 +275,13 @@ class CheckEndToEndTest {
     /**
      * Task 23's emulator row (a): what the recents thumbnail keeps of another app's task after «Comprobar con EgtKorin»
      * and after a share. Measured and logged (`recents_thumbnail case=…`), with the other app's own thumbnail as the
-     * control: without its text seen there, the others are «unread», and an «unread» fails. A «yes» goes to the
-     * director; it is not decided or fixed here.
+     * control: without its text seen there, a «no» of the others is «unread». An «unread» fails, and so does a «yes»
+     * whatever the control says: the app keeps both screens out of the thumbnail.
      */
     @Test
     fun recents_thumbnail_after_an_entry() {
         val looks = LinkedHashMap<String, ThumbnailLook>()
-        val control = ForeignApp.controlLook(ui)
+        val control = ForeignApp.controlLook(ui, "after_an_entry")
         ui.flow("the entry of a selected text") {
             processText(LISTED)
             ui.awaitAnswer()
@@ -292,7 +292,7 @@ class CheckEndToEndTest {
             ui.awaitAnswer()
         }
         looks["share"] = lookAt(ShareActivity::class.java.simpleName)
-        RecentsThumbnail.report(control, looks)
+        RecentsThumbnail.assertNothingSeen(RecentsThumbnail.log(control, looks))
         passed("measured ${looks.keys}")
     }
 

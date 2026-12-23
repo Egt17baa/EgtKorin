@@ -114,14 +114,15 @@ class LiveScanEndToEndTest {
      * Task 23's emulator rows N1: what the recents thumbnail keeps of the other app's task when the permission dialog
      * or the photo picker is over the entry (Android then takes the image of the task, whose top is not the entry), and
      * of the app's own task with that dialog over its checker. Logged (`recents_thumbnail case=…`) with a control of
-     * its own; a «yes» goes to the director and is not decided or fixed here, and an «unread» fails. On the row without
-     * a camera too: it has `camera.any`, so the button is there and asks; without the dialog it fails.
+     * its own; a «yes» fails, whatever the control says, and an «unread» too. On the row without a camera too: it has
+     * `camera.any`, so the button is there and asks; without the dialog it fails. The picker is then measured again
+     * without the flag, as in the next case.
      */
     @Test
     fun recents_thumbnail_with_something_over_an_entry() {
         phase(ASK)
         val looks = LinkedHashMap<String, ThumbnailLook>()
-        val control = ForeignApp.controlLook(ui)
+        val control = ForeignApp.controlLook(ui, "something_over")
         val askForTheCamera = {
             tapScan()
             assertTrue("no permission dialog\n${ui.diagnostics()}", ui.permissionDialogShown(CheckUi.STEP_MS))
@@ -135,11 +136,11 @@ class LiveScanEndToEndTest {
         looks["photo_picker_over_share"] =
             overAShare {
                 ui.click(R.string.check_pick_image)
-                E2e.waitUntil("the photo picker", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
-                    ui.activePackage() != context.packageName && ui.activePackage().isNotEmpty()
-                }
+                awaitPicker()
             }
-        RecentsThumbnail.report(control, looks)
+        val judged = RecentsThumbnail.log(control, looks)
+        RecentsThumbnail.logUncovered("photo_picker_over_share", pickerUncovered())
+        RecentsThumbnail.assertNothingSeen(judged)
         passed("measured ${looks.keys}")
     }
 
@@ -148,7 +149,8 @@ class LiveScanEndToEndTest {
      * the task and has no window yet. So that this is certain and not a race, `:scan` is started by an earlier scan and
      * then stopped (SIGSTOP) until the image is read: it cannot make a window. Android is expected to draw no starting
      * window for a process that runs (not measured). Logged and judged as the case above; a run where the
-     * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread».
+     * capture was not on top, or `:scan` was not stopped all the time, measured nothing: «unread», unless a
+     * text is seen.
      *
      * Then the same with the flag taken off after the tap (`recents_thumbnail_uncovered`): a «yes» there shows that
      * this scene can keep the text, so that the «no» of the case is the cover's. A «no» or an
@@ -160,13 +162,13 @@ class LiveScanEndToEndTest {
         phase(GRANTED)
         val look = homeRightAfterTheScanTap()
         // After it: opening the other app again also clears the task the capture was left in.
-        val control = ForeignApp.controlLook(ui)
-        RecentsThumbnail.report(control, mapOf("home_after_the_scan_tap_over_share" to look))
+        val control = ForeignApp.controlLook(ui, "after_the_scan_tap")
+        val judged = RecentsThumbnail.log(control, mapOf("home_after_the_scan_tap_over_share" to look))
         val uncovered = homeRightAfterTheScanTap(uncover = true)
         // Leaves no capture behind for the next test.
         ForeignApp.open(ui, CheckEndToEndTest.LISTED, share = false)
-        val sdk = Build.VERSION.SDK_INT
-        E2e.log("recents_thumbnail_uncovered case=home_after_the_scan_tap $uncovered sdk=$sdk")
+        RecentsThumbnail.logUncovered("home_after_the_scan_tap", uncovered)
+        RecentsThumbnail.assertNothingSeen(judged)
         passed("measured with :scan stopped")
     }
 
@@ -517,6 +519,24 @@ class LiveScanEndToEndTest {
         return RecentsThumbnail.take(RecentsThumbnail.taskOf(activity), before)
     }
 
+    private fun awaitPicker() =
+        E2e.waitUntil("the photo picker", CheckUi.STEP_MS, diagnose = ui::diagnostics) {
+            ui.activePackage() != context.packageName && ui.activePackage().isNotEmpty()
+        }
+
+    /** The picker over a share, without the flag that the tap put: taken off at once, before the picker is there. */
+    private fun pickerUncovered(): ThumbnailLook {
+        var uncovered = false
+        val look =
+            overAShare {
+                val button = ui.nodes().firstOrNull { it.text == ui.string(R.string.check_pick_image) }
+                assertTrue("the image button took no click", button?.let(ui::clickNow) == true)
+                uncovered = uncoverShare()
+                awaitPicker()
+            }
+        return if (uncovered) look else ThumbnailLook(null, "why=there_was_no_flag ($look)")
+    }
+
     /** The screen as it is with its two buttons on it at once, or null: a later click would scroll it otherwise. */
     private fun frameWithButtons(): RecentsThumbnail.Frame? {
         val buttons = setOf(ui.string(R.string.check_pick_image), ui.string(R.string.check_qr_scan))
@@ -574,7 +594,14 @@ class LiveScanEndToEndTest {
             val why =
                 "why=capture_not_held_back tapped=$tapped uncovered=$uncovered " +
                     "task=$task capture_in=$over scan=$state"
-            return if (heldBack) look else ThumbnailLook(null, "$why ($look)")
+            return when {
+                heldBack -> look
+
+                // Without the scene, a text seen with the flag off is no proof of anything; with it on, it is a leak.
+                uncover -> ThumbnailLook(null, "$why ($look)")
+
+                else -> look.unless(why)
+            }
         } finally {
             Process.sendSignal(scan, OsConstants.SIGCONT)
         }

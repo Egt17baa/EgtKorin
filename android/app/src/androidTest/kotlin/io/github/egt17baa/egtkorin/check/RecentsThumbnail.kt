@@ -7,10 +7,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.E2e
 import org.junit.Assert.assertEquals
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.abs
 
@@ -19,17 +22,39 @@ import kotlin.math.abs
  * it writes under `/data/system_ce/0/snapshots`, read with `su 0` (the CI images allow it). A text is «seen» if its
  * picture on the screen ([frame], taken while it was there) is at that place of the thumbnail, plain or under a
  * dialog's shade; another window's text over it, or the plain image Android draws for a screen without a thumbnail, is
- * not. What it says is a measurement for the director: a «yes» does not fail a test. An «unread» does ([report]).
+ * not. Every screen given to [log] is one the app keeps out of the thumbnail, so a «yes» fails its test, and an
+ * «unread» too ([assertNothingSeen]). The log names the app's own texts that were seen and only counts the others.
  */
 internal object RecentsThumbnail {
     /** The screen now and where its texts are. */
     class Frame(
         val screen: Bitmap?,
-        val texts: List<Rect>,
+        val texts: List<Text>,
     )
 
+    /** Where a text is, and the name of the app's own text it is, or null: the content. */
+    class Text(
+        val place: Rect,
+        val fixed: String?,
+    )
+
+    /** What was read of a thumbnail, and the images themselves. */
+    private class Taken(
+        val look: ThumbnailLook,
+        val images: List<ByteArray> = emptyList(),
+    )
+
+    private val fixedNames: Map<String, String> by lazy {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        R.string::class.java.fields.associate { context.getString(it.getInt(null)) to it.name }
+    }
+
     fun frame(ui: CheckUi): Frame {
-        val texts = ui.nodes().filter { !it.text.isNullOrBlank() && !it.bounds.isEmpty }.map { it.bounds }
+        val texts =
+            ui.nodes().filter { !it.bounds.isEmpty }.mapNotNull { node ->
+                val text = node.text?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                Text(node.bounds, SeenTexts.nameOf(text, fixedNames))
+            }
         val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         return Frame(screen?.copy(Bitmap.Config.ARGB_8888, false), texts)
     }
@@ -45,44 +70,110 @@ internal object RecentsThumbnail {
     /**
      * Home, and the thumbnail Android writes of task [task] because of it, compared with [frame]. The file of an
      * earlier case is removed first (the cases share a task), so only a new one is read. [rightBefore] is the last
-     * thing done before Home, for a case that must not leave time between the two.
+     * thing done before Home, for a case that must not leave time between the two. What was read is logged at once, so
+     * that nothing that fails later hides it.
      */
     fun take(
         task: Int?,
         frame: Frame,
         rightBefore: () -> Unit = {},
+    ): ThumbnailLook = taken(task, frame, rightBefore).look
+
+    /**
+     * [take] for the control of [run], whose text must be seen. If it is not, its image and the screen it was compared
+     * with are kept on the device for CI's artifact: the texts are the test's own. Nothing is tried again.
+     */
+    fun takeControl(
+        run: String,
+        task: Int?,
+        frame: Frame,
     ): ThumbnailLook {
-        if (task == null) return unread("why=no_task")
-        val file = "$FOLDER/$task.jpg"
-        E2e.shellWithErrors("su 0 rm -f $file")
+        val taken = taken(task, frame) {}
+        // A text seen in an image that is not of the whole screen is a leak in a case, and not enough for a control.
+        val good = taken.look.shows == true && !taken.look.detail.startsWith("why=")
+        if (!good) {
+            val screen = ByteArrayOutputStream()
+            frame.screen?.compress(Bitmap.CompressFormat.PNG, PNG_QUALITY, screen)
+            E2e.shellWithErrors("mkdir -p $KEPT")
+            keep("$KEPT/$run-screen.png", screen.toByteArray())
+            taken.images.forEachIndexed { i, image -> keep("$KEPT/$run-thumbnail-$i.jpg", image) }
+        }
+        return if (good || taken.look.shows != true) taken.look else unread(taken.look.detail)
+    }
+
+    private fun taken(
+        task: Int?,
+        frame: Frame,
+        rightBefore: () -> Unit,
+    ): Taken = measure(task, frame, rightBefore).also { E2e.log("recents_look task=$task ${it.look}") }
+
+    private fun measure(
+        task: Int?,
+        frame: Frame,
+        rightBefore: () -> Unit,
+    ): Taken {
+        if (task == null) return Taken(unread("why=no_task"))
+        filesOf(task).forEach { E2e.shellWithErrors("su 0 rm -f $it") }
+        val left = filesOf(task)
         val listing = E2e.shellWithErrors("su 0 ls -a $FOLDER").lines().map(String::trim)
         val before = held()
         rightBefore()
         E2e.shell("input keyevent KEYCODE_HOME")
+        val images = if (left.isEmpty()) awaitImages(task) else emptyMap()
         return when {
             // `-a` lists the folder itself: without it the folder was not read.
-            "." !in listing -> unread("why=folder_not_readable")
+            "." !in listing -> Taken(unread("why=folder_not_readable"))
 
-            "$task.jpg" in listing -> unread("why=old_thumbnail_not_removed")
+            left.isNotEmpty() -> Taken(unread("why=old_thumbnail_not_removed"))
 
-            else -> awaitImage(file)?.let { look(it, frame) } ?: noNewThumbnail(task, before)
+            images.isEmpty() -> Taken(noNewThumbnail(task, before))
+
+            else -> Taken(ThumbnailLook.worstOf(images.values.map { look(it, frame) }), images.keys.toList())
         }
     }
 
+    /** The images of [task] there are now, in the folder or one level down. */
+    private fun filesOf(task: Int): List<String> =
+        ThumbnailFiles.of(task, E2e.shellWithErrors("su 0 find $FOLDER -mindepth 1 -maxdepth 2 -name $task.jpg"))
+
+    /** Writes [bytes] to [path] as the shell user, for `adb pull`; what came of it is only logged. */
+    private fun keep(
+        path: String,
+        bytes: ByteArray,
+    ) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val (out, input) = automation.executeShellCommandRw("dd of=$path")
+        ParcelFileDescriptor.AutoCloseOutputStream(input).use { it.write(bytes) }
+        ParcelFileDescriptor.AutoCloseInputStream(out).use { it.readBytes() }
+        val size = E2e.shellWithErrors("stat -c %s $path").trim()
+        E2e.log("recents_control kept=$path bytes=${bytes.size} written=$size")
+    }
+
     /**
-     * Logs the [control] of a run and its [looks], judged by it (CI, android.yml, warns of each «yes»), and fails if
-     * any could not be read: then nothing was measured.
+     * Logs the [control] of a run and its [looks], judged by it (CI, android.yml, warns of each «yes» and «unread»);
+     * the judged ones, for [assertNothingSeen] once everything else of the run is measured too.
      */
-    fun report(
+    fun log(
         control: ThumbnailLook,
         looks: Map<String, ThumbnailLook>,
-    ) {
+    ): Map<String, ThumbnailLook> {
         val judged = looks.mapValues { (_, look) -> look.judgedBy(control) }
         (mapOf("control" to control) + judged).forEach { (case, look) ->
             E2e.log("recents_thumbnail case=$case $look sdk=${Build.VERSION.SDK_INT}")
         }
-        val unread = judged.filterValues { it.shows == null }.map { (case, look) -> "$case: $look" }
-        assertEquals("thumbnails not read: nothing was measured (control: $control)", emptyList<String>(), unread)
+        return judged
+    }
+
+    /** Logs a case measured with the cover taken off on purpose: only a «yes» there gives its «no» a meaning. */
+    fun logUncovered(
+        case: String,
+        look: ThumbnailLook,
+    ) = E2e.log("recents_thumbnail_uncovered case=$case $look sdk=${Build.VERSION.SDK_INT}")
+
+    /** Fails if any of [judged] shows a text or could not be read: then nothing was measured. */
+    fun assertNothingSeen(judged: Map<String, ThumbnailLook>) {
+        val bad = judged.filterValues { it.shows != false }.map { (case, look) -> "$case: $look" }
+        assertEquals("thumbnails that show the text or were not read", emptyList<String>(), bad)
     }
 
     /** Where the image may have gone: what the folder held before HOME and holds now, and the others there are. */
@@ -95,8 +186,8 @@ internal object RecentsThumbnail {
         return unread("why=no_new_thumbnail task=$task before=$before after=${held()} folders=$found")
     }
 
-    /** Names, sizes and dates only, newest first. */
-    private fun held(): String = FolderListing.oneLine(E2e.shellWithErrors("su 0 ls -allt $FOLDER"))
+    /** Names, sizes and dates only, newest first, of the folder and the ones below. */
+    private fun held(): String = FolderListing.perFolder(E2e.shellWithErrors("su 0 ls -alltR $FOLDER"))
 
     private fun unread(why: String) = ThumbnailLook(null, why)
 
@@ -110,25 +201,26 @@ internal object RecentsThumbnail {
         val same = gray(Bitmap.createScaledBitmap(screen, image.width, image.height, true))
         val there = gray(image)
         val scale = image.width.toFloat() / screen.width
-        val whole = Rect(0, 0, image.width, image.height)
+        val edges = Rect(0, 0, image.width, image.height)
         val likeness =
             frame.texts
-                .map { scaled(it, scale) }
-                .filter { it.intersect(whole) }
-                .mapNotNull { SamePicture.likeness(same, there, Gray.Place(it.left, it.top, it.width(), it.height())) }
-        val seen = likeness.count { it >= SamePicture.SEEN }
+                .map { it.fixed to scaled(it.place, scale) }
+                .filter { (_, place) -> place.intersect(edges) }
+                .mapNotNull { (fixed, at) ->
+                    val place = Gray.Place(at.left, at.top, at.width(), at.height())
+                    SamePicture.likeness(same, there, place)?.let { fixed to it }
+                }
+        val seen = likeness.filter { (_, like) -> like >= SamePicture.SEEN }.map { (fixed, _) -> fixed }
         return when {
-            skew > MAX_SKEW -> {
-                unread("why=not_the_whole_screen $size")
-            }
-
             likeness.isEmpty() -> {
                 unread("why=no_text_on_screen $size")
             }
 
             else -> {
-                val best = "%.2f".format(Locale.ROOT, likeness.max())
-                ThumbnailLook(seen > 0, "texts_seen=$seen of=${likeness.size} best=$best $size")
+                val best = "%.2f".format(Locale.ROOT, likeness.maxOf { (_, like) -> like })
+                val texts = "texts_seen=${seen.size} of=${likeness.size} best=$best ${SeenTexts.oneLine(seen)}"
+                val whole = skew <= MAX_SKEW
+                ThumbnailLook(seen.isNotEmpty(), "$texts $size").unless(if (whole) null else "why=not_the_whole_screen")
             }
         }
     }
@@ -150,23 +242,29 @@ internal object RecentsThumbnail {
         return Gray(image.width, image.height, pixels)
     }
 
-    /** The image in [file] once two readings in a row are the same: one still being written would show less. */
-    private fun awaitImage(file: String): Bitmap? {
+    /**
+     * The images of [task], as their files have them and decoded, once two readings in a row are the same: one still
+     * being written would show less. Empty if there is none in time.
+     */
+    private fun awaitImages(task: Int): Map<ByteArray, Bitmap> {
         val deadline = SystemClock.elapsedRealtime() + WAIT_MS
-        var last = ByteArray(0)
+        var last = emptyList<ByteArray>()
         while (SystemClock.elapsedRealtime() < deadline) {
             SystemClock.sleep(POLL_MS)
-            val bytes = shellBytes("su 0 cat $file")
-            if (bytes.isNotEmpty() && bytes.contentEquals(last)) {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
+            val now = filesOf(task).map { shellBytes("su 0 cat $it") }
+            if (now.isNotEmpty() && now.size == last.size && now.indices.all { now[it].contentEquals(last[it]) }) {
+                val images = now.map { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (images.none { it == null }) return now.zip(images).toMap()
             }
-            last = bytes
+            last = now
         }
-        return null
+        return emptyMap()
     }
 
     private const val FOLDER = "/data/system_ce/0/snapshots"
     private const val FOLDERS_ROOT = "/data/system_ce /data/system_de /data/system"
+    private const val KEPT = "/data/local/tmp/egtkorin-recents"
+    private const val PNG_QUALITY = 100
     private const val WAIT_MS = 20_000L
     private const val POLL_MS = 1_000L
     private const val MAX_SKEW = 0.05f

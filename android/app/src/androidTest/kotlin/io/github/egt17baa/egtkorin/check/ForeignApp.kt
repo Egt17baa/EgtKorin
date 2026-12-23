@@ -31,9 +31,13 @@ internal object ForeignApp {
         if (!share) ui.find("the other app's text") { it.info.isEditable && it.text == text }
     }
 
-    /** The control of a run's thumbnails: the other app's own one, where its text must be seen. */
-    fun controlLook(ui: CheckUi): ThumbnailLook {
+    /** The control of the thumbnails of [run]: the other app's own one, where its text must be seen. */
+    fun controlLook(
+        ui: CheckUi,
+        run: String,
+    ): ThumbnailLook {
         open(ui, CheckEndToEndTest.LISTED, share = false)
-        return RecentsThumbnail.take(RecentsThumbnail.taskOf("ForeignAppActivity"), RecentsThumbnail.frame(ui))
+        val task = RecentsThumbnail.taskOf("ForeignAppActivity")
+        return RecentsThumbnail.takeControl(run, task, RecentsThumbnail.frame(ui))
     }
 }
