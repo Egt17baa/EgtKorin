@@ -121,7 +121,7 @@ jobs:
       # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
       # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. And the
       # last net (net.rs): no listed name in view, in any place of a text or of a QR code and however it is encoded,
-      # gives a good result. Ignored in debug builds, where a part of the three runs always; some ten minutes in
+      # gives a good result. Ignored in debug builds, where a part of the three runs always; some fifteen minutes in
       # release on 4 cores.
       - name: the gate of plain writing and the last net, every sign and every code point (release)
         run: |

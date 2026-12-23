@@ -1360,9 +1360,10 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
     );
     let shown = missed.iter().take(40).collect::<Vec<_>>();
     assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
-    // These are the densest texts of all: codes, soft breaks and folds one over another.
+    // These are the densest texts of all: codes, soft breaks and folds one over another. The bound is
+    // 5 in 10 000, and 1 in 10 000 for the other frames.
     assert!(
-        over as u64 * 1_000 <= count,
+        over as u64 * 2_000 <= count,
         "{over} of {count} past the bounds"
     );
     assert!(opened as u64 > count / 10, "{opened} of {count} not good");
