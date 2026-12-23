@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.check
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -63,8 +64,8 @@ class HostCorpusTest {
             items: Int = 1,
             text: String? = link,
             issues: List<String> = emptyList(),
-            anyHost: Boolean = engine != null,
-        ) = HostParity.of(link, items, text, engine, anyHost, issues, chromium)
+            hosts: List<String> = listOfNotNull(engine),
+        ) = HostParity.of(link, items, text, engine, hosts, issues, chromium)
         assertEquals(HostParity.SAME, of("a.example", "a.example"))
         assertEquals(HostParity.SAME, of("a.example", "a.example."))
         assertEquals(HostParity.SAME, of("::1", "[::1]"))
@@ -75,14 +76,64 @@ class HostCorpusTest {
         assertEquals(HostParity.DIFFERENT, of("a.example", "b.example", issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of(null, "a.example", issues = listOf("unparsable")))
         assertEquals(HostParity.DIFFERENT, of(null, "a.example", items = 2, issues = listOf("unparsable")))
-        assertEquals(HostParity.DIFFERENT, of("a.example", "a.example.."))
         assertEquals(HostParity.NOT_A_DNS_NAME, of(null, "a..example", issues = listOf("bad_host")))
         assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "a.example", items = 2))
-        assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", "b.example", text = "https://a.example"))
+        assertEquals(HostParity.NOT_ONE_ITEM, of("a.example", null, text = "https://a.example"))
+        assertEquals(HostParity.HOST_NOT_SHOWN, of("a.example", "b.example", text = "https://a.example"))
+        assertEquals(HostParity.HOST_NOT_SHOWN, of("a.example", "b.example", items = 2))
         assertEquals(HostParity.NOT_ONE_ITEM, of(null, null, items = 0, text = null))
         assertEquals(HostParity.NO_HOST_READ, of(null, "a.example", items = 0, text = null))
         assertEquals(HostParity.NO_HOST_READ, of(null, "a.example", items = 2))
-        assertEquals(HostParity.NOT_ONE_ITEM, of(null, "a.example", items = 2, anyHost = true))
+        val two = listOf("b.example", "a.example")
+        assertEquals(HostParity.NOT_ONE_ITEM, of(null, "a.example", items = 2, hosts = two))
+        assertEquals(HostParity.HOST_NOT_SHOWN, of(null, "a.example", items = 2, hosts = two.take(1)))
+    }
+
+    /** A clean result is a clean link in every class; a clean card too, but where it is of another host. */
+    @Test
+    fun a_clean_result_is_clean_in_every_class() {
+        val (clean, caution) = CheckHeading.NO_MATCH to CheckHeading.CAUTION
+        for (parity in HostParity.entries) {
+            assertTrue("$parity", parity.saidClean(clean, listOf(clean)))
+            assertTrue("$parity", parity.saidClean(clean, emptyList()))
+            assertFalse("$parity", parity.saidClean(caution, listOf(caution)))
+            assertEquals("$parity", parity != HostParity.HOST_NOT_SHOWN, parity.saidClean(caution, listOf(clean)))
+        }
+    }
+
+    /** The one class where a clean link is allowed although the hosts differ: by their final dots and nothing else. */
+    @Test
+    fun only_final_dots_make_the_class_of_the_final_dots() {
+        val link = "https://a.example/"
+
+        fun of(
+            hosts: List<String>,
+            chromium: String?,
+            items: Int = 1,
+            text: String = link,
+        ) = HostParity.of(link, items, text, hosts.firstOrNull(), hosts, emptyList(), chromium)
+        for ((items, text) in listOf(1 to link, 1 to "https://a.example", 2 to link)) {
+            assertEquals(HostParity.FINAL_DOTS, of(listOf("a.example"), "a.example..", items, text))
+            assertEquals(HostParity.FINAL_DOTS, of(listOf("a.example"), "a.example...", items, text))
+            val others =
+                listOf(
+                    "a.example" to "a.example.",
+                    "a.example" to "b.example..",
+                    "a.example" to "a..example",
+                    "a.example" to "www.a.example..",
+                    "a.example" to "example..",
+                    "a.example" to ".a.example",
+                    "a.example" to "..",
+                    "a.example" to null,
+                    "a.example.." to "a.example",
+                    "a.example" to "a.example..x",
+                )
+            for ((engine, chromium) in others) {
+                val parity = of(listOf(engine), chromium, items, text)
+                assertNotEquals("$engine, $chromium, $items items", HostParity.FINAL_DOTS, parity)
+            }
+        }
+        assertEquals(HostParity.NO_HOST_READ, of(emptyList(), "a.example..", items = 2))
     }
 
     /** The links the standard refuses and Chromium takes are named one by one, and each is still compared. */
@@ -97,7 +148,7 @@ class HostCorpusTest {
                 engine: String?,
                 chromium: String?,
                 issues: List<String>,
-            ) = HostParity.of(link, 1, link, engine, engine != null, issues, chromium)
+            ) = HostParity.of(link, 1, link, engine, listOfNotNull(engine), issues, chromium)
             assertEquals(HostParity.REFUSED_BY_THE_STANDARD, of(null, "a.example", listOf("unparsable")))
             assertEquals(HostParity.DIFFERENT, of(null, "a.example", emptyList()))
             assertEquals(HostParity.DIFFERENT, of("b.example", "a.example", listOf("unparsable")))
@@ -119,7 +170,7 @@ class HostCorpusTest {
             engine: String? = null,
             of: String = link,
             issues: List<String> = listOf("unparsable"),
-        ) = HostParity.of(of, 1, of, engine, engine != null, issues, chromium)
+        ) = HostParity.of(of, 1, of, engine, listOfNotNull(engine), issues, chromium)
         assertEquals(HostParity.ENCODED_BAR, of(host))
         assertEquals("a current Chromium", HostParity.SAME, of(null))
         assertEquals("another host", HostParity.DIFFERENT, of("www.banco.example"))
@@ -130,35 +181,47 @@ class HostCorpusTest {
     }
 
     /**
-     * Whatever the report and the browser say: no host in the report and one in the browser is a difference, or a
-     * class whose links `HostParityTest` checks that are never clean; and only that is such a class.
+     * Whatever the report and the browser say: a host of the browser's that is on no card is a difference, or a class
+     * whose links `HostParityTest` checks that are never clean; and only that is such a class. The one exception is
+     * the name with more final dots.
      */
     @Test
-    fun a_host_only_the_browser_has_is_a_difference_or_a_class_checked_not_to_be_clean() {
+    fun a_host_no_card_shows_is_a_difference_or_a_class_checked_not_to_be_clean() {
         val links = listOf("https://a.example/", HostParity.ENCODED_BAR_LINK, HostParity.REFUSED_LINKS.first())
         val texts = links + null + "https://b.example/"
         val said = listOf(emptyList(), listOf("unparsable"), listOf("bad_host"), listOf("unparsable", "bad_host"))
-        val hosts = listOf(null to false, null to true, "a.example" to true)
+        // The first card's host, and all of them.
+        val hosts =
+            listOf(
+                null to emptyList(),
+                null to listOf("b.example"),
+                null to listOf("b.example", "a.example"),
+                "a.example" to listOf("a.example"),
+                "b.example" to listOf("b.example"),
+                "b.example" to listOf("b.example", "a.example"),
+            )
         val reports =
             texts.flatMap { text -> said.flatMap { issues -> hosts.map { Triple(text, issues, it) } } }
-        val opened = listOf(null, "a.example", HostParity.ENCODED_BAR_HOST)
+        val opened = listOf(null, "a.example", "a.example.", "a.example..", HostParity.ENCODED_BAR_HOST)
         val browsers = links.flatMap { link -> opened.map { link to it } }
         val seen = mutableSetOf<HostParity>()
 
         fun check(
             items: Int,
             browser: Pair<String, String?>,
-            report: Triple<String?, List<String>, Pair<String?, Boolean>>,
+            report: Triple<String?, List<String>, Pair<String?, List<String>>>,
         ) {
             val (link, chromium) = browser
             val (text, issues, host) = report
-            val (engine, anyHost) = host
-            val parity = HostParity.of(link, items, text, engine, anyHost, issues, chromium)
+            val (engine, all) = host
+            val parity = HostParity.of(link, items, text, engine, all, issues, chromium)
             seen += parity
-            val onlyTheBrowser = !anyHost && chromium != null
+            val notShown = chromium != null && chromium.removeSuffix(".") !in all
+            val dots = chromium == "a.example.." && "a.example" in all
             val case = "$items $browser $report: $parity"
-            if (parity.onlyTheBrowser) assertTrue(case, onlyTheBrowser)
-            if (onlyTheBrowser) assertTrue(case, parity.onlyTheBrowser || parity == HostParity.DIFFERENT)
+            if (parity.notShown) assertTrue(case, notShown)
+            if (parity == HostParity.FINAL_DOTS) assertTrue(case, dots)
+            if (notShown && !dots) assertTrue(case, parity.notShown || parity == HostParity.DIFFERENT)
         }
         (0..2).forEach { items -> browsers.forEach { browser -> reports.forEach { check(items, browser, it) } } }
         assertEquals("every class was made", HostParity.entries.toSet(), seen)

@@ -3118,9 +3118,11 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
 - **Clases** (`app/src/androidTest/.../check/`): `CheckEndToEndTest` (campo, compartir, `PROCESS_TEXT`, nada guardado,
   ninguna consulta DNS, orden y nombres para TalkBack), `QrEndToEndTest` (imágenes hostiles, `:analyzer` muerto, memoria),
   `OldListsEndToEndTest` (listas de hace 8 días: nunca «Sin coincidencias»), `HostParityTest` (host del motor frente a
-  `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que solo
-  el navegador da un host cae en una clase de ese tipo o es una diferencia, y de todos los de esas clases se exige que la
-  app no diga «Sin coincidencias»; el registro da la versión del WebView y la cuenta de cada clase) y
+  `new URL(x).hostname` de Chromium, con `host_corpus.tsv` y 2 000 mutaciones de semilla fija; cada enlace en el que el
+  navegador abre un host que no está en ninguna tarjeta del informe cae en una clase de ese tipo o es una diferencia, y de
+  todos los de esas clases se exige que la app no diga «Sin coincidencias»; la única excepción es el mismo nombre con dos
+  o más puntos finales; el registro da la versión del WebView y la cuenta de cada clase, y nombra los enlaces cuyo host no
+  sale en un informe que sí enseña otros, `host_not_shown`) y
   `LiveScanEndToEndTest`.
 - **Cámara.** La clave `camera` de la matriz fija la cámara trasera de cada fila (`none` en la 36). Cambiar el permiso
   mata el proceso de la app, así que hay una ejecución por estado: `-e e2eCameraPhase ask|fixed|granted`. Leer un QR a

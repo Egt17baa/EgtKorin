@@ -129,12 +129,13 @@ internal object HostCorpus {
 
 /**
  * What the engine's report and Chromium's `new URL(x).hostname` say of one link (Plan 5c Task 24 Step 3). A class
- * where only the browser has a host ([onlyTheBrowser]) is accepted because the app never says such a link is clean, and
- * `HostParityTest` asserts it for every link of every class of that kind. [said]: the issue with which the link's own
- * card tells that it was not read, for the classes where there is one.
+ * where the browser opens a host that no card of the report shows ([notShown]) is accepted because the app never says
+ * such a link is clean, and `HostParityTest` asserts it for every link of every class of that kind. The one exception
+ * is [FINAL_DOTS], where a card does show the name. [said]: the issue with which the link's own card tells that it was
+ * not read, for the classes where there is one.
  */
 internal enum class HostParity(
-    val onlyTheBrowser: Boolean = false,
+    val notShown: Boolean = false,
     val said: String? = null,
 ) {
     /** Both open the same host, or both none. */
@@ -143,31 +144,49 @@ internal enum class HostParity(
     /** One opens a host the other does not: Important, to the director. */
     DIFFERENT,
 
-    /** The engine read other links in the text, or cut it: there is no host of `x` to compare. */
+    /** The engine read other links in the text, or cut it; the browser's host, if it has one, is on some card. */
     NOT_ONE_ITEM,
 
+    /** As [NOT_ONE_ITEM], but Chromium opens a host that is on none of the cards, which show others. */
+    HOST_NOT_SHOWN(notShown = true),
+
+    /**
+     * Chromium keeps two or more final dots of a name, and a card shows the same name without them: apart from the
+     * dots nothing differs (docs/formats.md, «Comprobador»). The name shown is the one opened: it may be clean.
+     */
+    FINAL_DOTS,
+
     /** The report has not one card with a host (it may have no card at all), and Chromium opens one. */
-    NO_HOST_READ(onlyTheBrowser = true),
+    NO_HOST_READ(notShown = true),
 
     /**
      * The engine refused with `bad_host`: a host the URL Standard takes and DNS does not (docs/formats.md,
      * «Comprobador»). It names no host, so there is nothing to compare.
      */
-    NOT_A_DNS_NAME(onlyTheBrowser = true, said = "bad_host"),
+    NOT_A_DNS_NAME(notShown = true, said = "bad_host"),
 
     /**
      * One of [REFUSED_LINKS], and the engine read no host, with `unparsable`: the URL Standard refuses the link and
      * Chromium gives a host. Any other link that Chromium reads and the engine does not is [DIFFERENT].
      */
-    REFUSED_BY_THE_STANDARD(onlyTheBrowser = true, said = "unparsable"),
+    REFUSED_BY_THE_STANDARD(notShown = true, said = "unparsable"),
 
     /**
      * [ENCODED_BAR_LINK], which the engine did not read, and [ENCODED_BAR_HOST]: a Chromium from before the URL
      * Standard forbade `|` in a host keeps it encoded. Seen with WebView 113; from 124 on both refuse the link. With
      * any other host of Chromium's the link is [DIFFERENT].
      */
-    ENCODED_BAR(onlyTheBrowser = true, said = "unparsable"),
+    ENCODED_BAR(notShown = true, said = "unparsable"),
     ;
+
+    /**
+     * Whether a link of this class is told as clean, by the [result] of its report or by one of its [cards]. The cards
+     * of [HOST_NOT_SHOWN] are of other hosts, and each is true of its own: there only the result tells.
+     */
+    fun saidClean(
+        result: CheckHeading,
+        cards: List<CheckHeading>,
+    ): Boolean = result == CheckHeading.NO_MATCH || (this != HOST_NOT_SHOWN && CheckHeading.NO_MATCH in cards)
 
     companion object {
         /**
@@ -198,10 +217,9 @@ internal enum class HostParity(
         const val ENCODED_BAR_HOST = "www.banco.example.%7Cejemplo.test"
 
         /**
-         * [items] is how many links the engine's report has, [text] and [engine] the first one's text and host,
-         * [anyHost] whether any of them has a host, and [issues] the first one's issues; [chromium] is the browser's
-         * host or null. Brackets of an IPv6 and one final dot (which the engine drops, `host_corpus.tsv`) are left out
-         * of the comparison.
+         * [items] is how many links the engine's report has, [text], [engine] and [issues] the first one's text, host
+         * and issues, and [hosts] the hosts of all its cards; [chromium] is the browser's host or null. Brackets of an
+         * IPv6 and one final dot (which the engine drops, `host_corpus.tsv`) are left out of the comparison.
          */
         @Suppress("LongParameterList") // The two sides of one comparison, as each parser gave them.
         fun of(
@@ -209,20 +227,38 @@ internal enum class HostParity(
             items: Int,
             text: String?,
             engine: String?,
-            anyHost: Boolean,
+            hosts: List<String>,
             issues: List<String>,
             chromium: String?,
         ): HostParity {
-            val onlyChromium = !anyHost && chromium != null
+            val onlyChromium = hosts.isEmpty() && chromium != null
             val unread = text == link && engine == null && "unparsable" in issues
             return when {
                 unread && chromium != null -> if (onlyChromium) ofUnread(link, chromium) else DIFFERENT
-                items != 1 || text != link -> if (onlyChromium) NO_HOST_READ else NOT_ONE_ITEM
+                onlyFinalDots(hosts, chromium) -> FINAL_DOTS
+                items != 1 || text != link -> ofSeveral(hosts, chromium)
                 onlyChromium && "bad_host" in issues -> NOT_A_DNS_NAME
                 engine?.let(::plain) == chromium?.let(::plain) -> SAME
                 else -> DIFFERENT
             }
         }
+
+        /** A report that is not one card of the whole link: whether one of its [hosts] is the one Chromium opens. */
+        private fun ofSeveral(
+            hosts: List<String>,
+            chromium: String?,
+        ): HostParity =
+            when {
+                chromium == null || hosts.any { plain(it) == plain(chromium) } -> NOT_ONE_ITEM
+                hosts.isEmpty() -> NO_HOST_READ
+                else -> HOST_NOT_SHOWN
+            }
+
+        /** Whether [chromium] is one of [hosts] with two or more final dots, and nothing else. */
+        private fun onlyFinalDots(
+            hosts: List<String>,
+            chromium: String?,
+        ): Boolean = chromium != null && chromium.endsWith("..") && chromium.trimEnd('.') in hosts
 
         /** A [link] the engine says it could not read, with no host anywhere, and Chromium opens at [chromium]. */
         private fun ofUnread(

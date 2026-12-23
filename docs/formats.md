@@ -1454,6 +1454,9 @@ Siempre estas claves, en este orden, y ninguna más:
     en un QR, lo que dicen los bytes en base64 de un `PHOTO`, un `LOGO`, un `SOUND` o un `KEY`, que un lector da a
     quien enseña la imagen, toca el sonido o guarda la clave;
     y las partes de un nombre en dos campos de una tarjeta.
+- **Dos o más puntos finales** en el nombre de un enlace que acaba ahí (`https://banco.test..`): un navegador los
+  conserva todos, y la tarjeta enseña el nombre sin ellos. Es el mismo nombre salvo los puntos, así que puede salir
+  `nomatch`. Con algo detrás (`https://banco.test../x`) es `bad_host`.
 - **Un enlace que no se lee** sale `unchecked`, con `link_too_long`, `unparsable` o `bad_host`, sin
   host, y `clean` `not_cleaned` (`not_applicable` en un dominio). Las listas de peligro se consultan aun
   así (con `link_too_long`, su host sale en otro elemento, solo si está en una) con las etiquetas válidas de su host, desde la derecha hasta la primera
