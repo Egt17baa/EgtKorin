@@ -409,7 +409,8 @@ fn read_char(c: char) -> String {
 
 /// `text` as each reader that decodes it once has it: with `%XX`, and in a QR code (`code`) also with
 /// `=XX`, with its soft line breaks or without any, with `\` escapes, and without the folds of the
-/// lines of a card.
+/// lines of a card. No reading changes a break that it does not drop: a CRLF made a LF, or a `\r` left
+/// alone, is another thing for the next reader.
 ///
 /// A browser drops every tab and line break first. Here they are only dropped where one would keep
 /// an escape from being read: at the end of a name, the next line would be glued to it. And always in
@@ -425,8 +426,12 @@ fn readings(text: &str, code: bool) -> Vec<String> {
         }
     }
     if code && text.contains('=') {
-        let soft = text.replace("=\r\n", "").replace("=\n", "");
+        let soft = joined(text);
         out.push(decoded(&soft, '=', false));
+        // What is left together may be another: who joins the lines until there is none drops it too.
+        if joined(&soft) != soft {
+            out.push(soft);
+        }
         if has_breaks {
             out.push(decoded(text, '=', false));
             out.push(decoded(text, '=', true));
@@ -435,12 +440,53 @@ fn readings(text: &str, code: bool) -> Vec<String> {
     if code && text.contains('\\') {
         out.push(unescaped(text, true));
         out.push(unescaped(text, false));
+        if has_breaks {
+            out.push(with_whole_breaks(text));
+        }
     }
-    if code && text.contains(['\n', '\r']) {
-        let text = text.replace("\r\n", "\n");
-        out.push(text.replace("\n ", "").replace("\n\t", ""));
+    if code && text.contains('\n') {
+        out.push(unfolded(text, |line| {
+            line.strip_suffix('\r').unwrap_or(line)
+        }));
+        // Who ends a line with any number of CR drops them all with the fold.
+        if text.contains("\r\r\n") {
+            out.push(unfolded(text, |line| line.trim_end_matches('\r')));
+        }
     }
     out
+}
+
+/// `text` without its soft line breaks: a `=` at the end of a line, before a LF, a CRLF or a CRLF with
+/// more than one CR. In one pass, as [`unfolded`].
+fn joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((line, next)) = rest.split_once('\n') {
+        match line.trim_end_matches('\r').strip_suffix('=') {
+            Some(line) => out.push_str(line),
+            None => out.extend([line, "\n"]),
+        }
+        rest = next;
+    }
+    out + rest
+}
+
+/// `text` without the folds of its lines: a LF, what `ended` drops before it, and the space or the tab
+/// after it. In one pass: what is left together when one goes is not another, and every other break
+/// stays as it is.
+fn unfolded(text: &str, ended: fn(&str) -> &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((line, next)) = rest.split_once('\n') {
+        if let Some(next) = next.strip_prefix([' ', '\t']) {
+            out.push_str(ended(line));
+            rest = next;
+        } else {
+            out.extend([line, "\n"]);
+            rest = next;
+        }
+    }
+    out + rest
 }
 
 /// `text` with each `sign` and two hexadecimal digits read as the byte they say. With `join`, with tabs
@@ -480,7 +526,8 @@ fn decoded(text: &str, sign: char, join: bool) -> String {
             (at, left) = (next, left - 1);
             continue;
         }
-        let first = code(at + 1).filter(|_| char::from(byte) == sign);
+        let is_sign = char::from(byte) == sign;
+        let first = is_sign.then(|| code(at + 1)).flatten();
         let (read, next) = first.unwrap_or((byte, at + 1));
         out.push(read);
         at = next;
@@ -509,6 +556,23 @@ fn has_unit(text: &str) -> bool {
         }
     }
     false
+}
+
+/// `text` with each `\n` that has breaks between its two characters in one piece, as who drops the
+/// breaks of an address has it.
+fn with_whole_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('\\') {
+        out.extend([before, "\\"]);
+        let visible = after.trim_start_matches(BREAKS);
+        rest = if visible.starts_with(['n', 'N']) {
+            visible
+        } else {
+            after
+        };
+    }
+    out + rest
 }
 
 /// `text` with each `\` and the character after it read as that character; with `breaks`, `\n` as a

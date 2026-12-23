@@ -1309,6 +1309,63 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
     (place.replace("{}", &text), code)
 }
 
+/// Which of `texts`, in a QR code, are a good result with `phish.test` in a danger list.
+fn good_codes(texts: &[&'static str]) -> Vec<&'static str> {
+    let listed = lists(&["phish.test"], MatchKind::Suffix);
+    let is_good = |text: &&&str| is_good(&qr(&listed, text));
+    texts.iter().filter(is_good).copied().collect()
+}
+
+/// The folds of a card are looked for in the text as it came: the breaks beside one are what they were
+/// when it goes, and nothing that it leaves together is another fold or a soft break.
+#[test]
+fn a_fold_leaves_the_other_breaks_as_they_are() {
+    let mut good = good_codes(&[
+        // Some CRLF before some spaces: only the last one is a fold.
+        "https://a.test/phish\r\n\r\n\r\n   .test",
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\r\nNOTE:https://a.test/phish\r\n\r\n\r\n   .test\r\nEND:VCARD",
+        "BEGIN:VEVENT\r\nSUMMARY:Hola\r\nDESCRIPTION:https://a.test/phish\r\n\r\n\r\n   .test\r\nEND:VEVENT",
+        "WIFI:T:WPA;S:casa;P:phish\r\n\r\n\r\n   .test;;",
+        // The line before the fold ends there, and is not glued to the name.
+        "https://a.test/Hola\n\r\n  phi\n sh.test",
+        "https://a.test/Hola\r\n\r\n \tphi\r\n sh.test",
+        "https://a.test/Hola\n\n \tphi\n sh.test",
+        // A line that ends with two CR, among folds or before one.
+        "https://a.test/phish\r\n\r\r\n\r\n   .test",
+        "https://a.test/Hola\r\r\n phi\n sh.test",
+    ]);
+    let lists = lists_of(&[("b2.test", MatchKind::Suffix)], &[], &["a1.b2.test"]);
+    let text = "https://a.test/a?b==35=3D30%=3D62=\n 3D=332=2E=3D=37=34=3D=365=3D7=33=3D7=3==\r\n\n4=3D=33D=330&c=1";
+    if is_good(&qr(&lists, text)) {
+        good.push(text);
+    }
+    assert!(good.is_empty(), "{good:#?}");
+}
+
+/// A `=` ends its line with a CRLF written as `\r\r\n` too, as who writes one in text mode in Windows
+/// does.
+#[test]
+fn a_soft_break_may_have_two_carriage_returns() {
+    let good = good_codes(&[
+        "https://a.test/ph=\r\r\nish.test",
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\r\nNOTE:https://a.test/ph=\r\r\nish.test\r\nEND:VCARD",
+        "BEGIN:VEVENT\r\nSUMMARY:Hola\r\nDESCRIPTION:https://a.test/ph=\r\r\nish.test\r\nEND:VEVENT",
+        // And what one leaves together may be another, or an escape.
+        "https://a.test/phish==\r\n\n2Etest",
+    ]);
+    assert!(good.is_empty(), "{good:#?}");
+}
+
+/// Who drops the breaks of an address first has a `\n` where one was between its two characters.
+#[test]
+fn a_written_line_break_cut_by_the_line_hides_no_name() {
+    let good = good_codes(&[
+        "https://a.test/\\\nnphish.test",
+        "https://a.test/\\\r\n\r\nNphish.test",
+    ]);
+    assert!(good.is_empty(), "{good:#?}");
+}
+
 /// With the lists at random, no text whose host is dangerous for a reader of the model is a good
 /// result.
 fn breaks_anywhere(count: u64, in_escapes: bool) {
