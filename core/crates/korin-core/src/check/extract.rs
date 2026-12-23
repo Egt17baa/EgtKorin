@@ -132,7 +132,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use crate::check::clock::Clock;
 use crate::check::doubts::Doubts;
 use crate::check::gate::Gate;
-use crate::check::limits::{CheckLimits, MAX_NAME_BYTES};
+use crate::check::limits::{CheckLimits, MAX_HOST_INPUT_BYTES, MAX_NAME_BYTES};
 use crate::check::psl::PublicSuffixes;
 use crate::check::readings::{
     Budget, Found, Piece, RunKind, hidden_dot_name, holds_a_name, kind_of_run, pieces, readings,
@@ -449,11 +449,15 @@ impl Joined {
     }
 
     /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
-    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read.
+    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read. At the
+    /// end of the text it is without the signs that no card has there.
     fn opened(&self, part: &Range<usize>) -> Option<Option<String>> {
         let written = self.text.get(part.clone())?;
         let from = written.rfind('@').map_or(0, |at| at + 1);
-        let name = written.get(from..)?;
+        let mut name = written.get(from..)?;
+        if part.end == self.text.len() && name.len() <= MAX_HOST_INPUT_BYTES {
+            name = without_end_signs(name);
+        }
         let end = name.rfind(']').map_or(0, |at| at + 1);
         let port = name.get(end..)?.find(':');
         let name = name.get(..port.map_or(name.len(), |at| end + at))?;
@@ -2127,6 +2131,19 @@ fn link_len(rest: &str, spaceless_cut: bool) -> usize {
         }
     }
     rest.len()
+}
+
+/// `raw` without the signs at its end that a link does not take: [`trim_link`] and [`is_end_char`].
+fn without_end_signs(raw: &str) -> &str {
+    let mut link = raw;
+    loop {
+        let sign = |c| is_end_char(c) || is_cjk_punctuation(c);
+        let less = trim_link(link.trim_end_matches(sign), 0).unwrap_or_default();
+        if less.len() == link.len() {
+            return link;
+        }
+        link = less;
+    }
 }
 
 /// `raw` without its trailing punctuation and unpaired closing brackets; `None` if nothing is left

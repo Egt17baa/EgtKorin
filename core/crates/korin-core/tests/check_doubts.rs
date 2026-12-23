@@ -973,6 +973,50 @@ fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
     }
 }
 
+/// The signs that end a line are not in its card, nor in the host that a browser would open with the
+/// lines together: an ordinary list of a link and an address, a user or a key has no doubt for them.
+#[test]
+fn the_signs_at_the_end_of_a_line_are_no_other_host() {
+    let clean = lists(&[]);
+    for lines in [
+        "https://tienda.test\nana@tienda.test,",
+        "https://tienda.test\nana@tienda.test;",
+        "https://tienda.test\nana@tienda.test!",
+        "https://tienda.test\nana@tienda.test?!",
+        "https://tienda.test\n(ana@tienda.test)",
+        "https://tienda.test\n[ana@tienda.test]",
+        "https://tienda.test\n\"ana@tienda.test\"",
+        "https://tienda.test\n«ana@tienda.test».",
+        "https://tienda.test\n@Ana!",
+        "https://tienda.test\n(@ana)",
+        "www.tienda.test\r\nana@tienda.test,",
+    ] {
+        for r in everywhere(&clean, lines, later(), &CheckLimits::default()) {
+            // Without `https` it is a caution.
+            let is_plain = r.level == NoMatch || lines.starts_with("www.");
+            assert!(r.complete() && is_plain, "{lines:?}: {r:#?}");
+        }
+    }
+    // In a code these are one address, whose host goes on up to the `:`.
+    for lines in [
+        "https://tienda.test\nClave:p@ss1!",
+        "https://tienda.test\nUsuario:ana\nClave:p@ss1!",
+    ] {
+        let r = text(&clean, lines);
+        assert_eq!((r.level, r.complete()), (NoMatch, true), "{r:#?}");
+    }
+    // With them the host is still one that no card shows.
+    for link in [
+        "https://x.ex\tam@\nple,",
+        "https://banco.test\t@\nphish.invalid!",
+        "https://banco.test\t@\n(3232235777)",
+    ] {
+        for r in [text(&clean, link), qr(&clean, link)] {
+            assert!(!r.complete() && r.level != NoMatch, "{link:?}: {r:#?}");
+        }
+    }
+}
+
 /// What starts or ends with a dot or a hyphen at a line break is not a whole name: the name goes on.
 #[test]
 fn a_dot_at_a_line_break_goes_on_with_the_name() {
