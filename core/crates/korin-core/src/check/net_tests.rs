@@ -11,6 +11,10 @@ use crate::check::gate::{Complete, Gate};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
 
+#[allow(dead_code, reason = "the other forms are asked of the texts of cards")]
+#[path = "../../tests/support/qr_form.rs"]
+mod qr_form;
+
 /// The net of `texts`, nothing hidden and nothing said by a card.
 fn net_of(texts: &[&str], code: bool, is_listed: &dyn Fn(&str) -> bool, clock: &mut Clock) -> Net {
     let texts = Texts {
@@ -1024,8 +1028,9 @@ fn a_listed_name_in_any_place_is_never_a_good_result() {
 fn a_listed_name_in_every_place_is_never_a_good_result() {
     every_place_of_a_listed_name(true);
     any_mix_of_writings(3_000_000);
-    breaks_anywhere(3_000_000, false);
-    breaks_anywhere(3_000_000, true);
+    for (in_escapes, is_dense) in FRAMES {
+        breaks_anywhere(3_000_000, in_escapes, is_dense);
+    }
 }
 
 /// A generator with a fixed seed.
@@ -1531,9 +1536,9 @@ fn some_breaks(random: &mut Random, code: bool, count: usize) -> String {
 }
 
 /// A text with some names, codes over them, and breaks anywhere; with `in_escapes`, most of them in an
-/// escape.
-fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
-    let code = random.below(2) == 0;
+/// escape. With `is_dense`, all are of a QR code, and have more of everything.
+fn breaks_in(random: &mut Random, in_escapes: bool, is_dense: bool) -> (String, bool) {
+    let code = is_dense || random.below(2) == 0;
     let mut text = String::new();
     for _ in 0..=random.below(4) / 3 {
         text += random.of(&["", "", "", "", "-", "/", "x", "good.", "go", "50%"]);
@@ -1551,7 +1556,11 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
         let one_in = random.of(&[2, 6, 12]);
         text = encoded(&text, random.of(codes), || random.below(one_in) == 0);
     }
-    let mut left = random.below(4);
+    // Whole names in one code.
+    if is_dense && random.below(3) == 0 {
+        text = encoded(&text, Code::Quoted, || true);
+    }
+    let mut left = random.below(if is_dense { 7 } else { 4 });
     while left > 0 {
         // Some of them in a row, in one place.
         let count = if code && random.below(3) == 0 {
@@ -1576,7 +1585,20 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
             _ => random.below(text.len() + 1),
         };
         if text.is_char_boundary(at) {
-            text.insert_str(at, &some_breaks(random, code, count));
+            let mut breaks = some_breaks(random, code, count);
+            // And beside a break, a sign or the end of a line written as an escape.
+            if is_dense && random.below(3) == 0 {
+                let coded = random.of(&["=3D", "=0A", "=0D", "%3D", "%25", "%0A", "%0D", "%5C"]);
+                breaks.insert_str(
+                    if random.below(2) == 0 {
+                        0
+                    } else {
+                        breaks.len()
+                    },
+                    coded,
+                );
+            }
+            text.insert_str(at, &breaks);
         }
     }
     // Most of them where only the net looks.
@@ -1822,11 +1844,17 @@ fn a_written_line_break_cut_by_the_line_hides_no_name() {
     assert!(good.is_empty(), "{good:#?}");
 }
 
+/// The frames of [`breaks_in`]: most breaks in an escape, and more of everything.
+const FRAMES: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+
 /// With the lists at random, no text whose host is dangerous for a reader of the model is a good
 /// result.
-fn breaks_anywhere(count: u64, in_escapes: bool) {
+fn breaks_anywhere(count: u64, in_escapes: bool, is_dense: bool) {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let (opened, over) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // Of the texts of a QR code: with the form that is never complete, without it, and the ones of these
+    // that the model opens.
+    let split = [0; 3].map(AtomicUsize::new);
     let kinds = KINDS.map(|_| AtomicUsize::new(0));
     let missed = std::sync::Mutex::new(Vec::new());
     let blocks: Vec<u64> = (0..count / 200).collect();
@@ -1841,7 +1869,7 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
             is_spared: &|name, listed| lists.is_spared(name, listed),
         };
         for _ in 0..200 {
-            let (text, code) = breaks_in(&mut random, in_escapes);
+            let (text, code) = breaks_in(&mut random, in_escapes, is_dense);
             for (kind, has) in kinds.iter().zip(kinds_in(&text)) {
                 kind.fetch_add(usize::from(has), Relaxed);
             }
@@ -1851,16 +1879,22 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
                 code,
             };
             let net = Net::of(&texts, &asked, &mut Clock::endless());
-            over.fetch_add(usize::from(net.over && !net.hit), Relaxed);
             let report = if code {
                 qr(&lists, &text)
             } else {
                 pasted(&lists, &text)
             };
-            // The model is the slow one: it is asked only of a good result.
+            let has_form = code && qr_form::cuts_an_escape(&text);
+            split[usize::from(!has_form)].fetch_add(usize::from(code), Relaxed);
+            let is_over = net.over && !net.hit;
+            over.fetch_add(usize::from(is_over && !(is_dense && has_form)), Relaxed);
+            // The model is the slow one.
+            let is_open =
+                (code && !has_form || is_good(&report)) && model_opens(&entries, &text, code);
+            split[2].fetch_add(usize::from(code && !has_form && is_open), Relaxed);
             if !is_good(&report) {
                 opened.fetch_add(1, Relaxed);
-            } else if model_opens(&entries, &text, code) {
+            } else if is_open && !has_form {
                 let row = format!(
                     "QR: {code}, {:?}, {:?}: {text:?}",
                     entries.danger, entries.never
@@ -1871,11 +1905,18 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
     });
     let (opened, over) = (opened.into_inner(), over.into_inner());
     let missed = missed.into_inner().expect("no panic");
-    let where_ = if in_escapes { "in escapes" } else { "anywhere" };
+    let where_ = match (in_escapes, is_dense) {
+        (false, false) => "anywhere",
+        (true, false) => "in escapes",
+        (false, true) => "anywhere, dense",
+        (true, true) => "in escapes, dense",
+    };
     println!(
         "breaks {where_}: {count} checks, {} missed, {over} past the bounds, {opened} not good",
         missed.len()
     );
+    let [with, without, seen] = split.map(AtomicUsize::into_inner);
+    println!("    codes with the form: {with}; without: {without}, {seen} of them opened");
     let kinds = kinds.map(AtomicUsize::into_inner);
     for (kind, times) in KINDS.iter().zip(kinds) {
         println!("    with {kind}: {times}");
@@ -1883,14 +1924,20 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
     let shown = missed.iter().take(40).collect::<Vec<_>>();
     assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
     // These are the densest texts of all: codes, soft breaks and folds one over another. The bound is
-    // 5 in 10 000, and 1 in 10 000 for the other frames.
+    // 5 in 10 000, and 1 in 10 000 for the other frames. The ones with more of everything have none: they
+    // are there for what is a good result, and a text past the bounds is never one.
     assert!(
-        over as u64 * 2_000 <= count,
+        is_dense || over as u64 * 2_000 <= count,
         "{over} of {count} past the bounds"
     );
+    // Enough texts are left for the readings, and enough of them with a name.
+    assert!(without as u64 * 5 >= count, "{without} of {count} without");
+    assert!(seen as u64 * 50 >= count, "{seen} of {count} opened");
     assert!(opened as u64 > count / 10, "{opened} of {count} not good");
     for (kind, times) in KINDS.iter().zip(kinds) {
-        assert!(times as u64 > count / 100, "{times} of {count} with {kind}");
+        // The escapes of a dot are fewer among so many of the other breaks.
+        let least = count / if is_dense { 200 } else { 100 };
+        assert!(times as u64 > least, "{times} of {count} with {kind}");
     }
 }
 
@@ -1933,6 +1980,7 @@ fn a_name_with_breaks_anywhere_is_never_a_good_result() {
     ] {
         assert_eq!(model_opens(&entries, text, true), opens, "{text:?}");
     }
-    breaks_anywhere(20_000, false);
-    breaks_anywhere(20_000, true);
+    for (in_escapes, is_dense) in FRAMES {
+        breaks_anywhere(20_000, in_escapes, is_dense);
+    }
 }

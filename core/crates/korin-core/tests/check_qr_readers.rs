@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use korin_core::check::{CheckLimits, CheckLists, CheckListsInput, ListInput, check_qr};
 use qr_cards::{Family, PROBES, axes, card, combinations};
 use qr_form::{
-    declares_a_charset, has_a_strange_head, has_an_escaped_name, is_card, names_quoted_printable,
+    cuts_an_escape, declared_addresses, declares_a_charset, declares_base64,
+    has_a_card_that_does_not_start_it, has_a_strange_head, has_an_escaped_name,
+    is_a_place_in_lines, is_card, names_quoted_printable,
 };
 
 const FAMILIES: [Family; 3] = [Family::Contact, Family::Event, Family::Other];
@@ -162,4 +164,166 @@ fn a_card_with_another_character_set() {
     }
     assert!(!declares_a_charset("https://a.test/?charset=ISO-8859-1"));
     assert!(is_card("Hola\nbegin : vcard\n") && !is_card("MECARD:N:Ana;;"));
+}
+
+#[test]
+fn an_escape_that_the_end_of_a_line_cuts() {
+    for text in [
+        // A contacts app has `phish.test` in each `FN`.
+        "FN:=70=68=69=73=68=2E=74=65=\n\n \n 7=\n3=74",
+        "FN:=70=68=69=73=68=2E=74=65=\r\n\r\n \r\n 7=\r\n3=74",
+        "FN:=70=68=69=73=68=2E=74=65=\n \n\n 7=\n3=74",
+        // For who decodes twice, or joins lines in another order.
+        "phish=\r=0A2Etest",
+        "https://a.test/phish=\r=0A2Etest",
+        "=\r=0A70hish=2E=74est",
+        "p=68=69=\n \n\n\n\t 7=\r3h=2E=74est",
+        "https://a.test/phi=C2==\nad=\n\n \n\t73h.test",
+        "https://a.test/phi=3D\n\tsh.test",
+        "https://a.test/phish=\n=0A2Etest",
+        // A soft break and nothing else, between two escapes too.
+        "=70=\n=68",
+        "=7=\r\n0",
+        "=\n70",
+        "=\\\n70",
+        "= \t\r70",
+        "%3D\r\n 70",
+        "=253D\n70",
+        "NOTE:a=\n ADR",
+        "Total =\n82 euros",
+    ] {
+        assert!(cuts_an_escape(text), "{text:?}");
+    }
+    for text in [
+        "https://wa.me/34600111222?text=Hola%0A%0A20%20a%3D%0A30",
+        "mailto:ana@a.test?body=1%20%3D%0D%0A2",
+        "https://a.test/?a=b==&c=%3D%3D",
+        "https://a.test/?a=%2520%5Cb%255C",
+        "SMSTO:600111222:a = b\nc",
+        "Total = 82\n=SUMA(A1:A3)\nfin",
+        // A picture with a property after it.
+        "PHOTO;ENCODING=b:aGk=\r\nBDAY:1980-05-06\r\nEND:VCARD",
+        "PHOTO;ENCODING=b:aGk==\r\nadr;type=home:;;Mayor 3",
+        "=70 =68\n=69",
+        "",
+        "=",
+    ] {
+        assert!(!cuts_an_escape(text), "{text:?}");
+    }
+}
+
+/// These have a name in a fold and no escape: the readings have it, and the form says nothing of them.
+#[test]
+fn a_name_in_a_fold_is_no_cut_escape() {
+    for text in [
+        "https://phi\r sh.test/a",
+        "https://phi\r\n sh.test/a",
+        "ph=\rxx\nish.test",
+    ] {
+        assert!(!cuts_an_escape(text), "{text:?}");
+    }
+}
+
+#[test]
+fn a_card_that_something_is_before() {
+    let card = contact("URL:https://a.test");
+    for text in [
+        format!("Hola\n{card}"),
+        format!("https://a.test\r\n{card}"),
+        format!("WIFI:S:casa;;\n{card}"),
+        format!("\u{1}{card}"),
+        card.replacen("VCARD\n", "VCARD\n \n", 1),
+        card.replacen("VCARD\n", "VCARD \n", 1),
+        card.replacen("BEGIN:", "BEGIN\n :", 1),
+        "a BEGIN:VEVENT".to_string(),
+        "MECARD:N:BEGIN:VCARD;;".to_string(),
+    ] {
+        assert!(has_a_card_that_does_not_start_it(&text), "{text:?}");
+    }
+    for text in [
+        card.clone(),
+        format!("\u{FEFF}\r\n {card}"),
+        card.replace('\n', "\r").replace("BEGIN:V", "begin:v"),
+        "BEGIN:VCARD".to_string(),
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT".to_string(),
+        "Hola, BEGIN".to_string(),
+    ] {
+        assert!(!has_a_card_that_does_not_start_it(&text), "{text:?}");
+    }
+}
+
+#[test]
+fn a_place_with_lines() {
+    for text in [
+        "geo:1,2\nhola",
+        "GEO:1,2?q=a\r\nMEMORY:b",
+        "\u{FEFF}geo:1,2\rb\n",
+    ] {
+        assert!(is_a_place_in_lines(text), "{text:?}");
+    }
+    for text in ["geo:1,2?q=a%0Ab", "\ngeo:1,2\r\n", "GEO 1\n2", "a\ngeo:1,2"] {
+        assert!(!is_a_place_in_lines(text), "{text:?}");
+    }
+}
+
+#[test]
+fn a_declared_base64_that_is_no_picture() {
+    for line in [
+        "URL;ENCODING=B:aHR0cHM6Ly9hLnRlc3Q=",
+        "NOTE;ENCODING=base64:aGk=",
+        "URL;BASE64:aGk=",
+        "item1.URL;TYPE=a;encoding=\"b\":aGk=",
+        "X-FOO;ENCODING=\r\n B:aGk=",
+        "PHOTO;ENCODING=B:https://a.test",
+        "PHOTO;\u{1}ENCODING=B:aGk=\u{1}",
+    ] {
+        assert!(declares_base64(&contact(line)), "{line:?}");
+    }
+    for line in [
+        "PHOTO;ENCODING=B;TYPE=JPEG:aGk=",
+        "photo;JPEG;ENCODING=BASE64:aGk\r\n =\r\n",
+        "LOGO;ENCODING=b:aGk=",
+        "SOUND;ENCODING=b:aGk=",
+        "item1.KEY;ENCODING=b:aGk=",
+        "PHOTO:data:image/png;base64,aGk=",
+        "NOTE:ENCODING=B",
+        "URL;TYPE=B:https://a.test",
+    ] {
+        assert!(!declares_base64(&contact(line)), "{line:?}");
+    }
+    assert!(!declares_base64("NOTE;ENCODING=B:aGk="));
+}
+
+#[test]
+fn an_address_is_read_without_the_ends_of_its_lines() {
+    for (text, read) in [
+        (
+            "URL:https://a.test\nx@b.test/",
+            vec!["https://a.testx@b.test/"],
+        ),
+        (
+            "uri:a.test\t@\t3232235777/",
+            vec!["http://a.test@3232235777/"],
+        ),
+        (
+            "URLTO::https://a.test\nx@b.test/",
+            vec!["https://a.testx@b.test/"],
+        ),
+        (
+            "MEBKM:TITLE:a;URL:https\\://a.t\nest;;",
+            vec!["https://a.test"],
+        ),
+        (
+            "MECARD:N:Ana;URL:a.t\test;EMAIL:a@b.test;;",
+            vec!["http://a.test"],
+        ),
+        ("MECARD:N:Ana;\nURL:a.test;\nEMAIL:a@b.test;;", vec![]),
+        ("URL:https://a.test\n", vec![]),
+        ("https://a.test\nana@a.test", vec![]),
+    ] {
+        assert_eq!(declared_addresses(text), read, "{text:?}");
+    }
+    let read = declared_addresses(&contact("URL:https://a.te\n st/\nEMAIL:a@b.test"));
+    assert_eq!(read, ["https://a.te st/", "https://a.test/"]);
+    assert!(declared_addresses(&contact("URL:https://a.test\nEMAIL:a@b.test")).is_empty());
 }
