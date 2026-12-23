@@ -1153,7 +1153,7 @@ fn a_listed_name_in_any_mix_of_writings_is_never_a_good_result() {
 // --- The model of who opens a name: breaks anywhere, and lists of every kind --------------------
 
 /// The names that a text may have, a list may have, or that are never blocked.
-const POOL: [&str; 12] = [
+const POOL: [&str; 15] = [
     "phish.test",
     "good.phish.test",
     "very.good.phish.test",
@@ -1166,7 +1166,19 @@ const POOL: [&str; 12] = [
     "ph-ish.test",
     "tienda.test",
     "p.co.uk",
+    "xn--andu-fqa.test",
+    "good.xn--andu-fqa.test",
+    "xn--fiq228c.test",
 ];
+
+/// The labels of [`POOL`] that are not ASCII, and how else each may be written.
+const LABELS: [(&str, &[&str]); 2] = [
+    ("xn--andu-fqa", &["\u{F1}andu", "n\u{303}andu"]),
+    ("xn--fiq228c", &["\u{4E2D}\u{6587}"]),
+];
+/// Other dots of a name, and characters that every reader drops from one.
+const DOTS: [char; 3] = ['\u{3002}', '\u{FF0E}', '\u{FF61}'];
+const IGNORED: [char; 2] = ['\u{AD}', '\u{200B}'];
 
 /// Entries of the danger lists and names that are never blocked, and what they say of a name: written
 /// here again, and not asked of the engine.
@@ -1216,6 +1228,37 @@ fn read_escapes(text: &str, sign: char) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// `text` without the characters that `drops` says for each `\n` of it: all of them are looked for in
+/// `text` as it came, so none is there only because another one went.
+fn dropping(text: &str, drops: impl Fn(&[char], usize) -> std::ops::Range<usize>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let ends = (0..chars.len()).filter(|&at| chars[at] == '\n');
+    let gone: HashSet<usize> = ends.flat_map(|at| drops(&chars, at)).collect();
+    let left = (0..chars.len()).filter(|at| !gone.contains(at));
+    left.map(|at| chars[at]).collect()
+}
+
+/// `text` without its folds: a LF with up to `most` CR before it, and the space or the tab after it.
+fn model_unfolded(text: &str, most: usize) -> String {
+    dropping(text, |chars, at| {
+        if !matches!(chars.get(at + 1), Some(' ' | '\t')) {
+            return at..at;
+        }
+        let before = chars[..at].iter().rev();
+        at - before.take(most).take_while(|c| **c == '\r').count()..at + 2
+    })
+}
+
+/// `text` without its soft breaks: a `=` at the end of a line, whatever `\r` it ends with.
+fn model_joined(text: &str) -> String {
+    dropping(text, |chars, at| {
+        match chars[..at].iter().rposition(|c| *c != '\r') {
+            Some(sign) if chars[sign] == '=' => sign..at + 1,
+            _ => at..at,
+        }
+    })
+}
+
 /// What each reader has after one step: with the breaks where they are, or without any.
 fn model_step(text: &str, code: bool) -> Vec<String> {
     let mut out = Vec::new();
@@ -1223,18 +1266,30 @@ fn model_step(text: &str, code: bool) -> Vec<String> {
     for text in [text, &without] {
         out.extend([text.to_string(), read_escapes(text, '%')]);
         if code {
-            let soft = text.replace("=\r\n", "").replace("=\n", "");
+            let soft = model_joined(text);
             out.extend([read_escapes(text, '='), read_escapes(&soft, '=')]);
-            let folds = ["\r\n ", "\r\n\t", "\n ", "\n\t"];
-            out.push(
-                folds
-                    .iter()
-                    .fold(text.to_string(), |text, fold| text.replace(fold, "")),
-            );
+            // Who joins the lines again and again before reading the escapes.
+            let mut all = soft;
+            while model_joined(&all) != all {
+                all = model_joined(&all);
+            }
+            out.push(read_escapes(&all, '='));
+            out.extend([1, usize::MAX].map(|most| model_unfolded(text, most)));
             out.push(text.replace("\\n", "\n").replace('\\', ""));
         }
     }
     out
+}
+
+/// The host that a browser opens for `host`: written here again too, for the characters of these texts.
+fn model_host(host: &str) -> String {
+    let label = |label: &str| {
+        let is_it = |(_, all): &&(&str, &[&str])| all.contains(&label);
+        let ascii = LABELS.iter().find(is_it).map(|(ascii, _)| *ascii);
+        ascii.unwrap_or(label).to_string()
+    };
+    let labels: Vec<String> = host.to_lowercase().split('.').map(label).collect();
+    labels.join(".")
 }
 
 /// A reader of the model, in up to three steps, has a whole host that is dangerous.
@@ -1245,14 +1300,70 @@ fn model_opens(entries: &Entries, text: &str, code: bool) -> bool {
         let next = last.iter().flat_map(|text| model_step(text, code));
         last = next.filter(|text| seen.insert(text.clone())).collect();
     }
-    seen.iter().any(|text| {
-        let is_other = |c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-';
-        let hosts = text.split(is_other).map(|host| host.trim_matches('.'));
-        hosts.map(str::to_ascii_lowercase).any(|host| {
-            let is_label = |l: &str| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-');
-            host.split('.').all(is_label) && entries.is_danger(&host)
-        })
+    seen.iter().any(|text| model_has(entries, text))
+}
+
+fn model_has(entries: &Entries, text: &str) -> bool {
+    let text = text.replace(IGNORED, "").replace(DOTS, ".");
+    let is_other = |c: char| !c.is_alphanumeric() && !".-\u{303}".contains(c);
+    let hosts = text.split(is_other).map(|host| host.trim_matches('.'));
+    hosts.map(model_host).any(|host| {
+        let is_label = |l: &str| !l.is_empty() && !l.starts_with('-') && !l.ends_with('-');
+        host.split('.').all(is_label) && entries.is_danger(&host)
     })
+}
+
+/// `name` as somebody may write it: its labels that are not ASCII, some of its dots, and characters that
+/// are dropped anywhere in it.
+fn written(name: &str, random: &mut Random) -> String {
+    let mut name = name.to_string();
+    for (ascii, all) in LABELS {
+        if random.below(4) > 0 {
+            name = name.replace(ascii, random.of(all));
+        }
+    }
+    if random.below(3) == 0 {
+        let dot = |c| {
+            if c == '.' && random.below(3) > 0 {
+                random.of(&DOTS)
+            } else {
+                c
+            }
+        };
+        name = name.chars().map(dot).collect();
+    }
+    if random.below(4) == 0 {
+        let ends = name.char_indices().map(|(at, c)| at + c.len_utf8());
+        let ends: Vec<usize> = [0].into_iter().chain(ends).collect();
+        name.insert(random.of(&ends), random.of(&IGNORED));
+    }
+    name
+}
+
+/// A break or, in a QR code (`code`), also a soft one or a fold; or `count` of them in a row.
+fn some_breaks(random: &mut Random, code: bool, count: usize) -> String {
+    let hard = ["\n", "\t", "\r\n", "\r"];
+    let soft = ["=\n", "=\r\n", "=\r\r\n"];
+    let folds = ["\n ", "\n\t", "\r\n ", "\r\n\t"];
+    if count == 1 {
+        return match random.below(7) {
+            4..6 if code => random.of(&soft),
+            6 if code => random.of(&folds),
+            _ => random.of(&hard),
+        }
+        .to_string();
+    }
+    let one = |_| match random.below(4) {
+        0 => random.of(&["\n", "\r\n"]),
+        1 => random.of(&soft),
+        _ => random.of(&folds),
+    };
+    let mut row: String = (0..count).map(one).collect();
+    // White space after them, so that another fold is there when one goes.
+    for _ in 0..random.below(count + 1) {
+        row += random.of(&[" ", "\t"]);
+    }
+    row
 }
 
 /// A text with some names, codes over them, and breaks anywhere; with `in_escapes`, most of them in an
@@ -1262,7 +1373,8 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
     let mut text = String::new();
     for _ in 0..=random.below(4) / 3 {
         text += random.of(&["", "", "", "", "-", "/", "x", "good.", "go", "50%"]);
-        text += random.of(&POOL);
+        let name = random.of(&POOL);
+        text += &written(name, random);
         text += random.of(&["", "", "", " 30", "%30", "=30", "/a", "7a", "\n", "%", "&"]);
     }
     // One code, or none, or one over another.
@@ -1275,21 +1387,32 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
         let one_in = random.of(&[2, 6, 12]);
         text = encoded(&text, random.of(codes), || random.below(one_in) == 0);
     }
-    for _ in 0..random.below(4) {
-        let signs = text.match_indices(['%', '=', '\\']);
-        let signs: Vec<usize> = signs.map(|(at, _)| at).collect();
-        let at = if !in_escapes || signs.is_empty() || random.below(3) == 0 {
-            random.below(text.len() + 1)
+    let mut left = random.below(4);
+    while left > 0 {
+        // Some of them in a row, in one place.
+        let count = if code && random.below(3) == 0 {
+            left
         } else {
-            random.of(&signs) + 1 + random.below(3)
+            1
         };
-        let breaks: &[&str] = if code {
-            &["\n", "\t", "\r\n", "\r", "=\n", "=\r\n", "\n "]
-        } else {
-            &["\n", "\t", "\r\n", "\r"]
+        left -= count;
+        let signs: Vec<usize> = text
+            .match_indices(['%', '=', '\\'])
+            .map(|(at, _)| at)
+            .collect();
+        // The escapes that are not the first one of their character.
+        let more = signs.iter().filter(|&&at| {
+            let digit = text.as_bytes().get(at + 1);
+            digit.is_some_and(|digit| b"89aAbB".contains(digit))
+        });
+        let more: Vec<usize> = more.copied().collect();
+        let at = match random.below(6) {
+            0..2 if in_escapes && !more.is_empty() => random.of(&more),
+            2..5 if in_escapes && !signs.is_empty() => random.of(&signs) + 1 + random.below(3),
+            _ => random.below(text.len() + 1),
         };
         if text.is_char_boundary(at) {
-            text.insert_str(at, random.of(breaks));
+            text.insert_str(at, &some_breaks(random, code, count));
         }
     }
     // Most of them where only the net looks.
@@ -1307,6 +1430,66 @@ fn breaks_in(random: &mut Random, in_escapes: bool) -> (String, bool) {
         random.of(&places)
     };
     (place.replace("{}", &text), code)
+}
+
+/// What a text of [`breaks_in`] has that a name in plain ASCII and in one line has not.
+const KINDS: [&str; 11] = [
+    "another dot",
+    "a break among the escapes of a dot",
+    "an ignored character",
+    "a label that is not ASCII",
+    "a fold with a LF and a space",
+    "a fold with a LF and a tab",
+    "a fold with a CRLF and a space",
+    "a fold with a CRLF and a tab",
+    "a soft break with two CR",
+    "two folds in a row",
+    "a fold that is there when another goes",
+];
+
+/// Which of [`KINDS`] are in `text`, as they are or as escapes of one code.
+fn kinds_in(text: &str) -> Vec<bool> {
+    let lf = |fold: &str| {
+        let mut all = text.match_indices(fold);
+        all.any(|(at, _)| !text[..at].ends_with('\r'))
+    };
+    let blanks = [' ', '\t'];
+    let folds = ["\n ", "\n\t", "\r\n ", "\r\n\t"];
+    let is_in_a_row = |blank: char| {
+        let mut rows = folds.iter().map(|fold| format!("\n{blank}{fold}"));
+        rows.any(|row| text.contains(&row))
+    };
+    let unfolded = model_unfolded(text, 1);
+    let lines = [
+        lf("\n "),
+        lf("\n\t"),
+        text.contains("\r\n "),
+        text.contains("\r\n\t"),
+        text.contains("=\r\r\n"),
+        blanks.into_iter().any(is_in_a_row),
+        model_unfolded(&unfolded, 1) != unfolded,
+    ];
+    let whole = model_joined(text).replace(BREAKS, "");
+    let (text, whole) = (text.to_ascii_lowercase(), whole.to_ascii_lowercase());
+    let escaped = |c: char, sign: &str| -> String {
+        let bytes = c.to_string().into_bytes();
+        bytes.iter().map(|b| format!("{sign}{b:02x}")).collect()
+    };
+    let times = |text: &str, c: char| -> usize {
+        ["%", "="]
+            .iter()
+            .map(|sign| text.matches(&escaped(c, sign)).count())
+            .sum()
+    };
+    let has = |c: &char| whole.contains(*c) || times(&whole, *c) > 0;
+    let letters = ['\u{F1}', '\u{303}', '\u{4E2D}', '\u{6587}'];
+    let names = [
+        DOTS.iter().any(has),
+        DOTS.iter().any(|&c| times(&whole, c) > times(&text, c)),
+        IGNORED.iter().any(has),
+        letters.iter().any(has),
+    ];
+    names.into_iter().chain(lines).collect()
 }
 
 /// Which of `texts`, in a QR code, are a good result with `phish.test` in a danger list.
@@ -1371,6 +1554,7 @@ fn a_written_line_break_cut_by_the_line_hides_no_name() {
 fn breaks_anywhere(count: u64, in_escapes: bool) {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let (opened, over) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let kinds = KINDS.map(|_| AtomicUsize::new(0));
     let missed = std::sync::Mutex::new(Vec::new());
     let blocks: Vec<u64> = (0..count / 200).collect();
     in_parallel(&blocks, |block| {
@@ -1385,6 +1569,9 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
         };
         for _ in 0..200 {
             let (text, code) = breaks_in(&mut random, in_escapes);
+            for (kind, has) in kinds.iter().zip(kinds_in(&text)) {
+                kind.fetch_add(usize::from(has), Relaxed);
+            }
             let texts = Texts {
                 read: vec![&text],
                 hidden: Vec::new(),
@@ -1416,6 +1603,10 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
         "breaks {where_}: {count} checks, {} missed, {over} past the bounds, {opened} not good",
         missed.len()
     );
+    let kinds = kinds.map(AtomicUsize::into_inner);
+    for (kind, times) in KINDS.iter().zip(kinds) {
+        println!("    with {kind}: {times}");
+    }
     let shown = missed.iter().take(40).collect::<Vec<_>>();
     assert!(missed.is_empty(), "{} of {count}\n{shown:#?}", missed.len());
     // These are the densest texts of all: codes, soft breaks and folds one over another. The bound is
@@ -1425,12 +1616,18 @@ fn breaks_anywhere(count: u64, in_escapes: bool) {
         "{over} of {count} past the bounds"
     );
     assert!(opened as u64 > count / 10, "{opened} of {count} not good");
+    for (kind, times) in KINDS.iter().zip(kinds) {
+        assert!(times as u64 > count / 100, "{times} of {count} with {kind}");
+    }
 }
 
 #[test]
 fn a_name_with_breaks_anywhere_is_never_a_good_result() {
     let entries = Entries {
-        danger: vec![("phish.test", MatchKind::Suffix)],
+        danger: vec![
+            ("phish.test", MatchKind::Suffix),
+            ("xn--andu-fqa.test", MatchKind::Suffix),
+        ],
         never: vec!["good.phish.test"],
     };
     for (text, opens) in [
@@ -1442,6 +1639,19 @@ fn a_name_with_breaks_anywhere_is_never_a_good_result() {
         ("https://a.test/good%2Ephish.test", false),
         ("https://a.test/%6\n70hish.test", false),
         ("https://a.test/7phish.test%30", false),
+        ("https://a.test/phish%E3\n%80%\t82test", true),
+        ("https://a.test/phi\u{AD}sh=EF=BC=\n=8Etest", true),
+        ("https://a.test/good\u{FF61}phi\u{200B}sh.test", false),
+        ("https://a.test/x\u{AD}phish.test", false),
+        ("https://a.test/n%CC%\n83andu\u{3002}test", true),
+        ("https://a.test/x.%C3%B1andu.test", true),
+        ("https://a.test/\u{4E2D}\u{F1}andu.test", false),
+        ("https://a.test/%E4%B8%AD%E6%96%87.test", false),
+        ("https://a.test/phish\r\n\r\n\r\n   .test", true),
+        ("https://a.test/phish\r\n\r\n\r\n    .test", false),
+        ("https://a.test/Hola\n\r\n  phi\n sh.test", true),
+        ("https://a.test/ph=\r\r\nish.test", true),
+        ("https://a.test/ph=\nish.test==\r\n\n30", true),
     ] {
         assert_eq!(model_opens(&entries, text, true), opens, "{text:?}");
     }
