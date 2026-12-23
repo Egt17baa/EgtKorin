@@ -32,7 +32,10 @@ internal class SelectionToolbar(
     }
 
     /** What the toolbar offers now; empty without one. */
-    fun offered(): List<String> = shown?.menu?.let { menu -> List(menu.size()) { "${menu.getItem(it).title}" } }.orEmpty()
+    fun offered(): List<String> {
+        val menu = shown?.menu ?: return emptyList()
+        return List(menu.size()) { "${menu.getItem(it).title}" }
+    }
 
     /** Taps the entry [label]; whether there was one and it ran. */
     fun choose(label: String): Boolean {

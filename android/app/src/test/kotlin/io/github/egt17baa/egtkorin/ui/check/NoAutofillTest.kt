@@ -68,7 +68,7 @@ class NoAutofillTest {
     @After
     fun noSeams() = fakes.uninstall()
 
-    /** What Android's autofill is told while the field of [entry] gets the focus and a new text, and the toolbar then. */
+    /** What the autofill is told while the field of [entry] gets the focus and a new text, and the toolbar then. */
     private fun used(
         entry: Class<out ComponentActivity>,
         intent: Intent,
