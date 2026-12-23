@@ -95,11 +95,8 @@ fn is_cut(text: &str) -> bool {
         let Some(from) = sign(&chars, start) else {
             continue;
         };
-        if from > start + 1 {
-            let gap = Gap::of(&chars, from);
-            if gap.has_end && gap.ends_in_blank {
-                return true;
-            }
+        if from > start + 1 && Gap::of(&chars, from).has_fold {
+            return true;
         }
         let mut at = from;
         let mut walk = Walk {
@@ -167,7 +164,8 @@ struct Gap {
     has_end: bool,
     /// It has blanks, and the end of no line however it is written.
     is_only_blank: bool,
-    ends_in_blank: bool,
+    /// It has a blank after the end of a line.
+    has_fold: bool,
     /// It has a `=0A` or a `=0D`.
     has_code: bool,
     /// It has one after the end of a line that is not written as an escape.
@@ -180,7 +178,7 @@ impl Gap {
             to: from,
             has_end: false,
             is_only_blank: false,
-            ends_in_blank: false,
+            has_fold: false,
             has_code: false,
             has_code_after_end: false,
         };
@@ -192,16 +190,17 @@ impl Gap {
                 gap.has_end |= c == '=';
                 gap.has_code |= c == '=';
                 gap.has_code_after_end |= c == '=' && has_break;
-                (is_written, gap.ends_in_blank) = (true, false);
+                is_written = true;
             } else if c == '\\' && matches!(next, Some('n' | 'N')) {
                 gap.to += 2;
-                (is_written, gap.ends_in_blank) = (true, false);
+                is_written = true;
             } else if c <= ' ' || c == '\\' || is_late_control(c) {
                 gap.to += 1;
                 has_break |= ENDS.contains(&c);
                 gap.has_end |= has_break;
-                gap.ends_in_blank = BLANKS.contains(&c);
-                has_blank |= gap.ends_in_blank;
+                let is_blank = BLANKS.contains(&c);
+                gap.has_fold |= is_blank && gap.has_end;
+                has_blank |= is_blank;
             } else {
                 break;
             }

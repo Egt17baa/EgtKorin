@@ -213,6 +213,9 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "tes=\r\n \n =0At",
         "te=\r\n7\t=\n%0A3t",
         "ph=\r\n=\r\r\n=0A0A\rish",
+        // A fold, whatever comes after it.
+        "phi=3D\n\t\\sh",
+        "te%3D\r\n\t\\st",
         "Total =\n82 euros",
     ] {
         assert!(cuts_an_escape(text), "{text:?}");
@@ -229,6 +232,7 @@ fn an_escape_that_the_end_of_a_line_cuts() {
         "PHOTO;ENCODING=b:aGk==\r\nadr;type=home:;;Mayor 3",
         "=70 =68\n=69",
         "a=0A=0Ab",
+        "https://a.test/?d=ab%3D%3D\nGracias",
         "a ==0Ab",
         "",
         "=",
@@ -441,6 +445,7 @@ fn an_escape_that_the_end_of_a_line_cuts_is_never_good() {
         "https://a.test/phish=\n=0A2Etest",
         "https://a.test/?u=phish.tes=\r\n\n \n =0At",
         "https://a.test/?u=phish.te=\r\n7\t=\n%0A3t",
+        "https://a.test/#\\p\\h\\i=3D\n\t\\sh\\.\r\n\\tes\\t\\% 30 dias",
     ]);
     assert!(good.is_empty(), "{good:#?}");
 }

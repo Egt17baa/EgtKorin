@@ -176,9 +176,9 @@ enum Written {
 }
 
 /// What there may be from `at` on that is no `=` and no digit: where it ends, if there is the end of a line
-/// in it that counts alone, if there are blanks and no end, if a blank is the last one, and the escapes.
+/// in it that counts alone, if there are blanks and no end, if a blank is after that end, and the escapes.
 fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written) {
-    let (mut counts, mut any, mut has_blank, mut is_blank) = (false, false, false, false);
+    let (mut counts, mut any, mut has_blank, mut is_fold) = (false, false, false, false);
     let (mut has_end, mut written) = (false, Written::None);
     while let Some(c) = chars.get(at) {
         if let Some(end) = escape_end(chars, at, &[['0', 'A'], ['0', 'D']]) {
@@ -187,12 +187,12 @@ fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written
             } else if *c == '=' && written == Written::None {
                 written = Written::Alone;
             }
-            (counts, any, is_blank) = (counts || *c == '=', true, false);
+            (counts, any) = (counts || *c == '=', true);
             at = end;
             continue;
         }
         if *c == '\\' && matches!(chars.get(at + 1), Some('n' | 'N')) {
-            (any, is_blank) = (true, false);
+            any = true;
             at += 2;
             continue;
         }
@@ -200,19 +200,21 @@ fn gap_after(chars: &[char], mut at: usize) -> (usize, bool, bool, bool, Written
             break;
         }
         let is_end = *c == '\n' || *c == '\r';
-        (counts, any, is_blank) = (counts || is_end, any || is_end, *c == ' ' || *c == '\t');
+        let is_blank = *c == ' ' || *c == '\t';
+        (counts, any) = (counts || is_end, any || is_end);
+        is_fold |= is_blank && counts;
         has_blank |= is_blank;
         has_end |= is_end;
         at += 1;
     }
-    (at, counts, has_blank && !any, is_blank, written)
+    (at, counts, has_blank && !any, is_fold, written)
 }
 
 fn is_cut_after(chars: &[char], from: usize, is_written: bool) -> bool {
     let (mut at, mut digits, mut is_cut, mut after_sign) = (from, 0, false, true);
     while digits < 2 {
-        let (end, counts, only_blank, is_blank, written) = gap_after(chars, at);
-        if at == from && is_written && counts && is_blank {
+        let (end, counts, only_blank, is_fold, written) = gap_after(chars, at);
+        if at == from && is_written && is_fold {
             return true;
         }
         // `=⏎=0A` is as `=⏎=70`: the escape that goes on is the one of the end of a line.
