@@ -21,7 +21,9 @@
 //! - **Tab, line feed and carriage return**, which a browser removes: inside a name after a scheme
 //!   or `www.`, or in a text that is one single span, the same two halves hold for the joined name
 //!   ([`Fault::CleanCut`]), unless the lines are whole names, or the first is one and what follows
-//!   is another word. Across the lines of any other text only the first half does.
+//!   is another word. Across the lines of any other text only the first half does. When they are
+//!   in the user before the name, the host that a browser opens has a card, or the result is not
+//!   good ([`Fault::NotShown`]).
 //! - **A `%` that is no escape, or no text, after a letter** (`ph%zish.test`, not `ph5%zish.test`): nobody can read the
 //!   name ([`Fault::Unreadable`]).
 //! - **After a scheme or `www.` a name needs no suffix of the list** ([`host_of`]).
@@ -54,6 +56,8 @@ pub enum Fault {
     CleanPiece,
     /// A complete good result about the pieces of a name cut by a tab or a line break.
     CleanCut,
+    /// A complete good result about a link whose host, after a user with breaks, no card shows.
+    NotShown,
     /// A complete good result about a name nobody can read.
     Unreadable,
     /// A complete good result about a link that nobody read.
@@ -83,7 +87,7 @@ pub struct Frame {
 }
 
 const SCHEMES: [&str; 3] = ["", "https://", "www."];
-const USERS: [&str; 3] = ["", "banco.test@", "ana:clave@"];
+const USERS: [&str; 4] = ["", "banco.test@", "ana:clave@", "banco.test\t@\n"];
 const BEFORE: [&str; 20] = [
     "",
     "Entra en ",
@@ -435,7 +439,9 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     let host = host_of(name, frame, psl);
     // With a line break the link as written ends there, and it is short.
     let one_line = name.is_ascii() && !name.contains(is_break);
-    if frame.is_link() && frame.after == "/acceso" && one_line {
+    // The host after a user with breaks may have no card in a text with spaces, however long it is.
+    let is_known = !frame.user.ends_with(is_break) || !text.contains(' ') || host.is_some();
+    if frame.is_link() && frame.after == "/acceso" && one_line && is_known {
         let limits = CheckLimits {
             link_bytes: 300,
             ..CheckLimits::default()
@@ -459,6 +465,15 @@ pub fn faults(name: &str, frame: Frame, listed: &[&CheckLists], clean: &CheckLis
     let report = check(clean, &text);
     if cut && joins && is_good(&report) && host.is_some() && !has_whole_lines(name, psl) {
         out.push(Fault::CleanCut);
+    }
+    // The host after a user with breaks, in a text with no space. More of it may be glued after it.
+    let opens = frame.user.ends_with(is_break) && frame.is_link() && !cut;
+    let one_link = !text.contains(' ') && matches!(frame.after, "" | "/acceso");
+    if opens && one_link && is_good(&report) {
+        let host = parse_host(name).ok().map(|host| host.ascii);
+        if host.is_some() && report.items.iter().all(|item| item.host != host) {
+            out.push(Fault::NotShown);
+        }
     }
     if !cut && is_good(&report) && name.contains(HIDDEN_DOTS) && !name.starts_with(HIDDEN_DOTS) {
         // With its dot written, it is a name with a suffix.

@@ -665,7 +665,7 @@ const NAMES: [(&str, &[&str]); 4] = [
 ];
 
 /// Where a name may be in a text, and in a QR code.
-const TEXTS: [&str; 14] = [
+const TEXTS: [&str; 15] = [
     "{}",
     "hola{}hola",
     "Entra en {}, hoy",
@@ -675,6 +675,7 @@ const TEXTS: [&str; 14] = [
     "Info/{}",
     "tienda.test/{}",
     "https://{}/a",
+    "https://tienda.test\t@\n{}/a",
     "https://tienda.test/a.b/{}",
     "https://tienda.test/a?b={}&c=1",
     "https://tienda.test/?{}",

@@ -291,6 +291,10 @@ pub(crate) struct Scan {
     /// The readings of the names of the text that are not its items (`check::readings`), to look
     /// up in the danger lists. At most [`MAX_ASKED`].
     pub(crate) asked: Vec<Asked>,
+    /// The hosts that a browser opens for the links of a text with no space but tabs or line breaks,
+    /// when none of them is inside the host (`None`: it is too long to read). The check is not
+    /// complete if no card shows one of them.
+    pub(crate) opened: Vec<Option<String>>,
     /// What was not searched, or not kept: no PSL, more items than the limit, more readings than
     /// `asked` holds or some over the bounds.
     pub(crate) doubts: Doubts,
@@ -442,6 +446,26 @@ impl Joined {
             at = range.end;
         }
         cut
+    }
+
+    /// The host that a browser opens for `part`, a user, a host and a port: `None` if it opens none, or
+    /// if a break cuts the host, which [`is_cut`] judges; `Some(None)` if it is too long to read.
+    fn opened(&self, part: &Range<usize>) -> Option<Option<String>> {
+        let written = self.text.get(part.clone())?;
+        let from = written.rfind('@').map_or(0, |at| at + 1);
+        let name = written.get(from..)?;
+        let end = name.rfind(']').map_or(0, |at| at + 1);
+        let port = name.get(end..)?.find(':');
+        let name = name.get(..port.map_or(name.len(), |at| end + at))?;
+        let start = part.start + from;
+        if self.breaks.is_empty() || self.inside(&(start..start + name.len())).next().is_some() {
+            return None;
+        }
+        match parse_host(name) {
+            Ok(host) => Some(Some(host.ascii)),
+            Err(UrlError::Unparsable) => None,
+            Err(_) => Some(None),
+        }
     }
 
     /// The host parts a browser would read: after each link prefix, and with `whole`, from the
@@ -622,6 +646,9 @@ impl Scan {
                 let joined = Joined::new(part.trim_end_matches(space));
                 let mut from = 0usize;
                 for mut host in joined.host_parts(one, address) {
+                    if one && host.scheme {
+                        self.opened.extend(joined.opened(&host.range));
+                    }
                     host.scheme |= address;
                     // The name may start before the link: `\u{2122}www.phi⏎sh.example`.
                     let head = joined.text.get(..host.range.start).unwrap_or_default();
@@ -691,6 +718,7 @@ impl Scan {
             asked
         }));
         self.extracted.more += other.extracted.more;
+        self.opened.extend(other.opened);
         self.doubts.add(other.doubts);
         self.gate.add(other.gate);
     }
@@ -1034,6 +1062,7 @@ fn scan(
         spans: Vec::new(),
         unread: out.unread,
         in_path: out.in_path,
+        opened: Vec::new(),
         asked: out.asked,
         doubts,
     }

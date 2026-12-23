@@ -892,6 +892,43 @@ fn a_name_across_a_break_is_asked_whatever_starts_on_each_side() {
     }
 }
 
+/// A text that is one link with breaks in it, but not in the host that a browser opens: with no card of
+/// that host, the cards are of its pieces and the result is not good.
+#[test]
+fn a_host_that_a_browser_opens_and_no_card_shows_is_never_clean() {
+    let clean = lists(&[]);
+    for link in [
+        "https://x.ex\tam@\nple/",
+        "https://x.ex\taM@\n\nple/",
+        "https://X.ex\r@\nample/a",
+        "www.x.ex\tam@\nple/",
+        "https://banco.test\t@\nphish.invalid/a",
+        // A shortener, a look-alike or an address would be a caution, with a card.
+        "https://banco.test\t@\n3232235777/",
+        "https://banco.test\t@\n[::1]/",
+        "https:\\\n[::1]/",
+    ] {
+        for r in [text(&clean, link), qr(&clean, link)] {
+            assert!(!r.complete() && r.level != NoMatch, "{link:?}: {r:#?}");
+            assert!(
+                r.issues.contains(&IssueCode::Unparsable),
+                "{link:?}: {r:#?}"
+            );
+        }
+    }
+    // Its host has a card, or its lines are whole names or words after one.
+    for link in [
+        "https://banco.test\n@tienda",
+        "https://banco.test\nana@tienda.test",
+        "https://banco.test/\n@tienda",
+        "https://banco.test\nGracias",
+        "https://banco.test\notra.test",
+    ] {
+        let r = text(&clean, link);
+        assert_eq!((r.level, r.complete()), (NoMatch, true), "{link:?}: {r:#?}");
+    }
+}
+
 /// What starts or ends with a dot or a hyphen at a line break is not a whole name: the name goes on.
 #[test]
 fn a_dot_at_a_line_break_goes_on_with_the_name() {

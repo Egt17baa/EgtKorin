@@ -379,6 +379,8 @@ fn no_reading_is_missed_about_mixed_names() {
         "ph%.%%ish.test",
         "ph%2\u{2122}.test",
         "50%off.ph%zish.test",
+        "ple",
+        "0x7f.1",
     ] {
         for frame in (0..Frame::COUNT).map(Frame::nth) {
             let host = host_of(name, frame, psl);

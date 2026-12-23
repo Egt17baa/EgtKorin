@@ -367,6 +367,12 @@ fn run(
             }
         }
     }
+    // A browser opens a host that no card shows: the cards are of its pieces.
+    let is_shown =
+        |host: &Option<String>| host.is_some() && items.iter().any(|item| item.host == *host);
+    if !scan.opened.iter().all(is_shown) {
+        doubts.note_item(&[IssueCode::Unparsable]);
+    }
     // What is hidden comes after the cards, so that a slow password takes no time from them. It is
     // never shown, so an address in it can only be said here.
     let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();

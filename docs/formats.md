@@ -1281,9 +1281,17 @@ Siempre estas claves, en este orden, y ninguna más:
     `Hola⏎tienda.test` y `Hola⏎www.tienda.test`, que no se distinguen de `phi⏎sh.test`. Tampoco es limpio `https://⏎` seguido de algo
     que no es un nombre con sufijo conocido. En **una dirección de un QR** (§ Contenido de un QR) no hay
     excepciones: su host con un salto dentro nunca es limpio.
+    Si los saltos de un texto sin ningún espacio no están dentro del host que abre un navegador (tras la última
+    `@`), ese host tiene que ser el de alguna tarjeta. Si no lo es, los `issues` del informe llevan `unparsable`:
+    de `https://x.ex⇥am@⏎ple/` se abre `ple`, y la tarjeta es de `x.ex`. La tarjeta que falta no se añade: si ese
+    host es un número, un acortador o se parece a una marca, el informe no es completo, pero no dice por qué.
+    Un texto con espacios no tiene esta regla: `Entra en https://banco.test⇥@⏎ple/` sigue limpio.
     Queda, y se acepta: en un texto pegado de líneas sin ningún espacio, la barra de direcciones de un
     navegador uniría las líneas; las tarjetas nombran los dominios de cada una. Y en un mensaje con
     espacios, un nombre sin esquema cortado entre dos líneas (`Entra en phi⏎sh.test`) se lee por líneas.
+  - **Dos puntos finales** (`https://www.ejemplo.test..`): los puntos no entran en el enlace, y la tarjeta es de
+    `www.ejemplo.test`. Se acepta: es el mismo nombre salvo por los puntos finales, y la tarjeta muestra el host
+    que se abre.
   - Un nombre de más de 4 096 bytes, o más lecturas de las que caben en el límite de trabajo
     (las de los saltos de línea cuentan), da `too_many_items`: nunca un resultado completo.
 - **Una dirección escrita con sencillez** (`check/gate.rs`, la puerta). Un informe solo es completo si todo lo
