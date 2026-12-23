@@ -4,16 +4,13 @@
 
 use super::*;
 use crate::check::doubts::Doubts;
+use crate::check::form::tests::qr_form;
 use crate::check::gate::tests::{
     PLAIN, in_parallel, is_good, lists, lists_of, lists_without, pasted, qr,
 };
 use crate::check::gate::{Complete, Gate};
 use crate::check::{IssueCode, Level};
 use crate::filter::MatchKind;
-
-#[allow(dead_code, reason = "the other forms are asked of the texts of cards")]
-#[path = "../../tests/support/qr_form.rs"]
-mod qr_form;
 
 /// The net of `texts`, nothing hidden and nothing said by a card.
 fn net_of(texts: &[&str], code: bool, is_listed: &dyn Fn(&str) -> bool, clock: &mut Clock) -> Net {
@@ -1846,6 +1843,14 @@ fn a_written_line_break_cut_by_the_line_hides_no_name() {
 
 /// The frames of [`breaks_in`]: most breaks in an escape, and more of everything.
 const FRAMES: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+
+/// Some texts of a QR code of a frame.
+pub(crate) fn breaks_of_a_code(block: u64, in_escapes: bool, is_dense: bool) -> Vec<String> {
+    let mut random = Random((block + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93));
+    let all = (0..200).map(|_| breaks_in(&mut random, in_escapes, is_dense));
+    all.filter_map(|(text, code)| code.then_some(text))
+        .collect()
+}
 
 /// With the lists at random, no text whose host is dangerous for a reader of the model is a good
 /// result.

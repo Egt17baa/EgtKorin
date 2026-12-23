@@ -74,6 +74,7 @@ use super::doubts::Doubts;
 use super::extract::{
     Asked, ItemSource, ItemSpan, QrValue, RawItem, Scan, extract_with_spans, scan_values,
 };
+use super::form::declared_addresses;
 use super::gate::{Complete, Gate};
 use super::limits::CheckLimits;
 use super::lists::{CheckLists, ListSlot};
@@ -193,6 +194,7 @@ pub fn check_text(
         },
         hidden: Hidden::default(),
         values: &[],
+        declared: Vec::new(),
     };
     run(lists, received, scan, clock, limits, msg.as_ref(), None)
 }
@@ -216,6 +218,7 @@ pub fn check_qr(
         let folded = scan_values(folded, lists.psl(), limits, &mut clock);
         scan.add_reading(folded, limits);
     }
+    scan.gate.add(Gate::of_code(payload));
     for issue in summary.issues {
         scan.doubts.note(issue);
     }
@@ -236,6 +239,7 @@ pub fn check_qr(
         },
         hidden,
         values: &summary.values,
+        declared: declared_addresses(payload),
     };
     // No message analyzer runs.
     Ok(run(lists, received, scan, clock, limits, None, Some(qr)))
@@ -249,6 +253,8 @@ struct Received<'a> {
     hidden: Hidden,
     /// The values of a QR code.
     values: &'a [QrValue],
+    /// The addresses that a QR code declares across lines, as a browser joins them.
+    declared: Vec<String>,
 }
 
 /// The items of `scan` checked, then the report. `msg` is the context of a message, for the message
@@ -373,6 +379,9 @@ fn run(
     if !scan.opened.iter().all(is_shown) {
         doubts.note_item(&[IssueCode::Unparsable]);
     }
+    if !received.declared.iter().all(|a| is_told(a, &items, limits)) {
+        doubts.note_item(&[IssueCode::Unparsable]);
+    }
     // What is hidden comes after the cards, so that a slow password takes no time from them. It is
     // never shown, so an address in it can only be said here.
     let is_listed = |host: &str| !list_signals(host, host, lists).is_empty();
@@ -380,6 +389,7 @@ fn run(
         mut hidden,
         values,
         mut texts,
+        ..
     } = received;
     if hidden.holds_address(values, lists.psl(), limits, &is_listed, &mut clock) {
         doubts.note(IssueCode::WifiPasswordHoldsAddress);
@@ -399,6 +409,21 @@ fn run(
     }
     let (more, read) = (extracted.more, (&scan.gate, &net));
     assemble(items, &signals, more, qr, read, doubts, lists.notes())
+}
+
+/// One of `items` is of the host that a browser opens for `address`, and warns if something is written
+/// before its `@`; or it opens none.
+fn is_told(address: &str, items: &[ItemReport], limits: &CheckLimits) -> bool {
+    let url = match parse_url(address, limits) {
+        Ok(url) => url,
+        Err(error) => return error == UrlError::Unparsable,
+    };
+    let Some(host) = url.host else { return true };
+    let mut cards = items
+        .iter()
+        .filter(|item| item.host.as_deref() == Some(host.ascii.as_str()));
+    let is_warning = |item: &ItemReport| matches!(item.level, Level::Caution | Level::Danger);
+    cards.any(|item| !url.userinfo || is_warning(item))
 }
 
 /// One of `signals` says that `name`, or a subdomain of it, is dangerous.

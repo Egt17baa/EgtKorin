@@ -34,11 +34,14 @@
 //! What a reader could take for the name of a stretch that is not plain is looked up in the danger
 //! lists ([`Gate::names`]), but not what is written before an `@`, nor a path. Those, and whatever is
 //! not judged, are for the last net (`check::net`), and no check is complete without it.
+//!
+//! Of a QR code it judges the form of the whole content too (`check::form`).
 
 use std::borrow::Cow;
 
 use super::clock::Clock;
 use super::doubts::Doubts;
+use super::form;
 use super::net::Net;
 use super::signals::IssueCode;
 
@@ -65,6 +68,8 @@ pub(crate) struct Gate {
     odd: Vec<String>,
     /// The deadline passed before every stretch was judged.
     late: bool,
+    /// The text of a QR code has a form that is never complete (`check::form`).
+    strange: bool,
 }
 
 impl Gate {
@@ -87,6 +92,15 @@ impl Gate {
     pub(crate) fn add(&mut self, other: Gate) {
         self.odd.extend(other.odd);
         self.late |= other.late;
+        self.strange |= other.strange;
+    }
+
+    /// Judges the form of `payload`, the whole content of a QR code, and nothing else of it.
+    pub(crate) fn of_code(payload: &str) -> Gate {
+        Gate {
+            strange: form::is_never_complete(payload),
+            ..Gate::unjudged()
+        }
     }
 
     /// The gate of a text that is not judged: only the net looks at it.
@@ -94,6 +108,7 @@ impl Gate {
         Gate {
             odd: Vec::new(),
             late: false,
+            strange: false,
         }
     }
 
@@ -126,7 +141,7 @@ impl Complete {
             doubts.note(IssueCode::Unparsable);
         }
         // Past the bounds of the net nobody reads the rest of the text, nor ever a `\uXXXX`.
-        if net.over() || net.has_units() || !gate.odd.is_empty() {
+        if net.over() || net.has_units() || !gate.odd.is_empty() || gate.strange {
             doubts.note(IssueCode::Unparsable);
         }
         Complete(doubts.is_empty())

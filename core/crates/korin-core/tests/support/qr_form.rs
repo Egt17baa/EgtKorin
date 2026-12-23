@@ -277,11 +277,8 @@ pub fn declares_base64(text: &str) -> bool {
         is_kept && whole_value(value).chars().all(is_sign)
     };
     // For who joins no lines, one that starts with a blank has a head too.
-    let lines = text
-        .replace("\n ", "\n")
-        .replace("\n\t", "\n")
-        .replace("\r ", "\r")
-        .replace("\r\t", "\r");
+    let alone = |line: &str| format!("{}\n", line.trim_start_matches([' ', '\t']));
+    let lines: String = text.split(['\n', '\r']).map(alone).collect();
     let of = |text: &str| {
         let mut all = heads(text).into_iter();
         all.any(|(head, value)| is_declared(&head) && !is_bytes(&head, value))
@@ -330,10 +327,19 @@ pub fn declared_addresses(text: &str) -> Vec<String> {
         values.extend(body[6..].split_once(':').map(|(_, url)| url.to_string()));
     } else if starts("MEBKM:") || starts("MECARD:") {
         // Its fields end in a `;` with no `\` before it.
-        let whole = body.replace("\\\\", "").replace("\\;", "\u{1}");
-        let fields = whole.split(';').filter_map(|field| {
+        let whole = body.replace("\\\\", "");
+        let mut fields = vec![String::new()];
+        for part in whole.split(';') {
+            let last = fields.last_mut().expect("never empty");
+            if let Some(before) = last.strip_suffix('\\') {
+                *last = format!("{before};{part}");
+            } else {
+                fields.push(part.to_string());
+            }
+        }
+        let fields = fields.into_iter().filter_map(|field| {
             let at = field.to_ascii_uppercase().find("URL:")?;
-            Some(field[at + 4..].replace('\u{1}', ";"))
+            Some(field[at + 4..].to_string())
         });
         values.extend(fields);
     }

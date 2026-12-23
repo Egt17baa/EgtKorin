@@ -936,4 +936,4 @@ fn unescaped(text: &str, breaks: bool) -> String {
 
 #[cfg(test)]
 #[path = "net_tests.rs"]
-mod tests;
+pub(super) mod tests;
